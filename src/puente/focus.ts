@@ -9,6 +9,7 @@ import {
   persistFocusKey,
 } from './estado6';
 import { saveWorkspaceLayout } from './tira';
+import { pintarPronto } from './ciclo';
 
 const URGENT_TOAST_RE = /no se|falla|falló|error|agotad|detenid|permiso|bloquead|escribe|usa al menos|atajo|rechaz|inválid/i;
 
@@ -173,6 +174,8 @@ export function montarFocus(): void {
       const badge = document.querySelector<HTMLElement>('#e3-console .ct-held');
       if (badge) {
         badge.textContent = `${C6.held.length} AVISO${C6.held.length > 1 ? 'S' : ''} EN ESPERA`;
+      } else {
+        pintarPronto();
       }
       return;
     }

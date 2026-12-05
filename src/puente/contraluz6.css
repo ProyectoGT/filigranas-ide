@@ -605,3 +605,8 @@
 .e3s-hl { animation:e3s-hl 1.6s ease-out; }
 @keyframes e3s-hl { 0%, 40% { box-shadow:0 0 0 2px var(--sig-tool),0 0 0 6px color-mix(in srgb,var(--sig-tool) 20%,transparent); border-radius:8px; } 100% { box-shadow:0 0 0 0 transparent; } }
 :root[data-tempo="instrumental"] .e3s-hl { animation:none; outline:2px solid var(--sig-tool); outline-offset:2px; }
+
+/* Ocultar controles duplicados en Aspecto (Tema solo en tarjetas; Calma y Atmósfera solo en Movimiento) */
+.e3s .panel4 .slide3,
+.e3s .panel4 .knob-c:has([data-k="atmos"]),
+.e3s .panel4 .rocker-c:has([data-k="calma"]) { display:none!important; }

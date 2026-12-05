@@ -289,8 +289,24 @@ function renderToolBench(baseHtml: string): string {
   }
 
   // Ocultar pestañas cuando hay menos de dos documentos abiertos en esa herramienta.
+  // Se recorta con precisión el bloque <div class="tabs" ...>...</div> antes de los botones derechos de .lens-bar.
   if (!shouldShowToolTabs(tabs)) {
-    html = html.replace(/<div class="tabs" role="tablist">[\s\S]*?<\/div>(?=\s*(?:<button|<span|<\/div>))/, '');
+    const start = html.indexOf('<div class="tabs" role="tablist">');
+    if (start !== -1) {
+      let depth = 0;
+      let i = start;
+      let end = -1;
+      const tagRe = /<\/?div\b[^>]*>/g;
+      tagRe.lastIndex = start;
+      let m: RegExpExecArray | null;
+      while ((m = tagRe.exec(html))) {
+        if (m[0].startsWith('</')) depth -= 1;
+        else depth += 1;
+        i = tagRe.lastIndex;
+        if (depth === 0) { end = i; break; }
+      }
+      if (end !== -1) html = html.slice(0, start) + html.slice(end);
+    }
   }
   return html;
 }

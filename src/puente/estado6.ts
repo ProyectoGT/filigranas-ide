@@ -264,7 +264,7 @@ export function activeWorkForSession(sid: string | null = S?.session): WorkSessi
   const path = pid ? rutaDe(pid) : null;
   if (!path) return null;
   const st = C6.projects.get(path);
-  if (!st?.works.length) return null;
+  if (!st?.works?.length) return null;
   if (typeof s?.workId === 'number') {
     const byId = st.works.find((w) => w.id === s.workId);
     if (byId) return byId;
@@ -318,7 +318,7 @@ export async function refreshProjectRealState(path: string | null, force = false
     ]);
     const snap = snapRes.status === 'fulfilled' ? snapRes.value : (prev?.snap ?? null);
     const policy = polRes.status === 'fulfilled' ? (polRes.value as AutonomyPolicyView | null) : (prev?.policy ?? null);
-    const works = worksRes.status === 'fulfilled' ? worksRes.value : (prev?.works ?? []);
+    const works = worksRes.status === 'fulfilled' && Array.isArray(worksRes.value) ? worksRes.value : (prev?.works ?? []);
     let gate = prev?.gate ?? null;
     if (snap?.activeRevision) {
       try {

@@ -28,7 +28,8 @@ async function load(path: string) {
   if (previous?.pending) { refreshAgain.add(identity); return; }
   catalogues.set(identity, { works: previous?.works ?? [], error: previous?.error ?? null, pending: true });
   try {
-    const works = await workSessions.listActive(path);
+    const rawWorks = await workSessions.listActive(path);
+    const works = Array.isArray(rawWorks) ? rawWorks : [];
     catalogues.set(identity, { works, error: null, pending: false });
   } catch (e) {
     catalogues.set(identity, { works: previous?.works ?? [], error: String(e), pending: false });
