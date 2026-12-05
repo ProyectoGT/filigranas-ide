@@ -63,7 +63,7 @@ fn published_updater_downloads_all_targets() {
                 .check()
                 .await
                 .unwrap();
-            assert!(result.is_none());
+            assert_eq!(result.is_none(), !stable || expected.contains('-'));
         }
     });
 }
