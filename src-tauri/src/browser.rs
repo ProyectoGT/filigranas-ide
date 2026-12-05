@@ -491,7 +491,7 @@ pub fn build_qa_action_script_with_ack(action: &BrowserQaAction, ack_nonce: Opti
         if let Some(nonce) = ack_nonce {
             let prefix = serde_json::to_string(&format!("{QA_ACK_PREFIX}{nonce}:")).unwrap_or_default();
             format!(
-                "(() => {{ const __ack = (payload) => {{ const __prev = document.title; document.title = {prefix} + JSON.stringify(payload); document.title = __prev; }}; try {{ {body} }} catch (e) {{ __ack({{ ok: false, error: String(e && e.message ? e.message : e) }}); }} }})()"
+                "(() => {{ const __ack = (payload) => {{ const __prev = document.title; const __title = {prefix} + JSON.stringify(payload); document.title = __title; setTimeout(() => {{ if (document.title === __title) document.title = __prev; }}, 100); }}; try {{ {body} }} catch (e) {{ __ack({{ ok: false, error: String(e && e.message ? e.message : e) }}); }} }})()"
             )
         } else {
             format!("(() => {{ const __ack = () => {{}}; {body} }})()")
@@ -639,7 +639,11 @@ pub async fn browser_qa_execute(
                 let _ = app.state::<Browsers>().qa_acks.lock().map(|mut m| m.remove(&nonce));
                 return Err(err(e));
             }
-            let ack = rx.recv_timeout(Duration::from_millis(1500)).ok();
+            // Do not block the async executor: WKWebView title callbacks must
+            // run while we wait for the page's acknowledgement.
+            let ack = tauri::async_runtime::spawn_blocking(move || {
+                rx.recv_timeout(Duration::from_millis(1500)).ok()
+            }).await.map_err(err)?;
             let _ = app.state::<Browsers>().qa_acks.lock().map(|mut m| m.remove(&nonce));
             match ack {
                 Some(QaDomAck { ok: true, x, y, .. }) => {
@@ -677,7 +681,11 @@ pub async fn browser_qa_execute(
                 let _ = app.state::<Browsers>().qa_acks.lock().map(|mut m| m.remove(&nonce));
                 return Err(err(e));
             }
-            let ack = rx.recv_timeout(Duration::from_millis(1500)).ok();
+            // Do not block the async executor: WKWebView title callbacks must
+            // run while we wait for the page's acknowledgement.
+            let ack = tauri::async_runtime::spawn_blocking(move || {
+                rx.recv_timeout(Duration::from_millis(1500)).ok()
+            }).await.map_err(err)?;
             let _ = app.state::<Browsers>().qa_acks.lock().map(|mut m| m.remove(&nonce));
             match ack {
                 Some(QaDomAck { ok: true, x, y, .. }) => {
