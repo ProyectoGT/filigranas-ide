@@ -293,7 +293,7 @@ function renderHome() {
     <div class="h5-in">
       <header class="h5-mast">
         ${firma()}
-        <div class="h5-date"><span>Cuaderno de trama · nº ${diaDelAno(ahora)}</span><span>${fechaLarga(ahora)} · <span class="num">${dos(ahora.getHours())}:${dos(ahora.getMinutes())}</span> · ${running.length} ${running.length === 1 ? 'lanzadera' : 'lanzaderas'} en marcha</span></div>
+        <div class="h5-date"><span>Cuaderno de trama · nº ${diaDelAno(ahora)}</span><span>${fechaLarga(ahora)} · <span class="num">${dos(ahora.getHours())}:${dos(ahora.getMinutes())}</span> · ${running.length} ${running.length === 1 ? 'sesión' : 'sesiones'} en marcha</span></div>
       </header>
       <div class="mh-rule"><span>Trabajo continuo</span><i></i><span>${esc(decisiones(a.length))}</span></div>
       <div class="h5-grid">
