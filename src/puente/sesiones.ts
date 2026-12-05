@@ -154,8 +154,16 @@ function renderSessionTree(): string {
     </div>`;
 }
 
+// Las ramas se consultan en Entrega; aquí quedan plegadas por defecto y la
+// cabecera conserva la rama activa a la vista.
+const CLAVE_RAMAS = 'filigranas.sesiones-ramas-abiertas';
+let ramasAbiertas = leer<boolean>(CLAVE_RAMAS, false);
+
 function ramas(p: any): string {
-  const cab = '<div class="exp-sect" style="margin-top:8px">Ramas locales y remotas</div>';
+  const total = p.branchInventory?.branches?.length ?? 0;
+  const activa = p.branch ? ` · <span class="mono">${esc(p.branch)}</span>` : '';
+  const cab = `<button class="exp-sect ses-gh ses-ramas" style="margin-top:8px" data-act="sesramas" aria-expanded="${ramasAbiertas}">Ramas${ramasAbiertas ? '' : activa}${total ? ` <span class="num">${total}</span>` : ''}${icon(ramasAbiertas ? 'chevd' : 'chev')}</button>`;
+  if (!ramasAbiertas) return cab;
   if (p.branchError) return `${cab}<div class="muted" role="alert">No se pudieron consultar las ramas: ${esc(p.branchError)}</div>`;
   if (!p.branchInventory) return `${cab}<div class="row dim">${icon('branch')}<span class="lbl mono">${esc(p.branch || 'Consultando…')}</span></div>`;
   const filas = p.branchInventory.branches.flatMap((b: any) => [
@@ -173,5 +181,6 @@ export function montarSesiones() {
     const k = el.dataset.g as Grupo; if (!PLEGABLE[k]) return;
     T.plegados[k] = !T.plegados[k]; guardar(CLAVE_PLEGADOS, T.plegados); render();
   };
+  ACT.sesramas = () => { ramasAbiertas = !ramasAbiertas; guardar(CLAVE_RAMAS, ramasAbiertas); render(); };
   alPintar(revisar);
 }
