@@ -1,0 +1,2 @@
+error: unknown flag: --workdir
+  try: sbx create --help

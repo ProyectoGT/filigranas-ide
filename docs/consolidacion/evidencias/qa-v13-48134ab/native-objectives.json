@@ -1,0 +1,164 @@
+{
+  "sha": "48134ab0eb90f50da11c86ffd8bd6a3cfd38d456",
+  "native": true,
+  "mocks": false,
+  "startedAt": "2026-12-05T18:25:34.465Z",
+  "steps": [
+    {
+      "name": "set authorized fixture root",
+      "passed": true,
+      "result": {
+        "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+        "root": "/private/tmp/filigranas-qa-v13/repos",
+        "groups": [],
+        "projects": [
+          {
+            "projectId": "271bfbd5-7384-4c34-aaf3-1e21f91d42aa",
+            "name": "alpha",
+            "path": "/private/tmp/filigranas-qa-v13/repos/alpha",
+            "folder": null,
+            "groupId": null,
+            "archived": false
+          },
+          {
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "name": "beta",
+            "path": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "folder": null,
+            "groupId": null,
+            "archived": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "native workspace snapshot",
+      "passed": true,
+      "result": {
+        "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+        "root": "/private/tmp/filigranas-qa-v13/repos",
+        "groups": [],
+        "projects": [
+          {
+            "projectId": "271bfbd5-7384-4c34-aaf3-1e21f91d42aa",
+            "name": "alpha",
+            "path": "/private/tmp/filigranas-qa-v13/repos/alpha",
+            "folder": null,
+            "groupId": null,
+            "archived": false
+          },
+          {
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "name": "beta",
+            "path": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "folder": null,
+            "groupId": null,
+            "archived": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "native process metrics",
+      "passed": true,
+      "result": {
+        "cpuPercent": 56.294537,
+        "ramUsedBytes": 13972029440,
+        "ramTotalBytes": 17179869184,
+        "ramPercent": 81.32791
+      }
+    },
+    {
+      "name": "native idea promotion idempotency",
+      "passed": false,
+      "error": "asigna un proyecto antes de promover la idea a tarea"
+    },
+    {
+      "name": "native sandbox diagnostics",
+      "passed": true,
+      "result": {
+        "available": false,
+        "backend": null,
+        "version": null,
+        "dockerEngineDetected": true,
+        "fallbackForbidden": true,
+        "reason": "sbx_missing_docker_engine_fallback_forbidden"
+      }
+    },
+    {
+      "name": "native two isolated objectives",
+      "passed": true,
+      "result": [
+        {
+          "id": 1,
+          "objective": "QA objective 1",
+          "branch": "qa/objective-1",
+          "baseCommit": "4505241cf8faf7a635f733fda45a6f869680967a",
+          "state": "active",
+          "tests": null,
+          "evidence": null,
+          "reviewedHead": null,
+          "prUrl": null,
+          "checkout": "/private/tmp/filigranas-qa-v13/checkouts/alpha-1",
+          "agents": []
+        },
+        {
+          "id": 2,
+          "objective": "QA objective 2",
+          "branch": "qa/objective-2",
+          "baseCommit": "4505241cf8faf7a635f733fda45a6f869680967a",
+          "state": "active",
+          "tests": null,
+          "evidence": null,
+          "reviewedHead": null,
+          "prUrl": null,
+          "checkout": "/private/tmp/filigranas-qa-v13/checkouts/alpha-2",
+          "agents": []
+        }
+      ]
+    },
+    {
+      "name": "native Browser real DOM acknowledgement",
+      "passed": false,
+      "error": "URL de origen no válida"
+    }
+  ],
+  "browserBeforeQa": {
+    "exists": true,
+    "url": "http://127.0.0.1:14579/qa-fixture.html",
+    "title": "",
+    "loading": false,
+    "loaded": false,
+    "error": "WKWebView detuvo la navegación sin confirmar la carga. Comprueba la conexión y la dirección; también puede tratarse de un fallo TLS o una página incompatible. El motor no proporciona el diagnóstico concreto a través de Tauri.",
+    "canGoBack": false,
+    "canGoForward": false,
+    "width": 850,
+    "height": 600
+  },
+  "qaSession": {
+    "id": 1,
+    "project": "/private/tmp/filigranas-qa-v13/repos/alpha",
+    "workspaceId": "qa-alpha",
+    "pageKey": "qa-page",
+    "leaseHolder": "agent",
+    "status": "running",
+    "allowlist": [
+      "http://127.0.0.1:14579"
+    ],
+    "leaseGeneration": 1,
+    "updatedAt": 1796495139
+  },
+  "lastGrantKeys": [
+    "token",
+    "sessionId",
+    "leaseGeneration",
+    "origin",
+    "actorId",
+    "actionKind",
+    "targetSelector",
+    "paramsHash",
+    "actionSummary",
+    "expiresAt"
+  ],
+  "finishedAt": "2026-12-05T18:25:39.588Z"
+}

@@ -302,16 +302,20 @@ fn run_sbx(sbx_bin: &str, args: &[String]) -> CmdResult<(i32, String, String)> {
     run_sbx_with_timeout(sbx_bin, args, DEFAULT_SBX_TIMEOUT)
 }
 
+/// Contrato real de `sbx create` (v0.55): `create AGENT|KIT [PATH...] [flags]`.
+/// El primer posicional es el agente/kit; el checkout va como workspace y los
+/// montajes adicionales son posicionales `[:ro]`, no una flag `--workdir`.
 fn build_create_args(runtime_id: &str, project: &str, mounts: &[String]) -> Vec<String> {
     let mut args = vec![
+        "--no-input".to_string(),
         "create".to_string(),
+        "--no-progress".to_string(),
         "--name".to_string(),
         runtime_id.to_string(),
-        "--workdir".to_string(),
+        "shell".to_string(),
         project.to_string(),
     ];
     for m in mounts {
-        args.push("--mount".to_string());
         args.push(m.clone());
     }
     args
@@ -411,7 +415,9 @@ pub fn stop_sandbox(conn: &Connection, sbx_bin: &str, runtime_id: &str) -> CmdRe
 /// Elimina un sandbox real vía `sbx rm` y persiste `removed`.
 #[cfg(test)]
 pub fn remove_sandbox(conn: &Connection, sbx_bin: &str, runtime_id: &str) -> CmdResult<()> {
-    let args = vec!["rm".to_string(), runtime_id.to_string()];
+    // `sbx rm` pide confirmación salvo `--force`; en un contexto no interactivo
+    // (Tauri, `--no-input`) quedaría bloqueado y el sandbox no se eliminaría.
+    let args = vec!["--no-input".to_string(), "rm".to_string(), "--force".to_string(), runtime_id.to_string()];
     let (code, _, stderr) = run_sbx(sbx_bin, &args)?;
     if code != 0 {
         return Err(format!("sbx_rm_failed (exit {code}): {}", stderr.trim()));
@@ -499,7 +505,7 @@ pub async fn sandbox_remove(app: AppHandle, runtime_id: String) -> CmdResult<()>
         if !diag.available {
             return Err("sandbox_backend_unavailable: Docker Sandboxes (sbx) no está disponible".into());
         }
-        let (code, _, stderr) = run_sbx("sbx", &["rm".to_string(), runtime_id.clone()])?;
+        let (code, _, stderr) = run_sbx("sbx", &["--no-input".to_string(), "rm".to_string(), "--force".to_string(), runtime_id.clone()])?;
         if code != 0 {
             return Err(format!("sbx_rm_failed (exit {code}): {}", stderr.trim()));
         }
@@ -667,6 +673,29 @@ mod tests {
         assert_eq!(env.backend, "sbx");
         assert_eq!(env.status, "created");
         assert_eq!(list_sandboxes(&conn, Some("/repo/a")).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn create_args_follow_real_sbx_contract_without_workdir_or_mount_flags() {
+        // Regresión SB-01: `sbx 0.55` usa `create AGENT|KIT [PATH...]`; un
+        // `--workdir` (inexistente) o un `--mount` por workspace rompen la
+        // creación real. Los montajes adicionales son posicionales.
+        let args = build_create_args("qa-id", "/repo/a", &["/repo/a/src".into(), "/repo/a/docs:ro".into()]);
+        assert_eq!(
+            args,
+            vec![
+                "--no-input",
+                "create",
+                "--no-progress",
+                "--name",
+                "qa-id",
+                "shell",
+                "/repo/a",
+                "/repo/a/src",
+                "/repo/a/docs:ro",
+            ]
+        );
+        assert!(!args.iter().any(|a| a == "--workdir" || a == "--mount"));
     }
 
     #[test]

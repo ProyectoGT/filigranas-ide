@@ -1,0 +1,571 @@
+{
+  "sha": "48134ab0eb90f50da11c86ffd8bd6a3cfd38d456",
+  "native": true,
+  "mocks": false,
+  "startedAt": "2026-12-05T18:32:17.066Z",
+  "steps": [
+    {
+      "name": "set authorized fixture root",
+      "passed": true,
+      "result": {
+        "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+        "root": "/private/tmp/filigranas-qa-v13/repos",
+        "groups": [],
+        "projects": [
+          {
+            "projectId": "271bfbd5-7384-4c34-aaf3-1e21f91d42aa",
+            "name": "alpha",
+            "path": "/private/tmp/filigranas-qa-v13/repos/alpha",
+            "folder": null,
+            "groupId": null,
+            "archived": false
+          },
+          {
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "name": "beta",
+            "path": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "folder": null,
+            "groupId": null,
+            "archived": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "native workspace snapshot",
+      "passed": true,
+      "result": {
+        "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+        "root": "/private/tmp/filigranas-qa-v13/repos",
+        "groups": [],
+        "projects": [
+          {
+            "projectId": "271bfbd5-7384-4c34-aaf3-1e21f91d42aa",
+            "name": "alpha",
+            "path": "/private/tmp/filigranas-qa-v13/repos/alpha",
+            "folder": null,
+            "groupId": null,
+            "archived": false
+          },
+          {
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "name": "beta",
+            "path": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "folder": null,
+            "groupId": null,
+            "archived": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "native process metrics",
+      "passed": true,
+      "result": {
+        "cpuPercent": 61.790394,
+        "ramUsedBytes": 13977518080,
+        "ramTotalBytes": 17179869184,
+        "ramPercent": 81.35986
+      }
+    },
+    {
+      "name": "native Workspace UI exposes independent objectives",
+      "passed": false,
+      "error": "Error: Two persisted isolated objectives are absent from the native Workspace UI"
+    },
+    {
+      "name": "native chat draft survives restart",
+      "passed": true,
+      "result": {
+        "state": "prepared",
+        "sid": "pm-p1",
+        "observed": "QA draft with two lines\nsecond line"
+      }
+    },
+    {
+      "name": "native idea promotion idempotency",
+      "passed": true,
+      "result": {
+        "a": {
+          "item": {
+            "id": 17,
+            "project": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "title": "QA idea 16",
+            "body": "",
+            "kind": "idea",
+            "priority": null,
+            "status": "open",
+            "originRef": null,
+            "workId": null,
+            "taskId": 5,
+            "taskStatus": "backlog",
+            "createdAt": 1796494901,
+            "updatedAt": 1796495540
+          },
+          "taskId": 5,
+          "created": true
+        },
+        "b": {
+          "item": {
+            "id": 17,
+            "project": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "title": "QA idea 16",
+            "body": "",
+            "kind": "idea",
+            "priority": null,
+            "status": "open",
+            "originRef": null,
+            "workId": null,
+            "taskId": 5,
+            "taskStatus": "backlog",
+            "createdAt": 1796494901,
+            "updatedAt": 1796495540
+          },
+          "taskId": 5,
+          "created": false
+        }
+      }
+    },
+    {
+      "name": "native sandbox diagnostics",
+      "passed": true,
+      "result": {
+        "available": false,
+        "backend": null,
+        "version": null,
+        "dockerEngineDetected": true,
+        "fallbackForbidden": true,
+        "reason": "sbx_missing_docker_engine_fallback_forbidden"
+      }
+    },
+    {
+      "name": "native two isolated objectives",
+      "passed": true,
+      "result": [
+        {
+          "id": 1,
+          "objective": "QA objective 1",
+          "branch": "qa/objective-1",
+          "baseCommit": "4505241cf8faf7a635f733fda45a6f869680967a",
+          "state": "active",
+          "tests": null,
+          "evidence": null,
+          "reviewedHead": null,
+          "prUrl": null,
+          "checkout": "/private/tmp/filigranas-qa-v13/checkouts/alpha-1",
+          "agents": []
+        },
+        {
+          "id": 2,
+          "objective": "QA objective 2",
+          "branch": "qa/objective-2",
+          "baseCommit": "4505241cf8faf7a635f733fda45a6f869680967a",
+          "state": "active",
+          "tests": null,
+          "evidence": null,
+          "reviewedHead": null,
+          "prUrl": null,
+          "checkout": "/private/tmp/filigranas-qa-v13/checkouts/alpha-2",
+          "agents": []
+        }
+      ]
+    },
+    {
+      "name": "native Browser real DOM acknowledgement",
+      "passed": true,
+      "result": {
+        "click": {
+          "project": "/private/tmp/filigranas-qa-v13/repos/alpha",
+          "state": "clicking",
+          "action": "click",
+          "selector": "#submit",
+          "x": 190,
+          "y": 91,
+          "url": "http://127.0.0.1:14579/qa-fixture.html",
+          "confirmed": true,
+          "status": "confirmed"
+        },
+        "status": {
+          "exists": true,
+          "url": "http://127.0.0.1:14579/qa-fixture.html",
+          "title": "QA fixture",
+          "loading": false,
+          "loaded": true,
+          "error": null,
+          "canGoBack": false,
+          "canGoForward": false,
+          "width": 850,
+          "height": 600
+        },
+        "missing": "browser_qa_dom_failed: qa_selector_not_found",
+        "paused": "qa_lease_denied: el agente no tiene control activo (holder=user, status=user_control)"
+      }
+    },
+    {
+      "name": "ten real PTYs with identity and cleanup",
+      "passed": true,
+      "result": {
+        "opened": [
+          0,
+          1,
+          2,
+          3,
+          4,
+          5,
+          6,
+          7,
+          8,
+          9
+        ],
+        "scopes": [
+          {
+            "id": 0,
+            "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "cwd": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "sessionId": null,
+            "runtime": "host"
+          },
+          {
+            "id": 1,
+            "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "cwd": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "sessionId": null,
+            "runtime": "host"
+          },
+          {
+            "id": 2,
+            "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "cwd": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "sessionId": null,
+            "runtime": "host"
+          },
+          {
+            "id": 3,
+            "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "cwd": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "sessionId": null,
+            "runtime": "host"
+          },
+          {
+            "id": 4,
+            "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "cwd": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "sessionId": null,
+            "runtime": "host"
+          },
+          {
+            "id": 5,
+            "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "cwd": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "sessionId": null,
+            "runtime": "host"
+          },
+          {
+            "id": 6,
+            "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "cwd": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "sessionId": null,
+            "runtime": "host"
+          },
+          {
+            "id": 7,
+            "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "cwd": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "sessionId": null,
+            "runtime": "host"
+          },
+          {
+            "id": 8,
+            "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "cwd": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "sessionId": null,
+            "runtime": "host"
+          },
+          {
+            "id": 9,
+            "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "cwd": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "sessionId": null,
+            "runtime": "host"
+          }
+        ],
+        "output": {
+          "0": "printf \"QA-PTY-0\\n\"\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004hp\bprintf \"QA-PTY-0\\n\"\u001b[?2004l\r\r\nQA-PTY-0\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004h",
+          "1": "printf \"QA-PTY-1\\n\"\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004hp\bprintf \"QA-PTY-1\\n\"\u001b[?2004l\r\r\nQA-PTY-1\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004h",
+          "2": "printf \"QA-PTY-2\\n\"\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004hp\bprintf \"QA-PTY-2\\n\"\u001b[?2004l\r\r\nQA-PTY-2\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004h",
+          "3": "printf \"QA-PTY-3\\n\"\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004hp\bprintf \"QA-PTY-3\\n\"\u001b[?2004l\r\r\nQA-PTY-3\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004h",
+          "4": "printf \"QA-PTY-4\\n\"\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004hp\bprintf \"QA-PTY-4\\n\"\u001b[?2004l\r\r\nQA-PTY-4\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004h",
+          "5": "printf \"QA-PTY-5\\n\"\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004hp\bprintf \"QA-PTY-5\\n\"\u001b[?2004l\r\r\nQA-PTY-5\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004h",
+          "6": "printf \"QA-PTY-6\\n\"\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004hp\bprintf \"QA-PTY-6\\n\"\u001b[?2004l\r\r\nQA-PTY-6\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004h",
+          "7": "printf \"QA-PTY-7\\n\"\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004hp\bprintf \"QA-PTY-7\\n\"\u001b[?2004l\r\r\nQA-PTY-7\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004h",
+          "8": "printf \"QA-PTY-8\\n\"\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004hp\bprintf \"QA-PTY-8\\n\"\u001b[?2004l\r\r\nQA-PTY-8\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004h",
+          "9": "printf \"QA-PTY-9\\n\"\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004hp\bprintf \"QA-PTY-9\\n\"\u001b[?2004l\r\r\nQA-PTY-9\r\n\u001b[1m\u001b[7m%\u001b[27m\u001b[1m\u001b[0m                                                                               \r \r\r\u001b[0m\u001b[27m\u001b[24m\u001b[Jbilalwriach@Mac-mini-de-Bilal beta % \u001b[K\u001b[?2004h"
+        }
+      }
+    },
+    {
+      "name": "real Claude and Codex native turns",
+      "passed": true,
+      "result": [
+        {
+          "engine": "claude",
+          "events": [],
+          "sessionId": 1,
+          "result": "QA-NATIVE-CLAUDE"
+        },
+        {
+          "engine": "codex",
+          "events": [],
+          "sessionId": 2,
+          "result": "QA-NATIVE-CODEX"
+        }
+      ]
+    }
+  ],
+  "workspaceUi": {
+    "project": "p1",
+    "session": "pm-p1",
+    "buttons": [
+      {
+        "label": "Cerrar ventana",
+        "text": ""
+      },
+      {
+        "label": "Minimizar",
+        "text": ""
+      },
+      {
+        "label": "Salir de pantalla completa",
+        "text": ""
+      },
+      {
+        "label": "Cambiar proyecto: alpha",
+        "text": "alpha"
+      },
+      {
+        "label": "Buscar o ejecutar · ⌘K",
+        "text": "/Ir, buscar o ejecutar⌘K"
+      },
+      {
+        "label": "Hilos · 0 decisiones pendientes, 0 en curso",
+        "text": "Hilos"
+      },
+      {
+        "label": null,
+        "text": "Herramientas"
+      },
+      {
+        "label": "Terminales · 0 en ejecución",
+        "text": ""
+      },
+      {
+        "label": "Atención · 0 elementos",
+        "text": ""
+      },
+      {
+        "label": "GitHub · Bilal (@BilalGates)",
+        "text": ""
+      },
+      {
+        "label": "Inicio",
+        "text": ""
+      },
+      {
+        "label": "Workspace",
+        "text": ""
+      },
+      {
+        "label": "Actividad",
+        "text": ""
+      },
+      {
+        "label": "Brain",
+        "text": ""
+      },
+      {
+        "label": "Ajustes",
+        "text": ""
+      },
+      {
+        "label": "Nueva sesión en alpha · ⌘N",
+        "text": ""
+      },
+      {
+        "label": "Acciones de Project Manager",
+        "text": ""
+      },
+      {
+        "label": null,
+        "text": "Ramas · main 3"
+      },
+      {
+        "label": "Añadir",
+        "text": ""
+      },
+      {
+        "label": "Modo de trabajo: Project Manager",
+        "text": "PM"
+      },
+      {
+        "label": null,
+        "text": "gpt-5-codex"
+      },
+      {
+        "label": "Esfuerzo bajo",
+        "text": "Bajo"
+      },
+      {
+        "label": "Esfuerzo medio",
+        "text": "Medio"
+      },
+      {
+        "label": "Esfuerzo alto",
+        "text": "Alto"
+      },
+      {
+        "label": "Esfuerzo: medio. Cambiar",
+        "text": "Esf.Medio"
+      },
+      {
+        "label": "Contexto: no disponible",
+        "text": "—"
+      },
+      {
+        "label": "Permiso efectivo: Control total",
+        "text": "Control totalTotal"
+      },
+      {
+        "label": "Enviar · Intro",
+        "text": ""
+      },
+      {
+        "label": "Nuevo hilo",
+        "text": ""
+      },
+      {
+        "label": "Ampliar Hilos",
+        "text": ""
+      },
+      {
+        "label": "Cerrar Hilos",
+        "text": ""
+      },
+      {
+        "label": null,
+        "text": " Nuevo hilo"
+      },
+      {
+        "label": "Mostrar terminales",
+        "text": "Terminales"
+      },
+      {
+        "label": "Dividir chat a la derecha",
+        "text": ""
+      },
+      {
+        "label": "Dividir chat hacia abajo",
+        "text": ""
+      },
+      {
+        "label": null,
+        "text": "Ejecución terminadaLocal · este equipo"
+      },
+      {
+        "label": "Claude: 72 % de cuota usada (Ventana de 5 h)",
+        "text": "▰▰▰▰▱72 %"
+      },
+      {
+        "label": "Codex: 81 % de cuota usada (Semana)",
+        "text": "▰▰▰▰▱81 %"
+      },
+      {
+        "label": "Antigravity: uso no disponible",
+        "text": "—Sin datos"
+      },
+      {
+        "label": "Automatizaciones activas",
+        "text": "Ejecución terminadaAutomatizaciones activas"
+      },
+      {
+        "label": "Jev: reglas locales",
+        "text": "Jev · reglas locales"
+      },
+      {
+        "label": "Cerrar selector",
+        "text": ""
+      },
+      {
+        "label": null,
+        "text": " Organizar grupos…"
+      },
+      {
+        "label": null,
+        "text": " Abrir carpeta…"
+      },
+      {
+        "label": null,
+        "text": " Inicio ⌘1"
+      }
+    ],
+    "inputs": [
+      {
+        "id": "composer",
+        "placeholder": "Describe un objetivo…"
+      },
+      {
+        "id": "project-picker-query",
+        "placeholder": "Buscar proyecto, grupo o ruta…"
+      }
+    ],
+    "text": "alpha\n/\nProject Manager\n/\nIr, buscar o ejecutar\n⌘K\nHilos\nHerramientas\nSesiones\nProject Manager\nInactiva\nAún no hay sesiones en este proyecto.\nRAMAS ·\nmain\n3\nCargando historial…\nCargando historial… el borrador sigue editable.\nPM\ngpt-5-codex\nEsf.\nMedio\n—\nControl total\nHilos\n0 ejecuciones activas\nNingún hilo en alpha\n\nUn hilo es un encargo con su propia conversación. Los demás siguen trabajando mientras empiezas otro.\n\n\nNuevo hilo\nTerminales\nLocal · este equipo\n2 sesiones · en calma\n▰▰▰▰▱\n72 %\n▰▰▰▰▱\n81 %\n—\nSin datos\nAutomatizaciones activas\nJev\n· reglas locales"
+  },
+  "browserBeforeQa": {
+    "exists": true,
+    "url": "http://127.0.0.1:14579/qa-fixture.html",
+    "title": "QA fixture",
+    "loading": false,
+    "loaded": true,
+    "error": null,
+    "canGoBack": false,
+    "canGoForward": false,
+    "width": 850,
+    "height": 600
+  },
+  "qaSession": {
+    "id": 1,
+    "project": "/private/tmp/filigranas-qa-v13/repos/alpha",
+    "workspaceId": "qa-alpha",
+    "pageKey": "qa-page",
+    "leaseHolder": "user",
+    "status": "user_control",
+    "allowlist": [
+      "http://127.0.0.1:14579"
+    ],
+    "leaseGeneration": 6,
+    "updatedAt": 1796495542
+  },
+  "lastGrantKeys": [
+    "token",
+    "sessionId",
+    "leaseGeneration",
+    "origin",
+    "actorId",
+    "actionKind",
+    "targetSelector",
+    "paramsHash",
+    "actionSummary",
+    "expiresAt"
+  ],
+  "ptyAfter": [],
+  "finishedAt": "2026-12-05T18:32:24.496Z"
+}

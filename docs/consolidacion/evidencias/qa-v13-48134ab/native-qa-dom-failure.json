@@ -1,0 +1,196 @@
+{
+  "sha": "48134ab0eb90f50da11c86ffd8bd6a3cfd38d456",
+  "native": true,
+  "mocks": false,
+  "startedAt": "2026-12-05T18:26:23.605Z",
+  "steps": [
+    {
+      "name": "set authorized fixture root",
+      "passed": true,
+      "result": {
+        "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+        "root": "/private/tmp/filigranas-qa-v13/repos",
+        "groups": [],
+        "projects": [
+          {
+            "projectId": "271bfbd5-7384-4c34-aaf3-1e21f91d42aa",
+            "name": "alpha",
+            "path": "/private/tmp/filigranas-qa-v13/repos/alpha",
+            "folder": null,
+            "groupId": null,
+            "archived": false
+          },
+          {
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "name": "beta",
+            "path": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "folder": null,
+            "groupId": null,
+            "archived": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "native workspace snapshot",
+      "passed": true,
+      "result": {
+        "hostId": "47b14834-9558-4c75-a38d-c67f9c2ceaa8",
+        "root": "/private/tmp/filigranas-qa-v13/repos",
+        "groups": [],
+        "projects": [
+          {
+            "projectId": "271bfbd5-7384-4c34-aaf3-1e21f91d42aa",
+            "name": "alpha",
+            "path": "/private/tmp/filigranas-qa-v13/repos/alpha",
+            "folder": null,
+            "groupId": null,
+            "archived": false
+          },
+          {
+            "projectId": "449f0a4f-2dc2-43fd-b434-77f274bba2fe",
+            "name": "beta",
+            "path": "/private/tmp/filigranas-qa-v13/repos/beta",
+            "folder": null,
+            "groupId": null,
+            "archived": false
+          }
+        ]
+      }
+    },
+    {
+      "name": "native process metrics",
+      "passed": true,
+      "result": {
+        "cpuPercent": 66.24738,
+        "ramUsedBytes": 14092451840,
+        "ramTotalBytes": 17179869184,
+        "ramPercent": 82.02887
+      }
+    },
+    {
+      "name": "native idea promotion idempotency",
+      "passed": false,
+      "error": "asigna un proyecto antes de promover la idea a tarea"
+    },
+    {
+      "name": "native sandbox diagnostics",
+      "passed": true,
+      "result": {
+        "available": false,
+        "backend": null,
+        "version": null,
+        "dockerEngineDetected": true,
+        "fallbackForbidden": true,
+        "reason": "sbx_missing_docker_engine_fallback_forbidden"
+      }
+    },
+    {
+      "name": "native two isolated objectives",
+      "passed": true,
+      "result": [
+        {
+          "id": 1,
+          "objective": "QA objective 1",
+          "branch": "qa/objective-1",
+          "baseCommit": "4505241cf8faf7a635f733fda45a6f869680967a",
+          "state": "active",
+          "tests": null,
+          "evidence": null,
+          "reviewedHead": null,
+          "prUrl": null,
+          "checkout": "/private/tmp/filigranas-qa-v13/checkouts/alpha-1",
+          "agents": []
+        },
+        {
+          "id": 2,
+          "objective": "QA objective 2",
+          "branch": "qa/objective-2",
+          "baseCommit": "4505241cf8faf7a635f733fda45a6f869680967a",
+          "state": "active",
+          "tests": null,
+          "evidence": null,
+          "reviewedHead": null,
+          "prUrl": null,
+          "checkout": "/private/tmp/filigranas-qa-v13/checkouts/alpha-2",
+          "agents": []
+        }
+      ]
+    },
+    {
+      "name": "native Browser real DOM acknowledgement",
+      "passed": false,
+      "error": "Error: {\"click\":{\"project\":\"/private/tmp/filigranas-qa-v13/repos/alpha\",\"state\":\"clicking\",\"action\":\"click\",\"selector\":\"#submit\",\"x\":0,\"y\":0,\"url\":\"http://127.0.0.1:14579/qa-fixture.html\",\"confirmed\":false,\"status\":\"dispatched_unconfirmed\"},\"status\":{\"exists\":true,\"url\":\"http://127.0.0.1:14579/qa-fixture.html\",\"title\":\"clicked\",\"loading\":false,\"loaded\":true,\"error\":null,\"canGoBack\":false,\"canGoForward\":false,\"width\":850,\"height\":600},\"missing\":{\"project\":\"/private/tmp/filigranas-qa-v13/repos/alpha\",\"state\":\"clicking\",\"action\":\"click\",\"selector\":\"#missing\",\"x\":0,\"y\":0,\"url\":\"http://127.0.0.1:14579/qa-fixture.html\",\"confirmed\":false,\"status\":\"dispatched_unconfirmed\"},\"paused\":\"qa_lease_denied: el agente no tiene control activo (holder=user, status=user_control)\"}"
+    },
+    {
+      "name": "real Claude and Codex native turns",
+      "passed": true,
+      "result": [
+        {
+          "engine": "claude",
+          "events": [],
+          "sessionId": 1,
+          "result": "QA-NATIVE-CLAUDE"
+        },
+        {
+          "engine": "codex",
+          "events": [],
+          "sessionId": 2,
+          "result": "QA-NATIVE-CODEX"
+        }
+      ]
+    }
+  ],
+  "browserBeforeQa": {
+    "exists": true,
+    "url": "http://127.0.0.1:14579/qa-fixture.html",
+    "title": "QA fixture",
+    "loading": false,
+    "loaded": true,
+    "error": null,
+    "canGoBack": false,
+    "canGoForward": false,
+    "width": 850,
+    "height": 600
+  },
+  "qaSession": {
+    "id": 1,
+    "project": "/private/tmp/filigranas-qa-v13/repos/alpha",
+    "workspaceId": "qa-alpha",
+    "pageKey": "qa-page",
+    "leaseHolder": "agent",
+    "status": "running",
+    "allowlist": [
+      "http://127.0.0.1:14579"
+    ],
+    "leaseGeneration": 1,
+    "updatedAt": 1796495188
+  },
+  "lastGrantKeys": [
+    "token",
+    "sessionId",
+    "leaseGeneration",
+    "origin",
+    "actorId",
+    "actionKind",
+    "targetSelector",
+    "paramsHash",
+    "actionSummary",
+    "expiresAt"
+  ],
+  "providers": [
+    {
+      "engine": "claude",
+      "events": [],
+      "sessionId": 1,
+      "result": "QA-NATIVE-CLAUDE"
+    },
+    {
+      "engine": "codex",
+      "events": [],
+      "sessionId": 2,
+      "result": "QA-NATIVE-CODEX"
+    }
+  ],
+  "finishedAt": "2026-12-05T18:26:39.701Z"
+}

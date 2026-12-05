@@ -1,3 +1,4 @@
+import { objetivoDe } from './objetivos';
 import { userMessageParts } from '../chatAttachments';
 // Workbench con el núcleo: la conversación de la sesión elegida, sus
 // permisos y el envío de mensajes. El documento de trabajo, el compositor y
@@ -5,7 +6,7 @@ import { userMessageParts } from '../chatAttachments';
 // reales (S.threads, S.streams, S.perms) y se sustituyen las acciones
 // simuladas (send, stopStream, permallow…) por órdenes al núcleo.
 import type { ChatAttachment, CItem, Decision, MessageBlock } from '../ipc';
-import { adapterCapabilities, chats, sessions as sesionesApi } from '../ipc';
+import { adapterCapabilities, chats, sessions as sesionesApi, workSessions } from '../ipc';
 import { hasImageBlocks, validateBlocksForAdapter } from '../orderedComposer';
 import { Conversacion, type Pendiente } from '../nucleo/conversacion';
 import { Coordinador } from '../nucleo/coordinador';
@@ -226,7 +227,8 @@ const conv = (sid: string | null | undefined) => (sid ? convs.get(sid) ?? null :
 async function crearReal(sid: string): Promise<string | null> {
   const s = S.sessions[sid]; const ruta = M.ruta.get(s.project); if (!ruta) return null;
   const engine = s.provider === 'antigravity' ? 'agy' : s.provider;
-  const creada = await sesionesApi.create(ruta, engine);
+  const workId = (s as any).workId;
+  const creada = typeof workId === 'number' ? await workSessions.openSession(ruta, workId, engine) : await sesionesApi.create(ruta, engine);
   if (creada.notice) toast(creada.notice);
   if (s.kind === 'pm') await chats.setKind(ruta, creada.id, 'pm');
   await recargarCatalogo();
@@ -281,7 +283,8 @@ async function empezarHilo() {
   const titulo = texto.split(/\s+/).slice(0, 6).join(' ').replace(/[.,:;]$/, '');
   H.draft = ''; H.compose = false; render();
   try {
-    const creada = await sesionesApi.create(ruta, engine);
+    const workId = objetivoDe(S.session);
+  const creada = typeof workId === 'number' ? await workSessions.openSession(ruta, workId, engine) : await sesionesApi.create(ruta, engine);
     if (creada.notice) toast(creada.notice);
     await sesionesApi.rename(creada.id, titulo).catch(() => {});
     await recargarCatalogo();

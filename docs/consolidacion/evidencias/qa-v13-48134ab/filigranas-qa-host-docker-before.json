@@ -1,0 +1,12 @@
+{
+  "host_id": {
+    "exit": 0,
+    "stdout": "7666668a-2fff-407a-b42e-18c688e8c9e3",
+    "stderr": ""
+  },
+  "host_containers": {
+    "exit": 0,
+    "stdout": "4e5f76f77b33\nf994851458c7\nc1a10df2c65b\n6a6b1ad5fa08\n7faca7033ca6\n6cec688ba643\na603990ce4a0",
+    "stderr": ""
+  }
+}

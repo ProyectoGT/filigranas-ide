@@ -1575,6 +1575,7 @@ export const dockerContainers = {
 export type WorkAgent = { sessionId: number; name: string; paths: string[]; running: boolean; closed: boolean; isolated: boolean };
 export type WorkSession = { id: number; objective: string; branch: string; baseCommit: string | null; state: 'active' | 'review' | 'finished'; tests: string | null; evidence: string | null; reviewedHead: string | null; prUrl: string | null; checkout?: string | null; agents: WorkAgent[] };
 export const workSessions = {
+  openSession: (project: string, workId: number, engine: string) => invoke<Session>('work_open_session', { project, workId, engine }).then(session => ({ ...session, notice: null as string | null })),
   current: (project: string) => invoke<WorkSession | null>('work_current', { project }),
   listActive: (project: string) => invoke<WorkSession[]>('work_list_active', { project }),
   createIsolated: (project: string, objective: string, branch: string, checkout: string) =>

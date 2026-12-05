@@ -169,7 +169,7 @@ test('el marcado real de las divisiones anidadas no hereda las reglas de las fil
   const window: any = { autosize() {}, addEventListener() {}, trayOf: () => ({}), renderThreadSurface: (s: any) => `<div class="surface">${s.title}</div>`, renderTray: () => '' };
   const helpers = { chatComposerHeight, chatPanes, closeChatPane, mapChatNodes, panelElementId, restoreChatLayout, selectPanelSession, splitChatPane };
   let serial = 0;
-  const values: Record<string, unknown> = { ...helpers, S, ACT, document, window, PROJECTS: [{ id: 'p', ruta: '/repo' }], localStorage: { getItem: () => null, setItem() {} }, alPintar: (f: () => void) => before.push(f), trasPintar() {}, pintarPronto() {}, esc: (s: string) => s, icon: () => '', crypto: { randomUUID: () => `pane-${++serial}` }, render: () => before.forEach((f) => f()) };
+  const values: Record<string, unknown> = { ...helpers, objetivoDe: () => null, S, ACT, document, window, PROJECTS: [{ id: 'p', ruta: '/repo' }], localStorage: { getItem: () => null, setItem() {} }, alPintar: (f: () => void) => before.push(f), trasPintar() {}, pintarPronto() {}, esc: (s: string) => s, icon: () => '', crypto: { randomUUID: () => `pane-${++serial}` }, render: () => before.forEach((f) => f()) };
   new Function(...Object.keys(values), `${stripTypeScriptTypes(source)}; montarPaneles();`)(...Object.values(values));
   before.forEach((f) => f());
   ACT.chatsplit({ dataset: { direction: 'row' } });

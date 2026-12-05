@@ -1,0 +1,27 @@
+  ○ shell — now ships as a kit; resolving docker.io/sbx/shell:latest
+  ✓ workspace — Git repository at /private/tmp/filigranas-qa-v13/repos/beta
+
+SANDBOX
+  Name:       filigranas-qa-v13
+  Agent:      shell
+  Kit:        docker.io/sbx/shell@sha256:3e9ed180c84cd199bc7c80d0351a27cc9ef4d249fee63bb017c21fba7ababf1a
+  Workspace:  /private/tmp/filigranas-qa-v13/repos/beta (rw)
+  Image:      docker.io/sbx/shell@sha256:3e9ed180c84cd199bc7c80d0351a27cc9ef4d249fee63bb017c21fba7ababf1a
+  CPU:        2
+  Memory:     2g
+
+IMAGE
+  ○ image — checking…
+  ○ image — pulling…
+      3e9ed180c84c downloaded
+      aeaeb48f2a20 downloaded
+      7b05e9574804 downloaded
+      b94f5a6ae8e8 downloaded
+      3d0107536c6c downloaded
+      f2cd091a6afb downloaded
+      0a50a1052c91 downloaded  215.0 MB
+  ✓ image — ready
+  Remote:  sandbox-filigranas-qa-v13
+
+  ✓ Created sandbox filigranas-qa-v13
+      source /private/tmp/filigranas-qa-v13/repos/beta → /run/sandbox/source (ro)
