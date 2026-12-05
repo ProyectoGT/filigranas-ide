@@ -1337,6 +1337,182 @@ mockIPC(
         return { text: 'Delega la corrección de los hallazgos pendientes de la auditoría, ejecuta las pruebas afectadas y solicita una revisión independiente antes de preparar el commit.', provider: 'claude', model: 'claude-haiku-5-5' };
       case 'composer_cancel':
         return null;
+      case 'engineering_snapshot': {
+        const proj = String(a.project ?? ROOT);
+        const wsKey = String(a.workspaceKey ?? 'default');
+        const st = getMockEngineering(proj, wsKey);
+        return buildMockEngineeringSnapshot(st);
+      }
+      case 'engineering_set_mode': {
+        const proj = String(a.project ?? ROOT);
+        const wsKey = String(a.workspaceKey ?? 'default');
+        const st = getMockEngineering(proj, wsKey);
+        st.workspace.mode = String(a.mode ?? 'direct');
+        st.workspace.persisted = true;
+        st.workspace.updatedAt = Math.floor(Date.now() / 1000);
+        return { ...st.workspace };
+      }
+      case 'engineering_classify_risk': {
+        const paths = Array.isArray(a.changedPaths) ? (a.changedPaths as string[]) : [];
+        const critical = paths.some((p) => /auth|security|secret|db\.rs|approval|deploy|sandbox/i.test(p));
+        return {
+          profile: critical ? 'critical' : paths.length === 0 ? 'standard' : 'light',
+          deterministic: true,
+          uncertain: paths.length === 0,
+          reasons: [critical ? 'ruta crítica detectada (simulado)' : 'clasificación simulada'],
+        };
+      }
+      case 'engineering_set_risk_profile': {
+        const proj = String(a.project ?? ROOT);
+        const wsKey = String(a.workspaceKey ?? 'default');
+        const st = getMockEngineering(proj, wsKey);
+        st.workspace.riskProfile = String(a.profile ?? 'standard');
+        st.workspace.riskReason = String(a.reason ?? '');
+        st.workspace.persisted = true;
+        return { ...st.workspace };
+      }
+      case 'engineering_import_markdown': {
+        const proj = String(a.project ?? ROOT);
+        const md = String(a.markdown ?? '');
+        const st = getMockEngineering(proj, 'default');
+        const revNo = st.revisions.length + 1;
+        const revId = 100 + revNo;
+        const firstHeading = md.split('\n').find((l) => l.trim().startsWith('# '))?.replace(/^#\s+/, '').trim() || 'Propuesta importada';
+        const rev = {
+          id: revId,
+          contractId: 1,
+          parentRevisionId: st.activeRevisionId,
+          revisionNo: revNo,
+          status: 'proposed',
+          intent: firstHeading,
+          scopeIncluded: '',
+          scopeExcluded: '',
+          constraintsText: '',
+          riskProfile: 'standard',
+          sourceRef: String(a.sourceRef ?? 'workspace-input.md'),
+          sourceHash: 'mock-sha256',
+          createdBy: String(a.actorId ?? 'user'),
+          approvedBy: null,
+          approvedAt: null,
+          approvalReason: null,
+          createdAt: Math.floor(Date.now() / 1000),
+        };
+        st.revisions.unshift(rev);
+        for (const line of md.split('\n')) {
+          const t = line.trim();
+          if (t.startsWith('### REQ-')) {
+            const [key, ...rest] = t.slice(4).split(':');
+            st.requirements.push({
+              id: 200 + st.requirements.length + 1,
+              contractId: 1,
+              revisionId: revId,
+              reqKey: key.trim(),
+              title: rest.join(':').trim() || key.trim(),
+              description: '',
+              reqType: 'functional',
+              priority: 'P1',
+              definitionStatus: 'draft',
+              sourceAnchor: null,
+              criteria: [],
+              createdAt: Math.floor(Date.now() / 1000),
+            });
+          } else if (t.startsWith('- CRIT-') && st.requirements.length > 0) {
+            const [key, ...rest] = t.slice(2).split(':');
+            const last = st.requirements[st.requirements.length - 1];
+            last.criteria.push({
+              id: 300 + last.criteria.length + 1,
+              requirementId: last.id,
+              critKey: key.trim(),
+              description: rest.join(':').trim() || key.trim(),
+              kind: 'positive',
+              required: true,
+              verificationMethod: 'automated',
+            });
+          } else if (t.startsWith('### ADR-')) {
+            const [key, ...rest] = t.slice(4).split(':');
+            st.decisions.push({
+              id: 400 + st.decisions.length + 1,
+              contractId: 1,
+              revisionId: revId,
+              decisionKey: key.trim(),
+              title: rest.join(':').trim() || key.trim(),
+              context: '',
+              alternatives: '',
+              decision: '',
+              consequences: '',
+              status: 'proposed',
+              supersededBy: null,
+              decidedBy: null,
+              decidedAt: null,
+              createdAt: Math.floor(Date.now() / 1000),
+            });
+          }
+        }
+        return { revision: rev, importedRequirements: st.requirements.length, importedCriteria: 0, importedDecisions: st.decisions.length, duplicateKeys: [], untrustedWarnings: [], unparsedLines: 0 };
+      }
+      case 'engineering_approve_revision': {
+        const proj = String(a.project ?? ROOT);
+        const st = getMockEngineering(proj, 'default');
+        const rev = st.revisions.find((r) => r.id === Number(a.revisionId));
+        if (rev) {
+          for (const prev of st.revisions) if (prev.status === 'approved') prev.status = 'superseded';
+          rev.status = 'approved';
+          rev.approvedBy = String(a.actorId ?? 'user');
+          rev.approvedAt = Math.floor(Date.now() / 1000);
+          st.activeRevisionId = rev.id;
+          for (const req of st.requirements) if (req.revisionId === rev.id) req.definitionStatus = 'approved';
+        }
+        return rev ?? null;
+      }
+      case 'engineering_export_markdown': {
+        const proj = String(a.project ?? ROOT);
+        const st = getMockEngineering(proj, 'default');
+        const rev = st.revisions.find((r) => r.id === Number(a.revisionId)) ?? st.revisions[0];
+        return rev ? `# ${rev.intent}\n\n- Revisión: R${rev.revisionNo} (estado: \`${rev.status}\`)\n` : '# Sin contrato\n';
+      }
+      case 'engineering_detect_drift':
+        return { revisionId: Number(a.revisionId ?? 0), orphanTaskIds: [], unassignedRequirementKeys: [], uncoveredCriterionKeys: [] };
+      case 'engineering_evaluate_gate': {
+        const wt = String(a.worktreeState ?? 'clean');
+        const sha = String(a.candidateSha ?? '84ab176');
+        return {
+          project: String(a.project ?? ROOT),
+          revisionId: Number(a.revisionId ?? 0),
+          candidateSha: sha,
+          worktreeState: wt,
+          gateStatus: wt === 'dirty' ? 'preliminary_dirty' : 'blocked',
+          deliverable: false,
+          counters: { totalCriteria: 0, requiredCriteria: 0, passed: 0, failed: 0, partial: 0, blocked: 0, stale: 0, notRun: 0, notApplicableJustified: 0 },
+          criteria: [],
+          blockingReasons: [wt === 'dirty' ? 'árbol de trabajo sucio: gate preliminar' : 'sin evidencias ejecutadas en modo simulado'],
+        };
+      }
+      case 'engineering_scan_brownfield':
+        return {
+          project: String(a.project ?? ROOT),
+          observedFacts: ['manifiesto detectado: package.json', 'repositorio Git presente'],
+          detectedDocs: ['README.md'],
+          detectedTestDirs: ['tests'],
+          detectedCiFiles: [],
+          unknownHistoricalDecisions: ['la documentación existente puede divergir del código real; requiere reconciliación manual'],
+        };
+      case 'engineering_delivery_readiness': {
+        const wt = String(a.worktreeState ?? 'clean');
+        const sha = String(a.candidateSha ?? '84ab176');
+        return {
+          project: String(a.project ?? ROOT),
+          candidateSha: sha,
+          worktreeState: wt,
+          engineeringActive: true,
+          gate: null,
+          crossReviewStatus: 'approved',
+          readyForTechnicalAcceptance: wt === 'clean',
+          mergeAuthorized: false,
+          publishAuthorized: false,
+          deployAuthorized: false,
+          blockingReasons: wt === 'dirty' ? ['árbol de trabajo sucio'] : [],
+        };
+      }
       default:
         console.warn('[mock] comando sin simular:', cmd, args);
         return null;
@@ -1582,4 +1758,74 @@ function mockPng(seed: number) {
   g.fillStyle = seed % 2 ? '#2b5fd9' : '#3a3f4b';
   const h = seed % 2 ? 60 : 44; g.fillRect(480, 440, 320, h);
   return c.toDataURL('image/png').split(',')[1];
+}
+
+type MockEngState = {
+  workspace: {
+    project: string;
+    workspaceKey: string;
+    mode: string;
+    riskProfile: string;
+    riskReason: string;
+    updatedBy: string;
+    updatedAt: number;
+    persisted: boolean;
+  };
+  activeRevisionId: number | null;
+  revisions: any[];
+  requirements: any[];
+  decisions: any[];
+};
+
+const mockEngineeringStore = new Map<string, MockEngState>();
+
+function getMockEngineering(project: string, workspaceKey: string): MockEngState {
+  const k = `${project}::${workspaceKey}`;
+  let st = mockEngineeringStore.get(k);
+  if (!st) {
+    st = {
+      workspace: {
+        project,
+        workspaceKey,
+        mode: 'direct',
+        riskProfile: 'light',
+        riskReason: '',
+        updatedBy: 'system',
+        updatedAt: 0,
+        persisted: false,
+      },
+      activeRevisionId: null,
+      revisions: [],
+      requirements: [],
+      decisions: [],
+    };
+    mockEngineeringStore.set(k, st);
+  }
+  return st;
+}
+
+function buildMockEngineeringSnapshot(st: MockEngState) {
+  const activeRevision = st.revisions.find((r) => r.id === st.activeRevisionId) ?? null;
+  const targetRevId = activeRevision?.id ?? st.revisions[0]?.id ?? null;
+  const reqs = targetRevId ? st.requirements.filter((r) => r.revisionId === targetRevId) : [];
+  const totalCriteria = reqs.reduce((acc, r) => acc + r.criteria.length, 0);
+  const requiredCriteria = reqs.reduce((acc, r) => acc + r.criteria.filter((c: any) => c.required).length, 0);
+  return {
+    workspace: { ...st.workspace },
+    contract: st.revisions.length ? { id: 1, project: st.workspace.project, title: 'Contrato simulado', activeRevisionId: st.activeRevisionId, createdAt: 0, updatedAt: 0 } : null,
+    activeRevision,
+    revisions: [...st.revisions],
+    requirements: reqs,
+    decisions: [...st.decisions],
+    counters: {
+      totalRevisions: st.revisions.length,
+      hasApprovedBaseline: activeRevision !== null,
+      totalRequirements: reqs.length,
+      approvedRequirements: reqs.filter((r) => r.definitionStatus === 'approved').length,
+      totalCriteria,
+      requiredCriteria,
+      acceptedDecisions: st.decisions.filter((d) => d.status === 'accepted').length,
+      proposedDecisions: st.decisions.filter((d) => d.status === 'proposed').length,
+    },
+  };
 }

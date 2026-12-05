@@ -12,6 +12,7 @@ import { pintarPronto } from './ciclo';
 type Panel = { t: string; ctx: string; i: string; act: string; sesion?: boolean };
 
 const PANELES: Panel[] = [
+  { t: 'Ingeniería agéntica', ctx: 'Proyecto · modo, baseline, requisitos, ADRs y gates', i: 'shield', act: 'abrirIngenieria', sesion: true },
   { t: 'Resumen de turnos', ctx: 'Sesión actual · turnos agrupados por agente', i: 'list', act: 'resumenTurnos', sesion: true },
   { t: 'Cola de turnos', ctx: 'Proyecto · editar, pausar y reanudar envíos', i: 'queue', act: 'abrirColaTurnos', sesion: true },
   { t: 'Revisión cruzada', ctx: 'Proyecto · otro motor revisa un commit concreto', i: 'review', act: 'abrirRevisionCruzada', sesion: true },

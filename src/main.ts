@@ -37,6 +37,7 @@ import { montarObjetivos } from './puente/objetivos';
 import { montarBorradores } from './puente/borradores';
 import { montarSeleccion } from './puente/seleccion';
 import { montarV13 } from './puente/v13';
+import { montarIngenieria } from './puente/ingenieria';
 import { montarConsolidacion } from './puente/consolidacion';
 
 const html = document.documentElement;
@@ -103,6 +104,7 @@ async function arrancar() {
   montarSeleccion();
   montarObjetivos();
   montarV13();
+  montarIngenieria();
   montarConsolidacion();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
