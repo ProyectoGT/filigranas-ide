@@ -53,14 +53,14 @@ mod macos_interaction {
         #[test]
         fn silent_access_disables_dialogs_and_restores_state_on_error() {
             // Only inspect the process flag: no personal Keychain item is read.
-            let result = (|| -> Result<(), u8> {
+            fn fail_after_access() -> Result<(), u8> {
                 let access = SilentAccess::acquire().unwrap();
                 let mut during = 1;
                 assert_eq!(unsafe { SecKeychainGetUserInteractionAllowed(&mut during) }, 0);
                 assert_eq!(during, 0);
                 Err(access.previous)
-            })();
-            let before = result.unwrap_err();
+            }
+            let before = fail_after_access().unwrap_err();
             let _lock = ACCESS.lock().unwrap();
             let mut after = 0;
             assert_eq!(unsafe { SecKeychainGetUserInteractionAllowed(&mut after) }, 0);
