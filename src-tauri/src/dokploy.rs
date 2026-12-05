@@ -42,7 +42,25 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            consumed_at  INTEGER
          );",
     )?;
-    crate::db::add_columns(conn, "dokploy_deployments", &[("provider_deployment_id", "TEXT")])
+    crate::db::add_columns(
+        conn,
+        "dokploy_approvals",
+        &[
+            ("target_app_id", "TEXT NOT NULL DEFAULT ''"),
+            ("target_endpoint_url", "TEXT NOT NULL DEFAULT ''"),
+            ("target_environment", "TEXT NOT NULL DEFAULT ''"),
+        ],
+    )?;
+    crate::db::add_columns(
+        conn,
+        "dokploy_deployments",
+        &[
+            ("provider_deployment_id", "TEXT"),
+            ("target_app_id", "TEXT NOT NULL DEFAULT ''"),
+            ("target_endpoint_url", "TEXT NOT NULL DEFAULT ''"),
+            ("target_environment", "TEXT NOT NULL DEFAULT ''"),
+        ],
+    )
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -87,7 +105,8 @@ fn sha256_hex(input: &str) -> String {
     format!("{:x}", h.finalize())
 }
 
-/// Emite un token de aprobación de un solo uso ligado a `(link_id, action, revision_sha)` (DP-02/DP-04).
+/// Emite un token de aprobación de un solo uso ligado al destino inmutable
+/// `(link_id, app_id, endpoint_url, environment, action, revision_sha)` (DP-02/DP-04).
 pub fn grant_dokploy_approval(
     conn: &Connection,
     link_id: i64,
@@ -95,7 +114,7 @@ pub fn grant_dokploy_approval(
     revision_sha: &str,
     ttl_secs: i64,
 ) -> CmdResult<DokployApprovalGrant> {
-    let _ = read_link(conn, link_id)?;
+    let link = read_link(conn, link_id)?;
     if !matches!(action, "deploy" | "rollback") {
         return Err("acción Dokploy no válida (deploy o rollback)".into());
     }
@@ -109,9 +128,9 @@ pub fn grant_dokploy_approval(
     let token = format!("dkapp-{}", uuid::Uuid::new_v4());
     let hash = sha256_hex(&token);
     conn.execute(
-        "INSERT INTO dokploy_approvals(token_hash, link_id, action, revision_sha, expires_at)
-         VALUES(?1, ?2, ?3, ?4, ?5)",
-        params![hash, link_id, action, sha, expires_at],
+        "INSERT INTO dokploy_approvals(token_hash, link_id, action, revision_sha, target_app_id, target_endpoint_url, target_environment, expires_at)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
+        params![hash, link_id, action, sha, link.app_id, link.endpoint_url, link.environment, expires_at],
     )
     .map_err(err)?;
     Ok(DokployApprovalGrant {
@@ -125,7 +144,7 @@ pub fn grant_dokploy_approval(
 
 fn consume_dokploy_approval(
     conn: &Connection,
-    link_id: i64,
+    link: &DokployLink,
     action: &str,
     revision_sha: &str,
     raw_token: Option<&str>,
@@ -136,12 +155,32 @@ fn consume_dokploy_approval(
         .filter(|t| !t.is_empty())
         .ok_or_else(|| format!("{err_prefix}: se requiere token de aprobación emitido por el backend"))?;
     let hash = sha256_hex(tok);
+    // Comprobar primero si el token existe para este link pero el destino (app_id/endpoint/environment) mutó.
+    let target_row: Option<(String, String, String)> = conn
+        .query_row(
+            "SELECT target_app_id, target_endpoint_url, target_environment FROM dokploy_approvals
+             WHERE token_hash = ?1 AND link_id = ?2 AND action = ?3 AND revision_sha = ?4
+               AND consumed_at IS NULL AND expires_at >= unixepoch()",
+            params![hash, link.id, action, revision_sha],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    if let Some((t_app, t_url, t_env)) = target_row {
+        if t_app != link.app_id || t_url != link.endpoint_url || t_env != link.environment {
+            return Err(format!(
+                "dokploy_target_mutated: el destino cambió tras aprobar (esperado {t_app}@{t_url} [{t_env}], actual {}@{} [{}])",
+                link.app_id, link.endpoint_url, link.environment
+            ));
+        }
+    }
     let consumed = conn
         .execute(
             "UPDATE dokploy_approvals SET consumed_at = unixepoch()
              WHERE token_hash = ?1 AND link_id = ?2 AND action = ?3 AND revision_sha = ?4
+               AND target_app_id = ?5 AND target_endpoint_url = ?6 AND target_environment = ?7
                AND consumed_at IS NULL AND expires_at >= unixepoch()",
-            params![hash, link_id, action, revision_sha],
+            params![hash, link.id, action, revision_sha, link.app_id, link.endpoint_url, link.environment],
         )
         .map_err(err)?;
     if consumed != 1 {
@@ -227,15 +266,15 @@ pub fn plan_deploy(
         return Err("revisionSha inválida para despliegue".into());
     }
     let prod_approved = if link.environment == "production" {
-        consume_dokploy_approval(conn, link_id, "deploy", sha, approval_token, "dokploy_production_gate_required")?;
+        consume_dokploy_approval(conn, &link, "deploy", sha, approval_token, "dokploy_production_gate_required")?;
         true
     } else {
         false
     };
     conn.execute(
-        "INSERT INTO dokploy_deployments(link_id, revision_sha, image_digest, action, status, production_gate_approved)
-         VALUES(?1, ?2, ?3, 'deploy', 'planned', ?4)",
-        params![link_id, sha, image_digest, i64::from(prod_approved)],
+        "INSERT INTO dokploy_deployments(link_id, revision_sha, image_digest, action, status, production_gate_approved, target_app_id, target_endpoint_url, target_environment)
+         VALUES(?1, ?2, ?3, 'deploy', 'planned', ?4, ?5, ?6, ?7)",
+        params![link_id, sha, image_digest, i64::from(prod_approved), link.app_id, link.endpoint_url, link.environment],
     )
     .map_err(err)?;
     read_deployment(conn, conn.last_insert_rowid())
@@ -249,7 +288,7 @@ pub fn plan_rollback(
     approval_token: Option<&str>,
     restore_db_or_volumes: bool,
 ) -> CmdResult<DokployDeployment> {
-    let _ = read_link(conn, link_id)?;
+    let link = read_link(conn, link_id)?;
     if restore_db_or_volumes {
         return Err("dokploy_db_restore_forbidden: nunca se restauran bases de datos o volúmenes automáticamente".into());
     }
@@ -257,11 +296,11 @@ pub fn plan_rollback(
     if sha.len() < 7 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("targetRevisionSha inválida para rollback".into());
     }
-    consume_dokploy_approval(conn, link_id, "rollback", sha, approval_token, "dokploy_rollback_auth_required")?;
+    consume_dokploy_approval(conn, &link, "rollback", sha, approval_token, "dokploy_rollback_auth_required")?;
     conn.execute(
-        "INSERT INTO dokploy_deployments(link_id, revision_sha, action, status, production_gate_approved)
-         VALUES(?1, ?2, 'rollback', 'planned', 1)",
-        params![link_id, sha],
+        "INSERT INTO dokploy_deployments(link_id, revision_sha, action, status, production_gate_approved, target_app_id, target_endpoint_url, target_environment)
+         VALUES(?1, ?2, 'rollback', 'planned', 1, ?3, ?4, ?5)",
+        params![link_id, sha, link.app_id, link.endpoint_url, link.environment],
     )
     .map_err(err)?;
     read_deployment(conn, conn.last_insert_rowid())
@@ -365,6 +404,25 @@ fn curl_get_json_authed(url: &str, api_key: &str) -> Result<(u16, String), Strin
 /// Una respuesta HTTP 2xx solo confirma aceptación (`running`); NUNCA marca `verified`
 /// hasta comprobar la finalización efectiva, el estado del servicio y la correspondencia
 /// exacta con el SHA/digest autorizado vía `verify_deployment_via_api`.
+/// Verifica que el destino del link (`app_id`, `endpoint_url`, `environment`) no haya mutado
+/// desde que se creó el plan/despliegue (DP-01..04).
+pub fn assert_deployment_target_immutable(conn: &Connection, deployment_id: i64, link: &DokployLink) -> CmdResult<()> {
+    let snap: (String, String, String) = conn
+        .query_row(
+            "SELECT target_app_id, target_endpoint_url, target_environment FROM dokploy_deployments WHERE id = ?1",
+            [deployment_id],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .map_err(err)?;
+    if !snap.0.is_empty() && (snap.0 != link.app_id || snap.1 != link.endpoint_url || snap.2 != link.environment) {
+        return Err(format!(
+            "dokploy_target_mutated: el vínculo cambió tras planificar (esperado {}@{} [{}], actual {}@{} [{}])",
+            snap.0, snap.1, snap.2, link.app_id, link.endpoint_url, link.environment
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 pub fn execute_deployment_via_api(
     conn: &Connection,
@@ -380,6 +438,7 @@ pub fn execute_deployment_via_api(
         return Err(format!("dokploy_invalid_state: esperado planned, actual {}", dep.status));
     }
     let link = read_link(conn, dep.link_id)?;
+    assert_deployment_target_immutable(conn, deployment_id, &link)?;
     if link.environment == "production" && !dep.production_gate_approved {
         return Err("dokploy_production_gate_required: producción exige aprobación explícita separada".into());
     }
@@ -465,6 +524,7 @@ pub fn verify_deployment_via_api(
         ));
     }
     let link = read_link(conn, dep.link_id)?;
+    assert_deployment_target_immutable(conn, deployment_id, &link)?;
     let status_url = format!(
         "{}/api/application.one?applicationId={}",
         link.endpoint_url.trim_end_matches('/'),
@@ -631,6 +691,7 @@ pub async fn dokploy_deploy_execute(
                 return Err(format!("dokploy_invalid_state: esperado planned, actual {}", dep.status));
             }
             let link = read_link(&conn, dep.link_id)?;
+            assert_deployment_target_immutable(&conn, deployment_id, &link)?;
             if link.environment == "production" && !dep.production_gate_approved {
                 return Err("dokploy_production_gate_required: producción exige aprobación explícita separada".into());
             }
@@ -724,6 +785,7 @@ pub async fn dokploy_deploy_verify(
                 ));
             }
             let link = read_link(&conn, dep.link_id)?;
+            assert_deployment_target_immutable(&conn, deployment_id, &link)?;
             let status_url = format!(
                 "{}/api/application.one?applicationId={}",
                 link.endpoint_url.trim_end_matches('/'),
@@ -1017,5 +1079,62 @@ mod tests {
         assert_eq!(read_deployment(&conn, d4.id).unwrap().status, "uncertain");
 
         server.join().unwrap();
+    }
+
+    #[test]
+    fn mutating_dokploy_target_invalidates_approval_plan_execution_and_verification() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let prod = save_link(
+            &conn,
+            "/repo/a",
+            LinkDokployInput {
+                project: "/repo/a".into(),
+                environment: "production".into(),
+                app_id: "app-prod-1".into(),
+                endpoint_url: "https://dokploy-1.internal".into(),
+                auto_deploy_detected: Some(false),
+            },
+        )
+        .unwrap();
+
+        // 1. Cambio de app_id ANTES de planificar invalida aprobación previa.
+        let grant1 = grant_dokploy_approval(&conn, prod.id, "deploy", "abcdef1234", 120).unwrap();
+        save_link(
+            &conn,
+            "/repo/a",
+            LinkDokployInput {
+                project: "/repo/a".into(),
+                environment: "production".into(),
+                app_id: "app-prod-CHANGED".into(),
+                endpoint_url: "https://dokploy-1.internal".into(),
+                auto_deploy_detected: Some(false),
+            },
+        )
+        .unwrap();
+        let err_plan = plan_deploy(&conn, prod.id, "abcdef1234", None, Some(&grant1.token)).unwrap_err();
+        assert!(err_plan.starts_with("dokploy_target_mutated:"), "{err_plan}");
+
+        // 2. Cambio de endpoint ANTES de ejecutar bloquea ejecución.
+        let grant2 = grant_dokploy_approval(&conn, prod.id, "deploy", "abcdef1234", 120).unwrap();
+        let dep = plan_deploy(&conn, prod.id, "abcdef1234", None, Some(&grant2.token)).unwrap();
+        save_link(
+            &conn,
+            "/repo/a",
+            LinkDokployInput {
+                project: "/repo/a".into(),
+                environment: "production".into(),
+                app_id: "app-prod-CHANGED".into(),
+                endpoint_url: "https://dokploy-EVIL.internal".into(),
+                auto_deploy_detected: Some(false),
+            },
+        )
+        .unwrap();
+        let err_exec = execute_deployment_via_api(&conn, dep.id, "tok").unwrap_err();
+        assert!(err_exec.starts_with("dokploy_target_mutated:"), "{err_exec}");
+
+        // 3. Cambio de destino ANTES de verificar bloquea verificación.
+        conn.execute("UPDATE dokploy_deployments SET status = 'running' WHERE id = ?1", [dep.id]).unwrap();
+        let err_ver = verify_deployment_via_api(&conn, dep.id, "tok", None).unwrap_err();
+        assert!(err_ver.starts_with("dokploy_target_mutated:"), "{err_ver}");
     }
 }

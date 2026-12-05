@@ -313,7 +313,16 @@ pub fn control_session(conn: &Connection, id: i64, action: &str) -> CmdResult<Qa
     if updated != 1 {
         return Err("sesión QA no encontrada".into());
     }
-    read_session(conn, id)
+    let session = read_session(conn, id)?;
+    if action == "take_control" {
+        // Tomar control sobre la vista invalida generaciones de sesiones competidoras sobre el mismo WebView/proyecto.
+        let _ = conn.execute(
+            "UPDATE qa_sessions SET lease_generation = lease_generation + 1, updated_at = unixepoch()
+             WHERE project = ?1 AND id != ?2",
+            params![session.project, id],
+        );
+    }
+    Ok(session)
 }
 
 /// Comprueba si el agente tiene permiso real para ejecutar una acción en la página (QA-02, QA-06).
@@ -324,6 +333,20 @@ pub fn authorize_agent_action(conn: &Connection, check: &QaActionCheck) -> CmdRe
             "qa_lease_denied: el agente no tiene control activo (holder={}, status={})",
             session.lease_holder, session.status
         ));
+    }
+    // Ningún agente puede operar sobre un WebView/proyecto donde el usuario haya tomado control en otra sesión.
+    let competing_user_control: bool = conn
+        .query_row(
+            "SELECT EXISTS(
+                SELECT 1 FROM qa_sessions
+                WHERE project = ?1 AND id != ?2 AND (lease_holder = 'user' OR status = 'user_control')
+            )",
+            params![session.project, session.id],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    if competing_user_control {
+        return Err("qa_webview_user_control_active: el usuario tiene control activo sobre el WebView de este proyecto".into());
     }
     if check.touches_auth_or_captcha {
         return Err("qa_auth_gate_blocked: prohibido evadir login, MFA o CAPTCHA; cede control al usuario".into());
@@ -492,6 +515,26 @@ mod tests {
         )
         .unwrap_err();
         assert!(denied.starts_with("qa_lease_denied:"), "{denied}");
+
+        // Una segunda sesión QA sobre el mismo proyecto/WebView queda bloqueada si el usuario tomó control en la primera.
+        let s2 = open_session(&conn, "/repo/a", "ws-2", "preview", &["http://127.0.0.1:1473".into()]).unwrap();
+        let err_comp = authorize_agent_action(
+            &conn,
+            &QaActionCheck {
+                session_id: s2.id,
+                url: "http://127.0.0.1:1473/dashboard".into(),
+                mutating: false,
+                mutating_authorized: false,
+                touches_auth_or_captcha: false,
+                actor_id: None,
+                action_kind: None,
+                target_selector: None,
+                params_json: None,
+                approval_token: None,
+            },
+        )
+        .unwrap_err();
+        assert!(err_comp.starts_with("qa_webview_user_control_active:"), "{err_comp}");
     }
 
     #[test]
