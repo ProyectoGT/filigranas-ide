@@ -26,7 +26,7 @@
 | `GAE-1` | AE1 · Contrato vivo | `GAE-0` + `G1` (`48134ab`) | **verificado (núcleo local)** | `engineering.rs`, `src/ipc.ts`, `9/9` tests `engineering::`, `12/12` tests `db::` |
 | `GAE-2` | AE2 · Flujo real | `GAE-1` + `G3/G4/GA` local | **verificado (núcleo local + `delegate.rs`)** | `engineering_flow.rs`, `delegate.rs` (`preflight_delegation`), `src/ipc.ts`, `4/4` tests `engineering_flow::` |
 | `GAE-3` | AE3 · Evidencia y aceptación | `GAE-2` + `approval.rs`/`larry.rs` | **verificado (núcleo local + `cross_reviews`)** | `engineering_evidence.rs` (`delivery_readiness`), `src/ipc.ts`, `3/3` tests `engineering_evidence::` |
-| `GAE-4` | AE4 · Producto integrado | `GAE-3` + dirección visual Contraluz | **implementado parcial (sin recorrido nativo)** | `src/engineeringView.ts`, `src/puente/ingenieria.ts`, `src/mock.ts`, `consolidacion.ts`, `main.ts`, `tests/engineering.test.ts` (`139/139` TS + `pnpm build` + `cargo clippy --lib -- -D warnings` OK); falta recorrido visual en app nativa |
+| `GAE-4` | AE4 · Producto integrado | `GAE-3` + dirección visual Contraluz | **implementado (falta recorrido nativo)** | Panel operativo de 4 pestañas (`Alcance`, `Decisiones`, `Autonomía`, `Evidencias y gate`) en `src/puente/ingenieria.ts` + `src/engineeringView.ts` + `src/mock.ts` + `tests/engineering.test.ts` (`140/140` TS + `pnpm build` OK); falta verificación visual en app macOS nativa |
 | `GAE-5` | AE5 · Piloto y cierre | `GAE-4` + gates v1.3 aplicables | **pendiente** | Requiere auditoría independiente, recorrido nativo y pilotos con agentes reales |
 
 ## 3. Mapa de requisitos (`AE-01`–`AE-36`)

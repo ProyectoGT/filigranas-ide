@@ -21,6 +21,17 @@ export type GateSummaryInput = {
   };
 };
 
+export type AutonomyPolicyView = {
+  allowOrdinaryChanges: boolean;
+  allowTests: boolean;
+  requireApprovalForCritical: boolean;
+  requireApprovalForScope: boolean;
+  requireApprovalForDelivery: boolean;
+  maxBudgetCents: number | null;
+  paused: boolean;
+  revokedAt: number | null;
+};
+
 export const MODE_LABELS: Record<EngineeringMode, string> = {
   exploration: 'Exploración',
   direct: 'Desarrollo directo',
@@ -31,6 +42,19 @@ export const RISK_LABELS: Record<RiskProfile, string> = {
   light: 'Ligero',
   standard: 'Estándar',
   critical: 'Crítico',
+};
+
+export const DECISION_STATUS_LABELS: Record<string, string> = {
+  proposed: 'Propuesta',
+  accepted: 'Aceptada',
+  rejected: 'Rechazada',
+  superseded: 'Supersedida',
+};
+
+export const GATE_STATUS_LABELS: Record<string, string> = {
+  ready: 'Lista para aceptación técnica',
+  blocked: 'Bloqueada',
+  preliminary_dirty: 'Preliminar (árbol sucio)',
 };
 
 /** En modo directo la superficie de Ingeniería permanece oculta salvo escalado a Crítico (AE-33 v1.1). */
@@ -61,6 +85,54 @@ export function summarizeEngineeringSnapshot(snap: EngineeringSnapshot): {
   const c = snap.counters;
   const countsLine = `${c.approvedRequirements}/${c.totalRequirements} requisitos aprobados · ${c.requiredCriteria} criterios obligatorios · ${c.acceptedDecisions} ADRs aceptadas`;
   return { modeLabel, riskLabel, showRiskBadge, baselineLabel, countsLine };
+}
+
+export function summarizeAutonomyPolicy(policy: AutonomyPolicyView): string {
+  if (policy.revokedAt !== null) {
+    return 'Revocada: toda delegación automática bloqueada hasta nueva autorización.';
+  }
+  if (policy.paused) {
+    return 'Pausada manualmente: nuevas acciones automáticas detenidas.';
+  }
+  const delegated: string[] = [];
+  if (policy.allowOrdinaryChanges) delegated.push('cambios ordinarios');
+  if (policy.allowTests) delegated.push('pruebas');
+  const gated: string[] = [];
+  if (policy.requireApprovalForCritical) gated.push('críticos');
+  if (policy.requireApprovalForScope) gated.push('alcance');
+  if (policy.requireApprovalForDelivery) gated.push('entrega');
+  const budget = policy.maxBudgetCents !== null ? ` · tope ${policy.maxBudgetCents}c` : '';
+  return `Activa · delegado: ${delegated.join(', ') || 'nada'} · exige decisión: ${gated.join(', ') || 'ninguno'}${budget}.`;
+}
+
+export function formatGateReport(gate: GateSummaryInput): string {
+  const label = GATE_STATUS_LABELS[gate.gateStatus] ?? gate.gateStatus;
+  const c = gate.counters;
+  const head = `${label} · SHA ${gate.candidateSha.slice(0, 7)} (${gate.worktreeState}) · ${c.passed}/${c.totalCriteria} ok (fallos: ${c.failed}, parciales: ${c.partial}, bloqueados: ${c.blocked}, obsoletos: ${c.stale}, sin ejecutar: ${c.notRun}, N/A: ${c.notApplicableJustified})`;
+  if (gate.blockingReasons.length === 0) return head;
+  return `${head}\nBloqueos: ${gate.blockingReasons.join('; ')}`;
+}
+
+/** Valida de forma determinista si se puede enviar una aceptación de candidata (AE-26, AE-34). */
+export function canAcceptCandidate(
+  gate: GateSummaryInput | null,
+  partialScope: boolean,
+  scopeNote: string,
+): { allowed: boolean; reason: string } {
+  if (!gate) return { allowed: false, reason: 'Evalúa el gate sobre un SHA candidato primero.' };
+  if (gate.worktreeState === 'dirty' || gate.gateStatus === 'preliminary_dirty') {
+    return { allowed: false, reason: 'Un árbol sucio nunca puede aceptarse como candidata entregable.' };
+  }
+  if (gate.deliverable) {
+    return { allowed: true, reason: 'Gate completo superado; merge/publicación/despliegue siguen separados.' };
+  }
+  if (partialScope && scopeNote.trim().length > 0) {
+    return { allowed: true, reason: 'Aceptación parcial explícita con limitaciones documentadas.' };
+  }
+  return {
+    allowed: false,
+    reason: 'Gate bloqueado: resuelve los bloqueos o marca alcance parcial con nota explícita.',
+  };
 }
 
 /**

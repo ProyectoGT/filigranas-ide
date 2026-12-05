@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 
 import {
   answerEngineeringQuery,
+  canAcceptCandidate,
+  formatGateReport,
   shouldShowEngineeringByDefault,
   shouldShowRiskBadge,
+  summarizeAutonomyPolicy,
   summarizeEngineeringSnapshot,
 } from '../src/engineeringView.ts';
 import type { EngineeringSnapshot } from '../src/ipc.ts';
@@ -143,4 +146,52 @@ test('AE-T45: consultas deterministas responden con revisiones reales y sin inve
   });
   assert.match(dirtyGate, /árbol sucio/i);
   assert.match(dirtyGate, /commit limpio/i);
+});
+
+test('AE-34/AE-26: autonomía, formato de gate y guarda de aceptación parcial', () => {
+  assert.match(
+    summarizeAutonomyPolicy({
+      allowOrdinaryChanges: true,
+      allowTests: true,
+      requireApprovalForCritical: true,
+      requireApprovalForScope: true,
+      requireApprovalForDelivery: true,
+      maxBudgetCents: 500,
+      paused: false,
+      revokedAt: null,
+    }),
+    /Activa.*tope 500c/,
+  );
+  assert.match(
+    summarizeAutonomyPolicy({
+      allowOrdinaryChanges: true,
+      allowTests: true,
+      requireApprovalForCritical: true,
+      requireApprovalForScope: true,
+      requireApprovalForDelivery: true,
+      maxBudgetCents: null,
+      paused: true,
+      revokedAt: 123,
+    }),
+    /Revocada/,
+  );
+
+  const dirtyGate = {
+    gateStatus: 'preliminary_dirty',
+    deliverable: false,
+    candidateSha: 'abcdef123',
+    worktreeState: 'dirty',
+    blockingReasons: ['árbol sucio'],
+    counters: { totalCriteria: 2, requiredCriteria: 2, passed: 2, failed: 0, partial: 0, blocked: 0, stale: 0, notRun: 0, notApplicableJustified: 0 },
+  };
+  assert.equal(canAcceptCandidate(dirtyGate, true, 'nota').allowed, false);
+  assert.match(formatGateReport(dirtyGate), /Preliminar \(árbol sucio\)/);
+
+  const blockedGate = { ...dirtyGate, gateStatus: 'blocked', worktreeState: 'clean', blockingReasons: ['proveedor externo bloqueado'] };
+  assert.equal(canAcceptCandidate(blockedGate, false, '').allowed, false);
+  assert.equal(canAcceptCandidate(blockedGate, true, '   ').allowed, false);
+  assert.equal(canAcceptCandidate(blockedGate, true, 'Proveedor externo deshabilitado').allowed, true);
+
+  const readyGate = { ...blockedGate, gateStatus: 'ready', deliverable: true, blockingReasons: [] };
+  assert.equal(canAcceptCandidate(readyGate, false, '').allowed, true);
 });

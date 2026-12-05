@@ -1513,6 +1513,134 @@ mockIPC(
           blockingReasons: wt === 'dirty' ? ['árbol de trabajo sucio'] : [],
         };
       }
+      case 'engineering_create_revision': {
+        const inp = (a.input ?? {}) as Record<string, any>;
+        const st = getMockEngineering(String(inp.project ?? ROOT), 'default');
+        const revNo = st.revisions.length + 1;
+        const rev = {
+          id: 100 + revNo,
+          contractId: 1,
+          parentRevisionId: st.activeRevisionId,
+          revisionNo: revNo,
+          status: String(inp.status ?? 'draft'),
+          intent: String(inp.intent ?? 'Nueva revisión'),
+          scopeIncluded: String(inp.scopeIncluded ?? ''),
+          scopeExcluded: String(inp.scopeExcluded ?? ''),
+          constraintsText: String(inp.constraintsText ?? ''),
+          riskProfile: String(inp.riskProfile ?? 'standard'),
+          sourceRef: null,
+          sourceHash: null,
+          createdBy: 'user',
+          approvedBy: null,
+          approvedAt: null,
+          approvalReason: null,
+          createdAt: Math.floor(Date.now() / 1000),
+        };
+        st.revisions.unshift(rev);
+        return rev;
+      }
+      case 'engineering_upsert_requirement': {
+        const inp = (a.input ?? {}) as Record<string, any>;
+        const st = getMockEngineering(String(inp.project ?? ROOT), 'default');
+        const req = {
+          id: 200 + st.requirements.length + 1,
+          contractId: 1,
+          revisionId: Number(inp.revisionId),
+          reqKey: String(inp.reqKey ?? 'REQ-1'),
+          title: String(inp.title ?? 'Requisito'),
+          description: String(inp.description ?? ''),
+          reqType: String(inp.reqType ?? 'functional'),
+          priority: String(inp.priority ?? 'P1'),
+          definitionStatus: 'draft',
+          sourceAnchor: null,
+          criteria: [],
+          createdAt: Math.floor(Date.now() / 1000),
+        };
+        st.requirements.push(req);
+        return req;
+      }
+      case 'engineering_upsert_criterion': {
+        const inp = (a.input ?? {}) as Record<string, any>;
+        const st = getMockEngineering(String(inp.project ?? ROOT), 'default');
+        const req = st.requirements.find((r) => r.id === Number(inp.requirementId));
+        const crit = {
+          id: 300 + (req ? req.criteria.length : 0) + 1,
+          requirementId: Number(inp.requirementId),
+          critKey: String(inp.critKey ?? 'CRIT-1'),
+          description: String(inp.description ?? ''),
+          kind: String(inp.kind ?? 'positive'),
+          required: inp.required ?? true,
+          verificationMethod: 'automated',
+        };
+        if (req) req.criteria.push(crit);
+        return crit;
+      }
+      case 'engineering_save_decision': {
+        const inp = (a.input ?? {}) as Record<string, any>;
+        const st = getMockEngineering(String(inp.project ?? ROOT), 'default');
+        const dec = {
+          id: 400 + st.decisions.length + 1,
+          contractId: 1,
+          revisionId: inp.revisionId ?? null,
+          decisionKey: String(inp.decisionKey ?? 'ADR-1'),
+          title: String(inp.title ?? 'Decisión'),
+          context: String(inp.context ?? ''),
+          alternatives: String(inp.alternatives ?? ''),
+          decision: String(inp.decision ?? ''),
+          consequences: String(inp.consequences ?? ''),
+          status: 'proposed',
+          supersededBy: null,
+          decidedBy: null,
+          decidedAt: null,
+          createdAt: Math.floor(Date.now() / 1000),
+        };
+        st.decisions.push(dec);
+        return dec;
+      }
+      case 'engineering_resolve_decision': {
+        const st = getMockEngineering(String(a.project ?? ROOT), 'default');
+        const dec = st.decisions.find((d) => d.id === Number(a.decisionId));
+        if (dec) dec.status = String(a.status ?? 'accepted');
+        return dec ?? null;
+      }
+      case 'engineering_get_autonomy_policy': {
+        const st = getMockEngineering(String(a.project ?? ROOT), String(a.workspaceKey ?? 'default'));
+        return st.policy;
+      }
+      case 'engineering_save_autonomy_policy': {
+        const inp = (a.input ?? {}) as Record<string, any>;
+        const st = getMockEngineering(String(inp.project ?? ROOT), String(inp.workspaceKey ?? 'default'));
+        st.policy = {
+          ...st.policy,
+          allowOrdinaryChanges: Boolean(inp.allowOrdinaryChanges),
+          allowTests: Boolean(inp.allowTests),
+          requireApprovalForCritical: Boolean(inp.requireApprovalForCritical),
+          requireApprovalForScope: Boolean(inp.requireApprovalForScope),
+          requireApprovalForDelivery: Boolean(inp.requireApprovalForDelivery),
+          maxBudgetCents: inp.maxBudgetCents ?? null,
+          paused: Boolean(inp.paused || inp.revoke),
+          revokedAt: inp.revoke ? Math.floor(Date.now() / 1000) : st.policy.revokedAt,
+        };
+        return st.policy;
+      }
+      case 'engineering_record_evidence':
+        return { id: 501, ...(a.input as Record<string, unknown>), createdAt: Math.floor(Date.now() / 1000) };
+      case 'engineering_accept_candidate':
+        return {
+          id: 601,
+          project: String(a.project ?? ROOT),
+          revisionId: Number(a.revisionId ?? 0),
+          candidateSha: String(a.candidateSha ?? '84ab176'),
+          gateStatus: 'ready',
+          partialScope: Boolean(a.partialScope),
+          scopeNote: String(a.scopeNote ?? ''),
+          residualRisks: String(a.residualRisks ?? ''),
+          acceptedBy: 'user',
+          mergeAuthorized: false,
+          publishAuthorized: false,
+          deployAuthorized: false,
+          createdAt: Math.floor(Date.now() / 1000),
+        };
       default:
         console.warn('[mock] comando sin simular:', cmd, args);
         return null;
@@ -1775,6 +1903,18 @@ type MockEngState = {
   revisions: any[];
   requirements: any[];
   decisions: any[];
+  policy: {
+    project: string;
+    workspaceKey: string;
+    allowOrdinaryChanges: boolean;
+    allowTests: boolean;
+    requireApprovalForCritical: boolean;
+    requireApprovalForScope: boolean;
+    requireApprovalForDelivery: boolean;
+    maxBudgetCents: number | null;
+    paused: boolean;
+    revokedAt: number | null;
+  };
 };
 
 const mockEngineeringStore = new Map<string, MockEngState>();
@@ -1798,6 +1938,18 @@ function getMockEngineering(project: string, workspaceKey: string): MockEngState
       revisions: [],
       requirements: [],
       decisions: [],
+      policy: {
+        project,
+        workspaceKey,
+        allowOrdinaryChanges: true,
+        allowTests: true,
+        requireApprovalForCritical: true,
+        requireApprovalForScope: true,
+        requireApprovalForDelivery: true,
+        maxBudgetCents: null,
+        paused: false,
+        revokedAt: null,
+      },
     };
     mockEngineeringStore.set(k, st);
   }
