@@ -1,0 +1,103 @@
+/*
+ * Capa de consolidación (2026-12-05). Evolución de Contraluz IV.2 sin tocar
+ * contraluz.css: solo se aplica con el puente activo (:root[data-puente]), así
+ * el Artifact puro y la prueba de fidelidad conservan su referencia.
+ * Propuesta y razones: https://claude.ai/artifact/8RDhyMd51R2TMuynfQHT26
+ */
+
+/* ——— Fondo: más hondura, menos ruido ———
+ * Se conservan urdimbre, semitono, trama y lanzaderas (AmbientField). Se añade
+ * una segunda luz fría y lejana, una viñeta suave hacia el borde y la trama
+ * pierde fuerza hacia los extremos. Solo CSS sobre las capas existentes. */
+:root[data-puente] {
+  --desk-light2: rgba(255, 252, 246, .34);
+  --desk-vignette: rgba(70, 58, 44, .16);
+}
+@media (prefers-color-scheme: dark) { :root[data-puente]:not([data-theme="light"]) {
+  --desk-light2: rgba(150, 172, 200, .075);
+  --desk-vignette: rgba(0, 0, 0, .38);
+} }
+:root[data-puente][data-theme="dark"] {
+  --desk-light2: rgba(150, 172, 200, .075);
+  --desk-vignette: rgba(0, 0, 0, .38);
+}
+:root[data-puente] #desk {
+  background:
+    radial-gradient(48% 42% at 86% 94%, var(--desk-light2), transparent 72%),
+    radial-gradient(120% 90% at 12% 0%, var(--desk1), var(--desk2) 75%);
+}
+:root[data-puente] #desk::before { opacity: .75; }
+:root[data-puente] #weave,
+:root[data-puente] #shuttle {
+  -webkit-mask-image: radial-gradient(135% 115% at 38% 30%, #000 40%, rgba(0, 0, 0, .5) 100%);
+  mask-image: radial-gradient(135% 115% at 38% 30%, #000 40%, rgba(0, 0, 0, .5) 100%);
+}
+:root[data-puente] #shuttle { opacity: .82; }
+:root[data-puente] #deskui {
+  position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: radial-gradient(130% 110% at 48% 42%, transparent 58%, var(--desk-vignette) 100%);
+}
+:root[data-puente] #deskui > * { pointer-events: auto; }
+
+/* ——— Menús: negro translúcido, esquinas contenidas ———
+ * Mismo material en los dos temas. Los colores de texto se redefinen dentro del
+ * menú para que todos los componentes que pinta sigan legibles. */
+:root[data-puente] .menu {
+  --t1: #F1EFEB; --t2: #C4C1BD; --t3: #9C9994; --hair: rgba(255, 255, 255, .12);
+  --selected: rgba(255, 255, 255, .1); --ring: #E1DFDA;
+  color: var(--t1);
+  background: rgba(10, 10, 12, .82);
+  -webkit-backdrop-filter: blur(18px) saturate(1.15);
+  backdrop-filter: blur(18px) saturate(1.15);
+  border-radius: 6px;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06), 0 0 0 .5px rgba(255, 255, 255, .14), 0 12px 30px rgba(0, 0, 0, .42);
+}
+:root[data-puente] .menu .mi { border-radius: 4px; }
+:root[data-puente] .menu .sep { margin: 4px 6px; }
+
+/* ——— Diálogos v1.3 con el material de las hojas ——— */
+.v13-scrim {
+  position: fixed; inset: 0; z-index: 900; display: grid; place-items: start center;
+  padding: 12vh 16px 24px; background: rgba(0, 0, 0, .22);
+}
+.v13-dialog {
+  width: min(640px, 100%); max-height: 76vh; overflow: auto; display: grid; gap: 12px;
+  padding: 16px 18px 18px; border-radius: 8px; color: var(--t1); background: var(--raised);
+  box-shadow: inset 0 1px 0 var(--edge), var(--menu-shadow);
+  animation: sheetIn .24s var(--ease);
+}
+.calma .v13-dialog { animation: none; }
+.v13-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.v13-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+.v13-body { display: grid; gap: 10px; font-size: 13px; }
+.v13-body select, .v13-body input, .v13-body textarea {
+  font: inherit; color: var(--t1); background: var(--content);
+  border: 1px solid var(--ctrl) !important; border-radius: 5px !important;
+}
+.v13-body > div, .v13-body > form { border-radius: 6px !important; }
+.v13-foot { display: flex; justify-content: flex-end; }
+
+/* ——— Lente: tira de herramientas y pestañas legibles ——— */
+:root[data-puente] .lens-bar { flex-wrap: wrap; height: auto; min-height: 40px; row-gap: 0; }
+:root[data-puente] .lens-bar > .tabs { order: 3; flex: 1 0 100%; margin-left: 0; height: 34px; border-top: 1px solid var(--hair-soft); }
+:root[data-puente] .lens-bar > .tabs .tab { min-width: 84px; margin-top: 4px; }
+.tool-strip { display: flex; align-items: center; gap: 1px; height: 40px; }
+.tool-pick {
+  width: 28px; height: 28px; display: grid; place-items: center; border-radius: 5px; color: var(--t3);
+  transition: background .12s var(--ease), color .12s var(--ease);
+}
+.tool-pick:hover:not([disabled]) { background: var(--selected); color: var(--t1); }
+.tool-pick.on { background: var(--selected); color: var(--t1); box-shadow: inset 0 0 0 .5px var(--hair); }
+.tool-pick[disabled] { opacity: .4; cursor: default; }
+.tool-pick:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.tool-name { margin-left: 6px; font-weight: 600; font-size: 13px; white-space: nowrap; }
+.tool-more { width: 24px; }
+.lens-gap { flex: 1; }
+
+/* ——— Barra de estado: automatizaciones ——— */
+.status .st-auto { gap: 6px; }
+.status .st-auto.paused { color: var(--warn); }
+
+/* ——— Lateral de sesiones: ramas plegables ——— */
+.ses-ramas { width: 100%; text-align: left; }
+.ses-ramas .mono { text-transform: none; letter-spacing: 0; }
