@@ -2,8 +2,76 @@
 pub const SERVICE: &str = "Filigranas IDE TypeSafe";
 pub const ACCOUNT: &str = "jev";
 
+// The file-based macOS login Keychain also needs its legacy interaction switch:
+// kSecUseAuthenticationUIFail alone does not cover every Keychain implementation.
+// This flag is process-wide, so serialize all our reads and writes and restore it
+// before releasing the lock. Never retry with UI or relax an item's access rules.
 #[cfg(target_os = "macos")]
-fn read_macos(service_name: &str, interactive: bool) -> Option<String> {
+mod macos_interaction {
+    use std::sync::{Mutex, MutexGuard};
+
+    static ACCESS: Mutex<()> = Mutex::new(());
+    #[link(name = "Security", kind = "framework")]
+    extern "C" {
+        fn SecKeychainGetUserInteractionAllowed(allowed: *mut u8) -> i32;
+        fn SecKeychainSetUserInteractionAllowed(allowed: u8) -> i32;
+    }
+
+    pub(super) struct SilentAccess {
+        previous: u8,
+        _lock: MutexGuard<'static, ()>,
+    }
+
+    impl SilentAccess {
+        pub(super) fn acquire() -> Result<Self, String> {
+            let lock = ACCESS.lock().map_err(|_| "No se pudo consultar el llavero sin diálogos".to_owned())?;
+            let mut previous = 0;
+            // Fail closed: do not touch credentials unless UI is disabled.
+            let status = unsafe { SecKeychainGetUserInteractionAllowed(&mut previous) };
+            if status != 0 {
+                return Err(format!("No se pudo consultar el estado del llavero (OSStatus {status})"));
+            }
+            let status = unsafe { SecKeychainSetUserInteractionAllowed(0) };
+            if status != 0 {
+                return Err(format!("No se pudieron desactivar los diálogos del llavero (OSStatus {status})"));
+            }
+            Ok(Self { previous, _lock: lock })
+        }
+    }
+
+    impl Drop for SilentAccess {
+        fn drop(&mut self) {
+            // If restoration fails, the process remains noninteractive.
+            unsafe { SecKeychainSetUserInteractionAllowed(self.previous); }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn silent_access_disables_dialogs_and_restores_state_on_error() {
+            // Only inspect the process flag: no personal Keychain item is read.
+            fn fail_after_access() -> Result<(), u8> {
+                let access = SilentAccess::acquire().unwrap();
+                let mut during = 1;
+                assert_eq!(unsafe { SecKeychainGetUserInteractionAllowed(&mut during) }, 0);
+                assert_eq!(during, 0);
+                Err(access.previous)
+            }
+            let before = fail_after_access().unwrap_err();
+            let _lock = ACCESS.lock().unwrap();
+            let mut after = 0;
+            assert_eq!(unsafe { SecKeychainGetUserInteractionAllowed(&mut after) }, 0);
+            assert_eq!(after, before);
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn read_macos(service_name: &str) -> Option<String> {
+    let _interaction = macos_interaction::SilentAccess::acquire().ok()?;
     use std::{ffi::c_void, ptr, slice};
     type Cf = *const c_void;
 
@@ -39,11 +107,10 @@ fn read_macos(service_name: &str, interactive: bool) -> Option<String> {
         let account = make_string(ACCOUNT);
         let keys = [kSecClass, kSecAttrService, kSecAttrAccount, kSecReturnData, kSecUseAuthenticationUI];
         let values = [kSecClassGenericPassword, service, account, kCFBooleanTrue, kSecUseAuthenticationUIFail];
-        let len = if interactive { 4 } else { 5 };
         let query = if service.is_null() || account.is_null() {
             ptr::null()
         } else {
-            CFDictionaryCreate(ptr::null(), keys.as_ptr(), values.as_ptr(), len,
+            CFDictionaryCreate(ptr::null(), keys.as_ptr(), values.as_ptr(), keys.len() as isize,
                 ptr::addr_of!(kCFTypeDictionaryKeyCallBacks).cast(),
                 ptr::addr_of!(kCFTypeDictionaryValueCallBacks).cast())
         };
@@ -118,13 +185,13 @@ fn read_windows(service_name: &str) -> Option<String> {
     }
 }
 
-pub fn read(interactive: bool) -> Option<String> {
+pub fn read() -> Option<String> {
     #[cfg(target_os = "macos")]
-    { read_macos(SERVICE,interactive) }
+    { read_macos(SERVICE) }
     #[cfg(windows)]
-    { let _ = interactive; read_windows(SERVICE) }
+    { read_windows(SERVICE) }
     #[cfg(not(any(target_os = "macos", windows)))]
-    { let _ = interactive; None }
+    { None }
 }
 
 /// No shell, environment variable, argument vector or database receives the key.
@@ -157,6 +224,7 @@ mod write_macos {
             ptr::addr_of!(kCFTypeDictionaryKeyCallBacks).cast(), ptr::addr_of!(kCFTypeDictionaryValueCallBacks).cast())
     }
     pub fn change(service_name: &str, key: Option<&str>) -> Result<(), String> {
+        let _interaction = super::macos_interaction::SilentAccess::acquire()?;
         // CF objects are owned until all Security calls complete. New items get
         // the calling application's default Keychain access, never an all-app ACL.
         unsafe {
@@ -180,7 +248,7 @@ mod write_macos {
             } else { SecItemDelete(query) };
             for value in owned.into_iter().filter(|v| !v.is_null()) { CFRelease(value); }
             if status == 0 || (key.is_none() && status == -25300) { Ok(()) }
-            else { Err(format!("Keychain no pudo actualizar la credencial personal (OSStatus {status}). Autoriza el acceso nativo de macOS si lo solicita.")) }
+            else { Err(format!("Keychain no pudo actualizar la credencial personal (OSStatus {status}). Desbloquea el llavero y revisa el acceso de Filigranas en Acceso a Llaveros; después vuelve a Configuración.")) }
         }
     }
 }
@@ -239,13 +307,13 @@ mod tests {
     #[ignore = "writes only a unique disposable Keychain item; never the personal credential"]
     fn real_keychain_roundtrip() {
         let service = format!("Filigranas P0 fixture {}",uuid::Uuid::new_v4());
-        assert!(read_macos(&service,false).is_none());
+        assert!(read_macos(&service).is_none());
         write_macos::change(&service,Some("fixture-key-first")).unwrap();
-        let first = read_macos(&service,false);
+        let first = read_macos(&service);
         write_macos::change(&service,Some("fixture-key-replaced")).unwrap();
-        let replaced = read_macos(&service,false);
+        let replaced = read_macos(&service);
         write_macos::change(&service,None).unwrap();
-        let deleted = read_macos(&service,false);
+        let deleted = read_macos(&service);
         assert!(first.as_deref()==Some("fixture-key-first"));
         assert!(replaced.as_deref()==Some("fixture-key-replaced"));
         assert!(deleted.is_none());
