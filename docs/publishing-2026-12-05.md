@@ -39,3 +39,7 @@ Los cambios del controlador están locales hasta la autorización de publicar la
 El recorrido demostrado llega hasta detección y descarga verificada por el actualizador. Instalación, reinicio y persistencia, ejecución nativa Intel/Windows y promoción real Stable permanecen fuera de esa evidencia. No se ha creado ni reemplazado una instalación `.app`, desactivado Gatekeeper, aportado Developer ID/notarización o certificado Authenticode. La decisión histórica vigente permite ad hoc macOS con firma Tauri; no se presenta como Developer ID.
 
 La evidencia completa local está en `/tmp/filigranas-publishing-evidence/`: logs completos/ZIP de Actions, snapshot de entorno/releases, comprobaciones de recuperación/descarga y salidas de las pruebas. No contiene claves privadas ni tokens. Los logs de Actions y las releases enlazadas son la evidencia remota duradera.
+
+## Integración concurrente revisada
+
+Durante esta reparación se fusionó ingeniería agéntica mediante PR #130, main `c872265c1f41f049640dbe8b7f480ee94cec3c14`. La rama de reparación se rebasó sin conflictos ni cambios en ese ámbito. Validación conjunta: 156 pruebas Node, 410 Rust (21 ignoradas más la prueba de red opt-in), build, Clippy all-targets y actionlint con ShellCheck correctos. La candidata 71 conserva deliberadamente su SHA validado `1c56d59`; no se presenta como si incluyera PR #130. Una nueva solicitud sin `revision` seleccionará el main vigente al empezar. La solicitud de autorización de integración/publicación continúa pendiente; el rebase no publica nada.
