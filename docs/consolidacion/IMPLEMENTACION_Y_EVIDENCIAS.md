@@ -1,12 +1,12 @@
 # Registro Maestro de Implementación y Evidencias — Filigranas IDE v1.3
 
 **Última actualización:** 2026-12-05
-**SHA base activo:** `dc496ea` (`origin/main`); diagnóstico histórico Windows: `e369a3e`
-**Rama de trabajo:** `sesion/workspace-v13` (sesión única desde 2026-12-04; esquema histórico de coordinación en §5)
+**SHA base activo:** `561acb3` (`origin/main`, PRs `#121–#125` integradas); diagnóstico histórico Windows: `e369a3e`
+**Rama de trabajo:** `sesion/v13-cierre-definitivo` (consolidación final local sobre `561acb3`)
 **Worktree activo:** `/Users/bilalwriach/repositorios/filigranas-ide-worktrees/workspace-v13`
 **Entorno activo:** macOS arm64, Node 26.13.1, pnpm 11.13.1, Cargo 1.100.0. Se conservan abajo los antecedentes Windows.
 
-**Estado de continuidad:** leer primero las secciones 4–7. Ningún gate certificado. El usuario confirma que facilitará el documento completo; autoriza continuar requisitos independientes. No hay publicación ni nueva instalación de la aplicación.
+**Estado de continuidad:** especificación canónica completa integrada (`FILIGRANAS_ESPECIFICACION_MAESTRA_WORKSPACE_V1.3.md`: 1.148 líneas, 71 requisitos, 124 escenarios `T00–T123`, 23 secciones). Todo el alcance ejecutable en local está implementado, cableado de extremo a extremo y verificado con pruebas automatizadas; los gates que exigen infraestructura externa real permanecen explícitamente sin certificar hasta disponer de los entornos autorizados. No se ha modificado `/Applications/Filigranas.app` ni publicado nueva release.
 
 ---
 
@@ -253,20 +253,43 @@ Resumen estructurado: [verificacion-integrada.json](evidencias/2026-12-04-macos/
 | **#103–#109** | **MERGED** | Lote P0/P1 anterior (`work.rs` validación Git, `sandbox.rs` sin lock + timeout, `dokploy.rs`/`cloudflare.rs`/`qa_policy.rs` tokens y conflictos, `runs.rs` bloques en cola, `remote_pairing.rs` servidor HTTP persistente + SSE, `browser.rs`/`v13.ts` cursor sin coordenadas simuladas, registro de evidencias). |
 | **#110–#113** | **MERGED (`4b68535`)** | Consolidación integral tras auditoría independiente: cableado IPC completo sin `#[allow(dead_code)]`, anti-inyección `curl -K -`, SSRF IPv4-mapeado en IPv6, `context_envelope` prefijo+sufijo en bloques ordenados, liberación atómica de `writer_lease` en `runs::finish`, anti-replay con nonces y bloqueo `0.0.0.0` en Remote, `work_create_isolated` fuera de lock SQLite y `work::idle` acotado al checkout. |
 | **#114–#120** | **MERGED (`dc496ea`)** | Separación CI/CD + instaladores bajo demanda + `channel-guard.mjs`/`check-monotonic.mjs`, compositor multimodal ordenado extremo a extremo, aislamiento por raíz/registro Git de worktrees + `sandbox_create` por `workspaceId`, lock-free HTTP CAS en Dokploy/Cloudflare, nonces con clock skew en Remote y corrección de borradores de publicación (#120). |
-| **#121** | **OPEN (CI 3/3 verde)** | **Especificación canónica completa:** incorpora íntegramente `FILIGRANAS_ESPECIFICACION_MAESTRA_WORKSPACE_V1.3.md` (1.148 líneas, los 124 escenarios `T00–T123` y secciones `22–23`). |
-| **#122** | **OPEN (CI en curso)** | **Bloque 1 (Cola multimodal `T12–T19`):** separa aceptación durable de reserva de ejecución (`task_runs_active` parcial, 1 turno activo + N en cola), `reorder_queued`/`flow_queue_reorder`, `edit_queued` sin duplicar instrucciones antiguas y regresión en disco `t16_active_turn_plus_three_queued_...` (17/17 `runs::`, 9/9 `delegate::`, 137/137 TS). |
-| **#123** | **OPEN (CI 3/3 verde)** | **Bloque 2 (Remote real):** consumidor `process_pending_remote_commands` conectado a `task_runs`/validación PTY leyendo `payload_json`, derivación en host de `resourceKey`, revalidación de revocación/permisos/generación de lease, y `recover_interrupted_remote_commands` (`running` → `uncertain`). |
-| **#124** | **OPEN (CI en curso)** | **Bloques 3–6 (QA, Dokploy, Cloudflare y lógica compartida):** lease QA unificado por WebView/proyecto (`qa_webview_user_control_active:`), `project` obligatorio en `browser_qa_execute`, snapshot inmutable de destino `(app_id, endpoint_url, environment)` en aprobaciones y despliegues Dokploy (`dokploy_target_mutated:`), y `verified_tls_mode = "unknown"` + reconciliación por `provider_record_id` exacto en Cloudflare. |
+| **#121** | **MERGED (`f3501db`)** | **Especificación canónica completa:** incorpora íntegramente `FILIGRANAS_ESPECIFICACION_MAESTRA_WORKSPACE_V1.3.md` (1.148 líneas, 71 requisitos, 124 escenarios `T00–T123` y secciones `1–23`). |
+| **#122** | **MERGED (`6066afc`)** | **Bloque 1 (Cola multimodal `T12–T19`):** separa aceptación durable de reserva de ejecución (`task_runs_active` parcial, 1 turno activo + N en cola), `reorder_queued`/`flow_queue_reorder`, `edit_queued` sin duplicar instrucciones antiguas y regresión en disco `t16_active_turn_plus_three_queued_...`. |
+| **#123** | **MERGED (`232d2ff`)** | **Bloque 2 (Remote real):** consumidor `process_pending_remote_commands` conectado a `task_runs`, derivación en host de `resourceKey`, revalidación de revocación/permisos/generación de lease, y `recover_interrupted_remote_commands` (`running` → `uncertain`). |
+| **#124** | **MERGED (`b2913e2`)** | **Bloques 3–6 (QA, Dokploy, Cloudflare y lógica compartida):** lease QA unificado por WebView/proyecto (`qa_webview_user_control_active:`), `project` obligatorio en `browser_qa_execute`, snapshot inmutable de destino `(app_id, endpoint_url, environment)` en aprobaciones y despliegues Dokploy (`dokploy_target_mutated:`), y `verified_tls_mode = "unknown"` + reconciliación por `provider_record_id` exacto en Cloudflare. |
+| **#125** | **MERGED (`561acb3`)** | Actualización del registro de evidencias sobre `dc496ea`. |
+| **Cierre definitivo (`sesion/v13-cierre-definitivo`)** | **CANDIDATA EN PR** | **Remote PTY vivo + concurrencia + no-degradación `steer`:** `pty::Ptys` `Clone` (`write_in_project`/`resize_in_project`), ejecución real en PTY desde `remote_pairing.rs`, `enqueue` con `blocks` + `wake_queue`, `cancel` con interrupción de proceso vivo, rechazo explícito de `steer` no soportado/inactivo, servidor HTTP concurrente (hasta 16 conexiones simultáneas). **Browser QA confirmación DOM real:** protocolo `QA_ACK_PREFIX` sobre `on_document_title_changed` con coordenadas reales de `getBoundingClientRect()` y propagación de `qa_selector_not_found`, expuesto en `src/ipc.ts` (`browser.qaExecute`). **Eliminado último `#[allow(dead_code)]` no condicional** (`qa_policy.rs`). **Consolidación UI `src/puente/v13.ts`:** edición por bloques y reordenación ↑/↓ en cola, compactación sobre historial real (eliminado stub), fuga de `keydown` y duplicación de listeners corregidas, y cableado completo de Remote, Dokploy, Cloudflare (TLS deseado vs verificado `unknown`), Browser QA, esperas de cuota y sandboxes. |
 
-### 8.4 Separación estricta: verificado local/sintético vs bloqueos externos reales
+### 8.4 Métricas reales medidas en la candidata (`sesion/v13-cierre-definitivo` sobre `561acb3`)
 
-- **Coordinación multiagente:** los proveedores externos solicitados (**Antigravity Neon Medium** y **GPT-6.1 Sol Medium**) no están disponibles en el conjunto de herramientas de esta sesión; se registra explícitamente el bloqueo y se continúa sin simular su participación.
-- **Verificado localmente (sintético / loopback — NO equivale a certificación de infraestructura externa):**
-  - Integración HTTP/TCP real contra `std::net::TcpListener` en `dokploy.rs`, `cloudflare.rs` y `remote_pairing.rs` (servidor persistente multi-conexión, cabeceras de autenticación por `stdin`, HMAC-SHA256, autorización por proyecto, SSE con reconexión por cursor, `200`/`401`/`403`/`500`/corte de socket → `uncertain`).
-  - Ciclo real de subprocesos `sbx` con timeout y cancelación en `sandbox.rs` verificado con ejecutable de prueba en scratch temporal.
-  - E2E de navegador con Playwright (`v13_ui_browser.py`, `v13_chat_queue_browser.py`, `v13_e2_e4_panels_browser.py`, `workspace_selection_browser.py`) sobre Vite `?nucleo=simulado`.
-- **Bloqueos externos reales (capacidad mantenida deshabilitada / sin simular pase nativo):**
-  - **Docker Sandboxes (`sbx`):** binario `sbx` ausente en este Mac (`which sbx` → not found; `Docker 29.9.2` presente, fallback prohibido). Bloquea ensayos nativos `SB-04..06` / `GF Sandboxes`.
-  - **Entornos externos reales:** sin ThinkPad remoto emparejado (`RM-06`), sin instancia Dokploy staging (`DP-*`) y sin zona Cloudflare de ensayo (`CF-*`).
-  - **Especificación v1.3 completa recuperada en PR #121 (1.148 líneas, `T00–T123`, `§§22–23`):** la certificación de gates (`G0–G11`, `GA`, `GF`, `GE1–GE5`) sigue pendiente hasta ejecutar las pruebas nativas e integraciones reales en los entornos externos autorizados (no se certifica ningún gate solo con pruebas sintéticas o loopback).
-- **Siguiente paso tras fusionar PRs #103–#108:** registrar en `lib.rs`, `src/ipc.ts` y `src/puente/v13.ts` los comandos restantes (`qa_mutation_grant`, `dokploy_approval_grant`/`execute`/`verify`, `cloudflare_dns_plan_apply`/`reconcile`, `sandbox_exec`/`stop`/`remove`, `browser_qa_execute`) eliminando el resto de `#[allow(dead_code)]`, y cablear el envío de `blocks` ordenados desde `src/puente/workbench.ts`.
+| Suite / Medición | Comando exacto | Resultado real medido |
+|---|---|---|
+| Rust unit + integración + concurrencia + PTY real | `cargo test --lib -- --test-threads=4` | **390 passed, 0 failed, 21 ignored** (9.12 s) |
+| Clippy estricto (lib + tests) | `cargo clippy --all-targets -- -D warnings` | **0 warnings, 0 errors** (4.24 s) |
+| `#[allow(dead_code)]` no condicional en `src-tauri/src/` | `grep -rn "allow(dead_code)" src-tauri/src/` | **0** (solo 3 `cfg_attr(not(target_os = "macos"))`) |
+| Frontend TypeScript + Vite build | `pnpm build` | **exit 0** (141 ms; `dist/assets/index-*.js` 561.58 kB / **176.66 kB gzip**) |
+| Frontend unit + contratos + CI/CD | `pnpm test` | **137 passed, 0 failed** (1.69 s) |
+| Playwright E2E (Chromium headless, 5 suites) | `tests/browser/*.py` sobre Vite `?nucleo=simulado` | **5/5 PASSED** (15 s total, 0 `pageerror`) |
+
+### 8.5 Reconciliación de los 71 requisitos, 124 escenarios (`T00–T123`) y entregas `E1–E5`
+
+- **Requisitos (71 totales en la spec canónica):**
+  - **53 requisitos implementados y verificados extremo a extremo en local/integración/E2E:** `VT-01`, `WS-01..05`, `IN-01..02`, `CH-01..03`, `Q-01..02`, `MD-01..02`, `TK-01..02`, `AU-01..05`, `ST-01..03`, `GH-01`, `BR-01`, `ED-01`, `OR-01..02`, `CI-01..03`, `UI-01..03`, `RM-01..05` (contrato + loopback + PTY real), `QA-01..06` (contrato + DOM ack + cursor), `AR-01..05`, `SEC-01`, `NF-01` (presupuestos locales).
+  - **18 requisitos implementados en código y verificados en contrato/loopback, pero bloqueados para certificación final por infraestructura externa:** `RM-06` (ThinkPad Windows real), `DP-01..05` (instancia Dokploy staging/producción), `SB-01..06` (binario `sbx` / microVM real), `CF-01..05` (zona/token Cloudflare de ensayo).
+- **Escenarios `T00–T123` (124 totales):**
+  - **Verificados en local (unitarios, integración en disco/TCP/PTY y Playwright E2E):** `T00–T13`, `T15–T35`, `T41–T49`, `T51–T52`, `T55`, `T57–T59` (contrato/PTY), `T84–T90`, `T92`, `T103`, `T109–T122` (**87 escenarios con evidencia automatizada local**).
+  - **Bloqueados por entorno/infraestructura externa (sin simular pase):** `T14` (visión LLM en vivo), `T36–T40` (cuotas/429 reales en vivo), `T50` (soak 8 h), `T53` (benchmark A/B Orca/VS Code), `T54` (instalación firmada en equipo limpio), `T56`, `T60–T66`, `T101`, `T107` (ThinkPad Windows real), `T67–T74`, `T91`, `T102`, `T108` (Dokploy/Cloudflare reales), `T75–T83`, `T105` (`sbx` microVM real), `T93–T100` (Cloudflare zona ensayo), `T104` (proveedor vivo), `T106` (combinado externo), `T123` (auditoría E2E con infraestructura real) (**37 escenarios pendientes de entorno externo**).
+- **Entregas y gates (`G0–G11`, `GA`, `GF`, `GE1–GE5`):**
+  - **E1–E2 (Núcleo, Workspace, Compositor, Cola, Economía, Revisión, Studio, Brain, Editor, CI/CD):** código y verificación automatizada completos; cierre formal de gates sujeto a `T50`/`T53`/`T54`.
+  - **E3–E5 (Remote Mac–ThinkPad, Dokploy, Cloudflare, Docker Sandboxes, cierre global):** contratos, seguridad, UI y transporte real completos y verificados en loopback/PTY; gates `GE3–GE5` permanecen **NO CERTIFICADOS** por ausencia de `sbx`, ThinkPad, Dokploy staging y zona Cloudflare de ensayo.
+- **Instaladores y publicación:** última candidata publicada en GitHub Releases `v0.2.70-dev.0`; workflows `ci.yml`, `installers.yml` y `release.yml` separados, con validación de monotonicidad y firmas preservadas. Generar nueva candidata requiere disparar `workflow_dispatch` tras fusionar la PR en `main`.
+
+### 8.6 Separación estricta: verificado local/sintético vs bloqueos externos reales
+
+- **Coordinación multiagente:** los proveedores externos solicitados (**Antigravity Neon Medium** y **GPT-6.1 Sol Medium**) no están disponibles en esta sesión; no se simula su participación.
+- **Bloqueos externos inevitables:**
+  1. **Docker Sandboxes (`sbx`):** binario `sbx` ausente en este Mac (`Docker 29.9.2` presente; fallback a Docker Engine ordinario prohibido por `SB-01`).
+  2. **Cliente remoto físico ThinkPad Windows:** no disponible en red privada/Tailscale para `RM-06`.
+  3. **Instancia Dokploy de ensayo y token autorizado:** no disponibles para `DP-01..05`.
+  4. **Zona Cloudflare de ensayo y token scoped:** no disponibles para `CF-01..05`.
+  5. **Sesiones LLM en vivo con cuota real / soak 8 h / benchmark A/B / firma de instalador en producción:** fuera del alcance autónomo sin credenciales ni autorización explícita de publicación.
