@@ -478,3 +478,14 @@
 :root.e3-fout::view-transition-new(e3-exp) { animation:e3-slide-in 340ms 60ms cubic-bezier(.2,.8,.2,1) both; }
 @keyframes e3-slide-out { to { transform:translateX(-24px); opacity:0; } }
 @keyframes e3-slide-in { from { transform:translateX(-24px); opacity:0; } }
+
+/* ═══ 7 · Color semántico adicional (Fase 4) ═══ */
+:root[data-puente][data-v6] .titlebar [data-act="toolsmenu"].on .i { color:var(--sig-tool); }
+:root[data-puente][data-v6] .newmark { color:var(--sig-new)!important; }
+:root[data-puente][data-v6] .newmark::after,
+:root[data-puente][data-v6] .newmark::before { border-color:color-mix(in srgb,var(--sig-new) 60%,transparent)!important; }
+.e3-ev.g-run i { background:var(--sig-run); box-shadow:0 0 5px var(--sig-run-glow); animation:e3-led 1.6s ease-in-out infinite; }
+.e3-ev.g-bad i { background:var(--sig-bad); }
+.e3-ev.g-lock i { background:transparent; box-shadow:inset 0 0 0 1.6px var(--sig-bad); }
+.e3-ev.g-old i { background:transparent; box-shadow:inset 0 0 0 1.3px var(--sig-off); opacity:.7; }
+.e3-ev.g-old .mono { text-decoration:line-through; text-decoration-color:var(--sig-off); }
