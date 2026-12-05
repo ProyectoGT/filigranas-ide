@@ -10,9 +10,31 @@ use tauri::{
 use crate::{err, AppState, CmdResult};
 
 const PREFIX: &str = "integrated-browser-";
+const QA_ACK_PREFIX: &str = "__FILIGRANAS_QA_ACK__:";
+
+#[derive(Deserialize, Debug, Clone, PartialEq)]
+pub struct QaDomAck {
+    pub ok: bool,
+    pub x: Option<f64>,
+    pub y: Option<f64>,
+    pub error: Option<String>,
+}
 
 #[derive(Default)]
-pub struct Browsers(Mutex<HashMap<String, Navigation>>);
+pub struct Browsers {
+    views: Mutex<HashMap<String, Navigation>>,
+    qa_acks: Mutex<HashMap<String, std::sync::mpsc::Sender<QaDomAck>>>,
+}
+
+fn parse_qa_dom_ack(title: &str) -> Option<(String, QaDomAck)> {
+    let rest = title.strip_prefix(QA_ACK_PREFIX)?;
+    let (nonce, json) = rest.split_once(':')?;
+    if nonce.trim().is_empty() {
+        return None;
+    }
+    let ack: QaDomAck = serde_json::from_str(json).ok()?;
+    Some((nonce.to_string(), ack))
+}
 
 #[derive(Default)]
 struct Navigation {
@@ -45,7 +67,7 @@ fn label(project: Option<&str>) -> String {
 }
 
 fn begin(app: &AppHandle, key: &str, url: &Url) {
-    if let Ok(mut views) = app.state::<Browsers>().0.lock() {
+    if let Ok(mut views) = app.state::<Browsers>().views.lock() {
         let state = views.entry(key.to_owned()).or_default();
         state.url = url.to_string();
         state.loading = true;
@@ -204,7 +226,7 @@ pub async fn browser_open(app: AppHandle, url: String, bounds: Bounds, project: 
             .focused(false)
             .on_navigation(move |url| {
                 if permitted(url) { return true; }
-                if let Ok(mut views) = nav_app.state::<Browsers>().0.lock() {
+                if let Ok(mut views) = nav_app.state::<Browsers>().views.lock() {
                     if let Some(state) = views.get_mut(&nav_key) {
                         state.error = Some(format!("Navegación bloqueada: el esquema {} no está permitido en Browser.", url.scheme()));
                         state.loading = false;
@@ -218,7 +240,7 @@ pub async fn browser_open(app: AppHandle, url: String, bounds: Bounds, project: 
                 match payload.event() {
                     PageLoadEvent::Started => begin(app, key, payload.url()),
                     PageLoadEvent::Finished => {
-                        if let Ok(mut views) = app.state::<Browsers>().0.lock() {
+                        if let Ok(mut views) = app.state::<Browsers>().views.lock() {
                             let state = views.entry(key.to_owned()).or_default();
                             state.url = payload.url().to_string();
                             state.loading = false;
@@ -237,9 +259,19 @@ pub async fn browser_open(app: AppHandle, url: String, bounds: Bounds, project: 
                 }
             })
             .on_document_title_changed(|view, title| {
-                if let Ok(mut views) = view.app_handle().state::<Browsers>().0.lock() {
-                    views.entry(view.label().to_owned()).or_default().title = title;
+                let browsers = view.app_handle().state::<Browsers>();
+                if let Some((nonce, ack)) = parse_qa_dom_ack(&title) {
+                    if let Some(tx) = browsers.qa_acks.lock().ok().and_then(|mut m| m.remove(&nonce)) {
+                        let _ = tx.send(ack);
+                    }
+                    return;
                 }
+                if title.starts_with(QA_ACK_PREFIX) {
+                    return;
+                }
+                if let Ok(mut views) = browsers.views.lock() {
+                    views.entry(view.label().to_owned()).or_default().title = title;
+                };
             })
             .on_new_window(move |url, _| {
                 if permitted(&url) {
@@ -322,7 +354,7 @@ pub async fn browser_status(app: AppHandle, project: Option<String>) -> CmdResul
     #[cfg(target_os = "macos")]
     let (loading, back, forward, width, height) = native_state(&view)?;
     let state = app.state::<Browsers>();
-    let mut views = state.0.lock().map_err(err)?;
+    let mut views = state.views.lock().map_err(err)?;
     let state = views.entry(key.clone()).or_default();
     #[cfg(target_os = "macos")]
     if loading && !state.loading { state.loading = true; state.loaded = false; state.started = Some(Instant::now()); state.error = None; }
@@ -448,26 +480,44 @@ fn validate_css_selector(selector: &str) -> CmdResult<&str> {
 }
 
 /// Genera un script DOM seguro (escapado con JSON) para ejecutar la acción en el WebView real.
+#[cfg(test)]
 pub fn build_qa_action_script(action: &BrowserQaAction) -> CmdResult<String> {
+    build_qa_action_script_with_ack(action, None)
+}
+
+/// Genera el script DOM seguro con confirmación opcional mediante `QA_ACK_PREFIX` y coordenadas reales del elemento.
+pub fn build_qa_action_script_with_ack(action: &BrowserQaAction, ack_nonce: Option<&str>) -> CmdResult<String> {
+    let report = |body: String| -> String {
+        if let Some(nonce) = ack_nonce {
+            let prefix = serde_json::to_string(&format!("{QA_ACK_PREFIX}{nonce}:")).unwrap_or_default();
+            format!(
+                "(() => {{ const __ack = (payload) => {{ const __prev = document.title; document.title = {prefix} + JSON.stringify(payload); document.title = __prev; }}; try {{ {body} }} catch (e) {{ __ack({{ ok: false, error: String(e && e.message ? e.message : e) }}); }} }})()"
+            )
+        } else {
+            format!("(() => {{ const __ack = () => {{}}; {body} }})()")
+        }
+    };
     match action {
         BrowserQaAction::Click { selector } => {
             let sel = serde_json::to_string(validate_css_selector(selector)?).map_err(err)?;
-            Ok(format!(
-                "(() => {{ const el = document.querySelector({sel}); if (!el) throw new Error('qa_selector_not_found'); el.scrollIntoView({{ block: 'center', inline: 'center' }}); el.click(); }})()"
-            ))
+            Ok(report(format!(
+                "const el = document.querySelector({sel}); if (!el) throw new Error('qa_selector_not_found'); el.scrollIntoView({{ block: 'center', inline: 'center' }}); const r = el.getBoundingClientRect(); el.click(); __ack({{ ok: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }});"
+            )))
         }
         BrowserQaAction::Fill { selector, value } => {
             let sel = serde_json::to_string(validate_css_selector(selector)?).map_err(err)?;
             let val = serde_json::to_string(value).map_err(err)?;
-            Ok(format!(
-                "(() => {{ const el = document.querySelector({sel}); if (!el) throw new Error('qa_selector_not_found'); el.focus(); el.value = {val}; el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); }})()"
-            ))
+            Ok(report(format!(
+                "const el = document.querySelector({sel}); if (!el) throw new Error('qa_selector_not_found'); el.scrollIntoView({{ block: 'center', inline: 'center' }}); const r = el.getBoundingClientRect(); el.focus(); el.value = {val}; el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); __ack({{ ok: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }});"
+            )))
         }
         BrowserQaAction::Scroll { x, y } => {
             if !x.is_finite() || !y.is_finite() {
                 return Err("browser_invalid_coords: coordenadas de scroll inválidas".into());
             }
-            Ok(format!("window.scrollTo({x}, {y});"))
+            Ok(report(format!(
+                "window.scrollTo({x}, {y}); __ack({{ ok: true, x: Math.round(window.scrollX), y: Math.round(window.scrollY) }});"
+            )))
         }
         BrowserQaAction::Navigate { url } => {
             let parsed = Url::parse(url).map_err(err)?;
@@ -570,21 +620,79 @@ pub async fn browser_qa_execute(
         )?;
     }
 
-    let (state_name, action_name, selector) = match &action {
-        BrowserQaAction::Click { selector } => {
-            let script = build_qa_action_script(&action)?;
-            webview.eval(&script).map_err(err)?;
-            ("clicking", "click", Some(selector.clone()))
-        }
-        BrowserQaAction::Fill { selector, .. } => {
-            let script = build_qa_action_script(&action)?;
-            webview.eval(&script).map_err(err)?;
-            ("clicking", "fill", Some(selector.clone()))
+    let (state_name, action_name, selector, final_x, final_y, confirmed, status) = match &action {
+        BrowserQaAction::Click { selector } | BrowserQaAction::Fill { selector, .. } => {
+            let action_name = if matches!(action, BrowserQaAction::Click { .. }) {
+                "click"
+            } else {
+                "fill"
+            };
+            let nonce = uuid::Uuid::new_v4().to_string();
+            let script = build_qa_action_script_with_ack(&action, Some(&nonce))?;
+            let (tx, rx) = std::sync::mpsc::channel();
+            app.state::<Browsers>()
+                .qa_acks
+                .lock()
+                .map_err(err)?
+                .insert(nonce.clone(), tx);
+            if let Err(e) = webview.eval(&script) {
+                let _ = app.state::<Browsers>().qa_acks.lock().map(|mut m| m.remove(&nonce));
+                return Err(err(e));
+            }
+            let ack = rx.recv_timeout(Duration::from_millis(1500)).ok();
+            let _ = app.state::<Browsers>().qa_acks.lock().map(|mut m| m.remove(&nonce));
+            match ack {
+                Some(QaDomAck { ok: true, x, y, .. }) => {
+                    let rx_coord = x.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(target_x);
+                    let ry_coord = y.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(target_y);
+                    ("clicking", action_name, Some(selector.clone()), rx_coord, ry_coord, true, "confirmed")
+                }
+                Some(QaDomAck { ok: false, error, .. }) => {
+                    return Err(format!(
+                        "browser_qa_dom_failed: {}",
+                        error.unwrap_or_else(|| "dom_action_failed".into())
+                    ));
+                }
+                None => (
+                    "clicking",
+                    action_name,
+                    Some(selector.clone()),
+                    target_x,
+                    target_y,
+                    false,
+                    "dispatched_unconfirmed",
+                ),
+            }
         }
         BrowserQaAction::Scroll { .. } => {
-            let script = build_qa_action_script(&action)?;
-            webview.eval(&script).map_err(err)?;
-            ("moving", "scroll", None)
+            let nonce = uuid::Uuid::new_v4().to_string();
+            let script = build_qa_action_script_with_ack(&action, Some(&nonce))?;
+            let (tx, rx) = std::sync::mpsc::channel();
+            app.state::<Browsers>()
+                .qa_acks
+                .lock()
+                .map_err(err)?
+                .insert(nonce.clone(), tx);
+            if let Err(e) = webview.eval(&script) {
+                let _ = app.state::<Browsers>().qa_acks.lock().map(|mut m| m.remove(&nonce));
+                return Err(err(e));
+            }
+            let ack = rx.recv_timeout(Duration::from_millis(1500)).ok();
+            let _ = app.state::<Browsers>().qa_acks.lock().map(|mut m| m.remove(&nonce));
+            match ack {
+                Some(QaDomAck { ok: true, x, y, .. }) => {
+                    let rx_coord = x.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(target_x);
+                    let ry_coord = y.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(target_y);
+                    ("moving", "scroll", None, rx_coord, ry_coord, true, "confirmed")
+                }
+                Some(QaDomAck { ok: false, error, .. }) => {
+                    return Err(format!(
+                        "browser_qa_dom_failed: {}",
+                        error.unwrap_or_else(|| "dom_scroll_failed".into())
+                    ));
+                }
+                None => ("moving", "scroll", None, target_x, target_y, false, "dispatched_unconfirmed"),
+            }
         }
         BrowserQaAction::Navigate { url } => {
             let parsed = Url::parse(url).map_err(err)?;
@@ -593,7 +701,7 @@ pub async fn browser_qa_execute(
             }
             begin(&app, &key, &parsed);
             webview.navigate(parsed).map_err(err)?;
-            ("moving", "navigate", None)
+            ("moving", "navigate", None, target_x, target_y, false, "dispatched")
         }
     };
     let ev = BrowserQaActionEvent {
@@ -601,11 +709,11 @@ pub async fn browser_qa_execute(
         state: state_name.into(),
         action: action_name.into(),
         selector,
-        x: target_x,
-        y: target_y,
+        x: final_x,
+        y: final_y,
         url: current_url,
-        confirmed: false,
-        status: "dispatched".into(),
+        confirmed,
+        status: status.into(),
     };
     let _ = app.emit("browser:qa_action", &ev);
     Ok(ev)
@@ -685,5 +793,31 @@ mod tests {
         assert!(build_qa_action_script(&BrowserQaAction::Scroll { x: f64::NAN, y: 10.0 }).is_err());
         assert!(build_qa_action_script(&BrowserQaAction::Navigate { url: "file:///etc/passwd".into() }).is_err());
         assert!(build_qa_action_script(&BrowserQaAction::Navigate { url: "http://127.0.0.1:3000".into() }).is_ok());
+
+        let ack_script = build_qa_action_script_with_ack(
+            &BrowserQaAction::Click { selector: "#submit".into() },
+            Some("nonce-123"),
+        )
+        .unwrap();
+        assert!(ack_script.contains(QA_ACK_PREFIX));
+        assert!(ack_script.contains("nonce-123"));
+        assert!(ack_script.contains("getBoundingClientRect"));
+
+        let (nonce, ack) = parse_qa_dom_ack(
+            r#"__FILIGRANAS_QA_ACK__:nonce-123:{"ok":true,"x":320,"y":180}"#,
+        )
+        .unwrap();
+        assert_eq!(nonce, "nonce-123");
+        assert!(ack.ok);
+        assert_eq!(ack.x, Some(320.0));
+        assert_eq!(ack.y, Some(180.0));
+
+        let (_, err_ack) = parse_qa_dom_ack(
+            r#"__FILIGRANAS_QA_ACK__:nonce-124:{"ok":false,"error":"qa_selector_not_found"}"#,
+        )
+        .unwrap();
+        assert!(!err_ack.ok);
+        assert_eq!(err_ack.error.as_deref(), Some("qa_selector_not_found"));
+        assert!(parse_qa_dom_ack("Regular page title").is_none());
     }
 }

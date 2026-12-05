@@ -525,6 +525,7 @@ mockIPC(
           zoneName: String(input.zoneName ?? ''),
           dnsWriter: String(input.dnsWriter ?? 'cloudflare_direct'),
           tlsMode: 'full_strict',
+          verifiedTlsMode: 'unknown',
           createdAt: Math.floor(Date.now() / 1000),
         };
       }

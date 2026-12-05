@@ -5,6 +5,7 @@
 import {
   adapterCapabilities,
   automation,
+  browser,
   cloudflare,
   contextEconomy,
   coordinator,
@@ -14,27 +15,39 @@ import {
   flowRuntime,
   handoffTx,
   inbox,
+  qaPolicy,
   quotaPolicy,
   remotePairing,
   sandboxes,
   type ContextCompaction,
   type CrossReview,
   type GlobalAutomationStatus,
+  type HistoryTurn,
   type InboxItem,
   type MessageBlock,
   type QueuedItem,
   type QuotaPolicy,
+  type QuotaWait,
   type RemoteDevice,
+  type RemoteServerStatus,
   type SandboxDiagnostics,
+  type SandboxEnvironment,
 } from '../ipc';
 import { groupChatByTurns, type RawChatEntry } from '../chatTurnCards';
+import { composeOrderedOutgoing } from '../composerRefs';
 import { validateBlocksForAdapter } from '../orderedComposer';
 import { cursorPositionForTarget, resolveQaCursorSpec, type QaCursorState } from '../qaCursor';
-import { rutaDe } from './modelo';
+import { numSesion, rutaDe } from './modelo';
 
 const DIALOG_ID = 'filigranas-v13-modal';
+let activeModalKeyHandler: ((ev: KeyboardEvent) => void) | null = null;
+let v13Mounted = false;
 
 function closeModal() {
+  if (activeModalKeyHandler) {
+    window.removeEventListener('keydown', activeModalKeyHandler);
+    activeModalKeyHandler = null;
+  }
   document.getElementById(DIALOG_ID)?.remove();
 }
 
@@ -76,11 +89,9 @@ function openModal(title: string, bodyHtml: string, onMount?: (root: HTMLElement
   });
   backdrop.querySelector('[data-v13-close]')?.addEventListener('click', closeModal);
   const onKey = (ev: KeyboardEvent) => {
-    if (ev.key === 'Escape') {
-      closeModal();
-      window.removeEventListener('keydown', onKey);
-    }
+    if (ev.key === 'Escape') closeModal();
   };
+  activeModalKeyHandler = onKey;
   window.addEventListener('keydown', onKey);
   document.body.append(backdrop);
   const body = backdrop.querySelector<HTMLElement>('[data-v13-body]');
@@ -197,12 +208,48 @@ async function abrirControlGlobal() {
     reason: 'desconocido',
   };
   let pol: QuotaPolicy = 'manual';
+  let waits: QuotaWait[] = [];
+  let sbList: SandboxEnvironment[] = [];
   try {
-    [st, sb] = await Promise.all([automation.status(ruta), sandboxes.diagnostics()]);
+    [st, sb, waits, sbList] = await Promise.all([
+      automation.status(ruta),
+      sandboxes.diagnostics(),
+      quotaPolicy.listWaits(ruta).catch(() => []),
+      sandboxes.list(ruta).catch(() => []),
+    ]);
     if (ruta) pol = await quotaPolicy.get(ruta);
   } catch (err) {
     toast(`No se pudo leer el control global: ${String(err)}`);
   }
+
+  const renderWaits = (list: QuotaWait[]) =>
+    list.length
+      ? list
+          .map(
+            (w) => `
+          <div data-quota-wait="${w.id}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;">
+            <span>#${w.id} · ${esc(w.provider)} · ${esc(w.reason)} · ${esc(w.status)} (${w.attempt}/${w.maxAttempts})</span>
+            <button type="button" class="btn sm ghost" data-v13-wait-toggle="${w.id}" data-paused="${w.paused ? '1' : '0'}">${w.paused ? 'Reanudar espera' : 'Pausar espera'}</button>
+          </div>`,
+          )
+          .join('')
+      : '<span style="font-size:12px;color:var(--t2);">Sin esperas de cuota pendientes.</span>';
+
+  const renderSandboxes = (list: SandboxEnvironment[]) =>
+    list.length
+      ? list
+          .map(
+            (s) => `
+          <div data-sb-id="${esc(s.runtimeId)}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;">
+            <span>${esc(s.runtimeId)} · ${esc(s.workspaceId)} · ${esc(s.status)}</span>
+            <div style="display:flex;gap:6px;">
+              <button type="button" class="btn sm ghost" data-v13-sb-stop="${esc(s.runtimeId)}">Detener</button>
+              <button type="button" class="btn sm ghost" data-v13-sb-rm="${esc(s.runtimeId)}">Eliminar</button>
+            </div>
+          </div>`,
+          )
+          .join('')
+      : '<span style="font-size:12px;color:var(--t2);">Sin sandboxes registrados en este proyecto.</span>';
 
   openModal(
     'Control de automatizaciones',
@@ -226,9 +273,16 @@ async function abrirControlGlobal() {
            .join('')}
        </select>
      </div>
-     <div style="padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;font-size:12px;">
-       <strong>Docker Sandboxes ·</strong>
-       <span>${sb.available ? `Disponible (${esc(sb.version ?? 'sbx')})` : `No disponible · ${esc(motivoSandbox(sb.reason))} Filigranas no recurre a Docker Engine como alternativa.`}</span>
+     <div style="display:grid;gap:6px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
+       <strong style="font-size:12.5px;">Esperas de cuota activas</strong>
+       <div data-v13-waits-list style="display:grid;gap:6px;">${renderWaits(waits)}</div>
+     </div>
+     <div style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;font-size:12px;">
+       <div>
+         <strong>Docker Sandboxes ·</strong>
+         <span>${sb.available ? `Disponible (${esc(sb.version ?? 'sbx')})` : `No disponible · ${esc(motivoSandbox(sb.reason))} Filigranas no recurre a Docker Engine como alternativa.`}</span>
+       </div>
+       <div data-v13-sb-list style="display:grid;gap:6px;">${renderSandboxes(sbList)}</div>
      </div>
      <div style="font-size:12px;color:var(--t2);">
        Incidentes registrados: <b>${st.roots.length}</b> · Revocaciones activas: <b>${st.revocations.length}</b>
@@ -260,6 +314,36 @@ async function abrirControlGlobal() {
         try {
           const next = await quotaPolicy.set(ruta, sel.value as QuotaPolicy);
           toast(`Al agotarse la cuota: ${POLITICAS[next] ?? next}`);
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      const waitsEl = root.querySelector<HTMLElement>('[data-v13-waits-list]');
+      waitsEl?.addEventListener('click', async (ev) => {
+        const btn = (ev.target as Element | null)?.closest<HTMLButtonElement>('[data-v13-wait-toggle]');
+        if (!btn) return;
+        try {
+          await quotaPolicy.pauseWait(Number(btn.dataset.v13WaitToggle), btn.dataset.paused !== '1');
+          waits = await quotaPolicy.listWaits(ruta);
+          waitsEl.innerHTML = renderWaits(waits);
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      const sbEl = root.querySelector<HTMLElement>('[data-v13-sb-list]');
+      sbEl?.addEventListener('click', async (ev) => {
+        const btn = (ev.target as Element | null)?.closest<HTMLButtonElement>('button');
+        if (!btn) return;
+        try {
+          if (btn.dataset.v13SbStop) {
+            await sandboxes.stop(btn.dataset.v13SbStop);
+            toast('Sandbox detenido');
+          } else if (btn.dataset.v13SbRm) {
+            await sandboxes.remove(btn.dataset.v13SbRm);
+            toast('Sandbox eliminado');
+          }
+          sbList = await sandboxes.list(ruta);
+          sbEl.innerHTML = renderSandboxes(sbList);
         } catch (err) {
           toast(String(err));
         }
@@ -333,19 +417,41 @@ async function abrirColaTurnos() {
     toast(`No se pudo cargar la cola: ${String(err)}`);
   }
 
+  const renderBlocksEditor = (q: QueuedItem) => {
+    if (q.blocks && q.blocks.length > 0) {
+      return q.blocks
+        .map((blk, idx) => {
+          if (blk.kind === 'text') {
+            return `<textarea data-queue-block-idx="${idx}" data-queue-item-id="${q.id}" rows="2" style="width:100%;padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;font:inherit;font-size:12px;">${esc(blk.text)}</textarea>`;
+          }
+          const badge =
+            blk.kind === 'file'
+              ? `Adjunto: ${blk.name}`
+              : blk.kind === 'link'
+                ? `Enlace: ${blk.url}`
+                : `Ref (${blk.ref_kind}): ${blk.label ?? blk.target}`;
+          return `<div data-queue-block-readonly="${idx}" style="font-size:11.5px;padding:4px 8px;border-radius:6px;background:rgba(255,255,255,0.06);color:var(--t2);">${esc(badge)}</div>`;
+        })
+        .join('');
+    }
+    return `<textarea data-queue-prompt="${q.id}" rows="2" style="width:100%;padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;font:inherit;font-size:12px;">${esc(q.prompt)}</textarea>`;
+  };
+
   const renderQueue = (list: QueuedItem[]) =>
     list.length
       ? list
           .map(
-            (q) => `
+            (q, idx) => `
         <div data-queue-item="${q.id}" style="border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;padding:10px 12px;display:grid;gap:8px;">
           <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
-            <strong style="font-size:12.5px;">Turno #${q.id} · ${esc(q.provider)}</strong>
+            <strong style="font-size:12.5px;">Turno #${q.id} · ${esc(q.provider)}${q.revision ? ` · rev ${q.revision}` : ''}</strong>
             <span data-queue-state="${q.id}" style="font-size:11px;color:var(--t2);">${esc(q.outcome)}</span>
           </div>
-          <textarea data-queue-prompt="${q.id}" rows="2" style="width:100%;padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;font:inherit;font-size:12px;">${esc(q.prompt)}</textarea>
+          ${renderBlocksEditor(q)}
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button type="button" class="btn sm primary" data-q-save="${q.id}">Guardar edición</button>
+            <button type="button" class="btn sm ghost" data-q-up="${q.id}" ${idx === 0 ? 'disabled' : ''}>↑ Subir</button>
+            <button type="button" class="btn sm ghost" data-q-down="${q.id}" ${idx === list.length - 1 ? 'disabled' : ''}>↓ Bajar</button>
             <button type="button" class="btn sm ghost" data-q-toggle="${q.id}" data-paused="${q.outcome === 'paused' ? '1' : '0'}">${q.outcome === 'paused' ? 'Reanudar' : 'Pausar'}</button>
             <button type="button" class="btn sm ghost" data-q-cancel="${q.id}">Cancelar</button>
           </div>
@@ -354,27 +460,76 @@ async function abrirColaTurnos() {
           .join('')
       : '<p style="margin:0;color:var(--t2);font-size:12.5px;">No hay turnos en cola ni pausados en este proyecto.</p>';
 
+  const activeNumericSid = S.session ? numSesion(S.session) : null;
   openModal(
     'Cola de turnos',
-    `<div data-v13-queue-list style="display:grid;gap:8px;">${renderQueue(items)}</div>`,
+    `${activeNumericSid != null ? `<form data-v13-queue-enqueue style="display:flex;gap:8px;align-items:center;">
+       <input name="prompt" type="text" placeholder="Encolar instrucción en sesión #${activeNumericSid}…" style="flex:1;padding:7px 9px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;font-size:12px;" />
+       <button type="submit" class="btn sm primary">Encolar</button>
+     </form>` : ''}
+     <div data-v13-queue-list style="display:grid;gap:8px;">${renderQueue(items)}</div>`,
     (root) => {
       const listEl = root.querySelector<HTMLElement>('[data-v13-queue-list]');
       const reload = async () => {
         items = await flowQueue.list(ruta, null);
         if (listEl) listEl.innerHTML = renderQueue(items);
       };
+      const enqForm = root.querySelector<HTMLFormElement>('[data-v13-queue-enqueue]');
+      enqForm?.addEventListener('submit', async (ev) => {
+        ev.preventDefault();
+        if (activeNumericSid == null) return;
+        const fd = new FormData(enqForm);
+        const text = String(fd.get('prompt') ?? '').trim();
+        if (!text) return;
+        try {
+          await flowRuntime.enqueue(ruta, activeNumericSid, text, null, [{ kind: 'text', text }]);
+          enqForm.reset();
+          await reload();
+          toast('Turno añadido a la cola durable');
+        } catch (err) {
+          toast(String(err));
+        }
+      });
       listEl?.addEventListener('click', async (ev) => {
         const btn = (ev.target as Element | null)?.closest<HTMLButtonElement>('button');
         if (!btn) return;
         try {
           if (btn.dataset.qSave) {
             const id = Number(btn.dataset.qSave);
-            const ta = listEl.querySelector<HTMLTextAreaElement>(`[data-queue-prompt="${id}"]`);
-            const nextPrompt = ta?.value.trim() ?? '';
-            if (!nextPrompt) return;
-            await flowQueue.edit(ruta, id, nextPrompt, null);
+            const item = items.find((x) => x.id === id);
+            if (item?.blocks && item.blocks.length > 0) {
+              const updatedBlocks: MessageBlock[] = item.blocks.map((blk, idx) => {
+                if (blk.kind !== 'text') return blk;
+                const ta = listEl.querySelector<HTMLTextAreaElement>(
+                  `[data-queue-item-id="${id}"][data-queue-block-idx="${idx}"]`,
+                );
+                return { kind: 'text', text: ta?.value ?? blk.text };
+              });
+              const joined = updatedBlocks
+                .filter((b): b is Extract<MessageBlock, { kind: 'text' }> => b.kind === 'text')
+                .map((b) => b.text.trim())
+                .filter(Boolean)
+                .join('\n\n');
+              await flowQueue.edit(ruta, id, joined || item.prompt, item.effort ?? null, updatedBlocks);
+            } else {
+              const ta = listEl.querySelector<HTMLTextAreaElement>(`[data-queue-prompt="${id}"]`);
+              const nextPrompt = ta?.value.trim() ?? '';
+              if (!nextPrompt) return;
+              await flowQueue.edit(ruta, id, nextPrompt, item?.effort ?? null, null);
+            }
             await reload();
             toast(`Turno #${id} actualizado`);
+          } else if (btn.dataset.qUp || btn.dataset.qDown) {
+            const id = Number(btn.dataset.qUp ?? btn.dataset.qDown);
+            const idx = items.findIndex((x) => x.id === id);
+            const swap = btn.dataset.qUp ? idx - 1 : idx + 1;
+            if (idx >= 0 && swap >= 0 && swap < items.length) {
+              const ids = items.map((x) => x.id);
+              [ids[idx], ids[swap]] = [ids[swap], ids[idx]];
+              await flowQueue.reorder(ruta, ids);
+              await reload();
+              toast(`Orden de cola actualizado`);
+            }
           } else if (btn.dataset.qToggle) {
             const id = Number(btn.dataset.qToggle);
             const isPaused = btn.dataset.paused === '1';
@@ -400,16 +555,9 @@ async function validarBloquesCompositor() {
   const sesion = sid ? S.sessions[sid] : null;
   const engine = sesion?.engine ?? 'codex';
   const draft = String(S.drafts[sid] ?? '');
-  const chips: { attachment?: { kind: string; name?: string; data?: string; url?: string } }[] = S.chipsBy[sid] ?? [];
-  const blocks: MessageBlock[] = [];
-  if (draft.length > 0) blocks.push({ kind: 'text', text: draft });
-  for (const c of chips) {
-    if (c.attachment?.kind === 'file' && c.attachment.name && c.attachment.data) {
-      blocks.push({ kind: 'file', name: c.attachment.name, data: c.attachment.data });
-    } else if (c.attachment?.kind === 'link' && c.attachment.url) {
-      blocks.push({ kind: 'link', url: c.attachment.url });
-    }
-  }
+  const chips = [...(S.chipsBy[sid] ?? [])];
+  const composed = composeOrderedOutgoing(draft, chips);
+  const blocks: MessageBlock[] = composed.blocks ?? (composed.text ? [{ kind: 'text', text: composed.text }] : []);
   const caps = await adapterCapabilities(engine);
   const res = validateBlocksForAdapter(blocks, caps);
   if (!res.ok) {
@@ -529,7 +677,11 @@ async function abrirRevisionCruzada() {
       });
       root.querySelector('[data-v13-invalidate-head]')?.addEventListener('click', async () => {
         const input = form?.querySelector<HTMLInputElement>('input[name="headSha"]');
-        const sha = input?.value.trim() || 'new-head-sha';
+        const sha = input?.value.trim() ?? '';
+        if (!sha) {
+          toast('Introduce el HEAD SHA actual antes de invalidar revisiones obsoletas.');
+          return;
+        }
         try {
           const count = await crossReview.invalidateHead(ruta, sha);
           await reload();
@@ -593,15 +745,33 @@ async function abrirEconomiaContexto() {
     (root) => {
       const listEl = root.querySelector<HTMLElement>('[data-v13-compactions]');
       root.querySelector('[data-v13-run-compact]')?.addEventListener('click', async () => {
+        const rawTurns: any[] = (S.session && S.threads?.[S.session]) || [];
+        const extractText = (t: any): string => {
+          if (typeof t?.text === 'string' && t.text.trim()) return t.text.trim();
+          if (Array.isArray(t?.blocks)) {
+            return t.blocks
+              .map((b: any) => String(b?.text ?? b?.code ?? b?.summary ?? '').trim())
+              .filter(Boolean)
+              .join('\n');
+          }
+          return '';
+        };
+        const realTurns: HistoryTurn[] = rawTurns
+          .map((t) => ({
+            role: String(t.role ?? (t.kind === 'user' ? 'user' : 'assistant')),
+            text: extractText(t),
+            isToolLog: t.kind === 'tool' || t.kind === 'log',
+          }))
+          .filter((t) => t.text.length > 0);
+        if (realTurns.length < 2) {
+          toast('La sesión activa necesita al menos 2 turnos reales para compactar.');
+          return;
+        }
         try {
           await contextEconomy.compact(
             ruta,
             S.session || 'general',
-            [
-              { role: 'user', text: 'Analiza el historial largo de compilación y conserva criterios de aceptación.', isToolLog: false },
-              { role: 'tool', text: 'LOG '.repeat(120), isToolLog: true },
-              { role: 'assistant', text: 'Resumen verificado listo para el siguiente turno.', isToolLog: false },
-            ],
+            realTurns,
             'Preservar criterios de aceptación y no omitir errores',
             1,
           );
@@ -617,6 +787,7 @@ async function abrirEconomiaContexto() {
       hf?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(hf);
+        const activePerm = String(S.sessions?.[S.session]?.perm ?? 'ask');
         try {
           const tx = await handoffTx.request({
             project: ruta,
@@ -624,9 +795,19 @@ async function abrirEconomiaContexto() {
             fromProvider: String(fd.get('from') ?? 'codex'),
             toProvider: String(fd.get('to') ?? 'claude'),
             checkout: ruta,
-            ceilings: ['ask', 'auto'],
+            ceilings: [activePerm, 'ask'],
           });
-          if (out) out.textContent = `Relevo #${tx.id} · estado: ${tx.state} · techo efectivo: ${tx.permissionCeiling}`;
+          if (out) {
+            out.innerHTML = `Relevo #${tx.id} · estado: <b>${esc(tx.state)}</b> · techo efectivo: ${esc(tx.permissionCeiling)} <button type="button" class="btn sm ghost" data-v13-handoff-adv="${tx.id}">Avanzar estado</button>`;
+            out.querySelector<HTMLButtonElement>('[data-v13-handoff-adv]')?.addEventListener('click', async () => {
+              try {
+                const next = await handoffTx.advance(tx.id, 'stopping_origin', { originStopped: true });
+                out.textContent = `Relevo #${next.id} · estado: ${next.state} · origen detenido: ${next.originStopped ? 'sí' : 'no'}`;
+              } catch (e) {
+                toast(String(e));
+              }
+            });
+          }
           toast(`Relevo #${tx.id} creado (${tx.permissionCeiling})`);
         } catch (err) {
           toast(String(err));
@@ -639,11 +820,31 @@ async function abrirEconomiaContexto() {
 async function abrirPanelIntegraciones() {
   const ruta = rutaDe(S.project) ?? '';
   let devices: RemoteDevice[] = [];
+  let serverStatus: RemoteServerStatus = { running: false, addr: null };
   try {
-    devices = await remotePairing.listDevices();
+    [devices, serverStatus] = await Promise.all([
+      remotePairing.listDevices(),
+      remotePairing.serverStatus().catch(() => ({ running: false, addr: null })),
+    ]);
   } catch (err) {
     toast(String(err));
   }
+
+  const renderDevices = (list: RemoteDevice[]) =>
+    list.length
+      ? list
+          .map(
+            (d) => `
+          <div data-remote-dev="${d.id}" style="display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:12px;">
+            <span>#${d.id} · ${esc(d.deviceName)} ${d.revoked ? '(revocado)' : ''}</span>
+            <div style="display:flex;gap:6px;">
+              ${!d.revoked && ruta ? `<button type="button" class="btn sm ghost" data-v13-dev-grant="${d.id}">Autorizar proyecto</button>` : ''}
+              ${!d.revoked ? `<button type="button" class="btn sm ghost" data-v13-dev-revoke="${d.id}">Revocar</button>` : ''}
+            </div>
+          </div>`,
+          )
+          .join('')
+      : '<span style="font-size:12px;color:var(--t2);">Sin dispositivos emparejados.</span>';
 
   openModal(
     'Integraciones',
@@ -651,9 +852,11 @@ async function abrirPanelIntegraciones() {
        <strong style="font-size:13px;">Emparejamiento remoto</strong>
        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
          <button type="button" class="btn sm primary" data-v13-remote-invite>Generar invitación de un uso (5 min)</button>
-         <span style="font-size:12px;color:var(--t2);">Dispositivos emparejados: <b>${devices.length}</b></span>
+         <button type="button" class="btn sm ghost" data-v13-remote-server>${serverStatus.running ? 'Detener servidor loopback' : 'Arrancar servidor loopback'}</button>
+         <span data-v13-remote-srv-label style="font-size:12px;color:var(--t2);">${serverStatus.running ? `Activo en ${esc(serverStatus.addr ?? '127.0.0.1')}` : 'Servidor detenido'} · Dispositivos: <b>${devices.length}</b></span>
        </div>
        <div data-v13-remote-out style="font-size:12px;color:var(--t2);"></div>
+       <div data-v13-remote-devices style="display:grid;gap:6px;">${renderDevices(devices)}</div>
      </div>
      <form data-v13-dokploy-form style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
        <strong style="font-size:13px;">Dokploy · producción pide confirmación expresa</strong>
@@ -665,7 +868,17 @@ async function abrirPanelIntegraciones() {
          </select>
        </div>
        <input name="url" type="url" placeholder="https://dokploy.ejemplo.internal" required style="padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;" />
-       <button type="submit" class="btn sm ghost" ${ruta ? '' : 'disabled'}>Guardar vínculo Dokploy</button>
+       <div style="display:flex;gap:8px;flex-wrap:wrap;">
+         <button type="submit" class="btn sm ghost" ${ruta ? '' : 'disabled'}>Guardar vínculo Dokploy</button>
+         <button type="button" class="btn sm ghost" data-v13-dk-approve ${ruta ? '' : 'disabled'}>Autorizar producción/rollback</button>
+         <button type="button" class="btn sm ghost" data-v13-dk-plan ${ruta ? '' : 'disabled'}>Planificar deploy</button>
+         <button type="button" class="btn sm ghost" data-v13-dk-exec ${ruta ? '' : 'disabled'}>Ejecutar</button>
+         <button type="button" class="btn sm ghost" data-v13-dk-verify ${ruta ? '' : 'disabled'}>Verificar salud</button>
+       </div>
+       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+         <input name="revSha" type="text" placeholder="Revision SHA (ej. abc1234)" style="padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;font-size:12px;" />
+         <input name="dkToken" type="password" placeholder="Token API Dokploy (solo en memoria)" style="padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;font-size:12px;" />
+       </div>
        <div data-v13-dokploy-out style="font-size:12px;color:var(--t2);"></div>
      </form>
      <form data-v13-cf-form style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
@@ -678,11 +891,37 @@ async function abrirPanelIntegraciones() {
            <option value="dokploy_delegated">dokploy_delegated</option>
          </select>
        </div>
-       <button type="submit" class="btn sm ghost" ${ruta ? '' : 'disabled'}>Guardar zona Cloudflare</button>
+       <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+         <input name="cfToken" type="password" placeholder="Token API Cloudflare (solo en memoria)" style="padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;font-size:12px;" />
+         <input name="recName" type="text" placeholder="app.ejemplo.com" style="padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;font-size:12px;" />
+         <input name="recAfter" type="text" placeholder="Valor destino (IP o CNAME)" style="padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;font-size:12px;" />
+       </div>
+       <div style="display:flex;gap:8px;flex-wrap:wrap;">
+         <button type="submit" class="btn sm ghost" ${ruta ? '' : 'disabled'}>Guardar zona Cloudflare</button>
+         <button type="button" class="btn sm ghost" data-v13-cf-discover>Descubrir zonas</button>
+         <button type="button" class="btn sm ghost" data-v13-cf-tls>Verificar TLS real</button>
+         <button type="button" class="btn sm ghost" data-v13-cf-plan>Planificar A/CNAME</button>
+         <button type="button" class="btn sm ghost" data-v13-cf-apply>Aprobar y aplicar</button>
+         <button type="button" class="btn sm ghost" data-v13-cf-reconcile>Reconciliar exacto</button>
+       </div>
        <div data-v13-cf-out style="font-size:12px;color:var(--t2);"></div>
-     </form>`,
+     </form>
+     <div style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
+       <strong style="font-size:13px;">Browser QA · control del usuario y lease por WebView</strong>
+       <div style="display:flex;gap:8px;flex-wrap:wrap;">
+         <button type="button" class="btn sm ghost" data-v13-qa-open ${ruta ? '' : 'disabled'}>Abrir sesión QA (localhost)</button>
+         <button type="button" class="btn sm ghost" data-v13-qa-scroll disabled>Scroll QA verificado</button>
+         <button type="button" class="btn sm primary" data-v13-qa-take disabled>Tomar control inmediato</button>
+         <button type="button" class="btn sm ghost" data-v13-qa-pause disabled>Pausar QA</button>
+         <button type="button" class="btn sm ghost" data-v13-qa-stop disabled>Detener QA</button>
+       </div>
+       <div data-v13-qa-out style="font-size:12px;color:var(--t2);">Sin sesión QA activa.</div>
+     </div>`,
     (root) => {
       const remOut = root.querySelector<HTMLElement>('[data-v13-remote-out]');
+      const devList = root.querySelector<HTMLElement>('[data-v13-remote-devices]');
+      const srvBtn = root.querySelector<HTMLButtonElement>('[data-v13-remote-server]');
+      const srvLabel = root.querySelector<HTMLElement>('[data-v13-remote-srv-label]');
       root.querySelector('[data-v13-remote-invite]')?.addEventListener('click', async () => {
         try {
           const inv = await remotePairing.createInvite();
@@ -692,8 +931,43 @@ async function abrirPanelIntegraciones() {
           toast(String(err));
         }
       });
+      srvBtn?.addEventListener('click', async () => {
+        try {
+          serverStatus = serverStatus.running
+            ? await remotePairing.serverStop()
+            : await remotePairing.serverStart('127.0.0.1:0');
+          srvBtn.textContent = serverStatus.running ? 'Detener servidor loopback' : 'Arrancar servidor loopback';
+          if (srvLabel) {
+            srvLabel.innerHTML = `${serverStatus.running ? `Activo en ${esc(serverStatus.addr ?? '127.0.0.1')}` : 'Servidor detenido'} · Dispositivos: <b>${devices.length}</b>`;
+          }
+          toast(serverStatus.running ? 'Servidor Remote activo en loopback' : 'Servidor Remote detenido');
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      devList?.addEventListener('click', async (ev) => {
+        const btn = (ev.target as Element | null)?.closest<HTMLButtonElement>('button');
+        if (!btn) return;
+        try {
+          if (btn.dataset.v13DevGrant && ruta) {
+            await remotePairing.grantProject(Number(btn.dataset.v13DevGrant), ruta, 'control');
+            toast('Proyecto autorizado para el dispositivo');
+          } else if (btn.dataset.v13DevRevoke) {
+            await remotePairing.revokeDevice(Number(btn.dataset.v13DevRevoke));
+            devices = await remotePairing.listDevices();
+            devList.innerHTML = renderDevices(devices);
+            toast('Dispositivo revocado');
+          }
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+
       const dk = root.querySelector<HTMLFormElement>('[data-v13-dokploy-form]');
       const dkOut = root.querySelector<HTMLElement>('[data-v13-dokploy-out]');
+      let lastLinkId: number | null = null;
+      let lastApprovalToken: string | null = null;
+      let lastDeployId: number | null = null;
       dk?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         if (!ruta) return;
@@ -705,14 +979,66 @@ async function abrirPanelIntegraciones() {
             appId: String(fd.get('appId') ?? '').trim(),
             endpointUrl: String(fd.get('url') ?? '').trim(),
           });
+          lastLinkId = link.id;
           if (dkOut) dkOut.textContent = `Vínculo #${link.id} guardado (${link.environment} · ${link.appId})`;
           toast('Vínculo Dokploy guardado');
         } catch (err) {
           toast(String(err));
         }
       });
+      root.querySelector('[data-v13-dk-approve]')?.addEventListener('click', async () => {
+        if (!lastLinkId || !dk) { toast('Guarda un vínculo Dokploy primero.'); return; }
+        const rev = (new FormData(dk).get('revSha') as string | null)?.trim() || '';
+        if (!rev) { toast('Introduce el Revision SHA.'); return; }
+        try {
+          const grant = await dokploy.grantApproval(lastLinkId, 'deploy', rev);
+          lastApprovalToken = grant.token;
+          if (dkOut) dkOut.textContent = `Aprobación emitida para vínculo #${grant.linkId} · SHA ${grant.revisionSha}`;
+          toast('Aprobación Dokploy emitida');
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      root.querySelector('[data-v13-dk-plan]')?.addEventListener('click', async () => {
+        if (!lastLinkId || !dk) { toast('Guarda un vínculo Dokploy primero.'); return; }
+        const rev = (new FormData(dk).get('revSha') as string | null)?.trim() || '';
+        if (!rev) { toast('Introduce el Revision SHA.'); return; }
+        try {
+          const dep = await dokploy.planDeploy(lastLinkId, rev, false, null, lastApprovalToken);
+          lastDeployId = dep.id;
+          lastApprovalToken = null;
+          if (dkOut) dkOut.textContent = `Despliegue #${dep.id} planificado (${dep.status} · SHA ${dep.revisionSha})`;
+          toast(`Despliegue #${dep.id} planificado`);
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      root.querySelector('[data-v13-dk-exec]')?.addEventListener('click', async () => {
+        if (!lastDeployId || !dk) { toast('Planifica un despliegue primero.'); return; }
+        const tok = (new FormData(dk).get('dkToken') as string | null)?.trim() || '';
+        if (!tok) { toast('Introduce el token API Dokploy.'); return; }
+        try {
+          const dep = await dokploy.executeDeployment(lastDeployId, tok);
+          if (dkOut) dkOut.textContent = `Despliegue #${dep.id} → ${dep.status}`;
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      root.querySelector('[data-v13-dk-verify]')?.addEventListener('click', async () => {
+        if (!lastDeployId || !dk) { toast('Ejecuta un despliegue primero.'); return; }
+        const tok = (new FormData(dk).get('dkToken') as string | null)?.trim() || '';
+        if (!tok) { toast('Introduce el token API Dokploy.'); return; }
+        try {
+          const dep = await dokploy.verifyDeployment(lastDeployId, tok);
+          if (dkOut) dkOut.textContent = `Verificación despliegue #${dep.id} → ${dep.status}`;
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+
       const cf = root.querySelector<HTMLFormElement>('[data-v13-cf-form]');
       const cfOut = root.querySelector<HTMLElement>('[data-v13-cf-out]');
+      let lastDnsPlanId: number | null = null;
       cf?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         if (!ruta) return;
@@ -730,12 +1056,136 @@ async function abrirPanelIntegraciones() {
             zoneName,
             dnsWriter: String(fd.get('writer') ?? 'cloudflare_direct') as 'cloudflare_direct' | 'dokploy_delegated',
           });
-          if (cfOut) cfOut.textContent = `Zona ${z.zoneName} guardada (escritor: ${z.dnsWriter} · TLS: ${z.tlsMode})`;
+          const verified = z.verifiedTlsMode ?? 'unknown';
+          if (cfOut) cfOut.textContent = `Zona ${z.zoneName} guardada (escritor: ${z.dnsWriter} · TLS deseado: ${z.tlsMode} · TLS verificado: ${verified})`;
           toast('Zona Cloudflare guardada');
         } catch (err) {
           toast(String(err));
         }
       });
+      root.querySelector('[data-v13-cf-discover]')?.addEventListener('click', async () => {
+        if (!cf) return;
+        const tok = (new FormData(cf).get('cfToken') as string | null)?.trim() || '';
+        if (!tok) { toast('Introduce el token API Cloudflare.'); return; }
+        try {
+          const zones = await cloudflare.discoverZones(tok);
+          if (zones[0]) {
+            const zid = cf.querySelector<HTMLInputElement>('input[name="zoneId"]');
+            const zname = cf.querySelector<HTMLInputElement>('input[name="zoneName"]');
+            if (zid) zid.value = zones[0].zoneId;
+            if (zname) zname.value = zones[0].name;
+          }
+          if (cfOut) cfOut.textContent = `Zonas descubiertas: ${zones.map((z) => `${z.name} (${z.zoneId})`).join(', ') || 'ninguna'}`;
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      root.querySelector('[data-v13-cf-tls]')?.addEventListener('click', async () => {
+        if (!cf) return;
+        const fd = new FormData(cf);
+        const tok = String(fd.get('cfToken') ?? '').trim();
+        const zoneId = String(fd.get('zoneId') ?? '').trim();
+        if (!tok || !zoneId) { toast('Introduce Zone ID y token API Cloudflare.'); return; }
+        try {
+          const tls = await cloudflare.verifyZoneTls(tok, zoneId);
+          if (cfOut) cfOut.textContent = `TLS verificado en ${tls.zoneId}: ${tls.mode} (strictVerified=${tls.strictVerified})`;
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      root.querySelector('[data-v13-cf-plan]')?.addEventListener('click', async () => {
+        if (!cf) return;
+        const fd = new FormData(cf);
+        const zoneId = String(fd.get('zoneId') ?? '').trim();
+        const recordName = String(fd.get('recName') ?? '').trim();
+        const afterValue = String(fd.get('recAfter') ?? '').trim();
+        if (!zoneId || !recordName || !afterValue) { toast('Completa Zone ID, nombre de registro y destino.'); return; }
+        const recordType = /^\d+\.\d+\.\d+\.\d+$/.test(afterValue) ? 'A' : 'CNAME';
+        try {
+          const plan = await cloudflare.createDnsPlan({ zoneId, recordType, recordName, afterValue });
+          lastDnsPlanId = plan.id;
+          if (cfOut) cfOut.textContent = `Plan DNS #${plan.id} (${plan.recordType} ${plan.recordName} → ${plan.afterValue}) · estado: ${plan.status}`;
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      root.querySelector('[data-v13-cf-apply]')?.addEventListener('click', async () => {
+        if (!lastDnsPlanId || !cf) { toast('Crea un plan DNS primero.'); return; }
+        const tok = (new FormData(cf).get('cfToken') as string | null)?.trim() || '';
+        if (!tok) { toast('Introduce el token API Cloudflare.'); return; }
+        try {
+          await cloudflare.transitionDnsPlan(lastDnsPlanId, 'approved');
+          const applied = await cloudflare.applyDnsPlan(lastDnsPlanId, tok);
+          if (cfOut) cfOut.textContent = `Plan DNS #${applied.id} → ${applied.status} (recordId=${applied.providerRecordId ?? 'n/a'})`;
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      root.querySelector('[data-v13-cf-reconcile]')?.addEventListener('click', async () => {
+        if (!lastDnsPlanId || !cf) { toast('Crea un plan DNS primero.'); return; }
+        const tok = (new FormData(cf).get('cfToken') as string | null)?.trim() || '';
+        if (!tok) { toast('Introduce el token API Cloudflare.'); return; }
+        try {
+          const rec = await cloudflare.reconcileDnsPlan(lastDnsPlanId, tok);
+          if (cfOut) cfOut.textContent = `Reconciliación DNS #${rec.id} → ${rec.status} (recordId=${rec.providerRecordId ?? 'n/a'})`;
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+
+      const qaOut = root.querySelector<HTMLElement>('[data-v13-qa-out]');
+      const qaScroll = root.querySelector<HTMLButtonElement>('[data-v13-qa-scroll]');
+      const qaTake = root.querySelector<HTMLButtonElement>('[data-v13-qa-take]');
+      const qaPause = root.querySelector<HTMLButtonElement>('[data-v13-qa-pause]');
+      const qaStop = root.querySelector<HTMLButtonElement>('[data-v13-qa-stop]');
+      let qaSessionId: number | null = null;
+      const syncQaButtons = () => {
+        const dis = qaSessionId == null;
+        if (qaScroll) qaScroll.disabled = dis;
+        if (qaTake) qaTake.disabled = dis;
+        if (qaPause) qaPause.disabled = dis;
+        if (qaStop) qaStop.disabled = dis;
+      };
+      root.querySelector('[data-v13-qa-open]')?.addEventListener('click', async () => {
+        if (!ruta) return;
+        try {
+          const s = await qaPolicy.openSession(ruta, 'default', 'main', ['http://localhost', 'http://127.0.0.1']);
+          qaSessionId = s.id;
+          syncQaButtons();
+          if (qaOut) qaOut.textContent = `Sesión QA #${s.id} · estado: ${s.status} · lease: ${s.leaseHolder} (gen ${s.leaseGeneration ?? 1})`;
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      qaScroll?.addEventListener('click', async () => {
+        if (qaSessionId == null || !ruta) return;
+        try {
+          const ev = await browser.qaExecute({
+            sessionId: qaSessionId,
+            actorId: 'ui:qa',
+            project: ruta,
+            action: { kind: 'scroll', x: 0, y: 120 },
+            targetX: 0,
+            targetY: 120,
+          });
+          if (qaOut) qaOut.textContent = `Acción QA ${ev.action} → ${ev.status} (confirmada=${ev.confirmed} · coords=${ev.x},${ev.y})`;
+        } catch (err) {
+          toast(String(err));
+        }
+      });
+      const runQaControl = async (action: 'take_control' | 'pause' | 'stop') => {
+        if (qaSessionId == null) return;
+        try {
+          const s = await qaPolicy.control(qaSessionId, action);
+          if (action === 'take_control' || action === 'stop') actualizarCursorQa('user_control');
+          if (qaOut) qaOut.textContent = `Sesión QA #${s.id} · estado: ${s.status} · lease: ${s.leaseHolder} (gen ${s.leaseGeneration ?? 1})`;
+        } catch (err) {
+          toast(String(err));
+        }
+      };
+      qaTake?.addEventListener('click', () => { void runQaControl('take_control'); });
+      qaPause?.addEventListener('click', () => { void runQaControl('pause'); });
+      qaStop?.addEventListener('click', () => { void runQaControl('stop'); });
     },
   );
 }
@@ -780,19 +1230,24 @@ export function montarV13() {
   ACT.ocultarCursorQa = () => {
     actualizarCursorQa('user_control');
   };
-  // Escucha eventos reales de Browser QA emitidos por el WebView/backend o por la sesión activa.
-  window.addEventListener('filigranas:qa-action', (event: Event) => {
-    const detail = (event as CustomEvent<{ state?: QaCursorState; x?: number; y?: number }>).detail;
-    if (!detail) return;
-    actualizarCursorQa(detail.state ?? 'moving', detail.x, detail.y);
-  });
-  void import('@tauri-apps/api/event')
-    .then(({ listen }) =>
-      listen<{ state?: QaCursorState; x?: number; y?: number }>('browser:qa_action', (ev) => {
-        actualizarCursorQa(ev.payload?.state ?? 'moving', ev.payload?.x, ev.payload?.y);
-      }),
-    )
-    .catch(() => {});
+  // Escucha eventos reales de Browser QA emitidos por el WebView/backend o por la sesión activa (idempotente).
+  if (!v13Mounted) {
+    v13Mounted = true;
+    window.addEventListener('filigranas:qa-action', (event: Event) => {
+      const detail = (event as CustomEvent<{ state?: QaCursorState; x?: number; y?: number }>).detail;
+      if (!detail) return;
+      actualizarCursorQa(detail.state ?? 'moving', detail.x, detail.y);
+    });
+    void import('@tauri-apps/api/event')
+      .then(({ listen }) =>
+        listen<{ state?: QaCursorState; x?: number; y?: number }>('browser:qa_action', (ev) => {
+          actualizarCursorQa(ev.payload?.state ?? 'moving', ev.payload?.x, ev.payload?.y);
+        }),
+      )
+      .catch((err) => {
+        console.debug('[v13] Tauri event bridge unavailable in browser mode:', err);
+      });
+  }
   ACT.dirigirTurno = (el?: HTMLElement) => {
     const text = el?.dataset.text ?? String(S.drafts[S.session] ?? '').trim();
     if (!text) {
