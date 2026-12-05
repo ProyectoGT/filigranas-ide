@@ -29,18 +29,24 @@ else:
     offset = struct.unpack_from('<I', data, 0x3C)[0]
     if data[:2] != b'MZ' or data[offset:offset+4] != b'PE\x00\x00' or struct.unpack_from('<H', data, offset+4)[0] not in ([0x8664] if native_binary else [0x14C, 0x8664]):
         raise ValueError('Invalid Windows PE architecture')
-    # Version-resource string fields are UTF-16LE and DWORD aligned.
+    # Version-resource string fields are UTF-16LE and DWORD aligned. The key
+    # text can also appear by chance in the compiled code, so inspect every
+    # occurrence instead of trusting the first match.
     for key in ['FileVersion', 'ProductVersion']:
         marker = (key + '\x00').encode('utf-16le')
-        start = data.find(marker)
-        if start < 0:
+        values = []
+        position = 0
+        while (start := data.find(marker, position)) >= 0:
+            position = start + 1
+            start += len(marker)
+            while data[start:start+2] == b'\x00\x00':
+                start += 2
+            end = start
+            while end + 1 < len(data) and data[end:end+2] != b'\x00\x00':
+                end += 2
+            values.append(data[start:end].decode('utf-16le', 'replace'))
+        if not values:
             raise ValueError('Missing PE version resource')
-        start += len(marker)
-        while data[start:start+2] == b'\x00\x00':
-            start += 2
-        end = start
-        while data[end:end+2] != b'\x00\x00':
-            end += 2
-        if data[start:end].decode('utf-16le') != version:
-            raise ValueError('PE version mismatch')
+        if version not in values:
+            raise ValueError(f'PE {key} mismatch: {values!r}')
 print(f'Verified embedded metadata: {target} {version}' + (' (x64 native binary)' if native_binary else ' (NSIS launcher; payload target attested by build job)' if target.endswith('msvc') else ''))

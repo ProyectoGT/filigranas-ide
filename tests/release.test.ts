@@ -186,3 +186,30 @@ test('CI/CD separa validación automática en main de releases bajo demanda y pr
     );
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('verifica la versión PE aunque la clave aparezca antes en el código compilado', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'filigranas-pe-version-'));
+  try {
+    const version = '0.2.75-dev.0';
+    const utf16 = (s: string) => Buffer.from(s, 'utf16le');
+    const field = (key: string, value: string) => Buffer.concat([utf16(`${key}\0`), utf16(value), Buffer.from([0, 0])]);
+    // La cadena "ProductVersion" puede aparecer por azar en el código; el
+    // binario real de Windows la tenía antes que el recurso de versión.
+    const header = Buffer.alloc(0x100);
+    header.write('MZ', 0, 'latin1');
+    header.writeUInt32LE(0x80, 0x3C);
+    header.write('PE\0\0', 0x80, 'latin1');
+    header.writeUInt16LE(0x8664, 0x84);
+    const exe = join(dir, 'filigranas.exe');
+    writeFileSync(exe, Buffer.concat([
+      header,
+      field('ProductVersion', 'ruido'),
+      field('FileVersion', version),
+      field('ProductVersion', version),
+    ]));
+    const python = process.platform === 'win32' ? 'python' : 'python3';
+    const verify = (expected: string) => execFileSync(python, [join(scripts, 'verify-package-metadata.py'), exe, 'x86_64-pc-windows-msvc', expected, '--binary'], { stdio: 'pipe' });
+    verify(version);
+    assert.throws(() => verify('0.2.74-dev.0'));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
