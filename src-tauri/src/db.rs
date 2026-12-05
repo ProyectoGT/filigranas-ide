@@ -3,7 +3,7 @@ use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// Versión del contrato persistido. Una versión futura nunca se abre con este binario.
-const SCHEMA_VERSION: i64 = 2;
+pub(crate) const SCHEMA_VERSION: i64 = 3;
 
 fn schema_error(message: impl Into<String>) -> rusqlite::Error {
     rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA), Some(message.into()))
@@ -62,24 +62,28 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         let tx = conn.unchecked_transaction()?;
         if version == 0 { migrate_schema(&tx)?; }
         if version < 2 { crate::project_identity::migrate(&tx)?; }
+        // v1.3 additions share the versioned transaction and coherent backup.
+        // A late failure must not leave an apparently current, partial schema.
+        if version < 3 {
+            crate::inbox::migrate(&tx)?;
+            crate::automation::migrate(&tx)?;
+            crate::studio_artifacts::migrate(&tx)?;
+            crate::quota_policy::migrate(&tx)?;
+            crate::sandbox::migrate(&tx)?;
+            crate::qa_policy::migrate(&tx)?;
+            crate::context_economy::migrate(&tx)?;
+            crate::handoff_tx::migrate(&tx)?;
+            crate::cross_review::migrate(&tx)?;
+            crate::remote_pairing::migrate(&tx)?;
+            crate::dokploy::migrate(&tx)?;
+            crate::cloudflare::migrate(&tx)?;
+            crate::writer_lease::migrate(&tx)?;
+            crate::work::migrate_multi_workspace(&tx)?;
+        }
         check_integrity(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
-    crate::inbox::migrate(&conn)?;
-    crate::automation::migrate(&conn)?;
-    crate::studio_artifacts::migrate(&conn)?;
-    crate::quota_policy::migrate(&conn)?;
-    crate::sandbox::migrate(&conn)?;
-    crate::qa_policy::migrate(&conn)?;
-    crate::context_economy::migrate(&conn)?;
-    crate::handoff_tx::migrate(&conn)?;
-    crate::cross_review::migrate(&conn)?;
-    crate::remote_pairing::migrate(&conn)?;
-    crate::dokploy::migrate(&conn)?;
-    crate::cloudflare::migrate(&conn)?;
-    crate::writer_lease::migrate(&conn)?;
-    crate::work::migrate_multi_workspace(&conn)?;
     Ok(conn)
 }
 
@@ -811,6 +815,23 @@ mod schema_tests {
         assert_eq!(old.query_row("SELECT sentinel FROM brain_entries WHERE id=7", [], |r| r.get::<_, String>(0)).unwrap(), "conservar");
         assert_eq!(f.backups().len(), 1);
         check_integrity(&old).unwrap();
+    }
+
+    #[test]
+    fn v13_additive_migration_failure_preserves_version_schema_and_backup() {
+        let f = Fixture::new();
+        let old = open(&f.db()).unwrap();
+        old.execute_batch("PRAGMA user_version=2;
+            DROP TABLE inbox_items;
+            DROP TABLE checkout_writer_leases;
+            CREATE TABLE checkout_writer_leases(sentinel TEXT);
+            INSERT INTO checkout_writer_leases VALUES('keep');").unwrap();
+        let before: i64 = old.query_row("SELECT count(*) FROM sqlite_master WHERE type='table'", [], |r| r.get(0)).unwrap();
+        assert!(open(&f.db()).is_err());
+        assert_eq!(version(&old), 2);
+        assert_eq!(old.query_row("SELECT count(*) FROM sqlite_master WHERE type='table'", [], |r| r.get::<_, i64>(0)).unwrap(), before);
+        assert_eq!(old.query_row("SELECT sentinel FROM checkout_writer_leases", [], |r| r.get::<_, String>(0)).unwrap(), "keep");
+        assert_eq!(f.backups().len(), 1);
     }
 
     #[test]
