@@ -48,11 +48,12 @@ with sync_playwright() as pw:
     # 2. Control Global modal (AU-04..05 kill-switch, AU-01 quota policy, SB-01 sandbox diagnostics).
     page.evaluate("ACT.abrirControlGlobal()")
     dialog.wait_for(state='visible')
-    assert 'fallback a Docker Engine prohibido' in dialog.inner_text()
-    assert 'ACTIVO' in dialog.locator('[data-v13-pause-label]').inner_text()
+    assert 'no recurre a Docker Engine' in dialog.inner_text()
+    assert 'SB-01' not in dialog.inner_text() and 'AU-0' not in dialog.inner_text()
+    assert 'Activas' in dialog.locator('[data-v13-pause-label]').inner_text()
 
     dialog.locator('[data-v13-toggle-pause]').click()
-    page.wait_for_function("document.querySelector('[data-v13-pause-label]')?.textContent?.includes('PAUSADO')")
+    page.wait_for_function("document.querySelector('[data-v13-pause-label]')?.textContent?.includes('Pausadas')")
 
     sel = dialog.locator('[data-v13-quota-policy]')
     assert sel.input_value() == 'manual'
@@ -65,7 +66,7 @@ with sync_playwright() as pw:
     # Reopen Control Global and verify kill-switch + quota policy persisted.
     page.evaluate("ACT.abrirControlGlobal()")
     dialog.wait_for(state='visible')
-    assert 'PAUSADO' in dialog.locator('[data-v13-pause-label]').inner_text()
+    assert 'Pausadas' in dialog.locator('[data-v13-pause-label]').inner_text()
     assert dialog.locator('[data-v13-quota-policy]').input_value() == 'wait_resume'
     dialog.get_by_role('button', name='Cerrar').click()
     dialog.wait_for(state='detached')

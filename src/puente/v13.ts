@@ -38,6 +38,23 @@ function closeModal() {
   document.getElementById(DIALOG_ID)?.remove();
 }
 
+/** Nombres de producto para la política de cuota (los valores del núcleo no cambian). */
+const POLITICAS: Record<string, string> = {
+  manual: 'Avisarme y esperar mi decisión',
+  wait_resume: 'Esperar al reinicio y retomar',
+  auto_handoff: 'Pasar el trabajo a otro motor',
+  handoff_or_wait: 'Relevo si hay motor libre; si no, esperar',
+};
+
+/** Motivo legible del diagnóstico de Docker Sandboxes. */
+export function motivoSandbox(reason: string | null | undefined): string {
+  const r = String(reason ?? '');
+  if (r === 'sbx_missing' || r === 'sbx_missing_docker_engine_fallback_forbidden') return 'Docker Sandboxes no está instalado o no responde.';
+  if (r === 'sbx_detected') return 'Detectado, pero no se pudo confirmar la versión.';
+  if (r.includes('simulation')) return 'Sin comprobar en el núcleo simulado.';
+  return r ? `Motivo del núcleo: ${r}.` : 'Motivo desconocido.';
+}
+
 function openModal(title: string, bodyHtml: string, onMount?: (root: HTMLElement) => void) {
   closeModal();
   const backdrop = document.createElement('div');
@@ -45,15 +62,14 @@ function openModal(title: string, bodyHtml: string, onMount?: (root: HTMLElement
   backdrop.setAttribute('role', 'dialog');
   backdrop.setAttribute('aria-modal', 'true');
   backdrop.setAttribute('aria-label', title);
-  backdrop.style.cssText =
-    'position:fixed;inset:0;z-index:900;background:rgba(15,18,24,0.52);display:grid;place-items:center;padding:24px;';
+  backdrop.className = 'v13-scrim';
   backdrop.innerHTML = `
-    <div style="width:min(680px,96vw);max-height:84vh;overflow:auto;background:var(--bg,#16181d);color:var(--t1,#eef0f4);border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:12px;padding:18px 20px;box-shadow:0 20px 60px rgba(0,0,0,0.45);display:grid;gap:14px;">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
-        <h2 style="margin:0;font-size:15px;font-weight:600;">${esc(title)}</h2>
+    <div class="v13-dialog">
+      <div class="v13-head">
+        <h2>${esc(title)}</h2>
         <button type="button" class="btn sm ghost" data-v13-close aria-label="Cerrar">Cerrar</button>
       </div>
-      <div data-v13-body style="display:grid;gap:12px;">${bodyHtml}</div>
+      <div data-v13-body class="v13-body">${bodyHtml}</div>
     </div>`;
   backdrop.addEventListener('click', (ev) => {
     if (ev.target === backdrop) closeModal();
@@ -102,7 +118,7 @@ async function abrirBandejaIdeas() {
       : '<p style="margin:0;color:var(--t2);font-size:12.5px;">No hay ideas ni pendientes en la bandeja.</p>';
 
   openModal(
-    'Bandeja rápida de ideas y pendientes (IN-01..02)',
+    'Bandeja de ideas',
     `<form data-v13-inbox-form style="display:grid;gap:8px;">
        <input name="title" type="text" placeholder="Escribe una idea o pendiente rápido…" required style="padding:8px 10px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;" />
        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
@@ -189,35 +205,37 @@ async function abrirControlGlobal() {
   }
 
   openModal(
-    'Control global de automatizaciones, cuotas y sandboxes (AU-04..05, SB-01)',
+    'Control de automatizaciones',
     `<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
        <div>
-         <strong style="font-size:13px;">Kill-switch global del perfil</strong>
-         <div data-v13-pause-label style="font-size:12px;color:var(--t2);">${st.globalPaused ? 'PAUSADO — ninguna automatización nueva puede reservar acciones' : 'ACTIVO — sujeto a límites por incidente (3 reparaciones / 2 staging)'}</div>
+         <strong style="font-size:13px;">Automatizaciones de este perfil</strong>
+         <div data-v13-pause-label style="font-size:12px;color:var(--t2);">${st.globalPaused ? 'Pausadas · ninguna automatización nueva puede reservar acciones.' : 'Activas · como máximo 3 reparaciones y 2 despliegues de ensayo por incidente.'}</div>
        </div>
        <button type="button" class="btn sm ${st.globalPaused ? 'primary' : ''}" data-v13-toggle-pause>
-         ${st.globalPaused ? 'Reanudar automatizaciones' : 'Pausar todo (Kill-switch)'}
+         ${st.globalPaused ? 'Reanudar automatizaciones' : 'Pausar todas'}
        </button>
      </div>
      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
        <div>
-         <strong style="font-size:13px;">Política de cuotas del proyecto (AU-01)</strong>
-         <div style="font-size:12px;color:var(--t2);">Manual es el valor seguro por defecto.</div>
+         <strong style="font-size:13px;">Al agotarse la cuota</strong>
+         <div style="font-size:12px;color:var(--t2);">Qué hace este proyecto cuando un motor se queda sin cuota.</div>
        </div>
        <select data-v13-quota-policy aria-label="Política de cuotas" ${ruta ? '' : 'disabled'} style="padding:6px 8px;border-radius:6px;background:var(--bg,#16181d);color:inherit;border:1px solid var(--hair,rgba(255,255,255,0.14));">
          ${(['manual', 'wait_resume', 'auto_handoff', 'handoff_or_wait'] as const)
-           .map((opt) => `<option value="${opt}" ${pol === opt ? 'selected' : ''}>${opt}</option>`)
+           .map((opt) => `<option value="${opt}" ${pol === opt ? 'selected' : ''}>${POLITICAS[opt]}</option>`)
            .join('')}
        </select>
      </div>
      <div style="padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;font-size:12px;">
-       <strong>Docker Sandboxes (SB-01):</strong>
-       <span>${sb.available ? `Disponible (${esc(sb.version ?? 'sbx')})` : `Bloqueado (${esc(sb.reason)} · fallback a Docker Engine prohibido)`}</span>
+       <strong>Docker Sandboxes ·</strong>
+       <span>${sb.available ? `Disponible (${esc(sb.version ?? 'sbx')})` : `No disponible · ${esc(motivoSandbox(sb.reason))} Filigranas no recurre a Docker Engine como alternativa.`}</span>
      </div>
      <div style="font-size:12px;color:var(--t2);">
        Incidentes registrados: <b>${st.roots.length}</b> · Revocaciones activas: <b>${st.revocations.length}</b>
-     </div>`,
+     </div>
+     <div class="v13-foot"><button type="button" class="btn sm ghost" data-v13-open-integraciones>Integraciones: Remote, Dokploy y Cloudflare…</button></div>`,
     (root) => {
+      root.querySelector('[data-v13-open-integraciones]')?.addEventListener('click', () => { void abrirPanelIntegraciones(); });
       const pauseBtn = root.querySelector<HTMLButtonElement>('[data-v13-toggle-pause]');
       const pauseLabel = root.querySelector<HTMLElement>('[data-v13-pause-label]');
       pauseBtn?.addEventListener('click', async () => {
@@ -226,11 +244,12 @@ async function abrirControlGlobal() {
           st.globalPaused = next;
           if (pauseLabel) {
             pauseLabel.textContent = next
-              ? 'PAUSADO — ninguna automatización nueva puede reservar acciones'
-              : 'ACTIVO — sujeto a límites por incidente (3 reparaciones / 2 staging)';
+              ? 'Pausadas · ninguna automatización nueva puede reservar acciones.'
+              : 'Activas · como máximo 3 reparaciones y 2 despliegues de ensayo por incidente.';
           }
-          pauseBtn.textContent = next ? 'Reanudar automatizaciones' : 'Pausar todo (Kill-switch)';
-          toast(next ? 'Automatizaciones pausadas globalmente' : 'Automatizaciones reanudadas');
+          pauseBtn.textContent = next ? 'Reanudar automatizaciones' : 'Pausar todas';
+          toast(next ? 'Automatizaciones pausadas en todos los proyectos' : 'Automatizaciones reanudadas');
+          window.dispatchEvent(new CustomEvent('filigranas:automatizaciones', { detail: { paused: next } }));
         } catch (err) {
           toast(String(err));
         }
@@ -240,7 +259,7 @@ async function abrirControlGlobal() {
         if (!ruta) return;
         try {
           const next = await quotaPolicy.set(ruta, sel.value as QuotaPolicy);
-          toast(`Política de cuotas actualizada: ${next}`);
+          toast(`Al agotarse la cuota: ${POLITICAS[next] ?? next}`);
         } catch (err) {
           toast(String(err));
         }
@@ -336,7 +355,7 @@ async function abrirColaTurnos() {
       : '<p style="margin:0;color:var(--t2);font-size:12.5px;">No hay turnos en cola ni pausados en este proyecto.</p>';
 
   openModal(
-    'Cola persistente de turnos (Q-02)',
+    'Cola de turnos',
     `<div data-v13-queue-list style="display:grid;gap:8px;">${renderQueue(items)}</div>`,
     (root) => {
       const listEl = root.querySelector<HTMLElement>('[data-v13-queue-list]');
@@ -435,7 +454,7 @@ function abrirResumenTurnos() {
         .join('')
     : '<p style="margin:0;color:var(--t2);font-size:12.5px;">No hay turnos registrados en esta conversación.</p>';
 
-  openModal('Tarjetas de turno (UI-01)', body);
+  openModal('Resumen de turnos', body);
 }
 
 async function abrirRevisionCruzada() {
@@ -468,7 +487,7 @@ async function abrirRevisionCruzada() {
       : '<p style="margin:0;color:var(--t2);font-size:12.5px;">Sin revisiones cruzadas registradas en este proyecto.</p>';
 
   openModal(
-    'Revisión cruzada sobre SHA fijo (OR-02 / GH-01)',
+    'Revisión cruzada',
     `<form data-v13-review-form style="display:grid;gap:8px;">
        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
          <input name="headSha" type="text" placeholder="HEAD SHA (ej. abc1234)" required style="padding:7px 9px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;" />
@@ -550,14 +569,14 @@ async function abrirEconomiaContexto() {
       : '<p style="margin:0;color:var(--t2);font-size:12px;">Aún no hay compactaciones versionadas en este proyecto.</p>';
 
   openModal(
-    'Economía de contexto y relevo transaccional (TK-01..02, AU-02)',
+    'Contexto y relevo',
     `<div style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
-       <strong style="font-size:13px;">Compactación versionada (TK-01..02)</strong>
+       <strong style="font-size:13px;">Compactación del historial</strong>
        <button type="button" class="btn sm primary" data-v13-run-compact>Compactar historial del proyecto</button>
        <div data-v13-compactions style="display:grid;gap:6px;">${renderCompactions(compactions)}</div>
      </div>
      <form data-v13-handoff-form style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
-       <strong style="font-size:13px;">Solicitar relevo transaccional (AU-02 / MD-02)</strong>
+       <strong style="font-size:13px;">Pedir relevo a otro motor</strong>
        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
          <select name="from" aria-label="Origen" style="padding:6px 8px;border-radius:6px;background:var(--bg,#16181d);color:inherit;border:1px solid var(--hair,rgba(255,255,255,0.14));">
            <option value="codex">codex</option>
@@ -627,9 +646,9 @@ async function abrirPanelIntegraciones() {
   }
 
   openModal(
-    'Integraciones v1.3: Remote, Dokploy y Cloudflare (RM-02, DP-01, CF-01)',
+    'Integraciones',
     `<div style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
-       <strong style="font-size:13px;">Emparejamiento remoto (RM-02..03)</strong>
+       <strong style="font-size:13px;">Emparejamiento remoto</strong>
        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
          <button type="button" class="btn sm primary" data-v13-remote-invite>Generar invitación de un uso (5 min)</button>
          <span style="font-size:12px;color:var(--t2);">Dispositivos emparejados: <b>${devices.length}</b></span>
@@ -637,7 +656,7 @@ async function abrirPanelIntegraciones() {
        <div data-v13-remote-out style="font-size:12px;color:var(--t2);"></div>
      </div>
      <form data-v13-dokploy-form style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
-       <strong style="font-size:13px;">Vínculo Dokploy (DP-01..04 · gate explícito en producción)</strong>
+       <strong style="font-size:13px;">Dokploy · producción pide confirmación expresa</strong>
        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
          <input name="appId" type="text" placeholder="App ID Dokploy" required style="padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;" />
          <select name="env" aria-label="Entorno" style="padding:6px 8px;border-radius:6px;background:var(--bg,#16181d);color:inherit;border:1px solid var(--hair,rgba(255,255,255,0.14));">
@@ -650,7 +669,7 @@ async function abrirPanelIntegraciones() {
        <div data-v13-dokploy-out style="font-size:12px;color:var(--t2);"></div>
      </form>
      <form data-v13-cf-form style="display:grid;gap:8px;padding:10px 12px;border:1px solid var(--hair,rgba(255,255,255,0.12));border-radius:8px;">
-       <strong style="font-size:13px;">Cloudflare DNS (CF-01..05 · solo A/AAAA/CNAME, escritor único)</strong>
+       <strong style="font-size:13px;">Cloudflare DNS · registros A, AAAA y CNAME, un solo escritor</strong>
        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
          <input name="zoneId" type="text" placeholder="Zone ID real (32 hex)" required style="padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;" />
          <input name="zoneName" type="text" placeholder="ejemplo.com" required style="padding:6px 8px;border-radius:6px;border:1px solid var(--hair,rgba(255,255,255,0.14));background:transparent;color:inherit;" />

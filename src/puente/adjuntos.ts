@@ -64,13 +64,9 @@ export function montarAdjuntos() {
       { l: 'Comandos', i: 'slash', k: '/', fn: () => window.insertAtCaret('/') },
       { sep: true },
       { l: 'Mejorar prompt', i: 'needle', disabled: !has, why: has ? '' : 'Escribe un borrador primero', fn: () => window.improvePrompt() },
-      { sep: true },
-      { l: 'Bandeja rápida de ideas', fn: () => ACT.abrirBandejaIdeas?.(el) },
-      { l: 'Cola de turnos', fn: () => ACT.abrirColaTurnos?.(el) },
-      { l: 'Revisión cruzada (SHA)', fn: () => ACT.abrirRevisionCruzada?.(el) },
-      { l: 'Economía de contexto y relevo', fn: () => ACT.abrirEconomiaContexto?.(el) },
-      { l: 'Control global y cuotas', fn: () => ACT.abrirControlGlobal?.(el) },
-      { l: 'Integraciones (Remote/Dokploy/CF)', fn: () => ACT.abrirPanelIntegraciones?.(el) },
+      // Solo escritura: los paneles de proyecto y de sistema viven en el menú de
+      // sesión, la barra de estado y la paleta (src/puente/consolidacion.ts).
+      { l: 'Anotar idea en la bandeja…', i: 'bookmark', fn: () => ACT.abrirBandejaIdeas?.(el) },
     ], { label: 'Añadir' });
   };
   document.addEventListener('paste', (ev) => {

@@ -15,6 +15,10 @@ declare global {
   const PROJECTS: any[];
   const PROVIDERS: Record<string, any>;
   const DEST_ORDER: string[];
+  /** Destinos del rail: [id, icono, nombre, atajo]. Se mutan en el sitio. */
+  const DESTS: [string, string, string, string][];
+  /** Herramientas de la lente. */
+  const TOOLS: Record<string, { n: string; i: string; d: string }>;
   const ARTIFACTS: any[];
   const FILES: Record<string, any>;
   const TIMELINE: any[];
