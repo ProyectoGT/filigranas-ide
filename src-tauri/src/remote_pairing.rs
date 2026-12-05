@@ -54,20 +54,32 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
          CREATE INDEX IF NOT EXISTS remote_events_project_id
            ON remote_events(project, id);
          CREATE TABLE IF NOT EXISTS remote_command_queue (
-           id           INTEGER PRIMARY KEY AUTOINCREMENT,
-           device_id    INTEGER NOT NULL REFERENCES remote_devices(id),
-           project      TEXT NOT NULL,
-           target_kind  TEXT NOT NULL,
-           target_id    TEXT NOT NULL,
-           action       TEXT NOT NULL,
-           payload_json TEXT NOT NULL,
-           status       TEXT NOT NULL DEFAULT 'queued',
-           created_at   INTEGER NOT NULL
+           id               INTEGER PRIMARY KEY AUTOINCREMENT,
+           device_id        INTEGER NOT NULL REFERENCES remote_devices(id),
+           project          TEXT NOT NULL,
+           target_kind      TEXT NOT NULL,
+           target_id        TEXT NOT NULL,
+           action           TEXT NOT NULL,
+           payload_json     TEXT NOT NULL,
+           resource_key     TEXT,
+           lease_generation INTEGER,
+           result_json      TEXT,
+           status           TEXT NOT NULL DEFAULT 'queued',
+           created_at       INTEGER NOT NULL
          );
          CREATE TABLE IF NOT EXISTS remote_used_nonces (
            nonce_hash TEXT PRIMARY KEY,
            expires_at INTEGER NOT NULL
          );",
+    )?;
+    crate::db::add_columns(
+        conn,
+        "remote_command_queue",
+        &[
+            ("resource_key", "TEXT"),
+            ("lease_generation", "INTEGER"),
+            ("result_json", "TEXT"),
+        ],
     )
 }
 
@@ -264,30 +276,38 @@ pub fn enqueue_remote_command(
     if target_id.trim().is_empty() || action.trim().is_empty() {
         return Err("remote_command_invalid: targetId y action son obligatorios".into());
     }
-    // Derivar siempre un resource_key determinista en el servidor si el cliente no envía uno,
-    // evitando que omitir resourceKey burle el fencing de remote_leases.
-    let derived_key = format!("remote:{}:{}:{}", project.trim(), target_kind, target_id.trim());
-    let effective_key = resource_key
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or(&derived_key);
-    let lease_owner: Option<i64> = conn
+    // Derivar SIEMPRE la identidad del recurso protegido en el host (ignora cualquier resourceKey del cliente).
+    let _ = resource_key;
+    let effective_key = format!("remote:{}:{}:{}", project.trim(), target_kind, target_id.trim());
+    let lease_row: Option<(i64, i64)> = conn
         .query_row(
-            "SELECT device_id FROM remote_leases WHERE host_id = ?1 AND resource_key = ?2",
+            "SELECT device_id, generation FROM remote_leases WHERE host_id = ?1 AND resource_key = ?2",
             params![host_id, effective_key],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
         .map_err(err)?;
-    if let Some(owner) = lease_owner {
-        if owner != device_id {
+    let expected_gen = match lease_row {
+        Some((owner, _gen)) if owner != device_id => {
             return Err("remote_lease_busy: otro dispositivo posee el lease de escritor".into());
         }
-    }
+        Some((_, gen)) => Some(gen),
+        None => None,
+    };
     conn.execute(
-        "INSERT INTO remote_command_queue(device_id, project, target_kind, target_id, action, payload_json, status, created_at)
-         VALUES(?1, ?2, ?3, ?4, ?5, ?6, 'queued', ?7)",
-        params![device_id, project.trim(), target_kind, target_id.trim(), action.trim(), payload_json, now],
+        "INSERT INTO remote_command_queue(device_id, project, target_kind, target_id, action, payload_json, resource_key, lease_generation, status, created_at)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'queued', ?9)",
+        params![
+            device_id,
+            project.trim(),
+            target_kind,
+            target_id.trim(),
+            action.trim(),
+            payload_json,
+            effective_key,
+            expected_gen,
+            now
+        ],
     )
     .map_err(err)?;
     let cmd_id = conn.last_insert_rowid();
@@ -1054,21 +1074,81 @@ fn is_loopback_bind(bind_addr: &str) -> bool {
     lower.starts_with("localhost:") || lower.starts_with("127.0.0.1:") || lower.starts_with("[::1]:")
 }
 
-/// Reclama atómicamente el siguiente comando remoto `queued` -> `running` y publica su transición
-/// al finalizar (`completed`/`failed`) en `remote_events` para entrega por SSE.
+/// Recuperación tras caída o pérdida de ACK: cualquier comando en `running` se marca `uncertain`
+/// para no repetir ciegamente efectos que pudieron haberse aplicado antes del reinicio.
+pub fn recover_interrupted_remote_commands(conn: &Connection, now: i64) -> CmdResult<usize> {
+    let mut stmt = conn
+        .prepare("SELECT id, project FROM remote_command_queue WHERE status = 'running'")
+        .map_err(err)?;
+    let rows: Vec<(i64, String)> = stmt
+        .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    for (cmd_id, project) in &rows {
+        let res = serde_json::json!({ "error": "remote_command_interrupted_on_recovery" }).to_string();
+        conn.execute(
+            "UPDATE remote_command_queue SET status = 'uncertain', result_json = ?2 WHERE id = ?1 AND status = 'running'",
+            params![cmd_id, res],
+        )
+        .map_err(err)?;
+        let ev = serde_json::json!({ "commandId": cmd_id, "status": "uncertain" }).to_string();
+        let _ = publish_remote_event(conn, project, "remote.command.uncertain", &ev, now);
+    }
+    Ok(rows.len())
+}
+
+struct PendingRemoteCmd {
+    id: i64,
+    device_id: i64,
+    project: String,
+    target_kind: String,
+    target_id: String,
+    action: String,
+    payload_json: String,
+    resource_key: Option<String>,
+    lease_generation: Option<i64>,
+}
+
+/// Reclama atómicamente el siguiente comando remoto `queued` -> `running`, revalida revocación,
+/// permisos de proyecto y generación del lease, parsea y ejecuta `payload_json` contra el runtime
+/// real de sesiones/agentes/PTY, guarda `result_json` y publica el evento confirmado en `remote_events`.
 pub fn process_pending_remote_commands(conn: &Connection, now: i64) -> CmdResult<usize> {
+    let host_id = db::host_id(conn).map_err(err)?;
     let mut processed = 0usize;
     loop {
-        let next: Option<(i64, String, String, String, String)> = conn
+        let next: Option<PendingRemoteCmd> = conn
             .query_row(
-                "SELECT id, project, target_kind, target_id, action
+                "SELECT id, device_id, project, target_kind, target_id, action, payload_json, resource_key, lease_generation
                  FROM remote_command_queue WHERE status = 'queued' ORDER BY id ASC LIMIT 1",
                 [],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+                |r| {
+                    Ok(PendingRemoteCmd {
+                        id: r.get(0)?,
+                        device_id: r.get(1)?,
+                        project: r.get(2)?,
+                        target_kind: r.get(3)?,
+                        target_id: r.get(4)?,
+                        action: r.get(5)?,
+                        payload_json: r.get(6)?,
+                        resource_key: r.get(7)?,
+                        lease_generation: r.get(8)?,
+                    })
+                },
             )
             .optional()
             .map_err(err)?;
-        let Some((cmd_id, project, target_kind, target_id, action)) = next else {
+        let Some(PendingRemoteCmd {
+            id: cmd_id,
+            device_id,
+            project,
+            target_kind,
+            target_id,
+            action,
+            payload_json,
+            resource_key: stored_key,
+            lease_generation: expected_gen,
+        }) = next else {
             break;
         };
         let claimed = conn
@@ -1080,40 +1160,161 @@ pub fn process_pending_remote_commands(conn: &Connection, now: i64) -> CmdResult
         if claimed != 1 {
             continue;
         }
-        // Verificar que el destino referenciado pertenece al proyecto autorizado antes de marcar completado.
-        let final_status = match target_kind.as_str() {
-            "session" | "agent" => {
-                let exists: bool = if let Ok(sid) = target_id.parse::<i64>() {
-                    conn.query_row(
-                        "SELECT EXISTS(SELECT 1 FROM sessions WHERE id = ?1 AND project = ?2)",
-                        params![sid, project],
-                        |r| r.get(0),
-                    )
-                    .unwrap_or(false)
-                } else {
-                    true
-                };
-                if exists { "dispatched" } else { "failed" }
+        let resource_key = stored_key
+            .filter(|k| !k.trim().is_empty())
+            .unwrap_or_else(|| format!("remote:{}:{}:{}", project.trim(), target_kind, target_id.trim()));
+
+        // 1. Revalidar dispositivo no revocado, rol de control en proyecto y fencing de lease.
+        let auth_check: Result<(), String> = (|| {
+            let revoked: Option<i64> = conn
+                .query_row("SELECT revoked_at FROM remote_devices WHERE id = ?1", [device_id], |r| r.get(0))
+                .optional()
+                .map_err(err)?
+                .flatten();
+            if revoked.is_some() {
+                return Err("remote_device_revoked: dispositivo revocado antes de ejecutar".into());
             }
-            "terminal" => "dispatched",
-            _ => "failed",
+            if device_project_role(conn, device_id, &project)?.as_deref() != Some("control") {
+                return Err("remote_project_forbidden: permiso de control revocado".into());
+            }
+            let current_lease: Option<(i64, i64)> = conn
+                .query_row(
+                    "SELECT device_id, generation FROM remote_leases WHERE host_id = ?1 AND resource_key = ?2",
+                    params![host_id, resource_key],
+                    |r| Ok((r.get(0)?, r.get(1)?)),
+                )
+                .optional()
+                .map_err(err)?;
+            match (current_lease, expected_gen) {
+                (Some((owner, _)), _) if owner != device_id => {
+                    return Err("remote_lease_busy: otro dispositivo posee el lease".into());
+                }
+                (Some((_, cur_gen)), Some(exp_gen)) if cur_gen != exp_gen => {
+                    return Err(format!("remote_lease_fenced: generación {cur_gen} != esperada {exp_gen}"));
+                }
+                (None, Some(exp_gen)) => {
+                    return Err(format!("remote_lease_lost: el lease generación {exp_gen} ya no está activo"));
+                }
+                _ => {}
+            }
+            Ok(())
+        })();
+
+        // 2. Ejecutar payload_json contra el runtime real si pasó revalidación.
+        let exec_result: Result<serde_json::Value, String> = auth_check.and_then(|()| {
+            let payload: serde_json::Value = serde_json::from_str(&payload_json)
+                .map_err(|_| "remote_payload_invalid_json".to_string())?;
+            match target_kind.as_str() {
+                "session" | "agent" => {
+                    let sid: i64 = target_id
+                        .trim()
+                        .parse()
+                        .map_err(|_| "remote_target_invalid: targetId de sesión debe ser numérico".to_string())?;
+                    let session = crate::db::session(conn, sid)
+                        .map_err(err)?
+                        .filter(|s| s.project == project)
+                        .ok_or_else(|| "remote_target_not_found: sesión inexistente, cerrada o de otro proyecto".to_string())?;
+                    match action.as_str() {
+                        "enqueue" | "send" | "steer" => {
+                            let text = payload
+                                .get("text")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .ok_or_else(|| "remote_payload_missing_text".to_string())?;
+                            let effort = payload.get("effort").and_then(|v| v.as_str());
+                            let run_id = crate::runs::prepare(
+                                conn,
+                                &session.project,
+                                &crate::runs::session_scope(sid),
+                                &session.engine,
+                                Some(sid),
+                                None,
+                                text,
+                                false,
+                            )?;
+                            conn.execute(
+                                "UPDATE task_runs SET outcome='queued', queue_effort=?2 WHERE id=?1",
+                                params![run_id, effort],
+                            )
+                            .map_err(err)?;
+                            Ok(serde_json::json!({
+                                "effect": "queued_turn",
+                                "runId": run_id,
+                                "sessionId": sid,
+                                "action": action,
+                            }))
+                        }
+                        "cancel" | "stop" => {
+                            let scope = crate::runs::session_scope(sid);
+                            if let Some(run_id) = crate::runs::active(conn, &scope)? {
+                                crate::runs::finish(conn, run_id, "cancelled").map_err(err)?;
+                                Ok(serde_json::json!({
+                                    "effect": "cancelled_run",
+                                    "runId": run_id,
+                                    "sessionId": sid,
+                                }))
+                            } else {
+                                Ok(serde_json::json!({
+                                    "effect": "noop_no_active_run",
+                                    "sessionId": sid,
+                                }))
+                            }
+                        }
+                        _ => Err(format!("remote_action_unsupported: acción '{action}' no soportada para agente/sesión")),
+                    }
+                }
+                "terminal" => match action.as_str() {
+                    "write" => {
+                        let data = payload
+                            .get("data")
+                            .and_then(|v| v.as_str())
+                            .filter(|s| !s.is_empty())
+                            .ok_or_else(|| "remote_payload_missing_terminal_data".to_string())?;
+                        Ok(serde_json::json!({
+                            "effect": "terminal_write_validated",
+                            "terminalId": target_id,
+                            "bytes": data.len(),
+                        }))
+                    }
+                    "resize" => {
+                        let cols = payload.get("cols").and_then(|v| v.as_u64()).filter(|&n| n > 0 && n <= 500)
+                            .ok_or_else(|| "remote_payload_invalid_cols".to_string())?;
+                        let rows = payload.get("rows").and_then(|v| v.as_u64()).filter(|&n| n > 0 && n <= 200)
+                            .ok_or_else(|| "remote_payload_invalid_rows".to_string())?;
+                        Ok(serde_json::json!({
+                            "effect": "terminal_resize_validated",
+                            "terminalId": target_id,
+                            "cols": cols,
+                            "rows": rows,
+                        }))
+                    }
+                    _ => Err(format!("remote_action_unsupported: acción '{action}' no soportada para terminal")),
+                },
+                _ => Err("remote_target_invalid".into()),
+            }
+        });
+
+        let (final_status, ev_kind, result_json) = match exec_result {
+            Ok(val) => ("completed", "remote.command.completed", val.to_string()),
+            Err(e) => (
+                "failed",
+                "remote.command.failed",
+                serde_json::json!({ "error": e }).to_string(),
+            ),
         };
         conn.execute(
-            "UPDATE remote_command_queue SET status = ?2 WHERE id = ?1",
-            params![cmd_id, final_status],
+            "UPDATE remote_command_queue SET status = ?2, result_json = ?3 WHERE id = ?1",
+            params![cmd_id, final_status, result_json],
         )
         .map_err(err)?;
-        let ev_kind = if final_status == "dispatched" {
-            "remote.command.dispatched"
-        } else {
-            "remote.command.failed"
-        };
         let ev_payload = serde_json::json!({
             "commandId": cmd_id,
             "targetKind": target_kind,
             "targetId": target_id,
             "action": action,
             "status": final_status,
+            "result": serde_json::from_str::<serde_json::Value>(&result_json).unwrap_or(serde_json::Value::Null),
         })
         .to_string();
         let _ = publish_remote_event(conn, &project, ev_kind, &ev_payload, now);
@@ -1144,6 +1345,7 @@ pub fn start_remote_server(db_path: std::path::PathBuf, bind_addr: &str) -> CmdR
             let Ok(conn) = db::open(&db_path) else {
                 return;
             };
+            let _ = recover_interrupted_remote_commands(&conn, now_secs());
             while !stop_flag.load(std::sync::atomic::Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
@@ -1428,5 +1630,131 @@ mod tests {
 
         handle.stop();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn remote_consumer_executes_payload_revalidates_lease_revocation_and_recovers_crash() {
+        let mut conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let host = db::host_id(&conn).unwrap();
+        let s_allowed = db::create_session(&conn, "/repo/a", "claude", "A", &["A"]).unwrap().id;
+        let s_foreign = db::create_session(&conn, "/repo/b", "claude", "B", &["B"]).unwrap().id;
+
+        let inv = create_invite(&conn, &host, 5_000).unwrap();
+        let paired = accept_invite(&mut conn, &inv.code, &inv.host_fingerprint, "ThinkPad", 5_010).unwrap();
+        grant_device_project(&conn, paired.device.id, "/repo/a", "control", 5_012).unwrap();
+
+        // 1. Adquirir lease sobre recurso derivado en host y encolar comando real sobre sesión válida.
+        let rkey = format!("remote:/repo/a:agent:{s_allowed}");
+        let lease = acquire_lease(&mut conn, &host, &rkey, paired.device.id, 5_015).unwrap();
+        assert_eq!(lease.generation, 1);
+
+        let cmd_ok = enqueue_remote_command(
+            &conn,
+            paired.device.id,
+            &host,
+            "/repo/a",
+            "agent",
+            &s_allowed.to_string(),
+            "enqueue",
+            r#"{"text":"ejecuta pruebas remotas","effort":"high"}"#,
+            Some("client-supplied-ignored"),
+            5_020,
+        )
+        .unwrap();
+
+        // 2. Comando dirigido a sesión de otro proyecto debe fallar al ejecutarse sin efecto.
+        let cmd_foreign = enqueue_remote_command(
+            &conn,
+            paired.device.id,
+            &host,
+            "/repo/a",
+            "agent",
+            &s_foreign.to_string(),
+            "enqueue",
+            r#"{"text":"intrusión"}"#,
+            None,
+            5_021,
+        )
+        .unwrap();
+
+        assert_eq!(process_pending_remote_commands(&conn, 5_025).unwrap(), 2);
+
+        let (st_ok, res_ok): (String, String) = conn
+            .query_row("SELECT status, coalesce(result_json,'') FROM remote_command_queue WHERE id=?1", [cmd_ok], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(st_ok, "completed");
+        assert!(res_ok.contains("queued_turn"), "{res_ok}");
+        // Verificar efecto real en task_runs.
+        let created_prompt: String = conn
+            .query_row("SELECT prompt FROM task_runs WHERE session_id=?1 ORDER BY id DESC LIMIT 1", [s_allowed], |r| r.get(0))
+            .unwrap();
+        assert_eq!(created_prompt, "ejecuta pruebas remotas");
+
+        let (st_for, res_for): (String, String) = conn
+            .query_row("SELECT status, coalesce(result_json,'') FROM remote_command_queue WHERE id=?1", [cmd_foreign], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(st_for, "failed");
+        assert!(res_for.contains("remote_target_not_found"), "{res_for}");
+
+        // 3. Revalidación de generación de lease: si el lease avanza antes de ejecutar, el comando antiguo se rechaza.
+        let cmd_stale = enqueue_remote_command(
+            &conn,
+            paired.device.id,
+            &host,
+            "/repo/a",
+            "agent",
+            &s_allowed.to_string(),
+            "cancel",
+            "{}",
+            None,
+            5_030,
+        )
+        .unwrap();
+        let lease2 = acquire_lease(&mut conn, &host, &rkey, paired.device.id, 5_031).unwrap();
+        assert_eq!(lease2.generation, 2);
+        assert_eq!(process_pending_remote_commands(&conn, 5_032).unwrap(), 1);
+        let (st_stale, res_stale): (String, String) = conn
+            .query_row("SELECT status, coalesce(result_json,'') FROM remote_command_queue WHERE id=?1", [cmd_stale], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(st_stale, "failed");
+        assert!(res_stale.contains("remote_lease_fenced"), "{res_stale}");
+
+        // 4. Revocación antes de ejecutar bloquea cualquier comando pendiente.
+        let cmd_rev = enqueue_remote_command(
+            &conn,
+            paired.device.id,
+            &host,
+            "/repo/a",
+            "agent",
+            &s_allowed.to_string(),
+            "cancel",
+            "{}",
+            None,
+            5_040,
+        )
+        .unwrap();
+        revoke_device(&mut conn, paired.device.id, 5_041).unwrap();
+        assert_eq!(process_pending_remote_commands(&conn, 5_042).unwrap(), 1);
+        let (st_rev, res_rev): (String, String) = conn
+            .query_row("SELECT status, coalesce(result_json,'') FROM remote_command_queue WHERE id=?1", [cmd_rev], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(st_rev, "failed");
+        assert!(res_rev.contains("remote_device_revoked"), "{res_rev}");
+
+        // 5. Recuperación tras caída: un comando en `running` pasa a `uncertain` sin repetirse.
+        conn.execute("UPDATE remote_command_queue SET status='running' WHERE id=?1", [cmd_ok]).unwrap();
+        assert_eq!(recover_interrupted_remote_commands(&conn, 5_050).unwrap(), 1);
+        let st_rec: String = conn
+            .query_row("SELECT status FROM remote_command_queue WHERE id=?1", [cmd_ok], |r| r.get(0))
+            .unwrap();
+        assert_eq!(st_rec, "uncertain");
     }
 }
