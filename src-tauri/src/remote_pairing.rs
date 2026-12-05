@@ -977,12 +977,10 @@ pub fn serve_single_http_connection(
     conn: &Connection,
     now: i64,
 ) -> CmdResult<u16> {
-    use std::io::{Read, Write};
+    use std::io::Write;
     let (mut stream, _) = listener.accept().map_err(err)?;
     let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-    let mut buf = [0u8; 32768];
-    let n = stream.read(&mut buf).map_err(err)?;
-    let raw = String::from_utf8_lossy(&buf[..n]);
+    let raw = read_http_request(&mut stream).map_err(err)?;
     let resp = handle_authenticated_http_request_full(conn, &raw, now);
     let wire = format_http_response(&resp);
     stream.write_all(wire.as_bytes()).map_err(err)?;
@@ -1113,7 +1111,28 @@ struct PendingRemoteCmd {
 /// Reclama atómicamente el siguiente comando remoto `queued` -> `running`, revalida revocación,
 /// permisos de proyecto y generación del lease, parsea y ejecuta `payload_json` contra el runtime
 /// real de sesiones/agentes/PTY, guarda `result_json` y publica el evento confirmado en `remote_events`.
+#[cfg(test)]
 pub fn process_pending_remote_commands(conn: &Connection, now: i64) -> CmdResult<usize> {
+    process_pending_remote_commands_with_runtime(conn, now, None, None)
+}
+
+/// Variante conectada al registro real de terminales (`pty::Ptys`) del host.
+#[cfg(test)]
+pub fn process_pending_remote_commands_with_ptys(
+    conn: &Connection,
+    now: i64,
+    ptys: Option<&crate::pty::Ptys>,
+) -> CmdResult<usize> {
+    process_pending_remote_commands_with_runtime(conn, now, ptys, None)
+}
+
+/// Variante completa conectada a `pty::Ptys` y `AppHandle` (wake_queue e interrupt real de procesos).
+pub fn process_pending_remote_commands_with_runtime(
+    conn: &Connection,
+    now: i64,
+    ptys: Option<&crate::pty::Ptys>,
+    app: Option<&AppHandle>,
+) -> CmdResult<usize> {
     let host_id = db::host_id(conn).map_err(err)?;
     let mut processed = 0usize;
     loop {
@@ -1215,7 +1234,7 @@ pub fn process_pending_remote_commands(conn: &Connection, now: i64) -> CmdResult
                         .filter(|s| s.project == project)
                         .ok_or_else(|| "remote_target_not_found: sesión inexistente, cerrada o de otro proyecto".to_string())?;
                     match action.as_str() {
-                        "enqueue" | "send" | "steer" => {
+                        "enqueue" | "send" => {
                             let text = payload
                                 .get("text")
                                 .and_then(|v| v.as_str())
@@ -1223,31 +1242,95 @@ pub fn process_pending_remote_commands(conn: &Connection, now: i64) -> CmdResult
                                 .filter(|s| !s.is_empty())
                                 .ok_or_else(|| "remote_payload_missing_text".to_string())?;
                             let effort = payload.get("effort").and_then(|v| v.as_str());
-                            let run_id = crate::runs::prepare(
+                            let blocks_json = match payload.get("blocks") {
+                                Some(b) if b.is_array() => {
+                                    let parsed: Vec<crate::attachments::MessageBlock> =
+                                        serde_json::from_value(b.clone())
+                                            .map_err(|_| "remote_payload_invalid_blocks".to_string())?;
+                                    if parsed.is_empty() {
+                                        None
+                                    } else {
+                                        Some(serde_json::to_string(&parsed).map_err(err)?)
+                                    }
+                                }
+                                Some(_) => return Err("remote_payload_invalid_blocks".into()),
+                                None => None,
+                            };
+                            let run_id = crate::runs::enqueue_queued_row(
                                 conn,
                                 &session.project,
-                                &crate::runs::session_scope(sid),
-                                &session.engine,
-                                Some(sid),
+                                sid,
                                 None,
+                                &session.engine,
                                 text,
-                                false,
+                                effort,
+                                blocks_json.as_deref(),
                             )?;
-                            conn.execute(
-                                "UPDATE task_runs SET outcome='queued', queue_effort=?2 WHERE id=?1",
-                                params![run_id, effort],
-                            )
-                            .map_err(err)?;
+                            if let Some(app_handle) = app {
+                                crate::runs::wake_queue(app_handle);
+                            }
                             Ok(serde_json::json!({
                                 "effect": "queued_turn",
                                 "runId": run_id,
                                 "sessionId": sid,
                                 "action": action,
+                                "hasBlocks": blocks_json.is_some(),
                             }))
+                        }
+                        "steer" => {
+                            let text = payload
+                                .get("text")
+                                .and_then(|v| v.as_str())
+                                .map(str::trim)
+                                .filter(|s| !s.is_empty())
+                                .ok_or_else(|| "remote_payload_missing_text".to_string())?;
+                            let caps = crate::attachments::adapter_capabilities(session.engine.clone());
+                            if !caps.steer {
+                                return Err(format!(
+                                    "remote_steer_unsupported: el motor '{}' no soporta steer seguro en turno activo; usa enqueue",
+                                    session.engine
+                                ));
+                            }
+                            let scope = crate::runs::session_scope(sid);
+                            let Some(active_run_id) = crate::runs::active(conn, &scope)? else {
+                                return Err(
+                                    "remote_steer_no_active_run: no hay turno activo para dirigir; usa enqueue".into(),
+                                );
+                            };
+                            if let Some(app_handle) = app {
+                                let receipt = crate::codex::steer(
+                                    app_handle,
+                                    &session.provider_session,
+                                    text,
+                                )?;
+                                Ok(serde_json::json!({
+                                    "effect": "steered_active_turn",
+                                    "runId": active_run_id,
+                                    "sessionId": sid,
+                                    "turnId": receipt.turn_id,
+                                    "status": receipt.status,
+                                }))
+                            } else {
+                                Err("remote_steer_runtime_unavailable: runtime de proveedor no adjunto".into())
+                            }
                         }
                         "cancel" | "stop" => {
                             let scope = crate::runs::session_scope(sid);
                             if let Some(run_id) = crate::runs::active(conn, &scope)? {
+                                if let Some(app_handle) = app {
+                                    let st = app_handle.state::<AppState>();
+                                    match session.engine.as_str() {
+                                        "claude" => {
+                                            let _ = st.claude.interrupt(sid);
+                                        }
+                                        "codex" => {
+                                            let _ = crate::codex::interrupt(app_handle, &session.provider_session);
+                                        }
+                                        _ => {
+                                            let _ = st.acp.interrupt_bounded(app_handle, sid);
+                                        }
+                                    }
+                                }
                                 crate::runs::finish(conn, run_id, "cancelled").map_err(err)?;
                                 Ok(serde_json::json!({
                                     "effect": "cancelled_run",
@@ -1264,33 +1347,52 @@ pub fn process_pending_remote_commands(conn: &Connection, now: i64) -> CmdResult
                         _ => Err(format!("remote_action_unsupported: acción '{action}' no soportada para agente/sesión")),
                     }
                 }
-                "terminal" => match action.as_str() {
-                    "write" => {
-                        let data = payload
-                            .get("data")
-                            .and_then(|v| v.as_str())
-                            .filter(|s| !s.is_empty())
-                            .ok_or_else(|| "remote_payload_missing_terminal_data".to_string())?;
-                        Ok(serde_json::json!({
-                            "effect": "terminal_write_validated",
-                            "terminalId": target_id,
-                            "bytes": data.len(),
-                        }))
+                "terminal" => {
+                    let tid: u32 = target_id
+                        .trim()
+                        .parse()
+                        .map_err(|_| "remote_target_invalid: targetId de terminal debe ser numérico".to_string())?;
+                    let runtime_ptys = ptys.ok_or_else(|| {
+                        "remote_terminal_runtime_unavailable: el runtime PTY del host no está adjunto".to_string()
+                    })?;
+                    match action.as_str() {
+                        "write" => {
+                            let data = payload
+                                .get("data")
+                                .and_then(|v| v.as_str())
+                                .filter(|s| !s.is_empty())
+                                .ok_or_else(|| "remote_payload_missing_terminal_data".to_string())?;
+                            let bytes = runtime_ptys.write_in_project(tid, &project, data)?;
+                            Ok(serde_json::json!({
+                                "effect": "terminal_written",
+                                "terminalId": tid,
+                                "bytes": bytes,
+                            }))
+                        }
+                        "resize" => {
+                            let cols = payload
+                                .get("cols")
+                                .and_then(|v| v.as_u64())
+                                .filter(|&n| n > 0 && n <= 500)
+                                .ok_or_else(|| "remote_payload_invalid_cols".to_string())?;
+                            let rows = payload
+                                .get("rows")
+                                .and_then(|v| v.as_u64())
+                                .filter(|&n| n > 0 && n <= 200)
+                                .ok_or_else(|| "remote_payload_invalid_rows".to_string())?;
+                            runtime_ptys.resize_in_project(tid, &project, cols as u16, rows as u16)?;
+                            Ok(serde_json::json!({
+                                "effect": "terminal_resized",
+                                "terminalId": tid,
+                                "cols": cols,
+                                "rows": rows,
+                            }))
+                        }
+                        _ => Err(format!(
+                            "remote_action_unsupported: acción '{action}' no soportada para terminal"
+                        )),
                     }
-                    "resize" => {
-                        let cols = payload.get("cols").and_then(|v| v.as_u64()).filter(|&n| n > 0 && n <= 500)
-                            .ok_or_else(|| "remote_payload_invalid_cols".to_string())?;
-                        let rows = payload.get("rows").and_then(|v| v.as_u64()).filter(|&n| n > 0 && n <= 200)
-                            .ok_or_else(|| "remote_payload_invalid_rows".to_string())?;
-                        Ok(serde_json::json!({
-                            "effect": "terminal_resize_validated",
-                            "terminalId": target_id,
-                            "cols": cols,
-                            "rows": rows,
-                        }))
-                    }
-                    _ => Err(format!("remote_action_unsupported: acción '{action}' no soportada para terminal")),
-                },
+                }
                 _ => Err("remote_target_invalid".into()),
             }
         });
@@ -1326,7 +1428,19 @@ pub fn process_pending_remote_commands(conn: &Connection, now: i64) -> CmdResult
 /// Arranca un runtime HTTP persistente en segundo plano apuntando a la única base de datos del host.
 /// Rechaza interfaces no-loopback (`0.0.0.0`, IPs públicas) para nunca exponer tokens en texto plano;
 /// el tráfico remoto externo debe entrar a través de un túnel cifrado local (Tailscale/TLS).
+#[cfg(test)]
 pub fn start_remote_server(db_path: std::path::PathBuf, bind_addr: &str) -> CmdResult<RemoteServerHandle> {
+    start_remote_server_with_runtime(db_path, bind_addr, None, None)
+}
+
+/// Variante concurrente (pool acotado de hasta 16 conexiones simultáneas) conectada a `pty::Ptys` y `AppHandle`.
+pub fn start_remote_server_with_runtime(
+    db_path: std::path::PathBuf,
+    bind_addr: &str,
+    ptys: Option<crate::pty::Ptys>,
+    app: Option<AppHandle>,
+) -> CmdResult<RemoteServerHandle> {
+    const MAX_CONCURRENT_CONNS: usize = 16;
     if !is_loopback_bind(bind_addr) {
         return Err(
             "remote_plaintext_bind_forbidden: el servidor HTTP local solo puede escuchar en loopback (use túnel cifrado TLS/Tailscale)"
@@ -1338,28 +1452,56 @@ pub fn start_remote_server(db_path: std::path::PathBuf, bind_addr: &str) -> CmdR
     listener.set_nonblocking(true).map_err(err)?;
     let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
     let stop_flag = stop.clone();
+    let active_conns = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
     let thread = std::thread::Builder::new()
         .name("filigranas-remote-http".into())
         .spawn(move || {
-            let Ok(conn) = db::open(&db_path) else {
-                return;
-            };
-            let _ = recover_interrupted_remote_commands(&conn, now_secs());
+            if let Ok(conn) = db::open(&db_path) {
+                let _ = recover_interrupted_remote_commands(&conn, now_secs());
+            }
             while !stop_flag.load(std::sync::atomic::Ordering::SeqCst) {
                 match listener.accept() {
                     Ok((mut stream, _)) => {
-                        use std::io::Write;
-                        let _ = stream.set_nonblocking(false);
-                        let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
-                        if let Ok(raw) = read_http_request(&mut stream) {
-                            if !raw.is_empty() {
-                                let now = now_secs();
-                                let resp = handle_authenticated_http_request_full(&conn, &raw, now);
-                                let _ = process_pending_remote_commands(&conn, now);
-                                let wire = format_http_response(&resp);
-                                let _ = stream.write_all(wire.as_bytes());
-                            }
+                        let prev = active_conns.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                        if prev >= MAX_CONCURRENT_CONNS {
+                            active_conns.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                            use std::io::Write;
+                            let _ = stream.write_all(
+                                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 27\r\nConnection: close\r\n\r\n{\"error\":\"remote_overloaded\"}",
+                            );
+                            continue;
+                        }
+                        let db_path_c = db_path.clone();
+                        let ptys_c = ptys.clone();
+                        let app_c = app.clone();
+                        let counter = active_conns.clone();
+                        let spawned = std::thread::Builder::new()
+                            .name("filigranas-remote-conn".into())
+                            .spawn(move || {
+                                use std::io::Write;
+                                let _ = stream.set_nonblocking(false);
+                                let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                                if let Ok(raw) = read_http_request(&mut stream) {
+                                    if !raw.is_empty() {
+                                        if let Ok(conn) = db::open(&db_path_c) {
+                                            let now = now_secs();
+                                            let resp = handle_authenticated_http_request_full(&conn, &raw, now);
+                                            let _ = process_pending_remote_commands_with_runtime(
+                                                &conn,
+                                                now,
+                                                ptys_c.as_ref(),
+                                                app_c.as_ref(),
+                                            );
+                                            let wire = format_http_response(&resp);
+                                            let _ = stream.write_all(wire.as_bytes());
+                                        }
+                                    }
+                                }
+                                counter.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+                            });
+                        if spawned.is_err() {
+                            active_conns.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                         }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
@@ -1405,7 +1547,8 @@ pub fn remote_server_start(app: AppHandle, bind_addr: Option<String>) -> CmdResu
         .filter(|s| !s.is_empty())
         .unwrap_or("127.0.0.1:0");
     let db_path = app.path().app_data_dir().map_err(err)?.join("filigranas.db");
-    let handle = start_remote_server(db_path, addr_spec)?;
+    let ptys = app.state::<AppState>().ptys.clone();
+    let handle = start_remote_server_with_runtime(db_path, addr_spec, Some(ptys), Some(app.clone()))?;
     let addr = handle.addr().to_string();
     *slot = Some(handle);
     Ok(RemoteServerStatus {
@@ -1756,5 +1899,197 @@ mod tests {
             .query_row("SELECT status FROM remote_command_queue WHERE id=?1", [cmd_ok], |r| r.get(0))
             .unwrap();
         assert_eq!(st_rec, "uncertain");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn remote_terminal_write_delivers_bytes_to_real_pty_and_blocks_foreign_terminal() {
+        use std::io::Read;
+
+        let mut conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let host = db::host_id(&conn).unwrap();
+        let inv = create_invite(&conn, &host, 6_000).unwrap();
+        let paired = accept_invite(&mut conn, &inv.code, &inv.host_fingerprint, "ThinkPad", 6_005).unwrap();
+        grant_device_project(&conn, paired.device.id, "/repo/a", "control", 6_006).unwrap();
+
+        let ptys = crate::pty::Ptys::default();
+        let (tid_a, mut reader_a) = ptys.open_test_shell("/repo/a", "read line && echo GOT:$line").unwrap();
+        let (tid_b, _reader_b) = ptys.open_test_shell("/repo/b", "cat").unwrap();
+
+        let rkey_a = format!("remote:/repo/a:terminal:{tid_a}");
+        acquire_lease(&mut conn, &host, &rkey_a, paired.device.id, 6_010).unwrap();
+
+        // 1. Escribir al terminal real del proyecto autorizado entrega los bytes al proceso shell.
+        let cmd_write = enqueue_remote_command(
+            &conn,
+            paired.device.id,
+            &host,
+            "/repo/a",
+            "terminal",
+            &tid_a.to_string(),
+            "write",
+            r#"{"data":"hola_remote\n"}"#,
+            None,
+            6_011,
+        )
+        .unwrap();
+        // 2. Intentar escribir al terminal de /repo/b desde un comando de /repo/a debe fallar.
+        let cmd_foreign = enqueue_remote_command(
+            &conn,
+            paired.device.id,
+            &host,
+            "/repo/a",
+            "terminal",
+            &tid_b.to_string(),
+            "write",
+            r#"{"data":"intrusion\n"}"#,
+            None,
+            6_012,
+        )
+        .unwrap();
+
+        assert_eq!(
+            process_pending_remote_commands_with_ptys(&conn, 6_015, Some(&ptys)).unwrap(),
+            2
+        );
+
+        let (st_ok, res_ok): (String, String) = conn
+            .query_row("SELECT status, coalesce(result_json,'') FROM remote_command_queue WHERE id=?1", [cmd_write], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(st_ok, "completed", "{res_ok}");
+        assert!(res_ok.contains("terminal_written"), "{res_ok}");
+
+        let mut out = String::new();
+        let mut buf = [0u8; 512];
+        for _ in 0..8 {
+            match reader_a.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => {
+                    out.push_str(&String::from_utf8_lossy(&buf[..n]));
+                    if out.contains("GOT:hola_remote") {
+                        break;
+                    }
+                }
+            }
+        }
+        assert!(out.contains("GOT:hola_remote"), "PTY did not receive remote bytes: {out:?}");
+
+        let (st_for, res_for): (String, String) = conn
+            .query_row("SELECT status, coalesce(result_json,'') FROM remote_command_queue WHERE id=?1", [cmd_foreign], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(st_for, "failed", "{res_for}");
+        assert!(res_for.contains("remote_target_not_found"), "{res_for}");
+
+        ptys.close_test_pty(tid_a);
+        ptys.close_test_pty(tid_b);
+    }
+
+    #[test]
+    fn remote_steer_never_downgrades_blocks_preserved_and_slow_client_nonblocking() {
+        use std::io::{Read, Write};
+        use std::net::TcpStream;
+
+        let dir = std::env::temp_dir().join(format!("filigranas-remote-conc-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("host.sqlite");
+
+        let mut conn = db::open(&db_path).unwrap();
+        let host = db::host_id(&conn).unwrap();
+        let s_claude = db::create_session(&conn, "/repo/x", "claude", "ps-c", &["c1"]).unwrap().id;
+        let s_codex = db::create_session(&conn, "/repo/x", "codex", "ps-x", &["x1"]).unwrap().id;
+        let inv = create_invite(&conn, &host, 7_000).unwrap();
+        let paired = accept_invite(&mut conn, &inv.code, &inv.host_fingerprint, "ThinkPad", 7_005).unwrap();
+        grant_device_project(&conn, paired.device.id, "/repo/x", "control", 7_006).unwrap();
+
+        // 1. Steer en motor sin soporte (`claude`) debe fallar explícitamente sin encolar nada.
+        let rkey_c = format!("remote:/repo/x:agent:{s_claude}");
+        acquire_lease(&mut conn, &host, &rkey_c, paired.device.id, 7_010).unwrap();
+        let cmd_steer_claude = enqueue_remote_command(
+            &conn,
+            paired.device.id,
+            &host,
+            "/repo/x",
+            "agent",
+            &s_claude.to_string(),
+            "steer",
+            r#"{"text":"desvía esto"}"#,
+            None,
+            7_011,
+        )
+        .unwrap();
+        // 2. Steer en motor con soporte (`codex`) pero sin turno activo debe fallar sin encolar.
+        let rkey_x = format!("remote:/repo/x:agent:{s_codex}");
+        acquire_lease(&mut conn, &host, &rkey_x, paired.device.id, 7_012).unwrap();
+        let cmd_steer_idle = enqueue_remote_command(
+            &conn,
+            paired.device.id,
+            &host,
+            "/repo/x",
+            "agent",
+            &s_codex.to_string(),
+            "steer",
+            r#"{"text":"dirige en vacío"}"#,
+            None,
+            7_013,
+        )
+        .unwrap();
+        // 3. Enqueue con bloques multimodales preserva queue_blocks_json.
+        let cmd_blocks = enqueue_remote_command(
+            &conn,
+            paired.device.id,
+            &host,
+            "/repo/x",
+            "agent",
+            &s_claude.to_string(),
+            "enqueue",
+            r#"{"text":"paso 1","blocks":[{"kind":"text","text":"paso 1"},{"kind":"link","url":"https://example.com"}]}"#,
+            None,
+            7_014,
+        )
+        .unwrap();
+
+        assert_eq!(process_pending_remote_commands(&conn, 7_015).unwrap(), 3);
+
+        let res_sc: String = conn
+            .query_row("SELECT coalesce(result_json,'') FROM remote_command_queue WHERE id=?1", [cmd_steer_claude], |r| r.get(0))
+            .unwrap();
+        assert!(res_sc.contains("remote_steer_unsupported"), "{res_sc}");
+
+        let res_si: String = conn
+            .query_row("SELECT coalesce(result_json,'') FROM remote_command_queue WHERE id=?1", [cmd_steer_idle], |r| r.get(0))
+            .unwrap();
+        assert!(res_si.contains("remote_steer_no_active_run"), "{res_si}");
+
+        let (st_b, res_b): (String, String) = conn
+            .query_row("SELECT status, coalesce(result_json,'') FROM remote_command_queue WHERE id=?1", [cmd_blocks], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap();
+        assert_eq!(st_b, "completed", "{res_b}");
+        let stored_blocks: Option<String> = conn
+            .query_row("SELECT queue_blocks_json FROM task_runs WHERE session_id=?1 ORDER BY id DESC LIMIT 1", [s_claude], |r| r.get(0))
+            .unwrap();
+        assert!(stored_blocks.as_deref().unwrap_or("").contains("https://example.com"), "{stored_blocks:?}");
+
+        // 4. Servidor concurrente: un cliente lento que abre socket sin escribir NO bloquea a otro cliente.
+        let srv = start_remote_server(db_path.clone(), "127.0.0.1:0").unwrap();
+        let addr = srv.addr();
+        let _slow_client = TcpStream::connect(addr).unwrap();
+        let started = std::time::Instant::now();
+        let mut fast = TcpStream::connect(addr).unwrap();
+        fast.set_read_timeout(Some(std::time::Duration::from_secs(2))).unwrap();
+        let req = format!(
+            "GET /api/v1/host/ping HTTP/1.1\r\nHost: localhost\r\nAuthorization: Bearer {}\r\n\r\n",
+            paired.device_token
+        );
+        fast.write_all(req.as_bytes()).unwrap();
+        let mut out = String::new();
+        let _ = fast.read_to_string(&mut out);
+        assert!(out.starts_with("HTTP/1.1 200"), "fast client blocked or failed: {out}");
+        assert!(started.elapsed() < std::time::Duration::from_secs(2), "slow client stalled fast client!");
+        srv.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
