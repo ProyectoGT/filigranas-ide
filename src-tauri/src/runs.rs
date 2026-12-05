@@ -19,7 +19,8 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            cost_estimate_usd REAL, quota_short_percent REAL, quota_long_percent REAL,
            quota_short_minutes INTEGER, quota_long_minutes INTEGER, context_tokens INTEGER
          );
-         CREATE UNIQUE INDEX IF NOT EXISTS task_runs_active ON task_runs(scope) WHERE ended_ms IS NULL;
+         DROP INDEX IF EXISTS task_runs_active;
+         CREATE UNIQUE INDEX IF NOT EXISTS task_runs_active ON task_runs(scope) WHERE ended_ms IS NULL AND outcome NOT IN ('queued', 'paused');
          CREATE INDEX IF NOT EXISTS task_runs_task ON task_runs(task_id,id);
          CREATE INDEX IF NOT EXISTS task_runs_session ON task_runs(session_id,ended_ms);
          CREATE UNIQUE INDEX IF NOT EXISTS task_runs_turn ON task_runs(scope,turn) WHERE turn IS NOT NULL;
@@ -30,6 +31,9 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         ("prompt", "TEXT"), ("result", "TEXT"), ("dispatched_ms", "INTEGER"),
         ("queue_effort", "TEXT"), ("error", "TEXT"), ("coordinator", "INTEGER NOT NULL DEFAULT 0"),
         ("waiting_permissions", "INTEGER NOT NULL DEFAULT 0"),
+        ("queue_blocks_json", "TEXT"),
+        ("queue_order", "INTEGER NOT NULL DEFAULT 0"),
+        ("queue_revision", "INTEGER NOT NULL DEFAULT 1"),
     ])
 }
 
@@ -49,7 +53,7 @@ pub fn prepare(conn: &Connection, project: &str, scope: &str, provider: &str, se
         if s.engine != provider { return Err("proveedor de sesión incorrecto".into()); }
     }
     if let Some(task) = task { tasks::task_in(conn, project, task)?; }
-    if active(conn, scope)?.is_some() || session.map(|id| session_active(conn,id)).transpose().map_err(err)?.unwrap_or(false) {
+    if active(conn, scope)?.is_some() || session.map(|id| session_executing(conn, id)).transpose().map_err(err)?.unwrap_or(false) {
         return Err("ya hay un turno en marcha; no se duplicó el intento".into());
     }
     let tx = conn.unchecked_transaction().map_err(err)?;
@@ -116,7 +120,7 @@ pub fn begin_prepared(tx: &rusqlite::Transaction<'_>, project: &str, scope: &str
     let coordinator = prepared.map(|run|tx.query_row("SELECT coordinator FROM task_runs WHERE id=?1",[run],|r|r.get::<_,bool>(0))).transpose().map_err(err)?.unwrap_or(false);
     if crate::updates::INSTALLING.load(std::sync::atomic::Ordering::SeqCst) { return Err("instalando actualización".into()); }
     if active(tx, scope)?.is_some_and(|id| Some(id)!=prepared) || session.map(|id|
-        tx.query_row("SELECT EXISTS(SELECT 1 FROM task_runs WHERE session_id=?1 AND ended_ms IS NULL AND id IS NOT ?2)",params![id,prepared],|r|r.get::<_,bool>(0))).transpose().map_err(err)?.unwrap_or(false) {
+        tx.query_row("SELECT EXISTS(SELECT 1 FROM task_runs WHERE session_id=?1 AND ended_ms IS NULL AND outcome NOT IN ('queued','paused') AND id IS NOT ?2)",params![id,prepared],|r|r.get::<_,bool>(0))).transpose().map_err(err)?.unwrap_or(false) {
         return Err("ya hay un turno en marcha".into());
     }
     crate::work::before_turn(tx, project, session)?;
@@ -157,19 +161,23 @@ pub fn begin_prepared(tx: &rusqlite::Transaction<'_>, project: &str, scope: &str
 }
 
 pub fn active(conn: &Connection, scope: &str) -> CmdResult<Option<i64>> {
-    conn.query_row("SELECT id FROM task_runs WHERE scope=?1 AND ended_ms IS NULL", [scope], |r| r.get(0)).optional().map_err(err)
+    conn.query_row("SELECT id FROM task_runs WHERE scope=?1 AND ended_ms IS NULL AND outcome NOT IN ('queued','paused')", [scope], |r| r.get(0)).optional().map_err(err)
 }
 
 pub fn task_active(conn: &Connection, task: i64) -> rusqlite::Result<bool> {
-    conn.query_row("SELECT EXISTS(SELECT 1 FROM task_runs WHERE task_id=?1 AND ended_ms IS NULL)", [task], |r| r.get(0))
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM task_runs WHERE task_id=?1 AND ended_ms IS NULL AND outcome NOT IN ('queued','paused'))", [task], |r| r.get(0))
 }
 
 pub fn session_active(conn: &Connection, session: i64) -> rusqlite::Result<bool> {
     conn.query_row("SELECT EXISTS(SELECT 1 FROM task_runs WHERE session_id=?1 AND ended_ms IS NULL)", [session], |r| r.get(0))
 }
 
+fn session_executing(conn: &Connection, session: i64) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM task_runs WHERE session_id=?1 AND ended_ms IS NULL AND outcome NOT IN ('queued','paused'))", [session], |r| r.get(0))
+}
+
 pub fn task_for_thread(conn: &Connection, thread: &str) -> rusqlite::Result<Option<i64>> {
-    conn.query_row("SELECT task_id FROM task_runs WHERE scope=?1 AND ended_ms IS NULL", [thread], |r| r.get(0)).optional().map(Option::flatten)
+    conn.query_row("SELECT task_id FROM task_runs WHERE scope=?1 AND ended_ms IS NULL AND outcome NOT IN ('queued','paused')", [thread], |r| r.get(0)).optional().map(Option::flatten)
 }
 
 pub fn last_task(conn: &Connection, scope: &str) -> rusqlite::Result<Option<i64>> {
@@ -835,7 +843,79 @@ pub fn enqueue_session(app: &AppHandle, session: i64, prompt: String, effort: Op
 }
 
 fn ensure_queue_blocks_col(conn: &Connection) -> rusqlite::Result<()> {
-    crate::db::add_columns(conn, "task_runs", &[("queue_blocks_json", "TEXT")])
+    crate::db::add_columns(
+        conn,
+        "task_runs",
+        &[
+            ("queue_blocks_json", "TEXT"),
+            ("queue_order", "INTEGER NOT NULL DEFAULT 0"),
+            ("queue_revision", "INTEGER NOT NULL DEFAULT 1"),
+        ],
+    )
+}
+
+/// Acepta de forma durable un mensaje pendiente en cola separado de la reserva de ejecución.
+/// Permite que una sesión tenga un turno activo y múltiples mensajes en cola (T16).
+#[allow(clippy::too_many_arguments)]
+pub fn enqueue_queued_row(
+    conn: &Connection,
+    project: &str,
+    session: i64,
+    task: Option<i64>,
+    provider: &str,
+    prompt: &str,
+    effort: Option<&str>,
+    blocks_json: Option<&str>,
+) -> CmdResult<i64> {
+    ensure_queue_blocks_col(conn).map_err(err)?;
+    let s = crate::db::session(conn, session)
+        .map_err(err)?
+        .filter(|s| s.project == project)
+        .ok_or("sesión fuera del proyecto")?;
+    if s.engine != provider {
+        return Err("proveedor de sesión incorrecto".into());
+    }
+    if let Some(t) = task {
+        tasks::task_in(conn, project, t)?;
+    }
+    let scope = session_scope(session);
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    let attempt: i64 = tx
+        .query_row(
+            "SELECT coalesce(max(attempt),0)+1 FROM task_runs WHERE project=?1 AND session_id IS ?2 AND task_id IS ?3 AND coordinator=0",
+            params![project, Some(session), task],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    let next_order: i64 = tx
+        .query_row(
+            "SELECT coalesce(max(queue_order),0)+1 FROM task_runs WHERE project=?1 AND ended_ms IS NULL AND outcome IN ('queued','paused')",
+            [project],
+            |r| r.get(0),
+        )
+        .map_err(err)?;
+    tx.execute(
+        "INSERT INTO task_runs(project,scope,provider,session_id,task_id,started_ms,retry,attempt,prompt,outcome,coordinator,queue_effort,queue_blocks_json,queue_order,queue_revision)
+         VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,'queued',0,?10,?11,?12,1)",
+        params![
+            project,
+            scope,
+            provider,
+            Some(session),
+            task,
+            now(),
+            attempt > 1,
+            attempt,
+            prompt,
+            effort,
+            blocks_json,
+            next_order
+        ],
+    )
+    .map_err(err)?;
+    let run = tx.last_insert_rowid();
+    tx.commit().map_err(err)?;
+    Ok(run)
 }
 
 /// Construye el `Message` real al despachar un turno de cola: si hay `queue_blocks_json`
@@ -899,12 +979,16 @@ pub fn enqueue_session_with_blocks(
                 task
             }
         };
-        let run = prepare(&conn, &s.project, &session_scope(session), &s.engine, Some(session), Some(task), &prompt, false)?;
-        conn.execute(
-            "UPDATE task_runs SET outcome='queued', queue_effort=?2, queue_blocks_json=?3 WHERE id=?1",
-            rusqlite::params![run, effort, blocks_json],
-        )
-        .map_err(err)?;
+        let run = enqueue_queued_row(
+            &conn,
+            &s.project,
+            session,
+            Some(task),
+            &s.engine,
+            &prompt,
+            effort.as_deref(),
+            blocks_json.as_deref(),
+        )?;
         run
     };
     tasks::changed(app);
@@ -916,10 +1000,12 @@ pub fn enqueue_session_with_blocks(
 pub type QueueClaim = (i64, i64, String, Option<String>);
 
 pub fn claim_queued(conn: &Connection) -> CmdResult<Option<QueueClaim>> {
+    ensure_queue_blocks_col(conn).map_err(err)?;
     let mut q=conn.prepare("SELECT r.id,r.session_id,r.prompt,r.queue_effort,r.project,r.task_id,r.provider FROM task_runs r JOIN tasks t ON t.id=r.task_id JOIN sessions s ON s.id=r.session_id
         WHERE r.outcome='queued' AND r.ended_ms IS NULL AND s.closed=0 AND t.status NOT IN ('blocked','done','cancelled','backlog')
+        AND NOT EXISTS(SELECT 1 FROM task_runs act WHERE act.scope=r.scope AND act.ended_ms IS NULL AND act.outcome NOT IN ('queued','paused'))
         AND NOT EXISTS(SELECT 1 FROM task_dependencies d JOIN tasks dep ON dep.id=d.requires_id WHERE d.task_id=t.id AND dep.status!='done')
-        ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END,r.id").map_err(err)?;
+        ORDER BY CASE WHEN r.queue_order > 0 THEN 0 ELSE 1 END, r.queue_order ASC, CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, r.id").map_err(err)?;
     let mut rows=q.query([]).map_err(err)?;
     while let Some(row)=rows.next().map_err(err)? {
         let project:String=row.get(4).map_err(err)?;
@@ -1010,18 +1096,26 @@ pub struct QueuedItem {
     pub effort: Option<String>,
     pub outcome: String,
     pub started_ms: i64,
+    pub queue_order: i64,
+    pub revision: i64,
+    pub blocks: Option<Vec<crate::attachments::MessageBlock>>,
 }
 
 pub fn list_queued(conn: &Connection, project: &str, session: Option<i64>) -> CmdResult<Vec<QueuedItem>> {
+    ensure_queue_blocks_col(conn).map_err(err)?;
     let mut stmt = conn.prepare(
-        "SELECT r.id, r.session_id, r.task_id, r.project, r.provider, coalesce(r.prompt,''), r.queue_effort, r.outcome, r.started_ms
+        "SELECT r.id, r.session_id, r.task_id, r.project, r.provider, coalesce(r.prompt,''), r.queue_effort, r.outcome, r.started_ms, coalesce(r.queue_order, 0), coalesce(r.queue_revision, 1), r.queue_blocks_json
          FROM task_runs r LEFT JOIN tasks t ON t.id = r.task_id
          WHERE r.project = ?1 AND r.ended_ms IS NULL AND r.outcome IN ('queued', 'paused')
            AND (?2 IS NULL OR r.session_id = ?2)
-         ORDER BY CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, r.id",
+         ORDER BY CASE WHEN r.queue_order > 0 THEN 0 ELSE 1 END, r.queue_order ASC, CASE t.priority WHEN 'urgent' THEN 0 WHEN 'high' THEN 1 WHEN 'normal' THEN 2 ELSE 3 END, r.id",
     ).map_err(err)?;
     let rows = stmt
         .query_map(params![project, session], |r| {
+            let raw_blocks: Option<String> = r.get(11)?;
+            let blocks = raw_blocks
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<Vec<crate::attachments::MessageBlock>>(s).ok());
             Ok(QueuedItem {
                 id: r.get(0)?,
                 session_id: r.get(1)?,
@@ -1032,6 +1126,9 @@ pub fn list_queued(conn: &Connection, project: &str, session: Option<i64>) -> Cm
                 effort: r.get(6)?,
                 outcome: r.get(7)?,
                 started_ms: r.get(8)?,
+                queue_order: r.get(9)?,
+                revision: r.get(10)?,
+                blocks,
             })
         })
         .map_err(err)?
@@ -1040,11 +1137,34 @@ pub fn list_queued(conn: &Connection, project: &str, session: Option<i64>) -> Cm
     Ok(rows)
 }
 
+/// Reordena elementos pendientes en cola (`queued`/`paused`) dentro de `project` (T16).
+pub fn reorder_queued(conn: &Connection, project: &str, ordered_ids: &[i64]) -> CmdResult<()> {
+    ensure_queue_blocks_col(conn).map_err(err)?;
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    for (idx, run_id) in ordered_ids.iter().enumerate() {
+        let updated = tx
+            .execute(
+                "UPDATE task_runs SET queue_order = ?3, queue_revision = coalesce(queue_revision,1) + 1
+                 WHERE id = ?1 AND project = ?2 AND ended_ms IS NULL AND outcome IN ('queued', 'paused')",
+                params![run_id, project, (idx as i64) + 1],
+            )
+            .map_err(err)?;
+        if updated != 1 {
+            return Err(format!("el intento {run_id} ya no está pendiente en cola o pertenece a otro proyecto"));
+        }
+    }
+    tx.commit().map_err(err)?;
+    Ok(())
+}
+
 /// Edita el prompt, esfuerzo y/o bloques multimodales de un elemento aún en cola (`queued` o `paused`).
 /// Nunca muta un intento ya en `preparing`, `running` o finalizado.
-/// Si se proporciona `blocks`, reemplaza `queue_blocks_json`; si solo se edita el texto sobre un
-/// turno que ya contenía imágenes/archivos/enlaces en `queue_blocks_json`, conserva todos los
-/// bloques no textuales en su posición relativa en lugar de borrarlos.
+/// - Si se proporciona `blocks`, reemplaza el documento completo de bloques sin duplicaciones.
+/// - Si solo se edita texto (`blocks = None`) sobre un turno con imágenes/archivos/enlaces,
+///   actualiza los bloques textuales sin conservar instrucciones antiguas duplicadas:
+///   si `prompt` contiene segmentos separados por `\n\n` que coinciden con las ranuras de texto
+///   existentes, actualiza cada ranura en su sitio; en caso contrario sustituye todo el texto
+///   antiguo por `prompt` y conserva todos los bloques no textuales en su orden relativo.
 pub fn edit_queued(
     conn: &Connection,
     project: &str,
@@ -1057,9 +1177,22 @@ pub fn edit_queued(
         return Err("el mensaje en cola no puede quedar vacío".into());
     }
     ensure_queue_blocks_col(conn).map_err(err)?;
-    let next_blocks_json: Option<String> = match blocks {
-        Some(b) if !b.is_empty() => Some(serde_json::to_string(&b).map_err(err)?),
-        Some(_) => None,
+    let (effective_prompt, next_blocks_json): (String, Option<String>) = match blocks {
+        Some(b) if !b.is_empty() => {
+            let derived = if prompt.trim().is_empty() {
+                b.iter()
+                    .filter_map(|blk| match blk {
+                        crate::attachments::MessageBlock::Text { text } if !text.trim().is_empty() => Some(text.as_str()),
+                        _ => None,
+                    })
+                    .collect::<Vec<_>>()
+                    .join("\n\n")
+            } else {
+                prompt.to_string()
+            };
+            (derived, Some(serde_json::to_string(&b).map_err(err)?))
+        }
+        Some(_) => (prompt.to_string(), None),
         None => {
             let existing: Option<String> = conn
                 .query_row(
@@ -1072,39 +1205,66 @@ pub fn edit_queued(
                 .map_err(err)?
                 .flatten();
             if let Some(raw) = existing {
-                if let Ok(mut parsed) = serde_json::from_str::<Vec<crate::attachments::MessageBlock>>(&raw) {
+                if let Ok(parsed) = serde_json::from_str::<Vec<crate::attachments::MessageBlock>>(&raw) {
                     let has_non_text = parsed
                         .iter()
                         .any(|b| !matches!(b, crate::attachments::MessageBlock::Text { .. }));
                     if has_non_text {
-                        let mut replaced = false;
-                        for b in &mut parsed {
-                            if let crate::attachments::MessageBlock::Text { text } = b {
-                                if !replaced {
-                                    *text = prompt.to_string();
-                                    replaced = true;
+                        let text_slots = parsed
+                            .iter()
+                            .filter(|b| matches!(b, crate::attachments::MessageBlock::Text { .. }))
+                            .count();
+                        let parts: Vec<&str> = prompt.split("\n\n").collect();
+                        let updated_blocks: Vec<crate::attachments::MessageBlock> = if text_slots > 0 && parts.len() == text_slots {
+                            let mut part_idx = 0usize;
+                            parsed
+                                .into_iter()
+                                .map(|b| match b {
+                                    crate::attachments::MessageBlock::Text { .. } => {
+                                        let next = parts[part_idx].to_string();
+                                        part_idx += 1;
+                                        crate::attachments::MessageBlock::Text { text: next }
+                                    }
+                                    other => other,
+                                })
+                                .collect()
+                        } else {
+                            // Reemplaza todo el texto anterior sin conservar instrucciones obsoletas,
+                            // manteniendo intactos todos los bloques no textuales en su orden relativo.
+                            let mut kept = Vec::with_capacity(parsed.len());
+                            let mut inserted_text = false;
+                            for b in parsed {
+                                match b {
+                                    crate::attachments::MessageBlock::Text { .. } => {
+                                        if !inserted_text {
+                                            kept.push(crate::attachments::MessageBlock::Text { text: prompt.to_string() });
+                                            inserted_text = true;
+                                        }
+                                    }
+                                    other => kept.push(other),
                                 }
                             }
-                        }
-                        if !replaced {
-                            parsed.insert(0, crate::attachments::MessageBlock::Text { text: prompt.to_string() });
-                        }
-                        Some(serde_json::to_string(&parsed).map_err(err)?)
+                            if !inserted_text {
+                                kept.insert(0, crate::attachments::MessageBlock::Text { text: prompt.to_string() });
+                            }
+                            kept
+                        };
+                        (prompt.to_string(), Some(serde_json::to_string(&updated_blocks).map_err(err)?))
                     } else {
-                        None
+                        (prompt.to_string(), None)
                     }
                 } else {
-                    None
+                    (prompt.to_string(), None)
                 }
             } else {
-                None
+                (prompt.to_string(), None)
             }
         }
     };
     let updated = conn.execute(
-        "UPDATE task_runs SET prompt = ?3, queue_effort = ?4, queue_blocks_json = ?5
+        "UPDATE task_runs SET prompt = ?3, queue_effort = ?4, queue_blocks_json = ?5, queue_revision = coalesce(queue_revision,1) + 1
          WHERE id = ?1 AND project = ?2 AND ended_ms IS NULL AND outcome IN ('queued', 'paused')",
-        params![run, project, prompt, effort, next_blocks_json],
+        params![run, project, effective_prompt, effort, next_blocks_json],
     ).map_err(err)?;
     if updated != 1 {
         return Err("el intento ya no está pendiente en cola o pertenece a otro proyecto".into());
@@ -1149,6 +1309,18 @@ pub fn flow_queue_edit(
         let conn = state.db.lock().map_err(err)?;
         let project = crate::workspace::project_path(&conn, &project)?;
         edit_queued(&conn, &project, run, &prompt, effort.as_deref(), blocks)?;
+    }
+    tasks::changed(&app);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn flow_queue_reorder(app: AppHandle, project: String, ordered_ids: Vec<i64>) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    {
+        let conn = state.db.lock().map_err(err)?;
+        let project = crate::workspace::project_path(&conn, &project)?;
+        reorder_queued(&conn, &project, &ordered_ids)?;
     }
     tasks::changed(&app);
     Ok(())
@@ -1260,8 +1432,8 @@ mod queue_control_tests {
                 params![rid, initial_blocks],
             )
             .unwrap();
-            // Editar texto sin borrar imágenes A y B.
-            edit_queued(&disk, &proj, rid, "instrucción A editada", Some("high"), None).unwrap();
+            // Editar texto con 2 ranuras (\n\n) preserva imágenes A y B y actualiza ranura 1 sin duplicar.
+            edit_queued(&disk, &proj, rid, "instrucción A editada\n\ninstrucción B", Some("high"), None).unwrap();
             rid
         };
         let reopened = crate::db::open(&db_file).unwrap();
@@ -1282,6 +1454,103 @@ mod queue_control_tests {
         assert_eq!(c2[1]["text"], "instrucción A editada");
         assert_eq!(c2[2]["type"], "image");
         assert_eq!(c2[3]["text"], "instrucción B");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn t16_active_turn_plus_three_queued_supports_second_text_edit_reorder_cancel_restart_and_single_dispatch() {
+        let dir = std::env::temp_dir().join(format!("filigranas-t16-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let proj = dir.to_string_lossy().to_string();
+        let db_file = dir.join("t16.sqlite");
+        let png_b64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aVE0AAAAASUVORK5CYII=";
+
+        let (active_run, q1, q2, q3) = {
+            let conn = crate::db::open(&db_file).unwrap();
+            let sid = crate::db::create_session(&conn, &proj, "claude", "S-T16", &["S-T16"]).unwrap().id;
+            conn.execute(
+                "INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(1,?1,'T16','G','C','normal','low','ready')",
+                [&proj],
+            )
+            .unwrap();
+            // 1 turno activo en ejecución.
+            let active_id = prepare(&conn, &proj, &session_scope(sid), "claude", Some(sid), Some(1), "turno activo", false).unwrap();
+            conn.execute("UPDATE task_runs SET outcome='running' WHERE id=?1", [active_id]).unwrap();
+
+            // 3 mensajes en cola sobre la MISMA sesión (q2 contiene imagen A + instr A + imagen B + instr B).
+            let r1 = enqueue_queued_row(&conn, &proj, sid, Some(1), "claude", "pendiente 1", None, None).unwrap();
+            let blocks_q2 = serde_json::to_string(&vec![
+                crate::attachments::MessageBlock::File { name: "a.png".into(), data: png_b64.into() },
+                crate::attachments::MessageBlock::Text { text: "instrucción A".into() },
+                crate::attachments::MessageBlock::File { name: "b.png".into(), data: png_b64.into() },
+                crate::attachments::MessageBlock::Text { text: "instrucción B".into() },
+            ])
+            .unwrap();
+            let r2 = enqueue_queued_row(
+                &conn,
+                &proj,
+                sid,
+                Some(1),
+                "claude",
+                "instrucción A\n\ninstrucción B",
+                Some("high"),
+                Some(&blocks_q2),
+            )
+            .unwrap();
+            let r3 = enqueue_queued_row(&conn, &proj, sid, Some(1), "claude", "pendiente 3", None, None).unwrap();
+
+            // Mientras el turno activo corre, claim_queued NO puede reclamar ningún pendiente de esa sesión.
+            assert!(claim_queued(&conn).unwrap().is_none());
+
+            // Editar el SEGUNDO texto de q2 usando prompt con dos ranuras (\n\n): no duplica ni borra imágenes.
+            edit_queued(&conn, &proj, r2, "instrucción A\n\ninstrucción B corregida", Some("high"), None).unwrap();
+
+            // Reordenar cola: q3 primero, q2 segundo, q1 tercero; luego cancelar q1 sin cancelar el turno activo.
+            reorder_queued(&conn, &proj, &[r3, r2, r1]).unwrap();
+            finish(&conn, r1, "cancelled").unwrap();
+
+            // El turno activo sigue vivo.
+            assert_eq!(active(&conn, &session_scope(sid)).unwrap(), Some(active_id));
+            (active_id, r1, r2, r3)
+        };
+
+        // Reinicio: reabrir SQLite desde disco.
+        let reopened = crate::db::open(&db_file).unwrap();
+        let queued = list_queued(&reopened, &proj, None).unwrap();
+        assert_eq!(queued.iter().map(|i| i.id).collect::<Vec<_>>(), vec![q3, q2]);
+        assert!(queued.iter().all(|i| i.id != q1));
+        assert!(queued[1].revision >= 3); // edit + reorder
+
+        // Finalizar el turno activo habilita el despacho único en el orden reordenado (q3 -> q2).
+        finish(&reopened, active_run, "completed").unwrap();
+
+        let first = claim_queued(&reopened).unwrap().expect("debe reclamar q3");
+        assert_eq!(first.0, q3);
+        // Mientras q3 está en preparing, q2 no se reclama (despacho único por sesión).
+        assert!(claim_queued(&reopened).unwrap().is_none());
+        finish(&reopened, q3, "completed").unwrap();
+
+        let second = claim_queued(&reopened).unwrap().expect("debe reclamar q2");
+        assert_eq!(second.0, q2);
+        let raw_blocks: Option<String> = reopened
+            .query_row("SELECT queue_blocks_json FROM task_runs WHERE id=?1", [q2], |r| r.get(0))
+            .unwrap();
+        let msg = prepare_queued_message(&dir, "claude", second.2, raw_blocks.as_deref()).unwrap();
+        let crate::attachments::SerializedMessage::Interleaved { claude, .. } =
+            msg.serialize_for(crate::attachments::AdapterCapabilities::for_engine("claude")).unwrap()
+        else {
+            panic!("esperaba bloques intercalados");
+        };
+        assert_eq!(claude.len(), 4);
+        assert_eq!(claude[0]["type"], "image");
+        assert_eq!(claude[1]["text"], "instrucción A");
+        assert_eq!(claude[2]["type"], "image");
+        assert_eq!(claude[3]["text"], "instrucción B corregida");
+
+        // No quedan más pendientes (despacho único).
+        finish(&reopened, q2, "completed").unwrap();
+        assert!(claim_queued(&reopened).unwrap().is_none());
 
         let _ = std::fs::remove_dir_all(&dir);
     }

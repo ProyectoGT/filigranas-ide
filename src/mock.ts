@@ -277,6 +277,8 @@ mockIPC(
         if (found) found.prompt = prompt;
         return null;
       }
+      case 'flow_queue_reorder':
+        return undefined;
       case 'flow_queue_pause': {
         const run = Number((args as Record<string, unknown> | undefined)?.run);
         const paused = Boolean((args as Record<string, unknown> | undefined)?.paused);
