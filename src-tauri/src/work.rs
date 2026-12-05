@@ -723,6 +723,51 @@ pub fn work_list_active(state: State<AppState>, project: String) -> CmdResult<Ve
     list_active(&conn, &project)
 }
 
+/// Attach a new logical chat to an explicit, still-active objective. Scope is
+/// checked again inside the same transaction that persists the session link.
+fn create_session_for_work(conn: &mut Connection, project: &str, work_id: i64, engine: &str) -> CmdResult<db::Session> {
+    let provider = match engine {
+        "claude" => uuid::Uuid::new_v4().to_string(),
+        "codex" => String::new(),
+        e if crate::acp::ENGINES.contains(&e) => String::new(),
+        _ => return Err("motor desconocido".into()),
+    };
+    let tx = conn.transaction().map_err(err)?;
+    let work = by_id(&tx, work_id)?.ok_or("objetivo no encontrado")?;
+    let owner: String = tx.query_row("SELECT project FROM work_sessions WHERE id=?1", [work_id], |r| r.get(0)).map_err(err)?;
+    if owner != project || work.state != "active" { return Err("objetivo ajeno o no disponible para nuevos turnos".into()); }
+    let checkout = work.checkout.as_deref().ok_or("el objetivo no tiene checkout aislado")?;
+    let session = db::create_session(&tx, project, engine, &provider, &["Agente"]).map_err(err)?;
+    db::set_session_worktree(&tx, session.id, checkout, &work.branch, "main", work.base_commit.as_deref().ok_or("objetivo sin revisión base")?).map_err(err)?;
+    join(&tx, project, session.id)?;
+    let session = db::session(&tx, session.id).map_err(err)?.ok_or("no se guardó la sesión")?;
+    tx.commit().map_err(err)?;
+    Ok(session)
+}
+
+#[tauri::command]
+pub async fn work_open_session(app: AppHandle, project: String, work_id: i64, engine: String) -> CmdResult<db::Session> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let _gate = state.chat_gate.lock().map_err(err)?;
+        let _git = state.publication.try_lock().map_err(|_| "hay una operación Git en curso")?;
+        let (project, work) = {
+            let conn = state.db.lock().map_err(err)?;
+            let project = crate::workspace::project_path(&conn, &project)?;
+            let work = list_active(&conn, &project)?.into_iter().find(|w| w.id == work_id).ok_or("objetivo ajeno o inactivo")?;
+            (project, work)
+        };
+        validate_isolated_checkout(&project, &work.objective, &work.branch, work.checkout.as_deref().ok_or("objetivo sin checkout")?)?;
+        let session = {
+            let mut conn = state.db.lock().map_err(err)?;
+            create_session_for_work(&mut conn, &project, work_id, &engine)?
+        };
+        state.permissions.inherit_project(&project, session.id);
+        changed(&app, &project);
+        Ok(session)
+    }).await.map_err(err)?
+}
+
 #[tauri::command]
 pub async fn work_create_isolated(
     app: AppHandle,
@@ -1081,6 +1126,27 @@ mod tests {
     fn add_worktree(project: &str, path: &Path, branch: &str) {
         let p = path.to_string_lossy().into_owned();
         pr::value(Path::new(project), &["worktree", "add", "-q", "-b", branch, &p, "HEAD"]).unwrap();
+    }
+
+    #[test]
+    fn objective_chat_keeps_exact_checkout_and_rejects_foreign_or_finished_work() {
+        let (dir, project, mut conn) = fixture();
+        let a = dir.join("objective-a"); let b = dir.join("objective-b");
+        add_worktree(&project, &a, "feat/objective-a");
+        add_worktree(&project, &b, "feat/objective-b");
+        let wa = create_isolated(&conn, &project, "A", "feat/objective-a", &a.to_string_lossy()).unwrap();
+        let wb = create_isolated(&conn, &project, "B", "feat/objective-b", &b.to_string_lossy()).unwrap();
+        let first = create_session_for_work(&mut conn, &project, wa.id, "claude").unwrap();
+        let second = create_session_for_work(&mut conn, &project, wb.id, "codex").unwrap();
+        assert_eq!(first.cwd(), a.canonicalize().unwrap().to_string_lossy());
+        assert_eq!(second.cwd(), b.canonicalize().unwrap().to_string_lossy());
+        assert_eq!(for_session(&conn, &project, first.id).unwrap().unwrap().id, wa.id);
+        let before: i64 = conn.query_row("SELECT count(*) FROM sessions", [], |r| r.get(0)).unwrap();
+        assert!(create_session_for_work(&mut conn, "/foreign", wa.id, "claude").is_err());
+        conn.execute("UPDATE work_sessions SET state='finished' WHERE id=?1", [wa.id]).unwrap();
+        assert!(create_session_for_work(&mut conn, &project, wa.id, "claude").is_err());
+        assert_eq!(conn.query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0)).unwrap(), before);
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

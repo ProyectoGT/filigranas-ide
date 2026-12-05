@@ -1,4 +1,5 @@
 // Varios chats, un único espacio de herramientas y terminales por proyecto.
+import { objetivoDe } from './objetivos';
 import { enterIntent } from '../composerAssist.ts';
 import { chatComposerHeight, chatPanes, closeChatPane, mapChatNodes, panelElementId, restoreChatLayout, selectPanelSession, splitChatPane, terminalChatMode, type ChatLayout, type ChatNode } from '../chatPanels.ts';
 import { alPintar, pintarPronto, trasPintar } from './ciclo';
@@ -8,8 +9,9 @@ const layouts = new Map<string, ChatLayout>();
 let saved: Record<string, unknown> = {};
 try { const value = JSON.parse(localStorage.getItem(STORAGE) ?? '{}'); if (value && typeof value === 'object' && !Array.isArray(value)) saved = value; } catch { /* Primera apertura o almacenamiento no válido. */ }
 
-const projectKey = () => PROJECTS.find((p) => p.id === S.project)?.ruta ?? PROJECTS.find((p) => p.id === S.project)?.path ?? S.project ?? '';
-const sessions = () => Object.values(S.sessions).filter((s: any) => s.project === S.project && !S.archived[s.id]) as any[];
+const projectPath = () => PROJECTS.find((p) => p.id === S.project)?.ruta ?? PROJECTS.find((p) => p.id === S.project)?.path ?? S.project ?? '';
+const projectKey = () => `${projectPath()}|${objetivoDe(S.session) ?? 'general'}`;
+const sessions = () => Object.values(S.sessions).filter((s: any) => s.project === S.project && objetivoDe(s.id) === objetivoDe(S.session) && !S.archived[s.id]) as any[];
 const current = () => layouts.get(projectKey())!;
 
 function save() {
@@ -19,7 +21,7 @@ function save() {
 
 function sync() {
   const key = projectKey(), available = new Set(sessions().map((s) => s.id));
-  let layout = restoreChatLayout(layouts.get(key) ?? saved[key], available, S.session);
+  let layout = restoreChatLayout(layouts.get(key) ?? saved[key] ?? (objetivoDe(S.session) == null ? saved[projectPath()] : undefined), available, S.session);
   const active = chatPanes(layout.root).find((p) => p.key === layout.active)!;
   if (S.session && available.has(S.session) && active.session !== S.session) layout = selectPanelSession(layout, S.session);
   layouts.set(key, layout);

@@ -33,6 +33,8 @@ import { montarSesiones } from './puente/sesiones';
 import { montarMovimiento } from './puente/movimiento';
 import { montarLecturaConversacion } from './puente/conversacion';
 import { montarNotificaciones } from './puente/notificaciones';
+import { montarObjetivos } from './puente/objetivos';
+import { montarBorradores } from './puente/borradores';
 import { montarSeleccion } from './puente/seleccion';
 import { montarV13 } from './puente/v13';
 import { montarConsolidacion } from './puente/consolidacion';
@@ -99,12 +101,14 @@ async function arrancar() {
   montarSesiones();
   montarNotificaciones();
   montarSeleccion();
+  montarObjetivos();
   montarV13();
   montarConsolidacion();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {
     await arrancarModelo();
+    await montarBorradores();
     await cargarInicio();
   } catch (err) {
     console.error('No se pudo cargar el espacio de trabajo', err);
