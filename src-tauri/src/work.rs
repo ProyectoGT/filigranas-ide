@@ -1138,8 +1138,10 @@ mod tests {
         let wb = create_isolated(&conn, &project, "B", "feat/objective-b", &b.to_string_lossy()).unwrap();
         let first = create_session_for_work(&mut conn, &project, wa.id, "claude").unwrap();
         let second = create_session_for_work(&mut conn, &project, wb.id, "codex").unwrap();
-        assert_eq!(first.cwd(), a.canonicalize().unwrap().to_string_lossy());
-        assert_eq!(second.cwd(), b.canonicalize().unwrap().to_string_lossy());
+        // El chat conserva el checkout exacto del objetivo, sin normalizarlo a
+        // otra forma (en Windows `canonicalize` añade el prefijo verbatim `\\?\`).
+        assert_eq!(first.cwd(), wa.checkout.as_deref().unwrap());
+        assert_eq!(second.cwd(), wb.checkout.as_deref().unwrap());
         assert_eq!(for_session(&conn, &project, first.id).unwrap().unwrap().id, wa.id);
         let before: i64 = conn.query_row("SELECT count(*) FROM sessions", [], |r| r.get(0)).unwrap();
         assert!(create_session_for_work(&mut conn, "/foreign", wa.id, "claude").is_err());
