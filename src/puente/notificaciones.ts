@@ -48,7 +48,8 @@ function listaAvisos(): AvisoAtencion[] {
 }
 
 function botonCampana(): HTMLElement | null {
-  return document.querySelector<HTMLElement>('.titlebar [data-act="attn"]');
+  return document.querySelector<HTMLElement>('#e3-console .cn-attn')
+    ?? document.querySelector<HTMLElement>('.titlebar [data-act="attn"]');
 }
 
 function actualizarBotonCampana(cantidad = listaAvisos().length) {
