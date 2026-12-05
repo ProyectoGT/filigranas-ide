@@ -53,7 +53,7 @@ pub fn prepare(conn: &Connection, project: &str, scope: &str, provider: &str, se
         if s.engine != provider { return Err("proveedor de sesión incorrecto".into()); }
     }
     if let Some(task) = task { tasks::task_in(conn, project, task)?; }
-    if active(conn, scope)?.is_some() || session.map(|id| session_active(conn,id)).transpose().map_err(err)?.unwrap_or(false) {
+    if active(conn, scope)?.is_some() || session.map(|id| session_executing(conn, id)).transpose().map_err(err)?.unwrap_or(false) {
         return Err("ya hay un turno en marcha; no se duplicó el intento".into());
     }
     let tx = conn.unchecked_transaction().map_err(err)?;
@@ -169,6 +169,10 @@ pub fn task_active(conn: &Connection, task: i64) -> rusqlite::Result<bool> {
 }
 
 pub fn session_active(conn: &Connection, session: i64) -> rusqlite::Result<bool> {
+    conn.query_row("SELECT EXISTS(SELECT 1 FROM task_runs WHERE session_id=?1 AND ended_ms IS NULL)", [session], |r| r.get(0))
+}
+
+fn session_executing(conn: &Connection, session: i64) -> rusqlite::Result<bool> {
     conn.query_row("SELECT EXISTS(SELECT 1 FROM task_runs WHERE session_id=?1 AND ended_ms IS NULL AND outcome NOT IN ('queued','paused'))", [session], |r| r.get(0))
 }
 
