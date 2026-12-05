@@ -42,6 +42,7 @@ import { montarIngenieria } from './puente/ingenieria';
 import { montarConsolidacion } from './puente/consolidacion';
 import { montarEstado6 } from './puente/estado6';
 import { montarConsola } from './puente/consola';
+import { montarTira } from './puente/tira';
 
 const html = document.documentElement;
 const ua = navigator.userAgent;
@@ -111,6 +112,7 @@ async function arrancar() {
   montarConsolidacion();
   montarEstado6();
   montarConsola();
+  montarTira();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {
