@@ -1108,12 +1108,25 @@ struct PendingRemoteCmd {
     lease_generation: Option<i64>,
 }
 
+type WakeHook = std::sync::Arc<dyn Fn() + Send + Sync>;
+type SteerCodexHook = std::sync::Arc<dyn Fn(&str, &str) -> CmdResult<crate::codex::SteerReceipt> + Send + Sync>;
+type InterruptSessionHook = std::sync::Arc<dyn Fn(&str, i64, &str) + Send + Sync>;
+
+/// Callbacks del runtime vivo (inyectados desde `remote_server_start` en producción).
+#[derive(Clone, Default)]
+pub struct RemoteRuntimeHooks {
+    pub ptys: Option<crate::pty::Ptys>,
+    pub wake_queue: Option<WakeHook>,
+    pub steer_codex: Option<SteerCodexHook>,
+    pub interrupt_session: Option<InterruptSessionHook>,
+}
+
 /// Reclama atómicamente el siguiente comando remoto `queued` -> `running`, revalida revocación,
 /// permisos de proyecto y generación del lease, parsea y ejecuta `payload_json` contra el runtime
 /// real de sesiones/agentes/PTY, guarda `result_json` y publica el evento confirmado en `remote_events`.
 #[cfg(test)]
 pub fn process_pending_remote_commands(conn: &Connection, now: i64) -> CmdResult<usize> {
-    process_pending_remote_commands_with_runtime(conn, now, None, None)
+    process_pending_remote_commands_with_hooks(conn, now, &RemoteRuntimeHooks::default())
 }
 
 /// Variante conectada al registro real de terminales (`pty::Ptys`) del host.
@@ -1123,15 +1136,18 @@ pub fn process_pending_remote_commands_with_ptys(
     now: i64,
     ptys: Option<&crate::pty::Ptys>,
 ) -> CmdResult<usize> {
-    process_pending_remote_commands_with_runtime(conn, now, ptys, None)
+    let hooks = RemoteRuntimeHooks {
+        ptys: ptys.cloned(),
+        ..Default::default()
+    };
+    process_pending_remote_commands_with_hooks(conn, now, &hooks)
 }
 
-/// Variante completa conectada a `pty::Ptys` y `AppHandle` (wake_queue e interrupt real de procesos).
-pub fn process_pending_remote_commands_with_runtime(
+/// Variante completa conectada a `RemoteRuntimeHooks` (`pty::Ptys`, `wake_queue`, `steer` e `interrupt`).
+pub fn process_pending_remote_commands_with_hooks(
     conn: &Connection,
     now: i64,
-    ptys: Option<&crate::pty::Ptys>,
-    app: Option<&AppHandle>,
+    hooks: &RemoteRuntimeHooks,
 ) -> CmdResult<usize> {
     let host_id = db::host_id(conn).map_err(err)?;
     let mut processed = 0usize;
@@ -1266,8 +1282,8 @@ pub fn process_pending_remote_commands_with_runtime(
                                 effort,
                                 blocks_json.as_deref(),
                             )?;
-                            if let Some(app_handle) = app {
-                                crate::runs::wake_queue(app_handle);
+                            if let Some(wake) = &hooks.wake_queue {
+                                wake();
                             }
                             Ok(serde_json::json!({
                                 "effect": "queued_turn",
@@ -1297,12 +1313,8 @@ pub fn process_pending_remote_commands_with_runtime(
                                     "remote_steer_no_active_run: no hay turno activo para dirigir; usa enqueue".into(),
                                 );
                             };
-                            if let Some(app_handle) = app {
-                                let receipt = crate::codex::steer(
-                                    app_handle,
-                                    &session.provider_session,
-                                    text,
-                                )?;
+                            if let Some(steer_fn) = &hooks.steer_codex {
+                                let receipt = steer_fn(&session.provider_session, text)?;
                                 Ok(serde_json::json!({
                                     "effect": "steered_active_turn",
                                     "runId": active_run_id,
@@ -1317,19 +1329,8 @@ pub fn process_pending_remote_commands_with_runtime(
                         "cancel" | "stop" => {
                             let scope = crate::runs::session_scope(sid);
                             if let Some(run_id) = crate::runs::active(conn, &scope)? {
-                                if let Some(app_handle) = app {
-                                    let st = app_handle.state::<AppState>();
-                                    match session.engine.as_str() {
-                                        "claude" => {
-                                            let _ = st.claude.interrupt(sid);
-                                        }
-                                        "codex" => {
-                                            let _ = crate::codex::interrupt(app_handle, &session.provider_session);
-                                        }
-                                        _ => {
-                                            let _ = st.acp.interrupt_bounded(app_handle, sid);
-                                        }
-                                    }
+                                if let Some(interrupt_fn) = &hooks.interrupt_session {
+                                    interrupt_fn(&session.engine, sid, &session.provider_session);
                                 }
                                 crate::runs::finish(conn, run_id, "cancelled").map_err(err)?;
                                 Ok(serde_json::json!({
@@ -1352,7 +1353,7 @@ pub fn process_pending_remote_commands_with_runtime(
                         .trim()
                         .parse()
                         .map_err(|_| "remote_target_invalid: targetId de terminal debe ser numérico".to_string())?;
-                    let runtime_ptys = ptys.ok_or_else(|| {
+                    let runtime_ptys = hooks.ptys.as_ref().ok_or_else(|| {
                         "remote_terminal_runtime_unavailable: el runtime PTY del host no está adjunto".to_string()
                     })?;
                     match action.as_str() {
@@ -1430,7 +1431,7 @@ pub fn process_pending_remote_commands_with_runtime(
 /// el tráfico remoto externo debe entrar a través de un túnel cifrado local (Tailscale/TLS).
 #[cfg(test)]
 pub fn start_remote_server(db_path: std::path::PathBuf, bind_addr: &str) -> CmdResult<RemoteServerHandle> {
-    start_remote_server_with_runtime(db_path, bind_addr, None, None)
+    start_remote_server_with_hooks(db_path, bind_addr, RemoteRuntimeHooks::default())
 }
 
 struct ConnSlotGuard(std::sync::Arc<std::sync::atomic::AtomicUsize>);
@@ -1441,12 +1442,11 @@ impl Drop for ConnSlotGuard {
     }
 }
 
-/// Variante concurrente (pool acotado de hasta 16 conexiones simultáneas) conectada a `pty::Ptys` y `AppHandle`.
-pub fn start_remote_server_with_runtime(
+/// Variante concurrente (pool acotado de hasta 16 conexiones simultáneas) conectada a `RemoteRuntimeHooks`.
+pub fn start_remote_server_with_hooks(
     db_path: std::path::PathBuf,
     bind_addr: &str,
-    ptys: Option<crate::pty::Ptys>,
-    app: Option<AppHandle>,
+    hooks: RemoteRuntimeHooks,
 ) -> CmdResult<RemoteServerHandle> {
     const MAX_CONCURRENT_CONNS: usize = 16;
     if !is_loopback_bind(bind_addr) {
@@ -1481,8 +1481,7 @@ pub fn start_remote_server_with_runtime(
                             continue;
                         }
                         let db_path_c = db_path.clone();
-                        let ptys_c = ptys.clone();
-                        let app_c = app.clone();
+                        let hooks_c = hooks.clone();
                         let guard = ConnSlotGuard(active_conns.clone());
                         let _ = std::thread::Builder::new()
                             .name("filigranas-remote-conn".into())
@@ -1500,11 +1499,10 @@ pub fn start_remote_server_with_runtime(
                                                 let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
                                                 let now = now_secs();
                                                 let resp = handle_authenticated_http_request_full(&conn, &raw, now);
-                                                let _ = process_pending_remote_commands_with_runtime(
+                                                let _ = process_pending_remote_commands_with_hooks(
                                                     &conn,
                                                     now,
-                                                    ptys_c.as_ref(),
-                                                    app_c.as_ref(),
+                                                    &hooks_c,
                                                 );
                                                 let wire = format_http_response(&resp);
                                                 let _ = stream.write_all(wire.as_bytes());
@@ -1562,8 +1560,31 @@ pub fn remote_server_start(app: AppHandle, bind_addr: Option<String>) -> CmdResu
         .filter(|s| !s.is_empty())
         .unwrap_or("127.0.0.1:0");
     let db_path = app.path().app_data_dir().map_err(err)?.join("filigranas.db");
-    let ptys = app.state::<AppState>().ptys.clone();
-    let handle = start_remote_server_with_runtime(db_path, addr_spec, Some(ptys), Some(app.clone()))?;
+    let app_wake = app.clone();
+    let app_steer = app.clone();
+    let app_int = app.clone();
+    let hooks = RemoteRuntimeHooks {
+        ptys: Some(app.state::<AppState>().ptys.clone()),
+        wake_queue: Some(std::sync::Arc::new(move || crate::runs::wake_queue(&app_wake))),
+        steer_codex: Some(std::sync::Arc::new(move |thread, text| {
+            crate::codex::steer(&app_steer, thread, text)
+        })),
+        interrupt_session: Some(std::sync::Arc::new(move |engine, sid, provider_session| {
+            let st = app_int.state::<AppState>();
+            match engine {
+                "claude" => {
+                    let _ = st.claude.interrupt(sid);
+                }
+                "codex" => {
+                    let _ = crate::codex::interrupt(&app_int, provider_session);
+                }
+                _ => {
+                    let _ = st.acp.interrupt_bounded(&app_int, sid);
+                }
+            }
+        })),
+    };
+    let handle = start_remote_server_with_hooks(db_path, addr_spec, hooks)?;
     let addr = handle.addr().to_string();
     *slot = Some(handle);
     Ok(RemoteServerStatus {
