@@ -842,6 +842,57 @@ pub fn build_context_pack(
     })
 }
 
+/// Preflight determinista de Engineering Mode para `delegate::validate_side_effects`.
+/// - En modo `direct` sin riesgo `critical` es no-op (coste 0, sin fricción en chats libres: AE-01, AE-36).
+/// - En modo `engineering` o ante cambio `critical`, verifica política de autonomía (pausa/revocación/crítico)
+///   antes de crear tareas o worktrees, y devuelve una cabecera compacta de contexto vigente (AE-14, AE-17, AE-19).
+pub fn preflight_delegation(
+    conn: &Connection,
+    resolved_project: &str,
+    workspace_key: Option<&str>,
+    changed_paths: &[String],
+    summary: &str,
+) -> CmdResult<Option<String>> {
+    let ws = crate::engineering::get_workspace_state(conn, resolved_project, workspace_key)?;
+    let classified = crate::engineering::classify_risk_deterministic(changed_paths, summary);
+    let effective_critical = ws.risk_profile == "critical" || classified.profile == "critical";
+
+    if ws.mode == "direct" && !effective_critical {
+        return Ok(None);
+    }
+
+    let policy = get_autonomy_policy(conn, resolved_project, workspace_key)?;
+    if policy.revoked_at.is_some() {
+        return Err("delegación bloqueada: la política de ingeniería está revocada".into());
+    }
+    if policy.paused {
+        return Err("delegación bloqueada: la automatización de ingeniería está pausada".into());
+    }
+
+    let snap = crate::engineering::get_snapshot(conn, resolved_project, workspace_key)?;
+    if effective_critical && policy.require_approval_for_critical && snap.active_revision.is_none() {
+        return Err(format!(
+            "delegación crítica bloqueada sin baseline aprobado ({})",
+            classified.reasons.join("; ")
+        ));
+    }
+
+    let Some(ref rev) = snap.active_revision else {
+        return Ok(None);
+    };
+    let active_adrs: Vec<String> = snap
+        .decisions
+        .iter()
+        .filter(|d| d.status == "accepted")
+        .map(|d| format!("{}: {}", d.decision_key, d.title))
+        .collect();
+    let mut header = format!("[Engineering R{} · {}] {}", rev.revision_no, rev.risk_profile, rev.intent);
+    if !active_adrs.is_empty() {
+        header.push_str(&format!(" | ADRs vigentes: {}", active_adrs.join("; ")));
+    }
+    Ok(Some(header))
+}
+
 // --- Comandos IPC Tauri ---
 
 #[tauri::command]
@@ -1306,5 +1357,57 @@ mod tests {
         )
         .unwrap();
         assert!(!evaluate_autonomy_action(&revoked, "run_tests", "light", Some(1)).allowed);
+    }
+
+    #[test]
+    fn ae_preflight_delegation_is_noop_in_direct_mode_and_blocks_critical_or_paused() {
+        let conn = test_db();
+        // En modo direct + cambio ligero es no-op (AE-01, AE-36)
+        assert_eq!(
+            preflight_delegation(&conn, "/tmp/p1", None, &["docs/readme.md".into()], "typo").unwrap(),
+            None
+        );
+        // En modo direct + ruta crítica sin baseline aprobado -> bloqueado (AE-03, AE-19)
+        assert!(preflight_delegation(&conn, "/tmp/p1", None, &["src-tauri/src/approval.rs".into()], "cambio").is_err());
+
+        // Con baseline aprobado devuelve cabecera compacta con ADRs vigentes
+        let r1 = create_revision(
+            &conn,
+            "/tmp/p1",
+            CreateRevisionInput {
+                project: "/tmp/p1".into(),
+                intent: "Endurecer aprobaciones".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        approve_revision(&conn, "/tmp/p1", r1.id, None, Some("user"), Some("bilal"), None, None).unwrap();
+        let header = preflight_delegation(&conn, "/tmp/p1", None, &["src-tauri/src/approval.rs".into()], "cambio")
+            .unwrap()
+            .expect("debe devolver cabecera de contexto");
+        assert!(header.contains("Engineering R1"));
+        assert!(header.contains("Endurecer aprobaciones"));
+
+        // Pausar política bloquea delegación antes de efectos (AE-22, AE-T31)
+        save_autonomy_policy(
+            &conn,
+            "/tmp/p1",
+            SaveAutonomyPolicyInput {
+                project: "/tmp/p1".into(),
+                workspace_key: None,
+                allow_ordinary_changes: true,
+                allow_tests: true,
+                require_approval_for_critical: true,
+                require_approval_for_scope: true,
+                require_approval_for_delivery: true,
+                max_budget_cents: None,
+                paused: true,
+                revoke: None,
+                actor_kind: Some("user".into()),
+                actor_id: None,
+            },
+        )
+        .unwrap();
+        assert!(preflight_delegation(&conn, "/tmp/p1", None, &["src-tauri/src/approval.rs".into()], "cambio").is_err());
     }
 }

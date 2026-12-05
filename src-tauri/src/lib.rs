@@ -584,6 +584,7 @@ pub fn run() {
             engineering_evidence::engineering_approve_evidence_equivalence,
             engineering_evidence::engineering_evaluate_gate,
             engineering_evidence::engineering_accept_candidate,
+            engineering_evidence::engineering_delivery_readiness,
         ]))
         .build(tauri::generate_context!())
         .expect("error al iniciar Filigranas")

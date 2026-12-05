@@ -2058,4 +2058,18 @@ export const engineering = {
       actorKind: opts?.actorKind ?? 'user',
       actorId: opts?.actorId ?? null,
     }),
+  deliveryReadiness: (project: string, candidateSha: string, worktreeState: 'clean' | 'dirty' = 'clean') =>
+    invoke<{
+      project: string;
+      candidateSha: string;
+      worktreeState: string;
+      engineeringActive: boolean;
+      gate: Record<string, unknown> | null;
+      crossReviewStatus: string | null;
+      readyForTechnicalAcceptance: boolean;
+      mergeAuthorized: boolean;
+      publishAuthorized: boolean;
+      deployAuthorized: boolean;
+      blockingReasons: string[];
+    }>('engineering_delivery_readiness', { project, candidateSha, worktreeState }),
 };

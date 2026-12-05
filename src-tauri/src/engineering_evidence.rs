@@ -780,7 +780,99 @@ pub fn accept_candidate(
     .map_err(err)
 }
 
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DeliveryReadiness {
+    pub project: String,
+    pub candidate_sha: String,
+    pub worktree_state: String,
+    pub engineering_active: bool,
+    pub gate: Option<GateEvaluation>,
+    pub cross_review_status: Option<String>,
+    pub ready_for_technical_acceptance: bool,
+    pub merge_authorized: bool,
+    pub publish_authorized: bool,
+    pub deploy_authorized: bool,
+    pub blocking_reasons: Vec<String>,
+}
+
+/// Evalúa la preparación real de entrega combinando gate de Engineering Mode y `cross_reviews` sobre SHA exacto (AE-21, AE-25, AE-28).
+/// Nunca concede merge, publicación ni despliegue.
+pub fn delivery_readiness(
+    conn: &Connection,
+    resolved_project: &str,
+    candidate_sha: &str,
+    worktree_state: Option<&str>,
+) -> CmdResult<DeliveryReadiness> {
+    let sha = validate_sha(candidate_sha)?;
+    let wt_state = worktree_state.unwrap_or("clean").trim();
+    if !matches!(wt_state, "clean" | "dirty") {
+        return Err("worktreeState debe ser clean o dirty".into());
+    }
+
+    let snap = crate::engineering::get_snapshot(conn, resolved_project, None)?;
+    let cross_review_status: Option<String> = conn
+        .query_row(
+            "SELECT status FROM cross_reviews WHERE project = ?1 AND head_sha = ?2 ORDER BY id DESC LIMIT 1",
+            params![resolved_project, sha],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+
+    let mut blocking_reasons = Vec::new();
+    if let Some(ref st) = cross_review_status {
+        if st == "changes_requested" {
+            blocking_reasons.push("revisión cruzada solicita cambios sobre este SHA".into());
+        } else if st == "stale" {
+            blocking_reasons.push("revisión cruzada obsoleta para el HEAD actual".into());
+        }
+    }
+
+    let engineering_active = snap.contract.is_some() || snap.workspace.mode == "engineering";
+    let gate = if let Some(ref rev) = snap.active_revision {
+        let g = evaluate_gate(conn, resolved_project, rev.id, sha, Some(wt_state))?;
+        if !g.deliverable {
+            blocking_reasons.extend(g.blocking_reasons.clone());
+        }
+        Some(g)
+    } else if engineering_active {
+        blocking_reasons.push("Engineering Mode activo sin baseline aprobado".into());
+        None
+    } else {
+        None
+    };
+
+    let ready = blocking_reasons.is_empty() && wt_state == "clean";
+    Ok(DeliveryReadiness {
+        project: resolved_project.to_string(),
+        candidate_sha: sha.to_string(),
+        worktree_state: wt_state.to_string(),
+        engineering_active,
+        gate,
+        cross_review_status,
+        ready_for_technical_acceptance: ready,
+        merge_authorized: false,
+        publish_authorized: false,
+        deploy_authorized: false,
+        blocking_reasons,
+    })
+}
+
 // --- Comandos IPC Tauri ---
+
+#[tauri::command]
+pub fn engineering_delivery_readiness(
+    app: AppHandle,
+    project: String,
+    candidate_sha: String,
+    worktree_state: Option<String>,
+) -> CmdResult<DeliveryReadiness> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    let resolved = workspace::project_path(&conn, &project)?;
+    delivery_readiness(&conn, &resolved, &candidate_sha, worktree_state.as_deref())
+}
 
 #[tauri::command]
 pub fn engineering_upsert_test_case(
@@ -1169,5 +1261,58 @@ mod tests {
         let eval_b_eq = evaluate_gate(&conn, "/tmp/p1", rev_id, "bbbb2222", Some("clean")).unwrap();
         assert_eq!(eval_b_eq.gate_status, "ready");
         assert!(eval_b_eq.deliverable);
+    }
+
+    #[test]
+    fn ae_t28_t38_delivery_readiness_combines_gate_and_cross_review_without_granting_merge() {
+        let conn = test_db();
+        let (rev_id, crit_id) = setup_approved_rev(&conn);
+        record_evidence(
+            &conn,
+            "/tmp/p1",
+            RecordEvidenceInput {
+                project: "/tmp/p1".into(),
+                revision_id: rev_id,
+                criterion_id: crit_id,
+                case_id: None,
+                outcome: "passed".into(),
+                method: Some("unit".into()),
+                base_sha: "cccc3333".into(),
+                dirty_tree_hash: None,
+                worktree_state: Some("clean".into()),
+                environment: None,
+                command_run: None,
+                summary: Some("ok".into()),
+                blob_ref: None,
+                justification: None,
+                actor_kind: Some("system".into()),
+                actor_id: None,
+            },
+        )
+        .unwrap();
+
+        // Revisión cruzada pide cambios -> bloquea entrega incluso con evidencia verde
+        conn.execute(
+            "INSERT INTO cross_reviews(project, head_sha, reviewer_engine, status, summary)
+             VALUES('/tmp/p1', 'cccc3333', 'claude', 'changes_requested', 'falta test negativo')",
+            [],
+        )
+        .unwrap();
+        let blocked = delivery_readiness(&conn, "/tmp/p1", "cccc3333", Some("clean")).unwrap();
+        assert!(!blocked.ready_for_technical_acceptance);
+        assert_eq!(blocked.cross_review_status.as_deref(), Some("changes_requested"));
+
+        // Revisión cruzada aprobada -> lista para aceptación técnica, pero nunca merge/publish/deploy
+        conn.execute(
+            "INSERT INTO cross_reviews(project, head_sha, reviewer_engine, status, summary)
+             VALUES('/tmp/p1', 'cccc3333', 'claude', 'approved', 'ok')",
+            [],
+        )
+        .unwrap();
+        let ready = delivery_readiness(&conn, "/tmp/p1", "cccc3333", Some("clean")).unwrap();
+        assert!(ready.ready_for_technical_acceptance);
+        assert!(!ready.merge_authorized);
+        assert!(!ready.publish_authorized);
+        assert!(!ready.deploy_authorized);
     }
 }

@@ -1496,6 +1496,23 @@ mockIPC(
           detectedCiFiles: [],
           unknownHistoricalDecisions: ['la documentación existente puede divergir del código real; requiere reconciliación manual'],
         };
+      case 'engineering_delivery_readiness': {
+        const wt = String(a.worktreeState ?? 'clean');
+        const sha = String(a.candidateSha ?? '84ab176');
+        return {
+          project: String(a.project ?? ROOT),
+          candidateSha: sha,
+          worktreeState: wt,
+          engineeringActive: true,
+          gate: null,
+          crossReviewStatus: 'approved',
+          readyForTechnicalAcceptance: wt === 'clean',
+          mergeAuthorized: false,
+          publishAuthorized: false,
+          deployAuthorized: false,
+          blockingReasons: wt === 'dirty' ? ['árbol de trabajo sucio'] : [],
+        };
+      }
       default:
         console.warn('[mock] comando sin simular:', cmd, args);
         return null;

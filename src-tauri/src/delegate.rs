@@ -343,6 +343,8 @@ fn validate_side_effects(conn: &rusqlite::Connection, project: &str, kind: Optio
     crate::capabilities::validate_assignment(conn,kind,capabilities)?;
     let paths=args["archivos"].as_array().map(|paths|paths.iter().map(|p|p.as_str().map(str::to_owned).ok_or("ruta no válida")).collect::<Result<Vec<_>,_>>()).transpose()?;
     if let Some(paths)=&paths { crate::work::validate_paths(conn,project,paths)?; }
+    let summary = args["objetivo"].as_str().or_else(|| args["tarea"].as_str()).unwrap_or("");
+    let _ = crate::engineering_flow::preflight_delegation(conn, project, None, paths.as_deref().unwrap_or(&[]), summary)?;
     Ok(paths)
 }
 

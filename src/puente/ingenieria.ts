@@ -92,6 +92,7 @@ function renderBody(snap: EngineeringSnapshot, project: string): string {
         <button type="button" class="v13-btn" data-eng-import="1">Importar como propuesta</button>
         ${snap.activeRevision || latestDraft ? `<button type="button" class="v13-btn" data-eng-export="${(snap.activeRevision ?? latestDraft)!.id}">Exportar Markdown</button>` : ''}
         ${snap.activeRevision ? `<button type="button" class="v13-btn" data-eng-drift="${snap.activeRevision.id}">Comprobar desviaciones</button>` : ''}
+        <button type="button" class="v13-btn" data-eng-readiness="1">Comprobar gate de entrega</button>
         <button type="button" class="v13-btn" data-eng-brownfield="1">Inventario brownfield</button>
         <span class="v13-muted" data-eng-msg>Proyecto: ${escapeHtml(project)}</span>
       </div>
@@ -175,6 +176,12 @@ async function openEngineeringPanel() {
       const drift = await engineering.detectDrift(project, revId);
       showOut(
         `Desviaciones R${revId}: tareas huérfanas=${drift.orphanTaskIds.length}, requisitos sin asignar=${drift.unassignedRequirementKeys.join(', ') || 'ninguno'}, criterios sin cobertura=${drift.uncoveredCriterionKeys.join(', ') || 'ninguno'}`,
+      );
+    });
+    body.querySelector<HTMLButtonElement>('[data-eng-readiness]')?.addEventListener('click', async () => {
+      const readiness = await engineering.deliveryReadiness(project, '0000000', 'clean');
+      showOut(
+        `Entrega (${readiness.candidateSha}): lista=${readiness.readyForTechnicalAcceptance ? 'sí' : 'no'} · cross-review=${readiness.crossReviewStatus ?? 'ninguna'} · merge/publish/deploy autorizados=no${readiness.blockingReasons.length ? `\nBloqueos: ${readiness.blockingReasons.join('; ')}` : ''}`,
       );
     });
     body.querySelector<HTMLButtonElement>('[data-eng-brownfield]')?.addEventListener('click', async () => {
