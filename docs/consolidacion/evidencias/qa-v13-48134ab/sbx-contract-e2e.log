@@ -1,0 +1,25 @@
+host_before=6a6b1ad5fa08 6cec688ba643 a603990ce4a0 
+== create (args del adaptador corregido) ==
+  ○ shell — now ships as a kit; resolving docker.io/sbx/shell:latest
+
+  ✓ Created sandbox filigranas-qa-sbx-contract
+== inspect ==
+  Name:                    filigranas-qa-sbx-contract
+  State:                   running (2s)
+  Auth mode:               not configured
+  Workspace:               /private/tmp/filigranas-qa-v13/repos/beta
+  Network policy:          global (local policy)
+  Configured host mounts:  /private/tmp/filigranas-qa-v13/repos/beta:/private/tmp/filigranas-qa-v13/repos/beta
+  Daemon:                  v0.55.0   uptime 18m
+== exec ==
+uid=1000(agent) gid=1000(agent) groups=1000(agent),27(sudo),999(docker)
+README.md
+== stop ==
+Stopped sandbox filigranas-qa-sbx-contract
+== rm --force ==
+Removed sandbox filigranas-qa-sbx-contract
+== ls ==
+SANDBOX             AGENT   STATUS      PORTS   WORKSPACE                                   CREATED
+filigranas-qa-v13   shell   ○ stopped           /private/tmp/filigranas-qa-v13/repos/beta   16m
+host_after=6a6b1ad5fa08 6cec688ba643 a603990ce4a0 
+host_daemon_unchanged=true

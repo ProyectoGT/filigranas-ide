@@ -398,6 +398,7 @@ pub fn run() {
             quota_policy::quota_wait_complete,
             work::work_current,
             work::work_list_active,
+            work::work_open_session,
             work::work_create_isolated,
             work::work_start,
             work::work_assign,

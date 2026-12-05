@@ -290,7 +290,7 @@ mod tests {
                     p.file_name()
                         .unwrap()
                         .to_string_lossy()
-                        .contains(".pre-v2-")
+                        .contains(".pre-v")
                 })
                 .collect()
         }
@@ -349,7 +349,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            2
+            db::SCHEMA_VERSION
         );
     }
     #[test]
@@ -365,7 +365,7 @@ mod tests {
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            2
+            db::SCHEMA_VERSION
         );
         let id = registered(&conn, "/legacy/repo").unwrap();
         assert_eq!(
@@ -727,13 +727,13 @@ mod tests {
         );
         assert_eq!(conn.total_changes(), changes);
         let backups = f.backups().len();
-        conn.pragma_update(None, "user_version", 3).unwrap();
+        conn.pragma_update(None, "user_version", db::SCHEMA_VERSION + 1).unwrap();
         assert!(db::open(&f.0.join("profile.db")).is_err());
         assert_eq!(f.backups().len(), backups);
         assert_eq!(
             conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))
                 .unwrap(),
-            3
+            db::SCHEMA_VERSION + 1
         );
     }
     #[test]
