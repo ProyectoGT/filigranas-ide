@@ -1117,7 +1117,7 @@ pub fn process_pending_remote_commands(conn: &Connection, now: i64) -> CmdResult
 }
 
 /// Variante conectada al registro real de terminales (`pty::Ptys`) del host.
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub fn process_pending_remote_commands_with_ptys(
     conn: &Connection,
     now: i64,
@@ -1433,6 +1433,14 @@ pub fn start_remote_server(db_path: std::path::PathBuf, bind_addr: &str) -> CmdR
     start_remote_server_with_runtime(db_path, bind_addr, None, None)
 }
 
+struct ConnSlotGuard(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+
+impl Drop for ConnSlotGuard {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 /// Variante concurrente (pool acotado de hasta 16 conexiones simultáneas) conectada a `pty::Ptys` y `AppHandle`.
 pub fn start_remote_server_with_runtime(
     db_path: std::path::PathBuf,
@@ -1468,41 +1476,48 @@ pub fn start_remote_server_with_runtime(
                             active_conns.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                             use std::io::Write;
                             let _ = stream.write_all(
-                                b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 27\r\nConnection: close\r\n\r\n{\"error\":\"remote_overloaded\"}",
+                                b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: 29\r\nConnection: close\r\n\r\n{\"error\":\"remote_overloaded\"}",
                             );
                             continue;
                         }
                         let db_path_c = db_path.clone();
                         let ptys_c = ptys.clone();
                         let app_c = app.clone();
-                        let counter = active_conns.clone();
-                        let spawned = std::thread::Builder::new()
+                        let guard = ConnSlotGuard(active_conns.clone());
+                        let _ = std::thread::Builder::new()
                             .name("filigranas-remote-conn".into())
                             .spawn(move || {
+                                let _slot = guard;
                                 use std::io::Write;
                                 let _ = stream.set_nonblocking(false);
                                 let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                                let _ = stream.set_write_timeout(Some(std::time::Duration::from_secs(5)));
                                 if let Ok(raw) = read_http_request(&mut stream) {
                                     if !raw.is_empty() {
-                                        if let Ok(conn) = db::open(&db_path_c) {
-                                            let now = now_secs();
-                                            let resp = handle_authenticated_http_request_full(&conn, &raw, now);
-                                            let _ = process_pending_remote_commands_with_runtime(
-                                                &conn,
-                                                now,
-                                                ptys_c.as_ref(),
-                                                app_c.as_ref(),
-                                            );
-                                            let wire = format_http_response(&resp);
-                                            let _ = stream.write_all(wire.as_bytes());
+                                        match Connection::open(&db_path_c) {
+                                            Ok(conn) => {
+                                                let _ = conn.busy_timeout(std::time::Duration::from_secs(5));
+                                                let _ = conn.execute_batch("PRAGMA foreign_keys = ON;");
+                                                let now = now_secs();
+                                                let resp = handle_authenticated_http_request_full(&conn, &raw, now);
+                                                let _ = process_pending_remote_commands_with_runtime(
+                                                    &conn,
+                                                    now,
+                                                    ptys_c.as_ref(),
+                                                    app_c.as_ref(),
+                                                );
+                                                let wire = format_http_response(&resp);
+                                                let _ = stream.write_all(wire.as_bytes());
+                                            }
+                                            Err(_) => {
+                                                let _ = stream.write_all(
+                                                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: 33\r\nConnection: close\r\n\r\n{\"error\":\"remote_db_unavailable\"}",
+                                                );
+                                            }
                                         }
                                     }
                                 }
-                                counter.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
                             });
-                        if spawned.is_err() {
-                            active_conns.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
-                        }
                     }
                     Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
                         std::thread::sleep(std::time::Duration::from_millis(15));

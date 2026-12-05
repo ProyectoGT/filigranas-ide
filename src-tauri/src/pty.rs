@@ -341,7 +341,7 @@ impl Ptys {
         Ok((id, reader))
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub fn close_test_pty(&self, id: u32) {
         if let Some(mut pty) = self.open.lock().ok().and_then(|mut m| m.remove(&id)) {
             let _ = pty.child.kill();

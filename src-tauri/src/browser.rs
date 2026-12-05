@@ -491,7 +491,7 @@ pub fn build_qa_action_script_with_ack(action: &BrowserQaAction, ack_nonce: Opti
         if let Some(nonce) = ack_nonce {
             let prefix = serde_json::to_string(&format!("{QA_ACK_PREFIX}{nonce}:")).unwrap_or_default();
             format!(
-                "(() => {{ const __prev = document.title; const __ack = (payload) => {{ document.title = {prefix} + JSON.stringify(payload); document.title = __prev; }}; try {{ {body} }} catch (e) {{ __ack({{ ok: false, error: String(e && e.message ? e.message : e) }}); }} }})()"
+                "(() => {{ const __ack = (payload) => {{ const __prev = document.title; document.title = {prefix} + JSON.stringify(payload); document.title = __prev; }}; try {{ {body} }} catch (e) {{ __ack({{ ok: false, error: String(e && e.message ? e.message : e) }}); }} }})()"
             )
         } else {
             format!("(() => {{ const __ack = () => {{}}; {body} }})()")
@@ -628,13 +628,13 @@ pub async fn browser_qa_execute(
                 "fill"
             };
             let nonce = uuid::Uuid::new_v4().to_string();
+            let script = build_qa_action_script_with_ack(&action, Some(&nonce))?;
             let (tx, rx) = std::sync::mpsc::channel();
             app.state::<Browsers>()
                 .qa_acks
                 .lock()
                 .map_err(err)?
                 .insert(nonce.clone(), tx);
-            let script = build_qa_action_script_with_ack(&action, Some(&nonce))?;
             if let Err(e) = webview.eval(&script) {
                 let _ = app.state::<Browsers>().qa_acks.lock().map(|mut m| m.remove(&nonce));
                 return Err(err(e));
@@ -666,13 +666,13 @@ pub async fn browser_qa_execute(
         }
         BrowserQaAction::Scroll { .. } => {
             let nonce = uuid::Uuid::new_v4().to_string();
+            let script = build_qa_action_script_with_ack(&action, Some(&nonce))?;
             let (tx, rx) = std::sync::mpsc::channel();
             app.state::<Browsers>()
                 .qa_acks
                 .lock()
                 .map_err(err)?
                 .insert(nonce.clone(), tx);
-            let script = build_qa_action_script_with_ack(&action, Some(&nonce))?;
             if let Err(e) = webview.eval(&script) {
                 let _ = app.state::<Browsers>().qa_acks.lock().map(|mut m| m.remove(&nonce));
                 return Err(err(e));
