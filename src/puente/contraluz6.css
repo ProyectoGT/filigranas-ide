@@ -437,3 +437,44 @@
 :root[data-puente][data-v6] .lens-bar .bk-side { order:3; align-self:center; }
 :root[data-puente][data-v6] .lens-bar > .tabs { order:4; flex:1 0 100%; margin-left:0; height:32px; border-top:1px solid var(--amp-edge); }
 :root[data-puente][data-v6] .lens-bar > span[style*="flex:1"] { display:none; }
+
+/* ═══ 6 · Focus (Fase 3) ═══ */
+:root[data-puente][data-focus="1"] #app .win {
+  grid-template-columns:0px 0px minmax(0,1fr)!important;
+  grid-template-rows:34px minmax(0,1fr) var(--tape-h)!important;
+}
+:root[data-puente][data-focus="1"] .rail { opacity:0; pointer-events:none; overflow:hidden; visibility:hidden; }
+:root[data-puente][data-focus="1"] .titlebar { height:34px; min-height:34px; }
+:root[data-puente][data-focus="1"] .titlebar .search { opacity:0; pointer-events:none; width:0; padding:0; border:0; overflow:hidden; }
+:root[data-puente][data-focus="1"] .titlebar:hover .search,
+:root[data-puente][data-focus="1"] .titlebar:focus-within .search { opacity:1; pointer-events:auto; width:auto; padding:revert; border:revert; }
+:root[data-puente][data-focus="1"] .titlebar .crumb { opacity:.7; }
+:root[data-puente][data-focus="1"] .e3-phase,
+:root[data-puente][data-focus="1"] .e3-mode button:not(.on) span { display:none; }
+:root[data-puente][data-focus="1"] .e3-strip { padding-top:2px; padding-bottom:2px; }
+:root[data-puente][data-focus="1"] #shuttle { opacity:.35!important; }
+
+/* View Transitions espaciales para Focus y composiciones */
+:root.e3-vt #surface { view-transition-name:e3-thread; }
+:root.e3-vt #lens { view-transition-name:e3-lens; }
+:root.e3-vt .explorer { view-transition-name:e3-exp; }
+:root.e3-vt .e3-strip { view-transition-name:e3-strip; }
+:root.e3-vt #e3-console { view-transition-name:e3-con; }
+:root.e3-fvt .rail { view-transition-name:e3-rail; }
+:root.e3-fvt .titlebar { view-transition-name:e3-title; }
+:root.e3-fvt #surface { view-transition-name:e3-thread; }
+:root.e3-fvt #lens { view-transition-name:e3-lens; }
+:root.e3-fvt .e3-strip { view-transition-name:e3-strip; }
+:root.e3-fvt #e3-console { view-transition-name:e3-con; }
+:root.e3-fvt .explorer { view-transition-name:e3-exp; }
+::view-transition-group(e3-thread),
+::view-transition-group(e3-lens),
+::view-transition-group(e3-strip),
+::view-transition-group(e3-con),
+::view-transition-group(e3-title) { animation-duration:420ms; animation-timing-function:cubic-bezier(.2,.8,.2,1); }
+:root.e3-fin::view-transition-old(e3-rail),
+:root.e3-fin::view-transition-old(e3-exp) { animation:e3-slide-out 280ms cubic-bezier(.4,0,1,1) both; }
+:root.e3-fout::view-transition-new(e3-rail),
+:root.e3-fout::view-transition-new(e3-exp) { animation:e3-slide-in 340ms 60ms cubic-bezier(.2,.8,.2,1) both; }
+@keyframes e3-slide-out { to { transform:translateX(-24px); opacity:0; } }
+@keyframes e3-slide-in { from { transform:translateX(-24px); opacity:0; } }
