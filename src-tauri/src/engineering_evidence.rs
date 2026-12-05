@@ -1315,4 +1315,321 @@ mod tests {
         assert!(!ready.publish_authorized);
         assert!(!ready.deploy_authorized);
     }
+
+    #[test]
+    fn ae_t47_brownfield_pilot_end_to_end_without_rewriting_repo() {
+        use crate::engineering::{
+            export_revision_markdown, get_snapshot, import_markdown_proposal, scan_brownfield_inventory,
+        };
+        use crate::engineering_flow::{analyze_requirement_impact, link_task_to_requirement};
+
+        let dir = std::env::temp_dir().join(format!("filigranas-pilot-t47-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("tests")).unwrap();
+        std::fs::write(dir.join("README.md"), "# App Legacy\n").unwrap();
+        std::fs::write(dir.join("package.json"), "{\"name\":\"legacy\"}\n").unwrap();
+        let proj = dir.to_string_lossy().to_string();
+
+        let conn = test_db();
+        let inv = scan_brownfield_inventory(&proj).unwrap();
+        assert!(inv.detected_docs.contains(&"README.md".to_string()));
+        assert!(!inv.unknown_historical_decisions.is_empty());
+
+        let imported = import_markdown_proposal(
+            &conn,
+            &proj,
+            "README.md",
+            "# Migración sesiones\n### REQ-BF-1: Conservar sesiones legacy\n- CRIT-BF-1.1: Reabrir sin pérdida\n### ADR-BF-1: SQLite autoritativo\n",
+            None,
+            Some("user"),
+            Some("bilal"),
+        )
+        .unwrap();
+        assert_eq!(imported.revision.status, "proposed");
+        approve_revision(&conn, &proj, imported.revision.id, None, Some("user"), Some("bilal"), Some("baseline brownfield"), None).unwrap();
+
+        let snap = get_snapshot(&conn, &proj, None).unwrap();
+        let req = &snap.requirements[0];
+        let crit = &req.criteria[0];
+
+        conn.execute(
+            "INSERT INTO tasks(project, title, goal, criteria, priority, risk, status) VALUES(?1, 'Migrar sesiones', 'g', 'c', 'high', 'medium', 'ready')",
+            [&proj],
+        )
+        .unwrap();
+        let task_id = conn.last_insert_rowid();
+        link_task_to_requirement(&conn, &proj, req.id, Some(crit.id), task_id).unwrap();
+
+        let impact = analyze_requirement_impact(&conn, &proj, req.id).unwrap();
+        assert_eq!(impact.confirmed_task_ids, vec![task_id]);
+
+        record_evidence(
+            &conn,
+            &proj,
+            RecordEvidenceInput {
+                project: proj.clone(),
+                revision_id: imported.revision.id,
+                criterion_id: crit.id,
+                case_id: None,
+                outcome: "passed".into(),
+                method: Some("integration".into()),
+                base_sha: "bf111111".into(),
+                dirty_tree_hash: None,
+                worktree_state: Some("clean".into()),
+                environment: Some("local".into()),
+                command_run: Some("pnpm test".into()),
+                summary: Some("migración verificada".into()),
+                blob_ref: None,
+                justification: None,
+                actor_kind: Some("system".into()),
+                actor_id: None,
+            },
+        )
+        .unwrap();
+
+        let readiness = delivery_readiness(&conn, &proj, "bf111111", Some("clean")).unwrap();
+        assert!(readiness.ready_for_technical_acceptance);
+
+        let acc = accept_candidate(&conn, &proj, imported.revision.id, "bf111111", false, "", "", Some("user"), Some("bilal")).unwrap();
+        assert!(!acc.merge_authorized && !acc.publish_authorized && !acc.deploy_authorized);
+
+        let exported = export_revision_markdown(&conn, &proj, imported.revision.id).unwrap();
+        assert!(exported.contains("REQ-BF-1"));
+        // El repo legacy no fue reescrito por el inventario
+        assert_eq!(std::fs::read_to_string(dir.join("README.md")).unwrap(), "# App Legacy\n");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn ae_t48_greenfield_pilot_with_qa_failure_repair_revocation_and_reopen_recovery() {
+        use crate::engineering::{get_snapshot, promote_inbox_item, resolve_decision, save_decision, SaveDecisionInput};
+        use crate::engineering_flow::{
+            create_delegation_envelope, link_task_to_requirement, preflight_delegation, save_autonomy_policy,
+            CreateEnvelopeInput, SaveAutonomyPolicyInput,
+        };
+
+        let dir = std::env::temp_dir().join(format!("filigranas-pilot-t48-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let db_path = dir.join("profile.sqlite3");
+        let proj = "/tmp/greenfield-pilot";
+
+        let (rev_id, crit_id) = {
+            let conn = crate::db::open(&db_path).unwrap();
+            conn.execute(
+                "INSERT INTO inbox_items(project, title, body, kind) VALUES(?1, 'App interna', 'Auth OIDC y roles', 'idea')",
+                [proj],
+            )
+            .unwrap();
+            let inbox_id = conn.last_insert_rowid();
+            let rev = promote_inbox_item(&conn, proj, inbox_id, Some("ws-main"), Some("user"), Some("bilal")).unwrap();
+
+            let req = upsert_requirement(
+                &conn,
+                proj,
+                UpsertRequirementInput {
+                    project: proj.into(),
+                    revision_id: rev.id,
+                    req_key: "REQ-GF-1".into(),
+                    title: "Autorización estricta".into(),
+                    description: None,
+                    req_type: Some("functional".into()),
+                    priority: Some("P0".into()),
+                    source_anchor: None,
+                    actor_kind: Some("user".into()),
+                },
+            )
+            .unwrap();
+            let crit = upsert_criterion(
+                &conn,
+                proj,
+                UpsertCriterionInput {
+                    project: proj.into(),
+                    requirement_id: req.id,
+                    crit_key: "CRIT-GF-1.1".into(),
+                    description: "Rechaza token expirado".into(),
+                    kind: Some("security".into()),
+                    required: Some(true),
+                    verification_method: Some("automated".into()),
+                    actor_kind: Some("user".into()),
+                },
+            )
+            .unwrap();
+            let adr = save_decision(
+                &conn,
+                proj,
+                SaveDecisionInput {
+                    project: proj.into(),
+                    revision_id: Some(rev.id),
+                    decision_key: "ADR-GF-1".into(),
+                    title: "OIDC con verificación en backend".into(),
+                    context: None,
+                    alternatives: None,
+                    decision: Some("Validar firma en Rust".into()),
+                    consequences: None,
+                    actor_kind: Some("agent".into()),
+                    actor_id: Some("architect".into()),
+                },
+            )
+            .unwrap();
+            resolve_decision(&conn, proj, adr.id, "accepted", None, Some("user"), Some("bilal")).unwrap();
+            approve_revision(&conn, proj, rev.id, None, Some("user"), Some("bilal"), Some("baseline R1"), None).unwrap();
+
+            conn.execute(
+                "INSERT INTO tasks(project, title, goal, criteria, priority, risk, status) VALUES(?1, 'Implementar OIDC', 'g', 'c', 'high', 'high', 'ready')",
+                [proj],
+            )
+            .unwrap();
+            let task_id = conn.last_insert_rowid();
+            link_task_to_requirement(&conn, proj, req.id, Some(crit.id), task_id).unwrap();
+
+            // Delegación de implementador y revisor solo lectura
+            let _impl_env = create_delegation_envelope(
+                &conn,
+                proj,
+                CreateEnvelopeInput {
+                    project: proj.into(),
+                    workspace_key: Some("ws-main".into()),
+                    revision_id: rev.id,
+                    task_id: Some(task_id),
+                    role: "implementer".into(),
+                    read_only: None,
+                    checkout_path: proj.into(),
+                    base_sha: Some("1111aaaa".into()),
+                    risk_profile: Some("critical".into()),
+                    user_instruction: "Implementar OIDC".into(),
+                    allowed_paths: Some(vec!["src/auth.rs".into()]),
+                    automation_root_id: Some("root-gf".into()),
+                    allow_unapproved_spike: None,
+                    idempotency_key: Some("env-gf-1".into()),
+                    actor_kind: Some("user".into()),
+                    actor_id: Some("bilal".into()),
+                },
+            )
+            .unwrap();
+            let rev_env = create_delegation_envelope(
+                &conn,
+                proj,
+                CreateEnvelopeInput {
+                    project: proj.into(),
+                    workspace_key: Some("ws-main".into()),
+                    revision_id: rev.id,
+                    task_id: Some(task_id),
+                    role: "reviewer".into(),
+                    read_only: None,
+                    checkout_path: proj.into(),
+                    base_sha: Some("1111aaaa".into()),
+                    risk_profile: Some("critical".into()),
+                    user_instruction: "Revisar OIDC".into(),
+                    allowed_paths: None,
+                    automation_root_id: Some("root-gf".into()),
+                    allow_unapproved_spike: None,
+                    idempotency_key: Some("env-gf-rev".into()),
+                    actor_kind: Some("user".into()),
+                    actor_id: Some("bilal".into()),
+                },
+            )
+            .unwrap();
+            assert!(rev_env.read_only);
+
+            // Fallo QA en SHA 1 -> bloquea gate
+            record_evidence(
+                &conn,
+                proj,
+                RecordEvidenceInput {
+                    project: proj.into(),
+                    revision_id: rev.id,
+                    criterion_id: crit.id,
+                    case_id: None,
+                    outcome: "failed".into(),
+                    method: Some("security".into()),
+                    base_sha: "1111aaaa".into(),
+                    dirty_tree_hash: None,
+                    worktree_state: Some("clean".into()),
+                    environment: Some("local".into()),
+                    command_run: Some("cargo test auth".into()),
+                    summary: Some("aceptó token expirado".into()),
+                    blob_ref: None,
+                    justification: None,
+                    actor_kind: Some("system".into()),
+                    actor_id: None,
+                },
+            )
+            .unwrap();
+            assert!(!evaluate_gate(&conn, proj, rev.id, "1111aaaa", Some("clean")).unwrap().deliverable);
+
+            // Inyectar revocación de autonomía -> preflight bloquea nuevas delegaciones
+            save_autonomy_policy(
+                &conn,
+                proj,
+                SaveAutonomyPolicyInput {
+                    project: proj.into(),
+                    workspace_key: Some("ws-main".into()),
+                    allow_ordinary_changes: true,
+                    allow_tests: true,
+                    require_approval_for_critical: true,
+                    require_approval_for_scope: true,
+                    require_approval_for_delivery: true,
+                    max_budget_cents: Some(1000),
+                    paused: true,
+                    revoke: Some(true),
+                    actor_kind: Some("user".into()),
+                    actor_id: Some("bilal".into()),
+                },
+            )
+            .unwrap();
+            assert!(preflight_delegation(&conn, proj, Some("ws-main"), &["src/auth.rs".into()], "fix").is_err());
+
+            (rev.id, crit.id)
+        };
+
+        // Simular caída / reapertura del perfil SQLite y completar reparación + aceptación en SHA 2
+        {
+            let conn = crate::db::open(&db_path).unwrap();
+            let snap = get_snapshot(&conn, proj, Some("ws-main")).unwrap();
+            assert!(snap.counters.has_approved_baseline);
+            assert_eq!(snap.counters.accepted_decisions, 1);
+
+            record_evidence(
+                &conn,
+                proj,
+                RecordEvidenceInput {
+                    project: proj.into(),
+                    revision_id: rev_id,
+                    criterion_id: crit_id,
+                    case_id: None,
+                    outcome: "passed".into(),
+                    method: Some("security".into()),
+                    base_sha: "2222bbbb".into(),
+                    dirty_tree_hash: None,
+                    worktree_state: Some("clean".into()),
+                    environment: Some("local".into()),
+                    command_run: Some("cargo test auth".into()),
+                    summary: Some("token expirado rechazado".into()),
+                    blob_ref: None,
+                    justification: None,
+                    actor_kind: Some("system".into()),
+                    actor_id: None,
+                },
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO cross_reviews(project, head_sha, reviewer_engine, status, summary) VALUES(?1, '2222bbbb', 'claude', 'approved', 'ok')",
+                [proj],
+            )
+            .unwrap();
+
+            let readiness = delivery_readiness(&conn, proj, "2222bbbb", Some("clean")).unwrap();
+            assert!(readiness.ready_for_technical_acceptance);
+
+            let acc = accept_candidate(&conn, proj, rev_id, "2222bbbb", false, "", "", Some("user"), Some("bilal")).unwrap();
+            assert!(!acc.merge_authorized && !acc.publish_authorized && !acc.deploy_authorized);
+
+            // El fallo histórico en SHA 1 permanece en SQLite (inmutabilidad AE-24)
+            let count: i64 = conn
+                .query_row("SELECT COUNT(*) FROM engineering_evidences WHERE revision_id = ?1", [rev_id], |r| r.get(0))
+                .unwrap();
+            assert_eq!(count, 2);
+        }
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

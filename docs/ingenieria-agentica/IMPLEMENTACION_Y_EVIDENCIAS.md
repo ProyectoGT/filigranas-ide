@@ -27,7 +27,7 @@
 | `GAE-2` | AE2 · Flujo real | `GAE-1` + `G3/G4/GA` local | **verificado (núcleo local + `delegate.rs`)** | `engineering_flow.rs`, `delegate.rs` (`preflight_delegation`), `src/ipc.ts`, `4/4` tests `engineering_flow::` |
 | `GAE-3` | AE3 · Evidencia y aceptación | `GAE-2` + `approval.rs`/`larry.rs` | **verificado (núcleo local + `cross_reviews`)** | `engineering_evidence.rs` (`delivery_readiness`), `src/ipc.ts`, `3/3` tests `engineering_evidence::` |
 | `GAE-4` | AE4 · Producto integrado | `GAE-3` + dirección visual Contraluz | **implementado (falta recorrido nativo)** | Panel operativo de 4 pestañas (`Alcance`, `Decisiones`, `Autonomía`, `Evidencias y gate`) en `src/puente/ingenieria.ts` + `src/engineeringView.ts` + `src/mock.ts` + `tests/engineering.test.ts` (`140/140` TS + `pnpm build` OK); falta verificación visual en app macOS nativa |
-| `GAE-5` | AE5 · Piloto y cierre | `GAE-4` + gates v1.3 aplicables | **pendiente** | Requiere auditoría independiente, recorrido nativo y pilotos con agentes reales |
+| `GAE-5` | AE5 · Piloto y cierre | `GAE-4` + gates v1.3 aplicables | **parcial (E2E Rust OK; falta piloto nativo con agentes reales)** | Tests E2E `ae_t47_brownfield_pilot_end_to_end_without_rewriting_repo` y `ae_t48_greenfield_pilot_with_qa_failure_repair_revocation_and_reopen_recovery` + [GUIA_PILOTOS_Y_NATIVO.md](GUIA_PILOTOS_Y_NATIVO.md) |
 
 ## 3. Mapa de requisitos (`AE-01`–`AE-36`)
 
@@ -82,4 +82,4 @@ Todos los escenarios no ejecutados permanecen como `no ejecutado`. Los resultado
 | `GAE-2` | `AE-T15..AE-T31` | verificados en local: `AE-T14, T16, T18, T19, T20, T21, T23, T25, T26, T31` (`engineering_flow::tests` 3/3) |
 | `GAE-3` | `AE-T32..AE-T39` | verificados en local: `AE-T32, T33, T34, T35, T37, T38` (`engineering_evidence::tests` 2/2) |
 | `GAE-4` | `AE-T43..AE-T46` | parcial: `AE-T45` y reglas de visibilidad `AE-33/AE-03` verificados en `tests/engineering.test.ts` (2/2); falta prueba visual nativa (`AE-T43`, `AE-T44`, `AE-T46`) |
-| `GAE-5` | `AE-T47..AE-T48` | no ejecutado (requiere pilotos nativos con agentes reales) |
+| `GAE-5` | `AE-T47..AE-T48` | parcial: recorridos E2E en SQLite/filesystem verificados en `engineering_evidence::tests` (2/2); falta ejecución nativa con agentes reales ([GUIA_PILOTOS_Y_NATIVO.md](GUIA_PILOTOS_Y_NATIVO.md)) |
