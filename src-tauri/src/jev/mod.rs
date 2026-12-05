@@ -78,7 +78,7 @@ impl Status {
             settings, supported: cfg!(any(target_os = "macos", windows)),
             service: credential::SERVICE, account: credential::ACCOUNT,
             codex_models,
-            credential: if credential::read(false).is_some() { "available" } else { "missing_or_locked" },
+            credential: if credential::read().is_some() { "available" } else { "missing_or_locked" },
         }
     }
 }
@@ -125,7 +125,7 @@ pub struct ConnectionTest { authenticated: bool, model: Option<String>, duration
 pub async fn jev_test_connection() -> CmdResult<ConnectionTest> {
     tauri::async_runtime::spawn_blocking(|| {
         let started = std::time::Instant::now();
-        let result = credential::read(true).ok_or(Failure::Credential).and_then(|key| typesafe::models(&key, 10));
+        let result = credential::read().ok_or(Failure::Credential).and_then(|key| typesafe::models(&key, 10));
         let (authenticated, model, error) = match result {
             Ok(value) => (true, select_model(&value), None),
             Err(failure) => (false, None, Some(failure.code())),
@@ -193,7 +193,7 @@ pub async fn jev_configure(app: AppHandle, change: Change) -> CmdResult<Status> 
         let state = app.state::<AppState>();
         let _gate = state.jev_gate.lock().map_err(err)?;
         let settings = configure(change, |timeout| {
-            let key = credential::read(true).ok_or(Failure::Credential)?;
+            let key = credential::read().ok_or(Failure::Credential)?;
             typesafe::models(&key, timeout)
         })?;
         db::set_setting(&*state.db.lock().map_err(err)?, SETTING, &serde_json::to_string(&settings).map_err(err)?).map_err(err)?;
@@ -574,7 +574,7 @@ pub fn route(state: &AppState, run: i64, baseline: Option<&str>, available: &[St
     let mut http_status = None;
     let mut trace = decide(&settings, &signals, available, light_model.is_some(), |body| {
         let _gate = gate.map_err(|_| "busy")?;
-        let key = credential::read(false).ok_or("credential")?;
+        let key = credential::read().ok_or("credential")?;
         if !reserve(&state.db).map_err(|_| "budget")? {
             return Err("budget");
         }
@@ -701,7 +701,7 @@ pub fn provider_choice(state: &AppState, requested: &str, role: crate::skills::R
                 // F48: la configuración copiada antes del gate pudo revocarse; se revalida bajo el gate
                 // antes de leer la clave, reservar intento o consultar.
                 if !still_authorized(&*state.db.lock().map_err(|_|"revoked")?, &settings) { return Err("revoked"); }
-                let key = credential::read(false).ok_or("credential")?;
+                let key = credential::read().ok_or("credential")?;
                 if !reserve(&state.db).map_err(|_|"budget")? { return Err("budget"); }
                 let criteria: serde_json::Map<String,Value> = candidates.iter().map(|(id,active,_,config,_)| (id.clone(),json!({"activeExecutions":active,"modelOptions":config,"cost":"unknown","remainingQuota":"unknown"}).to_string().into())).collect();
                 let body = json!({"model":model,"state":{"role":role,"policy":settings.policy},"questions":{"provider":{"type":"choice","instructions":"Choose an eligible execution provider for this role. Compare reported capabilities and load. Do not assume a provider or vendor is always superior; costs and quotas are unknown unless reported.","criteria":criteria}}});
@@ -849,7 +849,7 @@ pub fn classify_composer(state: &AppState, signals: &Value) -> ComposerClassific
     };
     classify_composer_with(&saved, signals, |body| {
         let _gate = gate.map_err(|_| "busy")?;
-        let key = credential::read(false).ok_or("credential")?;
+        let key = credential::read().ok_or("credential")?;
         if !reserve(&state.db).map_err(|_| "budget")? {
             return Err("budget");
         }
@@ -1135,7 +1135,7 @@ mod real_acceptance {
     #[test]
     #[ignore = "real personal Keychain credential, network and billable TypeSafe request"]
     fn real_typesafe_personal_api() {
-        let key = credential::read(false).expect("personal_credential_missing_or_native_access_denied");
+        let key = credential::read().expect("personal_credential_missing_or_native_access_denied");
         let start = std::time::Instant::now();
         let catalog = typesafe::models(&key, 10).unwrap_or_else(|failure| panic!("catalog_failed:{}", failure.code()));
         let model = select_model(&catalog).expect("no_compatible_jev_model");
