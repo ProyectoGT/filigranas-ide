@@ -86,11 +86,20 @@ export function montarConsolidacion6(): void {
     };
   }
 
-  // 2. «Directa» → «Agente» en el compositor y en el menú de tipo de sesión.
+  // 2. «Directa» → «Agente» en el compositor y en el menú de interlocutor.
   const prevComposer = window.renderComposer;
   if (typeof prevComposer === 'function') {
     window.renderComposer = function renderComposer6(s: any) {
       return renameDirectaToAgente(prevComposer(s));
+    };
+  }
+  const prevOpenMenu = window.openMenu;
+  if (typeof prevOpenMenu === 'function') {
+    window.openMenu = function openMenu6(el: any, items: any[], opts?: any) {
+      if (opts?.label === 'Interlocutor' && Array.isArray(items)) {
+        items = items.map((it) => (it?.l === 'Sesión directa' ? { ...it, l: 'Agente' } : it));
+      }
+      return prevOpenMenu(el, items, opts);
     };
   }
 

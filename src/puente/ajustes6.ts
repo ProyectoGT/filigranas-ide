@@ -194,6 +194,16 @@ function stripLegacyHead(h: string): string {
 const GESTOS_RE = /<div class="set-group"><h3>Biblioteca de gestos[\s\S]*$/;
 const SIM_RE = /<div class="set-group"><h3>Simulación del espécimen[\s\S]*$/;
 
+function darkToneInlineHtml(): string {
+  const dt = C6.darkTone;
+  return `<div class="th-dark ${S.themePref === 'sistema' ? '' : 'dim'}" role="radiogroup" aria-label="Variante oscura con Seguir al sistema">
+    <span class="mono">Sistema en oscuro</span>
+    ${([['grafito', 'Grafito'], ['negro', 'Negro']] as [DarkTone6, string][]).map(([v, l]) =>
+      `<button type="button" role="radio" aria-checked="${dt === v}" class="${dt === v ? 'on' : ''}" data-act="c6tone" data-v="${v}"><i></i>${esc(l)}</button>`,
+    ).join('')}
+  </div>`;
+}
+
 function themeCardsHtml(): string {
   const sysDark = matchMedia('(prefers-color-scheme: dark)').matches;
   const dt = C6.darkTone;
@@ -203,19 +213,12 @@ function themeCardsHtml(): string {
     ['grafito', 'Grafito', 'Vidrio ahumado, luz contenida', 'dark', false],
     ['negro', 'Negro profundo', 'Casi negro, filos finos, luz fría', 'dark', true],
   ];
-  return `<div class="set-group" data-l="Tema"><h3>Tema</h3>
-    <div class="th-dark ${S.themePref === 'sistema' ? '' : 'dim'}" role="radiogroup" aria-label="Variante oscura con Seguir al sistema">
-      <span class="mono">Sistema en oscuro</span>
-      ${([['grafito', 'Grafito'], ['negro', 'Negro profundo']] as [DarkTone6, string][]).map(([v, l]) =>
-        `<button type="button" role="radio" aria-checked="${dt === v}" class="${dt === v ? 'on' : ''}" data-act="c6tone" data-v="${v}"><i></i>${esc(l)}</button>`,
-      ).join('')}
-    </div>
-    <div class="th-cards" role="radiogroup" aria-label="Tema">${cards.map(([v, n, sub, th, ng]) =>
-      `<button type="button" class="th-card ${S.themePref === v ? 'on' : ''}" data-act="setval" data-k="themePref" data-v="${v}" role="radio" aria-checked="${S.themePref === v}">
-        <span class="th-prev th-${th} ${ng ? 'th-negro' : ''}" aria-hidden="true"><span class="tp-desk"></span><span class="tp-win"><span class="tp-rail"></span><span class="tp-l"></span><span class="tp-l s"></span><span class="tp-menu"></span></span></span>
-        <b>${esc(n)}${S.themePref === v ? ' · activa' : ''}</b><span>${esc(sub)}</span>
-      </button>`,
-    ).join('')}</div></div>`;
+  return `<div class="th-cards" data-l="Tema" role="radiogroup" aria-label="Tema">${cards.map(([v, n, sub, th, ng]) =>
+    `<button type="button" class="th-card ${S.themePref === v ? 'on' : ''}" data-act="setval" data-k="themePref" data-v="${v}" role="radio" aria-checked="${S.themePref === v}">
+      <span class="th-prev th-${th} ${ng ? 'th-negro' : ''}" aria-hidden="true"><span class="tp-desk"></span><span class="tp-win"><span class="tp-rail"></span><span class="tp-l"></span><span class="tp-l s"></span><span class="tp-menu"></span></span></span>
+      <b>${esc(n)}${S.themePref === v ? ' · activa' : ''}</b><span>${esc(sub)}</span>
+    </button>`,
+  ).join('')}</div>`;
 }
 
 function workAndRitmoPanel(): string {
@@ -405,12 +408,11 @@ export function montarAjustes6(): void {
     } else if (def[0] === 'apariencia') {
       let h = stripLegacyHead(bodyOf('apariencia'))
         .replace(GESTOS_RE, '')
-        // Retirar deslizador duplicado de Tema (solo tarjetas)
-        .replace(/<div class="slide3"[^>]*data-k="themePref"[\s\S]*?<\/div>\s*<\/div>/, '')
-        // Retirar Calma de Aspecto (vive solo en Movimiento y sonido)
-        .replace(/<div class="rocker-c"><button class="rocker[^"]*"[^>]*data-k="calma"[\s\S]*?<\/span><\/span><\/div>/, '')
-        // Unificar Atmósfera solo en Movimiento y sonido (retirar dial duplicado de Aspecto)
-        .replace(/<div class="knob-c"><button class="knob"[^>]*data-k="atmos"[\s\S]*?<\/div>\s*<\/div>/, '');
+        // Retirar Muestra de materiales (sustituida por las 4 tarjetas de tema) y nota larga
+        .replace(/<div class="set-group"><h3>Muestra de materiales[\s\S]*$/, '')
+        .replace(/<p class="p4-note">[\s\S]*?<\/p>/, '')
+        // Inyectar selector «Sistema en oscuro» en la fila superior del panel4
+        .replace('<div class="p4-lcd"', `${darkToneInlineHtml()}<div class="p4-lcd"`);
       inner = pageHeader(def, 'Cómo se ve Filigranas. Se aplica al instante y se puede deshacer.')
         + h
         + themeCardsHtml()

@@ -607,6 +607,13 @@
 :root[data-tempo="instrumental"] .e3s-hl { animation:none; outline:2px solid var(--sig-tool); outline-offset:2px; }
 
 /* Ocultar controles duplicados en Aspecto (Tema solo en tarjetas; Calma y Atmósfera solo en Movimiento) */
-.e3s .panel4 .slide3,
-.e3s .panel4 .knob-c:has([data-k="atmos"]),
-.e3s .panel4 .rocker-c:has([data-k="calma"]) { display:none!important; }
+.e3s[data-scroll="set-apariencia"] .panel4 .slide3,
+.e3s[data-scroll="set-apariencia"] .panel4 .knob:has([data-k="atmos"]),
+.e3s[data-scroll="set-apariencia"] .panel4 .rocker-c:has([data-k="calma"]) { display:none!important; }
+.e3s .panel4 + .th-cards { margin-top:18px; }
+.e3s .panel4 .th-dark { margin:0; align-self:center; color:var(--amp-sub); }
+.e3s .panel4 .th-dark.dim { opacity:.72; }
+.e3s .panel4 .th-dark button { color:var(--amp-ink); background:rgba(127,127,127,.08); }
+.e3-knob[data-knob] { cursor:ns-resize; touch-action:none; }
+.e3-knob[data-knob]:focus-visible { outline:none; }
+.e3-knob[data-knob]:focus-visible svg { border-radius:50%; box-shadow:0 0 0 2px var(--ring); }

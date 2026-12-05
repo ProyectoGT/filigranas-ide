@@ -2,6 +2,7 @@
 // Tres zonas grabadas: EQUIPO (global), PROYECTO y OBJETIVO.
 // Cada zona abre su cajón sobre el trabajo sin empujarlo (⌃`, Esc o clic fuera).
 // Todos los datos vienen del núcleo real; si un dato no existe, no aparece o dice «no disponible».
+import { engineering, type RiskProfile } from '../ipc';
 import {
   C6,
   activeSessions,
@@ -34,9 +35,32 @@ const STL: Record<string, string> = {
   fail: 'falló',
 };
 
+const RIGOR_KEYS: RiskProfile[] = ['light', 'standard', 'critical'];
 const RIGOR_INDEX: Record<string, number> = { light: 0, standard: 1, critical: 2 };
 const RIGOR_LABELS = ['Ligero', 'Estándar', 'Crítico'];
+const RIGOR_DESC = [
+  'Intención, diff, comprobación pertinente y salida explícita.',
+  'Criterios, plan breve, tests y revisión según riesgo.',
+  'Riesgos, ADR, pruebas negativas y revisión independiente antes de aceptar.',
+];
 const AUTO_LABELS = ['Supervisada', 'Delegada', 'Amplia'];
+const AUTO_DESC = [
+  'Nada empieza sin tu visto bueno: ni tests automáticos ni cambios ordinarios.',
+  'Permite cambios ordinarios y pruebas en su ámbito. Críticos, alcance y entrega te esperan.',
+  'Encadena el plan aprobado con menor fricción. Nunca publica sin aprobación.',
+];
+const BUDGET_CENTS: (number | null)[] = [500, 2000, 6000, null];
+const BUDGET_LABELS = ['5 €', '20 €', '60 €', 'Sin tope'];
+const BUDGET_DESC = [
+  'Tope de 5 € en política de autonomía.',
+  'Tope de 20 € en política de autonomía.',
+  'Tope de 60 € en política de autonomía.',
+  'Sin límite de presupuesto configurado en la política.',
+];
+
+let focusedKnob: 'autonomia' | 'rigor' | 'presupuesto' = 'autonomia';
+let knobDrag: { k: 'autonomia' | 'rigor' | 'presupuesto'; y: number; v: number; moved: boolean } | null = null;
+let knobWheelAt = 0;
 
 function autonomyIndex(policy: { allowOrdinaryChanges?: boolean; allowTests?: boolean; requireApprovalForCritical?: boolean; paused?: boolean; revokedAt?: number | null } | null): number {
   if (!policy || policy.revokedAt != null || policy.paused) return 0;
@@ -45,14 +69,125 @@ function autonomyIndex(policy: { allowOrdinaryChanges?: boolean; allowTests?: bo
   return 0;
 }
 
-function readOnlyKnob(valueIndex: number, count: number, label: string): string {
+function budgetIndex(cents: number | null | undefined): number {
+  if (cents == null) return 3;
+  if (cents <= 500) return 0;
+  if (cents <= 2000) return 1;
+  return 2;
+}
+
+function dialSvg(valueIndex: number, count: number): string {
   const clamped = Math.max(0, Math.min(count - 1, valueIndex));
   const a = -135 + (count > 1 ? (clamped * 270) / (count - 1) : 0);
   const ticks = Array.from({ length: count }, (_, j) => {
     const t = ((-135 + (count > 1 ? (j * 270) / (count - 1) : 0)) * Math.PI) / 180;
     return `<line x1="${(30 + 23 * Math.sin(t)).toFixed(1)}" y1="${(30 - 23 * Math.cos(t)).toFixed(1)}" x2="${(30 + 27 * Math.sin(t)).toFixed(1)}" y2="${(30 - 27 * Math.cos(t)).toFixed(1)}" class="${j === clamped ? 'on' : ''}"/>`;
   }).join('');
-  return `<span class="e3-knob ro" title="${esc(label)}" aria-hidden="true"><svg viewBox="0 0 60 60" aria-hidden="true"><g class="kt">${ticks}</g><circle class="ks" cx="30" cy="30" r="19"/><circle class="kc" cx="30" cy="30" r="14.5"/><line class="kp" x1="30" y1="30" x2="30" y2="17.5" style="transform:rotate(${a}deg)"/></svg></span>`;
+  return `<svg viewBox="0 0 60 60" aria-hidden="true"><g class="kt">${ticks}</g><circle class="ks" cx="30" cy="30" r="19"/><circle class="kc" cx="30" cy="30" r="14.5"/><line class="kp" x1="30" y1="30" x2="30" y2="17.5" style="transform:rotate(${a}deg)"/></svg>`;
+}
+
+function readOnlyKnob(valueIndex: number, count: number, label: string): string {
+  return `<span class="e3-knob ro" title="${esc(label)}" aria-hidden="true">${dialSvg(valueIndex, count)}</span>`;
+}
+
+function interactiveKnob(
+  k: 'autonomia' | 'rigor' | 'presupuesto',
+  label: string,
+  valueIndex: number,
+  options: string[],
+): string {
+  const i = Math.max(0, Math.min(options.length - 1, valueIndex));
+  return `<div class="e3-knob lg" role="slider" tabindex="0" data-knob="${k}" aria-label="${esc(label)}" aria-valuemin="0" aria-valuemax="${options.length - 1}" aria-valuenow="${i}" aria-valuetext="${esc(options[i])}" title="${esc(label)} · ${esc(options[i])} · flechas, rueda o clic">${dialSvg(i, options.length)}<span class="kl">${esc(label)}</span><span class="kv">${esc(options[i])}</span></div>`;
+}
+
+async function applyObjectiveKnob(k: 'autonomia' | 'rigor' | 'presupuesto', nextIdx: number): Promise<void> {
+  const path = S.project ? rutaDe(S.project) : null;
+  if (!path) return;
+  const pst = projectState(path);
+  const wsKey = S.session ? `session:${S.session}` : null;
+  focusedKnob = k;
+
+  if (k === 'rigor') {
+    const idx = Math.max(0, Math.min(2, nextIdx));
+    const curIdx = RIGOR_INDEX[pst?.snap?.workspace.riskProfile ?? 'standard'] ?? 1;
+    if (idx === curIdx) return;
+    const nextProfile = RIGOR_KEYS[idx];
+    const commit = async (reason: string) => {
+      try {
+        await engineering.setRiskProfile(path, nextProfile, reason, wsKey, 'user', null);
+        await refreshProjectRealState(path, true);
+        try { cue('registro'); } catch { /* ignore */ }
+        toast(`Rigor · ${RIGOR_LABELS[idx]}`);
+        requestAnimationFrame(() => document.querySelector<HTMLElement>('.cn-drawer [data-knob="rigor"]')?.focus({ preventScroll: true }));
+      } catch (err) {
+        toast(`No se pudo cambiar el rigor: ${String(err)}`);
+      }
+    };
+    if (idx < curIdx) {
+      window.openSheet(
+        `Rebajar rigor a ${RIGOR_LABELS[idx]}`,
+        `<div class="evo-plain"><p>Rebajar el rigor exige una razón auditable.</p><label class="e3-reason">Razón<textarea id="c6why" rows="2" placeholder="Por qué el riesgo real es menor…"></textarea></label></div>`,
+        [
+          { l: `Mantener ${RIGOR_LABELS[curIdx]}`, primary: true, fn: window.closeSheet },
+          {
+            l: 'Registrar y rebajar',
+            ghost: true,
+            fn: () => {
+              const reason = document.querySelector<HTMLTextAreaElement>('#c6why')?.value.trim();
+              if (!reason) { toast('Escribe la razón para continuar'); return; }
+              window.closeSheet();
+              void commit(reason);
+            },
+          },
+        ],
+      );
+      return;
+    }
+    await commit(`Escalado a ${RIGOR_LABELS[idx]} desde la consola`);
+    return;
+  }
+
+  const pol = pst?.policy;
+  const curBudget = pol?.maxBudgetCents ?? null;
+  const curAuto = autonomyIndex(pol ?? null);
+
+  let allowOrdinaryChanges = pol?.allowOrdinaryChanges ?? false;
+  let allowTests = pol?.allowTests ?? false;
+  let requireApprovalForCritical = pol?.requireApprovalForCritical ?? true;
+  let maxBudgetCents = curBudget;
+
+  if (k === 'autonomia') {
+    const idx = Math.max(0, Math.min(2, nextIdx));
+    if (idx === curAuto) return;
+    allowOrdinaryChanges = idx >= 1;
+    allowTests = idx >= 1;
+    requireApprovalForCritical = idx < 2;
+  } else if (k === 'presupuesto') {
+    const idx = Math.max(0, Math.min(3, nextIdx));
+    if (idx === budgetIndex(curBudget)) return;
+    maxBudgetCents = BUDGET_CENTS[idx];
+  }
+
+  try {
+    await engineering.saveAutonomyPolicy({
+      project: path,
+      workspaceKey: wsKey,
+      allowOrdinaryChanges,
+      allowTests,
+      requireApprovalForCritical,
+      requireApprovalForScope: pol?.requireApprovalForScope ?? true,
+      requireApprovalForDelivery: pol?.requireApprovalForDelivery ?? true,
+      maxBudgetCents,
+      paused: pol?.paused ?? false,
+      actorKind: 'user',
+      actorId: null as unknown as string,
+    });
+    await refreshProjectRealState(path, true);
+    try { cue('registro'); } catch { /* ignore */ }
+    requestAnimationFrame(() => document.querySelector<HTMLElement>(`.cn-drawer [data-knob="${k}"]`)?.focus({ preventScroll: true }));
+  } catch (err) {
+    toast(`No se pudo guardar la política: ${String(err)}`);
+  }
 }
 
 function miniGauge(k: string, big = false): string {
@@ -240,18 +375,28 @@ function renderDrawer(z: DrawerZone6): string {
   } else {
     const obj = objectiveSummary(S.project);
     if (obj.hasObj) {
-      const autoName = AUTO_LABELS[obj.autoIdx] ?? 'Supervisada';
       const rigorName = RIGOR_LABELS[obj.rigorIdx] ?? 'Estándar';
+      const budIdx = budgetIndex(pst?.policy?.maxBudgetCents);
+      const readTitle = focusedKnob === 'autonomia'
+        ? `AUTONOMÍA · ${AUTO_LABELS[obj.autoIdx].toUpperCase()}`
+        : focusedKnob === 'rigor'
+          ? `RIGOR · ${RIGOR_LABELS[obj.rigorIdx].toUpperCase()}`
+          : `PRESUPUESTO · ${BUDGET_LABELS[budIdx].toUpperCase()}`;
+      const readDesc = focusedKnob === 'autonomia'
+        ? AUTO_DESC[obj.autoIdx]
+        : focusedKnob === 'rigor'
+          ? RIGOR_DESC[obj.rigorIdx]
+          : BUDGET_DESC[budIdx];
       body = `<header><span class="cz-k">OBJETIVO · ${esc(obj.code)} · ${esc(rigorName.toUpperCase())}</span><span class="dim">${esc(obj.title)}</span></header>
         <div class="dw-grid">
           <section class="span2 dw-knobs">
             <div class="cp-kr">
-              <div class="e3-knob lg ro-card">${readOnlyKnob(obj.autoIdx, 3, `Autonomía · ${autoName}`)}<span class="kl">Autonomía</span><span class="kv">${esc(autoName)}</span></div>
-              <div class="e3-knob lg ro-card">${readOnlyKnob(obj.rigorIdx, 3, `Rigor · ${rigorName}`)}<span class="kl">Rigor</span><span class="kv">${esc(rigorName)}</span></div>
-              <div class="e3-knob lg ro-card">${readOnlyKnob(Math.min(5, obj.runningCount), 6, `Capacidad · ${obj.runningCount}`)}<span class="kl">Capacidad</span><span class="kv">${obj.runningCount} en marcha</span></div>
-              <div class="e3-knob lg ro-card"><span class="kl">Presupuesto</span><span class="kv">${esc(obj.budgetLabel || 'No disponible')}</span></div>
+              ${interactiveKnob('autonomia', 'Autonomía', obj.autoIdx, AUTO_LABELS)}
+              ${interactiveKnob('rigor', 'Rigor', obj.rigorIdx, RIGOR_LABELS)}
+              <div class="e3-knob lg ro-card">${readOnlyKnob(Math.min(5, obj.runningCount), 6, `Capacidad · ${obj.runningCount} en marcha`)}<span class="kl">Capacidad</span><span class="kv">${obj.runningCount} en marcha</span></div>
+              ${interactiveKnob('presupuesto', 'Presupuesto', budIdx, BUDGET_LABELS)}
             </div>
-            <p class="lcd mono cp-read" aria-live="polite"><b>${esc(obj.stateLabel)}</b> ${esc(obj.detail)}</p>
+            <p class="lcd mono cp-read" aria-live="polite"><b>${esc(readTitle)}</b> ${esc(readDesc)}</p>
           </section>
           <section class="span2">
             <button type="button" class="lnk" data-act="abrirIngenieria">Abrir ingeniería y gate${obj.gateText ? ` · ${esc(obj.gateText)}` : ''}</button>
@@ -430,6 +575,62 @@ export function montarConsola(): void {
       requestAnimationFrame(() => posicionarPanelNotificaciones());
     };
   }
+
+  // Interacción de teclado, arrastre, clic y rueda para los mandos del cajón OBJETIVO.
+  const currentKnobVal = (k: 'autonomia' | 'rigor' | 'presupuesto') => {
+    const path = S.project ? rutaDe(S.project) : null;
+    const pst = projectState(path);
+    if (k === 'rigor') return RIGOR_INDEX[pst?.snap?.workspace.riskProfile ?? 'standard'] ?? 1;
+    if (k === 'presupuesto') return budgetIndex(pst?.policy?.maxBudgetCents);
+    return autonomyIndex(pst?.policy ?? null);
+  };
+  const knobMax = (k: 'autonomia' | 'rigor' | 'presupuesto') => (k === 'presupuesto' ? 4 : 3);
+
+  addEventListener('keydown', (e) => {
+    const el = (e.target as Element | null)?.closest?.<HTMLElement>('[data-knob]');
+    if (!el) return;
+    const k = el.dataset.knob as 'autonomia' | 'rigor' | 'presupuesto';
+    const v = currentKnobVal(k);
+    const delta = ({ ArrowRight: 1, ArrowUp: 1, ArrowLeft: -1, ArrowDown: -1 } as Record<string, number>)[e.key];
+    if (delta) { e.preventDefault(); void applyObjectiveKnob(k, v + delta); }
+    else if (e.key === 'Home') { e.preventDefault(); void applyObjectiveKnob(k, 0); }
+    else if (e.key === 'End') { e.preventDefault(); void applyObjectiveKnob(k, knobMax(k) - 1); }
+  });
+  addEventListener('pointerdown', (e) => {
+    const el = (e.target as Element | null)?.closest?.<HTMLElement>('[data-knob]');
+    if (!el) return;
+    const k = el.dataset.knob as 'autonomia' | 'rigor' | 'presupuesto';
+    focusedKnob = k;
+    knobDrag = { k, y: e.clientY, v: currentKnobVal(k), moved: false };
+  });
+  addEventListener('pointermove', (e) => {
+    if (!knobDrag) return;
+    const step = Math.round((knobDrag.y - e.clientY) / 22);
+    if (step) {
+      knobDrag.moved = true;
+      const next = Math.max(0, Math.min(knobMax(knobDrag.k) - 1, knobDrag.v + step));
+      if (next !== currentKnobVal(knobDrag.k)) void applyObjectiveKnob(knobDrag.k, next);
+    }
+  });
+  addEventListener('pointerup', (e) => {
+    if (!knobDrag) return;
+    const d = knobDrag;
+    knobDrag = null;
+    if (!d.moved && (e.target as Element | null)?.closest?.('[data-knob]')) {
+      const n = knobMax(d.k);
+      void applyObjectiveKnob(d.k, (currentKnobVal(d.k) + (e.shiftKey ? -1 : 1) + n) % n);
+    }
+  });
+  addEventListener('wheel', (e) => {
+    const el = (e.target as Element | null)?.closest?.<HTMLElement>('[data-knob]');
+    if (!el) return;
+    e.preventDefault();
+    const now = performance.now();
+    if (now - knobWheelAt < 140) return;
+    knobWheelAt = now;
+    const k = el.dataset.knob as 'autonomia' | 'rigor' | 'presupuesto';
+    void applyObjectiveKnob(k, currentKnobVal(k) + (e.deltaY < 0 ? 1 : -1));
+  }, { passive: false });
 
   trasPintar(() => {
     syncContraluz6Dataset();
