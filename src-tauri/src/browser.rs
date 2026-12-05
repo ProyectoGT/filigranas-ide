@@ -488,7 +488,7 @@ pub async fn browser_qa_execute(
     app: AppHandle,
     session_id: i64,
     actor_id: String,
-    project: Option<String>,
+    project: String,
     action: BrowserQaAction,
     target_x: f64,
     target_y: f64,
@@ -497,7 +497,23 @@ pub async fn browser_qa_execute(
     if !target_x.is_finite() || !target_y.is_finite() || target_x < 0.0 || target_y < 0.0 {
         return Err("browser_invalid_coords: se requieren coordenadas reales finitas".into());
     }
-    let key = label(project.as_deref());
+    let project = project.trim().to_string();
+    if project.is_empty() {
+        return Err("qa_project_required: project es obligatorio para vincular sesión QA y WebView".into());
+    }
+    // Resolver y verificar pertenencia de la sesión QA al proyecto ANTES de acceder al WebView.
+    let session_project = {
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        let sp: String = conn
+            .query_row("SELECT project FROM qa_sessions WHERE id = ?1", [session_id], |r| r.get(0))
+            .map_err(|_| "qa_session_not_found: sesión QA inexistente".to_string())?;
+        if sp != project {
+            return Err("qa_project_mismatch: la sesión QA pertenece a otro proyecto".into());
+        }
+        sp
+    };
+    let key = label(Some(&session_project));
     let webview = app
         .get_webview(&key)
         .ok_or("browser_not_open: abre una página real en Browser antes de ejecutar QA")?;
@@ -537,15 +553,6 @@ pub async fn browser_qa_execute(
     {
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
-        // Vincular explícitamente sesión QA con el proyecto/WebView objetivo (evita cruce entre proyectos).
-        let session_project: String = conn
-            .query_row("SELECT project FROM qa_sessions WHERE id = ?1", [session_id], |r| r.get(0))
-            .map_err(|_| "qa_session_not_found: sesión QA inexistente".to_string())?;
-        if let Some(proj) = project.as_deref() {
-            if session_project != proj {
-                return Err("qa_project_mismatch: la sesión QA pertenece a otro proyecto".into());
-            }
-        }
         crate::qa_policy::authorize_agent_action(
             &conn,
             &crate::qa_policy::QaActionCheck {
@@ -590,7 +597,7 @@ pub async fn browser_qa_execute(
         }
     };
     let ev = BrowserQaActionEvent {
-        project,
+        project: Some(session_project),
         state: state_name.into(),
         action: action_name.into(),
         selector,

@@ -34,6 +34,11 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            updated_at         INTEGER NOT NULL DEFAULT (unixepoch())
          );",
     )?;
+    crate::db::add_columns(
+        conn,
+        "cloudflare_zones",
+        &[("verified_tls_mode", "TEXT NOT NULL DEFAULT 'unknown'")],
+    )?;
     crate::db::add_columns(conn, "cloudflare_dns_plans", &[("provider_record_id", "TEXT")])
 }
 
@@ -45,6 +50,8 @@ pub struct CloudflareZone {
     pub zone_name: String,
     pub dns_writer: String,
     pub tls_mode: String,
+    /// Estado TLS comprobado realmente contra la API (`unknown` hasta consultar el proveedor).
+    pub verified_tls_mode: String,
     pub created_at: i64,
 }
 
@@ -84,7 +91,7 @@ pub struct CreateDnsPlanInput {
 
 fn read_zone(conn: &Connection, zone_id: &str) -> CmdResult<CloudflareZone> {
     conn.query_row(
-        "SELECT zone_id, project, zone_name, dns_writer, tls_mode, created_at
+        "SELECT zone_id, project, zone_name, dns_writer, tls_mode, coalesce(verified_tls_mode, 'unknown'), created_at
          FROM cloudflare_zones WHERE zone_id = ?1",
         [zone_id],
         |r| {
@@ -94,7 +101,8 @@ fn read_zone(conn: &Connection, zone_id: &str) -> CmdResult<CloudflareZone> {
                 zone_name: r.get(2)?,
                 dns_writer: r.get(3)?,
                 tls_mode: r.get(4)?,
-                created_at: r.get(5)?,
+                verified_tls_mode: r.get(5)?,
+                created_at: r.get(6)?,
             })
         },
     )
@@ -408,6 +416,21 @@ pub fn apply_dns_plan_via_api(
     }
 }
 
+/// Comprueba si un registro devuelto por Cloudflare acredita exactamente el plan `plan`:
+/// si el plan ya fijó `provider_record_id`, SOLO ese registro exacto sirve; otro registro con
+/// el mismo contenido pero distinto ID NO acredita la operación.
+pub fn record_matches_reconcile_target(rec: &serde_json::Value, plan: &DnsPlan) -> bool {
+    let content_ok = rec.get("content").and_then(|v| v.as_str()) == Some(plan.after_value.as_str());
+    if !content_ok {
+        return false;
+    }
+    if let Some(expected_id) = plan.provider_record_id.as_deref().filter(|s| !s.is_empty()) {
+        rec.get("id").and_then(|v| v.as_str()) == Some(expected_id)
+    } else {
+        true
+    }
+}
+
 /// Reconcilia un plan `uncertain` consultando los registros reales en Cloudflare (CF-04).
 #[cfg(test)]
 pub fn reconcile_dns_plan_via_api(
@@ -437,11 +460,7 @@ pub fn reconcile_dns_plan_via_api(
         && parsed
             .get("result")
             .and_then(|r| r.as_array())
-            .is_some_and(|arr| {
-                arr.iter().any(|rec| {
-                    rec.get("content").and_then(|v| v.as_str()) == Some(plan.after_value.as_str())
-                })
-            });
+            .is_some_and(|arr| arr.iter().any(|rec| record_matches_reconcile_target(rec, &plan)));
     if !found {
         return Err("cloudflare_reconcile_record_not_confirmed".into());
     }
@@ -739,11 +758,7 @@ pub async fn cloudflare_dns_plan_reconcile(
             && parsed
                 .get("result")
                 .and_then(|r| r.as_array())
-                .is_some_and(|arr| {
-                    arr.iter().any(|rec| {
-                        rec.get("content").and_then(|v| v.as_str()) == Some(plan.after_value.as_str())
-                    })
-                });
+                .is_some_and(|arr| arr.iter().any(|rec| record_matches_reconcile_target(rec, &plan)));
         if !found {
             return Err("cloudflare_reconcile_record_not_confirmed".into());
         }
@@ -983,5 +998,45 @@ mod tests {
         assert_eq!(rec.status, "reconciled");
 
         server.join().unwrap();
+    }
+
+    #[test]
+    fn reconcile_requires_exact_provider_record_id_and_tls_starts_unknown() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let z = save_zone(
+            &conn,
+            "/repo/a",
+            LinkZoneInput {
+                zone_id: "zone-exact-1".into(),
+                project: "/repo/a".into(),
+                zone_name: "ejemplo.dev".into(),
+                dns_writer: "cloudflare_direct".into(),
+            },
+        )
+        .unwrap();
+        // TLS comprobado debe arrancar como `unknown` hasta consultarlo realmente contra Cloudflare.
+        assert_eq!(z.verified_tls_mode, "unknown");
+
+        let plan = create_dns_plan(
+            &conn,
+            CreateDnsPlanInput {
+                zone_id: "zone-exact-1".into(),
+                record_type: "A".into(),
+                record_name: "app.ejemplo.dev".into(),
+                before_value: Some("1.1.1.1".into()),
+                after_value: "2.2.2.2".into(),
+            },
+        )
+        .unwrap();
+        let mut plan_with_id = plan;
+        plan_with_id.provider_record_id = Some("rec-exact-42".into());
+
+        // Otro registro con el mismo contenido pero distinto ID NO puede acreditar la reconciliación.
+        let wrong_id = serde_json::json!({ "id": "rec-other-99", "content": "2.2.2.2" });
+        assert!(!record_matches_reconcile_target(&wrong_id, &plan_with_id));
+
+        // Solo el registro con el ID exacto + contenido esperado acredita la reconciliación.
+        let exact = serde_json::json!({ "id": "rec-exact-42", "content": "2.2.2.2" });
+        assert!(record_matches_reconcile_target(&exact, &plan_with_id));
     }
 }
