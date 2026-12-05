@@ -744,6 +744,8 @@ export const flowQueue = {
     invoke<QueuedItem[]>('flow_queue_list', { project, session }),
   edit: (project: string, run: number, prompt: string, effort: string | null = null, blocks: MessageBlock[] | null = null) =>
     invoke<void>('flow_queue_edit', { project, run, prompt, effort, blocks }),
+  reorder: (project: string, orderedIds: number[]) =>
+    invoke<void>('flow_queue_reorder', { project, orderedIds }),
   pause: (project: string, run: number, paused: boolean) =>
     invoke<void>('flow_queue_pause', { project, run, paused }),
 };

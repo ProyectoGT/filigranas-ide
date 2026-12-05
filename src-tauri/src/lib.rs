@@ -409,6 +409,7 @@ pub fn run() {
             runs::flow_cancel_run,
             runs::flow_queue_list,
             runs::flow_queue_edit,
+            runs::flow_queue_reorder,
             runs::flow_queue_pause,
             tasks::task_save,
             tasks::task_link,
