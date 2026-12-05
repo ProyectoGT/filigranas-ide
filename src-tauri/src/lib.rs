@@ -31,6 +31,9 @@ mod delivery_auto;
 mod design;
 mod design_components;
 mod dokploy;
+mod engineering;
+mod engineering_evidence;
+mod engineering_flow;
 mod files;
 mod git;
 mod github;
@@ -553,6 +556,34 @@ pub fn run() {
             close_guard::close_confirmed,
             writer_lease::writer_lease_list,
             writer_lease::writer_lease_reconcile,
+            engineering::engineering_snapshot,
+            engineering::engineering_set_mode,
+            engineering::engineering_classify_risk,
+            engineering::engineering_set_risk_profile,
+            engineering::engineering_create_revision,
+            engineering::engineering_upsert_requirement,
+            engineering::engineering_upsert_criterion,
+            engineering::engineering_approve_revision,
+            engineering::engineering_save_decision,
+            engineering::engineering_resolve_decision,
+            engineering::engineering_import_markdown,
+            engineering::engineering_export_markdown,
+            engineering::engineering_promote_inbox,
+            engineering::engineering_scan_brownfield,
+            engineering_flow::engineering_link_task,
+            engineering_flow::engineering_create_envelope,
+            engineering_flow::engineering_update_envelope_status,
+            engineering_flow::engineering_get_autonomy_policy,
+            engineering_flow::engineering_save_autonomy_policy,
+            engineering_flow::engineering_evaluate_autonomy,
+            engineering_flow::engineering_analyze_impact,
+            engineering_flow::engineering_detect_drift,
+            engineering_flow::engineering_context_pack,
+            engineering_evidence::engineering_upsert_test_case,
+            engineering_evidence::engineering_record_evidence,
+            engineering_evidence::engineering_approve_evidence_equivalence,
+            engineering_evidence::engineering_evaluate_gate,
+            engineering_evidence::engineering_accept_candidate,
         ]))
         .build(tauri::generate_context!())
         .expect("error al iniciar Filigranas")

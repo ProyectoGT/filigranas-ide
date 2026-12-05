@@ -80,6 +80,9 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     crate::cloudflare::migrate(&conn)?;
     crate::writer_lease::migrate(&conn)?;
     crate::work::migrate_multi_workspace(&conn)?;
+    crate::engineering::migrate(&conn)?;
+    crate::engineering_flow::migrate(&conn)?;
+    crate::engineering_evidence::migrate(&conn)?;
     Ok(conn)
 }
 
@@ -150,6 +153,9 @@ fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
     crate::dokploy::migrate(conn)?;
     crate::cloudflare::migrate(conn)?;
     crate::writer_lease::migrate(conn)?;
+    crate::engineering::migrate(conn)?;
+    crate::engineering_flow::migrate(conn)?;
+    crate::engineering_evidence::migrate(conn)?;
     Ok(())
 }
 

@@ -1601,3 +1601,461 @@ export const writerLeases = {
   reconcile: (hostId: string, checkout: string, runId: number, generation: number, confirmedExited: boolean) =>
     invoke<boolean>('writer_lease_reconcile', { hostId, checkout, runId, generation, confirmedExited }),
 };
+
+// Engineering Mode (AE1: AE-01..10, AE-29..32).
+export type EngineeringMode = 'exploration' | 'direct' | 'engineering';
+export type RiskProfile = 'light' | 'standard' | 'critical';
+export type ActorKind = 'user' | 'agent' | 'system';
+
+export type WorkspaceEngineeringState = {
+  project: string;
+  workspaceKey: string;
+  mode: EngineeringMode;
+  riskProfile: RiskProfile;
+  riskReason: string;
+  updatedBy: string;
+  updatedAt: number;
+  persisted: boolean;
+};
+
+export type RiskClassification = {
+  profile: RiskProfile;
+  deterministic: boolean;
+  uncertain: boolean;
+  reasons: string[];
+};
+
+export type EngineeringContract = {
+  id: number;
+  project: string;
+  title: string;
+  activeRevisionId: number | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type EngineeringRevision = {
+  id: number;
+  contractId: number;
+  parentRevisionId: number | null;
+  revisionNo: number;
+  status: 'draft' | 'proposed' | 'approved' | 'rejected' | 'superseded';
+  intent: string;
+  scopeIncluded: string;
+  scopeExcluded: string;
+  constraintsText: string;
+  riskProfile: RiskProfile;
+  sourceRef: string | null;
+  sourceHash: string | null;
+  createdBy: string;
+  approvedBy: string | null;
+  approvedAt: number | null;
+  approvalReason: string | null;
+  createdAt: number;
+};
+
+export type EngineeringCriterion = {
+  id: number;
+  requirementId: number;
+  critKey: string;
+  description: string;
+  kind: 'positive' | 'negative' | 'security' | 'persistence' | 'performance' | 'manual';
+  required: boolean;
+  verificationMethod: string;
+};
+
+export type EngineeringRequirement = {
+  id: number;
+  contractId: number;
+  revisionId: number;
+  reqKey: string;
+  title: string;
+  description: string;
+  reqType: 'functional' | 'non_functional' | 'constraint';
+  priority: 'P0' | 'P1' | 'P2';
+  definitionStatus: 'draft' | 'approved' | 'deprecated';
+  sourceAnchor: string | null;
+  criteria: EngineeringCriterion[];
+  createdAt: number;
+};
+
+export type EngineeringDecision = {
+  id: number;
+  contractId: number;
+  revisionId: number | null;
+  decisionKey: string;
+  title: string;
+  context: string;
+  alternatives: string;
+  decision: string;
+  consequences: string;
+  status: 'proposed' | 'accepted' | 'rejected' | 'superseded';
+  supersededBy: number | null;
+  decidedBy: string | null;
+  decidedAt: number | null;
+  createdAt: number;
+};
+
+export type EngineeringCounters = {
+  totalRevisions: number;
+  hasApprovedBaseline: boolean;
+  totalRequirements: number;
+  approvedRequirements: number;
+  totalCriteria: number;
+  requiredCriteria: number;
+  acceptedDecisions: number;
+  proposedDecisions: number;
+};
+
+export type EngineeringSnapshot = {
+  workspace: WorkspaceEngineeringState;
+  contract: EngineeringContract | null;
+  activeRevision: EngineeringRevision | null;
+  revisions: EngineeringRevision[];
+  requirements: EngineeringRequirement[];
+  decisions: EngineeringDecision[];
+  counters: EngineeringCounters;
+};
+
+export type MarkdownImportResult = {
+  revision: EngineeringRevision;
+  importedRequirements: number;
+  importedCriteria: number;
+  importedDecisions: number;
+  duplicateKeys: string[];
+  untrustedWarnings: string[];
+  unparsedLines: number;
+};
+
+export const engineering = {
+  snapshot: (project: string, workspaceKey?: string | null) =>
+    invoke<EngineeringSnapshot>('engineering_snapshot', { project, workspaceKey: workspaceKey ?? null }),
+  setMode: (project: string, mode: EngineeringMode, workspaceKey?: string | null, actorKind: ActorKind = 'user', actorId?: string | null) =>
+    invoke<WorkspaceEngineeringState>('engineering_set_mode', {
+      project,
+      workspaceKey: workspaceKey ?? null,
+      mode,
+      actorKind,
+      actorId: actorId ?? null,
+    }),
+  classifyRisk: (changedPaths: string[], summary: string) =>
+    invoke<RiskClassification>('engineering_classify_risk', { changedPaths, summary }),
+  setRiskProfile: (project: string, profile: RiskProfile, reason: string, workspaceKey?: string | null, actorKind: ActorKind = 'user', actorId?: string | null) =>
+    invoke<WorkspaceEngineeringState>('engineering_set_risk_profile', {
+      project,
+      workspaceKey: workspaceKey ?? null,
+      profile,
+      reason,
+      actorKind,
+      actorId: actorId ?? null,
+    }),
+  createRevision: (input: {
+    project: string;
+    contractTitle?: string;
+    expectedActiveRevisionId?: number | null;
+    status?: 'draft' | 'proposed';
+    intent: string;
+    scopeIncluded?: string;
+    scopeExcluded?: string;
+    constraintsText?: string;
+    riskProfile?: RiskProfile;
+    sourceRef?: string;
+    sourceHash?: string;
+    rawMarkdown?: string;
+    actorKind?: ActorKind;
+    actorId?: string;
+    idempotencyKey?: string;
+  }) => invoke<EngineeringRevision>('engineering_create_revision', { input }),
+  upsertRequirement: (input: {
+    project: string;
+    revisionId: number;
+    reqKey: string;
+    title: string;
+    description?: string;
+    reqType?: 'functional' | 'non_functional' | 'constraint';
+    priority?: 'P0' | 'P1' | 'P2';
+    sourceAnchor?: string;
+    actorKind?: ActorKind;
+  }) => invoke<EngineeringRequirement>('engineering_upsert_requirement', { input }),
+  upsertCriterion: (input: {
+    project: string;
+    requirementId: number;
+    critKey: string;
+    description: string;
+    kind?: 'positive' | 'negative' | 'security' | 'persistence' | 'performance' | 'manual';
+    required?: boolean;
+    verificationMethod?: string;
+    actorKind?: ActorKind;
+  }) => invoke<EngineeringCriterion>('engineering_upsert_criterion', { input }),
+  approveRevision: (
+    project: string,
+    revisionId: number,
+    expectedActiveRevisionId: number | null,
+    opts?: { actorKind?: ActorKind; actorId?: string; reason?: string; idempotencyKey?: string },
+  ) =>
+    invoke<EngineeringRevision>('engineering_approve_revision', {
+      project,
+      revisionId,
+      expectedActiveRevisionId,
+      actorKind: opts?.actorKind ?? 'user',
+      actorId: opts?.actorId ?? null,
+      reason: opts?.reason ?? null,
+      idempotencyKey: opts?.idempotencyKey ?? null,
+    }),
+  saveDecision: (input: {
+    project: string;
+    revisionId?: number | null;
+    decisionKey: string;
+    title: string;
+    context?: string;
+    alternatives?: string;
+    decision?: string;
+    consequences?: string;
+    actorKind?: ActorKind;
+    actorId?: string;
+  }) => invoke<EngineeringDecision>('engineering_save_decision', { input }),
+  resolveDecision: (
+    project: string,
+    decisionId: number,
+    status: 'accepted' | 'rejected' | 'superseded',
+    opts?: { supersededBy?: number | null; actorKind?: ActorKind; actorId?: string },
+  ) =>
+    invoke<EngineeringDecision>('engineering_resolve_decision', {
+      project,
+      decisionId,
+      status,
+      supersededBy: opts?.supersededBy ?? null,
+      actorKind: opts?.actorKind ?? 'user',
+      actorId: opts?.actorId ?? null,
+    }),
+  importMarkdown: (
+    project: string,
+    sourceRef: string,
+    markdown: string,
+    opts?: { expectedActiveRevisionId?: number | null; actorKind?: ActorKind; actorId?: string },
+  ) =>
+    invoke<MarkdownImportResult>('engineering_import_markdown', {
+      project,
+      sourceRef,
+      markdown,
+      expectedActiveRevisionId: opts?.expectedActiveRevisionId ?? null,
+      actorKind: opts?.actorKind ?? 'user',
+      actorId: opts?.actorId ?? null,
+    }),
+  exportMarkdown: (project: string, revisionId: number) =>
+    invoke<string>('engineering_export_markdown', { project, revisionId }),
+  promoteInbox: (project: string, inboxId: number, workspaceKey?: string | null, actorKind: ActorKind = 'user', actorId?: string | null) =>
+    invoke<EngineeringRevision>('engineering_promote_inbox', {
+      project,
+      inboxId,
+      workspaceKey: workspaceKey ?? null,
+      actorKind,
+      actorId: actorId ?? null,
+    }),
+  scanBrownfield: (project: string) =>
+    invoke<{
+      project: string;
+      observedFacts: string[];
+      detectedDocs: string[];
+      detectedTestDirs: string[];
+      detectedCiFiles: string[];
+      unknownHistoricalDecisions: string[];
+    }>('engineering_scan_brownfield', { project }),
+  linkTask: (project: string, requirementId: number, taskId: number, criterionId?: number | null) =>
+    invoke<{ id: number; project: string; requirementId: number; criterionId: number | null; taskId: number; createdAt: number }>(
+      'engineering_link_task',
+      { project, requirementId, criterionId: criterionId ?? null, taskId },
+    ),
+  createEnvelope: (input: {
+    project: string;
+    workspaceKey?: string | null;
+    revisionId: number;
+    taskId?: number | null;
+    role: 'pm' | 'researcher' | 'architect' | 'implementer' | 'reviewer' | 'qa';
+    readOnly?: boolean;
+    checkoutPath: string;
+    baseSha?: string;
+    riskProfile?: RiskProfile;
+    userInstruction: string;
+    allowedPaths?: string[];
+    automationRootId?: string;
+    allowUnapprovedSpike?: boolean;
+    idempotencyKey?: string;
+    actorKind?: ActorKind;
+    actorId?: string;
+  }) => invoke<Record<string, unknown>>('engineering_create_envelope', { input }),
+  updateEnvelopeStatus: (project: string, envelopeId: number, status: 'prepared' | 'dispatched' | 'completed' | 'blocked' | 'cancelled') =>
+    invoke<Record<string, unknown>>('engineering_update_envelope_status', { project, envelopeId, status }),
+  getAutonomyPolicy: (project: string, workspaceKey?: string | null) =>
+    invoke<{
+      project: string;
+      workspaceKey: string;
+      allowOrdinaryChanges: boolean;
+      allowTests: boolean;
+      requireApprovalForCritical: boolean;
+      requireApprovalForScope: boolean;
+      requireApprovalForDelivery: boolean;
+      maxBudgetCents: number | null;
+      paused: boolean;
+      revokedAt: number | null;
+    }>('engineering_get_autonomy_policy', { project, workspaceKey: workspaceKey ?? null }),
+  saveAutonomyPolicy: (input: {
+    project: string;
+    workspaceKey?: string | null;
+    allowOrdinaryChanges: boolean;
+    allowTests: boolean;
+    requireApprovalForCritical: boolean;
+    requireApprovalForScope: boolean;
+    requireApprovalForDelivery: boolean;
+    maxBudgetCents?: number | null;
+    paused: boolean;
+    revoke?: boolean;
+    actorKind?: ActorKind;
+    actorId?: string;
+  }) => invoke<Record<string, unknown>>('engineering_save_autonomy_policy', { input }),
+  evaluateAutonomy: (
+    project: string,
+    actionKind: string,
+    riskProfile: RiskProfile,
+    opts?: { workspaceKey?: string | null; projectedBudgetCents?: number | null },
+  ) =>
+    invoke<{ allowed: boolean; requiresHumanDecision: boolean; reason: string }>('engineering_evaluate_autonomy', {
+      project,
+      workspaceKey: opts?.workspaceKey ?? null,
+      actionKind,
+      riskProfile,
+      projectedBudgetCents: opts?.projectedBudgetCents ?? null,
+    }),
+  analyzeImpact: (project: string, requirementId: number) =>
+    invoke<{
+      requirementId: number;
+      reqKey: string;
+      confirmedTaskIds: number[];
+      confirmedCriterionKeys: string[];
+      confirmedEnvelopeIds: number[];
+      uncertainNotes: string[];
+    }>('engineering_analyze_impact', { project, requirementId }),
+  detectDrift: (project: string, revisionId: number) =>
+    invoke<{
+      revisionId: number;
+      orphanTaskIds: number[];
+      unassignedRequirementKeys: string[];
+      uncoveredCriterionKeys: string[];
+    }>('engineering_detect_drift', { project, revisionId }),
+  contextPack: (project: string, taskId: number, workspaceKey?: string | null) =>
+    invoke<{
+      project: string;
+      taskId: number;
+      revisionId: number | null;
+      intent: string;
+      linkedRequirements: string[];
+      linkedCriteria: string[];
+      activeDecisions: string[];
+      autonomy: Record<string, unknown>;
+    }>('engineering_context_pack', { project, taskId, workspaceKey: workspaceKey ?? null }),
+  upsertTestCase: (input: {
+    project: string;
+    criterionId: number;
+    caseKey: string;
+    title: string;
+    method?: 'unit' | 'contract_fixture' | 'integration' | 'e2e' | 'manual_native' | 'security' | 'performance' | 'real_provider';
+    variant?: string;
+    requiredForGate?: boolean;
+    commandHint?: string;
+  }) => invoke<Record<string, unknown>>('engineering_upsert_test_case', { input }),
+  recordEvidence: (input: {
+    project: string;
+    revisionId: number;
+    criterionId: number;
+    caseId?: number | null;
+    outcome: 'passed' | 'failed' | 'partial' | 'blocked' | 'not_run' | 'stale' | 'not_applicable_justified';
+    method?: string;
+    baseSha: string;
+    dirtyTreeHash?: string | null;
+    worktreeState?: 'clean' | 'dirty';
+    environment?: string;
+    commandRun?: string;
+    summary?: string;
+    blobRef?: string | null;
+    justification?: string | null;
+    actorKind?: ActorKind;
+    actorId?: string;
+  }) => invoke<Record<string, unknown>>('engineering_record_evidence', { input }),
+  approveEvidenceEquivalence: (
+    project: string,
+    evidenceId: number,
+    targetSha: string,
+    reason: string,
+    opts?: { actorKind?: ActorKind; actorId?: string },
+  ) =>
+    invoke<void>('engineering_approve_evidence_equivalence', {
+      project,
+      evidenceId,
+      targetSha,
+      reason,
+      actorKind: opts?.actorKind ?? 'user',
+      actorId: opts?.actorId ?? null,
+    }),
+  evaluateGate: (project: string, revisionId: number, candidateSha: string, worktreeState: 'clean' | 'dirty' = 'clean') =>
+    invoke<{
+      project: string;
+      revisionId: number;
+      candidateSha: string;
+      worktreeState: string;
+      gateStatus: 'ready' | 'blocked' | 'preliminary_dirty' | string;
+      deliverable: boolean;
+      counters: {
+        totalCriteria: number;
+        requiredCriteria: number;
+        passed: number;
+        failed: number;
+        partial: number;
+        blocked: number;
+        stale: number;
+        notRun: number;
+        notApplicableJustified: number;
+      };
+      criteria: Array<{
+        criterionId: number;
+        critKey: string;
+        required: boolean;
+        effectiveStatus: string;
+        latestEvidenceId: number | null;
+        reason: string;
+      }>;
+      blockingReasons: string[];
+    }>('engineering_evaluate_gate', { project, revisionId, candidateSha, worktreeState }),
+  acceptCandidate: (
+    project: string,
+    revisionId: number,
+    candidateSha: string,
+    partialScope: boolean,
+    scopeNote: string,
+    residualRisks: string,
+    opts?: { actorKind?: ActorKind; actorId?: string },
+  ) =>
+    invoke<{
+      id: number;
+      project: string;
+      revisionId: number;
+      candidateSha: string;
+      gateStatus: string;
+      partialScope: boolean;
+      scopeNote: string;
+      residualRisks: string;
+      acceptedBy: string;
+      mergeAuthorized: boolean;
+      publishAuthorized: boolean;
+      deployAuthorized: boolean;
+      createdAt: number;
+    }>('engineering_accept_candidate', {
+      project,
+      revisionId,
+      candidateSha,
+      partialScope,
+      scopeNote,
+      residualRisks,
+      actorKind: opts?.actorKind ?? 'user',
+      actorId: opts?.actorId ?? null,
+    }),
+};
