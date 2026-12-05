@@ -31,13 +31,14 @@ struct Pty {
     /// debe frenar a los demás terminales.
     writer: Arc<Mutex<Box<dyn Write + Send>>>,
     child: Box<dyn Child + Send + Sync>,
+    project_root: String,
     scope: PtyScope,
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct Ptys {
-    next: AtomicU32,
-    open: Mutex<HashMap<u32, Pty>>,
+    next: Arc<AtomicU32>,
+    open: Arc<Mutex<HashMap<u32, Pty>>>,
 }
 
 #[derive(Serialize, Clone)]
@@ -120,7 +121,7 @@ pub fn pty_open(
             }
             s.worktree.ok_or("la sesión no tiene worktree propio")?
         }
-        None => project_dir,
+        None => project_dir.clone(),
     };
     let pair = native_pty_system().openpty(size(cols, rows)).map_err(err)?;
     // El shell por defecto como shell de login, para que tenga el PATH del
@@ -150,6 +151,7 @@ pub fn pty_open(
             master: pair.master,
             writer: Arc::new(Mutex::new(writer)),
             child,
+            project_root: project_dir,
             scope,
         },
     );
@@ -273,6 +275,79 @@ impl Ptys {
         scopes.sort_by_key(|s| s.id);
         Ok(scopes)
     }
+
+    /// Escribe en un terminal vivo verificando que pertenece al proyecto autorizado (Remote RM-04).
+    pub fn write_in_project(&self, id: u32, project: &str, data: &str) -> CmdResult<usize> {
+        let writer = {
+            let open = self.open.lock().map_err(err)?;
+            let Some(pty) = open.get(&id) else {
+                return Err("remote_target_not_found: terminal inexistente".into());
+            };
+            if pty.project_root != project && pty.scope.cwd != project {
+                return Err("remote_target_not_found: el terminal pertenece a otro proyecto".into());
+            }
+            pty.writer.clone()
+        };
+        let mut w = writer.lock().map_err(err)?;
+        w.write_all(data.as_bytes()).and_then(|_| w.flush()).map_err(err)?;
+        Ok(data.len())
+    }
+
+    /// Redimensiona un terminal vivo verificando que pertenece al proyecto autorizado (Remote RM-04).
+    pub fn resize_in_project(&self, id: u32, project: &str, cols: u16, rows: u16) -> CmdResult<()> {
+        let open = self.open.lock().map_err(err)?;
+        let Some(pty) = open.get(&id) else {
+            return Err("remote_target_not_found: terminal inexistente".into());
+        };
+        if pty.project_root != project && pty.scope.cwd != project {
+            return Err("remote_target_not_found: el terminal pertenece a otro proyecto".into());
+        }
+        pty.master.resize(size(cols, rows)).map_err(err)
+    }
+
+    #[cfg(all(test, unix))]
+    pub fn open_test_shell(
+        &self,
+        project: &str,
+        script: &str,
+    ) -> CmdResult<(u32, Box<dyn Read + Send>)> {
+        let dir = std::env::temp_dir();
+        let pair = native_pty_system().openpty(size(80, 24)).map_err(err)?;
+        let mut cmd = CommandBuilder::new("/bin/sh");
+        cmd.args(["-c", script]);
+        cmd.cwd(&dir);
+        let child = pair.slave.spawn_command(cmd).map_err(err)?;
+        drop(pair.slave);
+        let reader = pair.master.try_clone_reader().map_err(err)?;
+        let writer = pair.master.take_writer().map_err(err)?;
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        self.open.lock().map_err(err)?.insert(
+            id,
+            Pty {
+                master: pair.master,
+                writer: Arc::new(Mutex::new(writer)),
+                child,
+                project_root: project.to_string(),
+                scope: PtyScope {
+                    id,
+                    host_id: Some("test-host".into()),
+                    project_id: Some(project.to_string()),
+                    cwd: crate::paths::to_string(&dir),
+                    session_id: None,
+                    runtime: "host",
+                },
+            },
+        );
+        Ok((id, reader))
+    }
+
+    #[cfg(all(test, unix))]
+    pub fn close_test_pty(&self, id: u32) {
+        if let Some(mut pty) = self.open.lock().ok().and_then(|mut m| m.remove(&id)) {
+            let _ = pty.child.kill();
+            let _ = pty.child.wait();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -337,6 +412,7 @@ mod tests {
                     master: pair.master,
                     writer: Arc::new(Mutex::new(writer)),
                     child,
+                    project_root: dir_str.clone(),
                     scope: PtyScope {
                         id,
                         host_id: Some("host-1".into()),

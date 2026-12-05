@@ -78,7 +78,6 @@ pub struct QaActionCheck {
     pub url: String,
     pub mutating: bool,
     /// Campo heredado: nunca autoriza por sí solo una mutación en el backend.
-    #[allow(dead_code)]
     #[serde(default)]
     pub mutating_authorized: bool,
     /// Identidad del actor que solicita la acción (ej. `agent:claude:42`).
@@ -352,6 +351,8 @@ pub fn authorize_agent_action(conn: &Connection, check: &QaActionCheck) -> CmdRe
         return Err("qa_auth_gate_blocked: prohibido evadir login, MFA o CAPTCHA; cede control al usuario".into());
     }
     let origin = validate_target_url(&check.url, &session.allowlist)?;
+    // Seguridad QA-01: un booleano `mutatingAuthorized` enviado por el frontend jamás autoriza mutaciones por sí solo.
+    let _legacy_frontend_flag_ignored = check.mutating_authorized;
     if check.mutating {
         let raw_token = check
             .approval_token

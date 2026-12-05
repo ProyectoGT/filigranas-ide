@@ -31,8 +31,19 @@ with sync_playwright() as pw:
     dialog.get_by_role('button', name='Cerrar').click()
     dialog.wait_for(state='detached')
 
-    # 2. Context Economy & Handoff modal (TK-01..02, AU-02).
-    page.evaluate("ACT.abrirEconomiaContexto()")
+    # 2. Context Economy & Handoff modal (TK-01..02, AU-02) using real session turns.
+    page.evaluate("""() => {
+      const sid = S.session || Object.keys(S.sessions)[0];
+      if (sid) {
+        S.session = sid;
+        S.threads[sid] = [
+          { role: 'user', kind: 'user', text: 'Revisa los logs de compilación y conserva criterios de aceptación.' },
+          { role: 'assistant', kind: 'log', text: 'LOG '.repeat(80) },
+          { role: 'assistant', kind: 'assistant', text: 'Compilación verde y criterios verificados.' }
+        ];
+      }
+      ACT.abrirEconomiaContexto();
+    }""")
     dialog.wait_for(state='visible')
     dialog.locator('[data-v13-run-compact]').click()
     dialog.locator('[data-compaction-item]').first.wait_for(state='visible')
@@ -57,7 +68,7 @@ with sync_playwright() as pw:
     dialog.locator('input[name="zoneId"]').fill('023e105f4ecef8ad9ca31a8372d0c353')
     dialog.locator('input[name="zoneName"]').fill('filigranas.dev')
     dialog.get_by_role('button', name='Guardar zona Cloudflare').click()
-    page.wait_for_function("document.querySelector('[data-v13-cf-out]')?.textContent?.includes('full_strict')")
+    page.wait_for_function("document.querySelector('[data-v13-cf-out]')?.textContent?.includes('TLS verificado: unknown')")
     dialog.get_by_role('button', name='Cerrar').click()
     dialog.wait_for(state='detached')
 

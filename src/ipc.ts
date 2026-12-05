@@ -464,6 +464,7 @@ export type CloudflareZone = {
   zoneName: string;
   dnsWriter: 'cloudflare_direct' | 'dokploy_delegated';
   tlsMode: 'full_strict' | 'full';
+  verifiedTlsMode?: string;
   createdAt: number;
 };
 export type DiscoveredCloudflareZone = { zoneId: string; name: string; status: string };
@@ -578,6 +579,22 @@ export type BrowserStatus = {
   exists: boolean; url: string; title: string; loading: boolean; loaded: boolean; error: string | null;
   canGoBack: boolean | null; canGoForward: boolean | null; width: number | null; height: number | null;
 };
+export type BrowserQaAction =
+  | { kind: 'click'; selector: string }
+  | { kind: 'fill'; selector: string; value: string }
+  | { kind: 'scroll'; x: number; y: number }
+  | { kind: 'navigate'; url: string };
+export type BrowserQaActionEvent = {
+  project: string | null;
+  state: string;
+  action: string;
+  selector: string | null;
+  x: number;
+  y: number;
+  url: string;
+  confirmed: boolean;
+  status: string;
+};
 export const browser = {
   open: (url: string, bounds: BrowserBounds, project: string | null) => invoke<void>('browser_open', { url, bounds, project }),
   place: (bounds: BrowserBounds | null, project: string | null) => invoke<void>('browser_place', { bounds, project }),
@@ -589,6 +606,15 @@ export const browser = {
   bookmark: (url: string, title: string) => invoke<void>('browser_bookmark', { url, title }),
   removeBookmark: (url: string) => invoke<void>('browser_bookmark_remove', { url }),
   clearHistory: () => invoke<void>('browser_history_clear'),
+  qaExecute: (input: {
+    sessionId: number;
+    actorId: string;
+    project: string;
+    action: BrowserQaAction;
+    targetX: number;
+    targetY: number;
+    approvalToken?: string | null;
+  }) => invoke<BrowserQaActionEvent>('browser_qa_execute', input),
 };
 
 // Git (solo lectura). `project` es la ruta del proyecto; `path`, relativa a él.
@@ -736,6 +762,9 @@ export type QueuedItem = {
   effort: string | null;
   outcome: 'queued' | 'paused' | string;
   startedMs: number;
+  queueOrder?: number;
+  revision?: number;
+  blocks?: MessageBlock[] | null;
 };
 export const adapterCapabilities = (engine: string) =>
   invoke<AdapterMultimodalCapabilities>('adapter_capabilities', { engine });
