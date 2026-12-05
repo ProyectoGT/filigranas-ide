@@ -1148,7 +1148,8 @@ mod tests {
         conn.execute("UPDATE work_sessions SET state='finished' WHERE id=?1", [wa.id]).unwrap();
         assert!(create_session_for_work(&mut conn, &project, wa.id, "claude").is_err());
         assert_eq!(conn.query_row("SELECT count(*) FROM sessions", [], |r| r.get::<_, i64>(0)).unwrap(), before);
-        std::fs::remove_dir_all(dir).unwrap();
+        drop(conn); // Windows bloquea app.db mientras la conexión sigue abierta.
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]
