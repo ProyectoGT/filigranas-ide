@@ -1,0 +1,55 @@
+name: Verify updater
+run-name: Verificar descarga ${{ inputs.channel }} ${{ inputs.version }}
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        type: choice
+        options: [development, stable]
+        default: development
+      version:
+        description: Exact published version (without v); download only
+        type: string
+        required: true
+permissions:
+  contents: read
+concurrency:
+  group: updater-download-${{ inputs.channel }}
+  cancel-in-progress: true
+jobs:
+  download:
+    if: github.ref == 'refs/heads/main'
+    name: Updater download (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
+        with:
+          node-version: '26.0.0'
+      - uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093
+        with:
+          cache: true
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm build
+      - run: rustup toolchain install 1.100.0 --profile minimal
+      - uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            src-tauri/target
+          key: ci-v2-${{ matrix.os }}-rust-1.100.0-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ github.sha }}
+          restore-keys: ci-v2-${{ matrix.os }}-rust-1.100.0-${{ hashFiles('src-tauri/Cargo.lock') }}-
+      - name: Check and download through the real updater without installing
+        env:
+          FILIGRANAS_UPDATER_PUBLIC_KEY: ${{ vars.UPDATER_PUBLIC_KEY }}
+          RELEASE_PROBE_ENDPOINT: https://github.com/ProyectoGT/filigranas-ide/releases/download/channel-${{ inputs.channel }}/latest.json
+          RELEASE_PROBE_VERSION: ${{ inputs.version }}
+        run: cargo +1.100.0 test --locked --manifest-path src-tauri/Cargo.toml --test updater_download -- --ignored --nocapture

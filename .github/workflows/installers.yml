@@ -36,6 +36,12 @@ jobs:
         with:
           ref: ${{ inputs.sha }}
           persist-credentials: false
+      - name: Checkout verified publication controller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          path: .release-controller
+          persist-credentials: false
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '26.0.0'
@@ -56,7 +62,7 @@ jobs:
           CHANNEL: ${{ inputs.channel }}
           RELEASE_SEQUENCE: ${{ inputs.sequence }}
           FILIGRANAS_UPDATER_PUBLIC_KEY: ${{ vars.UPDATER_PUBLIC_KEY }}
-        run: node scripts/release/prepare.mjs
+        run: node .release-controller/scripts/release/prepare.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
       - run: pnpm test
@@ -114,7 +120,9 @@ jobs:
       - name: Verify macOS bundle signature
         if: runner.os == 'macOS'
         shell: bash
-        run: codesign --verify --deep --strict --verbose=2 "src-tauri/target/${{ matrix.target }}/release/bundle/macos/Filigranas.app"
+        run: |
+          codesign --verify --deep --strict --verbose=2 "src-tauri/target/${{ matrix.target }}/release/bundle/macos/Filigranas.app"
+          find "src-tauri/target/${{ matrix.target }}/release/bundle/dmg" -name '*.dmg' -exec hdiutil verify {} \;
       - name: Remove temporary Apple credentials
         if: always() && runner.os == 'macOS'
         shell: bash
@@ -130,16 +138,20 @@ jobs:
           find "src-tauri/target/$TARGET/release/bundle" -type f \( -name '*.tar.gz' -o -name '*.sig' -o -name '*.dmg' -o -name '*-setup.exe' \) -print0 | while IFS= read -r -d '' file; do
             cp "$file" "release-artifacts/$TARGET/$TARGET-$(basename "$file")"
           done
-          cp release-info.json release-artifacts/
+          cp release-info.json "release-artifacts/$TARGET/"
       - name: Verify signature and signed version before publication
         shell: bash
         env:
           FILIGRANAS_UPDATER_PUBLIC_KEY: ${{ vars.UPDATER_PUBLIC_KEY }}
+          TARGET: ${{ matrix.target }}
+          RELEASE_NATIVE_BINARY: ${{ runner.os == 'Windows' && format('src-tauri/target/{0}/release/filigranas.exe', matrix.target) || '' }}
           RELEASE_ARTIFACT_DIR: ${{ github.workspace }}/release-artifacts/${{ matrix.target }}
-        run: cargo +1.100.0 test --locked --manifest-path src-tauri/Cargo.toml release_artifacts_verify -- --ignored
+        run: |
+          cargo +1.100.0 test --locked --manifest-path src-tauri/Cargo.toml release_artifacts_verify -- --ignored
+          node .release-controller/scripts/release/verify-artifacts.mjs release-artifacts
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          retention-days: 7
+          retention-days: 30
           name: release-${{ matrix.target }}
           path: release-artifacts
           if-no-files-found: error
