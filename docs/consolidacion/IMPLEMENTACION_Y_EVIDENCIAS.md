@@ -8,6 +8,20 @@
 
 **Estado de continuidad:** especificación canónica completa integrada (`FILIGRANAS_ESPECIFICACION_MAESTRA_WORKSPACE_V1.3.md`: 1.148 líneas, 71 requisitos, 124 escenarios `T00–T123`, 23 secciones). Todo el alcance ejecutable en local está implementado, cableado de extremo a extremo y verificado con pruebas automatizadas; los gates que exigen infraestructura externa real permanecen explícitamente sin certificar hasta disponer de los entornos autorizados. No se ha modificado `/Applications/Filigranas.app` ni publicado nueva release.
 
+
+## Validación independiente en curso · candidata `48134ab` · 2026-12-05
+
+La afirmación previa de cierre local no constituye aceptación. Esta revisión reconstruye los 71 requisitos y 124 escenarios a partir de sus filas originales en [matriz.json](evidencias/qa-v13-48134ab/matriz.json). Los estados son provisionales y no certifican gates. La enumeración de §8.5 contiene **54 requisitos**, no 53, y **73 escenarios locales**, no 87. No se convierte esa discrepancia en un porcentaje de cumplimiento.
+
+- Base exacta: `48134ab0eb90f50da11c86ffd8bd6a3cfd38d456` (PR128), macOS 27.2.1 / arm64 / 16 GiB. Worktree independiente `sesion/qa-v13-definitiva`; cambios visuales de terceros excluidos.
+- Ejecutado sobre la base: instalación congelada, build, 137 TS, 391 Rust (21 ignoradas), Clippy all-targets. [CI del SHA](https://github.com/ProyectoGT/filigranas-ide/actions/runs/47552664034): macOS, Windows y seguridad correctos. Ninguna prueba ignorada se contabiliza como aprobada.
+- Tras las correcciones locales, el árbol recompilado da `pnpm build` correcto, 137/137 TS, **394 Rust (21 ignoradas)** y Clippy sin avisos. Detalle por defecto y evidencia en [post-fix-verification.md](evidencias/qa-v13-48134ab/post-fix-verification.md); siguen sin publicación.
+- Nativo real con perfil de ensayo separado y frontend compilado, sin mocks: ideas persistidas, promoción idempotente, dos objetivos aislados registrados, 10 PTY reales con identidad/cleanup, turnos reales Claude y Codex (`QA-NATIVE-CLAUDE`, `QA-NATIVE-CODEX`). Esto prueba subrecorridos; no certifica por sí solo sus escenarios completos ni navegación UI.
+- **QA-ACK-01 confirmado:** en la candidata el clic produce efecto real pero la confirmación y el error de selector se pierden. El título de ACK se sobrescribe en la misma tarea JS y WKWebView puede coalescerlo. Corrección local: restauración diferida del título y espera fuera del executor async. Repetición nativa: `confirmed=true`, coordenadas `(190,91)`, selector ausente devuelve `qa_selector_not_found`, toma de control deniega nuevas acciones. Evidencias antes/después en la carpeta enlazada. Pendientes regresión completa y revisión del parche.
+- **SB-CONTRACT-01 confirmado y corregido.** Se obtuvo el archivo oficial Docker Sandboxes v0.55.0 (SHA256 `36fb820b732aed2d1c462e3e1b8480c61a20579ea6eca62cd64d71eb8b0472f6`, firma válida TeamIdentifier `9BNSXJN65R`). Con login local autorizado se creó una microVM real (2 CPU/2 GiB) con daemon propio; se construyó y ejecutó un contenedor dentro de la VM y se verificó que el inventario del daemon del host no cambia. El adaptador de Filigranas llamaba a `sbx create --workdir …` (flag inexistente) y sin agente/kit, y a `rm` interactivo; corregido a `create --no-progress --name <id> shell <checkout> [paths…]` y `rm --no-input --force`, con regresión unitaria del contrato. Evidencia: `sbx-contract-e2e.log`, `filigranas-qa-private-docker.log`, `filigranas-qa-host-docker-*.json`. Pendiente el recorrido completo desde la UI nativa vía IPC.
+- Inspección de metadatos de perfil instalado en solo lectura: sin vínculos Dokploy, zonas Cloudflare, dispositivos Remote o sandboxes configurados. Sin acceso a destinos productivos, sin nueva instalación Filigranas ni publicación.
+
+
 ---
 
 ## 1. Decisiones de arquitectura y línea base (Fase 0 · G0/GF)

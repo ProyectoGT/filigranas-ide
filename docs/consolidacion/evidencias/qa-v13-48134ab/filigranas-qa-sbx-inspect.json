@@ -1,0 +1,25 @@
+
+  Name:                    filigranas-qa-v13
+  Agent:                   shell
+  Kits:                    docker.io/sbx/shell@sha256:3e9ed180c84cd199bc7c80d0351a27cc9ef4d249fee63bb017c21fba7ababf1a
+  State:                   running (16s)
+  Created with:            v0.55.0
+  CPUs:                    2
+  Memory:                  2g
+  Image:                   sandbox-kit-assembled:0f6dc18b2ba5952c
+  Image digest:            sha256:3e9ed180c84cd199bc7c80d0351a27cc9ef4d249fee63bb017c21fba7ababf1a
+  Auth mode:               not configured
+  Workspace:               /private/tmp/filigranas-qa-v13/repos/beta
+  Working directory:       /private/tmp/filigranas-qa-v13/repos/beta
+  Clone source:            /private/tmp/filigranas-qa-v13/repos/beta
+  Network policy:          sandbox-specific
+  Mount policy:            allowed
+  Configured host mounts:  /private/tmp/filigranas-qa-v13/repos/beta:/run/sandbox/source:ro
+  Proxy:                   172.17.0.0:3128
+  Secrets:                 none
+  MCP gateway:             configured
+  MCP mode:                static
+  MCP servers:             none
+  Ports:                   none published
+  Sessions:                0
+  Daemon:                  v0.55.0   uptime 1m

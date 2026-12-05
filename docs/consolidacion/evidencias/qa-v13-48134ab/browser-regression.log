@@ -1,0 +1,20 @@
+   Compiling filigranas v0.1.0 (/Users/bilalwriach/repositorios/filigranas-ide-worktrees/qa-v13-definitiva/src-tauri)
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 14.44s
+     Running unittests src/lib.rs (src-tauri/target/debug/build/filigranas/8c179dd69a7fe38b/out/filigranas_lib-8c179dd69a7fe38b)
+
+running 6 tests
+test browser::tests::refuses_collapsed_and_invalid_native_surfaces ... ok
+test browser::tests::bookmarks_reject_non_web_urls ... ok
+test browser::tests::remote_content_cannot_navigate_to_ipc_or_local_files ... ok
+test browser::tests::qa_script_escapes_selector_and_validates_action ... ok
+test browser::tests::project_views_and_persisted_sessions_are_independent ... ok
+test browser::tests::browser_history_strips_query_and_fragment ... ok
+
+test result: ok. 6 passed; 0 failed; 0 ignored; 0 measured; 406 filtered out; finished in 0.00s
+
+     Running unittests src/main.rs (src-tauri/target/debug/build/filigranas/089261cc655bfb8f/out/filigranas-089261cc655bfb8f)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
