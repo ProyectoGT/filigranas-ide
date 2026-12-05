@@ -38,6 +38,8 @@ export function compareSemver(aRaw, bRaw) {
     if (xn && yn) {
       const diff = Number(x) - Number(y);
       if (diff !== 0) return diff;
+    } else if (xn !== yn) {
+      return xn ? -1 : 1;
     } else if (x !== y) {
       return x < y ? -1 : 1;
     }

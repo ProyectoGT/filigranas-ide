@@ -1,4 +1,5 @@
 name: Release
+run-name: Preparar ${{ inputs.channel }} · ${{ inputs.recovery_run || inputs.candidate || inputs.revision || 'último main' }}
 on:
   workflow_dispatch:
     inputs:
@@ -7,7 +8,10 @@ on:
         options: [development, stable]
         default: development
       revision:
-        description: Full SHA on main with successful CI (empty selects dispatch SHA)
+        description: Optional main SHA; empty selects latest main when preparation starts
+        type: string
+      recovery_run:
+        description: Completed Release run whose verified signed installers should be reused
         type: string
       candidate:
         description: Validated development release tag required for stable
@@ -16,19 +20,19 @@ permissions:
   contents: read
 # Coalesce repeated requests for the same source; publication has its own global lock.
 concurrency:
-  group: release-request-${{ inputs.channel }}-${{ inputs.candidate || inputs.revision || github.sha }}
+  group: release-request-${{ inputs.channel }}-${{ inputs.recovery_run || inputs.candidate || inputs.revision || github.ref }}
   cancel-in-progress: false
 jobs:
   prepare:
     if: vars.RELEASES_ENABLED == 'true' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
     permissions:
       contents: read
       actions: read
     outputs:
-      sha: ${{ steps.version.outputs.sha }}
-      version: ${{ steps.version.outputs.version }}
+      sha: ${{ steps.inputs.outputs.sha }}
+      version: ${{ steps.recovery.outputs.version || steps.version.outputs.version }}
       channel: ${{ steps.inputs.outputs.channel }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -38,26 +42,56 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '26.0.0'
+      - name: Fetch current main for the on-demand preparation
+        run: git fetch origin refs/heads/main:refs/remotes/origin/main
+      - id: recovery
+        if: inputs.recovery_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECOVERY_RUN: ${{ inputs.recovery_run }}
+          FILIGRANAS_UPDATER_PUBLIC_KEY: ${{ vars.UPDATER_PUBLIC_KEY }}
+        run: node scripts/release/download-artifacts.mjs "$RECOVERY_RUN" --recovery
+      - name: Check recovery request matches verified provenance
+        if: inputs.recovery_run != ''
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          REVISION: ${{ inputs.revision }}
+          VERIFIED_SHA: ${{ steps.recovery.outputs.sha }}
+          VERIFIED_CHANNEL: ${{ steps.recovery.outputs.channel }}
+        run: |
+          test "$CHANNEL" = "$VERIFIED_CHANNEL"
+          if [ -n "$REVISION" ]; then test "$REVISION" = "$VERIFIED_SHA"; fi
       - id: inputs
         env:
           CHANNEL: ${{ inputs.channel }}
           CANDIDATE: ${{ inputs.candidate }}
-          REVISION: ${{ inputs.revision || github.sha }}
+          REVISION: ${{ steps.recovery.outputs.sha || inputs.revision }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/release/validate-source.mjs
+      - name: Check recovery source matches validated candidate
+        if: inputs.recovery_run != ''
+        env:
+          VERIFIED_SHA: ${{ steps.recovery.outputs.sha }}
+          VALIDATED_SHA: ${{ steps.inputs.outputs.sha }}
+        run: test "$VERIFIED_SHA" = "$VALIDATED_SHA"
       - id: version
+        if: inputs.recovery_run == ''
         env:
           CHANNEL: ${{ steps.inputs.outputs.channel }}
           RELEASE_SOURCE_SHA: ${{ steps.inputs.outputs.sha }}
         run: node scripts/release/prepare.mjs
+      - name: Restore verified recovery provenance
+        if: inputs.recovery_run != ''
+        run: cp release-artifacts/release-info.json release-info.json
       - name: Reject obsolete requests before allocating signing runners
         env:
           GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
+          VERSION: ${{ steps.recovery.outputs.version || steps.version.outputs.version }}
           CHANNEL: ${{ steps.inputs.outputs.channel }}
-          SOURCE_SHA: ${{ steps.version.outputs.sha }}
+          SOURCE_SHA: ${{ steps.inputs.outputs.sha }}
         run: node scripts/release/channel-guard.mjs
   build:
+    if: inputs.recovery_run == ''
     needs: prepare
     uses: ./.github/workflows/installers.yml
     with:
@@ -66,6 +100,7 @@ jobs:
       sequence: ${{ github.run_number }}
     secrets: inherit
   publish:
+    if: ${{ always() && !cancelled() && needs.prepare.result == 'success' && (needs.build.result == 'success' || (inputs.recovery_run != '' && needs.build.result == 'skipped')) }}
     needs: [prepare, build]
     runs-on: ubuntu-24.04
     environment: release-publishing
@@ -75,7 +110,7 @@ jobs:
       cancel-in-progress: false
     permissions:
       contents: write
-      pull-requests: read
+      actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
@@ -85,49 +120,23 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '26.0.0'
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        with:
-          pattern: release-*
-          merge-multiple: true
-          path: release-artifacts
-      - name: Publish complete release and channel pointer
+      - name: Download authenticated artifacts and reverify all signatures
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ARTIFACT_RUN: ${{ inputs.recovery_run || github.run_id }}
+          RECOVERY_RUN: ${{ inputs.recovery_run }}
+          FILIGRANAS_UPDATER_PUBLIC_KEY: ${{ vars.UPDATER_PUBLIC_KEY }}
+        run: |
+          if [ -n "$RECOVERY_RUN" ]; then
+            node scripts/release/download-artifacts.mjs "$ARTIFACT_RUN" --recovery
+          else
+            node scripts/release/download-artifacts.mjs "$ARTIFACT_RUN"
+          fi
+          cp release-artifacts/release-info.json release-info.json
+      - name: Publish, resume and verify public downloads
         env:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.prepare.outputs.version }}
           CHANNEL: ${{ needs.prepare.outputs.channel }}
           SOURCE_SHA: ${{ needs.prepare.outputs.sha }}
-        run: |
-          test "$(gh repo view --json visibility --jq .visibility)" = PUBLIC
-          cp release-artifacts/release-info.json .
-          test "$(jq -r .version release-info.json)" = "$VERSION"
-          test "$(jq -r .sha release-info.json)" = "$SOURCE_SHA"
-          gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" -f tag_name="v$VERSION" -f target_commitish="$SOURCE_SHA" --jq .body > release-notes.md
-          {
-            echo ""
-            echo "Commit $SOURCE_SHA · canal $CHANNEL"
-            gh api "repos/$GITHUB_REPOSITORY/commits/$SOURCE_SHA/pulls" --jq '.[] | "- PR #\(.number) · \(.title)"'
-          } >> release-notes.md
-          node scripts/release/manifest.mjs release-artifacts
-          node scripts/release/channel-guard.mjs
-          # El tag es inmutable. Reejecutar una publicación existente falla.
-          if git show-ref --verify --quiet "refs/tags/v$VERSION"; then
-            echo "Release tag already exists; inspect instead of overwriting" >&2
-            exit 1
-          fi
-          # Reserve the tag atomically: draft releases may defer tag creation until publication.
-          gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/v$VERSION" -f sha="$SOURCE_SHA" > /dev/null
-          gh release create "v$VERSION" --verify-tag --target "$SOURCE_SHA" --title "Filigranas $VERSION" --notes-file release-notes.md --draft
-          find release-artifacts -type f ! -name release-info.json -exec gh release upload "v$VERSION" {} +
-          gh release upload "v$VERSION" latest.json release-info.json SHASUMS256.txt
-          node scripts/release/verify-upload.mjs
-          if [ "$CHANNEL" = development ]; then
-            gh release edit "v$VERSION" --draft=false --prerelease --latest=false
-          else
-            gh release edit "v$VERSION" --draft=false --prerelease=false --latest
-          fi
-          if ! gh release view "channel-$CHANNEL" >/dev/null 2>&1; then
-            gh release create "channel-$CHANNEL" --target "$SOURCE_SHA" --title "Canal $CHANNEL" --notes "Manifiesto de actualizaciones de Filigranas." --prerelease --latest=false
-          fi
-          # Recheck after uploading the immutable release; never retry publication blindly.
-          node scripts/release/channel-guard.mjs
-          gh release upload "channel-$CHANNEL" latest.json --clobber
+        run: node scripts/release/publish.mjs

@@ -60,7 +60,7 @@ test('manifiesto rechaza una matriz incompleta y enlaza cada arquitectura a su p
       writeFileSync(join(base, name + '.sig'), 'fixture-signature');
       if (!target.includes('windows')) writeFileSync(join(base, `${target}-Filigranas_0.2.12_${target.startsWith('aarch64') ? 'aarch64' : 'x64'}.dmg`), 'disk-image');
     }
-    execFileSync(process.execPath, [join(scripts, 'manifest.mjs'), 'assets'], { cwd: dir });
+    execFileSync(process.execPath, [join(scripts, 'manifest.mjs'), 'assets'], { cwd: dir, env: { ...process.env, RELEASE_DATE: '2026-12-05T00:00:00Z' } });
     const manifest = JSON.parse(readFileSync(join(dir, 'latest.json'), 'utf8'));
     assert.equal(Object.keys(manifest.platforms).length, 3);
     assert.match(manifest.platforms['darwin-aarch64'].url, /releases\/download\/v0.2.12\/aarch64-apple-darwin/);

@@ -25,5 +25,5 @@ for (const file of ['src-tauri/Cargo.toml', 'src-tauri/Cargo.lock']) {
   if (!updated.includes(`version = "${version}"`)) throw Error(`Version not updated in ${file}`);
   fs.writeFileSync(file, updated);
 }
-fs.writeFileSync('release-info.json', JSON.stringify({ version, channel, sha }, null, 2));
+fs.writeFileSync('release-info.json', JSON.stringify({ version, channel, sha, ...(process.env.GITHUB_RUN_ID ? { build_run_id: process.env.GITHUB_RUN_ID, controller_sha: process.env.GITHUB_SHA } : {}) }, null, 2));
 if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `version=${version}\nsha=${sha}\n`);
