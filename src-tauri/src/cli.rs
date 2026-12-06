@@ -188,11 +188,8 @@ pub(crate) fn finish_child(child: &mut std::process::Child) {
         }
         #[cfg(windows)]
         {
-            use std::os::windows::process::CommandExt;
-            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-            let _ = std::process::Command::new("taskkill")
+            let _ = command("taskkill")
                 .args(["/F", "/T", "/PID", &child.id().to_string()])
-                .creation_flags(CREATE_NO_WINDOW)
                 .output();
         }
         if child.try_wait().ok().flatten().is_none() {
