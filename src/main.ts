@@ -51,6 +51,7 @@ import { montarConsolidacion6 } from './puente/consolidacion6';
 import { montarAjustes6 } from './puente/ajustes6';
 import { montarEvolucion6 } from './puente/evolucion6';
 import { montarLinea6 } from './puente/linea6';
+import { montarEspecificacion6 } from './puente/especificacion6';
 
 const html = document.documentElement;
 const ua = navigator.userAgent;
@@ -126,6 +127,7 @@ async function arrancar() {
   montarAjustes6();
   montarEvolucion6();
   montarLinea6();
+  montarEspecificacion6();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {
