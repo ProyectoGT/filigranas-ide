@@ -716,8 +716,11 @@ pub async fn cloudflare_dns_plan_apply(
                                     .get("id")
                                     .and_then(|v| v.as_str())
                                     .filter(|s| !s.is_empty())
-                                    .map(|id| ("PUT", format!("{base}/zones/{}/dns_records/{id}", zone.zone_id)))
                                     .ok_or_else(|| "cloudflare_missing_record_id".to_string())
+                                    .and_then(|id| {
+                                        let safe_id = validate_cf_segment("record_id", id)?;
+                                        Ok(("PUT", format!("{base}/zones/{zid}/dns_records/{safe_id}")))
+                                    })
                             }
                         }
                         (n @ 2.., Some(expected_before)) => {
@@ -734,8 +737,11 @@ pub async fn cloudflare_dns_plan_apply(
                                     .get("id")
                                     .and_then(|v| v.as_str())
                                     .filter(|s| !s.is_empty())
-                                    .map(|id| ("PUT", format!("{base}/zones/{}/dns_records/{id}", zone.zone_id)))
                                     .ok_or_else(|| "cloudflare_missing_record_id".to_string())
+                                    .and_then(|id| {
+                                        let safe_id = validate_cf_segment("record_id", id)?;
+                                        Ok(("PUT", format!("{base}/zones/{zid}/dns_records/{safe_id}")))
+                                    })
                             }
                         }
                         (n, None) => {
@@ -825,9 +831,11 @@ pub async fn cloudflare_dns_plan_reconcile(
             }
             plan
         };
+        let zid = validate_cf_segment("zone_id", &plan.zone_id)?;
         let url = format!(
-            "{base}/zones/{}/dns_records?type={}&name={}",
-            plan.zone_id, plan.record_type, plan.record_name
+            "{base}/zones/{zid}/dns_records?type={}&name={}",
+            encode_cf_query(&plan.record_type),
+            encode_cf_query(&plan.record_name)
         );
         let (code, body) = cf_curl_request("GET", &url, api_token.trim(), None)?;
         let parsed: serde_json::Value = serde_json::from_str(&body).map_err(err)?;

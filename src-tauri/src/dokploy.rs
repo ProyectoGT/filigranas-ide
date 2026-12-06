@@ -223,10 +223,11 @@ fn read_link(conn: &Connection, id: i64) -> CmdResult<DokployLink> {
     .ok_or_else(|| "vínculo Dokploy no encontrado".into())
 }
 
-/// Valida URLs de Dokploy contra SSRF, metadatos cloud, `file://`, inyección de flags
-/// en `curl` y tráfico HTTP en texto plano sobre red (H0 / HALL-056).
+/// Valida URLs de Dokploy contra SSRF, metadatos cloud, IPv4-mapped IPv6, IPs numéricas
+/// decimales/octales/hex, `file://`, inyección de flags en `curl` y HTTP remoto (H0 / HALL-056).
 /// Exige `https://` salvo loopback explícito (`http://127.0.0.1` / `http://localhost` / `http://[::1]`).
 pub(crate) fn validate_dokploy_url(raw: &str) -> Result<String, String> {
+    use std::net::{IpAddr, Ipv4Addr};
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed.starts_with('-')
@@ -248,24 +249,62 @@ pub(crate) fn validate_dokploy_url(raw: &str) -> Result<String, String> {
     if authority.is_empty() {
         return Err("dokploy_invalid_url: host vacío".into());
     }
-    let host = if authority.starts_with('[') {
+    let host_raw = if authority.starts_with('[') {
         authority.split(']').next().unwrap_or("").trim_start_matches('[')
     } else {
         authority.split(':').next().unwrap_or("")
     };
+    let host = host_raw.trim_end_matches('.');
+    if host.is_empty() {
+        return Err("dokploy_invalid_url: host vacío".into());
+    }
     let is_loopback = matches!(host, "127.0.0.1" | "localhost" | "::1");
     if !is_https && !is_loopback {
         return Err("dokploy_tls_required: endpointUrl/healthUrl remoto exige https://".into());
     }
-    // Bloquear direcciones de metadatos cloud y link-local (169.254.0.0/16, fe80::, metadata.google.internal)
-    if host == "169.254.169.254"
-        || host.starts_with("169.254.")
-        || host.starts_with("fe80:")
-        || host == "metadata.google.internal"
-        || host == "100.100.100.200"
-        || host == "0.0.0.0"
-    {
-        return Err("dokploy_ssrf_blocked: host de metadatos o enlace local prohibido".into());
+    // Bloquear nombres de metadatos cloud conocidos (incluyendo con punto final FQDN ya recortado).
+    if host == "metadata.google.internal" || host == "metadata" {
+        return Err("dokploy_ssrf_blocked: host de metadatos prohibido".into());
+    }
+    // Rechazar formatos de IP numéricos ambiguos (decimal `2852039166`, octal `0251...`, hex `0xa9fe...`).
+    let looks_numeric_obfuscated = host.split('.').all(|seg| {
+        !seg.is_empty()
+            && (seg.bytes().all(|b| b.is_ascii_digit())
+                || seg.strip_prefix("0x").is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit())))
+    });
+    if looks_numeric_obfuscated {
+        let canonical_v4 = host.parse::<Ipv4Addr>().ok();
+        let has_leading_zero = host.split('.').any(|seg| seg.len() > 1 && seg.starts_with('0'));
+        if canonical_v4.is_none() || has_leading_zero {
+            return Err("dokploy_ssrf_blocked: formato de dirección IP ofuscado prohibido".into());
+        }
+    }
+    // Parseo estricto de IpAddr (IPv4, IPv6 e IPv4-mapped IPv6 como ::ffff:169.254.169.254).
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        let forbidden_v4 = |v4: Ipv4Addr| -> bool {
+            let o = v4.octets();
+            v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || (o == [100, 100, 100, 200])
+        };
+        let blocked = match ip {
+            IpAddr::V4(v4) => forbidden_v4(v4),
+            IpAddr::V6(v6) => {
+                let seg0 = v6.segments()[0];
+                let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+                let is_ula = (seg0 & 0xfe00) == 0xfc00;
+                v6.is_unspecified()
+                    || v6.is_multicast()
+                    || is_link_local
+                    || is_ula
+                    || v6.to_ipv4_mapped().is_some_and(forbidden_v4)
+            }
+        };
+        if blocked {
+            return Err("dokploy_ssrf_blocked: dirección IP de metadatos, enlace local o reservada prohibida".into());
+        }
     }
     Ok(trimmed.to_string())
 }
@@ -371,7 +410,7 @@ fn curl_escape_checked(value: &str) -> Result<String, String> {
 
 fn curl_post_json(url: &str, api_key: &str, body_json: &str) -> Result<(u16, String), String> {
     let safe_url = validate_dokploy_url(url)?;
-    let proto_arg = if safe_url.starts_with("https://") { "=https" } else { "=http,https" };
+    let proto_arg = if safe_url.to_ascii_lowercase().starts_with("https://") { "=https" } else { "=http,https" };
     let escaped_key = curl_escape_checked(api_key)?;
     let escaped_body = curl_escape_checked(body_json)?;
     let mut child = crate::system_curl::command()
@@ -384,6 +423,8 @@ fn curl_post_json(url: &str, api_key: &str, body_json: &str) -> Result<(u16, Str
             proto_arg,
             "--proto-redir",
             "=https",
+            "--noproxy",
+            "*",
             "-X",
             "POST",
             "-K",
@@ -426,7 +467,7 @@ fn curl_post_json(url: &str, api_key: &str, body_json: &str) -> Result<(u16, Str
 
 fn curl_get_health(url: &str) -> Result<u16, String> {
     let safe_url = validate_dokploy_url(url)?;
-    let proto_arg = if safe_url.starts_with("https://") { "=https" } else { "=http,https" };
+    let proto_arg = if safe_url.to_ascii_lowercase().starts_with("https://") { "=https" } else { "=http,https" };
     let out = crate::system_curl::command()
         .args([
             "--disable",
@@ -437,6 +478,8 @@ fn curl_get_health(url: &str) -> Result<u16, String> {
             proto_arg,
             "--proto-redir",
             "=https",
+            "--noproxy",
+            "*",
             "-w",
             "\n%{http_code}",
             "--url",
@@ -459,7 +502,7 @@ fn curl_get_health(url: &str) -> Result<u16, String> {
 
 fn curl_get_json_authed(url: &str, api_key: &str) -> Result<(u16, String), String> {
     let safe_url = validate_dokploy_url(url)?;
-    let proto_arg = if safe_url.starts_with("https://") { "=https" } else { "=http,https" };
+    let proto_arg = if safe_url.to_ascii_lowercase().starts_with("https://") { "=https" } else { "=http,https" };
     let mut child = crate::system_curl::command()
         .args([
             "--disable",
@@ -470,6 +513,8 @@ fn curl_get_json_authed(url: &str, api_key: &str) -> Result<(u16, String), Strin
             proto_arg,
             "--proto-redir",
             "=https",
+            "--noproxy",
+            "*",
             "-X",
             "GET",
             "-K",
@@ -895,10 +940,11 @@ pub async fn dokploy_deploy_verify(
             }
             let link = read_link(&conn, dep.link_id)?;
             assert_deployment_target_immutable(&conn, deployment_id, &link)?;
+            let safe_app_id = validate_dokploy_app_id(&link.app_id)?;
             let status_url = format!(
                 "{}/api/application.one?applicationId={}",
                 link.endpoint_url.trim_end_matches('/'),
-                link.app_id
+                safe_app_id
             );
             (dep, status_url)
         };
@@ -1255,7 +1301,16 @@ mod tests {
             "http://dokploy.miempresa.dev",
             "http://169.254.169.254/latest/meta-data",
             "https://169.254.169.254/latest",
+            "https://[::ffff:169.254.169.254]/latest",
+            "https://[::ffff:a9fe:a9fe]/latest",
+            "https://2852039166/",
+            "https://0251.0376.0251.0376/",
+            "https://0xa9fea9fe/",
+            "https://[::]/",
+            "https://[fc00::1]/",
+            "https://[fd00::1]/",
             "https://metadata.google.internal/computeMetadata/v1",
+            "https://metadata.google.internal./computeMetadata/v1",
             "file:///etc/passwd",
             "-K /etc/passwd",
             "https://user:pass@dokploy.dev",

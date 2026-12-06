@@ -154,9 +154,17 @@ const TRUSTED_ORIGINS: [&str; 1] = [
 ];
 
 fn trusted_url(url: &str) -> bool {
+    if url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
     TRUSTED_ORIGINS.iter().any(|origin| url.starts_with(origin))
-        && !url.contains(['?', '#', '@'])
+        && !url.contains(['?', '#', '@', '\\'])
         && !url.contains("/../")
+        && !url.ends_with("/..")
+        && !lower.contains("%2e")
+        && !lower.contains("%2f")
+        && !lower.contains("%5c")
 }
 #[tauri::command]
 pub async fn update_download(app: AppHandle) -> CmdResult<Status> {
@@ -240,8 +248,17 @@ pub async fn update_install(app: AppHandle, confirmed: bool) -> CmdResult<()> {
         if !reasons.is_empty() {
             return Err(format!("Instalación pospuesta. {}", reasons.join(" · ")));
         }
-        // Mientras se instala, bloquea nuevas reservas de turnos y comandos.
+        // Mientras se instala, bloquea nuevas reservas de turnos y comandos (guard RAII ante panic).
+        struct InstallingGuard(bool);
+        impl Drop for InstallingGuard {
+            fn drop(&mut self) {
+                if self.0 {
+                    INSTALLING.store(false, Ordering::SeqCst);
+                }
+            }
+        }
         INSTALLING.store(true, Ordering::SeqCst);
+        let mut installing_guard = InstallingGuard(true);
         let result = (|| {
             // H0 / HALL-135: verificar que el checkpoint WAL no quedó bloqueado (busy == 0)
             // y crear copia de seguridad coherente antes de instalar y reiniciar.
@@ -270,11 +287,9 @@ pub async fn update_install(app: AppHandle, confirmed: bool) -> CmdResult<()> {
                 .install(bytes.as_ref().ok_or("descarga primero la actualización")?)
                 .map_err(err)
         })();
-        if result.is_err() {
-            INSTALLING.store(false, Ordering::SeqCst);
-            return result;
-        }
-        // Liberar explícitamente los cerrojos globales antes de reiniciar el proceso.
+        result?;
+        // Instalación exitosa: mantener INSTALLING=true durante el reinicio y liberar cerrojos globales.
+        installing_guard.0 = false;
         drop(conn);
         drop(_publication);
         drop(_processes);
@@ -342,6 +357,10 @@ mod tests {
             "https://github.com/ProyectoGT/filigranas-ide-x/releases/download/v1/a",
             "https://github.com/ProyectoGT/filigranas-ide/releases/download/v1/a?x=1",
             "https://github.com/ProyectoGT/filigranas-ide/releases/download/v1/../../evil",
+            "https://github.com/ProyectoGT/filigranas-ide/releases/download/v1/%2e%2e/%2e%2e/evil",
+            "https://github.com/ProyectoGT/filigranas-ide/releases/download/v1\\..\\evil",
+            "https://github.com/ProyectoGT/filigranas-ide/releases/download/v1/..",
+            "https://github.com/ProyectoGT/filigranas-ide/releases/download/v1/a\nb",
             "https://evil.test/app",
             "https://github.com/other/repo/releases/download/v1/a",
         ] {

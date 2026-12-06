@@ -440,7 +440,7 @@ const DEV_LOG = ['[vite] hmr update /src/components/Composer.tsx','[tauri] windo
 /* ——— Núcleo del espécimen ——— */
 const $ = (s, r=document) => r.querySelector(s);
 const $$ = (s, r=document) => Array.from(r.querySelectorAll(s));
-const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const fmtK = n => n==null ? '—' : (n>=1000 ? (n/1000).toLocaleString('es-ES',{maximumFractionDigits:1})+' k' : String(n));
 const store = { get(k){ try{ return JSON.parse(localStorage.getItem('contraluz.'+k)); }catch(e){ return null; } }, set(k,v){ try{ localStorage.setItem('contraluz.'+k, JSON.stringify(v)); }catch(e){} } };
 const reduceMotion = () => S.calma || matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -836,9 +836,9 @@ function renderBlock(b, i, s){
         <div class="u-bubble">${esc(b.text)}</div>
         <div class="u-meta ${b.status==='failed'?'err':''}">${st?`<span>${st}</span><span>·</span>`:''}<span class="num">${esc(b.time)}</span></div></div>`;
     }
-    case 'agent': return `<div class="turn" id="turn-${key}">${agentHead(b,s)}<div class="a-body">${b.parts.map((p,j)=>renderPart(p,`${key}-${j}`,s)).join('')}${b.streaming?'<span class="stream-caret" aria-hidden="true"></span>':''}${b.stopped?`<div class="summary-tag">${icon('stop')} Detenida por ti · la sesión y el borrador se conservan</div>`:''}${b.summaryOnly&&!b.streaming?`<div class="summary-tag">${icon('info')} Resumen del agente · sin evidencia adjunta</div>`:''}</div></div>`;
+    case 'agent': return `<div class="turn" id="turn-${esc(key)}">${agentHead(b,s)}<div class="a-body">${b.parts.map((p,j)=>renderPart(p,`${key}-${j}`,s)).join('')}${b.streaming?'<span class="stream-caret" aria-hidden="true"></span>':''}${b.stopped?`<div class="summary-tag">${icon('stop')} Detenida por ti · la sesión y el borrador se conservan</div>`:''}${b.summaryOnly&&!b.streaming?`<div class="summary-tag">${icon('info')} Resumen del agente · sin evidencia adjunta</div>`:''}</div></div>`;
     case 'event': return `<div class="event"><span class="line"></span>${icon('thread')}<span>${esc(b.text)}</span>${b.link?`<span>·</span><button class="lnk" data-act="${esc(b.link.act)}" data-id="${esc(b.link.id)}">${esc(b.link.label)}</button>`:''}<span style="margin-left:auto;color:var(--t3)" class="num">${esc(b.time)}</span></div>`;
-    case 'newmark': return S.newmarkSeen[s.id] ? '' : `<div class="newmark" id="newmark" role="separator" aria-label="Contenido nuevo desde tu última lectura">Nuevo desde tu última lectura · ${b.n}</div>`;
+    case 'newmark': return S.newmarkSeen[s.id] ? '' : `<div class="newmark" id="newmark" role="separator" aria-label="Contenido nuevo desde tu última lectura">Nuevo desde tu última lectura · ${esc(b.n)}</div>`;
     case 'perm': return renderPerm(S.perms[b.id]);
     case 'blocked': {
       const t12 = task('T-12'); const free = t12.state==='Aceptada';
@@ -852,7 +852,7 @@ function agentHead(b, s){
   const ss = S.sessions[b.who] || s;
   const name = ss.kind==='pm' ? 'Project Manager' : prov(ss).name;
   const sub = ss.kind==='pm' ? `${prov(ss).name} · ${modelName(ss)}` : `${modelName(ss)} · sesión directa`;
-  return `<div class="a-head">${plogo(ss.provider)}<b>${name}</b><span>${esc(sub)}</span><span>·</span><span class="num">${esc(b.time)}</span></div>`;
+  return `<div class="a-head">${plogo(ss.provider)}<b>${esc(name)}</b><span>${esc(sub)}</span><span>·</span><span class="num">${esc(b.time)}</span></div>`;
 }
 function renderPart(p, key, s){
   if (p.h) return `<h2>${p.h}</h2>`;
@@ -860,7 +860,7 @@ function renderPart(p, key, s){
   if (p.code) return `<div class="code"><div class="code-h"><span>${esc(p.code.name)}</span><button class="ib" data-act="copy" data-copy="code" aria-label="Copiar código" style="height:22px">${icon('copy')}<span style="font-size:11.5px">Copiar</span></button></div><pre>${p.code.src}</pre></div>`;
   if (p.tools){
     const open = S.open[key] ?? !!p.tools.open;
-    return `<div class="tools ${open?'open':''}"><button class="tools-sum" data-act="toggletools" data-k="${key}" aria-expanded="${open}">${icon('chev','chev')}<span>${esc(p.tools.sum)}</span>${p.tools.running?'<span class="state-shape st-run" style="margin-left:4px"></span>':''}</button>
+    return `<div class="tools ${open?'open':''}"><button class="tools-sum" data-act="toggletools" data-k="${esc(key)}" aria-expanded="${open}">${icon('chev','chev')}<span>${esc(p.tools.sum)}</span>${p.tools.running?'<span class="state-shape st-run" style="margin-left:4px"></span>':''}</button>
       <div class="tools-list">${p.tools.items.map(([k,v,o,d])=>`<div class="tool-row">${icon(toolIcon(k))}<span>${esc(v)}</span><span class="obj" title="${esc(o)}">${esc(o)}</span><span class="dur">${esc(d)}</span></div>`).join('')}
       ${(p.tools.blocks||[]).map((bl,bi)=>cmdBlock(bl, key+'-b'+bi)).join('')}</div></div>`;
   }
@@ -873,7 +873,7 @@ function renderPart(p, key, s){
 }
 function cmdBlock(bl, key){
   const col = S.open[key]===false;
-  return `<div class="cmdblock ${col?'collapsed':''}"><div class="cmd-h" data-act="togglecmd" data-k="${key}" role="button" tabindex="0" aria-expanded="${!col}">${icon('term')}<code>${esc(bl.cmd)}</code><span class="mono" style="font-size:11px">${esc(bl.cwd)}</span><span class="exit ${bl.exit?'bad':''}">${bl.exit==null?'en curso':'salida '+bl.exit}</span><span class="num">${esc(bl.dur||'')}</span><button class="ib" data-act="copy" data-copy="cmd" data-text="${esc(bl.cmd)}" aria-label="Copiar comando" style="height:20px">${icon('copy')}</button></div><div class="cmd-out">${esc(bl.out)}</div></div>`;
+  return `<div class="cmdblock ${col?'collapsed':''}"><div class="cmd-h" data-act="togglecmd" data-k="${esc(key)}" role="button" tabindex="0" aria-expanded="${!col}">${icon('term')}<code>${esc(bl.cmd)}</code><span class="mono" style="font-size:11px">${esc(bl.cwd)}</span><span class="exit ${bl.exit?'bad':''}">${bl.exit==null?'en curso':'salida '+esc(bl.exit)}</span><span class="num">${esc(bl.dur||'')}</span><button class="ib" data-act="copy" data-copy="cmd" data-text="${esc(bl.cmd)}" aria-label="Copiar comando" style="height:20px">${icon('copy')}</button></div><div class="cmd-out">${esc(bl.out)}</div></div>`;
 }
 function taskShape(t){ const m = {'Aceptada':'done','Entregada':'done','Pendiente de revisión':'perm','Esperando permiso':'perm','Ejecutando':'run','Bloqueada':'block','En cola':'idle','Pausada':'pause','Preparada':'idle','Fallida':'fail'}; return stateShape(m[t.state]||'idle'); }
 

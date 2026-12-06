@@ -407,7 +407,7 @@ pub fn accept_invite(
     if now > expires_at {
         return Err("remote_invite_expired: la invitación caducó (máximo 5 minutos)".into());
     }
-    if fingerprint != expected_fingerprint.trim() {
+    if !ct_eq(fingerprint.as_bytes(), expected_fingerprint.trim().as_bytes()) {
         return Err("remote_host_fingerprint_mismatch: huella criptográfica del host no coincide".into());
     }
     tx.execute("UPDATE remote_invites SET consumed_at = ?2 WHERE id = ?1", params![invite_id, now])

@@ -922,4 +922,45 @@ mod host_tests {
         assert_eq!(get_setting(&conn, "runtime.host-id").unwrap().as_deref(), Some(non_rfc));
         assert_eq!(super::session(&conn, session.id).unwrap().unwrap().provider_session, "native");
     }
+
+    #[test]
+    fn h0_v3_to_v4_migration_creates_0600_backup_restores_and_is_idempotent() {
+        let dir = std::env::temp_dir().join(format!("filigranas-v3v4-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("profile.db");
+        // 1. Crear BD real en disco simulando una instalación existente v3 (con tablas engineering ya creadas).
+        let conn = open(&file).unwrap();
+        set_setting(&conn, "sentinel", "keep-me-v3").unwrap();
+        conn.pragma_update(None, "user_version", 3).unwrap();
+        drop(conn);
+
+        // 2. Reabrir: debe migrar atómicamente v3 -> v4, crear backup pre-v4 con 0o600 y preservar datos.
+        let conn = open(&file).unwrap();
+        let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        let busy_to: i64 = conn.query_row("PRAGMA busy_timeout", [], |r| r.get(0)).unwrap();
+        assert_eq!(ver, SCHEMA_VERSION);
+        assert_eq!(busy_to, 5000);
+        assert_eq!(get_setting(&conn, "sentinel").unwrap().as_deref(), Some("keep-me-v3"));
+        drop(conn);
+
+        // 3. Verificar que existe el backup pre-v4, sus permisos Unix 0o600 y que puede restaurarse íntegramente.
+        let backups: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok().map(|e| e.path()))
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.contains(".pre-v4-")))
+            .collect();
+        assert_eq!(backups.len(), 1, "debe crearse exactamente una copia pre-v4");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(&backups[0]).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600, "la copia de seguridad debe tener permisos 0o600");
+        }
+        let restored_path = dir.join("restored.db");
+        std::fs::copy(&backups[0], &restored_path).unwrap();
+        let restored = open(&restored_path).unwrap();
+        assert_eq!(get_setting(&restored, "sentinel").unwrap().as_deref(), Some("keep-me-v3"));
+        drop(restored);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

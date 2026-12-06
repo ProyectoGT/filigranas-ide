@@ -145,6 +145,9 @@ fn check_mount_path_str(raw: &str) -> CmdResult<()> {
         || lower.starts_with("/var/run/")
         || lower == "/private/var/run"
         || lower.starts_with("/private/var/run/")
+        || lower.contains("/.aws")
+        || lower.contains("/.kube")
+        || lower.contains("/.gnupg")
         || lower.contains("filigranas.db")
     {
         return Err("sandbox_mount_forbidden: ruta del sistema o base de datos interna bloqueada".into());
@@ -167,7 +170,10 @@ pub fn validate_sandbox_mount(raw_path: &str) -> CmdResult<()> {
     if trimmed.starts_with('-') || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
         return Err("sandbox_mount_forbidden: prefijo de flag o caracteres de control prohibidos".into());
     }
-    let path_part = trimmed.strip_suffix(":ro").unwrap_or(trimmed);
+    let path_part = trimmed
+        .strip_suffix(":ro")
+        .or_else(|| trimmed.strip_suffix(":rw"))
+        .unwrap_or(trimmed);
     if Path::new(path_part)
         .components()
         .any(|c| matches!(c, std::path::Component::ParentDir))
@@ -175,10 +181,26 @@ pub fn validate_sandbox_mount(raw_path: &str) -> CmdResult<()> {
         return Err("sandbox_mount_forbidden: traversal '..' no permitido en montajes".into());
     }
     check_mount_path_str(path_part)?;
-    // Resolver symlinks si el destino existe en disco y revalidar el destino real.
-    if let Ok(canon) = std::fs::canonicalize(path_part) {
-        if let Some(canon_str) = canon.to_str() {
-            check_mount_path_str(canon_str)?;
+    // Resolver symlinks recorriendo el ancestro existente más profundo (cubre `<symlink>/hijo_inexistente`).
+    let mut existing = std::path::PathBuf::from(path_part);
+    let mut tail = Vec::new();
+    while !existing.exists() {
+        let Some(name) = existing.file_name().map(|n| n.to_owned()) else {
+            break;
+        };
+        tail.push(name);
+        if !existing.pop() {
+            break;
+        }
+    }
+    if existing.exists() {
+        if let Ok(mut canon) = std::fs::canonicalize(&existing) {
+            for seg in tail.into_iter().rev() {
+                canon.push(seg);
+            }
+            if let Some(canon_str) = canon.to_str() {
+                check_mount_path_str(canon_str)?;
+            }
         }
     }
     Ok(())
@@ -203,6 +225,7 @@ pub fn register_sandbox(
     if ws.is_empty() || host_id.trim().is_empty() {
         return Err("hostId y workspaceId son obligatorios para registrar un sandbox".into());
     }
+    validate_sandbox_mount(project)?;
     for m in mounts {
         validate_sandbox_mount(m)?;
     }
@@ -484,6 +507,7 @@ pub async fn sandbox_exec(
     command: Vec<String>,
 ) -> CmdResult<SandboxExecOutput> {
     tauri::async_runtime::spawn_blocking(move || {
+        let runtime_id = validate_runtime_id(&runtime_id)?;
         if command.is_empty() {
             return Err("comando vacío para sbx exec".into());
         }
@@ -868,6 +892,9 @@ mod tests {
             let link = dir.join("innocent-mount");
             std::os::unix::fs::symlink("/etc", &link).unwrap();
             assert!(validate_sandbox_mount(&link.to_string_lossy()).is_err());
+            // También debe bloquear un hijo inexistente bajo un symlink hacia `/etc`.
+            let nested = link.join("future-child.conf");
+            assert!(validate_sandbox_mount(&nested.to_string_lossy()).is_err());
             let _ = std::fs::remove_dir_all(&dir);
         }
     }
