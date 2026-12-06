@@ -643,6 +643,18 @@ fn frontmatter(text: &str) -> (Option<String>, Option<String>) {
     (name, description)
 }
 
+/// Campos del frontmatter que una skill no puede usar para cambiar permisos,
+/// herramientas, hooks, servidores MCP ni modelo (OA §6.1, OA-T09). La importación
+/// los ignora (nunca se leen) y los avisa.
+pub const IGNORED_FIELDS: [&str; 8] = ["tools", "allowed-tools", "disallowed-tools", "permissions", "permission-mode", "hooks", "mcp", "model"];
+
+pub fn ignored_fields(text: &str) -> Vec<&'static str> {
+    let Some(rest) = text.strip_prefix("---") else { return Vec::new() };
+    let head = rest.split("\n---").next().unwrap_or("");
+    let keys: BTreeSet<String> = head.lines().filter_map(|l| l.split_once(':')).map(|(k, _)| k.trim().to_ascii_lowercase()).collect();
+    IGNORED_FIELDS.into_iter().filter(|f| keys.contains(*f) || keys.iter().any(|k| k.starts_with(&format!("{f}.")))).collect()
+}
+
 /// Importa una carpeta local con `SKILL.md`. No sigue enlaces ni ejecuta nada.
 pub fn import_local(store: &Path, dir: &Path) -> CmdResult<Manifest> {
     let entry_path = dir.join("SKILL.md");
@@ -1366,7 +1378,13 @@ pub async fn extensions_import(app: AppHandle, source: String, reference: Option
             import_local(&store, Path::new(&source))?
         };
         let state = app.state::<crate::AppState>();
-        record_install(&*state.db.lock().map_err(err)?, &m, "import")?;
+        let conn = state.db.lock().map_err(err)?;
+        record_install(&conn, &m, "import")?;
+        let entry = m.files.iter().find(|f| f.kind == "entry").and_then(|f| read_verified(&version_dir(&store, &m), f).ok()).unwrap_or_default();
+        let ignored = ignored_fields(&entry);
+        if !ignored.is_empty() {
+            log(&conn, &m.id, "import-warning", &format!("campos ignorados: {}", ignored.join(", "))).map_err(err)?;
+        }
         Ok(m.id)
     }).await.map_err(err)?
 }
