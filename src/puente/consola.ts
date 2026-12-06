@@ -7,7 +7,7 @@ import {
   C6,
   activeSessions,
   activeWorkForSession,
-  currentAttentionItems,
+
   pad2,
   persistLastDrawer,
   projectDecisionCount,
@@ -23,6 +23,7 @@ import {
 } from './estado6';
 import { rutaDe } from './modelo';
 import { trasPintar } from './ciclo';
+import { PULSO, urgentInterventions } from './evolucion6';
 import { posicionarPanelNotificaciones } from './notificaciones';
 
 const STL: Record<string, string> = {
@@ -43,8 +44,8 @@ const RIGOR_DESC = [
   'Criterios, plan breve, tests y revisión según riesgo.',
   'Riesgos, ADR, pruebas negativas y revisión independiente antes de aceptar.',
 ];
-const AUTO_LABELS = ['Supervisada', 'Delegada', 'Amplia'];
-const AUTO_DESC = [
+export const AUTO_LABELS = ['Supervisada', 'Delegada', 'Amplia'];
+export const AUTO_DESC = [
   'Nada empieza sin tu visto bueno: ni tests automáticos ni cambios ordinarios.',
   'Permite cambios ordinarios y pruebas en su ámbito. Críticos, alcance y entrega te esperan.',
   'Encadena el plan aprobado con menor fricción. Nunca publica sin aprobación.',
@@ -62,7 +63,7 @@ let focusedKnob: 'autonomia' | 'rigor' | 'presupuesto' = 'autonomia';
 let knobDrag: { k: 'autonomia' | 'rigor' | 'presupuesto'; y: number; v: number; moved: boolean } | null = null;
 let knobWheelAt = 0;
 
-function autonomyIndex(policy: { allowOrdinaryChanges?: boolean; allowTests?: boolean; requireApprovalForCritical?: boolean; paused?: boolean; revokedAt?: number | null } | null): number {
+export function autonomyIndex(policy: { allowOrdinaryChanges?: boolean; allowTests?: boolean; requireApprovalForCritical?: boolean; paused?: boolean; revokedAt?: number | null } | null): number {
   if (!policy || policy.revokedAt != null || policy.paused) return 0;
   if (policy.allowOrdinaryChanges && policy.allowTests && !policy.requireApprovalForCritical) return 2;
   if (policy.allowOrdinaryChanges || policy.allowTests) return 1;
@@ -419,7 +420,7 @@ export function renderConsoleHtml(): string {
   const allRun = runningSessions();
   const projRun = runningSessions(S.project);
   const waitN = waitingSessions().length;
-  const attn = currentAttentionItems();
+  const attn = urgentInterventions();
   const al = realAlerts();
   const halted = C6.autoPaused === true;
   const obj = objectiveSummary(S.project);
@@ -430,7 +431,7 @@ export function renderConsoleHtml(): string {
   const lampLabel = attn.length
     ? `${attn.length} ${attn.length === 1 ? 'intervención' : 'intervenciones'}`
     : 'Nada te espera';
-  const lamp = `<button type="button" class="cn-attn ${attn.length ? 'on' : ''} ${al.length ? 'alert' : ''}" data-act="attn" aria-haspopup="dialog" aria-expanded="${!!S.attnOpen}" aria-controls="attnpop" aria-label="Atención: ${esc(lampLabel)}" title="Atención · ${esc(lampLabel)}"><span class="lamp" aria-hidden="true"></span><span class="cn-at">${esc(lampLabel)}</span></button>`;
+  const lamp = `<button type="button" class="cn-attn ${attn.length ? 'on' : ''} ${al.length ? 'alert' : ''}" data-act="evopulso" aria-haspopup="dialog" aria-expanded="${PULSO.open}" aria-label="Pulso: ${esc(lampLabel)}" title="Pulso · ${esc(lampLabel)} · ⌘."><span class="lamp" aria-hidden="true"></span><span class="cn-at">${esc(lampLabel)}</span></button>`;
 
   const compact = C6.barra === 'cinta' || (C6.focus && S.dest === 'workbench');
   if (compact) {

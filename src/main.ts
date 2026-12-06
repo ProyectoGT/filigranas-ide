@@ -49,6 +49,7 @@ import { montarTira } from './puente/tira';
 import { montarFocus } from './puente/focus';
 import { montarConsolidacion6 } from './puente/consolidacion6';
 import { montarAjustes6 } from './puente/ajustes6';
+import { montarEvolucion6 } from './puente/evolucion6';
 
 const html = document.documentElement;
 const ua = navigator.userAgent;
@@ -122,6 +123,7 @@ async function arrancar() {
   montarFocus();
   montarConsolidacion6();
   montarAjustes6();
+  montarEvolucion6();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {

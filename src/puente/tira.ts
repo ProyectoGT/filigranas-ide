@@ -23,7 +23,7 @@ const MODES: [EngineeringMode, string, string, string][] = [
   ['engineering', 'Ingeniería', 'gate', 'Especificación, plan, evidencia y aceptación'],
 ];
 
-const PHASES: [string, string][] = [
+export const PHASES: [string, string][] = [
   ['intencion', 'Intención'],
   ['alcance', 'Alcance'],
   ['plan', 'Plan'],

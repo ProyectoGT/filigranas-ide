@@ -3,9 +3,12 @@
 import { listen } from '@tauri-apps/api/event';
 import { api, sessions as sesionesApi, type HomeActivityItem, type HomeSummary, type RecentSession } from '../ipc';
 import { permissionJournal } from '../permissionJournal';
-import { pintarPronto } from './ciclo';
-import { accionDirecta, decisiones, elegirAlternativas, lineaNovedades } from '../inicioVista';
-import { M, alCambiarModelo, cuando, esPm, idPm, idSesion, numSesion, sesionCore } from './modelo';
+import { pintarPronto, trasPintar } from './ciclo';
+import { C6, activeWorkForSession, projectState } from './estado6';
+import { ivRow, urgentInterventions } from './evolucion6';
+import { PHASES, computePhaseIndex } from './tira';
+import { elegirAlternativas } from '../inicioVista';
+import { M, alCambiarModelo, cuando, esPm, idPm, idSesion, numSesion, rutaDe, sesionCore } from './modelo';
 
 const H = {
   resumen: new Map<string, HomeSummary>(),
@@ -81,7 +84,12 @@ async function cargarCita(sid: string) {
 
 // ── Te esperan ──────────────────────────────────────────────────────────
 
-function atencion() {
+/** Resumen y sesiones recientes de un proyecto, para el selector de proyectos. */
+export const resumenDe = (ruta: string) => H.resumen.get(ruta) ?? null;
+export const actividadDe = (ruta: string) => H.actividad.filter((a) => a.project === ruta);
+export const recientesDe = (ruta: string) => H.recientes.filter((r) => r.project === ruta && !r.closed);
+
+export function atencion() {
   const a: any[] = [];
   for (const s of Object.values(S.sessions as Record<string, any>)) {
     if (S.archived[s.id]) continue;
@@ -221,7 +229,7 @@ export function montarInicio() {
     return 'Inactivo';
   };
 
-  window.renderHome = renderHome;
+  montarInicio6();
   // La lámina del telar ya no está en el inicio; el ciclo del Artifact la sigue llamando.
   window.drawPlate = () => {};
 
@@ -230,88 +238,168 @@ export function montarInicio() {
 }
 
 
-// ── Composición: retomar a la izquierda, «Te esperan» a la derecha ───────
+// ── Inicio VI: dónde lo dejaste, qué te necesita, qué podemos hacer ──────
+// Marcado de evolucion3.js §13; todo derivado del núcleo.
 
-const HILO = 'M-10 80C150 60 330 92 500 74S830 58 1010 76';
-const firma = () => `<h1 class="h5-sign" data-act="reweave" title="Doble clic: otro tejido"><span>filigranas</span><svg class="mh-thread back" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true"><path class="mt" d="${HILO}"/></svg><svg class="mh-thread front" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true"><path class="mt-s" d="${HILO}"/><path class="mt" d="${HILO}"/><path class="mt-l" d="${HILO}"/><circle class="mt-k" cx="502" cy="74" r="4.5"/></svg></h1>`;
+const MODOS6: [string, string, string, string][] = [
+  ['exploracion', 'exploration', 'Exploración', 'flask'],
+  ['directo', 'direct', 'Directo', 'bolt'],
+  ['ingenieria', 'engineering', 'Ingeniería', 'gate'],
+];
 
-const forma = (ic: string) => ic === 'lock' ? 'perm' : ic === 'warn' ? 'fail' : ic === 'pause' ? 'pause' : ic === 'pr' ? 'block' : 'done';
-
-function itemEspera(x: any) {
-  const { stateShape } = window;
-  const accion = accionDirecta(x);
-  const cuandoFue = x.at ? hace(x.at) : '';
-  const cabeza = `<button class="drow" data-act="${x.act}" data-id="${esc(x.id)}" data-project="${esc(x.project ?? '')}">${stateShape(forma(x.icon))}<span class="tx"><b>${esc(x.t)}</b><span>${esc(x.s ?? '')}</span></span>${cuandoFue ? `<span class="num h5-t">${esc(cuandoFue)}</span>` : icon('chev')}</button>`;
-  if (accion === 'permiso') {
-    const pend = x.perm.state === 'requesting';
-    // `section.perm[data-perm]` es lo que buscan `permallow` y `permdeny` del Workbench.
-    return `<article class="h5-item">${cabeza}<section class="perm h5-perm" data-perm="${esc(x.perm.id)}" data-session="${esc(x.id)}" data-request="${esc(x.perm.requestId)}" aria-label="Decisión de permiso">${x.code ? `<code class="h5-code">${esc(x.code)}</code>` : ''}<div class="h5-acts"><button class="btn sm primary ${pend ? 'pending' : ''}" data-act="iniciopermallow" ${pend ? 'disabled' : ''}>${pend ? '<span class="spin"></span> Solicitando…' : 'Permitir una vez'}</button><button class="btn sm" data-act="iniciopermdeny" ${pend ? 'disabled' : ''}>Rechazar</button></div></section></article>`;
-  }
-  if (accion === 'reanudar') {
-    const pend = S.hilos.pending[x.id] === 'resuming';
-    return `<article class="h5-item">${cabeza}<div class="h5-acts"><button class="btn sm" data-act="inicioresume" data-id="${esc(x.id)}" ${pend ? 'disabled' : ''}>${pend ? 'Retomando…' : 'Reanudar'}</button></div></article>`;
-  }
-  return `<article class="h5-item">${cabeza}</article>`;
+/** Modalidad que Filigranas propone para una intención, y por qué. Eliges tú. */
+export function suggestMode(t: string): [string, string] | null {
+  const x = t.toLowerCase(); if (!x.trim()) return null;
+  if (/(permis|auth|autentic|migraci|secret|despleg|borrar|datos|esquema|pago)/.test(x)) return ['ingenieria', 'Toca autorización, datos o despliegue · perfil Crítico propuesto'];
+  if (/(investig|explor|prototip|idea|compar|¿|\?|probar si|y si)/.test(x)) return ['exploracion', 'Es una pregunta abierta · los resultados quedan como hipótesis'];
+  if (/(funcionalidad|replante|refactor|nuevo proyecto|módulo|integraci)/.test(x)) return ['ingenieria', 'Cambio relevante · conviene alcance y criterios · perfil Estándar'];
+  return ['directo', 'Cambio acotado · verificación proporcional, sin documentación extra'];
 }
 
-function filaRetoma(id: string) {
-  const { medal, stateShape, sessState } = window;
-  const s = S.sessions[id]; const st = sessState(s);
-  const rec = H.recientes.find((r) => idDeReciente(r) === id);
-  const titulo = s.kind === 'pm' ? `Project Manager · ${nombreProyecto(s.project)}` : s.title;
-  const sub = [nombreProyecto(s.project), s.branch].filter(Boolean).join(' · ');
-  return `<button class="loom-r h5-row" data-act="session" data-id="${esc(id)}">${medal(s.provider, st === 'run' ? 'run' : null, 22)}<span class="tx"><b>${esc(titulo)}</b><span class="mono">${esc(sub)}</span></span>${stateShape(st)}<span class="num h5-t">${esc(rec ? hace(rec.lastActiveMs) : s.last ?? '')}</span></button>`;
+const LOGK: Record<HomeActivityItem['kind'], [string, string]> = {
+  task_done: ['accept', 'check'], task_failed: ['fail', 'warn'], run_completed: ['evid', 'check'],
+  run_failed: ['fail', 'warn'], review: ['decision', 'diamond'], delivery: ['deliver', 'pr'],
+};
+
+const I6 = { intent: '', since: Number(store.get('c6.homeSeen')) || 0 };
+const modo6 = (k: string) => MODOS6.find((m) => m[0] === k)!;
+const sugHtml = (sm: [string, string] | null) => sm
+  ? `<span class="pill">${icon(modo6(sm[0])[3])}${modo6(sm[0])[2]}</span><span>${esc(sm[1])}</span>`
+  : '<span class="dim">Filigranas propondrá la modalidad y te dirá por qué. Eliges tú.</span>';
+
+const DIAS6 = ['DOMINGO', 'LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES', 'SÁBADO'];
+const hhmm6 = (d = new Date()) => `${dos(d.getHours())}:${dos(d.getMinutes())}`;
+
+/** Ideas a partir de lo que de verdad pasa: CI rojo, revisiones y sesiones en pausa. */
+function ideas(): [string, string, string, string][] {
+  const out: [string, string, string, string][] = [];
+  for (const p of PROJECTS) {
+    const r = H.resumen.get(p.ruta);
+    if (r?.ci?.checksState === 'failure') out.push(['bolt', 'Arreglar', `el CI de #${r.ci.number} en ${p.name}`, `Arregla el CI que falla en #${r.ci.number} de ${p.name}`]);
+  }
+  for (const r of H.recientes) {
+    if (out.length >= 2) break;
+    if (!r.paused || r.closed) continue;
+    out.push(['flask', 'Retomar', `${r.name} en ${nombreProyecto(M.pid.get(r.project) ?? '')}`, `Retoma «${r.name}» donde se quedó`]);
+  }
+  out.splice(2);
+  out.push(['plus', 'Crear', 'un proyecto desde una intención', 'Nuevo proyecto: ']);
+  return out;
 }
 
-function renderHome() {
-  const { stateShape, sessState } = window;
-  const a = atencion();
+function renderHome6() {
+  const { sessState } = window;
+  const iv = urgentInterventions();
+  const run = Object.values(S.sessions as Record<string, any>).filter((x) => !S.archived[x.id] && sessState(x) === 'run').length;
   const sid = sesionPrincipal();
   const s = sid ? S.sessions[sid] : null;
-  const draft = sid ? S.drafts[sid] : null;
-  const focoNombre = s ? nombreProyecto(s.project) : '';
-  const running = Object.values(S.sessions as Record<string, any>).filter((x) => sessState(x) === 'run');
-  const otras = elegirAlternativas(H.recientes.filter((r) => !r.closed).map(idDeReciente), sid, (id) => !!S.sessions[id] && !S.archived[id]);
   if (sid) void cargarCita(sid);
-  const cita = sid ? H.cita.get(sid) : '';
   const ahora = new Date();
-  const p = s ? PROVIDERS[s.provider] : null;
-  const modelo = s && p ? (p.models.find((m: any) => m.id === s.model) || {}).n : '';
-  const lead = s ? `
-          <div class="kicker">${stateShape(S.streams[s.id] ? 'run' : 'idle')} Continúa donde lo dejaste${s.last ? ` · ${esc(s.last)}` : ''}</div>
-          <h2>${esc(s.kind === 'pm' ? `Project Manager · ${focoNombre}` : s.title)}</h2>
-          ${cita ? `<p class="stand">«${esc(cita)}»</p>` : ''}
-          <div class="row-meta"><span>${plogo(s.provider)} ${esc(p?.name ?? '')}${modelo ? ` · ${esc(modelo)}` : ''}</span>${s.branch ? `<span>${icon('branch')} ${esc(s.branch)}</span>` : ''}${s.wt ? `<span>${esc(s.wt)}</span>` : ''}${draft ? `<span class="h5-draft">${icon('edit')} borrador sin enviar</span>` : ''}</div>
-          <div class="lead-go"><button class="continue-action" data-act="continue" data-fid="continue"><span>Continuar</span><span class="continue-arrow" aria-hidden="true">→</span></button><span class="lead-note">La conversación, sus terminales y Hilos vuelven tal como estaban.</span></div>` : `
-          <div class="kicker">${stateShape('idle')} Todavía no hay conversaciones</div>
-          <h2>Empieza por un proyecto</h2>
-          <p class="stand">Abre un proyecto y escribe a su Project Manager: él reparte el trabajo en sesiones.</p>
-          <div class="lead-go"><button class="continue-action" data-act="continue" data-fid="continue"><span>Empezar</span><span class="continue-arrow" aria-hidden="true">→</span></button></div>`;
-  const grupos = Object.entries(a.reduce((m: Record<string, any[]>, x) => ((m[x.proj] = m[x.proj] || []).push(x), m), {}));
-  const proyectos = PROJECTS.concat(S.extraProjects);
-  return `<div class="home4 home5" data-scroll="home">
-    <div class="h5-in">
-      <header class="h5-mast">
-        ${firma()}
-        <div class="h5-date"><span>Cuaderno de trama · nº ${diaDelAno(ahora)}</span><span>${fechaLarga(ahora)} · <span class="num">${dos(ahora.getHours())}:${dos(ahora.getMinutes())}</span> · ${running.length} ${running.length === 1 ? 'sesión' : 'sesiones'} en marcha</span></div>
-      </header>
-      <div class="mh-rule"><span>Trabajo continuo</span><i></i><span>${esc(decisiones(a.length))}</span></div>
-      <div class="h5-grid">
-        <section class="h5-resume" aria-label="Continúa donde lo dejaste">
-          <article class="h4-lead h5-lead">${lead}</article>
-          ${otras.length ? `<div class="h5-also"><h3>O retoma</h3>${otras.map(filaRetoma).join('')}</div>` : ''}
-        </section>
-        <aside class="h4-wait h5-wait" aria-label="Te esperan">
-          <h3>Te esperan <span class="num">${a.length}</span></h3>
-          ${grupos.map(([pn, items]) => `<div class="grp-label">${esc(pn)}</div>${items.map(itemEspera).join('')}`).join('') || '<p class="h5-calm">Nada requiere tu intervención. El telar sigue solo.</p>'}
-          <p class="h5-since">${icon('clock')}<span><span class="h5-since-k">Mientras no mirabas</span> ${esc(lineaNovedades(H.actividad))}${H.actividad[0] ? ` · <span class="num">${esc(cuando(H.actividad[0].timestampMs))}</span>` : ''}</span>${H.actividad.length ? '<button class="lnk" data-act="go" data-dest="actividad">ver actividad</button>' : ''}</p>
-        </aside>
-      </div>
-      <section class="h5-index" aria-label="Proyectos y artefactos">
-        <div class="h5-ix"><h3>Proyectos</h3><div class="h5-chips">${proyectos.map((x: any) => `<span class="h5-chip" data-act="openproj" data-id="${esc(x.id)}" data-ctx="project" role="button" tabindex="0" aria-label="Abrir ${esc(x.name)}" title="${esc(x.path ?? '')}${x.state ? ` · ${esc(x.state)}` : ''}">${x.stale ? stateShape('fail') : x.branch ? icon('branch') : icon('folder')}<b>${esc(x.name)}</b>${x.state && x.state !== 'Al día' && x.state !== 'Sin sesiones' ? `<i>${esc(x.state)}</i>` : ''}</span>`).join('')}<button class="lnk" data-act="openfolder">Abrir carpeta…</button><button class="lnk" data-act="clone">Clonar…</button></div></div>
-        ${ARTIFACTS.length ? `<div class="h5-ix"><h3>Artefactos</h3><div class="h5-chips">${ARTIFACTS.slice(0, 4).map((x: any) => `<button class="h5-chip" data-act="openart" data-id="${esc(x.id)}" data-src="art-${x.id}" aria-label="${esc(x.title)} · ${esc(x.kind)} ${esc(x.ver)}">${icon('file')}<b>${esc(x.title)}</b><i>${esc(x.kind)} · ${esc(x.ver)}</i></button>`).join('')}</div></div>` : ''}
-      </section>
-      <footer class="h4-colophon"><span>Compuesto en grafito sobre papel mineral</span><i></i><span>${plural(PROJECTS.length, 'proyecto', 'proyectos')} · ${plural(M.catalogo.length, 'sesión', 'sesiones')}</span></footer>
-    </div>
-  </div>`;
+  const halted = C6.autoPaused === true;
+
+  let where = '';
+  if (s) {
+    const pname = nombreProyecto(s.project);
+    const work = activeWorkForSession(sid);
+    const pst = projectState(rutaDe(s.project));
+    const snap = pst?.snap ?? null; const gate = pst?.gate ?? null;
+    const o = work || snap?.contract ? {
+      task: work ? `OBJ-${work.id}` : `ESP-${snap!.contract!.id}`,
+      title: work?.objective || snap?.contract?.title || s.title,
+    } : null;
+    let phase = '';
+    if (o) {
+      const total = gate?.counters.totalCriteria ?? (snap?.counters.totalCriteria ?? 0);
+      const passed = gate?.counters.passed ?? 0;
+      const pi = computePhaseIndex({
+        hasContract: !!snap?.contract, hasActiveRevision: !!snap?.activeRevision, totalCriteria: snap?.counters.totalCriteria ?? 0,
+        running: Object.values(S.sessions as Record<string, any>).filter((x) => x.project === s.project && sessState(x) === 'run').length,
+        gatePassed: passed, gateTotal: total, gateDeliverable: !!gate?.deliverable, workState: work?.state ?? null,
+      });
+      const [ost, oled] = gate?.deliverable ? ['listo', 'ok'] : gate?.gateStatus === 'blocked' ? ['bloqueado', 'bad'] : work?.state === 'review' ? ['en revisión', 'dec'] : ['en curso', 'run'];
+      phase = `<span class="h6-phase">${PHASES.map(([, l], j) => `<i class="${j < pi ? 'done' : j === pi ? 'now' : ''}" title="${l}"></i>`).join('')}<span>${PHASES[Math.min(pi, 5)][1]}${total ? ` · ${passed}/${total} condiciones` : ''} · <span class="h6-st st-${oled}">${ost}</span></span></span>`;
+    }
+    const cita = H.cita.get(sid!) || '';
+    const quien = s.kind === 'pm' ? 'Project Manager' : PROVIDERS[s.provider]?.name ?? '';
+    const draft = String(S.drafts[sid!] || '').replace(/\[imagen \d+\]/g, '▣').trim();
+    where = `<button class="h6-resume" data-act="e3resume" data-id="${esc(sid)}"><span class="h6-path mono">${esc(pname)} › ${o ? `${esc(o.task)} › ` : ''}${esc(s.kind === 'pm' ? 'Project Manager' : s.title)}</span>
+          <b>${esc(o ? o.title : s.kind === 'pm' ? `Project Manager · ${pname}` : s.title)}</b>
+          ${phase}
+          ${cita ? `<span class="h6-last"><span class="mono">${esc(quien)}${s.last ? ` · ${esc(s.last)}` : ''}</span> ${esc(cita)}</span>` : ''}
+          ${draft ? `<span class="h6-draft">Tu borrador sigue ahí, con el cursor donde lo dejaste: «${esc(draft.slice(0, 80))}${draft.length > 80 ? '…' : ''}»</span>` : ''}
+          <span class="h6-go"><span>Continuar</span><kbd>↩</kbd></span></button>`;
+  } else {
+    where = `<button class="h6-resume" data-act="continue"><span class="h6-path mono">Sin conversaciones todavía</span><b>Empieza por un proyecto</b><span class="h6-last">Abre un proyecto y escribe a su Project Manager: él reparte el trabajo en sesiones.</span><span class="h6-go"><span>Empezar</span><kbd>↩</kbd></span></button>`;
+  }
+
+  const nuevos = H.actividad.filter((a) => a.timestampMs > I6.since);
+  const feed = (nuevos.length ? nuevos : H.actividad.slice(0, 3)).slice(0, 5);
+  const otras = elegirAlternativas(H.recientes.filter((r) => !r.closed).map(idDeReciente), sid, (id) => !!S.sessions[id] && !S.archived[id]);
+  const recents = otras.map((id) => {
+    const x = S.sessions[id]; const rec = H.recientes.find((r) => idDeReciente(r) === id);
+    const d = [rec ? hace(rec.lastActiveMs) : x.last, rec?.paused ? 'se puede reanudar' : rec?.running ? 'en marcha' : ''].filter(Boolean).join(' · ');
+    return `<li><button data-act="session" data-id="${esc(id)}"><span class="mono">${esc(nombreProyecto(x.project))}</span><b>${esc(x.kind === 'pm' ? 'Project Manager' : x.title)}</b><small>${esc(d)}</small></button></li>`;
+  }).join('');
+
+  const sm = suggestMode(I6.intent);
+  const pcur = PROJECTS.find((p) => p.id === S.project) ?? PROJECTS[0];
+  return `<div class="home6" data-backlit><div class="h6-in">
+    <p class="h6-date mono">${DIAS6[ahora.getDay()]} ${ahora.getDate()} DE ${MESES[ahora.getMonth()].toUpperCase()} · ${hhmm6(ahora)} · ${C6.online ? 'LOCAL' : 'SIN RED'} · ${run} EN MARCHA${halted ? ' · DETENIDO' : ''}</p>
+    <div class="h6-grid">
+      <section class="h6-q h6-where amp"><h2 class="h6-h"><span class="mono">01</span>Dónde lo dejaste</h2>
+        ${where}
+        ${feed.length ? `<h6 class="h6-sub">${nuevos.length ? 'Desde tu última visita' : 'Lo último'}</h6>
+        <ul class="h6-log">${feed.map((e) => { const [k, ic] = LOGK[e.kind] ?? ['info', 'clock']; return `<li class="k-${k}">${icon(ic)}<span class="mono">${esc(hhmm6(new Date(e.timestampMs)))}</span><span>${esc(e.detail ? `${e.title} · ${e.detail}` : e.title)}</span></li>`; }).join('')}</ul>` : ''}
+        ${recents ? `<ul class="h6-rec">${recents}</ul>` : ''}</section>
+      <section class="h6-q h6-attn amp"><h2 class="h6-h"><span class="mono">02</span>Qué necesita tu atención</h2>
+        ${iv.length ? iv.slice(0, 4).map(ivRow).join('') + (iv.length > 4 ? `<button class="lnk" data-act="evopulso">${iv.length - 4} más en Pulso</button>` : '') : '<p class="sp-note">Nada te espera. Los agentes pueden seguir solos.</p>'}
+        <p class="h6-quiet mono">${run ? `${run} ${run === 1 ? 'agente sigue' : 'agentes siguen'} sin supervisión · ` : ''}<button class="lnk" data-act="evopulso">Pulso ⌘.</button></p></section>
+      <section class="h6-q h6-now amp"><h2 class="h6-h"><span class="mono">03</span>Qué podemos hacer ahora</h2>
+        <div class="h6-intent"><textarea id="e3-intent" rows="3" placeholder="Describe lo que quieres conseguir: una idea, un fallo, un proyecto nuevo…" aria-label="Intención">${esc(I6.intent)}</textarea>
+          <div class="h6-sugg" aria-live="polite">${sugHtml(sm)}</div>
+          <div class="h6-ia">${pcur ? `<button class="chip-btn" data-act="projmenu">${icon('folder')} ${esc(pcur.name)}</button>` : ''}<span class="grow"></span><button class="btn primary" data-act="e3start" ${sm && pcur ? '' : 'disabled'}>${sm ? `Empezar en ${modo6(sm[0])[2]}` : 'Empezar'}</button></div></div>
+        <ul class="h6-ideas">${ideas().map(([ic, verbo, resto, t]) => `<li><button data-act="e3idea" data-t="${esc(t)}">${icon(ic)}<span><b>${esc(verbo)}</b> ${esc(resto)}</span></button></li>`).join('')}</ul></section>
+    </div></div></div>`;
+}
+
+function montarInicio6() {
+  window.renderHome = renderHome6;
+  ACT.e3resume = (el) => {
+    const id = el?.dataset?.id || sesionPrincipal();
+    if (!id || !S.sessions[id]) { ACT.continue(el); return; }
+    S.project = S.sessions[id].project; S._focus = '#composer';
+    window.go('workbench'); window.selectSession(id);
+  };
+  ACT.e3idea = (el) => {
+    I6.intent = el.dataset.t || ''; render();
+    requestAnimationFrame(() => { const t = document.querySelector<HTMLTextAreaElement>('#e3-intent'); t?.focus(); t?.setSelectionRange(t.value.length, t.value.length); });
+  };
+  ACT.e3start = () => {
+    const sm = suggestMode(I6.intent); if (!sm || !PROJECTS.length) return;
+    const text = I6.intent.trim();
+    window.newSession();
+    const sid = S.session;
+    if (sid) S.drafts[sid] = text;
+    I6.intent = '';
+    toast(`Sesión nueva en ${modo6(sm[0])[2]} · el borrador está listo, no se ha enviado`);
+    ACT.c6mode?.({ dataset: { k: modo6(sm[0])[1] } } as unknown as HTMLElement);
+    render();
+  };
+  document.addEventListener('input', (e) => {
+    const t = e.target as HTMLTextAreaElement | null;
+    if (t?.id !== 'e3-intent') return;
+    I6.intent = t.value; const sm = suggestMode(I6.intent);
+    const box = document.querySelector('.h6-sugg'); const b = document.querySelector<HTMLButtonElement>('[data-act="e3start"]');
+    if (!box || !b) return;
+    box.innerHTML = sugHtml(sm); b.disabled = !sm || !PROJECTS.length; b.textContent = sm ? `Empezar en ${modo6(sm[0])[2]}` : 'Empezar';
+  });
+  addEventListener('keydown', (e) => {
+    if (S.dest === 'inicio' && e.key === 'Enter' && !S.sheet && !(e.target as Element | null)?.closest?.('textarea, input, button, [contenteditable]')) { e.preventDefault(); ACT.e3resume({ dataset: {} } as HTMLElement); }
+  });
+  // «Desde tu última visita»: lo que llegó desde que saliste de Inicio.
+  let dest = S.dest;
+  trasPintar(() => {
+    if (dest === 'inicio' && S.dest !== 'inicio') { I6.since = Date.now(); try { store.set('c6.homeSeen', I6.since); } catch { /* sin almacenamiento */ } }
+    dest = S.dest;
+  });
 }
