@@ -1,0 +1,1603 @@
+{
+  "banco_version": 1,
+  "commit": "oa-h1",
+  "encargos": [
+    {
+      "acierto_tipo": true,
+      "huella": "rust_ts",
+      "id": "R01",
+      "nivel": "medio",
+      "palabra": "corrige",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "f5b99172ed3aca4f486f870c70f02302ac13f16c9116b44670fe9f822f896bbd",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "correccion",
+      "tipo_esperado": "correccion",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 1899,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "rust_ts",
+      "id": "R02",
+      "nivel": "medio",
+      "palabra": "anade",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "48c7d655c05ab88923450ed742b5c968802c3c098912eeec69f9010ff120e825",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "implementacion",
+      "tipo_esperado": "implementacion",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 1900,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "rust_ts",
+      "id": "R03",
+      "nivel": "medio",
+      "palabra": "refactoriza",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "48c7d655c05ab88923450ed742b5c968802c3c098912eeec69f9010ff120e825",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "implementacion",
+      "tipo_esperado": "implementacion",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 1900,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "rust_ts",
+      "id": "R04",
+      "nivel": "maximo",
+      "palabra": "arquitectura",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "high",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "high",
+          "modelo": "fable"
+        },
+        "codex": {
+          "esfuerzo": "low",
+          "modelo": "gpt-6.2-astra"
+        }
+      },
+      "sha256": "d743615d1afdbcc4b048b26bb184469550327fab782168e1a22149e1863fee45",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "arquitectura",
+      "tipo_esperado": "arquitectura",
+      "tokens_extensiones_catalogo": 0,
+      "tokens_turno1_builder_claude": 1026,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "rust_ts",
+      "id": "R05",
+      "nivel": "barato",
+      "palabra": "investiga",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "low",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "low",
+          "modelo": "haiku"
+        },
+        "codex": {
+          "esfuerzo": "low",
+          "modelo": "gpt-6-luna"
+        }
+      },
+      "sha256": "749f632564284cbece89adf49c00d305100c10013e773ca8748bf5f91293cf12",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "investigacion",
+      "tipo_esperado": "investigacion",
+      "tokens_extensiones_catalogo": 0,
+      "tokens_turno1_builder_claude": 1026,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": false,
+      "huella": "rust_ts",
+      "id": "R06",
+      "nivel": "medio",
+      "palabra": null,
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "48c7d655c05ab88923450ed742b5c968802c3c098912eeec69f9010ff120e825",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "implementacion",
+      "tipo_esperado": "revision",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 1900,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "web",
+      "id": "W01",
+      "nivel": "medio",
+      "palabra": "accesibilidad",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "3828232a9bbdbe80af2f96eea68422a2d96baadd134cfa105a84742eed3a33e1",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "frontend",
+      "tipo_esperado": "frontend",
+      "tokens_extensiones_catalogo": 2034,
+      "tokens_turno1_builder_claude": 3059,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "web",
+      "id": "W02",
+      "nivel": "medio",
+      "palabra": "corrige",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "f5b99172ed3aca4f486f870c70f02302ac13f16c9116b44670fe9f822f896bbd",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "correccion",
+      "tipo_esperado": "correccion",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 1899,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "web",
+      "id": "W03",
+      "nivel": "fuerte",
+      "palabra": "direccion visual",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "high",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "high",
+          "modelo": "opus"
+        },
+        "codex": {
+          "esfuerzo": "high",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "362e26a51304cdfcedd5dbd57435e822d41e303321c9991f15b7900bd8782dd5",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "diseno",
+      "tipo_esperado": "diseno",
+      "tokens_extensiones_catalogo": 0,
+      "tokens_turno1_builder_claude": 1024,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "web",
+      "id": "W04",
+      "nivel": "medio",
+      "palabra": "implementa",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "48c7d655c05ab88923450ed742b5c968802c3c098912eeec69f9010ff120e825",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "implementacion",
+      "tipo_esperado": "implementacion",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 1900,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "web",
+      "id": "W05",
+      "nivel": "fuerte",
+      "palabra": "logotipo",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "high",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "high",
+          "modelo": "opus"
+        },
+        "codex": {
+          "esfuerzo": "high",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "a55b1a1059e8885bf28276dd0fac796068b3f32ac06de9d9558618f4618d916d",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "logo",
+      "tipo_esperado": "logo",
+      "tokens_extensiones_catalogo": 0,
+      "tokens_turno1_builder_claude": 1024,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "web",
+      "id": "W06",
+      "nivel": "maximo",
+      "palabra": "modelo de amenazas",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "high",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "high",
+          "modelo": "fable"
+        },
+        "codex": {
+          "esfuerzo": "low",
+          "modelo": "gpt-6.2-astra"
+        }
+      },
+      "sha256": "5e91b12e50894b8377b6555b05ad593ab7f667f94517783f3bdb7b5d4eaf1d46",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "threat_model",
+      "tipo_esperado": "threat_model",
+      "tokens_extensiones_catalogo": 0,
+      "tokens_turno1_builder_claude": 1026,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "apple",
+      "id": "A01",
+      "nivel": "medio",
+      "palabra": "corrige",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "00b570725a9ba49d32fd654e3f196ad80b21074c3914c9d19f6f800c6fd1db1d",
+      "skills_builder": [
+        "implement",
+        "debug",
+        "xcode"
+      ],
+      "tipo": "correccion",
+      "tipo_esperado": "correccion",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 2930,
+      "xcode": true,
+      "xcode_esperado": true
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "apple",
+      "id": "A02",
+      "nivel": "medio",
+      "palabra": "anade",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "99c3308682bf62ee5165d18d2f13858ebe5c5514f11723432f08202717e6af40",
+      "skills_builder": [
+        "implement",
+        "debug",
+        "xcode"
+      ],
+      "tipo": "implementacion",
+      "tipo_esperado": "implementacion",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 2931,
+      "xcode": true,
+      "xcode_esperado": true
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "apple",
+      "id": "A03",
+      "nivel": "medio",
+      "palabra": "desarrolla",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "99c3308682bf62ee5165d18d2f13858ebe5c5514f11723432f08202717e6af40",
+      "skills_builder": [
+        "implement",
+        "debug",
+        "xcode"
+      ],
+      "tipo": "implementacion",
+      "tipo_esperado": "implementacion",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 2931,
+      "xcode": true,
+      "xcode_esperado": true
+    },
+    {
+      "acierto_tipo": false,
+      "huella": "apple",
+      "id": "A04",
+      "nivel": "medio",
+      "palabra": null,
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "99c3308682bf62ee5165d18d2f13858ebe5c5514f11723432f08202717e6af40",
+      "skills_builder": [
+        "implement",
+        "debug",
+        "xcode"
+      ],
+      "tipo": "implementacion",
+      "tipo_esperado": "revision",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 2931,
+      "xcode": true,
+      "xcode_esperado": true
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "datos",
+      "id": "D01",
+      "nivel": "maximo",
+      "palabra": "diferencias en diferencias",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "high",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "high",
+          "modelo": "fable"
+        },
+        "codex": {
+          "esfuerzo": "low",
+          "modelo": "gpt-6.2-astra"
+        }
+      },
+      "sha256": "6a1a0fad78872607a340513b9c1b705f049fbdc71301c7122fccb3dbf5423b28",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "estadistica",
+      "tipo_esperado": "estadistica",
+      "tokens_extensiones_catalogo": 0,
+      "tokens_turno1_builder_claude": 1026,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "datos",
+      "id": "D02",
+      "nivel": "medio",
+      "palabra": "corrige",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "f5b99172ed3aca4f486f870c70f02302ac13f16c9116b44670fe9f822f896bbd",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "correccion",
+      "tipo_esperado": "correccion",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 1899,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "datos",
+      "id": "D03",
+      "nivel": "medio",
+      "palabra": "anade",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "48c7d655c05ab88923450ed742b5c968802c3c098912eeec69f9010ff120e825",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "implementacion",
+      "tipo_esperado": "implementacion",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 1900,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "datos",
+      "id": "D04",
+      "nivel": "barato",
+      "palabra": "compara alternativas",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "low",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "low",
+          "modelo": "haiku"
+        },
+        "codex": {
+          "esfuerzo": "low",
+          "modelo": "gpt-6-luna"
+        }
+      },
+      "sha256": "749f632564284cbece89adf49c00d305100c10013e773ca8748bf5f91293cf12",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "investigacion",
+      "tipo_esperado": "investigacion",
+      "tokens_extensiones_catalogo": 0,
+      "tokens_turno1_builder_claude": 1026,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "rust_ts",
+      "id": "X01",
+      "nivel": "medio",
+      "palabra": "corrige",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "f5b99172ed3aca4f486f870c70f02302ac13f16c9116b44670fe9f822f896bbd",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "correccion",
+      "tipo_esperado": "correccion",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 1899,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "rust_ts",
+      "id": "X02",
+      "nivel": "medio",
+      "palabra": "implementa",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "48c7d655c05ab88923450ed742b5c968802c3c098912eeec69f9010ff120e825",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "implementacion",
+      "tipo_esperado": "implementacion",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 1900,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "web",
+      "id": "X03",
+      "nivel": "medio",
+      "palabra": "corrige",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "f5b99172ed3aca4f486f870c70f02302ac13f16c9116b44670fe9f822f896bbd",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "correccion",
+      "tipo_esperado": "correccion",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 1899,
+      "xcode": false,
+      "xcode_esperado": false
+    },
+    {
+      "acierto_tipo": true,
+      "huella": "rust_ts",
+      "id": "X04",
+      "nivel": "medio",
+      "palabra": "implementa",
+      "rutas": {
+        "agy": {
+          "esfuerzo": "medium",
+          "modelo": "gemini-3-flash"
+        },
+        "claude": {
+          "esfuerzo": "medium",
+          "modelo": "sonnet"
+        },
+        "codex": {
+          "esfuerzo": "medium",
+          "modelo": "gpt-6.2-sol"
+        }
+      },
+      "sha256": "48c7d655c05ab88923450ed742b5c968802c3c098912eeec69f9010ff120e825",
+      "skills_builder": [
+        "implement",
+        "debug"
+      ],
+      "tipo": "implementacion",
+      "tipo_esperado": "implementacion",
+      "tokens_extensiones_catalogo": 874,
+      "tokens_turno1_builder_claude": 1900,
+      "xcode": false,
+      "xcode_esperado": false
+    }
+  ],
+  "estimador": "bytes/4 (convención measure_context); extensiones del catálogo por entry_tokens declarados",
+  "resumen": {
+    "clasificacion_aciertos": 22,
+    "encargos": 24,
+    "xcode_correcto": 24,
+    "nota": "xcode_correcto recalculado tras corregir la etiqueta de A04 (el banco mide el rol builder)"
+  },
+  "sesiones": [
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": false,
+      "rol": "pm",
+      "sha256": "32d6e3bad8b6fb8981c1e2f309357b1708b923ddb5e4cce99d4b6ab35573f501",
+      "tipo": "pm",
+      "tokens_bloque": 0,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 1891,
+      "tokens_turno1": 1891
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "researcher",
+      "sha256": "0e12f935ccbd43643f17bb91f7aac765c68e34caf6a104cb148cb5ed7cdf6df5",
+      "tipo": "directa",
+      "tokens_bloque": 203,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 788,
+      "tokens_turno1": 992
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "designer",
+      "sha256": "c08315687769b6d6efe72de4d97839ea24fbd04ca106f63ffb5df5971a4531dc",
+      "tipo": "directa",
+      "tokens_bloque": 276,
+      "tokens_extensiones_catalogo": 4490,
+      "tokens_sistema": 788,
+      "tokens_turno1": 5555
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "senior",
+      "sha256": "24ba8d51082747e17b25abb1bbad5c744ffea87584d44f870b0d060a978ff085",
+      "tipo": "directa",
+      "tokens_bloque": 284,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 788,
+      "tokens_turno1": 1947
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "junior",
+      "sha256": "41ff7ac01ac01d27cada8e78873a1545894cfd13bda44c7926187b35d7c61353",
+      "tipo": "directa",
+      "tokens_bloque": 260,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 788,
+      "tokens_turno1": 1922
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "auditor",
+      "sha256": "b959199141bce94b7fe35e963eba3524e6da9b48bd3035108b1b7f697dca1c53",
+      "tipo": "directa",
+      "tokens_bloque": 222,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 788,
+      "tokens_turno1": 1884
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "auditor2",
+      "sha256": "11ef535f65b69367173fe78e823ad899c98f742e215d976201a9cf2c197f2af1",
+      "tipo": "directa",
+      "tokens_bloque": 227,
+      "tokens_extensiones_catalogo": 4394,
+      "tokens_sistema": 788,
+      "tokens_turno1": 5410
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "architect",
+      "sha256": "613908766c3f355145e948886bd23de50edf7299090a2d37030ba0be4413b1e1",
+      "tipo": "directa",
+      "tokens_bloque": 148,
+      "tokens_extensiones_catalogo": 4394,
+      "tokens_sistema": 788,
+      "tokens_turno1": 5331
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "graphic",
+      "sha256": "634eaf22d612f7979d6774099b64a120cc6f6a230b3bff1a8d72dea175c7d138",
+      "tipo": "directa",
+      "tokens_bloque": 259,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 788,
+      "tokens_turno1": 1047
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "security",
+      "sha256": "acf68af01b68ed5773b7d77f88ec3eae6b163e455703acba2154088799135432",
+      "tipo": "directa",
+      "tokens_bloque": 223,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 788,
+      "tokens_turno1": 1012
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "verifier",
+      "sha256": "00ae05c922850cb82e7f1ed8375d37f0f4056a2a758be1283cff1560c773b95e",
+      "tipo": "directa",
+      "tokens_bloque": 198,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 788,
+      "tokens_turno1": 987
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "data",
+      "sha256": "98367c1bab90755d3bb89bd4978f0148380b962e941d8fa8826feaf78d9420cc",
+      "tipo": "directa",
+      "tokens_bloque": 129,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 788,
+      "tokens_turno1": 918
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "researcher",
+      "sha256": "b1736c1d71f26594ba20d9506a3fab177c65787f49625eac7a4354d4d98a7057",
+      "tipo": "subsesion",
+      "tokens_bloque": 203,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 742,
+      "tokens_turno1": 945
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "designer",
+      "sha256": "ae145e225702615e10c979101f7db334df9721cfec7c2cc87836537b0c782bf1",
+      "tipo": "subsesion",
+      "tokens_bloque": 276,
+      "tokens_extensiones_catalogo": 4490,
+      "tokens_sistema": 742,
+      "tokens_turno1": 5508
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "senior",
+      "sha256": "48c7d655c05ab88923450ed742b5c968802c3c098912eeec69f9010ff120e825",
+      "tipo": "subsesion",
+      "tokens_bloque": 284,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 742,
+      "tokens_turno1": 1900
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "junior",
+      "sha256": "5c9f47ffc00de101cfd1334437bb8e131416aaeac4e148a8776309e61d928b7a",
+      "tipo": "subsesion",
+      "tokens_bloque": 260,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 742,
+      "tokens_turno1": 1876
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "auditor",
+      "sha256": "66b0989d90f9856f11ed447abeadcc101615977a2df424ba7411cc7fa33c0a1a",
+      "tipo": "subsesion",
+      "tokens_bloque": 222,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 742,
+      "tokens_turno1": 1838
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "auditor2",
+      "sha256": "5521b671688310ad06b22af37584931288b4492735e9fc80883ac520ce1648ec",
+      "tipo": "subsesion",
+      "tokens_bloque": 227,
+      "tokens_extensiones_catalogo": 4394,
+      "tokens_sistema": 742,
+      "tokens_turno1": 5363
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "architect",
+      "sha256": "944d6ae89e691bc7dc0f2e7258585abfe0978761c5b1bd8a6874bf98a20cdf58",
+      "tipo": "subsesion",
+      "tokens_bloque": 148,
+      "tokens_extensiones_catalogo": 4394,
+      "tokens_sistema": 742,
+      "tokens_turno1": 5284
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "graphic",
+      "sha256": "96388ef94547bc340740d9a91ffcf7554b7eedfeec2f60e055516f7358e1555c",
+      "tipo": "subsesion",
+      "tokens_bloque": 259,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 742,
+      "tokens_turno1": 1001
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "security",
+      "sha256": "4a62ada6097666b1893311cd15caa55c14ba38fc67ac8724f4f06c371da2222b",
+      "tipo": "subsesion",
+      "tokens_bloque": 223,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 742,
+      "tokens_turno1": 965
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "verifier",
+      "sha256": "21c461f135488be470d3ff7fbd4aa3b6f6889345455623486bd38953b3d33df8",
+      "tipo": "subsesion",
+      "tokens_bloque": 198,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 742,
+      "tokens_turno1": 940
+    },
+    {
+      "engine": "claude",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "data",
+      "sha256": "2bca271d5d9612ef4684dc76edda0741880bbf4532fd202e313ce5a96bed9346",
+      "tipo": "subsesion",
+      "tokens_bloque": 129,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 742,
+      "tokens_turno1": 871
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": false,
+      "rol": "pm",
+      "sha256": "4fa260f52cfe95eaab2f2a8b04e5e07107ed9b89c5834cca9382d477f758f6e4",
+      "tipo": "pm",
+      "tokens_bloque": 0,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 1813,
+      "tokens_turno1": 1813
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "researcher",
+      "sha256": "4c7b6e66245d4454ce3ff616cb663a0e753966e556b6ce2bffdcc28fe4669c75",
+      "tipo": "directa",
+      "tokens_bloque": 203,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 703,
+      "tokens_turno1": 906
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "designer",
+      "sha256": "d41111c57c98aba939e3e1b09d0db6c4ab7ec7ac197dc63c4da98ec1b2f8e658",
+      "tipo": "directa",
+      "tokens_bloque": 276,
+      "tokens_extensiones_catalogo": 4490,
+      "tokens_sistema": 703,
+      "tokens_turno1": 5469
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "senior",
+      "sha256": "cfea03336c6152812a1f0c0577aad6d867659824963839edc1b9891f279266e6",
+      "tipo": "directa",
+      "tokens_bloque": 284,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 703,
+      "tokens_turno1": 1861
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "junior",
+      "sha256": "bee951e99a61ae971b9331defa8b3ad09a8e29f96e58f46ca79c8d3b1e060c70",
+      "tipo": "directa",
+      "tokens_bloque": 260,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 703,
+      "tokens_turno1": 1837
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "auditor",
+      "sha256": "4e4574f06870d2a41bb944ba1341fb4a65a85a782d42862f6150ab15f057be60",
+      "tipo": "directa",
+      "tokens_bloque": 222,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 703,
+      "tokens_turno1": 1799
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "auditor2",
+      "sha256": "f9d0a0f1502bf6f12570f63403b551b60a0281aefa48316125dd5fa9e90dc89f",
+      "tipo": "directa",
+      "tokens_bloque": 227,
+      "tokens_extensiones_catalogo": 4394,
+      "tokens_sistema": 703,
+      "tokens_turno1": 5324
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "architect",
+      "sha256": "7672a6c1b80fe00dc838fe5cd9d5b5c84ba0b1d38bb93f7129aaaca253bfea1e",
+      "tipo": "directa",
+      "tokens_bloque": 148,
+      "tokens_extensiones_catalogo": 4394,
+      "tokens_sistema": 703,
+      "tokens_turno1": 5245
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "graphic",
+      "sha256": "dccc1fb46a2a7a1f150efc5b482bbf13e762a2806b8136b1ad9ce997e7d8bf84",
+      "tipo": "directa",
+      "tokens_bloque": 259,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 703,
+      "tokens_turno1": 962
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "security",
+      "sha256": "f420c4856b708371fa75b84880e5e4d580a34202b9012f7bb1f2c570c46d8b7d",
+      "tipo": "directa",
+      "tokens_bloque": 223,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 703,
+      "tokens_turno1": 926
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "verifier",
+      "sha256": "db8ac6cf1e587f930bb1707a4f09a0d517add03d51356acaafd7342d33766bb8",
+      "tipo": "directa",
+      "tokens_bloque": 198,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 703,
+      "tokens_turno1": 901
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "data",
+      "sha256": "d2dc7621da3173d38f68b93abf6d968b46243eae7f7828474541b3ab7107a385",
+      "tipo": "directa",
+      "tokens_bloque": 129,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 703,
+      "tokens_turno1": 832
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "researcher",
+      "sha256": "4c7b6e66245d4454ce3ff616cb663a0e753966e556b6ce2bffdcc28fe4669c75",
+      "tipo": "subsesion",
+      "tokens_bloque": 203,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 703,
+      "tokens_turno1": 906
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "designer",
+      "sha256": "d41111c57c98aba939e3e1b09d0db6c4ab7ec7ac197dc63c4da98ec1b2f8e658",
+      "tipo": "subsesion",
+      "tokens_bloque": 276,
+      "tokens_extensiones_catalogo": 4490,
+      "tokens_sistema": 703,
+      "tokens_turno1": 5469
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "senior",
+      "sha256": "cfea03336c6152812a1f0c0577aad6d867659824963839edc1b9891f279266e6",
+      "tipo": "subsesion",
+      "tokens_bloque": 284,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 703,
+      "tokens_turno1": 1861
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "junior",
+      "sha256": "bee951e99a61ae971b9331defa8b3ad09a8e29f96e58f46ca79c8d3b1e060c70",
+      "tipo": "subsesion",
+      "tokens_bloque": 260,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 703,
+      "tokens_turno1": 1837
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "auditor",
+      "sha256": "4e4574f06870d2a41bb944ba1341fb4a65a85a782d42862f6150ab15f057be60",
+      "tipo": "subsesion",
+      "tokens_bloque": 222,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 703,
+      "tokens_turno1": 1799
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "auditor2",
+      "sha256": "f9d0a0f1502bf6f12570f63403b551b60a0281aefa48316125dd5fa9e90dc89f",
+      "tipo": "subsesion",
+      "tokens_bloque": 227,
+      "tokens_extensiones_catalogo": 4394,
+      "tokens_sistema": 703,
+      "tokens_turno1": 5324
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "architect",
+      "sha256": "7672a6c1b80fe00dc838fe5cd9d5b5c84ba0b1d38bb93f7129aaaca253bfea1e",
+      "tipo": "subsesion",
+      "tokens_bloque": 148,
+      "tokens_extensiones_catalogo": 4394,
+      "tokens_sistema": 703,
+      "tokens_turno1": 5245
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "graphic",
+      "sha256": "dccc1fb46a2a7a1f150efc5b482bbf13e762a2806b8136b1ad9ce997e7d8bf84",
+      "tipo": "subsesion",
+      "tokens_bloque": 259,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 703,
+      "tokens_turno1": 962
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "security",
+      "sha256": "f420c4856b708371fa75b84880e5e4d580a34202b9012f7bb1f2c570c46d8b7d",
+      "tipo": "subsesion",
+      "tokens_bloque": 223,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 703,
+      "tokens_turno1": 926
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "verifier",
+      "sha256": "db8ac6cf1e587f930bb1707a4f09a0d517add03d51356acaafd7342d33766bb8",
+      "tipo": "subsesion",
+      "tokens_bloque": 198,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 703,
+      "tokens_turno1": 901
+    },
+    {
+      "engine": "codex",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "data",
+      "sha256": "d2dc7621da3173d38f68b93abf6d968b46243eae7f7828474541b3ab7107a385",
+      "tipo": "subsesion",
+      "tokens_bloque": 129,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 703,
+      "tokens_turno1": 832
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "researcher",
+      "sha256": "dbc707aa9eca4aa436dd84037e99f97670b24779e11ea13f50608204c6a7f15f",
+      "tipo": "directa",
+      "tokens_bloque": 923,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 0,
+      "tokens_turno1": 923
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "designer",
+      "sha256": "525622de7f1c970edaef6c305ee0f35106f1225a6f7840e873b5c51e5de3f6c3",
+      "tipo": "directa",
+      "tokens_bloque": 996,
+      "tokens_extensiones_catalogo": 4490,
+      "tokens_sistema": 0,
+      "tokens_turno1": 5486
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "senior",
+      "sha256": "9ce62c1c49df7291beb9a2a46764c22baba828ea26f2e43ac97d4298176092e4",
+      "tipo": "directa",
+      "tokens_bloque": 1004,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 0,
+      "tokens_turno1": 1878
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "junior",
+      "sha256": "02f3119237808adcf9b94d6537a5d325a7a5655cbcd0a2c33201b0c4eeb54d69",
+      "tipo": "directa",
+      "tokens_bloque": 979,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 0,
+      "tokens_turno1": 1853
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "auditor",
+      "sha256": "ca4e380a13a4b03dd6cd245d2000dcbc3e8f3381fd911469e8e50d7154320359",
+      "tipo": "directa",
+      "tokens_bloque": 941,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 0,
+      "tokens_turno1": 1815
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "auditor2",
+      "sha256": "711473ca1eef9072d293da3253491be7e0ef2e4f9c3fea5b3f01d41c4a6c23d5",
+      "tipo": "directa",
+      "tokens_bloque": 947,
+      "tokens_extensiones_catalogo": 4394,
+      "tokens_sistema": 0,
+      "tokens_turno1": 5341
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "architect",
+      "sha256": "fa7b7032f7253c67a33123f057c5e6adf38fdbadeba3ea74b2c10530fcf030ec",
+      "tipo": "directa",
+      "tokens_bloque": 868,
+      "tokens_extensiones_catalogo": 4394,
+      "tokens_sistema": 0,
+      "tokens_turno1": 5262
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "graphic",
+      "sha256": "80915b85f201355c2ca1570f0b4fda5efd6a247ad303c86d30c45462e19aafa8",
+      "tipo": "directa",
+      "tokens_bloque": 978,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 0,
+      "tokens_turno1": 978
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "security",
+      "sha256": "986f15846c57baa9b593c3a8abb8cfd964cc3124481810b3372df2b87253e84d",
+      "tipo": "directa",
+      "tokens_bloque": 943,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 0,
+      "tokens_turno1": 943
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "verifier",
+      "sha256": "39c6e754abd588e22f05ca11f6f9946f835e36e6d3e7437d45202409a6396ec9",
+      "tipo": "directa",
+      "tokens_bloque": 918,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 0,
+      "tokens_turno1": 918
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "data",
+      "sha256": "9d9f497229833b6cc38bd468143a90a38beda9ba89a245d513925322f73b1967",
+      "tipo": "directa",
+      "tokens_bloque": 849,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 0,
+      "tokens_turno1": 849
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "researcher",
+      "sha256": "60ddd547b63681a803767eafbfbd0087c5f78fdb835225b8e8882c58e8b0034a",
+      "tipo": "subsesion",
+      "tokens_bloque": 941,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 0,
+      "tokens_turno1": 941
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "designer",
+      "sha256": "05c2ebcc1d73a238ee8ffc7ec4f5e9fddb84e5a9c79df3780fe7c601d65d3287",
+      "tipo": "subsesion",
+      "tokens_bloque": 1014,
+      "tokens_extensiones_catalogo": 4490,
+      "tokens_sistema": 0,
+      "tokens_turno1": 5504
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "senior",
+      "sha256": "6f5b94de2db86022b2b124e8a0f5de4433d67d9b32de040027379202a55e548d",
+      "tipo": "subsesion",
+      "tokens_bloque": 1022,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 0,
+      "tokens_turno1": 1896
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "junior",
+      "sha256": "1a6e13c5f22e6d14dd7fa20a54d6e43cc71cf005ee467cdf29f44dc970515ad7",
+      "tipo": "subsesion",
+      "tokens_bloque": 997,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 0,
+      "tokens_turno1": 1871
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "auditor",
+      "sha256": "8f9c396881b3f8f798cd203284039430df4fc220c19809d3833d368cd1c412d2",
+      "tipo": "subsesion",
+      "tokens_bloque": 959,
+      "tokens_extensiones_catalogo": 874,
+      "tokens_sistema": 0,
+      "tokens_turno1": 1833
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "auditor2",
+      "sha256": "e252a7320d74ce3fd26970dc95934895423edd7fc79f0d2f4988e85d8a253402",
+      "tipo": "subsesion",
+      "tokens_bloque": 965,
+      "tokens_extensiones_catalogo": 4394,
+      "tokens_sistema": 0,
+      "tokens_turno1": 5359
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "architect",
+      "sha256": "34e89f217d4ea814020b2de65be481cead95bf35363cdef7d8e82b8b3df0ebbd",
+      "tipo": "subsesion",
+      "tokens_bloque": 886,
+      "tokens_extensiones_catalogo": 4394,
+      "tokens_sistema": 0,
+      "tokens_turno1": 5280
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "graphic",
+      "sha256": "f2e095393aaf6a066ca200c8569826cb11f27b9d3045b1f572f03690d35625a6",
+      "tipo": "subsesion",
+      "tokens_bloque": 996,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 0,
+      "tokens_turno1": 996
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "security",
+      "sha256": "d591e4cab396c6725fd50f022d9015660d9a711d216dc4d9a0a04ccdc78fb257",
+      "tipo": "subsesion",
+      "tokens_bloque": 961,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 0,
+      "tokens_turno1": 961
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "verifier",
+      "sha256": "c3fec69f621ed9c096becde071f738edda71d485efc7badeaa0009b26762d26a",
+      "tipo": "subsesion",
+      "tokens_bloque": 936,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 0,
+      "tokens_turno1": 936
+    },
+    {
+      "engine": "agy",
+      "politicas_nucleo": true,
+      "reglas_ejecutor": true,
+      "rol": "data",
+      "sha256": "7d58158adf3b2706081c604b90c22424fd5a01f1c3555506a01a315ab05f847f",
+      "tipo": "subsesion",
+      "tokens_bloque": 867,
+      "tokens_extensiones_catalogo": 0,
+      "tokens_sistema": 0,
+      "tokens_turno1": 867
+    }
+  ]
+}
