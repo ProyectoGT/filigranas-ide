@@ -76,6 +76,7 @@ async function crearXterm(tid: string, sesion: number | null, ruta: string) {
         const st = b ? 'run' : 'idle'; if (T.status !== st) { T.status = st; render(); }
       }, () => {});
     }, 1500);
+    (v as any).timer = mirar;
     const [pid, scopes] = await Promise.all([
       pty.pid(id).catch(() => null),
       pty.scopes().catch(() => []),
@@ -140,7 +141,14 @@ export function montarTerminales() {
   const cerrar: (tid: string) => void = window.closeTerm;
   window.closeTerm = function closeTerm(tid: string) {
     const v = vivos.get(tid);
-    if (v) { if (v.pty != null) void pty.close(v.pty); v.term.dispose(); v.el.remove(); vivos.delete(tid); }
+    if (v) {
+      v.abierto = false;
+      if ((v as any).timer) { clearInterval((v as any).timer); (v as any).timer = null; }
+      if (v.pty != null) void pty.close(v.pty);
+      v.term.dispose();
+      v.el.remove();
+      vivos.delete(tid);
+    }
     cerrar(tid);
   };
   window.askClose = function askClose(tids: string[]) {

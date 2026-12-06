@@ -222,6 +222,12 @@ export function montarFocus(): void {
       return;
     }
 
+    // H1 / HALL-117: respetar IME, Monaco y terminales xterm/PTY.
+    const tgt = e.target as HTMLElement | null;
+    if (e.isComposing || tgt?.closest?.('.monaco-editor, .xterm')) {
+      return;
+    }
+
     if (matchKeySpec(e, C6.focusKey)) {
       e.preventDefault();
       e.stopImmediatePropagation();
