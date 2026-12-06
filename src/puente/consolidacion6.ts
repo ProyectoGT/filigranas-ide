@@ -53,8 +53,8 @@ export function checkGateBeforeAccept(pst: ProjectRealState | null): GateCheckRe
 }
 
 function stripTitlebarRedundancies(html: string): string {
+  // Hilos se queda junto a Herramientas (decisión del usuario, 2026-12-06); también vive en la consola.
   return html
-    .replace(/<button[^>]*data-act="hilostoggle"[\s\S]*?<\/button>/, '')
     .replace(/<button[^>]*data-act="traytoggle"[\s\S]*?<\/button>/, '')
     .replace(/<button[^>]*data-act="attn"[\s\S]*?<\/button>/, '');
 }

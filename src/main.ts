@@ -6,6 +6,9 @@ import './contraluz/host.css';
 import './contraluz/contraluz.css';
 import './puente/nativo.css';
 import './puente/proveedores-logos.css';
+import './contraluz/evolucion.css';
+import './contraluz/evolucion2.css';
+import './contraluz/evolucion3.css';
 import './puente/consolidacion.css';
 import './puente/contraluz6.css';
 import { isTauri } from '@tauri-apps/api/core';
@@ -46,6 +49,9 @@ import { montarTira } from './puente/tira';
 import { montarFocus } from './puente/focus';
 import { montarConsolidacion6 } from './puente/consolidacion6';
 import { montarAjustes6 } from './puente/ajustes6';
+import { montarEvolucion6 } from './puente/evolucion6';
+import { montarLinea6 } from './puente/linea6';
+import { montarEspecificacion6 } from './puente/especificacion6';
 
 const html = document.documentElement;
 const ua = navigator.userAgent;
@@ -119,6 +125,9 @@ async function arrancar() {
   montarFocus();
   montarConsolidacion6();
   montarAjustes6();
+  montarEvolucion6();
+  montarLinea6();
+  montarEspecificacion6();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {

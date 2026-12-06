@@ -23,7 +23,7 @@ const MODES: [EngineeringMode, string, string, string][] = [
   ['engineering', 'Ingeniería', 'gate', 'Especificación, plan, evidencia y aceptación'],
 ];
 
-const PHASES: [string, string][] = [
+export const PHASES: [string, string][] = [
   ['intencion', 'Intención'],
   ['alcance', 'Alcance'],
   ['plan', 'Plan'],
@@ -55,7 +55,7 @@ const COMP_CFG: Record<CompId6, { lens: string | null; w?: number; fold: boolean
   construccion: { lens: 'archivos', w: 0.44, fold: false, tray: true },
   diseno: { lens: 'studio', w: 0.56, fold: true, tray: false },
   revision: { lens: 'revision', w: 0.5, fold: true, tray: false },
-  supervision: { lens: 'observar', w: 0.46, fold: false, tray: false },
+  supervision: { lens: 'equipo', w: 0.5, fold: false, tray: false },
 };
 
 const TOOL_COMP: Record<string, CompId6> = {
