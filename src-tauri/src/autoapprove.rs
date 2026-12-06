@@ -20,11 +20,11 @@ use crate::{err, AppState, CmdResult};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Mode {
     ReadOnly,
+    /// H0 / HALL-057: las sesiones en host arrancan en modo seguro `Con autorización` (`ask`).
+    /// `Control total` (`full`) sigue disponible por selección explícita o dentro de Docker Sandboxes.
+    #[default]
     Ask,
     Auto,
-    /// Las sesiones arrancan con acceso total: los agentes trabajan sin pedir permiso
-    /// a cada paso. Elegir un modo más restrictivo sigue disponible por sesión y proyecto.
-    #[default]
     Full,
 }
 
@@ -182,10 +182,52 @@ impl Modes {
 pub fn is_catastrophic_command(cmd: &str) -> bool {
     let lower = cmd.to_lowercase().replace(['\'', '"', '\\'], " ");
     let compact = format!(" {} ", lower.split_whitespace().collect::<Vec<_>>().join(" "));
-    let wipe = ["rm -rf", "rm -fr", "rm -r -f", "rm -f -r"].iter().any(|rm| {
-        ["/ ", "/* ", "~ ", "~/ ", "$home ", "${home} ", "$home/ "].iter().any(|target| compact.contains(&format!("{rm} {target}")))
-    });
-    wipe
+    let tokens: Vec<&str> = lower
+        .split(|c: char| c.is_whitespace() || ";|&()<>`{}".contains(c))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut rm_wipe = false;
+    for (i, &tok) in tokens.iter().enumerate() {
+        let base = tok.rsplit('/').next().unwrap_or(tok);
+        if base == "rm" {
+            let mut has_r = false;
+            let mut has_f = false;
+            let mut targets = Vec::new();
+            let mut literal = false;
+            for &arg in &tokens[i + 1..] {
+                if arg == "--" && !literal {
+                    literal = true;
+                    continue;
+                }
+                if !literal && arg.starts_with("--") {
+                    if arg == "--recursive" { has_r = true; }
+                    if arg == "--force" { has_f = true; }
+                } else if !literal && arg.starts_with('-') {
+                    if arg[1..].contains('r') { has_r = true; }
+                    if arg[1..].contains('f') { has_f = true; }
+                } else {
+                    targets.push(arg);
+                }
+            }
+            if has_r && has_f {
+                let dangerous_target = targets.iter().any(|t| {
+                    matches!(
+                        *t,
+                        "/" | "/*" | "~" | "~/" | "$home" | "$home/" | "/etc" | "/usr" | "/var"
+                    ) || t.starts_with("~/.ssh")
+                        || t.starts_with("$home/.ssh")
+                        || t.starts_with("/etc/")
+                });
+                if dangerous_target {
+                    rm_wipe = true;
+                    break;
+                }
+            }
+        }
+    }
+    let find_delete_root = compact.contains(" find / ") && compact.contains(" -delete");
+    rm_wipe
+        || find_delete_root
         || compact.contains("mkfs")
         || compact.contains("diskutil erase")
         || compact.contains("dd if=") && compact.contains("of=/dev/")
@@ -337,13 +379,64 @@ pub fn publishes_remotely(cmd: &str) -> Option<&'static str> {
         return Some("Publicar requiere autorización explícita (usa Entrega para publicar con confirmación de SHA).");
     }
     if has("gh") {
-        const READS: [&str; 12] = ["view", "list", "status", "checks", "diff", "search", "browse", "auth", "help", "version", "--help", "-h"];
+        // H0 / HALL-058: `gh auth token` expone credenciales y nunca es una lectura inocua.
+        // Además se comprueban subcomandos posicionales reales (evitando bypass por `--title view`)
+        // y flags cortos pegados en `gh api` (ej. `-XPOST`, `-fbody=x`).
+        const TOP_READS: [&str; 6] = ["status", "search", "browse", "help", "version", "--help"];
+        const SUB_READS: [&str; 7] = ["view", "list", "status", "checks", "diff", "search", "browse"];
+        const RESOURCES: [&str; 9] = ["pr", "issue", "repo", "run", "workflow", "release", "gist", "project", "label"];
         let pos = words.iter().position(|w| *w == "gh").unwrap_or(0);
-        let rest: Vec<&str> = words[pos + 1..].iter().copied().filter(|w| !w.starts_with('-') || READS.contains(w)).collect();
-        let api_write = rest.first() == Some(&"api") && words.iter().any(|w| {
-            matches!(*w, "-x" | "--method" | "-f" | "--field" | "--raw-field" | "--input") || w.starts_with("--method=")
-        });
-        let reads = if rest.first() == Some(&"api") { !api_write } else { rest.iter().take(3).any(|w| READS.contains(w)) };
+        // Saltar flags globales de `gh` como `-R owner/repo` o `--repo owner/repo`.
+        let mut rest: Vec<&str> = Vec::new();
+        let mut skip_next = false;
+        for &w in &words[pos + 1..] {
+            if skip_next {
+                skip_next = false;
+                continue;
+            }
+            if matches!(w, "-r" | "--repo") {
+                skip_next = true;
+                continue;
+            }
+            if w.starts_with("--repo=") {
+                continue;
+            }
+            if w == "-h" || w == "--help" {
+                rest.push("--help");
+                continue;
+            }
+            if !w.starts_with('-') {
+                rest.push(w);
+            }
+        }
+        let first = rest.first().copied();
+        let second = rest.get(1).copied();
+        if first == Some("auth") {
+            if second != Some("status") {
+                return Some("Consultar tokens o modificar la sesión de GitHub requiere aprobación humana explícita.");
+            }
+            return None;
+        }
+        if first == Some("api") {
+            let api_write = words[pos + 1..].iter().any(|&w| {
+                matches!(w, "-x" | "--method" | "-f" | "--field" | "--raw-field" | "--input")
+                    || w.starts_with("--method=")
+                    || w.starts_with("--field=")
+                    || w.starts_with("--raw-field=")
+                    || w.starts_with("--input=")
+                    || (w.starts_with("-x") && w.len() > 2)
+                    || (w.starts_with("-f") && w.len() > 2)
+            });
+            if api_write {
+                return Some("Las operaciones de escritura en GitHub requieren aprobación humana explícita.");
+            }
+            return None;
+        }
+        let reads = match (first, second) {
+            (Some(a), _) if TOP_READS.contains(&a) => true,
+            (Some(a), Some(b)) if RESOURCES.contains(&a) && SUB_READS.contains(&b) => true,
+            _ => false,
+        };
         if !reads {
             return Some("Las operaciones de escritura en GitHub requieren aprobación humana explícita.");
         }
@@ -371,7 +464,11 @@ pub fn evaluate(mode: Mode, cwd: &Path, kind: Kind, paths: &[String], command: O
             _ => PolicyDecision::Allow,
         };
     }
-    if !paths.iter().all(|p| inside(cwd, p)) && mode != Mode::ReadOnly {
+    // H0 / HALL-058: también en Solo lectura se exige `inside(cwd)` para impedir lectura de `~/.ssh`, `~/.aws` o `filigranas.db`.
+    if !paths.iter().all(|p| inside(cwd, p)) {
+        if mode == Mode::ReadOnly {
+            return deny("La ruta sale de la carpeta autorizada del proyecto.");
+        }
         return ask("alcance del proyecto", "La ruta sale de la carpeta autorizada.");
     }
     if kind == Kind::Exec {
@@ -382,7 +479,10 @@ pub fn evaluate(mode: Mode, cwd: &Path, kind: Kind, paths: &[String], command: O
         if let Some(tokens) = simple_tokens(cmd) {
             // Mismo análisis de argumentos que para rutas protegidas (revisión de F02).
             let outside = arg_paths(&tokens[1..]).into_iter().any(|t| !inside(cwd, t));
-            if outside && mode != Mode::ReadOnly {
+            if outside {
+                if mode == Mode::ReadOnly {
+                    return deny("El comando incluye una ruta fuera de la carpeta autorizada del proyecto.");
+                }
                 return ask("alcance del proyecto", "El comando incluye una ruta fuera del alcance autorizado.");
             }
         }
@@ -431,9 +531,15 @@ pub(crate) fn inside(cwd: &Path, path: &str) -> bool {
 }
 
 /// Raíz canónica y destino real de `path`, siguiendo enlaces de la parte existente.
+/// H0: rechaza rutas que empiezan por `~` o contienen variables de entorno (`$`) para
+/// impedir bypass de `inside(cwd)` mediante expansión en shell o proveedor.
 fn resolve(cwd: &Path, path: &str) -> Option<(PathBuf, PathBuf)> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() || trimmed.starts_with('~') || trimmed.contains('$') {
+        return None;
+    }
     let Ok(root) = std::fs::canonicalize(cwd) else { return None };
-    let raw = Path::new(path);
+    let raw = Path::new(trimmed);
     let joined = if raw.is_absolute() { raw.to_path_buf() } else { cwd.join(raw) };
     let mut clean = PathBuf::new();
     for part in joined.components() {
@@ -585,17 +691,33 @@ fn remember(conn: &rusqlite::Connection, session: i64, mode: Mode) -> CmdResult<
     Ok(())
 }
 
-/// Techo que impone la sesión padre: su nivel en este proceso o, tras reiniciar, el
-/// último efectivo guardado. Sin padre, no hay techo.
+/// Techo que impone la cadena de ancestros de la sesión: recorre padres hasta la raíz.
+/// H0: si un padre existe sin fila guardada en `session_permission_modes` ni en memoria,
+/// su modo efectivo es `Mode::default()` (`Mode::Ask`), nunca sin techo (`None`).
 fn ceiling(modes: &Modes, conn: &rusqlite::Connection, session: i64) -> CmdResult<Option<Mode>> {
     use rusqlite::OptionalExtension;
-    let parent: Option<i64> = conn.query_row("SELECT parent_session FROM sessions WHERE id=?1", [session], |r| r.get(0))
-        .optional().map_err(err)?.flatten();
-    let Some(parent) = parent else { return Ok(None) };
-    if modes.has_session(parent) { return Ok(Some(modes.get(parent))); }
-    let saved: Option<String> = conn.query_row("SELECT mode FROM session_permission_modes WHERE session_id=?1", [parent], |r| r.get(0))
-        .optional().map_err(err)?;
-    Ok(saved.as_deref().and_then(Mode::parse))
+    let mut cur = session;
+    let mut roof: Option<Mode> = None;
+    for _ in 0..32 {
+        let parent: Option<i64> = conn
+            .query_row("SELECT parent_session FROM sessions WHERE id=?1", [cur], |r| r.get(0))
+            .optional()
+            .map_err(err)?
+            .flatten();
+        let Some(parent) = parent else { break };
+        let parent_mode = if modes.has_session(parent) {
+            modes.get(parent)
+        } else {
+            let saved: Option<String> = conn
+                .query_row("SELECT mode FROM session_permission_modes WHERE session_id=?1", [parent], |r| r.get(0))
+                .optional()
+                .map_err(err)?;
+            saved.as_deref().and_then(Mode::parse).unwrap_or_default()
+        };
+        roof = Some(lower(parent_mode, roof));
+        cur = parent;
+    }
+    Ok(roof)
 }
 
 fn lower(a: Mode, b: Option<Mode>) -> Mode {
@@ -750,8 +872,9 @@ mod tests {
         assert!(matches!(evaluate(Mode::Auto, &dir, Kind::Edit, &["../fuera.txt".into()], None), PolicyDecision::Ask { .. }));
         assert!(matches!(evaluate(Mode::Auto, &dir, Kind::Exec, &[], Some("curl https://example.com")), PolicyDecision::Ask { .. }));
 
-        // Control total (por defecto): acceso total sin preguntar, salvo publicación remota y lo catastrófico.
-        assert_eq!(Mode::default(), Mode::Full);
+        // H0 / HALL-057: el modo por defecto seguro en host es Con autorización (Ask).
+        assert_eq!(Mode::default(), Mode::Ask);
+        // Control total (opt-in explícito): acceso total sin preguntar, salvo publicación remota y lo catastrófico.
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Edit, &[inside_file], None), PolicyDecision::Allow);
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Edit, &["../fuera.txt".into()], None), PolicyDecision::Allow);
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Other, &[], None), PolicyDecision::Allow);
@@ -897,8 +1020,8 @@ mod tests {
     #[test]
     fn project_and_session_scopes_and_inheritance() {
         let modes = Modes::default();
-        assert_eq!(modes.get(1), Mode::Full, "una sesión sin preferencia arranca con acceso total");
-        assert_eq!(modes.get_project("/otro"), Mode::Full);
+        assert_eq!(modes.get(1), Mode::Ask, "una sesión sin preferencia arranca en modo seguro Con autorización (H0)");
+        assert_eq!(modes.get_project("/otro"), Mode::Ask);
         modes.set(Scope::Project("/repo".into()), Mode::Full).unwrap();
         modes.inherit_project("/repo", 42);
         assert_eq!(modes.get(42), Mode::Full);
@@ -917,6 +1040,83 @@ mod tests {
         crate::db::set_session_parent(&conn, c.id, p.id, None).unwrap();
         crate::db::set_session_parent(&conn, g.id, c.id, None).unwrap();
         assert_eq!(descendants(&conn, p.id).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn h0_readonly_blocks_outside_cwd_and_gh_auth_token_requires_approval() {
+        let dir = tmp();
+        // HALL-058: Solo lectura nunca permite leer archivos fuera de `cwd` (ej. ~/.ssh, filigranas.db).
+        assert!(matches!(
+            evaluate(Mode::ReadOnly, &dir, Kind::Read, &["/etc/passwd".into()], None),
+            PolicyDecision::DenyPolicy { .. }
+        ));
+        assert!(matches!(
+            evaluate(Mode::ReadOnly, &dir, Kind::Read, &["../filigranas.db".into()], None),
+            PolicyDecision::DenyPolicy { .. }
+        ));
+        assert!(matches!(
+            evaluate(Mode::ReadOnly, &dir, Kind::Exec, &[], Some("cat /etc/passwd")),
+            PolicyDecision::DenyPolicy { .. }
+        ));
+        // Lecturas dentro del proyecto siguen permitidas en Solo lectura.
+        let ok_file = dir.join("README.md").to_string_lossy().into_owned();
+        assert_eq!(evaluate(Mode::ReadOnly, &dir, Kind::Read, &[ok_file], None), PolicyDecision::Allow);
+        // `gh auth token` exige aprobación incluso en Control total; `gh auth status` sigue permitido.
+        assert!(matches!(
+            evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("gh auth token")),
+            PolicyDecision::Ask { .. }
+        ));
+        assert_eq!(
+            evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("gh auth status")),
+            PolicyDecision::Allow
+        );
+        // Bypass `~` y `$HOME` en ReadOnly y Auto deben rechazarse.
+        for secret_path in ["~/.ssh/id_rsa", "$HOME/.aws/credentials", "${HOME}/.kube/config"] {
+            assert!(matches!(
+                evaluate(Mode::ReadOnly, &dir, Kind::Read, &[secret_path.into()], None),
+                PolicyDecision::DenyPolicy { .. }
+            ), "ReadOnly debe bloquear {secret_path}");
+            assert!(matches!(
+                evaluate(Mode::Auto, &dir, Kind::Edit, &[secret_path.into()], None),
+                PolicyDecision::Ask { .. }
+            ), "Auto debe preguntar en {secret_path}");
+        }
+        // Bypass `gh` con flags pegados o palabras de lectura en argumentos posicionales.
+        for sneaky_gh in [
+            "gh api -XPOST repos/o/r/pulls/1/merge",
+            "gh api -fbody=ok repos/o/r/issues",
+            "gh pr create --title view",
+            "gh pr merge 1 --body status",
+            "gh release create v1 --notes list",
+        ] {
+            assert!(matches!(
+                evaluate(Mode::Full, &dir, Kind::Exec, &[], Some(sneaky_gh)),
+                PolicyDecision::Ask { .. }
+            ), "Full debe preguntar en {sneaky_gh}");
+        }
+        // Variantes catastróficas de `rm` y `find / -delete`.
+        for cat_cmd in [
+            "rm -rfv /",
+            "rm --recursive --force /",
+            "rm -rf -- /",
+            "rm -rf ~/.ssh",
+            "rm -rf /etc",
+            "find / -delete",
+        ] {
+            assert!(matches!(
+                evaluate(Mode::Full, &dir, Kind::Exec, &[], Some(cat_cmd)),
+                PolicyDecision::DenyPolicy { .. }
+            ), "debe bloquear catastrófico {cat_cmd}");
+        }
+        // Padre existente sin fila en `session_permission_modes` limita a la hija al modo por defecto (Ask).
+        let conn = crate::db::open(&dir.join("ceiling.db")).unwrap();
+        let proj = dir.to_string_lossy().into_owned();
+        let p = crate::db::create_session(&conn, &proj, "claude", "p", &["P"]).unwrap().id;
+        let c = crate::db::create_session(&conn, &proj, "claude", "c", &["C"]).unwrap().id;
+        conn.execute("UPDATE sessions SET parent_session=?1 WHERE id=?2", [p, c]).unwrap();
+        let fresh = Modes::default();
+        assert_eq!(set_mode(&fresh, &conn, Some(c), None, Mode::Full).unwrap(), Mode::Ask);
+        assert_eq!(restore_mode(&Modes::default(), &conn, Some(c), None, Mode::Full).unwrap(), Mode::Ask);
     }
 
     #[test]

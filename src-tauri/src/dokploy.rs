@@ -223,15 +223,110 @@ fn read_link(conn: &Connection, id: i64) -> CmdResult<DokployLink> {
     .ok_or_else(|| "vínculo Dokploy no encontrado".into())
 }
 
+/// Valida URLs de Dokploy contra SSRF, metadatos cloud, IPv4-mapped IPv6, IPs numéricas
+/// decimales/octales/hex, `file://`, inyección de flags en `curl` y HTTP remoto (H0 / HALL-056).
+/// Exige `https://` salvo loopback explícito (`http://127.0.0.1` / `http://localhost` / `http://[::1]`).
+pub(crate) fn validate_dokploy_url(raw: &str) -> Result<String, String> {
+    use std::net::{IpAddr, Ipv4Addr};
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        || trimmed.contains('@')
+        || trimmed.contains("..")
+    {
+        return Err("dokploy_invalid_url: URL malformada o con caracteres prohibidos".into());
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let (is_https, rest) = if let Some(r) = lower.strip_prefix("https://") {
+        (true, r)
+    } else if let Some(r) = lower.strip_prefix("http://") {
+        (false, r)
+    } else {
+        return Err("dokploy_invalid_url: solo se permite https:// (o http:// en loopback local)".into());
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() {
+        return Err("dokploy_invalid_url: host vacío".into());
+    }
+    let host_raw = if authority.starts_with('[') {
+        authority.split(']').next().unwrap_or("").trim_start_matches('[')
+    } else {
+        authority.split(':').next().unwrap_or("")
+    };
+    let host = host_raw.trim_end_matches('.');
+    if host.is_empty() {
+        return Err("dokploy_invalid_url: host vacío".into());
+    }
+    let is_loopback = matches!(host, "127.0.0.1" | "localhost" | "::1");
+    if !is_https && !is_loopback {
+        return Err("dokploy_tls_required: endpointUrl/healthUrl remoto exige https://".into());
+    }
+    // Bloquear nombres de metadatos cloud conocidos (incluyendo con punto final FQDN ya recortado).
+    if host == "metadata.google.internal" || host == "metadata" {
+        return Err("dokploy_ssrf_blocked: host de metadatos prohibido".into());
+    }
+    // Rechazar formatos de IP numéricos ambiguos (decimal `2852039166`, octal `0251...`, hex `0xa9fe...`).
+    let looks_numeric_obfuscated = host.split('.').all(|seg| {
+        !seg.is_empty()
+            && (seg.bytes().all(|b| b.is_ascii_digit())
+                || seg.strip_prefix("0x").is_some_and(|h| !h.is_empty() && h.bytes().all(|b| b.is_ascii_hexdigit())))
+    });
+    if looks_numeric_obfuscated {
+        let canonical_v4 = host.parse::<Ipv4Addr>().ok();
+        let has_leading_zero = host.split('.').any(|seg| seg.len() > 1 && seg.starts_with('0'));
+        if canonical_v4.is_none() || has_leading_zero {
+            return Err("dokploy_ssrf_blocked: formato de dirección IP ofuscado prohibido".into());
+        }
+    }
+    // Parseo estricto de IpAddr (IPv4, IPv6 e IPv4-mapped IPv6 como ::ffff:169.254.169.254).
+    if let Ok(ip) = host.parse::<IpAddr>() {
+        let forbidden_v4 = |v4: Ipv4Addr| -> bool {
+            let o = v4.octets();
+            v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || (o == [100, 100, 100, 200])
+        };
+        let blocked = match ip {
+            IpAddr::V4(v4) => forbidden_v4(v4),
+            IpAddr::V6(v6) => {
+                let seg0 = v6.segments()[0];
+                let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+                let is_ula = (seg0 & 0xfe00) == 0xfc00;
+                v6.is_unspecified()
+                    || v6.is_multicast()
+                    || is_link_local
+                    || is_ula
+                    || v6.to_ipv4_mapped().is_some_and(forbidden_v4)
+            }
+        };
+        if blocked {
+            return Err("dokploy_ssrf_blocked: dirección IP de metadatos, enlace local o reservada prohibida".into());
+        }
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_dokploy_app_id(raw: &str) -> Result<String, String> {
+    let id = raw.trim();
+    if id.is_empty()
+        || id.len() > 128
+        || id.contains("..")
+        || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err("dokploy_invalid_app_id: appId contiene caracteres no permitidos".into());
+    }
+    Ok(id.to_string())
+}
+
 pub fn save_link(conn: &Connection, resolved_project: &str, input: LinkDokployInput) -> CmdResult<DokployLink> {
     if !matches!(input.environment.as_str(), "staging" | "production") {
         return Err("entorno Dokploy no válido (usa staging o production)".into());
     }
-    let app_id = input.app_id.trim();
-    let url = input.endpoint_url.trim();
-    if app_id.is_empty() || (!url.starts_with("https://") && !url.starts_with("http://")) {
-        return Err("appId y endpointUrl http/https son obligatorios".into());
-    }
+    let app_id = validate_dokploy_app_id(&input.app_id)?;
+    let url = validate_dokploy_url(&input.endpoint_url)?;
     let auto_dep = i64::from(input.auto_deploy_detected.unwrap_or(false));
     conn.execute(
         "INSERT INTO dokploy_links(project, environment, app_id, endpoint_url, auto_deploy_detected)
@@ -314,10 +409,31 @@ fn curl_escape_checked(value: &str) -> Result<String, String> {
 }
 
 fn curl_post_json(url: &str, api_key: &str, body_json: &str) -> Result<(u16, String), String> {
+    let safe_url = validate_dokploy_url(url)?;
+    let proto_arg = if safe_url.to_ascii_lowercase().starts_with("https://") { "=https" } else { "=http,https" };
     let escaped_key = curl_escape_checked(api_key)?;
     let escaped_body = curl_escape_checked(body_json)?;
     let mut child = crate::system_curl::command()
-        .args(["-sS", "--max-time", "20", "-X", "POST", "-K", "-", "-w", "\n%{http_code}", url])
+        .args([
+            "--disable",
+            "-sS",
+            "--max-time",
+            "20",
+            "--proto",
+            proto_arg,
+            "--proto-redir",
+            "=https",
+            "--noproxy",
+            "*",
+            "-X",
+            "POST",
+            "-K",
+            "-",
+            "-w",
+            "\n%{http_code}",
+            "--url",
+            &safe_url,
+        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -350,8 +466,25 @@ fn curl_post_json(url: &str, api_key: &str, body_json: &str) -> Result<(u16, Str
 }
 
 fn curl_get_health(url: &str) -> Result<u16, String> {
+    let safe_url = validate_dokploy_url(url)?;
+    let proto_arg = if safe_url.to_ascii_lowercase().starts_with("https://") { "=https" } else { "=http,https" };
     let out = crate::system_curl::command()
-        .args(["-sS", "--max-time", "15", "-w", "\n%{http_code}", url])
+        .args([
+            "--disable",
+            "-sS",
+            "--max-time",
+            "15",
+            "--proto",
+            proto_arg,
+            "--proto-redir",
+            "=https",
+            "--noproxy",
+            "*",
+            "-w",
+            "\n%{http_code}",
+            "--url",
+            &safe_url,
+        ])
         .output()
         .map_err(|e| format!("dokploy_health_transport_error: {e}"))?;
     if !out.status.success() {
@@ -368,8 +501,29 @@ fn curl_get_health(url: &str) -> Result<u16, String> {
 }
 
 fn curl_get_json_authed(url: &str, api_key: &str) -> Result<(u16, String), String> {
+    let safe_url = validate_dokploy_url(url)?;
+    let proto_arg = if safe_url.to_ascii_lowercase().starts_with("https://") { "=https" } else { "=http,https" };
     let mut child = crate::system_curl::command()
-        .args(["-sS", "--max-time", "20", "-X", "GET", "-K", "-", "-w", "\n%{http_code}", url])
+        .args([
+            "--disable",
+            "-sS",
+            "--max-time",
+            "20",
+            "--proto",
+            proto_arg,
+            "--proto-redir",
+            "=https",
+            "--noproxy",
+            "*",
+            "-X",
+            "GET",
+            "-K",
+            "-",
+            "-w",
+            "\n%{http_code}",
+            "--url",
+            &safe_url,
+        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -786,10 +940,11 @@ pub async fn dokploy_deploy_verify(
             }
             let link = read_link(&conn, dep.link_id)?;
             assert_deployment_target_immutable(&conn, deployment_id, &link)?;
+            let safe_app_id = validate_dokploy_app_id(&link.app_id)?;
             let status_url = format!(
                 "{}/api/application.one?applicationId={}",
                 link.endpoint_url.trim_end_matches('/'),
-                link.app_id
+                safe_app_id
             );
             (dep, status_url)
         };
@@ -1136,5 +1291,36 @@ mod tests {
         conn.execute("UPDATE dokploy_deployments SET status = 'running' WHERE id = ?1", [dep.id]).unwrap();
         let err_ver = verify_deployment_via_api(&conn, dep.id, "tok", None).unwrap_err();
         assert!(err_ver.starts_with("dokploy_target_mutated:"), "{err_ver}");
+    }
+
+    #[test]
+    fn h0_rejects_ssrf_plaintext_remote_http_flag_injection_and_bad_app_id() {
+        assert!(validate_dokploy_url("https://dokploy.miempresa.dev").is_ok());
+        assert!(validate_dokploy_url("http://127.0.0.1:3000").is_ok());
+        for bad in [
+            "http://dokploy.miempresa.dev",
+            "http://169.254.169.254/latest/meta-data",
+            "https://169.254.169.254/latest",
+            "https://[::ffff:169.254.169.254]/latest",
+            "https://[::ffff:a9fe:a9fe]/latest",
+            "https://2852039166/",
+            "https://0251.0376.0251.0376/",
+            "https://0xa9fea9fe/",
+            "https://[::]/",
+            "https://[fc00::1]/",
+            "https://[fd00::1]/",
+            "https://metadata.google.internal/computeMetadata/v1",
+            "https://metadata.google.internal./computeMetadata/v1",
+            "file:///etc/passwd",
+            "-K /etc/passwd",
+            "https://user:pass@dokploy.dev",
+            "https://dokploy.dev/../secret",
+        ] {
+            assert!(validate_dokploy_url(bad).is_err(), "debe rechazar {bad}");
+        }
+        assert!(validate_dokploy_app_id("app_prod-01.v2").is_ok());
+        for bad_id in ["app&admin=1", "app?x=1", "../etc", "app/other", ""] {
+            assert!(validate_dokploy_app_id(bad_id).is_err(), "debe rechazar {bad_id}");
+        }
     }
 }

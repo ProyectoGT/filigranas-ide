@@ -24,7 +24,7 @@ export function validateReleaseBytes(info, manifest, files, key) {
   if (JSON.stringify(Object.keys(manifest.platforms).sort()) !== JSON.stringify(Object.keys(platforms).sort())) throw Error('Manifest platform matrix differs');
   for (const [platform, name] of Object.entries(platforms)) {
     const entry = manifest.platforms[platform];
-    const allowed = ['BilalGates', 'ProyectoGT'].map(owner => `https://github.com/${owner}/filigranas-ide/releases/download/v${info.version}/${name}`);
+    const allowed = [`https://github.com/ProyectoGT/filigranas-ide/releases/download/v${info.version}/${name}`];
     if (!allowed.includes(entry.url) || entry.signature !== files.get(name + '.sig').toString().trim()) throw Error('Updater URL/signature mismatch');
     verifyPackage(files.get(name), entry.signature, key, info.version);
   }
@@ -38,7 +38,7 @@ export function verifyPublishedRelease(tag) {
   const files = new Map();
   for (const asset of release.assets) {
     if (files.has(asset.name) || !/^[A-Za-z0-9_.-]+$/.test(asset.name)) throw Error('Duplicate or unsafe public asset');
-    const bytes = execFileSync('curl', ['--fail', '--silent', '--show-error', '--location', '--retry', '3', '--retry-all-errors', '--max-time', '120', `https://github.com/${repo}/releases/download/${tag}/${asset.name}`], { maxBuffer: 256 * 1024 * 1024 });
+    const bytes = execFileSync('curl', ['--fail', '--silent', '--show-error', '--proto', '=https', '--proto-redir', '=https', '--location', '--retry', '3', '--retry-all-errors', '--max-time', '120', `https://github.com/${repo}/releases/download/${tag}/${asset.name}`], { maxBuffer: 256 * 1024 * 1024 });
     if (asset.digest !== digest(bytes) || asset.size !== bytes.length) throw Error('Public download digest differs');
     files.set(asset.name, bytes);
   }

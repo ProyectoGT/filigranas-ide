@@ -330,13 +330,35 @@ fn now_secs() -> i64 {
         .as_secs() as i64
 }
 
+fn host_fingerprint_secret(conn: &Connection) -> CmdResult<String> {
+    const KEY: &str = "remote_host_fingerprint_secret";
+    if let Some(existing) = conn
+        .query_row("SELECT value FROM settings WHERE key = ?1", [KEY], |r| r.get::<_, String>(0))
+        .optional()
+        .map_err(err)?
+        .filter(|s| s.len() >= 32)
+    {
+        return Ok(existing);
+    }
+    let secret = format!("{}{}", uuid::Uuid::new_v4().simple(), uuid::Uuid::new_v4().simple());
+    conn.execute(
+        "INSERT INTO settings(key, value) VALUES(?1, ?2) ON CONFLICT(key) DO NOTHING",
+        params![KEY, secret],
+    )
+    .map_err(err)?;
+    conn.query_row("SELECT value FROM settings WHERE key = ?1", [KEY], |r| r.get::<_, String>(0))
+        .map_err(err)
+}
+
 pub fn create_invite(conn: &Connection, host_id: &str, now: i64) -> CmdResult<RemoteInvite> {
     if !db::valid_identity_uuid(host_id) {
         return Err("hostId inválido para emparejamiento remoto".into());
     }
     let code = format!("flg-{}", uuid::Uuid::new_v4());
     let code_hash = sha256_hex(&code);
-    let host_fingerprint = sha256_hex(&format!("filigranas-host:{host_id}"));
+    // H0 / HALL-062: mezclar secreto persistente por host para que la huella no sea derivable del `host_id` público.
+    let secret = host_fingerprint_secret(conn)?;
+    let host_fingerprint = sha256_hex(&format!("filigranas-host:{host_id}:{secret}"));
     let expires_at = now + INVITE_TTL_SECS;
     conn.execute(
         "INSERT INTO remote_invites(code_hash, host_id, host_fingerprint, created_at, expires_at)
@@ -385,7 +407,7 @@ pub fn accept_invite(
     if now > expires_at {
         return Err("remote_invite_expired: la invitación caducó (máximo 5 minutos)".into());
     }
-    if fingerprint != expected_fingerprint.trim() {
+    if !ct_eq(fingerprint.as_bytes(), expected_fingerprint.trim().as_bytes()) {
         return Err("remote_host_fingerprint_mismatch: huella criptográfica del host no coincide".into());
     }
     tx.execute("UPDATE remote_invites SET consumed_at = ?2 WHERE id = ?1", params![invite_id, now])
@@ -1363,6 +1385,25 @@ pub fn process_pending_remote_commands_with_hooks(
                                 .and_then(|v| v.as_str())
                                 .filter(|s| !s.is_empty())
                                 .ok_or_else(|| "remote_payload_missing_terminal_data".to_string())?;
+                            // H0 / HALL-063: contención de escritura remota a PTY — bloquea comandos
+                            // catastróficos/publicación remota y exige habilitación explícita en host.
+                            if crate::autoapprove::is_catastrophic_command(data)
+                                || crate::autoapprove::publishes_remotely(data).is_some()
+                            {
+                                return Err("remote_terminal_policy_denied: comando bloqueado por política de seguridad del host".into());
+                            }
+                            let enabled = conn
+                                .query_row(
+                                    "SELECT value FROM settings WHERE key = 'remote_terminal_write_enabled'",
+                                    [],
+                                    |r| r.get::<_, String>(0),
+                                )
+                                .optional()
+                                .map_err(err)?
+                                .is_some_and(|v| v == "true");
+                            if !enabled {
+                                return Err("remote_terminal_write_disabled: escritura remota a PTY deshabilitada por contención H0 (activa 'remote_terminal_write_enabled' en host)".into());
+                            }
                             let bytes = runtime_ptys.write_in_project(tid, &project, data)?;
                             Ok(serde_json::json!({
                                 "effect": "terminal_written",
@@ -1969,6 +2010,51 @@ mod tests {
             6_011,
         )
         .unwrap();
+        // H0 / HALL-063: sin opt-in explícito en host, la escritura remota a PTY se rechaza por contención.
+        assert_eq!(
+            process_pending_remote_commands_with_ptys(&conn, 6_011, Some(&ptys)).unwrap(),
+            1
+        );
+        let (st_blocked, res_blocked): (String, String) = conn
+            .query_row("SELECT status, coalesce(result_json,'') FROM remote_command_queue WHERE id=?1", [cmd_write], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(st_blocked, "failed", "{res_blocked}");
+        assert!(res_blocked.contains("remote_terminal_write_disabled"), "{res_blocked}");
+
+        // Activar opt-in explícito en host y verificar bloqueo de comandos catastróficos + entrega válida.
+        conn.execute(
+            "INSERT INTO settings(key, value) VALUES('remote_terminal_write_enabled', 'true') ON CONFLICT(key) DO UPDATE SET value='true'",
+            [],
+        )
+        .unwrap();
+        let cmd_cat = enqueue_remote_command(
+            &conn,
+            paired.device.id,
+            &host,
+            "/repo/a",
+            "terminal",
+            &tid_a.to_string(),
+            "write",
+            r#"{"data":"rm -rf /\n"}"#,
+            None,
+            6_011,
+        )
+        .unwrap();
+        let cmd_write = enqueue_remote_command(
+            &conn,
+            paired.device.id,
+            &host,
+            "/repo/a",
+            "terminal",
+            &tid_a.to_string(),
+            "write",
+            r#"{"data":"hola_remote\n"}"#,
+            None,
+            6_011,
+        )
+        .unwrap();
         // 2. Intentar escribir al terminal de /repo/b desde un comando de /repo/a debe fallar.
         let cmd_foreign = enqueue_remote_command(
             &conn,
@@ -1986,8 +2072,18 @@ mod tests {
 
         assert_eq!(
             process_pending_remote_commands_with_ptys(&conn, 6_015, Some(&ptys)).unwrap(),
-            2
+            3
         );
+        let (st_cat, res_cat): (String, String) = conn
+            .query_row("SELECT status, coalesce(result_json,'') FROM remote_command_queue WHERE id=?1", [cmd_cat], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })
+            .unwrap();
+        assert_eq!(st_cat, "failed", "{res_cat}");
+        assert!(res_cat.contains("remote_terminal_policy_denied"), "{res_cat}");
+        // H0 / HALL-062: la huella del host no es derivable del `host_id` público sin el secreto persistido.
+        let check_inv = create_invite(&conn, &host, 6_016).unwrap();
+        assert_ne!(check_inv.host_fingerprint, sha256_hex(&format!("filigranas-host:{host}")));
 
         let (st_ok, res_ok): (String, String) = conn
             .query_row("SELECT status, coalesce(result_json,'') FROM remote_command_queue WHERE id=?1", [cmd_write], |r| {
