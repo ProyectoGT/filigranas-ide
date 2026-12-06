@@ -19,7 +19,7 @@ Este Plan Maestro reconcilia y gobierna de forma vinculante cuatro fuentes autor
 | **Gran Auditoría Integral 2026-12** | **189 hallazgos canónicos** (`HALL-001`–`HALL-189`), 8 dominios | `docs/auditoria-2026-12/` |
 | **Especificación Maestra Workspace v1.3** | **71 requisitos** (`VT-01`, `WS-01..05`, `IN`, `CH`, `Q`, `MD`, `TK`, `AU`, `ST`, `GH`, `BR`, `ED`, `OR`, `CI`, `UI`, `RM`, `DP`, `SB`, `QA`, `CF`, `AR`, `SEC`, `NF`) y **124 escenarios** (`T00`–`T123`) | `docs/consolidacion/FILIGRANAS_ESPECIFICACION_MAESTRA_WORKSPACE_V1.3.md` |
 | **Especificación Ingeniería Agéntica v1.0 / v1.1** | **36 requisitos** (`AE-01`–`AE-36`) y **48 escenarios** (`AE-T01`–`AE-T48`), gates `GAE-0`–`GAE-5` | `docs/ingenieria-agentica/ESPECIFICACION.md` |
-| **Contraluz IV.2 · Resonancia + Semáforo macOS** | Identidad visual aprobada, prueba píxel a píxel (`tests/fidelidad/comparar.mjs`) y geometría macOS obligatoria | `docs/contraluz/README.md`, `src-tauri/resources/skills/design-loop/references/semaforo-macos.md` |
+| **Contraluz VI · Resonancia + Semáforo macOS** | Identidad visual aprobada, prueba píxel a píxel (`tests/fidelidad/comparar.mjs`) y geometría macOS obligatoria | `docs/contraluz/README.md`, `src-tauri/resources/skills/design-loop/references/semaforo-macos.md` |
 
 ### 1.2 Mandato de Producto (Reglas No Negociables)
 
@@ -51,7 +51,7 @@ La auditoría de diciembre de 2026 aportó un diagnóstico forense de enorme pre
 
 ## 2. Reconciliación Integral de Especificaciones y Contradicciones
 
-El contraste cruzado de Workspace v1.3 (71 req / 124 esc), Ingeniería Agéntica v1.0/v1.1 (36 req / 48 esc), Contraluz IV.2 y los 189 hallazgos sobre HEAD `39f37c20` revela cinco familias estructurales de desalineación que este Plan Maestro resuelve:
+El contraste cruzado de Workspace v1.3 (71 req / 124 esc), Ingeniería Agéntica v1.0/v1.1 (36 req / 48 esc), Contraluz VI y los 189 hallazgos sobre HEAD `39f37c20` revela cinco familias estructurales de desalineación que este Plan Maestro resuelve:
 
 ### 2.1 Contradicciones activas
 
@@ -151,7 +151,7 @@ flowchart LR
 - **Propósito:** Eliminar toda vulnerabilidad crítica/alta explotable, detener la corrupción de datos y congelaciones del backend, cerrar bugs funcionales activos en producción y asegurar la cadena de actualización **sin eliminar ninguna capacidad estratégica**.
 - **Alcance (39 hallazgos):** `HALL-004`, `HALL-005`, `HALL-022`, `HALL-029`, `HALL-031`, `HALL-032`, `HALL-033`, `HALL-041`, `HALL-050`, `HALL-055`–`HALL-070`, `HALL-072`–`HALL-076`, `HALL-080`, `HALL-094`, `HALL-101`, `HALL-112`, `HALL-130`, `HALL-135`, `HALL-138`, `HALL-142`, `HALL-150`.
 - **Dependencias:** Ninguna (arranca sobre HEAD `39f37c20` en worktree aislado).
-- **Requisitos vinculados:** `SEC-01`, `AR-02`, `AR-03`, `AE-31`, `WS-02`, `WS-05`, `Q-01`, `MD-01`, `MD-02`, `TK-01`, `CF-01..04`, `DP-01..05`, `SB-01..06`, `RM-02..03`, `RM-05`, `GH-01`, `BR-01`, `CH-03`, `ED-01`, `AU-04`, `AR-05`, `Contraluz IV.2`.
+- **Requisitos vinculados:** `SEC-01`, `AR-02`, `AR-03`, `AE-31`, `WS-02`, `WS-05`, `Q-01`, `MD-01`, `MD-02`, `TK-01`, `CF-01..04`, `DP-01..05`, `SB-01..06`, `RM-02..03`, `RM-05`, `GH-01`, `BR-01`, `CH-03`, `ED-01`, `AU-04`, `AR-05`, `Contraluz VI`.
 - **Pruebas exigidas:**
   - Batería adversa de seguridad en Rust: intentos de SSRF, `file://`, flag injection (`-K`, `--output`) en `cloudflare.rs` y `dokploy.rs`; escape de `cwd` hacia `~/.ssh`, `~/.aws`, `filigranas.db` y `gh auth token` en `Mode::ReadOnly`; escape de symlink en `sandbox.rs` y `paths.rs`; `terminal:write` sin lease en `remote_pairing.rs`; URLs maliciosas y `BilalGates` en `updates.rs`.
   - Test de migración SQLite atómica v3 → v4 con simulación de fallo intermedio y rollback + verificación de backup WAL `0o600`.
@@ -178,10 +178,13 @@ flowchart LR
 ### H1 — Consolidación del núcleo
 
 - **Propósito:** Eliminar la contención estructural del backend Rust, consolidar motores solapados de persistencia/ejecución, retirar exclusivamente código muerto y recursos ajenos embebidos, establecer observabilidad estructurada, fijar los contratos base de la nueva dirección de orquestación (jerarquía de reglas, consolidación de roles y presupuestos de contexto sobre el motor actual, **sin crear un segundo motor**) y activar CI hermético en macOS + Windows.
-- **Dirección de orquestación agéntica en H1 (cimientos y contratos, sin ampliar implementación de ejecución):**
-  - **Jerarquía de reglas determinista:** formalizar el orden vinculante (`Política de seguridad/host` > `AGENTS.md` del proyecto > `Receta de ingeniería / Rol` > `Preferencias personales`), auditando y eliminando duplicidades en `capabilities.rs` e `instructions.rs`.
-  - **Consolidación de roles:** racionalizar el catálogo actual de roles sobre el registro existente para eliminar perfiles redundantes o sin consumidor efectivo.
-  - **Optimización del contexto (fase de higiene y presupuestos):** establecer techos verificables de tokens en `capabilities.rs` + `context_economy.rs`, retirar la inyección por defecto de `xcode/SKILL.md` en repositorios no-Apple y habilitar medición real de tokens antes del primer turno.
+- **Orquestación agéntica (`OA-H1`, propiedad del Agente 2 — cimientos y métricas fiables, en modo observar/sombra):**
+  - **OA-H1.0 Línea base** (sobre `origin/main` @ `8797ab1`, previo a optimizaciones): S-OA1, banco de 24 encargos, ejecución A y suite dorada.
+  - **OA-H1.1 Roles:** 8 claves en inglés con alias y etiquetas traducidas; `sessions.role_v2` y `sessions.especializacion`.
+  - **OA-H1.2 Registro de skills:** esquema único, huella del proyecto, selección en sombra, `xcode` condicional y `tipo` por palabra completa con negación.
+  - **OA-H1.3 Reglas y contexto:** jerarquía de **5 niveles** (Núcleo > Proyecto > Especificación > Encargo > Skills; usuario como fuente; Brain como evidencia con `brain_entries.regla = 1` en nivel 2), contradicciones eliminadas, políticas del núcleo en chats directos, compositor S1–S8, `context_manifests` y matriz S-OA5.
+  - **OA-H1.4 Observabilidad de Jev:** `jev::planner` equivalente, `jev_decisions` al 100 %, retirada de modelos ficticios (`HALL-094`) y TypeSafe sin `curl`.
+  - **G-OA1 ⊂ G-H1:** línea base antes de optimizar; `OA-T07`, `T08`, `T09`, `T14`, `T15`, `T18` y `T40`; diario al 100 % y manifiesto reproducible; suite dorada idéntica; v5 probada sobre bases pobladas; 0 regresiones; verificado por agente distinto del implementador.
 - **Alcance (53 hallazgos):** `HALL-007`, `HALL-012`, `HALL-019`, `HALL-021`, `HALL-030`, `HALL-034`–`HALL-040`, `HALL-042`–`HALL-049`, `HALL-051`–`HALL-054`, `HALL-071`, `HALL-077`, `HALL-078`, `HALL-081`, `HALL-082`, `HALL-085`, `HALL-095`, `HALL-102`, `HALL-111`, `HALL-117`, `HALL-131`–`HALL-134`, `HALL-136`, `HALL-140`, `HALL-147`, `HALL-148`, `HALL-151`, `HALL-154`–`HALL-156`, `HALL-159`, `HALL-164`, `HALL-165`, `HALL-168`, `HALL-169`, `HALL-173`, `HALL-179`.
 - **Dependencias:** `G-H0` aprobado.
 - **Requisitos vinculados:** `AR-01`, `AR-02`, `AR-03`, `AR-04`, `AR-05`, `WS-01`, `WS-02`, `WS-04`, `WS-05`, `ED-01`, `MD-01`, `TK-01`, `VT-01`, `NF-01`, `SEC-01`, `AE-11`, `AE-28`, `Semáforo macOS`.
@@ -223,7 +226,7 @@ La especificación completa [FILIGRANAS_2.0_ESPECIFICACION_ORQUESTACION_AGENTICA
 - **Propósito:** Separar definitivamente el Artifact de referencia (`reference/contraluz-iv2-resonancia.html`) del producto, erradicar `public/contraluz/especimen.js`, los 36 `montar*()`, las 28 regex `.replace()`, `S: any` y todo `innerHTML` destructivo; consolidar Contraluz en un único sistema de tokens (3 temas, AmbientField, Liquid Glass, Focus, consola inferior) con IPC tipado autogenerado y accesibilidad WCAG 2.2 AA.
 - **Alcance (47 hallazgos):** `HALL-001`–`HALL-003`, `HALL-006`, `HALL-008`–`HALL-011`, `HALL-013`–`HALL-018`, `HALL-020`, `HALL-023`–`HALL-027`, `HALL-105`–`HALL-110`, `HALL-113`–`HALL-116`, `HALL-118`–`HALL-128`, `HALL-152`, `HALL-153`, `HALL-172`, `HALL-174`, `HALL-178`, `HALL-185`.
 - **Dependencias:** `G-H1` aprobado + cierre de spikes de **ADR-T01** (framework reactivo), **ADR-T02** (Strangler Fig por vista) y **ADR-T03** (codegen IPC).
-- **Requisitos vinculados:** `UI-01`, `UI-02`, `UI-03`, `WS-01`, `WS-03`, `WS-04`, `CH-01`, `CH-02`, `CH-03`, `Q-01`, `Q-02`, `ED-01`, `IN-01`, `IN-02`, `AR-01`, `AR-03`, `NF-01`, `SEC-01`, `AE-33..36`, `Contraluz IV.2`, `Semáforo macOS`, `WCAG 2.2 AA`.
+- **Requisitos vinculados:** `UI-01`, `UI-02`, `UI-03`, `WS-01`, `WS-03`, `WS-04`, `CH-01`, `CH-02`, `CH-03`, `Q-01`, `Q-02`, `ED-01`, `IN-01`, `IN-02`, `AR-01`, `AR-03`, `NF-01`, `SEC-01`, `AE-33..36`, `Contraluz VI`, `Semáforo macOS`, `WCAG 2.2 AA`.
 - **Pruebas exigidas:**
   - Prueba de fidelidad visual (`tests/fidelidad/comparar.mjs`) actualizada para los 3 temas (*Papel mineral*, *Grafito*, *Negro profundo*), 5 vistas y resoluciones 960×700 y 1440×900.
   - Benchmark de streaming nativo: 500 turnos con 6 sesiones simultáneas a 300 ev/s manteniendo 60 fps y `input-to-paint p95 ≤ 50 ms`.
@@ -249,11 +252,9 @@ La especificación completa [FILIGRANAS_2.0_ESPECIFICACION_ORQUESTACION_AGENTICA
 ### H3 — Ingeniería agéntica real
 
 - **Propósito:** Convertir la visión diferencial de Filigranas en un flujo operativo real y cohesionado sobre el motor ejecutor existente (**sin crear otro motor de ejecución**): **Jev como director de operaciones**, consolidación efectiva de roles, selección inteligente de skills, jerarquía de reglas aplicada en runtime, recetas de ingeniería y optimización activa del contexto; articulando objetivos → requisitos → decisiones (ADRs) → delegación aislada → revisión cruzada → Larry en Rust puro → evidencias → gates vinculantes → aceptación, junto a Brain 2.0 híbrido + MCP y relevo transaccional.
-- **Dirección de orquestación agéntica integrada en H3 (sobre `runs.rs` + `jev/` + `capabilities.rs` + `engineering*`, sin motor paralelo):**
-  - **Jev como director de operaciones:** evolucionar `jev/` desde un enrutador aislado de esfuerzo de PM Codex a la capa de dirección operativa sobre el runtime existente (`routing.rs`, `quota_policy.rs`, `runs.rs`), decidiendo proveedor, modelo, nivel de esfuerzo, relevo por cuota y preparación de contexto con fallback local determinista ante indisponibilidad.
-  - **Consolidación de roles y selección inteligente de skills:** aplicar en runtime el catálogo consolidado de H1 y sustituir la inyección estática por selección contextual de skills según repositorio, fase de la tarea y riesgo, acotada al presupuesto ≤ 1.200 tokens en turno 1.
-  - **Jerarquía de reglas y recetas de ingeniería:** ejecutar recetas reproducibles y versionadas (p. ej., *feature con contrato*, *fix con regresión*, *endurecimiento de seguridad*, *refactor acotado*) que componen los pasos existentes (`engineering*`, `cross_review`, `larry`, `qa_policy`) respetando la jerarquía de reglas de H1 y la proporcionalidad al riesgo.
-  - **Optimización activa del contexto:** conectar `context_economy.rs` y la compactación verificable al ciclo real de turnos y relevos (`handoff_tx`), demostrando ahorro ≥ 20 % en benchmark A/B sin pérdida de trazabilidad.
+- **Orquestación agéntica (`OA-H3.1–H3.7`, sobre `runs.rs` + `jev/` + `capabilities.rs` + `engineering*`, sin motor paralelo):**
+  - Intención → Encargo → Admisión con `sbx` obligatorio; skills progresivas con transmisión real; recetas como datos sobre Flow; supervisor y continuidad ante cuota (`handoff_or_wait`, checkpoint verificado); independencia y gates; ledger y autonomía progresiva de Jev; UX sobre `G-H2` con Contraluz VI.
+  - **G-OA3 ⊂ G-H3:** 46 escenarios OA-T (`OA-01..33`, `OA-NF-01..12`), sombra y ejecución real, v6 probada sobre bases pobladas, revisión de seguridad independiente y aprobación del usuario para activar `on`. Gate de turno 1 ≤ 1.200 tokens (objetivo OA ≤ 1.000).
 - **Alcance (22 hallazgos):** `HALL-079`, `HALL-084`, `HALL-086`, `HALL-087`, `HALL-089`–`HALL-092`, `HALL-096`–`HALL-100`, `HALL-103`, `HALL-157`, `HALL-171`, `HALL-177`, `HALL-180`–`HALL-182`, `HALL-186`, `HALL-188`.
 - **Dependencias:** `G-H1` y `G-H2` aprobados.
 - **Requisitos vinculados:** `AE-01`–`AE-36`, `OR-01`, `OR-02`, `MD-01`, `MD-02`, `TK-01`, `TK-02`, `AU-01`, `AU-02`, `AU-03`, `GH-01`, `CI-01..03`, `WS-02`, `VT-01`.
@@ -457,7 +458,7 @@ flowchart LR
 ```
 
 1. **Hallazgo:** referencia explícita al ID canónico (`HALL-001`–`HALL-189`) o a un defecto nuevo registrado con evidencia `archivo:línea`.
-2. **Requisito:** vínculo expreso a Workspace v1.3 (`WS-*`, `SEC-*`, etc.), Ingeniería Agéntica (`AE-*`) o norma visual (`Contraluz IV.2` / `Semáforo macOS`).
+2. **Requisito:** vínculo expreso a Workspace v1.3 (`WS-*`, `SEC-*`, etc.), Ingeniería Agéntica (`AE-*`) o norma visual (`Contraluz VI` / `Semáforo macOS`).
 3. **Decisión:** referencia al ADR aplicable (`ADR-T01`–`ADR-T06`) o justificación técnica documentada si introduce cambio de contrato, esquema o frontera de seguridad.
 4. **Implementación:** desarrollada en worktree aislado, agrupada en commits limpios y atómicos por unidad funcional, sin introducir código muerto ni duplicar motores.
 5. **Prueba:** pruebas automatizadas que reproduzcan el defecto antes del fix y verifiquen el comportamiento correcto y los casos negativos/adversos después.
