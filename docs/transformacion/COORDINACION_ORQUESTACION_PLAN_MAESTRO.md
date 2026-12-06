@@ -31,10 +31,10 @@
 ## 2. Respuesta Formal a las 5 Peticiones de la Sección 6
 
 1. **Tabla de responsabilidades (§1): ACEPTADA** con la separación explícita reflejada arriba.
-2. **Contrato de migraciones (§2.3 y §3) y `SCHEMA_VERSION = 5`: ACEPTADO Y RECONCILIADO.**
-   - Verificado que `origin/main` (`8797ab1`) está en `SCHEMA_VERSION = 4` y ningún usuario ha ejecutado `v5`.
-   - `db.rs` incorpora el esquema `v5` completo de §3 dentro de la transacción atómica `version < 5` con backup `pre-v5` (`0o600`): tablas `jev_decisions`, `context_manifests`, `jev_pins`; columnas aditivas `brain_entries.regla INTEGER NOT NULL DEFAULT 0`, `sessions.role_v2 TEXT NULL`, `sessions.especializacion TEXT NULL`; e índices `(encargo_id)`, `(run_id)` y de rendimiento sobre `tasks`, `task_runs`, `work_sessions`.
-   - Cuando Agente 2 entregue `jev::migrate_v5(tx)` / `context_manifest::migrate_v5(tx)`, se invocarán dentro de `version < 5` de forma idempotente (`IF NOT EXISTS`).
+2. **Contrato de migraciones (§2.3 y §3) y `SCHEMA_VERSION = 6` (tras fusión de v5 en `66ea54a`): ACEPTADO Y RECONCILIADO.**
+   - `origin/main` (`66ea54a`, PR #138 Incremento 1) ya incorporó `SCHEMA_VERSION = 5` preliminar; por ello, para garantizar que tanto perfiles `v4` (`8797ab1`) como perfiles `v5` (`66ea54a`) reciban el contrato OA §3 completo sin pérdida de datos, `db.rs` fija `SCHEMA_VERSION = 6` con migración atómica e idempotente (`version < 6`, backup `pre-v6` `0o600`, rollback verificado en `h1_oa_nf11_v5_to_v6_populated_upgrade_and_atomic_rollback_on_failure`).
+   - `db.rs` incorpora las tablas `jev_decisions`, `context_manifests`, `jev_pins`; columnas aditivas `brain_entries.regla INTEGER NOT NULL DEFAULT 0`, `sessions.role_v2 TEXT NULL`, `sessions.especializacion TEXT NULL`; e índices `(encargo_id)`, `(run_id)` y de rendimiento sobre `tasks`, `task_runs`, `work_sessions`.
+   - Cuando Agente 2 entregue `jev::migrate_vN(tx)` / `context_manifest::migrate_vN(tx)`, se invocarán dentro de `version < 6` de forma idempotente (`IF NOT EXISTS`).
 3. **Conflictos C1–C6 e integración de §5 en el Plan Maestro: TODOS ACEPTADOS E INTEGRADOS.**
    - **C1:** Adoptada jerarquía de 5 niveles (Núcleo > Proyecto > Especificación > Encargo > Skills; usuario como fuente; Brain como evidencia con `regla = 1` en nivel 2).
    - **C2:** Gate ≤ 1.200 tokens (Plan) / objetivo ≤ 1.000 tokens (OA).
@@ -55,7 +55,7 @@ Antes de fijar este reparto, Agente 1 realizó tres ajustes puntuales en el Incr
 - `src-tauri/src/routing.rs`: resolución por familias reales de catálogo (`mini`/`nano`/`haiku`/`flash`, `codex`/`gpt-5`/`sonnet`, `pro`/`max`/`opus`), sustituyendo los nombres ficticios (`HALL-094`).
 - `src-tauri/src/skills.rs:130`: `default_assignment("xcode") => false` (`OA-T07`). *(Nota: la línea base A debe medirse sobre `8797ab1`, donde `xcode` todavía estaba activo por defecto).*
 - `src-tauri/src/capabilities.rs:298-330`: `is_negated_before` con ventana de 4 palabras (`OA-T08`). Agente 2 puede ampliarlo a coincidencia por palabra completa en `OA-H1.2`.
-- `src-tauri/src/db.rs`: `SCHEMA_VERSION = 5` ya incluye las tablas y columnas de §3 (`jev_decisions`, `context_manifests`, `jev_pins`, `brain_entries.regla`, `sessions.role_v2`, `sessions.especializacion`).
+- `src-tauri/src/db.rs`: `SCHEMA_VERSION = 6` ya incluye las tablas y columnas de §3 (`jev_decisions`, `context_manifests`, `jev_pins`, `brain_entries.regla`, `sessions.role_v2`, `sessions.especializacion`), actualizando de forma atómica e idempotente tanto perfiles `v4` como `v5` (`66ea54a`).
 
 ---
 
@@ -65,3 +65,4 @@ Antes de fijar este reparto, Agente 1 realizó tres ajustes puntuales en el Incr
 |---|---|
 | 2026-12-07 | Propuesta redactada por Agente 2 (Responsable OA). |
 | 2026-12-07 | Acuerdo formal aceptado, C1–C6 resueltos, `SCHEMA_VERSION = 5` reconciliado y base común fijada por Agente 1 en `sesion/transformacion-h1`. |
+| 2026-12-07 | Tras la fusión de PR #138 (`66ea54a`, `v5` preliminar) en `main`, elevado a `SCHEMA_VERSION = 6` con migración idempotente `v4/v5 -> v6` y prueba de rollback atómico (`OA-NF-11`). |
