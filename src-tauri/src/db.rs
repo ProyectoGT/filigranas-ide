@@ -49,8 +49,10 @@ impl DbReadPool {
 
 /// Versión del contrato persistido. Una versión futura nunca se abre con este binario.
 /// v4 (H0 / HALL-032): incluye las migraciones de `engineering*` dentro de la transacción atómica.
-/// v5 (H1 / G-OA1 / HALL-036): añade `jev_decisions`, `context_manifests` e índices críticos.
-pub(crate) const SCHEMA_VERSION: i64 = 5;
+/// v5 (H1 Inc. 1, fusionado en main @ 66ea54a): índices iniciales y tablas preliminares.
+/// v6 (H1 / G-OA1 / HALL-036): contrato completo OA §3 (`jev_decisions`, `context_manifests`, `jev_pins`,
+///     `brain_entries.regla`, `sessions.role_v2`, `sessions.especializacion`) e índices críticos.
+pub(crate) const SCHEMA_VERSION: i64 = 6;
 
 fn schema_error(message: impl Into<String>) -> rusqlite::Error {
     rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA), Some(message.into()))
@@ -136,20 +138,25 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             crate::engineering_flow::migrate(&tx)?;
             crate::engineering_evidence::migrate(&tx)?;
         }
-        if version < 5 {
-            migrate_v5_h1_orchestration_and_indexes(&tx)?;
+        if version < 6 {
+            crate::diag::info("db.migrate", "ejecutando migración de esquema", serde_json::json!({ "from": version, "to": SCHEMA_VERSION }));
+            migrate_v6_oa_orchestration_and_indexes(&tx)?;
         }
-        check_integrity(&tx)?;
+        if let Err(e) = check_integrity(&tx) {
+            crate::diag::warn("db.migrate", "fallo de integridad tras migración; revertido", serde_json::json!({ "error": e.to_string() }));
+            return Err(e);
+        }
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
     Ok(conn)
 }
 
-/// H1 / G-OA1 / HALL-036: esquema v5 reconciliado con `COORDINACION_ORQUESTACION_PLAN_MAESTRO.md` §3.
+/// H1 / G-OA1 / HALL-036: esquema v6 reconciliado con `COORDINACION_ORQUESTACION_PLAN_MAESTRO.md` §3.
+/// Actualiza de forma idempotente tanto perfiles v4 como perfiles v5 de `main @ 66ea54a`.
 /// Añade tablas `jev_decisions`, `context_manifests`, `jev_pins`, columnas aditivas
 /// (`brain_entries.regla`, `sessions.role_v2`, `sessions.especializacion`) e índices de rendimiento.
-fn migrate_v5_h1_orchestration_and_indexes(conn: &Connection) -> rusqlite::Result<()> {
+fn migrate_v6_oa_orchestration_and_indexes(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS jev_decisions (
              decision_id    TEXT PRIMARY KEY,
@@ -1135,6 +1142,80 @@ mod host_tests {
             assert_eq!(h.join().unwrap(), "keep-me-v3");
         }
         drop(restored);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn h1_oa_nf11_v5_to_v6_populated_upgrade_and_atomic_rollback_on_failure() {
+        let dir = std::env::temp_dir().join(format!("filigranas-v5v6-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("profile.db");
+
+        // 1. Poblar una BD real simulando un perfil v5 de main @ 66ea54a (sin tablas/columnas OA v6).
+        let conn = open(&file).unwrap();
+        set_setting(&conn, "oa_sentinel", "valor-previo-v5").unwrap();
+        let session = create_session(&conn, "/proj/demo", "claude", "prov-1", &["Ana"]).unwrap();
+        conn.execute(
+            "INSERT INTO brain_entries(project, kind, title, body, source, share, created, updated) VALUES('/proj/demo', 'decision', 'Regla previa', 'Cuerpo intacto', 'manual', 0, 100, 100)",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS jev_decisions;
+             DROP TABLE IF EXISTS context_manifests;
+             DROP TABLE IF EXISTS jev_pins;",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 5).unwrap();
+        drop(conn);
+
+        // 2. Reabrir: migra atómicamente v5 -> v6 preservando todos los datos y añadiendo el esquema OA §3.
+        let conn = open(&file).unwrap();
+        let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(ver, SCHEMA_VERSION);
+        assert_eq!(get_setting(&conn, "oa_sentinel").unwrap().as_deref(), Some("valor-previo-v5"));
+        assert_eq!(super::session(&conn, session.id).unwrap().unwrap().provider_session, "prov-1");
+        let body: String = conn
+            .query_row("SELECT body FROM brain_entries WHERE title='Regla previa'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(body, "Cuerpo intacto");
+        for tbl in ["jev_decisions", "context_manifests", "jev_pins"] {
+            let exists: bool = conn
+                .query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)", [tbl], |r| r.get(0))
+                .unwrap();
+            assert!(exists, "falta tabla OA v6 {tbl}");
+        }
+        for (tbl, col) in [("brain_entries", "regla"), ("sessions", "role_v2"), ("sessions", "especializacion")] {
+            let exists: bool = conn
+                .query_row(&format!("SELECT EXISTS(SELECT 1 FROM pragma_table_info('{tbl}') WHERE name=?1)"), [col], |r| r.get(0))
+                .unwrap();
+            assert!(exists, "falta columna OA v6 {tbl}.{col}");
+        }
+        drop(conn);
+
+        // 3. Inyección de fallo: crear una vista `jev_pins` en un perfil v5 para forzar fallo en CREATE INDEX
+        //    y verificar rollback atómico completo (user_version sigue en 5 y datos intactos).
+        let fail_file = dir.join("fail-rollback.db");
+        let conn = open(&fail_file).unwrap();
+        set_setting(&conn, "rollback_sentinel", "intacto-tras-fallo").unwrap();
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS jev_pins;
+             CREATE VIEW jev_pins AS SELECT 1 AS dummy;",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 5).unwrap();
+        drop(conn);
+
+        assert!(open(&fail_file).is_err(), "la migración con conflicto debe fallar y revertirse");
+        let check = Connection::open(&fail_file).unwrap();
+        let ver_after_fail: i64 = check.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(ver_after_fail, 5, "el rollback atómico debe preservar user_version=5");
+        let sentinel: String = check
+            .query_row("SELECT value FROM settings WHERE key='rollback_sentinel'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sentinel, "intacto-tras-fallo");
+        drop(check);
+
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
