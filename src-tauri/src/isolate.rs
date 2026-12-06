@@ -363,40 +363,50 @@ pub async fn session_diff_texts(app: AppHandle, id: i64, path: String, orig: Opt
 }
 
 /// Integra el trabajo de la sesión en el checkout principal.
+/// H1 / HALL-029: libera `Mutex<Connection>` antes de invocar subprocesos `git`.
 #[tauri::command]
 pub async fn session_integrate(app: AppHandle, id: i64) -> CmdResult<Vec<String>> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _git = state.publication.try_lock().map_err(|_| "hay una operación Git en curso")?;
         let session = any_session(&state, id)?;
-        let conn = state.db.lock().map_err(err)?;
-        crate::work::git_idle(&conn, &session.project)?;
-        if crate::runs::session_active(&conn, id).map_err(err)? {
-            return Err("espera a que termine el turno antes de integrar la rama".into());
+        {
+            let conn = state.db.lock().map_err(err)?;
+            crate::work::git_idle(&conn, &session.project)?;
+            if crate::runs::session_active(&conn, id).map_err(err)? {
+                return Err("espera a que termine el turno antes de integrar la rama".into());
+            }
         }
         let (files, fp) = integrate(&session)?;
-        db::set_session_integrated(&conn, id, Some(&fp)).map_err(err)?;
-        drop(conn);
+        {
+            let conn = state.db.lock().map_err(err)?;
+            db::set_session_integrated(&conn, id, Some(&fp)).map_err(err)?;
+        }
         let _ = app.emit("project-changed", ());
         Ok(files)
     }).await.map_err(err)?
 }
 
 /// Integra fusionando a tres bandas; lo que choca queda marcado.
+/// H1 / HALL-029: libera `Mutex<Connection>` antes de invocar subprocesos `git`.
 #[tauri::command]
 pub async fn session_integrate_merging(app: AppHandle, id: i64) -> CmdResult<Merged> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _git = state.publication.try_lock().map_err(|_| "hay una operación Git en curso")?;
         let session = any_session(&state, id)?;
-        let conn = state.db.lock().map_err(err)?;
-        crate::work::git_idle(&conn, &session.project)?;
-        if crate::runs::session_active(&conn, id).map_err(err)? {
-            return Err("espera a que termine el turno antes de integrar la rama".into());
+        {
+            let conn = state.db.lock().map_err(err)?;
+            crate::work::git_idle(&conn, &session.project)?;
+            if crate::runs::session_active(&conn, id).map_err(err)? {
+                return Err("espera a que termine el turno antes de integrar la rama".into());
+            }
         }
         let (merged, fp) = integrate_merging(&session)?;
-        db::set_session_integrated(&conn, id, Some(&fp)).map_err(err)?;
-        drop(conn);
+        {
+            let conn = state.db.lock().map_err(err)?;
+            db::set_session_integrated(&conn, id, Some(&fp)).map_err(err)?;
+        }
         let _ = app.emit("project-changed", ());
         Ok(merged)
     }).await.map_err(err)?

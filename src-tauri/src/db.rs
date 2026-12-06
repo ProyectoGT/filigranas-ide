@@ -3,9 +3,9 @@ use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// Versión del contrato persistido. Una versión futura nunca se abre con este binario.
-/// v4 (H0 / HALL-032): incluye las migraciones de `engineering*` dentro de la transacción
-/// atómica versionada con backup previo y elimina la re-ejecución duplicada en cada arranque.
-pub(crate) const SCHEMA_VERSION: i64 = 4;
+/// v4 (H0 / HALL-032): incluye las migraciones de `engineering*` dentro de la transacción atómica.
+/// v5 (H1 / G-OA1 / HALL-036): añade `jev_decisions`, `context_manifests` e índices críticos.
+pub(crate) const SCHEMA_VERSION: i64 = 5;
 
 fn schema_error(message: impl Into<String>) -> rusqlite::Error {
     rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA), Some(message.into()))
@@ -91,11 +91,79 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             crate::engineering_flow::migrate(&tx)?;
             crate::engineering_evidence::migrate(&tx)?;
         }
+        if version < 5 {
+            migrate_v5_h1_orchestration_and_indexes(&tx)?;
+        }
         check_integrity(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
     Ok(conn)
+}
+
+/// H1 / G-OA1 / HALL-036: tablas de trazabilidad de orquestación (`jev_decisions`,
+/// `context_manifests`) e índices críticos de rendimiento sobre tablas existentes.
+fn migrate_v5_h1_orchestration_and_indexes(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS jev_decisions (
+             decision_id    TEXT PRIMARY KEY,
+             schema_version INTEGER NOT NULL DEFAULT 1,
+             encargo_id     TEXT,
+             run_id         INTEGER,
+             project        TEXT NOT NULL,
+             decision_kind  TEXT NOT NULL,
+             tier           TEXT NOT NULL,
+             mode           TEXT NOT NULL,
+             choice_json    TEXT NOT NULL,
+             alternatives   TEXT NOT NULL DEFAULT '[]',
+             reason         TEXT NOT NULL,
+             evidence_json  TEXT NOT NULL DEFAULT '{}',
+             constraints    TEXT NOT NULL DEFAULT '[]',
+             cost_tokens    INTEGER NOT NULL DEFAULT 0,
+             cost_ms        INTEGER NOT NULL DEFAULT 0,
+             created_at     INTEGER NOT NULL DEFAULT (unixepoch())
+         );
+         CREATE INDEX IF NOT EXISTS idx_jev_decisions_project_time
+             ON jev_decisions(project, created_at DESC);
+         CREATE INDEX IF NOT EXISTS idx_jev_decisions_run
+             ON jev_decisions(run_id);
+
+         CREATE TABLE IF NOT EXISTS context_manifests (
+             manifest_id    TEXT PRIMARY KEY,
+             schema_version INTEGER NOT NULL DEFAULT 1,
+             run_id         INTEGER,
+             encargo_id     TEXT,
+             project        TEXT NOT NULL,
+             adapter        TEXT NOT NULL,
+             delivery       TEXT NOT NULL,
+             segments_json  TEXT NOT NULL,
+             native_json    TEXT NOT NULL DEFAULT '[]',
+             excluded_json  TEXT NOT NULL DEFAULT '[]',
+             hash_total     TEXT NOT NULL,
+             tokens_total   INTEGER NOT NULL DEFAULT 0,
+             created_at     INTEGER NOT NULL DEFAULT (unixepoch())
+         );
+         CREATE INDEX IF NOT EXISTS idx_context_manifests_project_time
+             ON context_manifests(project, created_at DESC);
+         CREATE INDEX IF NOT EXISTS idx_context_manifests_run
+             ON context_manifests(run_id);",
+    )?;
+    // Crear índices de rendimiento sobre tablas existentes solo si están presentes en el perfil (compatibilidad v1 -> v5).
+    for (table, sql) in [
+        ("tasks", "CREATE INDEX IF NOT EXISTS idx_tasks_project_status ON tasks(project, status)"),
+        ("task_runs", "CREATE INDEX IF NOT EXISTS idx_task_runs_session_open ON task_runs(session_id, ended_ms)"),
+        ("work_sessions", "CREATE INDEX IF NOT EXISTS idx_work_sessions_project_state ON work_sessions(project, state)"),
+    ] {
+        let has_table: bool = conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+            [table],
+            |r| r.get(0),
+        )?;
+        if has_table {
+            conn.execute(sql, [])?;
+        }
+    }
+    Ok(())
 }
 
 fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
@@ -943,13 +1011,13 @@ mod host_tests {
         assert_eq!(get_setting(&conn, "sentinel").unwrap().as_deref(), Some("keep-me-v3"));
         drop(conn);
 
-        // 3. Verificar que existe el backup pre-v4, sus permisos Unix 0o600 y que puede restaurarse íntegramente.
+        // 3. Verificar que existe el backup pre-v5, sus permisos Unix 0o600 y que puede restaurarse íntegramente.
         let backups: Vec<_> = std::fs::read_dir(&dir)
             .unwrap()
             .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.contains(".pre-v4-")))
+            .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.contains(&format!(".pre-v{SCHEMA_VERSION}-"))))
             .collect();
-        assert_eq!(backups.len(), 1, "debe crearse exactamente una copia pre-v4");
+        assert_eq!(backups.len(), 1, "debe crearse exactamente una copia pre-v{SCHEMA_VERSION}");
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

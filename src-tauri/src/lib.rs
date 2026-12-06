@@ -599,6 +599,7 @@ pub fn run() {
                 if let Some(state) = app.try_state::<AppState>() {
                     state.services.shutdown();
                     state.acp.shutdown();
+                    state.ptys.shutdown();
                 }
             }
         });

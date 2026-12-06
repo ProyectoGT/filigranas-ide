@@ -50,18 +50,27 @@ pub struct Selection {
 
 pub fn select(engine: &str, request: &Request, pinned: Option<&str>, effort: Option<&str>, models: &[Model]) -> CmdResult<Selection> {
     let explicit = pinned.or(request.modelo.as_deref());
+    // H1 / HALL-094 (OA-H1.1): resolución por familias reales del catálogo de cada proveedor
+    // (sin depender únicamente de nombres ficticios), conservando compatibilidad con catálogos legacy en tests.
     let preferred: &[&str] = match (engine, request.nivel) {
-        ("codex", Level::Barato) => &["gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-sol"],
-        ("codex", Level::Maximo) => &["gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol"],
-        ("codex", _) => &["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"],
+        ("codex", Level::Barato) => &["mini", "nano", "spark", "gpt-5-mini", "gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-sol"],
+        ("codex", Level::Maximo) => &["pro", "max", "gpt-5-codex", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol"],
+        ("codex", _) => &["codex", "gpt-5", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"],
         ("claude", Level::Barato) => &["haiku", "sonnet"],
         ("claude", Level::Medio) => &["sonnet", "opus"],
         ("claude", Level::Fuerte) => &["opus", "sonnet"],
-        ("claude", Level::Maximo) => &["fable", "opus", "sonnet"],
+        ("claude", Level::Maximo) => &["opus", "sonnet"],
+        ("agy" | "opencode", Level::Barato) => &["flash", "mini", "haiku"],
+        ("agy" | "opencode", Level::Maximo) => &["pro", "opus", "max"],
+        ("agy" | "opencode", _) => &["pro", "sonnet", "flash"],
         _ => &[],
     };
-    let matched = |candidate: &&str| models.iter().find(|m| m.id.as_str() == *candidate
-        || (engine == "claude" && m.id.split('-').any(|part| part == *candidate)));
+    let matched = |candidate: &&str| {
+        models.iter().find(|m| {
+            let id = m.id.to_ascii_lowercase();
+            id == *candidate || id.split(['-', '_', '.', '/']).any(|part| part == *candidate)
+        })
+    };
     let (model, origin) = if let Some(id) = explicit {
         (models.iter().find(|m| m.id == id).ok_or_else(|| format!("el modelo {id} no está disponible en {engine}"))?,
             if pinned.is_some() { "modelo fijado en la sesión" } else { "modelo solicitado por el PM" })
@@ -161,6 +170,16 @@ mod tests {
         let mut unknown=model("future", &[]); unknown.current=true;
         assert_eq!(select("agy",&Request::default(),None,None,&[unknown]).unwrap().model,"future");
         assert_eq!(select("claude",&Request::default(),None,None,&[model("claude-sonnet-5-5", &["medium"])]).unwrap().model,"claude-sonnet-5-5");
+        // H1 / HALL-094: selección sobre catálogos reales sin nombres ficticios.
+        let real_codex = vec![model("gpt-5-mini", &["low", "medium"]), model("gpt-5-codex", &["medium", "high"]), model("gpt-5-pro", &["high"])];
+        assert_eq!(select("codex", &Request { nivel: Level::Barato, modelo: None }, None, None, &real_codex).unwrap().model, "gpt-5-mini");
+        assert_eq!(select("codex", &Request { nivel: Level::Medio, modelo: None }, None, None, &real_codex).unwrap().model, "gpt-5-codex");
+        assert_eq!(select("codex", &Request { nivel: Level::Maximo, modelo: None }, None, None, &real_codex).unwrap().model, "gpt-5-pro");
+        // H1 / OA-T08: clasificación por palabra clave respeta negaciones.
+        assert_eq!(
+            crate::capabilities::classify("No hagas un modelo de amenazas todavía; corrige el bug del login").map(|(k, _)| k),
+            Some("correccion")
+        );
     }
 
     #[test]

@@ -487,8 +487,11 @@ fn correct_inference(conn: &Connection, project: &str, id: i64, title: String) -
 
 fn decide_inference(conn: &Connection, project: &str, id: i64, approve: bool) -> CmdResult<Option<i64>> {
     let tx = conn.unchecked_transaction().map_err(err)?;
-    let draft = inference_draft(&tx, project, id)?;
+    let mut draft = inference_draft(&tx, project, id)?;
     let entry = if approve {
+        // H1 / HALL-101: al aprobar una inferencia, se habilita `share = true` para alimentar
+        // el contexto de los agentes (coherente con UI "Aprobado · ya alimenta el contexto").
+        draft.share = true;
         Some(save(&tx, project, draft)?)
     } else { None };
     tx.execute("DELETE FROM brain_inferences WHERE id=?1 AND project=?2", params![id,project]).map_err(err)?;
@@ -562,7 +565,8 @@ mod tests {
         let results = search(&conn, "web", "Pendiente", None).unwrap();
         assert_eq!(results[0].draft.id, Some(entry_id));
         assert_eq!(results[0].draft.title, "Pendiente corregida para Brain");
-        assert!(!results[0].draft.share);
+        // H1 / HALL-101: al aprobar la inferencia pasa a `share = true` para alimentar el contexto.
+        assert!(results[0].draft.share);
         let discard = propose(&conn, "web", draft("Descartar")).unwrap();
         assert_eq!(decide_inference(&conn, "web", discard, false).unwrap(), None);
         assert!(search(&conn, "web", "Descartar", None).unwrap().is_empty());

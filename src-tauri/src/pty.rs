@@ -41,6 +41,17 @@ pub struct Ptys {
     open: Arc<Mutex<HashMap<u32, Pty>>>,
 }
 
+impl Ptys {
+    /// H1 / HALL-031: termina todos los pseudoterminales abiertos al salir de la aplicación.
+    pub fn shutdown(&self) {
+        if let Ok(mut map) = self.open.lock() {
+            for (_, mut pty) in map.drain() {
+                let _ = pty.child.kill();
+            }
+        }
+    }
+}
+
 #[derive(Serialize, Clone)]
 #[serde(tag = "kind", content = "data", rename_all = "camelCase")]
 pub enum PtyEvent {
