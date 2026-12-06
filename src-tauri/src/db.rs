@@ -3,7 +3,9 @@ use std::path::Path;
 use rusqlite::{params, Connection, OptionalExtension};
 
 /// Versión del contrato persistido. Una versión futura nunca se abre con este binario.
-pub(crate) const SCHEMA_VERSION: i64 = 3;
+/// v4 (H0 / HALL-032): incluye las migraciones de `engineering*` dentro de la transacción
+/// atómica versionada con backup previo y elimina la re-ejecución duplicada en cada arranque.
+pub(crate) const SCHEMA_VERSION: i64 = 4;
 
 fn schema_error(message: impl Into<String>) -> rusqlite::Error {
     rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA), Some(message.into()))
@@ -11,16 +13,16 @@ fn schema_error(message: impl Into<String>) -> rusqlite::Error {
 
 /// Copia SQLite coherente, incluidos datos que solo están en WAL. Nunca copia el
 /// archivo principal a pelo ni reemplaza una copia anterior. Contiene datos privados.
-fn backup_before_migration(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
+pub(crate) fn backup_database_snapshot(conn: &Connection, path: &Path, label: &str) -> rusqlite::Result<()> {
     let name = path.file_name().ok_or_else(|| schema_error("ruta de base inválida"))?;
-    let backup = path.with_file_name(format!("{}.pre-v{SCHEMA_VERSION}-{}.sqlite3", name.to_string_lossy(), uuid::Uuid::new_v4()));
+    let backup = path.with_file_name(format!("{}.{label}-{}.sqlite3", name.to_string_lossy(), uuid::Uuid::new_v4()));
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)] {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let file = options.open(&backup).map_err(|e| schema_error(format!("no se pudo reservar copia de migración: {e}")))?;
+    let file = options.open(&backup).map_err(|e| schema_error(format!("no se pudo reservar copia de seguridad: {e}")))?;
     let result = (|| {
         conn.execute("VACUUM main INTO ?1", [backup.to_string_lossy().as_ref()])?;
         file.sync_all().map_err(|e| schema_error(format!("no se pudo sincronizar copia: {e}")))?;
@@ -33,6 +35,10 @@ fn backup_before_migration(conn: &Connection, path: &Path) -> rusqlite::Result<(
     })();
     if result.is_err() { let _ = std::fs::remove_file(&backup); }
     result
+}
+
+fn backup_before_migration(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
+    backup_database_snapshot(conn, path, &format!("pre-v{SCHEMA_VERSION}"))
 }
 
 fn check_integrity(conn: &Connection) -> rusqlite::Result<()> {
@@ -57,7 +63,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         let existing: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')", [], |r| r.get(0))?;
         if existing && path != Path::new(":memory:") { backup_before_migration(&conn, path)?; }
     }
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
+    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
     if version < SCHEMA_VERSION {
         let tx = conn.unchecked_transaction()?;
         if version == 0 { migrate_schema(&tx)?; }
@@ -80,27 +86,15 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             crate::writer_lease::migrate(&tx)?;
             crate::work::migrate_multi_workspace(&tx)?;
         }
+        if version < 4 {
+            crate::engineering::migrate(&tx)?;
+            crate::engineering_flow::migrate(&tx)?;
+            crate::engineering_evidence::migrate(&tx)?;
+        }
         check_integrity(&tx)?;
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
-    crate::inbox::migrate(&conn)?;
-    crate::automation::migrate(&conn)?;
-    crate::studio_artifacts::migrate(&conn)?;
-    crate::quota_policy::migrate(&conn)?;
-    crate::sandbox::migrate(&conn)?;
-    crate::qa_policy::migrate(&conn)?;
-    crate::context_economy::migrate(&conn)?;
-    crate::handoff_tx::migrate(&conn)?;
-    crate::cross_review::migrate(&conn)?;
-    crate::remote_pairing::migrate(&conn)?;
-    crate::dokploy::migrate(&conn)?;
-    crate::cloudflare::migrate(&conn)?;
-    crate::writer_lease::migrate(&conn)?;
-    crate::work::migrate_multi_workspace(&conn)?;
-    crate::engineering::migrate(&conn)?;
-    crate::engineering_flow::migrate(&conn)?;
-    crate::engineering_evidence::migrate(&conn)?;
     Ok(conn)
 }
 

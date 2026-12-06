@@ -24,7 +24,7 @@ export function validateReleaseBytes(info, manifest, files, key) {
   if (JSON.stringify(Object.keys(manifest.platforms).sort()) !== JSON.stringify(Object.keys(platforms).sort())) throw Error('Manifest platform matrix differs');
   for (const [platform, name] of Object.entries(platforms)) {
     const entry = manifest.platforms[platform];
-    const allowed = ['BilalGates', 'ProyectoGT'].map(owner => `https://github.com/${owner}/filigranas-ide/releases/download/v${info.version}/${name}`);
+    const allowed = [`https://github.com/ProyectoGT/filigranas-ide/releases/download/v${info.version}/${name}`];
     if (!allowed.includes(entry.url) || entry.signature !== files.get(name + '.sig').toString().trim()) throw Error('Updater URL/signature mismatch');
     verifyPackage(files.get(name), entry.signature, key, info.version);
   }

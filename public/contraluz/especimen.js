@@ -837,7 +837,7 @@ function renderBlock(b, i, s){
         <div class="u-meta ${b.status==='failed'?'err':''}">${st?`<span>${st}</span><span>·</span>`:''}<span class="num">${esc(b.time)}</span></div></div>`;
     }
     case 'agent': return `<div class="turn" id="turn-${key}">${agentHead(b,s)}<div class="a-body">${b.parts.map((p,j)=>renderPart(p,`${key}-${j}`,s)).join('')}${b.streaming?'<span class="stream-caret" aria-hidden="true"></span>':''}${b.stopped?`<div class="summary-tag">${icon('stop')} Detenida por ti · la sesión y el borrador se conservan</div>`:''}${b.summaryOnly&&!b.streaming?`<div class="summary-tag">${icon('info')} Resumen del agente · sin evidencia adjunta</div>`:''}</div></div>`;
-    case 'event': return `<div class="event"><span class="line"></span>${icon('thread')}<span>${esc(b.text)}</span>${b.link?`<span>·</span><button class="lnk" data-act="${b.link.act}" data-id="${b.link.id}">${esc(b.link.label)}</button>`:''}<span style="margin-left:auto;color:var(--t3)" class="num">${esc(b.time)}</span></div>`;
+    case 'event': return `<div class="event"><span class="line"></span>${icon('thread')}<span>${esc(b.text)}</span>${b.link?`<span>·</span><button class="lnk" data-act="${esc(b.link.act)}" data-id="${esc(b.link.id)}">${esc(b.link.label)}</button>`:''}<span style="margin-left:auto;color:var(--t3)" class="num">${esc(b.time)}</span></div>`;
     case 'newmark': return S.newmarkSeen[s.id] ? '' : `<div class="newmark" id="newmark" role="separator" aria-label="Contenido nuevo desde tu última lectura">Nuevo desde tu última lectura · ${b.n}</div>`;
     case 'perm': return renderPerm(S.perms[b.id]);
     case 'blocked': {
@@ -865,10 +865,10 @@ function renderPart(p, key, s){
       ${(p.tools.blocks||[]).map((bl,bi)=>cmdBlock(bl, key+'-b'+bi)).join('')}</div></div>`;
   }
   if (p.artifact){ const a = p.artifact; const approved = a.kind==='plan' || a.approved;
-    return `<button class="artifact" data-act="artifact" data-kind="${a.kind}" data-src="${key}">${approved?'<span class="fold" title="Versión aprobada"></span>':''}<span class="ic">${a.kind==='telar'?telarSVG('art-'+key.replace(/[^a-z0-9]/gi,''),30,36):icon(a.kind==='diff'?'diff':a.kind==='plan'?'queue':'file')}</span><span style="min-width:0"><span class="t" style="display:block">${esc(a.title)}</span><span class="m">${esc(a.meta)}${approved?' · versión aprobada':''}</span></span><span class="go">Abrir ${icon('chev')}</span></button>`; }
+    return `<button class="artifact" data-act="artifact" data-kind="${esc(a.kind)}" data-src="${esc(key)}">${approved?'<span class="fold" title="Versión aprobada"></span>':''}<span class="ic">${a.kind==='telar'?telarSVG('art-'+key.replace(/[^a-z0-9]/gi,''),30,36):icon(a.kind==='diff'?'diff':a.kind==='plan'?'queue':'file')}</span><span style="min-width:0"><span class="t" style="display:block">${esc(a.title)}</span><span class="m">${esc(a.meta)}${approved?' · versión aprobada':''}</span></span><span class="go">Abrir ${icon('chev')}</span></button>`; }
   if (p.result){ const r = p.result;
-    return `<dl class="result"><dt>Hecho</dt><dd>${r.done}</dd><dt>Verificado</dt><dd>${r.verified}</dd><dt>Pendiente</dt><dd>${r.pending}</dd><dd class="links"><button class="btn sm" data-act="viewwork">Ver trabajo</button><button class="btn sm" data-act="viewchanges">Ver cambios</button></dd></dl>`; }
-  if (p.plan) return `<div style="border-top:1px solid var(--hair);margin:4px 0 12px">${p.plan.map(id=>{const t=task(id);return `<button class="task" data-act="task" data-id="${id}" style="grid-template-columns:12px 44px minmax(0,1fr) auto">${taskShape(t)}<span class="id">${id}</span><span class="tt">${esc(t.title)}</span><span class="stt">${esc(t.state)}</span></button>`;}).join('')}</div>`;
+    return `<dl class="result"><dt>Hecho</dt><dd>${esc(r.done)}</dd><dt>Verificado</dt><dd>${esc(r.verified)}</dd><dt>Pendiente</dt><dd>${esc(r.pending)}</dd><dd class="links"><button class="btn sm" data-act="viewwork">Ver trabajo</button><button class="btn sm" data-act="viewchanges">Ver cambios</button></dd></dl>`; }
+  if (p.plan) return `<div style="border-top:1px solid var(--hair);margin:4px 0 12px">${p.plan.map(id=>{const t=task(id);return `<button class="task" data-act="task" data-id="${esc(id)}" style="grid-template-columns:12px 44px minmax(0,1fr) auto">${taskShape(t)}<span class="id">${esc(id)}</span><span class="tt">${esc(t.title)}</span><span class="stt">${esc(t.state)}</span></button>`;}).join('')}</div>`;
   return '';
 }
 function cmdBlock(bl, key){

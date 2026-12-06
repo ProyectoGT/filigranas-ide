@@ -147,14 +147,10 @@ impl Drop for Operation<'_> {
 
 /// Repositorio actual de las Releases.
 const REPO: &str = "https://github.com/ProyectoGT/filigranas-ide";
-/// Orígenes de descarga aceptados. El repositorio pasó de BilalGates a
-/// ProyectoGT y las versiones instaladas antes de este cambio solo aceptan el
-/// antiguo, así que el manifiesto sigue usándolo (GitHub redirige). Cuando
-/// todas las instaladas acepten los dos, el manifiesto pasa a ProyectoGT y se
-/// retira BilalGates de esta lista (docs/actualizaciones.md).
-const TRUSTED_ORIGINS: [&str; 2] = [
+/// Orígenes de descarga aceptados (H0 / HALL-130: se retira `BilalGates` para eliminar
+/// el vector de *repo jacking*; únicamente se confía en la organización `ProyectoGT`).
+const TRUSTED_ORIGINS: [&str; 1] = [
     "https://github.com/ProyectoGT/filigranas-ide/releases/download/v",
-    "https://github.com/BilalGates/filigranas-ide/releases/download/v",
 ];
 
 fn trusted_url(url: &str) -> bool {
@@ -247,8 +243,26 @@ pub async fn update_install(app: AppHandle, confirmed: bool) -> CmdResult<()> {
         // Mientras se instala, bloquea nuevas reservas de turnos y comandos.
         INSTALLING.store(true, Ordering::SeqCst);
         let result = (|| {
-            conn.execute_batch("PRAGMA wal_checkpoint(FULL);")
+            // H0 / HALL-135: verificar que el checkpoint WAL no quedó bloqueado (busy == 0)
+            // y crear copia de seguridad coherente antes de instalar y reiniciar.
+            let (busy, _log, _ckpt): (i64, i64, i64) = conn
+                .query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| {
+                    Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                })
                 .map_err(err)?;
+            if busy != 0 {
+                return Err("no se pudo vaciar el registro WAL antes de actualizar; reintenta sin actividad pendiente".into());
+            }
+            if let Ok(db_path) = conn.query_row(
+                "SELECT file FROM pragma_database_list WHERE name = 'main'",
+                [],
+                |r| r.get::<_, String>(0),
+            ) {
+                let p = std::path::Path::new(&db_path);
+                if !db_path.is_empty() && p.exists() {
+                    crate::db::backup_database_snapshot(&conn, p, "pre-update").map_err(err)?;
+                }
+            }
             let updates = app.state::<Updates>();
             let slot = updates.0.lock().map_err(err)?;
             let (update, bytes) = slot.as_ref().ok_or("no hay actualización")?;
@@ -260,6 +274,11 @@ pub async fn update_install(app: AppHandle, confirmed: bool) -> CmdResult<()> {
             INSTALLING.store(false, Ordering::SeqCst);
             return result;
         }
+        // Liberar explícitamente los cerrojos globales antes de reiniciar el proceso.
+        drop(conn);
+        drop(_publication);
+        drop(_processes);
+        drop(_operation);
         app.restart()
     })
     .await
@@ -314,12 +333,10 @@ mod tests {
     #[test]
     fn rejects_untrusted_release_origins() {
         assert!(trusted_url(
-            "https://github.com/BilalGates/filigranas-ide/releases/download/v1.0.0/app.tar.gz"
-        ));
-        assert!(trusted_url(
             "https://github.com/ProyectoGT/filigranas-ide/releases/download/v0.2.40/app.tar.gz"
         ));
         for url in [
+            "https://github.com/BilalGates/filigranas-ide/releases/download/v1.0.0/app.tar.gz",
             "http://github.com/BilalGates/filigranas-ide/releases/download/v1/a",
             "http://github.com/ProyectoGT/filigranas-ide/releases/download/v1/a",
             "https://github.com/ProyectoGT/filigranas-ide-x/releases/download/v1/a",
@@ -328,7 +345,7 @@ mod tests {
             "https://evil.test/app",
             "https://github.com/other/repo/releases/download/v1/a",
         ] {
-            assert!(!trusted_url(url));
+            assert!(!trusted_url(url), "debe rechazar {url}");
         }
     }
 }
