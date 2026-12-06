@@ -97,28 +97,36 @@ function revisar() {
   queueMicrotask(() => toast(aviso));
 }
 
-function subtitulo(s: any): string {
+/** Por qué está aquí, en una línea (evolucion.js §6). */
+function porque(s: any): string {
   const st = estado(s);
   const n = necesita(s);
-  const rama = s.branch ? `<span class="mono">${esc(s.branch)}</span>` : '';
-  const que = st === 'perm' ? (window.hiloVerb?.(s) ?? n)
-    : archivada(s.id) ? motivoArchivada(s.id)
-      : n ?? (st === 'run' ? 'Trabajando' : st === 'pause' ? (s.paused || 'En pausa') : st === 'done' ? 'Terminada' : 'Inactiva');
-  return [esc(que), rama].filter(Boolean).join('<i aria-hidden="true">·</i>');
+  if (st === 'perm') return window.hiloVerb?.(s) ?? n ?? 'Espera tu permiso';
+  if (archivada(s.id)) return motivoArchivada(s.id) ?? 'Archivada';
+  if (n) return n;
+  if (st === 'run') return S.streams?.[s.id]?.label ? `Trabajando · ${S.streams[s.id].label}` : 'Trabajando';
+  if (st === 'pause') return s.paused || 'En pausa';
+  if (st === 'done') return s.result || 'Terminada';
+  return s.last ? `Última actividad · ${s.last}` : 'Inactiva';
 }
 
-function fila(s: any, hija: boolean): string {
+const MARCA_PM = '<span class="evo-mark" title="Project Manager"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="5.4" r="2.4"/><path d="M3.4 13.5c.6-2.6 2.4-3.9 4.6-3.9s4 1.3 4.6 3.9"/></svg></span>';
+
+/** Grupo visible del Artifact: decide · run · pause · fin. */
+const VISTA: Record<Grupo, string> = { atencion: 'decide', trabajando: 'run', reposo: 'fin', archivo: 'fin' };
+
+function fila(s: any, padre: any | null): string {
   const sel = S.session === s.id;
   const st = estado(s);
+  const g = grupo(s) === 'reposo' && st === 'pause' ? 'pause' : VISTA[grupo(s)];
   const label = S.renaming === s.id
     ? `<input class="lbl" data-fid="rename" id="rename-in" value="${esc(s.title)}" aria-label="Nombre de la sesión" style="border:1px solid var(--ctrl);border-radius:4px;background:var(--raised);padding:2px 6px;height:24px;font-size:13px">`
-    : `<span class="lbl">${esc(s.title)}</span>`;
-  const avisa = grupo(s) === 'atencion';
-  return `<div class="row ses2 ${hija ? 'child' : ''} ${sel ? 'sel' : ''} ${avisa ? 'avisa' : ''} ${S._flashRow === s.id ? 'pulse-in' : ''}" data-act="session" data-id="${s.id}" data-ctx="session" role="treeitem" aria-selected="${sel}" tabindex="0" ${hija ? 'aria-level="2"' : ''}>
-      <span class="ses-m">${window.medal(s.provider, st === 'run' ? 'run' : null, hija ? 20 : 24)}<span class="ses-st">${window.stateShape(st)}</span></span>
-      <span class="ses-tx"><span class="ses-l1">${label}${S.unread[s.id] && !sel ? '<span class="attn-dot" title="Actividad nueva" aria-label="Actividad nueva"></span>' : ''}<span class="meta">${esc(s.last ?? '')}</span></span><span class="ses-sub">${subtitulo(s)}</span></span>
-      <span class="acts"><button class="ib" data-act="rowmenu" data-id="${s.id}" aria-label="Acciones de ${esc(s.title)}">${icon('more')}</button></span>
-    </div>`;
+    : `<span class="lbl"><b>${esc(s.title)}</b><span class="why">${esc(porque(s))}${padre ? ` · de ${esc(padre.title)}` : ''}</span></span>`;
+  return `<div class="row two g-${g} ${sel ? 'sel' : ''} ${S._flashRow === s.id ? 'pulse-in' : ''}" data-act="session" data-id="${s.id}" data-ctx="session" role="treeitem" aria-selected="${sel}" tabindex="0">
+      ${s.kind === 'pm' && esPm(s.id) ? MARCA_PM : window.stateShape(st)}${label}
+      ${S.unread[s.id] && !sel ? '<span class="attn-dot" title="Actividad nueva" aria-label="Actividad nueva"></span>' : ''}
+      <span class="meta">${esc(s.last ?? '')}</span>
+      <span class="acts"><button class="ib" data-act="rowmenu" data-id="${s.id}" aria-label="Acciones de ${esc(s.title)}">${icon('more')}</button></span></div>`;
 }
 
 function renderSessionTree(): string {
@@ -130,26 +138,31 @@ function renderSessionTree(): string {
   const raices = resto.filter((s) => !s.parent || !resto.some((x) => x.id === s.parent));
   const hijas = (r: any) => resto.filter((c) => c.parent === r.id);
   const g = agrupar(raices, (r) => grupoFamilia([r, ...hijas(r)].map(grupo)));
-  const familia = (r: any) => fila(r, false) + hijas(r).map((c) => fila(c, true)).join('');
+  const familia = (r: any) => fila(r, null) + hijas(r).map((c) => fila(c, r)).join('');
   const seccion = (k: Grupo) => {
     const rs = g[k]; if (!rs.length) return '';
     const plegado = PLEGABLE[k] && T.plegados[k];
     // Plegado, el grupo sigue enseñando la sesión abierta para no perder el sitio.
     const visibles = plegado ? rs.filter((r) => S.session === r.id || hijas(r).some((c) => c.id === S.session)) : rs;
-    const cab = PLEGABLE[k]
-      ? `<button class="exp-sect ses-gh g-${k}" data-act="sesgrupo" data-g="${k}" aria-expanded="${!plegado}"><span class="ses-dot" aria-hidden="true"></span>${ETIQUETA[k]} <span class="num">${rs.length}</span>${icon(plegado ? 'chev' : 'chevd')}</button>`
-      : `<div class="exp-sect ses-gh g-${k}"><span class="ses-dot" aria-hidden="true"></span>${ETIQUETA[k]} <span class="num">${rs.length}</span></div>`;
-    return `<section class="ses-grupo g-${k}" role="group" aria-label="${ETIQUETA[k]}">${cab}${visibles.map(familia).join('')}</section>`;
+    const n = rs.reduce((t, r) => t + 1 + hijas(r).length, 0);
+    const cab = (cls: string, txt: string, cuantas: number) => PLEGABLE[k]
+      ? `<button class="exp-sect sg-h g-${cls}" data-act="sesgrupo" data-g="${k}" aria-expanded="${!plegado}"><span class="sg-dot" aria-hidden="true"></span>${txt}<span class="num">${cuantas}</span></button>`
+      : `<div class="exp-sect sg-h g-${cls}"><span class="sg-dot" aria-hidden="true"></span>${txt}<span class="num">${cuantas}</span></div>`;
+    // «En reposo» del Artifact separa lo pausado de lo que solo descansa.
+    if (k === 'reposo') {
+      const pausa = visibles.filter((r) => estado(r) === 'pause'); const resto2 = visibles.filter((r) => estado(r) !== 'pause');
+      return `${pausa.length ? `${cab('pause', 'En pausa o bloqueadas', pausa.length)}${pausa.map(familia).join('')}` : ''}${resto2.length || plegado ? `${cab('fin', ETIQUETA[k], n - pausa.length)}${resto2.map(familia).join('')}` : ''}`;
+    }
+    return `${cab(VISTA[k], ETIQUETA[k], n)}${visibles.map(familia).join('')}`;
   };
-  const vacio = !resto.length ? '<div style="padding:8px;color:var(--t2);font-size:12.5px">Aún no hay sesiones en este proyecto.</div>' : '';
-  const calma = resto.length && !g.atencion.length ? '<div class="ses-calma">Nada te espera ahora.</div>' : '';
+  const vacio = !resto.length ? `<div class="sg-empty">Este proyecto aún no tiene sesiones.<br><button class="lnk" data-act="newsession">Empezar una</button></div>` : '';
   return `<div class="exp-head">
       <span class="exp-title">Sesiones</span>
       <button class="ib" data-act="newsession" aria-label="Nueva sesión en ${esc(p.name)} · ⌘N" title="Nueva sesión · ⌘N">${icon('plus')}</button>
     </div>
-    <div class="exp-scroll ses-lista" role="tree" aria-label="Sesiones de ${esc(p.name)}">
-      ${pms.map((s) => fila(s, false)).join('')}
-      ${vacio}${calma}${(['atencion', 'trabajando', 'reposo', 'archivo'] as Grupo[]).map(seccion).join('')}
+    <div class="exp-scroll" role="tree" aria-label="Sesiones de ${esc(p.name)}">
+      ${pms.map((s) => fila(s, null)).join('')}
+      ${vacio}${(['atencion', 'trabajando', 'reposo', 'archivo'] as Grupo[]).map(seccion).join('')}
       ${ramas(p)}
     </div>`;
 }
@@ -161,8 +174,7 @@ let ramasAbiertas = leer<boolean>(CLAVE_RAMAS, false);
 
 function ramas(p: any): string {
   const total = p.branchInventory?.branches?.length ?? 0;
-  const activa = p.branch ? ` · <span class="mono">${esc(p.branch)}</span>` : '';
-  const cab = `<button class="exp-sect ses-gh ses-ramas" style="margin-top:8px" data-act="sesramas" aria-expanded="${ramasAbiertas}">Ramas${ramasAbiertas ? '' : activa}${total ? ` <span class="num">${total}</span>` : ''}${icon(ramasAbiertas ? 'chevd' : 'chev')}</button>`;
+  const cab = `<button class="exp-sect ses-ramas" style="margin-top:12px" data-act="sesramas" aria-expanded="${ramasAbiertas}">${icon(ramasAbiertas ? 'chevd' : 'chev')} Ramas${total ? ` <span class="num">${total}</span>` : ''}<span class="mono" style="margin-left:auto;text-transform:none;letter-spacing:0">${esc(p.branch || '')}</span></button>`;
   if (!ramasAbiertas) return cab;
   if (p.branchError) return `${cab}<div class="muted" role="alert">No se pudieron consultar las ramas: ${esc(p.branchError)}</div>`;
   if (!p.branchInventory) return `${cab}<div class="row dim">${icon('branch')}<span class="lbl mono">${esc(p.branch || 'Consultando…')}</span></div>`;
