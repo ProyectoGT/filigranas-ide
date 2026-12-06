@@ -25,11 +25,9 @@ const QUIET: [&str; 3] = ["mcpServer/startupStatus/updated", "remoteControl/stat
 const SHORT: Duration = Duration::from_secs(30);
 const LONG: Duration = Duration::from_secs(120);
 
-fn instructions(direct: bool, rules: &str) -> String {
-    if direct {
-        return format!("{}\nEres un ejecutor Codex en una conversación directa. Trabaja en esta sesión, sigue las instrucciones del proyecto y deja commit, push, merge y rebase a Larry y al usuario.\n\n{rules}", crate::capabilities::POLICIES);
-    }
-    format!("{}\n\n{}", include_str!("../resources/coordinadores/politica.md"), crate::capabilities::POLICIES)
+/// Instrucciones de desarrollador del hilo (compositor único, OA-H1.3).
+pub(crate) fn instructions(direct: bool) -> String {
+    crate::contexto::sistema_texto("codex", crate::contexto::Sesion::of(!direct, false), "")
 }
 
 fn retire_persona() -> Value {
@@ -47,12 +45,12 @@ fn retire_persona() -> Value {
 /// El Project Manager (`direct == false`) opera SIEMPRE en sandbox `read-only`
 /// y jamás puede ejecutar comandos ni modificar archivos: todo trabajo técnico
 /// debe delegarse mediante herramientas dinámicas.
-fn thread_params(cwd: &str, direct: bool, rules: &str) -> Value {
+fn thread_params(cwd: &str, direct: bool) -> Value {
     let mut params = json!({
         "cwd": cwd,
         "sandbox": "read-only",
         "approvalPolicy": "untrusted",
-        "developerInstructions": instructions(direct, rules),
+        "developerInstructions": instructions(direct),
     });
     if !direct {
         params["config"] = json!({"features.shell_tool":false, "features.multi_agent":false,
@@ -707,7 +705,7 @@ impl Codex {
             if !force && self.shared.lock().map_err(err)?.loaded.contains(id) {
                 return Ok((rpc, id.clone(), None));
             }
-            let mut params = thread_params(cwd, !manager, crate::skills::RULES);
+            let mut params = thread_params(cwd, !manager);
             params["threadId"] = json!(id);
             match rpc.request("thread/resume", params, LONG) {
                 Ok(res) => {
@@ -739,7 +737,7 @@ impl Codex {
                 }
             }
         }
-        let mut params = thread_params(cwd, !manager, crate::skills::RULES);
+        let mut params = thread_params(cwd, !manager);
         if manager {
             params["dynamicTools"] = crate::delegate::specs();
         }
@@ -1456,12 +1454,12 @@ mod tests {
 
     #[test]
     fn thread_params_ask_before_leaving_the_project() {
-        let pm = thread_params("/r/p", false, crate::skills::RULES);
+        let pm = thread_params("/r/p", false);
         assert_eq!(
             (pm["cwd"].as_str(), pm["sandbox"].as_str(), pm["approvalPolicy"].as_str()),
             (Some("/r/p"), Some("read-only"), Some("untrusted"))
         );
-        let exec = thread_params("/r/p", true, crate::skills::RULES);
+        let exec = thread_params("/r/p", true);
         assert_eq!(
             (exec["cwd"].as_str(), exec["sandbox"].as_str(), exec["approvalPolicy"].as_str()),
             (Some("/r/p"), Some("read-only"), Some("untrusted"))
@@ -1504,7 +1502,7 @@ mod tests {
         rpc.request("initialize", json!({ "clientInfo": { "name": "filigranas-test", "title": null, "version": "0" }, "capabilities": null }), SHORT).unwrap();
         rpc.notify("initialized").unwrap();
         let dir = std::env::temp_dir();
-        let mut params = thread_params(dir.to_str().unwrap(), false, crate::skills::RULES);
+        let mut params = thread_params(dir.to_str().unwrap(), false);
         params["sandbox"] = json!("read-only");
         params["ephemeral"] = json!(true);
         let thread = rpc.request("thread/start", params, LONG).unwrap();

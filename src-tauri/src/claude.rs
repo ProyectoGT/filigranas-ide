@@ -171,21 +171,9 @@ fn forward(msg: &Value) -> bool {
     }
 }
 
-fn system_prompt(name: &str, rules: &str, is_subsession: bool) -> String {
-    if is_subsession {
-        format!(
-            "Eres «{name}», una subsesión delegada dentro de Filigranas IDE. Ejecuta el encargo directamente sin delegar ni crear otras subsesiones y entrega un resultado claro, verificado y completo para la sesión padre. \
-Trabaja en la carpeta de la sesión y responde en español. Da prioridad a las instrucciones vigentes de ese proyecto sobre las skills incluidas, dentro de los permisos del entorno. Deja commit, push, merge y rebase a las acciones de Larry y del usuario.\n\n{}\n{rules}",
-            crate::capabilities::POLICIES
-        )
-    } else {
-        format!(
-            "Eres «{name}», un agente ejecutor dentro de Filigranas IDE. El usuario o el coordinador del proyecto te encargan tareas concretas. \
-Trabaja en la carpeta de la sesión y responde en español. Da prioridad a las instrucciones vigentes de ese proyecto sobre las skills incluidas, dentro de los permisos del entorno. \
-Ejecuta el encargo tú mismo: en una sesión directa no hay herramientas de delegación ni se usan subagentes internos de Claude Code. Si una parte conviene hacerla en paralelo o con otro agente, propónselo al usuario o al Project manager, que son quienes delegan. \
-Deja commit, push, merge y rebase a las acciones de Larry y del usuario.\n\n{rules}"
-        )
-    }
+/// Texto de sistema de una sesión ejecutora (compositor único, OA-H1.3).
+pub(crate) fn system_prompt(name: &str, is_subsession: bool) -> String {
+    crate::contexto::sistema_texto("claude", crate::contexto::Sesion::of(false, is_subsession), name)
 }
 
 /// Emite `sessions-changed` cuando cambia el estado observable de una subsesión.
@@ -362,16 +350,12 @@ impl Claude {
         }
         procs.remove(&session.id); // termina el anterior (Drop)
 
-        let rules = crate::skills::RULES;
         let is_subsession = session.parent_session.is_some() || session.delegated_by_pm;
         let can_delegate = is_pm;
         let prompt = if is_pm {
-            let policy = include_str!("../resources/coordinadores/politica.md");
-            format!(
-                "{policy}\n\nUsa exclusivamente las herramientas MCP de `filigranas` (`catalogo_proveedores`, `delegar`, `estado_sesiones`, `esperar_sesion`, `continuar_sesion`) para delegar y supervisar subsesiones visibles; nunca uses subagentes internos de Claude Code ni herramientas directas de archivo o terminal.\n\n{rules}"
-            )
+            crate::contexto::sistema_texto("claude", crate::contexto::Sesion::Pm, &session.name)
         } else {
-            system_prompt(&session.name, rules, is_subsession)
+            system_prompt(&session.name, is_subsession)
         };
         let mut cmd = crate::cli::command(crate::cli::program("claude"));
         cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"])
@@ -1299,7 +1283,7 @@ mod tests {
 
     #[test]
     fn f34_direct_session_prompt_does_not_offer_delegation_it_cannot_use() {
-        let prompt = system_prompt("Ana", "", false);
+        let prompt = system_prompt("Ana", false);
         // La exposición MCP y su manejador están reservados al PM (can_delegate = is_pm).
         assert!(!prompt.contains("`delegar`") && !prompt.contains("esperar_sesion"), "{prompt}");
         assert!(prompt.contains("Project manager"));

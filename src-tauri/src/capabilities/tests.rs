@@ -670,3 +670,34 @@ fn oa_t09_imported_skill_cannot_grant_tools_hooks_or_models() {
     let (out, _) = f.turn(&s, "implementa algo");
     assert!(!out.contains("allowed-tools") && !out.contains("PreToolUse"));
 }
+
+#[test]
+fn oa_h1_turn_records_its_manifest_and_the_observed_and_shadow_skill_decisions() {
+    let f = Fixture::new();
+    let a = f.session("claude", Role::Senior);
+    let (_, run_a) = f.turn(&a, "corrige el bug del login");
+    // Mismas entradas (sesión, rol, tipo, skills, proyecto) en un bloque nuevo.
+    f.conn.execute("DELETE FROM capability_context WHERE session_id=?1", [a.id]).unwrap();
+    let (_, run_b) = f.turn(&a, "corrige el bug del login");
+    let manifest = |run: i64| -> (String, String, String) {
+        f.conn.query_row("SELECT delivery, segments_json, hash_total FROM context_manifests WHERE run_id=?1", [run], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap()
+    };
+    let (delivery, segments, hash_a) = manifest(run_a);
+    assert_eq!(delivery, "system+first_user");
+    let segments: Value = serde_json::from_str(&segments).unwrap();
+    let ids: Vec<&str> = segments.as_array().unwrap().iter().map(|s| s["id"].as_str().unwrap()).collect();
+    assert_eq!(&ids[..4], ["S1", "S2", "S2:sesion", "S4:rol"], "OA-T40: el chat directo de Claude lleva S1");
+    assert!(ids.contains(&"S5:implement") && ids.contains(&"S7:tipo"));
+    assert_eq!(hash_a, manifest(run_b).2, "OA-T14: mismas entradas, mismo hash_total");
+    let decisions: Vec<(String, String)> = f.conn.prepare("SELECT decision_kind, mode FROM jev_decisions WHERE run_id=?1 ORDER BY rowid").unwrap()
+        .query_map([run_a], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+    assert_eq!(decisions, [("D-SKILL".into(), "observar".into()), ("D-SKILL".into(), "sombra".into())]);
+    let (_, run_c) = f.turn(&a, "corrige el bug del login");
+    assert_eq!(manifest(run_c).0, "system+vigente", "el bloque sin cambios no se reenvía");
+    // PM: manifiesto solo de sistema y sin reglas del ejecutor.
+    let pm = crate::runs::prepare(&f.conn, &a.project, &format!("pm:{}", a.project), "claude", None, None, "coordina", true).unwrap();
+    crate::contexto::manifiesto_pm(&f.conn, pm).unwrap();
+    let (delivery, segments, _) = manifest(pm);
+    assert_eq!(delivery, "system");
+    assert!(segments.contains("resources/coordinadores/politica.md") && !segments.contains("resources/reglas.md"));
+}
