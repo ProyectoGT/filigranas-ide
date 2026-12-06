@@ -43,6 +43,8 @@ mod github_pr;
 mod handoff;
 mod handoff_tx;
 mod health;
+mod huella;
+mod registro;
 mod home;
 mod inbox;
 mod isolate;

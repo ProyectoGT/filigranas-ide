@@ -84,6 +84,37 @@ impl Role {
         }
     }
 
+    /// Rol del catálogo consolidado (especificación OA §8.4) con su especialización
+    /// e independencia. El `match` es exhaustivo: un rol nuevo sin correspondencia
+    /// no compila (OA-T18).
+    pub fn canonical(self) -> Canonical {
+        let (key, specialization, independence) = match self {
+            Self::Pm => ("pm", None, None),
+            Self::Researcher => ("researcher", None, None),
+            Self::Architect => ("architect", None, None),
+            Self::Designer => ("designer", None, None),
+            Self::Graphic => ("designer", Some("graphic"), None),
+            Self::Senior | Self::Junior => ("builder", None, None),
+            Self::Auditor => ("reviewer", None, None),
+            Self::Auditor2 => ("reviewer", None, Some("goldfish")),
+            Self::Security => ("reviewer", Some("security"), None),
+            Self::Verifier => ("verifier", None, None),
+            Self::Data => ("researcher", Some("data"), None),
+        };
+        let label = CATALOG.iter().find(|(k, _, _)| *k == key).map_or(key, |(_, label, _)| *label);
+        Canonical { key, label, specialization, independence }
+    }
+
+    /// Acepta claves antiguas y claves del catálogo. Una clave del catálogo se
+    /// traduce al rol antiguo equivalente; `operator` no existe hasta H3.
+    pub fn parse_any(key: &str) -> Option<Self> {
+        Self::parse(key).or(match key {
+            "builder" => Some(Self::Senior),
+            "reviewer" => Some(Self::Auditor),
+            _ => None,
+        })
+    }
+
     /// Skill interna de rol (nivel 2). El PM recibe la política del coordinador.
     pub fn instructions(self) -> &'static str {
         match self {
@@ -103,6 +134,30 @@ impl Role {
     }
 }
 
+/// Correspondencia de un rol antiguo con el catálogo consolidado.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub struct Canonical {
+    pub key: &'static str,
+    /// Etiqueta mostrada (diccionario único, OA §8.4).
+    pub label: &'static str,
+    pub specialization: Option<&'static str>,
+    pub independence: Option<&'static str>,
+}
+
+/// Catálogo consolidado de roles (OA §8.4): clave interna estable en inglés,
+/// etiqueta mostrada y familia. `operator` se define en H3.
+pub const CATALOG: [(&str, &str, &str); 8] = [
+    ("pm", "Project manager", "direccion"),
+    ("researcher", "Investigador", "investigacion"),
+    ("architect", "Arquitecto", "investigacion"),
+    ("designer", "Diseñador", "diseno"),
+    ("builder", "Constructor", "construccion"),
+    ("reviewer", "Revisor", "verificacion"),
+    ("verifier", "Verificador", "verificacion"),
+    ("operator", "Operador", "operaciones"),
+];
+
+
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS skill_assignments (
@@ -119,16 +174,16 @@ fn body(skill: &str) -> &str {
 
 // Matriz base. Los valores guardados prevalecen sobre estos. El PM no recibe
 // métodos técnicos: coordina y delega. Git queda en Larry.
-fn default_assignment(role: Role, skill: &str) -> bool {
+fn default_assignment(role: Role, skill: &str, apple: bool) -> bool {
     match skill {
         "implement" => matches!(role, Role::Senior | Role::Junior),
         "debug" => matches!(role, Role::Senior | Role::Junior | Role::Verifier),
         "research" => role == Role::Researcher,
         "design-loop" => matches!(role, Role::Designer | Role::Graphic),
         "code-review" => matches!(role, Role::Auditor | Role::Auditor2 | Role::Security),
-        // H1 / OA-H1.2 (OA-T07, HALL-096): `xcode` nunca se asigna por defecto a repos no-Apple;
-        // solo se activa si el proyecto contiene marcadores Apple o asignación explícita.
-        "xcode" => false,
+        // OA-H1.2 (OA-T07, HALL-096): `xcode` solo llega por defecto a proyectos
+        // cuya huella tiene marcadores Apple; fuera de ellos solo por asignación explícita.
+        "xcode" => apple && matches!(role, Role::Senior | Role::Junior | Role::Verifier | Role::Designer),
         _ => false,
     }
 }
@@ -164,10 +219,11 @@ pub fn resource_root(app: &AppHandle) -> Option<std::path::PathBuf> {
 /// referencias relativas resueltas a rutas reales.
 pub fn methods(conn: &Connection, project: &str, role: Role, root: Option<&Path>) -> CmdResult<Vec<(&'static str, String)>> {
     let mut result = Vec::new();
+    let apple = !project.is_empty() && crate::huella::de(Path::new(project)).apple();
     for skill in SKILLS {
         let Some((name, _)) = metadata(skill) else { continue };
         let enabled = assignment(conn, project, role, name).map_err(err)?
-            .or(assignment(conn, "", role, name).map_err(err)?).unwrap_or_else(|| default_assignment(role, name));
+            .or(assignment(conn, "", role, name).map_err(err)?).unwrap_or_else(|| default_assignment(role, name, apple));
         if enabled {
             let mut text = body(skill).to_owned();
             if let Some(root) = root {
@@ -247,10 +303,11 @@ pub struct Assignment {
 pub fn skills_assignments(state: State<AppState>, project: Option<String>) -> CmdResult<Vec<Assignment>> {
     let conn = state.db.lock().map_err(err)?;
     let scope = project.map(|path| project_path(&conn, &path)).transpose()?;
+    let apple = scope.as_deref().is_some_and(|path| crate::huella::de(Path::new(path)).apple());
     let mut result = Vec::new();
     for (skill, _) in SKILLS.iter().filter_map(|skill| metadata(skill)) {
         for role in ROLES {
-            let global = assignment(&conn, "", role, skill).map_err(err)?.unwrap_or_else(|| default_assignment(role, skill));
+            let global = assignment(&conn, "", role, skill).map_err(err)?.unwrap_or_else(|| default_assignment(role, skill, apple));
             let local = scope.as_ref().map(|path| assignment(&conn, path, role, skill)).transpose().map_err(err)?.flatten();
             result.push(Assignment { skill: skill.into(), role, enabled: local.unwrap_or(global), inherited: scope.is_some() && local.is_none() });
         }
@@ -348,6 +405,63 @@ mod tests {
         assert_eq!(names(Role::Verifier), ["debug"]);
         assert!(ROLES.iter().all(|role| names(*role).iter().all(|n| *n != "github-flow")));
         assert!(ROLES.iter().filter(|r| **r != Role::Pm).all(|r| !r.instructions().trim().is_empty()));
+    }
+
+    #[test]
+    fn oa_t07_xcode_follows_the_project_fingerprint() {
+        let db = crate::db::open(Path::new(":memory:")).unwrap();
+        let make = |files: &[&str]| {
+            let dir = std::env::temp_dir().join(format!("filigranas-oa-t07-{}", uuid::Uuid::new_v4()));
+            for f in files { let p = dir.join(f); std::fs::create_dir_all(p.parent().unwrap()).unwrap(); std::fs::write(p, "").unwrap(); }
+            dir
+        };
+        let (apple, web) = (make(&["Package.swift"]), make(&["Cargo.toml", "package.json"]));
+        let names = |p: &Path, role| methods(&db, &p.to_string_lossy(), role, None).unwrap().into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+        assert_eq!(names(&apple, Role::Senior), ["implement", "debug", "xcode"]);
+        assert_eq!(names(&apple, Role::Designer), ["design-loop", "xcode"]);
+        assert_eq!(names(&apple, Role::Researcher), ["research"]);
+        assert!(ROLES.iter().all(|role| !names(&web, *role).contains(&"xcode")));
+        set_assignment(&db, &apple.to_string_lossy(), Role::Senior, "xcode", Some(false)).unwrap();
+        assert!(!names(&apple, Role::Senior).contains(&"xcode"), "la asignación explícita prevalece");
+        for dir in [apple, web] { std::fs::remove_dir_all(dir).unwrap(); }
+    }
+
+    /// Claves de `engineering_flow::ROLES` que difieren del catálogo.
+    const ENGINEERING_ALIASES: [(&str, &str); 2] = [("implementer", "builder"), ("qa", "verifier")];
+    /// Especializaciones conocidas (claves en inglés).
+    const SPECIALIZATIONS: [&str; 3] = ["graphic", "security", "data"];
+
+    #[test]
+    fn oa_t18_every_role_key_in_every_source_belongs_to_the_catalog() {
+        let catalog: Vec<&str> = CATALOG.iter().map(|(k, _, _)| *k).collect();
+        for role in ROLES {
+            let c = role.canonical();
+            assert!(catalog.contains(&c.key), "{:?} sin rol del catálogo", role);
+            assert!(c.specialization.is_none_or(|s| SPECIALIZATIONS.contains(&s)));
+            assert_eq!(Role::parse_any(role.key()), Some(role));
+        }
+        assert_eq!(ROLES.len(), 12, "un rol nuevo debe añadirse a ROLES y a canonical()");
+        for (key, label, _) in CATALOG {
+            assert!(!label.is_empty());
+            assert!(key == "operator" || Role::parse_any(key).is_some_and(|r| r.canonical().key == key));
+        }
+        // Las claves que el PM puede pedir en `delegar` son claves conocidas.
+        let pm = include_str!("../resources/coordinadores/politica.md");
+        for quoted in pm.split('"').skip(1).step_by(2).filter(|w| w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())) {
+            if ["researcher", "architect", "senior", "junior", "designer", "graphic", "security", "auditor", "auditor2", "verifier", "data"].contains(&quoted) {
+                assert!(Role::parse_any(quoted).is_some(), "{quoted}");
+            }
+        }
+        // Los roles de los sobres de ingeniería tienen equivalente en el catálogo
+        // (el `CHECK` de la tabla adopta el catálogo en la migración v6, H3).
+        for key in crate::engineering_flow::ROLES {
+            let canonical = ENGINEERING_ALIASES.iter().find(|(old, _)| *old == key).map_or(key, |(_, new)| *new);
+            assert!(catalog.contains(&canonical), "engineering_flow::ROLES: {key}");
+        }
+        // Las extensiones del catálogo solo nombran roles conocidos.
+        for m in crate::capabilities::catalog() {
+            for r in &m.roles { assert!(Role::parse_any(r).is_some(), "{}: rol {r} desconocido", m.id); }
+        }
     }
 
     #[test]

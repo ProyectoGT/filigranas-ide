@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager};
 
 use crate::{err, workspace, AppState, CmdResult};
 
-const ROLES: [&str; 6] = ["pm", "researcher", "architect", "implementer", "reviewer", "qa"];
+pub(crate) const ROLES: [&str; 6] = ["pm", "researcher", "architect", "implementer", "reviewer", "qa"];
 const ENVELOPE_STATUSES: [&str; 5] = ["prepared", "dispatched", "completed", "blocked", "cancelled"];
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
