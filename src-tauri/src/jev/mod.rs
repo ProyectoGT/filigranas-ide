@@ -1,5 +1,6 @@
 //! Opt-in routing for automatic task turns of the existing Codex coordinator.
 mod credential;
+pub mod diario;
 mod typesafe;
 
 use std::sync::Mutex;
@@ -605,6 +606,16 @@ pub fn preserve_baseline(conn: &Connection, thread: &str, model: &str) -> rusqli
 pub fn record(conn: &Connection, run: i64, trace: &Trace) -> CmdResult<()> {
     let data = serde_json::to_string(trace).map_err(err)?;
     conn.execute("INSERT INTO jev_routes(run_id,data) VALUES(?1,?2)", params![run, data]).map_err(err)?;
+    let project = diario::project_of_run(conn, run);
+    diario::anotar(conn, &diario::Decision {
+        kind: "D-PERF", tier: diario::tier_of(&trace.source), mode: "observar", project: &project, run: Some(run),
+        choice: json!({"modelo": trace.execution_model, "esfuerzo": trace.effort}),
+        alternatives: json!({"esfuerzo_recomendado": trace.recommended_effort}),
+        reason: trace.reason.clone().unwrap_or_default(),
+        evidence: json!({"fuente": trace.source, "confianza": trace.confidence, "modelo_asesor": trace.model}),
+        cost_tokens: (trace.input_tokens.unwrap_or(0) + trace.output_tokens.unwrap_or(0)) as i64,
+        cost_ms: trace.duration_ms.unwrap_or(0) as i64,
+    });
     Ok(())
 }
 
@@ -730,7 +741,19 @@ pub fn provider_choice(state: &AppState, requested: &str, role: crate::skills::R
 
 pub fn assign_provider(conn: &Connection, session: i64, parent: &str, trace: &Trace) -> CmdResult<()> {
     // Al retomar un intento (F27) se conserva la traza original de la elección.
-    conn.execute("INSERT INTO provider_assignments(session_id,parent_scope,trace) VALUES(?1,?2,?3) ON CONFLICT(session_id) DO NOTHING",rusqlite::params![session,parent,serde_json::to_string(trace).map_err(err)?]).map_err(err)?;
+    let inserted = conn.execute("INSERT INTO provider_assignments(session_id,parent_scope,trace) VALUES(?1,?2,?3) ON CONFLICT(session_id) DO NOTHING",rusqlite::params![session,parent,serde_json::to_string(trace).map_err(err)?]).map_err(err)?;
+    if inserted == 1 {
+        let project = diario::project_of_session(conn, session);
+        diario::anotar(conn, &diario::Decision {
+            kind: "D-PROV", tier: diario::tier_of(&trace.source), mode: "observar", project: &project, run: None,
+            choice: json!({"proveedor": trace.selected_provider, "sesion": session}),
+            alternatives: json!(trace.candidates),
+            reason: trace.reason.clone().unwrap_or_default(),
+            evidence: json!({"fuente": trace.source, "confianza": trace.confidence, "padre": parent}),
+            cost_tokens: (trace.input_tokens.unwrap_or(0) + trace.output_tokens.unwrap_or(0)) as i64,
+            cost_ms: trace.duration_ms.unwrap_or(0) as i64,
+        });
+    }
     Ok(())
 }
 
