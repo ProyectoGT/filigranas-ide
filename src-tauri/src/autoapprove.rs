@@ -444,6 +444,50 @@ pub fn publishes_remotely(cmd: &str) -> Option<&'static str> {
     None
 }
 
+/// H1 / Coordinación OA §6.4: las subsesiones delegadas no pueden ejecutar `git commit`,
+/// `git push`, `git merge`, `git rebase` ni `git reset --hard` (la entrega pasa por Larry/usuario).
+pub fn is_subsession_git_mutation(cmd: &str) -> Option<&'static str> {
+    let lower = cmd.to_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| c.is_whitespace() || ";|&()<>`'\"{}$".contains(c))
+        .filter(|w| !w.is_empty())
+        .map(|w| w.rsplit(['/', '\\']).next().unwrap_or(w).trim_end_matches(".exe"))
+        .collect();
+    if !words.contains(&"git") {
+        return None;
+    }
+    let blocked = words.iter().any(|w| {
+        matches!(*w, "commit" | "push" | "send-pack" | "merge" | "rebase" | "cherry-pick")
+            || w.contains("=commit")
+            || w.contains("=push")
+            || w.contains("=merge")
+    }) || (words.contains(&"reset") && words.contains(&"--hard"));
+    if blocked {
+        return Some("Las subsesiones delegadas no pueden hacer commit, push, merge ni rebase; deja los cambios listos para Entrega/Larry.");
+    }
+    None
+}
+
+/// Evalúa la decisión de permisos efectiva teniendo en cuenta si se trata de una subsesión delegada.
+pub fn evaluate_for_session(
+    mode: Mode,
+    cwd: &Path,
+    kind: Kind,
+    paths: &[String],
+    command: Option<&str>,
+    is_subsession: bool,
+) -> PolicyDecision {
+    if is_subsession && kind == Kind::Exec {
+        if let Some(reason) = command.and_then(is_subsession_git_mutation) {
+            return PolicyDecision::DenyPolicy {
+                origin: "política de subsesión",
+                reason: reason.into(),
+            };
+        }
+    }
+    evaluate(mode, cwd, kind, paths, command)
+}
+
 /// Evalúa la decisión de permisos efectiva para cualquier proveedor (Claude, Codex, ACP).
 pub fn evaluate(mode: Mode, cwd: &Path, kind: Kind, paths: &[String], command: Option<&str>) -> PolicyDecision {
     let ask = |origin: &'static str, reason: &str| PolicyDecision::Ask { origin, reason: Some(reason.into()) };
@@ -1117,6 +1161,23 @@ mod tests {
         let fresh = Modes::default();
         assert_eq!(set_mode(&fresh, &conn, Some(c), None, Mode::Full).unwrap(), Mode::Ask);
         assert_eq!(restore_mode(&Modes::default(), &conn, Some(c), None, Mode::Full).unwrap(), Mode::Ask);
+        // H1 / Coordinación OA §6.4: subsesiones delegadas tienen prohibido commit/push/merge/rebase/reset --hard.
+        for git_mut in [
+            "git commit -m 'feat: x'",
+            "git push origin main",
+            "git merge feat/x",
+            "git rebase main",
+            "git reset --hard HEAD~1",
+        ] {
+            assert!(matches!(
+                evaluate_for_session(Mode::Full, &dir, Kind::Exec, &[], Some(git_mut), true),
+                PolicyDecision::DenyPolicy { .. }
+            ), "subsesión debe denegar {git_mut}");
+        }
+        assert_eq!(
+            evaluate_for_session(Mode::Full, &dir, Kind::Exec, &[], Some("git status"), true),
+            PolicyDecision::Allow
+        );
     }
 
     #[test]

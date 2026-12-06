@@ -168,15 +168,37 @@ pub(crate) fn updates_running() -> bool {
     updating().0.lock().map(|s| !s.is_empty()).unwrap_or(true)
 }
 
-/// Bounded graceful shutdown, followed by cleanup of our own process group.
+/// Bounded graceful shutdown, followed by cleanup of our own process group (H1 / HALL-031).
+/// Solo envía señales al grupo/árbol si el proceso hijo aún no ha terminado, evitando
+/// señalizar un PID ya reciclado; en Windows usa `taskkill /F /T` para matar descendientes.
 pub(crate) fn finish_child(child: &mut std::process::Child) {
     let end = std::time::Instant::now() + Duration::from_secs(4);
+    let mut exited = false;
     while std::time::Instant::now() < end {
-        if child.try_wait().ok().flatten().is_some() { break; }
+        if child.try_wait().ok().flatten().is_some() {
+            exited = true;
+            break;
+        }
         std::thread::sleep(Duration::from_millis(25));
     }
-    #[cfg(unix)] unsafe { libc::kill(-(child.id() as i32), libc::SIGTERM); }
-    if child.try_wait().ok().flatten().is_none() { let _ = child.kill(); }
+    if !exited {
+        #[cfg(unix)]
+        unsafe {
+            libc::kill(-(child.id() as i32), libc::SIGTERM);
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+            let _ = std::process::Command::new("taskkill")
+                .args(["/F", "/T", "/PID", &child.id().to_string()])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output();
+        }
+        if child.try_wait().ok().flatten().is_none() {
+            let _ = child.kill();
+        }
+    }
     let _ = child.wait();
 }
 

@@ -88,6 +88,9 @@ use tauri::Manager;
 /// todo pasa por los comandos de este crate.
 pub(crate) struct AppState {
     pub db: Mutex<rusqlite::Connection>,
+    /// H1 / ADR-T06: pool de conexiones SQLite solo lectura sobre WAL para lecturas concurrentes.
+    #[allow(dead_code)]
+    pub db_read: db::DbReadPool,
     pub watcher: Mutex<Option<notify::RecommendedWatcher>>,
     /// Observa el proyecto abierto (recursivo) para refrescar Git y archivos.
     pub project_watcher: Mutex<Option<notify::RecommendedWatcher>>,
@@ -108,6 +111,27 @@ pub(crate) struct AppState {
     pub chat_gate: Mutex<()>,
     // Se libera después de destruir los recursos del perfil.
     _profile_lock: std::fs::File,
+}
+
+/// H1 / HALL-039: base de error estructurado con código estable para comandos IPC.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[allow(dead_code)]
+pub(crate) struct AppError {
+    pub code: &'static str,
+    pub message: String,
+}
+
+impl std::fmt::Display for AppError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}: {}", self.code, self.message)
+    }
+}
+
+impl From<AppError> for String {
+    fn from(e: AppError) -> Self {
+        e.to_string()
+    }
 }
 
 /// Los comandos devuelven errores como texto legible para la interfaz.
@@ -187,7 +211,9 @@ pub fn run() {
                 }
                 Err(error) => return Err(error.into()),
             };
-            let conn = db::open(&data_dir.join("filigranas.db"))?;
+            let db_path = data_dir.join("filigranas.db");
+            let conn = db::open(&db_path)?;
+            let db_read = db::DbReadPool::new(db_path, 4);
             db::host_id(&conn)?;
             runs::recovery(&conn)?;
             if let Err(e) = capabilities::snapshot_pending(&conn) { eprintln!("evidencia de capacidades: {e}"); }
@@ -196,6 +222,7 @@ pub fn run() {
             app.manage(AppState {
                 _profile_lock: profile_lock,
                 db: Mutex::new(conn),
+                db_read,
                 watcher: Mutex::new(None),
                 project_watcher: Mutex::new(None),
                 ptys: Default::default(),
@@ -600,6 +627,8 @@ pub fn run() {
                     state.services.shutdown();
                     state.acp.shutdown();
                     state.ptys.shutdown();
+                    state.claude.shutdown();
+                    state.codex.shutdown();
                 }
             }
         });
