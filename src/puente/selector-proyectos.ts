@@ -1,49 +1,53 @@
 import './selector-proyectos.css';
 import { proyectosDePaleta, type PickerProject } from '../projectPicker';
 import { trasPintar } from './ciclo';
+import { recientesDe, resumenDe } from './inicio';
 
-/** Capa propia: los repintados de conversaciones no sustituyen su campo ni su foco. */
+// Selector de proyectos de Contraluz VI (evolucion2.js §3): lista a la izquierda,
+// vista previa con datos reales a la derecha. Capa propia en un <dialog> modal:
+// los repintados de conversaciones no sustituyen su campo ni su foco.
+const CI: Record<string, string> = { success: 'CI verde', failure: 'CI rojo', pending: 'CI en curso' };
+
 export function montarSelectorProyectos() {
   const dialog = document.createElement('dialog');
   dialog.id = 'selector-proyectos';
-  dialog.className = 'project-picker';
-  dialog.setAttribute('role', 'dialog');
+  dialog.className = 'evo-proj';
   dialog.setAttribute('aria-labelledby', 'project-picker-title');
   dialog.innerHTML = `
-    <span class="pp-notch" aria-hidden="true"></span>
-    <header class="pp-head">
-      <div class="pp-heading"><h2 id="project-picker-title">Proyectos</h2><span class="pp-count" role="status" aria-live="polite"></span><button class="ib pp-close" aria-label="Cerrar selector">${icon('x')}</button></div>
-      <label class="pp-search">${icon('search')}<input id="project-picker-query" type="search" placeholder="Buscar proyecto, grupo o ruta…" aria-label="Buscar proyecto, grupo o ruta" aria-controls="project-picker-results" autocomplete="off" spellcheck="false" /></label>
-      <div class="pp-guide">↑ ↓ recorrer · Intro abrir · Esc cerrar</div>
-    </header>
-    <div id="project-picker-results" class="pp-results" aria-label="Proyectos disponibles"></div>
-    <div class="pp-path">${icon('folder')}<span></span></div>
-    <footer class="pp-footer"><button class="btn ghost sm" data-pp-action="groups">${icon('folder')} Organizar grupos…</button><button class="btn ghost sm" data-pp-action="folder">${icon('plus')} Abrir carpeta…</button><button class="btn ghost sm pp-home" data-pp-action="home">${icon('home')} Inicio <span class="kbd">${document.documentElement.dataset.platform === 'mac' ? '⌘' : 'Ctrl+'}1</span></button></footer>`;
+    <header class="pj-head"><span class="pj-t" id="project-picker-title">Proyectos</span><span class="pj-lcd mono" role="status" aria-live="polite"></span><button class="ib pj-close" aria-label="Cerrar selector">${icon('x')}</button></header>
+    <label class="pj-search">${icon('search')}<input id="project-picker-query" type="search" autocomplete="off" spellcheck="false" placeholder="Buscar proyecto, grupo o ruta…" aria-label="Buscar proyecto, grupo o ruta" aria-controls="project-picker-results"></label>
+    <div class="pj-hint mono">↑↓ recorrer · ↩ abrir · ⌘↩ Flow · esc cerrar</div>
+    <div class="pj-body"><div class="pj-list" id="project-picker-results" role="listbox" aria-label="Proyectos"></div><div class="pj-prev" aria-live="polite"></div></div>
+    <footer class="pj-foot"><button class="btn sm ghost" data-pp-action="groups">${icon('list')} Organizar grupos…</button><button class="btn sm ghost" data-pp-action="folder">${icon('plus')} Abrir carpeta…</button><span class="grow"></span><button class="btn sm ghost pj-home" data-pp-action="home">${icon('home')} Inicio <span class="kbd">${document.documentElement.dataset.platform === 'mac' || !document.documentElement.dataset.platform ? '⌘' : 'Ctrl+'}1</span></button></footer>`;
   document.body.append(dialog);
   const query = dialog.querySelector<HTMLInputElement>('input')!;
-  const results = dialog.querySelector<HTMLElement>('.pp-results')!;
-  const path = dialog.querySelector<HTMLElement>('.pp-path span')!;
-  const count = dialog.querySelector<HTMLElement>('.pp-count')!;
+  const results = dialog.querySelector<HTMLElement>('.pj-list')!;
+  const preview = dialog.querySelector<HTMLElement>('.pj-prev')!;
+  const count = dialog.querySelector<HTMLElement>('.pj-lcd')!;
   let matches: PickerProject[] = [];
   let candidate: string | null = null;
   let signature = '';
   let composing = false;
-  let anchor = { left: 12, bottom: 48, center: 32 };
 
   const projects = (): PickerProject[] => PROJECTS.concat(S.extraProjects ?? []).map(p => ({
     id: p.id, name: p.name, path: p.path ?? p.ruta ?? '', group: p.group,
   }));
+  const full = (id: string) => PROJECTS.concat(S.extraProjects ?? []).find((p: any) => p.id === id);
+  const live = (id: string) => {
+    const ses = Object.values(S.sessions as Record<string, any>).filter((s) => s.project === id && !S.archived?.[s.id]);
+    return {
+      n: ses.length,
+      run: ses.filter((s) => window.sessState(s) === 'run').length,
+      wait: ses.filter((s) => window.sessState(s) === 'perm').length,
+    };
+  };
   const trigger = () => document.querySelector<HTMLElement>('[data-act="projmenu"]');
   function position() {
-    const rect = trigger()?.getBoundingClientRect();
-    if (rect?.width) anchor = { left: rect.left, bottom: rect.bottom, center: rect.left + rect.width / 2 };
-    const width = Math.min(640, window.innerWidth - 24);
-    const left = Math.max(12, Math.min(anchor.left, window.innerWidth - width - 12));
-    const top = Math.max(8, Math.min(anchor.bottom + 8, window.innerHeight - 200));
-    dialog.style.setProperty('--pp-left', `${left}px`);
-    dialog.style.setProperty('--pp-top', `${top}px`);
-    dialog.style.setProperty('--pp-anchor-x', `${Math.max(18, Math.min(anchor.center - left, width - 18))}px`);
-    dialog.style.setProperty('--pp-height', `${Math.max(120, window.innerHeight - top - 12)}px`);
+    const b = trigger(); const w = Math.min(720, innerWidth - 24);
+    const r = b?.getBoundingClientRect() ?? { left: 80, bottom: 52 } as DOMRect;
+    dialog.style.width = `${w}px`;
+    dialog.style.left = `${Math.max(12, Math.min(innerWidth - w - 12, r.left - 8))}px`;
+    dialog.style.top = `${r.bottom + 8}px`;
   }
   const syncTrigger = () => {
     const button = trigger();
@@ -54,16 +58,36 @@ export function montarSelectorProyectos() {
   };
   function close() {
     dialog.close();
-    dialog.removeAttribute('aria-modal');
     syncTrigger();
     trigger()?.focus({ preventScroll: true });
   }
-  function showPath(id: string | null) {
+  function paintPreview() {
+    const p = matches.find(x => x.id === candidate);
+    if (!p) { preview.innerHTML = ''; return; }
+    const f = full(p.id) ?? {}; const r = resumenDe(f.ruta ?? p.path); const st = live(p.id);
+    const rec = recientesDe(f.ruta ?? p.path).slice(0, 3);
+    const ci = r?.ci ? `${CI[r.ci.checksState] ?? 'CI sin dato'} · #${r.ci.number}` : '';
+    preview.innerHTML = `<div class="pv-in pv-swap">
+      <div class="pv-path mono">${esc(p.path)}</div>
+      <h3>${esc(p.name)}</h3>
+      <div class="pv-meters">
+        <span class="pv-m ${st.wait ? 'warn' : ''}"><b class="num">${st.wait}</b>te ${st.wait === 1 ? 'espera' : 'esperan'}</span>
+        <span class="pv-m"><b class="num">${st.run}</b>en marcha</span>
+        <span class="pv-m"><b class="num">${st.n}</b>sesiones</span>
+      </div>
+      <dl class="evo-kv"><dt>Rama</dt><dd class="mono">${esc(r?.branch ?? f.branch ?? 'sin git')}</dd>${ci ? `<dt>CI</dt><dd>${esc(ci)}</dd>` : ''}${f.pm ? `<dt>Project Manager</dt><dd>${esc(f.pm)}</dd>` : ''}</dl>
+      ${rec.length ? `<div class="pv-rec"><span class="pv-h">Recientes</span>${rec.map(x => `<span>${esc(x.isPm ? 'Project Manager' : x.name)}</span>`).join('')}</div>` : ''}
+      <div class="pv-acts"><button class="btn sm primary" data-pjgo="workbench">Abrir en Workspace <span class="kbd">↩</span></button><button class="btn sm" data-pjgo="flow">Flow</button></div>
+    </div>`;
+  }
+  function showCandidate(id: string | null, scroll = false) {
     candidate = id;
-    const project = matches.find(p => p.id === id);
-    path.textContent = project?.path || (matches.length ? 'Selecciona un proyecto para ver su ruta' : 'Sin proyectos que mostrar');
-    path.title = project?.path ?? '';
-    results.querySelectorAll<HTMLElement>('.pp-project').forEach(row => row.classList.toggle('candidate', row.dataset.ppId === id));
+    results.querySelectorAll<HTMLElement>('.pj-row').forEach(row => {
+      const on = row.dataset.ppId === id;
+      row.classList.toggle('on', on); row.setAttribute('aria-selected', String(on));
+      if (on && scroll) row.scrollIntoView({ block: 'nearest' });
+    });
+    paintPreview();
   }
   function paint() {
     const all = projects();
@@ -71,26 +95,31 @@ export function montarSelectorProyectos() {
     const groups = proyectosDePaleta(all, query.value);
     matches = [...groups.values()].flat();
     let index = 0;
-    results.innerHTML = [...groups].map(([group, list], g) => `<section class="pp-group" aria-labelledby="pp-group-${g}"><h3 id="pp-group-${g}">${esc(group)}</h3>${list.map(p => {
-      const current = p.id === S.project;
-      return `<div class="pp-project" data-pp-id="${esc(p.id)}"><button class="pp-pick" data-pp-index="${index++}" ${current ? 'aria-current="true"' : ''} title="${esc(p.path)}">${icon('folder')}<span class="pp-name">${esc(p.name)}</span><span class="pp-check">${current ? `<span class="pp-sr">Proyecto actual</span>${icon('check')}` : ''}</span></button><button class="ib pp-more" data-pp-more="${esc(p.id)}" aria-label="Acciones de ${esc(p.name)}">${icon('more')}</button></div>`;
-    }).join('')}</section>`).join('') || `<div class="pp-empty">${all.length ? 'No hay coincidencias. Prueba otro nombre, grupo o ruta.' : 'No hay proyectos. Usa «Abrir carpeta…» para elegir tu carpeta de proyectos.'}</div>`;
-    count.textContent = `${matches.length} de ${new Set(all.map(p => p.id)).size}`;
+    results.innerHTML = [...groups].map(([group, list]) => `<div class="pj-g">${esc(group)}</div>${list.map(p => {
+      const current = p.id === S.project; const f = full(p.id) ?? {}; const st = live(p.id);
+      const bad = resumenDe(f.ruta ?? p.path)?.ci?.checksState === 'failure';
+      const i = index++;
+      return `<button class="pj-row ${current ? 'cur' : ''}" data-pp-id="${esc(p.id)}" data-pp-index="${i}" role="option" aria-selected="false" ${current ? 'aria-current="true"' : ''} title="${esc(p.path)}" style="--i:${i}">
+        <span class="pj-lamp ${st.run ? 'run' : st.wait ? 'wait' : bad ? 'bad' : ''}" aria-hidden="true"></span>
+        <span class="pj-n"><b>${esc(p.name)}</b><small>${esc(f.state || '')}</small></span>
+        <span class="pj-m mono">${esc(f.branch || 'sin git')}</span>
+        ${current ? `<span class="pj-cur" aria-label="Proyecto actual">${icon('check')}</span>` : '<span></span>'}</button>`;
+    }).join('')}`).join('') || `<p class="pj-empty">${all.length ? `Ningún proyecto coincide con «${esc(query.value)}».` : 'No hay proyectos. Usa «Abrir carpeta…» para elegir tu carpeta de proyectos.'}</p>`;
+    count.textContent = `${matches.length} DE ${new Set(all.map(p => p.id)).size}`;
     const id = matches.some(p => p.id === candidate) ? candidate : matches.find(p => p.id === S.project)?.id ?? matches[0]?.id ?? null;
-    showPath(id);
+    showCandidate(id);
   }
-  function choose(id: string) {
+  function choose(id: string, dest?: string) {
     // El catálogo puede haber cambiado mientras el selector estaba abierto.
     if (!projects().some(p => p.id === id)) { paint(); return; }
-    const dest = S.dest === 'brain' ? 'brain' : 'workbench';
     close();
-    window.openProject(id, dest);
+    if (dest === 'flow') { S.project = id; S.session = S.lastSession?.[id] || S.session; window.go('flow'); return; }
+    window.openProject(id, S.dest === 'brain' ? 'brain' : 'workbench');
   }
   function more(id: string) {
     close();
-    const button = trigger();
     // Reutiliza el menú contextual real; sale de la capa modal para hacerlo accesible.
-    window.projectMenu(id, button);
+    window.projectMenu(id, trigger());
   }
   function action(name: string) {
     close();
@@ -106,21 +135,28 @@ export function montarSelectorProyectos() {
     event.stopPropagation();
     const target = event.target as Element;
     const pick = target.closest<HTMLElement>('[data-pp-index]');
-    const menu = target.closest<HTMLElement>('[data-pp-more]');
+    const go6 = target.closest<HTMLElement>('[data-pjgo]');
     const footer = target.closest<HTMLElement>('[data-pp-action]');
     if (pick) choose(matches[Number(pick.dataset.ppIndex)].id);
-    else if (menu) more(menu.dataset.ppMore!);
+    else if (go6 && candidate) choose(candidate, go6.dataset.pjgo);
     else if (footer) action(footer.dataset.ppAction!);
-    else if (target.closest('.pp-close')) close();
-    else if (target === dialog) {
-      const r = dialog.getBoundingClientRect();
-      if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) close();
-    }
+    else if (target.closest('.pj-close')) close();
   });
-  results.addEventListener('focusin', event => showPath((event.target as Element).closest<HTMLElement>('[data-pp-id]')?.dataset.ppId ?? null));
-  results.addEventListener('pointerover', event => {
+  // Clic fuera: el diálogo no tiene fondo, así que se mira la posición.
+  document.addEventListener('pointerdown', event => {
+    if (!dialog.open) return;
+    const t = event.target as Element;
+    if (t !== dialog && dialog.contains(t)) return;
+    const r = dialog.getBoundingClientRect();
+    if (event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom) close();
+  }, true);
+  results.addEventListener('focusin', event => {
     const id = (event.target as Element).closest<HTMLElement>('[data-pp-id]')?.dataset.ppId;
-    if (id) showPath(id);
+    if (id && id !== candidate) showCandidate(id);
+  });
+  results.addEventListener('pointermove', event => {
+    const id = (event.target as Element).closest<HTMLElement>('[data-pp-id]')?.dataset.ppId;
+    if (id && id !== candidate) showCandidate(id);
   });
   results.addEventListener('contextmenu', event => {
     const id = (event.target as Element).closest<HTMLElement>('[data-pp-id]')?.dataset.ppId;
@@ -143,7 +179,7 @@ export function montarSelectorProyectos() {
     if (event.key === 'Escape') { event.preventDefault(); close(); return; }
     if ((event.ctrlKey || event.metaKey) && event.key === '1') { event.preventDefault(); action('home'); return; }
     const target = event.target as Element;
-    const navigating = target === query || !!target.closest('.pp-pick');
+    const navigating = target === query || !!target.closest('.pj-row');
     if (navigating && ['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(event.key)) {
       // Home/End en el buscador siguen editando texto.
       if (target === query && (event.key === 'Home' || event.key === 'End')) return;
@@ -153,12 +189,11 @@ export function montarSelectorProyectos() {
       if (event.key === 'Home') index = 0;
       else if (event.key === 'End') index = matches.length - 1;
       else index = (index + (event.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length;
-      const button = results.querySelector<HTMLElement>(`[data-pp-index="${index}"]`);
-      button?.focus({ preventScroll: true });
-      button?.scrollIntoView({ block: 'nearest' });
-    } else if (target === query && event.key === 'Enter') {
+      if (target === query) showCandidate(matches[index].id, true);
+      else results.querySelector<HTMLElement>(`[data-pp-index="${index}"]`)?.focus({ preventScroll: false });
+    } else if ((target === query || target.closest('.pj-row')) && event.key === 'Enter') {
       event.preventDefault();
-      if (candidate) choose(candidate);
+      if (candidate) choose(candidate, event.metaKey || event.ctrlKey ? 'flow' : undefined);
     }
   });
   ACT.projmenu = () => {
@@ -170,7 +205,6 @@ export function montarSelectorProyectos() {
     paint();
     position();
     dialog.showModal();
-    dialog.setAttribute('aria-modal', 'true');
     syncTrigger();
     query.focus();
   };
@@ -180,12 +214,8 @@ export function montarSelectorProyectos() {
     if (!dialog.open || signature === JSON.stringify([projects(), S.project])) return;
     const focused = document.activeElement as HTMLElement;
     const id = focused.closest<HTMLElement>('[data-pp-id]')?.dataset.ppId;
-    const wasMore = focused.classList.contains('pp-more');
     paint();
-    if (id) {
-      const row = [...results.querySelectorAll<HTMLElement>('.pp-project')].find(el => el.dataset.ppId === id);
-      (row?.querySelector<HTMLElement>(wasMore ? '.pp-more' : '.pp-pick') ?? query).focus({ preventScroll: true });
-    }
+    if (id) results.querySelector<HTMLElement>(`[data-pp-id="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
   });
   window.addEventListener('resize', () => { if (dialog.open) position(); });
   syncTrigger();
