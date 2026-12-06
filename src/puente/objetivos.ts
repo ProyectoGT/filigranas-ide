@@ -83,10 +83,13 @@ export function montarObjetivos() {
   trasPintar(() => {
     if (S.dest !== 'workbench') return;
     const path = S.project && rutaDe(S.project);
-    const anchor = document.querySelector<HTMLElement>('[data-act="projmenu"]');
+    // Contraluz VI: el objetivo se elige en su tira, no en la barra de título.
+    const anchor = document.querySelector<HTMLElement>('.e3-strip .e3-obj, .e3-strip .e3-noobj');
     if (!path || !anchor || document.getElementById('workspace-objective')) return;
     const catalogue = catalogues.get(key(path));
     if (!catalogue) { void load(path); return; }
+    // Sin objetivos aislados no hay nada que elegir.
+    if (!catalogue.works.some(w => w.checkout) && !catalogue.error) return;
     const select = document.createElement('select');
     select.id = 'workspace-objective';
     select.setAttribute('aria-label', 'Objetivo de trabajo');
