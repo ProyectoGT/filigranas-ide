@@ -223,6 +223,33 @@ fn read_link(conn: &Connection, id: i64) -> CmdResult<DokployLink> {
     .ok_or_else(|| "vínculo Dokploy no encontrado".into())
 }
 
+fn is_forbidden_dokploy_ip(ip: std::net::IpAddr, allow_loopback: bool) -> bool {
+    use std::net::{IpAddr, Ipv4Addr};
+    let forbidden_v4 = |v4: Ipv4Addr| -> bool {
+        let o = v4.octets();
+        (!allow_loopback && v4.is_loopback())
+            || v4.is_link_local()
+            || v4.is_unspecified()
+            || v4.is_broadcast()
+            || v4.is_multicast()
+            || (o == [100, 100, 100, 200])
+    };
+    match ip {
+        IpAddr::V4(v4) => forbidden_v4(v4),
+        IpAddr::V6(v6) => {
+            let seg0 = v6.segments()[0];
+            let is_link_local = (seg0 & 0xffc0) == 0xfe80;
+            let is_ula = (seg0 & 0xfe00) == 0xfc00;
+            (!allow_loopback && v6.is_loopback())
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || is_link_local
+                || is_ula
+                || v6.to_ipv4_mapped().is_some_and(forbidden_v4)
+        }
+    }
+}
+
 /// Valida URLs de Dokploy contra SSRF, metadatos cloud, IPv4-mapped IPv6, IPs numéricas
 /// decimales/octales/hex, `file://`, inyección de flags en `curl` y HTTP remoto (H0 / HALL-056).
 /// Exige `https://` salvo loopback explícito (`http://127.0.0.1` / `http://localhost` / `http://[::1]`).
@@ -281,32 +308,68 @@ pub(crate) fn validate_dokploy_url(raw: &str) -> Result<String, String> {
     }
     // Parseo estricto de IpAddr (IPv4, IPv6 e IPv4-mapped IPv6 como ::ffff:169.254.169.254).
     if let Ok(ip) = host.parse::<IpAddr>() {
-        let forbidden_v4 = |v4: Ipv4Addr| -> bool {
-            let o = v4.octets();
-            v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_broadcast()
-                || v4.is_multicast()
-                || (o == [100, 100, 100, 200])
-        };
-        let blocked = match ip {
-            IpAddr::V4(v4) => forbidden_v4(v4),
-            IpAddr::V6(v6) => {
-                let seg0 = v6.segments()[0];
-                let is_link_local = (seg0 & 0xffc0) == 0xfe80;
-                let is_ula = (seg0 & 0xfe00) == 0xfc00;
-                v6.is_unspecified()
-                    || v6.is_multicast()
-                    || is_link_local
-                    || is_ula
-                    || v6.to_ipv4_mapped().is_some_and(forbidden_v4)
-            }
-        };
-        if blocked {
+        if is_forbidden_dokploy_ip(ip, is_loopback) {
             return Err("dokploy_ssrf_blocked: dirección IP de metadatos, enlace local o reservada prohibida".into());
         }
     }
     Ok(trimmed.to_string())
+}
+
+/// Resuelve DNS antes de invocar `curl`, valida TODAS las IPs resueltas contra SSRF y devuelve
+/// un argumento `--resolve host:port:ip` para fijar la IP validada e impedir *DNS rebinding* (H0).
+pub(crate) fn resolve_and_pin_dokploy_url(raw: &str) -> Result<(String, Option<String>), String> {
+    use std::net::{IpAddr, ToSocketAddrs};
+    let safe_url = validate_dokploy_url(raw)?;
+    let lower = safe_url.to_ascii_lowercase();
+    let (default_port, rest) = if let Some(r) = lower.strip_prefix("https://") {
+        (443u16, r)
+    } else if let Some(r) = lower.strip_prefix("http://") {
+        (80u16, r)
+    } else {
+        return Err("dokploy_invalid_url: esquema no permitido".into());
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let (host_raw, port) = if let Some(after_open) = authority.strip_prefix('[') {
+        let Some((h, tail)) = after_open.split_once(']') else {
+            return Err("dokploy_invalid_url: IPv6 sin cierre".into());
+        };
+        let p = match tail.strip_prefix(':') {
+            Some(ps) => ps.parse::<u16>().map_err(|_| "dokploy_invalid_url: puerto inválido".to_string())?,
+            None => default_port,
+        };
+        (h, p)
+    } else if let Some((h, ps)) = authority.rsplit_once(':') {
+        let p = ps.parse::<u16>().map_err(|_| "dokploy_invalid_url: puerto inválido".to_string())?;
+        (h, p)
+    } else {
+        (authority, default_port)
+    };
+    let host = host_raw.trim_end_matches('.');
+    // Si ya es una IP literal, fue validada en `validate_dokploy_url` y no hay resolución DNS.
+    if host.parse::<IpAddr>().is_ok() {
+        return Ok((safe_url, None));
+    }
+    let allow_loopback = host == "localhost";
+    let addrs: Vec<IpAddr> = (host, port)
+        .to_socket_addrs()
+        .map_err(|e| format!("dokploy_dns_error: no se pudo resolver '{host}': {e}"))?
+        .map(|sa| sa.ip())
+        .collect();
+    if addrs.is_empty() {
+        return Err(format!("dokploy_dns_error: '{host}' no resolvió ninguna dirección IP"));
+    }
+    for &ip in &addrs {
+        if is_forbidden_dokploy_ip(ip, allow_loopback) {
+            return Err(format!(
+                "dokploy_ssrf_dns_blocked: '{host}' resolvió a una IP prohibida ({ip})"
+            ));
+        }
+    }
+    let pinned = match addrs[0] {
+        IpAddr::V4(v4) => format!("{host}:{port}:{v4}"),
+        IpAddr::V6(v6) => format!("{host}:{port}:[{v6}]"),
+    };
+    Ok((safe_url, Some(pinned)))
 }
 
 fn validate_dokploy_app_id(raw: &str) -> Result<String, String> {
@@ -409,31 +472,34 @@ fn curl_escape_checked(value: &str) -> Result<String, String> {
 }
 
 fn curl_post_json(url: &str, api_key: &str, body_json: &str) -> Result<(u16, String), String> {
-    let safe_url = validate_dokploy_url(url)?;
+    let (safe_url, pinned_resolve) = resolve_and_pin_dokploy_url(url)?;
     let proto_arg = if safe_url.to_ascii_lowercase().starts_with("https://") { "=https" } else { "=http,https" };
     let escaped_key = curl_escape_checked(api_key)?;
     let escaped_body = curl_escape_checked(body_json)?;
-    let mut child = crate::system_curl::command()
-        .args([
-            "--disable",
-            "-sS",
-            "--max-time",
-            "20",
-            "--proto",
-            proto_arg,
-            "--proto-redir",
-            "=https",
-            "--noproxy",
-            "*",
-            "-X",
-            "POST",
-            "-K",
-            "-",
-            "-w",
-            "\n%{http_code}",
-            "--url",
-            &safe_url,
-        ])
+    let mut cmd = crate::system_curl::command();
+    cmd.args([
+        "--disable",
+        "-sS",
+        "--max-time",
+        "20",
+        "--proto",
+        proto_arg,
+        "--proto-redir",
+        "=https",
+        "--noproxy",
+        "*",
+        "-X",
+        "POST",
+        "-K",
+        "-",
+        "-w",
+        "\n%{http_code}",
+    ]);
+    if let Some(res) = pinned_resolve.as_deref() {
+        cmd.args(["--resolve", res]);
+    }
+    let mut child = cmd
+        .args(["--url", &safe_url])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -466,25 +532,28 @@ fn curl_post_json(url: &str, api_key: &str, body_json: &str) -> Result<(u16, Str
 }
 
 fn curl_get_health(url: &str) -> Result<u16, String> {
-    let safe_url = validate_dokploy_url(url)?;
+    let (safe_url, pinned_resolve) = resolve_and_pin_dokploy_url(url)?;
     let proto_arg = if safe_url.to_ascii_lowercase().starts_with("https://") { "=https" } else { "=http,https" };
-    let out = crate::system_curl::command()
-        .args([
-            "--disable",
-            "-sS",
-            "--max-time",
-            "15",
-            "--proto",
-            proto_arg,
-            "--proto-redir",
-            "=https",
-            "--noproxy",
-            "*",
-            "-w",
-            "\n%{http_code}",
-            "--url",
-            &safe_url,
-        ])
+    let mut cmd = crate::system_curl::command();
+    cmd.args([
+        "--disable",
+        "-sS",
+        "--max-time",
+        "15",
+        "--proto",
+        proto_arg,
+        "--proto-redir",
+        "=https",
+        "--noproxy",
+        "*",
+        "-w",
+        "\n%{http_code}",
+    ]);
+    if let Some(res) = pinned_resolve.as_deref() {
+        cmd.args(["--resolve", res]);
+    }
+    let out = cmd
+        .args(["--url", &safe_url])
         .output()
         .map_err(|e| format!("dokploy_health_transport_error: {e}"))?;
     if !out.status.success() {
@@ -501,29 +570,32 @@ fn curl_get_health(url: &str) -> Result<u16, String> {
 }
 
 fn curl_get_json_authed(url: &str, api_key: &str) -> Result<(u16, String), String> {
-    let safe_url = validate_dokploy_url(url)?;
+    let (safe_url, pinned_resolve) = resolve_and_pin_dokploy_url(url)?;
     let proto_arg = if safe_url.to_ascii_lowercase().starts_with("https://") { "=https" } else { "=http,https" };
-    let mut child = crate::system_curl::command()
-        .args([
-            "--disable",
-            "-sS",
-            "--max-time",
-            "20",
-            "--proto",
-            proto_arg,
-            "--proto-redir",
-            "=https",
-            "--noproxy",
-            "*",
-            "-X",
-            "GET",
-            "-K",
-            "-",
-            "-w",
-            "\n%{http_code}",
-            "--url",
-            &safe_url,
-        ])
+    let mut cmd = crate::system_curl::command();
+    cmd.args([
+        "--disable",
+        "-sS",
+        "--max-time",
+        "20",
+        "--proto",
+        proto_arg,
+        "--proto-redir",
+        "=https",
+        "--noproxy",
+        "*",
+        "-X",
+        "GET",
+        "-K",
+        "-",
+        "-w",
+        "\n%{http_code}",
+    ]);
+    if let Some(res) = pinned_resolve.as_deref() {
+        cmd.args(["--resolve", res]);
+    }
+    let mut child = cmd
+        .args(["--url", &safe_url])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -1322,5 +1394,15 @@ mod tests {
         for bad_id in ["app&admin=1", "app?x=1", "../etc", "app/other", ""] {
             assert!(validate_dokploy_app_id(bad_id).is_err(), "debe rechazar {bad_id}");
         }
+        // Verificación DNS/IP pinning contra DNS rebinding y redirección a loopback desde dominios externos.
+        use std::net::IpAddr;
+        assert!(is_forbidden_dokploy_ip("169.254.169.254".parse::<IpAddr>().unwrap(), false));
+        assert!(is_forbidden_dokploy_ip("::ffff:169.254.169.254".parse::<IpAddr>().unwrap(), false));
+        assert!(is_forbidden_dokploy_ip("127.0.0.1".parse::<IpAddr>().unwrap(), false));
+        assert!(!is_forbidden_dokploy_ip("127.0.0.1".parse::<IpAddr>().unwrap(), true));
+        assert!(!is_forbidden_dokploy_ip("93.184.216.34".parse::<IpAddr>().unwrap(), false));
+        let (u, pin) = resolve_and_pin_dokploy_url("http://127.0.0.1:3000/api").unwrap();
+        assert_eq!(u, "http://127.0.0.1:3000/api");
+        assert!(pin.is_none());
     }
 }

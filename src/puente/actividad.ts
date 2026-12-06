@@ -406,7 +406,7 @@ function renderActExplorer() {
   const { planes } = plan();
   const ses = S.sessions[S.session];
   const views: [string, string, string][] = [['todo', 'Todo el trabajo', 'list'], ['interv', 'Requiere intervención', 'bell'], ['mias', 'Mis revisiones', 'review']];
-  if (ses && ses.proj === S.project && ses.kind !== 'pm') views.push(['sesion', ses.title, 'bench']);
+  if (ses && (ses.project ?? ses.proj) === S.project && ses.kind !== 'pm') views.push(['sesion', ses.title, 'bench']);
   const p = PROJECTS.find((x) => x.id === S.project);
   const n = (pl: number | null) => S.tasks.filter((t: any) => t.plan === pl).length;
   return `<div class="exp-head"><span class="exp-title">Actividad</span></div>

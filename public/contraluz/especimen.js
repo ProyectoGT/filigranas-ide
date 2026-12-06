@@ -4405,6 +4405,8 @@ const mod = e => e.metaKey || e.ctrlKey;
 document.addEventListener('keydown', e=>{
   if (e.key==='Alt'){ $$('[data-backlit]').forEach(x=>x.classList.add('backlit')); }
   const t = e.target;
+  // H1 / HALL-117: respetar composición IME, Monaco y terminales xterm/PTY.
+  if (e.isComposing || t?.closest?.('.monaco-editor, .xterm')) return;
   // Menú: navegación de una sola capa
   if (S.menu && ['ArrowDown','ArrowUp','Enter','Tab','Escape'].includes(e.key) && (t.id==='composer' || t.closest?.('#menu'))){
     const items = S.menu.items; const valid = items.map((x,i)=>(!x.sep&&!x.hd&&!x.disabled)?i:-1).filter(i=>i>=0);

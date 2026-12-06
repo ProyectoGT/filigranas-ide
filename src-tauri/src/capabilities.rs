@@ -295,10 +295,37 @@ fn fold(text: &str) -> String {
     }).collect()
 }
 
-/// Clasificación local por palabras clave. Devuelve el tipo y la palabra que lo justifica.
+/// Comprueba si una aparición de `needle` en `folded` está precedida por una negación
+/// dentro de una ventana de 4 palabras (H1 / OA-H1.2 / OA-T08 / HALL-098).
+fn is_negated_before(folded: &str, byte_idx: usize) -> bool {
+    const NEGATIONS: [&str; 10] = ["no", "sin", "nunca", "ni", "evita", "omitir", "omite", "without", "dont", "skip"];
+    let prefix = &folded[..byte_idx];
+    // Cortar en separadores de cláusula (`;`, `.`, `\n`, `,` seguido de verbo nuevo) para no cruzar frases.
+    let clause = prefix.rsplit([';', '.', '\n', '!', '?']).next().unwrap_or(prefix);
+    let words: Vec<&str> = clause
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .collect();
+    words.iter().rev().take(4).any(|w| NEGATIONS.contains(w))
+}
+
+/// Clasificación local por palabras clave con ventana de negación (OA-T08).
+/// Devuelve el tipo y la palabra que lo justifica.
 pub fn classify(text: &str) -> Option<(&'static str, &'static str)> {
     let folded = format!("{} ", fold(text));
-    KEYWORDS.iter().find_map(|(kind, words)| words.iter().find(|w| folded.contains(*w)).map(|w| (*kind, *w)))
+    KEYWORDS.iter().find_map(|(kind, words)| {
+        words.iter().find_map(|w| {
+            let mut offset = 0;
+            while let Some(pos) = folded[offset..].find(*w) {
+                let abs = offset + pos;
+                if !is_negated_before(&folded, abs) {
+                    return Some((*kind, *w));
+                }
+                offset = abs + w.len();
+            }
+            None
+        })
+    })
 }
 
 /// Comprueba el tipo y que existan todas las capacidades pedidas, sin escribir nada (F27).

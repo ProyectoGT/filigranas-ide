@@ -362,7 +362,9 @@ async function dirigirTurnoActivo(texto: string) {
     toast(`El motor ${engine} no soporta steer seguro en turno activo; usa la cola.`);
     return;
   }
-  const numericId = typeof sesion.backendId === 'number' ? sesion.backendId : null;
+  const rawId = sesion.backendId ?? sesion.sessionId ?? sesion.id ?? S.session;
+  const parsedId = typeof rawId === 'number' ? rawId : Number.parseInt(String(rawId ?? '').replace(/^[^0-9]*/, ''), 10);
+  const numericId = Number.isFinite(parsedId) && parsedId > 0 ? parsedId : null;
   const receipt = await coordinator.steer(ruta, numericId, texto);
   toast(`Steer enviado al proveedor (turno ${receipt.turnId} · ${receipt.status})`);
 }
@@ -754,13 +756,19 @@ async function abrirEconomiaContexto() {
               .filter(Boolean)
               .join('\n');
           }
+          if (Array.isArray(t?.parts)) {
+            return t.parts
+              .map((p: any) => String(p?.p ?? p?.h ?? p?.code?.src ?? p?.result?.done ?? '').trim())
+              .filter(Boolean)
+              .join('\n');
+          }
           return '';
         };
         const realTurns: HistoryTurn[] = rawTurns
           .map((t) => ({
-            role: String(t.role ?? (t.kind === 'user' ? 'user' : 'assistant')),
+            role: String(t.role ?? ((t.type === 'user' || t.kind === 'user') ? 'user' : 'assistant')),
             text: extractText(t),
-            isToolLog: t.kind === 'tool' || t.kind === 'log',
+            isToolLog: t.kind === 'tool' || t.kind === 'log' || t.type === 'event',
           }))
           .filter((t) => t.text.length > 0);
         if (realTurns.length < 2) {
@@ -787,7 +795,8 @@ async function abrirEconomiaContexto() {
       hf?.addEventListener('submit', async (ev) => {
         ev.preventDefault();
         const fd = new FormData(hf);
-        const activePerm = String(S.sessions?.[S.session]?.perm ?? 'ask');
+        const activeSession = S.sessions?.[S.session];
+        const activePerm = String(activeSession?.perm ?? activeSession?.permissionMode ?? activeSession?.mode ?? 'ask');
         try {
           const tx = await handoffTx.request({
             project: ruta,

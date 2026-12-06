@@ -126,7 +126,9 @@ fn default_assignment(role: Role, skill: &str) -> bool {
         "research" => role == Role::Researcher,
         "design-loop" => matches!(role, Role::Designer | Role::Graphic),
         "code-review" => matches!(role, Role::Auditor | Role::Auditor2 | Role::Security),
-        "xcode" => matches!(role, Role::Senior | Role::Junior | Role::Verifier | Role::Designer),
+        // H1 / OA-H1.2 (OA-T07, HALL-096): `xcode` nunca se asigna por defecto a repos no-Apple;
+        // solo se activa si el proyecto contiene marcadores Apple o asignación explícita.
+        "xcode" => false,
         _ => false,
     }
 }
@@ -324,6 +326,9 @@ mod tests {
         assert!(!text.starts_with("---") && !text.contains("description:"));
         let references = root.join("design-loop").join("references");
         assert!(text.contains(&format!("{}/semaforo-macos.md", references.display())) && references.join("semaforo-macos.md").is_file());
+        // H1 / OA-T07: `xcode` ya no se asigna por defecto; solo se inyecta si se habilita para el proyecto/rol.
+        set_assignment(&db, "p", Role::Designer, "xcode", Some(true)).unwrap();
+        let designer = methods(&db, "p", Role::Designer, Some(&root)).unwrap();
         let (_, xcode) = designer.iter().find(|(n, _)| *n == "xcode").unwrap();
         let guides = root.join("xcode").join("references").join("apple");
         let linked: Vec<_> = xcode.split("](").skip(1).filter_map(|rest| rest.split_once(')')).map(|(path, _)| path).collect();
@@ -336,11 +341,11 @@ mod tests {
         let db = crate::db::open(Path::new(":memory:")).unwrap();
         let names = |role| methods(&db, "p", role, None).unwrap().into_iter().map(|(n, _)| n).collect::<Vec<_>>();
         assert!(names(Role::Pm).is_empty());
-        assert_eq!(names(Role::Senior), ["implement", "debug", "xcode"]);
+        assert_eq!(names(Role::Senior), ["implement", "debug"]);
         assert_eq!(names(Role::Researcher), ["research"]);
-        assert_eq!(names(Role::Designer), ["design-loop", "xcode"]);
+        assert_eq!(names(Role::Designer), ["design-loop"]);
         assert_eq!(names(Role::Security), ["code-review"]);
-        assert_eq!(names(Role::Verifier), ["debug", "xcode"]);
+        assert_eq!(names(Role::Verifier), ["debug"]);
         assert!(ROLES.iter().all(|role| names(*role).iter().all(|n| *n != "github-flow")));
         assert!(ROLES.iter().filter(|r| **r != Role::Pm).all(|r| !r.instructions().trim().is_empty()));
     }
