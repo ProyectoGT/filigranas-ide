@@ -177,7 +177,11 @@ flowchart LR
 
 ### H1 — Consolidación del núcleo
 
-- **Propósito:** Eliminar la contención estructural del backend Rust, consolidar motores solapados de persistencia/ejecución, retirar exclusivamente código muerto y recursos ajenos embebidos, establecer observabilidad estructurada y activar CI hermético en macOS + Windows.
+- **Propósito:** Eliminar la contención estructural del backend Rust, consolidar motores solapados de persistencia/ejecución, retirar exclusivamente código muerto y recursos ajenos embebidos, establecer observabilidad estructurada, fijar los contratos base de la nueva dirección de orquestación (jerarquía de reglas, consolidación de roles y presupuestos de contexto sobre el motor actual, **sin crear un segundo motor**) y activar CI hermético en macOS + Windows.
+- **Dirección de orquestación agéntica en H1 (cimientos y contratos, sin ampliar implementación de ejecución):**
+  - **Jerarquía de reglas determinista:** formalizar el orden vinculante (`Política de seguridad/host` > `AGENTS.md` del proyecto > `Receta de ingeniería / Rol` > `Preferencias personales`), auditando y eliminando duplicidades en `capabilities.rs` e `instructions.rs`.
+  - **Consolidación de roles:** racionalizar el catálogo actual de roles sobre el registro existente para eliminar perfiles redundantes o sin consumidor efectivo.
+  - **Optimización del contexto (fase de higiene y presupuestos):** establecer techos verificables de tokens en `capabilities.rs` + `context_economy.rs`, retirar la inyección por defecto de `xcode/SKILL.md` en repositorios no-Apple y habilitar medición real de tokens antes del primer turno.
 - **Alcance (53 hallazgos):** `HALL-007`, `HALL-012`, `HALL-019`, `HALL-021`, `HALL-030`, `HALL-034`–`HALL-040`, `HALL-042`–`HALL-049`, `HALL-051`–`HALL-054`, `HALL-071`, `HALL-077`, `HALL-078`, `HALL-081`, `HALL-082`, `HALL-085`, `HALL-095`, `HALL-102`, `HALL-111`, `HALL-117`, `HALL-131`–`HALL-134`, `HALL-136`, `HALL-140`, `HALL-147`, `HALL-148`, `HALL-151`, `HALL-154`–`HALL-156`, `HALL-159`, `HALL-164`, `HALL-165`, `HALL-168`, `HALL-169`, `HALL-173`, `HALL-179`.
 - **Dependencias:** `G-H0` aprobado.
 - **Requisitos vinculados:** `AR-01`, `AR-02`, `AR-03`, `AR-04`, `AR-05`, `WS-01`, `WS-02`, `WS-04`, `WS-05`, `ED-01`, `MD-01`, `TK-01`, `VT-01`, `NF-01`, `SEC-01`, `AE-11`, `AE-28`, `Semáforo macOS`.
@@ -234,7 +238,12 @@ flowchart LR
 
 ### H3 — Ingeniería agéntica real
 
-- **Propósito:** Convertir la visión diferencial de Filigranas en un flujo operativo real y cohesionado: objetivos → requisitos → decisiones (ADRs) → delegación en worktrees aislados → revisión cruzada → Larry en Rust puro → evidencias → gates vinculantes → aceptación, con Brain 2.0 híbrido + servidor MCP y relevo multi-proveedor transaccional.
+- **Propósito:** Convertir la visión diferencial de Filigranas en un flujo operativo real y cohesionado sobre el motor ejecutor existente (**sin crear otro motor de ejecución**): **Jev como director de operaciones**, consolidación efectiva de roles, selección inteligente de skills, jerarquía de reglas aplicada en runtime, recetas de ingeniería y optimización activa del contexto; articulando objetivos → requisitos → decisiones (ADRs) → delegación aislada → revisión cruzada → Larry en Rust puro → evidencias → gates vinculantes → aceptación, junto a Brain 2.0 híbrido + MCP y relevo transaccional.
+- **Dirección de orquestación agéntica integrada en H3 (sobre `runs.rs` + `jev/` + `capabilities.rs` + `engineering*`, sin motor paralelo):**
+  - **Jev como director de operaciones:** evolucionar `jev/` desde un enrutador aislado de esfuerzo de PM Codex a la capa de dirección operativa sobre el runtime existente (`routing.rs`, `quota_policy.rs`, `runs.rs`), decidiendo proveedor, modelo, nivel de esfuerzo, relevo por cuota y preparación de contexto con fallback local determinista ante indisponibilidad.
+  - **Consolidación de roles y selección inteligente de skills:** aplicar en runtime el catálogo consolidado de H1 y sustituir la inyección estática por selección contextual de skills según repositorio, fase de la tarea y riesgo, acotada al presupuesto ≤ 1.200 tokens en turno 1.
+  - **Jerarquía de reglas y recetas de ingeniería:** ejecutar recetas reproducibles y versionadas (p. ej., *feature con contrato*, *fix con regresión*, *endurecimiento de seguridad*, *refactor acotado*) que componen los pasos existentes (`engineering*`, `cross_review`, `larry`, `qa_policy`) respetando la jerarquía de reglas de H1 y la proporcionalidad al riesgo.
+  - **Optimización activa del contexto:** conectar `context_economy.rs` y la compactación verificable al ciclo real de turnos y relevos (`handoff_tx`), demostrando ahorro ≥ 20 % en benchmark A/B sin pérdida de trazabilidad.
 - **Alcance (22 hallazgos):** `HALL-079`, `HALL-084`, `HALL-086`, `HALL-087`, `HALL-089`–`HALL-092`, `HALL-096`–`HALL-100`, `HALL-103`, `HALL-157`, `HALL-171`, `HALL-177`, `HALL-180`–`HALL-182`, `HALL-186`, `HALL-188`.
 - **Dependencias:** `G-H1` y `G-H2` aprobados.
 - **Requisitos vinculados:** `AE-01`–`AE-36`, `OR-01`, `OR-02`, `MD-01`, `MD-02`, `TK-01`, `TK-02`, `AU-01`, `AU-02`, `AU-03`, `GH-01`, `CI-01..03`, `WS-02`, `VT-01`.
