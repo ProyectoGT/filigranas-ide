@@ -273,20 +273,22 @@ fn role_kind(role: Role) -> Option<&'static str> {
     }
 }
 
+/// Palabras clave por tipo. Coinciden por palabra completa; un `*` final marca
+/// una raíz que admite cualquier terminación (`implementa*` → «implementación»).
 const KEYWORDS: [(&str, &[&str]); 13] = [
     ("threat_model", &["modelado de amenazas", "modelo de amenazas", "threat model", "stride", "fronteras de confianza"]),
-    ("logo", &["logotipo", "logo ", "logo.", "logo,", "isotipo", "favicon"]),
-    ("efectos", &["pixel art", "pixelfx", "sprite", "particulas", "efecto grafico", "efectos graficos"]),
+    ("logo", &["logotipo*", "logo", "logos", "isotipo*", "favicon*"]),
+    ("efectos", &["pixel art", "pixelfx", "sprite*", "particulas", "efecto grafico", "efectos graficos"]),
     ("auditoria_visual", &["unslop", "aspecto generico", "auditoria visual", "revision visual", "revisa la interfaz", "revisa el diseno"]),
     ("config_repo", &["claude code setup", "recomienda hooks", "recomendar hooks", "configuracion del entorno", "configuracion de claude"]),
-    ("estadistica", &["econometr", "inferencia causal", "estadistic", "regresion", "diferencias en diferencias"]),
+    ("estadistica", &["econometr*", "inferencia causal", "estadistic*", "regresion*", "diferencias en diferencias"]),
     ("planificacion", &["plan de implementacion revisado", "elephant", "goldfish", "especificacion revisada"]),
-    ("arquitectura", &["arquitectura", "diseno tecnico"]),
-    ("diseno", &["direccion visual", "sistema de diseno", "identidad visual", "paleta", "disena una interfaz", "disena la interfaz"]),
+    ("arquitectura", &["arquitectura*", "diseno tecnico"]),
+    ("diseno", &["direccion visual", "sistema de diseno", "identidad visual", "paleta*", "disena una interfaz", "disena la interfaz"]),
     ("frontend", &["frontend", "accesibilidad", "componente react", "css"]),
-    ("investigacion", &["investiga", "documentacion oficial", "compara alternativas"]),
-    ("correccion", &["corrige", "bug", "falla", "no funciona"]),
-    ("implementacion", &["implementa", "anade", "desarrolla", "refactoriza"]),
+    ("investigacion", &["investiga*", "documentacion oficial", "compara alternativas"]),
+    ("correccion", &["corrige*", "corregir", "bug", "bugs", "falla*", "no funciona"]),
+    ("implementacion", &["implementa*", "anade*", "desarrolla*", "refactoriza*"]),
 ];
 
 fn fold(text: &str) -> String {
@@ -295,35 +297,35 @@ fn fold(text: &str) -> String {
     }).collect()
 }
 
-/// Comprueba si una aparición de `needle` en `folded` está precedida por una negación
-/// dentro de una ventana de 4 palabras (H1 / OA-H1.2 / OA-T08 / HALL-098).
+/// Comprueba si una aparición en `folded` está precedida por una negación
+/// dentro de una ventana de 4 palabras de la misma cláusula (OA-T08, HALL-098).
 fn is_negated_before(folded: &str, byte_idx: usize) -> bool {
     const NEGATIONS: [&str; 10] = ["no", "sin", "nunca", "ni", "evita", "omitir", "omite", "without", "dont", "skip"];
     let prefix = &folded[..byte_idx];
-    // Cortar en separadores de cláusula (`;`, `.`, `\n`, `,` seguido de verbo nuevo) para no cruzar frases.
     let clause = prefix.rsplit([';', '.', '\n', '!', '?']).next().unwrap_or(prefix);
-    let words: Vec<&str> = clause
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    words.iter().rev().take(4).any(|w| NEGATIONS.contains(w))
+    let words: Vec<&str> = clause.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let window: Vec<&str> = words.iter().rev().take(4).copied().collect();
+    // «sin embargo» no niega.
+    window.iter().enumerate().any(|(i, w)| NEGATIONS.contains(w) && !(*w == "sin" && i > 0 && window[i - 1] == "embargo"))
 }
 
-/// Clasificación local por palabras clave con ventana de negación (OA-T08).
+/// Posiciones donde `keyword` aparece como palabra (o raíz, con `*`) completa.
+fn word_matches<'a>(folded: &'a str, keyword: &'a str) -> impl Iterator<Item = usize> + 'a {
+    let (needle, stem) = keyword.strip_suffix('*').map_or((keyword, false), |k| (k, true));
+    folded.match_indices(needle).map(|(i, _)| i).filter(move |&i| {
+        let before = folded[..i].chars().next_back().is_none_or(|c| !c.is_alphanumeric());
+        let after = stem || folded[i + needle.len()..].chars().next().is_none_or(|c| !c.is_alphanumeric());
+        before && after
+    })
+}
+
+/// Clasificación local por palabra completa con ventana de negación (OA-T08).
 /// Devuelve el tipo y la palabra que lo justifica.
 pub fn classify(text: &str) -> Option<(&'static str, &'static str)> {
-    let folded = format!("{} ", fold(text));
+    let folded = fold(text);
     KEYWORDS.iter().find_map(|(kind, words)| {
         words.iter().find_map(|w| {
-            let mut offset = 0;
-            while let Some(pos) = folded[offset..].find(*w) {
-                let abs = offset + pos;
-                if !is_negated_before(&folded, abs) {
-                    return Some((*kind, *w));
-                }
-                offset = abs + w.len();
-            }
-            None
+            word_matches(&folded, w).any(|i| !is_negated_before(&folded, i)).then(|| (*kind, w.trim_end_matches('*')))
         })
     })
 }
