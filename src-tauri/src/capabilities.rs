@@ -1524,7 +1524,7 @@ pub fn capabilities_set_kind(state: tauri::State<crate::AppState>, session: i64,
 
 #[tauri::command]
 pub async fn capabilities_runs(app: AppHandle, runs: Vec<i64>) -> CmdResult<Vec<Usage>> {
-    crate::background_read(app, move |state| usage_for_runs(&*state.db.lock().map_err(err)?, &runs)).await
+    crate::background_db_read(app, move |conn| usage_for_runs(conn, &runs)).await
 }
 
 #[tauri::command]

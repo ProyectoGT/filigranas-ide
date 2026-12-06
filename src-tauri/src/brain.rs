@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::{err, workspace::project_path, AppState, CmdResult};
 
@@ -380,26 +380,29 @@ pub fn augment(tx: &rusqlite::Transaction<'_>, run: i64, project: &str, task: i6
 }
 
 #[tauri::command]
-pub fn brain_search(state: State<AppState>, project: Option<String>, query: String, kind: Option<String>) -> CmdResult<Vec<Entry>> {
-    let conn = state.db.lock().map_err(err)?;
-    let project = project.as_deref().map(|path| project_path(&conn, path)).transpose()?;
-    let project = project.as_deref().unwrap_or_default();
-    search(&conn, project, &query, kind.as_deref())
+pub async fn brain_search(app: AppHandle, project: Option<String>, query: String, kind: Option<String>) -> CmdResult<Vec<Entry>> {
+    crate::background_db_read(app, move |conn| {
+        let project = project.as_deref().map(|path| project_path(conn, path)).transpose()?;
+        let project = project.as_deref().unwrap_or_default();
+        search(conn, project, &query, kind.as_deref())
+    }).await
 }
 
 #[tauri::command]
-pub fn brain_entry(state: State<AppState>, project: Option<String>, id: i64) -> CmdResult<Entry> {
-    let conn = state.db.lock().map_err(err)?;
-    let project = project.as_deref().map(|path| project_path(&conn, path)).transpose()?;
-    let project = project.as_deref().unwrap_or_default();
-    conn.query_row(&format!("SELECT {FIELDS} FROM brain_entries b WHERE b.id=?1 AND (b.project=?2 OR b.project IS NULL)"),
-        params![id,project],entry).optional().map_err(err)?.ok_or_else(|| "el recuerdo ya no está disponible en este proyecto".into())
+pub async fn brain_entry(app: AppHandle, project: Option<String>, id: i64) -> CmdResult<Entry> {
+    crate::background_db_read(app, move |conn| {
+        let project = project.as_deref().map(|path| project_path(conn, path)).transpose()?;
+        let project = project.as_deref().unwrap_or_default();
+        conn.query_row(&format!("SELECT {FIELDS} FROM brain_entries b WHERE b.id=?1 AND (b.project=?2 OR b.project IS NULL)"),
+            params![id,project],entry).optional().map_err(err)?.ok_or_else(|| "el recuerdo ya no está disponible en este proyecto".into())
+    }).await
 }
 
 #[tauri::command]
-pub fn brain_preview(state: State<AppState>, project: String, task: i64, query: String) -> CmdResult<Vec<Entry>> {
-    let conn = state.db.lock().map_err(err)?;
-    recall(&conn, &project_path(&conn,&project)?, task, &query)
+pub async fn brain_preview(app: AppHandle, project: String, task: i64, query: String) -> CmdResult<Vec<Entry>> {
+    crate::background_db_read(app, move |conn| {
+        recall(conn, &project_path(conn, &project)?, task, &query)
+    }).await
 }
 
 #[tauri::command]
@@ -508,18 +511,19 @@ pub fn brain_propose(state: State<AppState>, project: String, draft: Draft) -> C
 }
 
 #[tauri::command]
-pub fn brain_inferences(state: State<AppState>, project: String) -> CmdResult<Vec<Inference>> {
-    let conn = state.db.lock().map_err(err)?;
-    let project = project_path(&conn, &project)?;
-    let mut query = conn.prepare(
-        "SELECT id,draft,created FROM brain_inferences WHERE project=?1 ORDER BY created DESC,id DESC LIMIT 61",
-    ).map_err(err)?;
-    let rows = query.query_map([project], |row|
-        Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?))).map_err(err)?;
-    rows.map(|row| {
-        let (id, raw, created) = row.map_err(err)?;
-        Ok(Inference { id, draft: serde_json::from_str(&raw).map_err(err)?, created })
-    }).collect()
+pub async fn brain_inferences(app: AppHandle, project: String) -> CmdResult<Vec<Inference>> {
+    crate::background_db_read(app, move |conn| {
+        let project = project_path(conn, &project)?;
+        let mut query = conn.prepare(
+            "SELECT id,draft,created FROM brain_inferences WHERE project=?1 ORDER BY created DESC,id DESC LIMIT 61",
+        ).map_err(err)?;
+        let rows = query.query_map([project], |row|
+            Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?))).map_err(err)?;
+        rows.map(|row| {
+            let (id, raw, created) = row.map_err(err)?;
+            Ok(Inference { id, draft: serde_json::from_str(&raw).map_err(err)?, created })
+        }).collect()
+    }).await
 }
 
 #[tauri::command]

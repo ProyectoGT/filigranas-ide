@@ -1578,6 +1578,17 @@ pub fn start_remote_server_with_hooks(
 #[derive(Default)]
 pub struct RemoteRuntime(pub std::sync::Mutex<Option<RemoteServerHandle>>);
 
+impl RemoteRuntime {
+    /// Detiene el servidor HTTP remoto si está activo (invocado al cerrar la app).
+    pub fn shutdown(&self) {
+        if let Ok(mut slot) = self.0.lock() {
+            if let Some(handle) = slot.take() {
+                handle.stop();
+            }
+        }
+    }
+}
+
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteServerStatus {

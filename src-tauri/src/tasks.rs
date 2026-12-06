@@ -446,9 +446,8 @@ pub fn changed(app: &AppHandle) {
 
 #[tauri::command]
 pub async fn tasks_list(app: AppHandle, project: String) -> CmdResult<Vec<Task>> {
-    crate::background_read(app, move |state| {
-        let conn = state.db.lock().map_err(err)?;
-        list(&conn, &project_path(&conn, &project)?)
+    crate::background_db_read(app, move |conn| {
+        list(conn, &project_path(conn, &project)?)
     }).await
 }
 
@@ -502,17 +501,15 @@ pub fn create_plan(conn: &Connection, project: &str, input: PlanInput) -> CmdRes
 
 #[tauri::command]
 pub async fn task_plans_list(app: AppHandle, project: String) -> CmdResult<Vec<Plan>> {
-    crate::background_read(app, move |state| {
-        let conn = state.db.lock().map_err(err)?;
-        plans(&conn, &project_path(&conn, &project)?)
+    crate::background_db_read(app, move |conn| {
+        plans(conn, &project_path(conn, &project)?)
     }).await
 }
 
 #[tauri::command]
 pub async fn task_plan_detail(app: AppHandle, project: String, plan: i64) -> CmdResult<Plan> {
-    crate::background_read(app, move |state| {
-        let conn = state.db.lock().map_err(err)?;
-        plan_detail(&conn, &project_path(&conn, &project)?, plan)
+    crate::background_db_read(app, move |conn| {
+        plan_detail(conn, &project_path(conn, &project)?, plan)
     }).await
 }
 
@@ -535,13 +532,12 @@ pub struct FlowSnapshot {
 
 #[tauri::command]
 pub async fn task_flow(app: AppHandle, project: String) -> CmdResult<FlowSnapshot> {
-    crate::background_read(app, move |state| {
-        let conn = state.db.lock().map_err(err)?;
-        let project = project_path(&conn, &project)?;
+    crate::background_db_read(app, move |conn| {
+        let project = project_path(conn, &project)?;
         Ok(FlowSnapshot {
-            plans: plans(&conn, &project)?,
-            tasks: list(&conn, &project)?,
-            runs: crate::runs::recent_for_project(&conn, &project).map_err(err)?,
+            plans: plans(conn, &project)?,
+            tasks: list(conn, &project)?,
+            runs: crate::runs::recent_for_project(conn, &project).map_err(err)?,
         })
     }).await
 }
@@ -573,10 +569,11 @@ pub fn task_link(app: AppHandle, project: String, task: i64, session: i64) -> Cm
 }
 
 #[tauri::command]
-pub fn task_runs(state: State<AppState>, project: String, task: i64) -> CmdResult<Vec<crate::runs::Run>> {
-    let conn = state.db.lock().map_err(err)?;
-    task_in(&conn, &project_path(&conn, &project)?, task)?;
-    crate::runs::recent(&conn, task).map_err(err)
+pub async fn task_runs(app: AppHandle, project: String, task: i64) -> CmdResult<Vec<crate::runs::Run>> {
+    crate::background_db_read(app, move |conn| {
+        task_in(conn, &project_path(conn, &project)?, task)?;
+        crate::runs::recent(conn, task).map_err(err)
+    }).await
 }
 
 #[cfg(test)]

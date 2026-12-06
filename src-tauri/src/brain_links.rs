@@ -5,7 +5,7 @@
 //! de recuerdos antiguos. Al borrar un recuerdo se borran sus relaciones.
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::{err, workspace::project_path, AppState, CmdResult};
 
@@ -109,18 +109,20 @@ pub(crate) fn remove(conn: &Connection, project: &str, id: i64) -> CmdResult<()>
 }
 
 #[tauri::command]
-pub fn brain_links(state: State<AppState>, project: String) -> CmdResult<Vec<Link>> {
-    let conn = state.db.lock().map_err(err)?;
-    list(&conn, &project_path(&conn, &project)?)
+pub async fn brain_links(app: AppHandle, project: String) -> CmdResult<Vec<Link>> {
+    crate::background_db_read(app, move |conn| {
+        list(conn, &project_path(conn, &project)?)
+    }).await
 }
 
 /// Read-only relationships for the complete library, across visible projects.
 #[tauri::command]
-pub fn brain_memory_links(state: State<AppState>, project: Option<String>) -> CmdResult<Vec<Link>> {
-    let conn = state.db.lock().map_err(err)?;
-    let project = project.map(|p| project_path(&conn, &p)).transpose()?;
-    let workspace = serde_json::to_string(&crate::workspace::project_names(&conn)?).map_err(err)?;
-    memory_links(&conn, project.as_deref(), &workspace)
+pub async fn brain_memory_links(app: AppHandle, project: Option<String>) -> CmdResult<Vec<Link>> {
+    crate::background_db_read(app, move |conn| {
+        let project = project.map(|p| project_path(conn, &p)).transpose()?;
+        let workspace = serde_json::to_string(&crate::workspace::project_names(conn)?).map_err(err)?;
+        memory_links(conn, project.as_deref(), &workspace)
+    }).await
 }
 
 fn memory_links(conn: &Connection, project: Option<&str>, workspace: &str) -> CmdResult<Vec<Link>> {

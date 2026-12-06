@@ -25,6 +25,7 @@ mod containers;
 mod context_economy;
 mod cross_review;
 mod db;
+mod diag;
 mod delegate;
 mod routing;
 mod delivery_auto;
@@ -89,7 +90,6 @@ use tauri::Manager;
 pub(crate) struct AppState {
     pub db: Mutex<rusqlite::Connection>,
     /// H1 / ADR-T06: pool de conexiones SQLite solo lectura sobre WAL para lecturas concurrentes.
-    #[allow(dead_code)]
     pub db_read: db::DbReadPool,
     pub watcher: Mutex<Option<notify::RecommendedWatcher>>,
     /// Observa el proyecto abierto (recursivo) para refrescar Git y archivos.
@@ -147,6 +147,19 @@ pub(crate) async fn background_read<T: Send + 'static>(
     read: impl FnOnce(&AppState) -> CmdResult<T> + Send + 'static,
 ) -> CmdResult<T> {
     tauri::async_runtime::spawn_blocking(move || read(&app.state::<AppState>())).await.map_err(err)?
+}
+
+/// H1 / ADR-T06: ejecuta lecturas SQLite puras en segundo plano usando el pool WAL `db_read`,
+/// sin bloquear el hilo principal ni competir con el escritor único `state.db`.
+pub(crate) async fn background_db_read<T: Send + 'static>(
+    app: tauri::AppHandle,
+    read: impl FnOnce(&rusqlite::Connection) -> CmdResult<T> + Send + 'static,
+) -> CmdResult<T> {
+    tauri::async_runtime::spawn_blocking(move || {
+        app.state::<AppState>().db_read.read(|conn| Ok(read(conn))).map_err(err)?
+    })
+    .await
+    .map_err(err)?
 }
 
 fn main_webview_only(
@@ -255,7 +268,6 @@ pub fn run() {
         })
         .invoke_handler(main_webview_only(tauri::generate_handler![
             app_icon::set_app_icon,
-            providers::provider_catalog,
             providers::provider_health,
             providers::provider_probe,
             composer::composer_settings,
@@ -579,7 +591,6 @@ pub fn run() {
             containers::container_action,
             containers::container_logs,
             sysmon::system_metrics,
-            window::window_backdrop,
             close_guard::editor_unsaved,
             close_guard::close_confirmed,
             writer_lease::writer_lease_list,
@@ -623,12 +634,23 @@ pub fn run() {
                 }
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                diag::info("lifecycle", "iniciando cierre ordenado de recursos", serde_json::json!({}));
                 if let Some(state) = app.try_state::<AppState>() {
+                    if let Ok(mut w) = state.watcher.lock() {
+                        *w = None;
+                    }
+                    if let Ok(mut w) = state.project_watcher.lock() {
+                        *w = None;
+                    }
+                    state.github_login.shutdown();
                     state.services.shutdown();
                     state.acp.shutdown();
                     state.ptys.shutdown();
                     state.claude.shutdown();
                     state.codex.shutdown();
+                }
+                if let Some(remote) = app.try_state::<remote_pairing::RemoteRuntime>() {
+                    remote.shutdown();
                 }
             }
         });
