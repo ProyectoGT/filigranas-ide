@@ -204,7 +204,17 @@ flowchart LR
 - **Estrategia de Rollback:**
   - Backup automático pre-v5; extracción de Xcode docs preservada en repositorio de extensiones para reinstalación inmediata; modularización Cargo mediante commits reversibles por crate.
 - **Gate de Aceptación independiente (`G-H1`):**
-  - CI verde en macOS + Windows, `0` comandos IPC síncronos bloqueantes en `src-tauri`, `0` módulos TS muertos ni fixtures en `src-tauri/src/`, `tracing` activo con rotación, proyección `WS-04` probada y matriz de evidencias reconciliada sin contradicciones.
+  - CI verde en macOS + Windows, `0` comandos IPC síncronos bloqueantes en `src-tauri`, `0` módulos TS muertos ni fixtures en `src-tauri/src/`, `tracing` activo con rotación, proyección `WS-04` probada, **sub-gate `G-OA1` en verde** (`OA-T07`, `OA-T08`, `OA-T09`, `OA-T14`, `OA-T15`, `OA-T18`, diario `jev_decisions` y `context_manifests` reproducibles) y matriz de evidencias reconciliada sin contradicciones.
+
+#### 4.2.1 Integración de Orquestación Agéntica v1.0 y Coordinación entre Agentes (`G-OA1 ⊂ G-H1`, `G-OA3 ⊂ G-H3`)
+
+La especificación completa [FILIGRANAS_2.0_ESPECIFICACION_ORQUESTACION_AGENTICA.md](./FILIGRANAS_2.0_ESPECIFICACION_ORQUESTACION_AGENTICA.md) (`OA-01..OA-26`, `OA-NF-01..10`, `OA-T01..36`) queda integrada normativamente en H1 (`G-OA1`) y H3 (`G-OA3`) **sin crear ningún motor de ejecución paralelo** (reutiliza `runs.rs`, `tasks.rs`, `engineering_envelopes`, `handoff_tx.rs`, `capabilities.rs`, `jev/*` y `automation.rs`).
+
+| Eje de Coordinación | Agente 1 (Integración Técnica y Coherencia Arquitectónica) | Agente 2 (Especificación de Orquestación Agéntica) | Contrato / Dependencia Compartida |
+| :--- | :--- | :--- | :--- |
+| **Gobierno de H1 (`G-H1` / `G-OA1`)** | Concurrencia Rust (`isolate.rs`, `RunEvent::Exit`, pool SQLite R/W), bugs activos (`HALL-004`, `HALL-112`, `HALL-101`, `HALL-117`), `routing.rs` sin modelos ficticios, migración atómica `SCHEMA_VERSION = 5` (`jev_decisions`, `context_manifests`, índices) y CI macOS + Windows. | Especificación normativa `OA-01..26`, catálogo de 8 roles (`OA-H1.4`), registro unificado de skills + huella (`OA-H1.2`), jerarquía de 5 niveles + compositor S1–S8 (`OA-H1.3`), banco de 24 encargos y línea base A (`OA-H1.5`). | Tablas `jev_decisions` y `context_manifests` en `db.rs` v5; esquemas `Intención`, `Encargo` (`engineering_envelopes`), `ContextManifest` y `DecisionJev`. |
+| **Frontera H2 (Workspace / UI)** | Migrar Contraluz a framework reactivo (ADR-T01/T02) reservando huecos de UI para Equipo, Pulso y zona EQUIPO de consola sin implementar lógica de orquestación. | Validar contratos de vista (`OA-26`, `OA-T35`) para que H3 no reabra H2. | Bindings IPC tipados (`ADR-T03`) para `jev_decisions` y `context_manifests`. |
+| **Gobierno de H3 (`G-H3` / `G-OA3`)** | Integración de `handoff_tx`, `writer_lease`, `engineering*`, `larry.rs` en Rust puro y Brain 2.0 híbrido + MCP en el binario principal. | Activación de `OA-H3.1..P7` (Jev T0/T1/T2, recetas sobre Flow, supervisor de progreso, ledger `jev_outcomes` y banco B frente a A). | Migración `SCHEMA_VERSION = 6` (`engineering_envelopes` v6, `jev_outcomes`, `jev_pins`, índice vectorial Brain). |
 
 ---
 
