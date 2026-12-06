@@ -226,6 +226,50 @@ fn set_plan_status_provider_confirmed(conn: &Connection, plan_id: i64, next_stat
     read_plan(conn, plan_id)
 }
 
+/// Valida la URL base de Cloudflare para impedir SSRF, lectura local `file://`,
+/// inyección de flags en `curl` y exfiltración del `api_token` (H0 / HALL-055).
+/// En producción únicamente permite `https://api.cloudflare.com` (y subrutas `/client/v4`).
+/// En tests unitarios permite loopback local (`http://127.0.0.1:<puerto>` o `http://[::1]:<puerto>`).
+pub(crate) fn validate_cloudflare_base_url(raw: &str) -> Result<String, String> {
+    let trimmed = raw.trim().trim_end_matches('/');
+    if trimmed.is_empty()
+        || trimmed.starts_with('-')
+        || trimmed.bytes().any(|b| b <= 0x20 || b == 0x7f)
+        || trimmed.contains(['?', '#', '@'])
+        || trimmed.contains("..")
+    {
+        return Err("cloudflare_invalid_base_url: URL base prohibida o malformada".into());
+    }
+    let is_official = trimmed == "https://api.cloudflare.com/client/v4"
+        || trimmed == "https://api.cloudflare.com"
+        || trimmed.starts_with("https://api.cloudflare.com/client/v4/");
+    #[cfg(test)]
+    let is_test_loopback = trimmed.starts_with("http://127.0.0.1:")
+        || trimmed.starts_with("http://[::1]:");
+    #[cfg(not(test))]
+    let is_test_loopback = false;
+    if !is_official && !is_test_loopback {
+        return Err("cloudflare_untrusted_base_url: solo se permite https://api.cloudflare.com/client/v4".into());
+    }
+    Ok(trimmed.to_string())
+}
+
+fn validate_cf_segment(name: &str, value: &str) -> Result<String, String> {
+    let v = value.trim();
+    if v.is_empty()
+        || v.len() > 128
+        || v.contains("..")
+        || !v.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err(format!("cloudflare_invalid_{name}: identificador con caracteres no permitidos"));
+    }
+    Ok(v.to_string())
+}
+
+fn encode_cf_query(value: &str) -> String {
+    percent_encoding::utf8_percent_encode(value.trim(), percent_encoding::NON_ALPHANUMERIC).to_string()
+}
+
 fn cf_curl_escape(value: &str) -> Result<String, String> {
     if value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
         return Err("cloudflare_invalid_header_value: caracteres de control prohibidos".into());
@@ -239,13 +283,44 @@ fn cf_curl_request(
     api_token: &str,
     body_json: Option<&str>,
 ) -> Result<(u16, String), String> {
+    if url.starts_with('-') || url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
+        return Err("cloudflare_invalid_url: URL de petición rechazada".into());
+    }
+    let is_https = url.starts_with("https://api.cloudflare.com/");
+    #[cfg(test)]
+    let is_test_http = url.starts_with("http://127.0.0.1:") || url.starts_with("http://[::1]:");
+    #[cfg(not(test))]
+    let is_test_http = false;
+    if !is_https && !is_test_http {
+        return Err("cloudflare_untrusted_request_url: destino fuera de api.cloudflare.com".into());
+    }
+    let proto_arg = if is_https { "=https" } else { "=http,https" };
     let escaped_tok = cf_curl_escape(api_token)?;
     let escaped_body = match body_json {
         Some(b) => Some(cf_curl_escape(b)?),
         None => None,
     };
     let mut child = crate::system_curl::command()
-        .args(["-sS", "--max-time", "20", "-X", method, "-K", "-", "-w", "\n%{http_code}", url])
+        .args([
+            "--disable",
+            "-sS",
+            "--max-time",
+            "20",
+            "--proto",
+            proto_arg,
+            "--proto-redir",
+            "=https",
+            "--noproxy",
+            "*",
+            "-X",
+            method,
+            "-K",
+            "-",
+            "-w",
+            "\n%{http_code}",
+            "--url",
+            url,
+        ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -489,7 +564,8 @@ pub fn discover_zones_via_api(api_token: &str, api_base_url: &str) -> CmdResult<
     if token.is_empty() {
         return Err("cloudflare_api_token_required".into());
     }
-    let url = format!("{}/zones?per_page=50", api_base_url.trim_end_matches('/'));
+    let base = validate_cloudflare_base_url(api_base_url)?;
+    let url = format!("{base}/zones?per_page=50");
     let (code, body) = cf_curl_request("GET", &url, token, None)?;
     let parsed: serde_json::Value = serde_json::from_str(&body).map_err(err)?;
     if !(200..300).contains(&code) || parsed.get("success").and_then(|v| v.as_bool()) != Some(true) {
@@ -519,7 +595,9 @@ pub fn verify_zone_tls_via_api(api_token: &str, api_base_url: &str, zone_id: &st
     if token.is_empty() {
         return Err("cloudflare_api_token_required".into());
     }
-    let url = format!("{}/zones/{}/settings/ssl", api_base_url.trim_end_matches('/'), zone_id.trim());
+    let base = validate_cloudflare_base_url(api_base_url)?;
+    let zid = validate_cf_segment("zone_id", zone_id)?;
+    let url = format!("{base}/zones/{zid}/settings/ssl");
     let (code, body) = cf_curl_request("GET", &url, token, None)?;
     let parsed: serde_json::Value = serde_json::from_str(&body).map_err(err)?;
     if !(200..300).contains(&code) || parsed.get("success").and_then(|v| v.as_bool()) != Some(true) {
@@ -577,10 +655,9 @@ pub async fn cloudflare_dns_plan_apply(
         if token.is_empty() {
             return Err("cloudflare_api_token_required".into());
         }
-        let base = api_base_url
-            .unwrap_or_else(|| "https://api.cloudflare.com/client/v4".into())
-            .trim_end_matches('/')
-            .to_string();
+        let base = validate_cloudflare_base_url(
+            api_base_url.as_deref().unwrap_or("https://api.cloudflare.com/client/v4"),
+        )?;
         // 1. Validación + reclamación atómica CAS (approved -> uncertain) y liberación del lock ANTES del HTTP.
         let (plan, zone) = {
             let state = app.state::<AppState>();
@@ -606,9 +683,11 @@ pub async fn cloudflare_dns_plan_apply(
             (plan, zone)
         };
         // 2. Lookup + resolución de conflictos/ambigüedades + POST/PUT SIN retener el lock SQLite.
+        let zid = validate_cf_segment("zone_id", &zone.zone_id)?;
         let lookup_url = format!(
-            "{base}/zones/{}/dns_records?type={}&name={}",
-            zone.zone_id, plan.record_type, plan.record_name
+            "{base}/zones/{zid}/dns_records?type={}&name={}",
+            encode_cf_query(&plan.record_type),
+            encode_cf_query(&plan.record_name)
         );
         let lookup_res = cf_curl_request("GET", &lookup_url, &token, None);
         let write_decision: Result<(&'static str, String), String> = match lookup_res {
@@ -734,10 +813,9 @@ pub async fn cloudflare_dns_plan_reconcile(
     api_base_url: Option<String>,
 ) -> CmdResult<DnsPlan> {
     tauri::async_runtime::spawn_blocking(move || {
-        let base = api_base_url
-            .unwrap_or_else(|| "https://api.cloudflare.com/client/v4".into())
-            .trim_end_matches('/')
-            .to_string();
+        let base = validate_cloudflare_base_url(
+            api_base_url.as_deref().unwrap_or("https://api.cloudflare.com/client/v4"),
+        )?;
         let plan = {
             let state = app.state::<AppState>();
             let conn = state.db.lock().map_err(err)?;
@@ -1038,5 +1116,25 @@ mod tests {
         // Solo el registro con el ID exacto + contenido esperado acredita la reconciliación.
         let exact = serde_json::json!({ "id": "rec-exact-42", "content": "2.2.2.2" });
         assert!(record_matches_reconcile_target(&exact, &plan_with_id));
+    }
+
+    #[test]
+    fn h0_rejects_ssrf_file_scheme_flag_injection_and_bad_zone_ids() {
+        assert!(validate_cloudflare_base_url("https://api.cloudflare.com/client/v4").is_ok());
+        for bad in [
+            "file:///etc/passwd",
+            "http://169.254.169.254/latest/meta-data",
+            "https://evil.example/client/v4",
+            "-K /etc/passwd",
+            "https://api.cloudflare.com/client/v4?x=1",
+            "https://api.cloudflare.com/client/v4/../other",
+            "https://user@api.cloudflare.com/client/v4",
+        ] {
+            assert!(validate_cloudflare_base_url(bad).is_err(), "debe rechazar {bad}");
+        }
+        assert!(validate_cf_segment("zone_id", "zone-123_abc").is_ok());
+        for bad_id in ["../evil", "z?foo=bar", "z/settings", "z#frag", ""] {
+            assert!(validate_cf_segment("zone_id", bad_id).is_err(), "debe rechazar {bad_id}");
+        }
     }
 }

@@ -116,22 +116,69 @@ pub fn detect_host_sandbox() -> SandboxDiagnostics {
     evaluate_diagnostics(sbx, docker)
 }
 
-/// Valida que una ruta/montaje no filtre secretos, claves SSH ni el socket Docker del host (SB-02..03).
-pub fn validate_sandbox_mount(raw_path: &str) -> CmdResult<()> {
-    let trimmed = raw_path.trim();
-    if trimmed.is_empty() {
-        return Err("ruta de montaje vacía".into());
+/// Valida un `runtime_id` de sandbox antes de invocar `sbx` (H0 / HALL-061).
+fn validate_runtime_id(runtime_id: &str) -> CmdResult<String> {
+    let id = runtime_id.trim();
+    if id.is_empty()
+        || id.len() > 128
+        || id.starts_with('-')
+        || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
+    {
+        return Err("sandbox_invalid_runtime_id: identificador de sandbox inválido".into());
     }
-    let lower = trimmed.to_ascii_lowercase();
+    Ok(id.to_string())
+}
+
+fn check_mount_path_str(raw: &str) -> CmdResult<()> {
+    let lower = raw.to_ascii_lowercase();
     for forbidden in FORBIDDEN_MOUNT_SUBSTRINGS {
         if lower.contains(forbidden) {
             return Err(format!("sandbox_mount_forbidden: ruta prohibida ({forbidden})"));
         }
     }
-    if let Some(name) = Path::new(trimmed).file_name().and_then(|n| n.to_str()) {
+    if lower == "/"
+        || lower == "/etc"
+        || lower.starts_with("/etc/")
+        || lower == "/private/etc"
+        || lower.starts_with("/private/etc/")
+        || lower == "/var/run"
+        || lower.starts_with("/var/run/")
+        || lower == "/private/var/run"
+        || lower.starts_with("/private/var/run/")
+        || lower.contains("filigranas.db")
+    {
+        return Err("sandbox_mount_forbidden: ruta del sistema o base de datos interna bloqueada".into());
+    }
+    if let Some(name) = Path::new(raw).file_name().and_then(|n| n.to_str()) {
         let lname = name.to_ascii_lowercase();
         if lname == ".env" || lname.starts_with(".env.") || lname.ends_with(".pem") || lname.ends_with(".key") {
             return Err(format!("sandbox_secret_forbidden: archivo sensible bloqueado ({name})"));
+        }
+    }
+    Ok(())
+}
+
+/// Valida que una ruta/montaje no filtre secretos, claves SSH, el socket Docker ni inyecte flags (SB-02..03, H0 / HALL-061).
+pub fn validate_sandbox_mount(raw_path: &str) -> CmdResult<()> {
+    let trimmed = raw_path.trim();
+    if trimmed.is_empty() {
+        return Err("ruta de montaje vacía".into());
+    }
+    if trimmed.starts_with('-') || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err("sandbox_mount_forbidden: prefijo de flag o caracteres de control prohibidos".into());
+    }
+    let path_part = trimmed.strip_suffix(":ro").unwrap_or(trimmed);
+    if Path::new(path_part)
+        .components()
+        .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("sandbox_mount_forbidden: traversal '..' no permitido en montajes".into());
+    }
+    check_mount_path_str(path_part)?;
+    // Resolver symlinks si el destino existe en disco y revalidar el destino real.
+    if let Ok(canon) = std::fs::canonicalize(path_part) {
+        if let Some(canon_str) = canon.to_str() {
+            check_mount_path_str(canon_str)?;
         }
     }
     Ok(())
@@ -476,12 +523,28 @@ pub async fn sandbox_exec(
 #[tauri::command]
 pub async fn sandbox_stop(app: AppHandle, runtime_id: String) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
+        let rid = validate_runtime_id(&runtime_id)?;
         let diag = detect_host_sandbox();
         if !diag.available {
             return Err("sandbox_backend_unavailable: Docker Sandboxes (sbx) no está disponible".into());
         }
+        // H0 / HALL-061: verificar propiedad del runtime_id en SQLite antes de invocar `sbx stop`.
+        {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sandbox_environments WHERE runtime_id = ?1)",
+                    [&rid],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
+            if !exists {
+                return Err("sandbox no encontrado".into());
+            }
+        }
         // Ejecutar sbx stop fuera del lock SQLite.
-        let (code, _, stderr) = run_sbx("sbx", &["stop".to_string(), runtime_id.clone()])?;
+        let (code, _, stderr) = run_sbx("sbx", &["stop".to_string(), rid.clone()])?;
         if code != 0 {
             return Err(format!("sbx_stop_failed (exit {code}): {}", stderr.trim()));
         }
@@ -489,7 +552,7 @@ pub async fn sandbox_stop(app: AppHandle, runtime_id: String) -> CmdResult<()> {
         let conn = state.db.lock().map_err(err)?;
         conn.execute(
             "UPDATE sandbox_environments SET status = 'stopped', updated_at = unixepoch() WHERE runtime_id = ?1",
-            [&runtime_id],
+            [&rid],
         )
         .map_err(err)?;
         Ok(())
@@ -501,11 +564,27 @@ pub async fn sandbox_stop(app: AppHandle, runtime_id: String) -> CmdResult<()> {
 #[tauri::command]
 pub async fn sandbox_remove(app: AppHandle, runtime_id: String) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
+        let rid = validate_runtime_id(&runtime_id)?;
         let diag = detect_host_sandbox();
         if !diag.available {
             return Err("sandbox_backend_unavailable: Docker Sandboxes (sbx) no está disponible".into());
         }
-        let (code, _, stderr) = run_sbx("sbx", &["--no-input".to_string(), "rm".to_string(), "--force".to_string(), runtime_id.clone()])?;
+        // H0 / HALL-061: verificar propiedad del runtime_id en SQLite antes de invocar `sbx rm`.
+        {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            let exists: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM sandbox_environments WHERE runtime_id = ?1)",
+                    [&rid],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
+            if !exists {
+                return Err("sandbox no encontrado".into());
+            }
+        }
+        let (code, _, stderr) = run_sbx("sbx", &["--no-input".to_string(), "rm".to_string(), "--force".to_string(), rid.clone()])?;
         if code != 0 {
             return Err(format!("sbx_rm_failed (exit {code}): {}", stderr.trim()));
         }
@@ -513,7 +592,7 @@ pub async fn sandbox_remove(app: AppHandle, runtime_id: String) -> CmdResult<()>
         let conn = state.db.lock().map_err(err)?;
         conn.execute(
             "UPDATE sandbox_environments SET status = 'removed', updated_at = unixepoch() WHERE runtime_id = ?1",
-            [&runtime_id],
+            [&rid],
         )
         .map_err(err)?;
         Ok(())
@@ -765,5 +844,31 @@ mod tests {
         let err = res.unwrap_err();
         assert!(err.starts_with("sbx_timeout:"), "{err}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn h0_sandbox_mount_and_runtime_id_block_flags_traversal_and_symlinks() {
+        for bad_mount in [
+            "-v",
+            "--privileged",
+            "/repo/../etc/passwd",
+            "/etc/hosts",
+            "/Users/me/Library/Application Support/filigranas/filigranas.db",
+        ] {
+            assert!(validate_sandbox_mount(bad_mount).is_err(), "debe rechazar {bad_mount}");
+        }
+        assert!(validate_runtime_id("sbx-valid_01.test").is_ok());
+        for bad_id in ["-rf", "--all", "id with space", "../other", ""] {
+            assert!(validate_runtime_id(bad_id).is_err(), "debe rechazar {bad_id}");
+        }
+        #[cfg(unix)]
+        {
+            let dir = std::env::temp_dir().join(format!("filigranas-sbx-sym-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir_all(&dir).unwrap();
+            let link = dir.join("innocent-mount");
+            std::os::unix::fs::symlink("/etc", &link).unwrap();
+            assert!(validate_sandbox_mount(&link.to_string_lossy()).is_err());
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 }

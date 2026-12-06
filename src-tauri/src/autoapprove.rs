@@ -20,11 +20,11 @@ use crate::{err, AppState, CmdResult};
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Mode {
     ReadOnly,
+    /// H0 / HALL-057: las sesiones en host arrancan en modo seguro `Con autorización` (`ask`).
+    /// `Control total` (`full`) sigue disponible por selección explícita o dentro de Docker Sandboxes.
+    #[default]
     Ask,
     Auto,
-    /// Las sesiones arrancan con acceso total: los agentes trabajan sin pedir permiso
-    /// a cada paso. Elegir un modo más restrictivo sigue disponible por sesión y proyecto.
-    #[default]
     Full,
 }
 
@@ -337,13 +337,25 @@ pub fn publishes_remotely(cmd: &str) -> Option<&'static str> {
         return Some("Publicar requiere autorización explícita (usa Entrega para publicar con confirmación de SHA).");
     }
     if has("gh") {
-        const READS: [&str; 12] = ["view", "list", "status", "checks", "diff", "search", "browse", "auth", "help", "version", "--help", "-h"];
+        // H0 / HALL-058: `gh auth token` expone credenciales y nunca es una lectura inocua.
+        const READS: [&str; 11] = ["view", "list", "status", "checks", "diff", "search", "browse", "help", "version", "--help", "-h"];
         let pos = words.iter().position(|w| *w == "gh").unwrap_or(0);
         let rest: Vec<&str> = words[pos + 1..].iter().copied().filter(|w| !w.starts_with('-') || READS.contains(w)).collect();
+        let is_auth_status = rest.first() == Some(&"auth") && rest.get(1) == Some(&"status");
+        let is_auth_secret_or_write = rest.first() == Some(&"auth") && !is_auth_status;
+        if is_auth_secret_or_write {
+            return Some("Consultar tokens o modificar la sesión de GitHub requiere aprobación humana explícita.");
+        }
         let api_write = rest.first() == Some(&"api") && words.iter().any(|w| {
             matches!(*w, "-x" | "--method" | "-f" | "--field" | "--raw-field" | "--input") || w.starts_with("--method=")
         });
-        let reads = if rest.first() == Some(&"api") { !api_write } else { rest.iter().take(3).any(|w| READS.contains(w)) };
+        let reads = if is_auth_status {
+            true
+        } else if rest.first() == Some(&"api") {
+            !api_write
+        } else {
+            rest.iter().take(3).any(|w| READS.contains(w))
+        };
         if !reads {
             return Some("Las operaciones de escritura en GitHub requieren aprobación humana explícita.");
         }
@@ -371,7 +383,11 @@ pub fn evaluate(mode: Mode, cwd: &Path, kind: Kind, paths: &[String], command: O
             _ => PolicyDecision::Allow,
         };
     }
-    if !paths.iter().all(|p| inside(cwd, p)) && mode != Mode::ReadOnly {
+    // H0 / HALL-058: también en Solo lectura se exige `inside(cwd)` para impedir lectura de `~/.ssh`, `~/.aws` o `filigranas.db`.
+    if !paths.iter().all(|p| inside(cwd, p)) {
+        if mode == Mode::ReadOnly {
+            return deny("La ruta sale de la carpeta autorizada del proyecto.");
+        }
         return ask("alcance del proyecto", "La ruta sale de la carpeta autorizada.");
     }
     if kind == Kind::Exec {
@@ -382,7 +398,10 @@ pub fn evaluate(mode: Mode, cwd: &Path, kind: Kind, paths: &[String], command: O
         if let Some(tokens) = simple_tokens(cmd) {
             // Mismo análisis de argumentos que para rutas protegidas (revisión de F02).
             let outside = arg_paths(&tokens[1..]).into_iter().any(|t| !inside(cwd, t));
-            if outside && mode != Mode::ReadOnly {
+            if outside {
+                if mode == Mode::ReadOnly {
+                    return deny("El comando incluye una ruta fuera de la carpeta autorizada del proyecto.");
+                }
                 return ask("alcance del proyecto", "El comando incluye una ruta fuera del alcance autorizado.");
             }
         }
@@ -750,8 +769,9 @@ mod tests {
         assert!(matches!(evaluate(Mode::Auto, &dir, Kind::Edit, &["../fuera.txt".into()], None), PolicyDecision::Ask { .. }));
         assert!(matches!(evaluate(Mode::Auto, &dir, Kind::Exec, &[], Some("curl https://example.com")), PolicyDecision::Ask { .. }));
 
-        // Control total (por defecto): acceso total sin preguntar, salvo publicación remota y lo catastrófico.
-        assert_eq!(Mode::default(), Mode::Full);
+        // H0 / HALL-057: el modo por defecto seguro en host es Con autorización (Ask).
+        assert_eq!(Mode::default(), Mode::Ask);
+        // Control total (opt-in explícito): acceso total sin preguntar, salvo publicación remota y lo catastrófico.
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Edit, &[inside_file], None), PolicyDecision::Allow);
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Edit, &["../fuera.txt".into()], None), PolicyDecision::Allow);
         assert_eq!(evaluate(Mode::Full, &dir, Kind::Other, &[], None), PolicyDecision::Allow);
@@ -897,8 +917,8 @@ mod tests {
     #[test]
     fn project_and_session_scopes_and_inheritance() {
         let modes = Modes::default();
-        assert_eq!(modes.get(1), Mode::Full, "una sesión sin preferencia arranca con acceso total");
-        assert_eq!(modes.get_project("/otro"), Mode::Full);
+        assert_eq!(modes.get(1), Mode::Ask, "una sesión sin preferencia arranca en modo seguro Con autorización (H0)");
+        assert_eq!(modes.get_project("/otro"), Mode::Ask);
         modes.set(Scope::Project("/repo".into()), Mode::Full).unwrap();
         modes.inherit_project("/repo", 42);
         assert_eq!(modes.get(42), Mode::Full);
@@ -917,6 +937,36 @@ mod tests {
         crate::db::set_session_parent(&conn, c.id, p.id, None).unwrap();
         crate::db::set_session_parent(&conn, g.id, c.id, None).unwrap();
         assert_eq!(descendants(&conn, p.id).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn h0_readonly_blocks_outside_cwd_and_gh_auth_token_requires_approval() {
+        let dir = tmp();
+        // HALL-058: Solo lectura nunca permite leer archivos fuera de `cwd` (ej. ~/.ssh, filigranas.db).
+        assert!(matches!(
+            evaluate(Mode::ReadOnly, &dir, Kind::Read, &["/etc/passwd".into()], None),
+            PolicyDecision::DenyPolicy { .. }
+        ));
+        assert!(matches!(
+            evaluate(Mode::ReadOnly, &dir, Kind::Read, &["../filigranas.db".into()], None),
+            PolicyDecision::DenyPolicy { .. }
+        ));
+        assert!(matches!(
+            evaluate(Mode::ReadOnly, &dir, Kind::Exec, &[], Some("cat /etc/passwd")),
+            PolicyDecision::DenyPolicy { .. }
+        ));
+        // Lecturas dentro del proyecto siguen permitidas en Solo lectura.
+        let ok_file = dir.join("README.md").to_string_lossy().into_owned();
+        assert_eq!(evaluate(Mode::ReadOnly, &dir, Kind::Read, &[ok_file], None), PolicyDecision::Allow);
+        // `gh auth token` exige aprobación incluso en Control total; `gh auth status` sigue permitido.
+        assert!(matches!(
+            evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("gh auth token")),
+            PolicyDecision::Ask { .. }
+        ));
+        assert_eq!(
+            evaluate(Mode::Full, &dir, Kind::Exec, &[], Some("gh auth status")),
+            PolicyDecision::Allow
+        );
     }
 
     #[test]
