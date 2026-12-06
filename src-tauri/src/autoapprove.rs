@@ -444,26 +444,168 @@ pub fn publishes_remotely(cmd: &str) -> Option<&'static str> {
     None
 }
 
-/// H1 / Coordinación OA §6.4: las subsesiones delegadas no pueden ejecutar `git commit`,
-/// `git push`, `git merge`, `git rebase` ni `git reset --hard` (la entrega pasa por Larry/usuario).
-pub fn is_subsession_git_mutation(cmd: &str) -> Option<&'static str> {
-    let lower = cmd.to_lowercase();
-    let words: Vec<&str> = lower
-        .split(|c: char| c.is_whitespace() || ";|&()<>`'\"{}$".contains(c))
-        .filter(|w| !w.is_empty())
-        .map(|w| w.rsplit(['/', '\\']).next().unwrap_or(w).trim_end_matches(".exe"))
-        .collect();
-    if !words.contains(&"git") {
-        return None;
+/// Divide una línea de shell en segmentos (separados por `&&`, `||`, `;`, `|`, `\n` fuera de comillas)
+/// y tokeniza cada segmento desescapando comillas simples, dobles y barras invertidas.
+fn shell_segments(cmd: &str) -> Vec<Vec<String>> {
+    let mut segments: Vec<Vec<String>> = Vec::new();
+    let mut current_seg: Vec<String> = Vec::new();
+    let mut current_tok = String::new();
+    let mut in_single = false;
+    let mut in_double = false;
+    let mut chars = cmd.chars().peekable();
+
+    let flush_tok = |seg: &mut Vec<String>, tok: &mut String| {
+        if !tok.is_empty() {
+            seg.push(std::mem::take(tok));
+        }
+    };
+    let flush_seg = |segs: &mut Vec<Vec<String>>, seg: &mut Vec<String>, tok: &mut String| {
+        flush_tok(seg, tok);
+        if !seg.is_empty() {
+            segs.push(std::mem::take(seg));
+        }
+    };
+
+    while let Some(c) = chars.next() {
+        if in_single {
+            if c == '\'' {
+                in_single = false;
+            } else {
+                current_tok.push(c);
+            }
+            continue;
+        }
+        if in_double {
+            if c == '"' {
+                in_double = false;
+            } else if c == '\\' {
+                if let Some(next) = chars.next() {
+                    current_tok.push(next);
+                }
+            } else {
+                current_tok.push(c);
+            }
+            continue;
+        }
+        match c {
+            '\'' => in_single = true,
+            '"' => in_double = true,
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    current_tok.push(next);
+                }
+            }
+            ';' | '\n' => flush_seg(&mut segments, &mut current_seg, &mut current_tok),
+            '|' | '&' => {
+                if chars.peek() == Some(&c) {
+                    chars.next();
+                }
+                flush_seg(&mut segments, &mut current_seg, &mut current_tok);
+            }
+            ch if ch.is_whitespace() => flush_tok(&mut current_seg, &mut current_tok),
+            other => current_tok.push(other),
+        }
     }
-    let blocked = words.iter().any(|w| {
-        matches!(*w, "commit" | "push" | "send-pack" | "merge" | "rebase" | "cherry-pick")
-            || w.contains("=commit")
-            || w.contains("=push")
-            || w.contains("=merge")
-    }) || (words.contains(&"reset") && words.contains(&"--hard"));
-    if blocked {
-        return Some("Las subsesiones delegadas no pueden hacer commit, push, merge ni rebase; deja los cambios listos para Entrega/Larry.");
+    flush_seg(&mut segments, &mut current_seg, &mut current_tok);
+    segments
+}
+
+fn is_mutating_git_verb(verb: &str) -> bool {
+    matches!(
+        verb,
+        "commit"
+            | "push"
+            | "send-pack"
+            | "merge"
+            | "rebase"
+            | "cherry-pick"
+            | "pull"
+            | "revert"
+            | "am"
+            | "commit-tree"
+            | "update-ref"
+    )
+}
+
+/// H1 / Coordinación OA §6.4: las subsesiones delegadas no pueden ejecutar mutaciones Git de entrega
+/// (`commit`, `push`, `merge`, `rebase`, `cherry-pick`, `pull`, `revert`, `am`, `reset --hard`, etc.).
+pub fn is_subsession_git_mutation(cmd: &str) -> Option<&'static str> {
+    const DENY_MSG: &str = "Las subsesiones delegadas no pueden hacer commit, push, merge ni rebase; deja los cambios listos para Entrega/Larry.";
+    for seg in shell_segments(cmd) {
+        let mut idx = 0;
+        // Saltar asignaciones VAR=valor y envoltorios comunes (env, command, exec, nohup).
+        while idx < seg.len() {
+            let tok = seg[idx].as_str();
+            let base = tok.rsplit(['/', '\\']).next().unwrap_or(tok).to_ascii_lowercase();
+            let base = base.trim_end_matches(".exe");
+            if matches!(base, "env" | "command" | "exec" | "nohup") {
+                idx += 1;
+                continue;
+            }
+            if tok.contains('=') && !tok.starts_with('-') && !tok.starts_with('/') {
+                idx += 1;
+                continue;
+            }
+            break;
+        }
+        if idx >= seg.len() {
+            continue;
+        }
+        let head = seg[idx].rsplit(['/', '\\']).next().unwrap_or(&seg[idx]).to_ascii_lowercase();
+        if head.trim_end_matches(".exe") != "git" {
+            continue;
+        }
+        idx += 1;
+        // Saltar opciones globales de `git` antes del subcomando, revisando alias `-c alias.x=...`.
+        while idx < seg.len() {
+            let arg = seg[idx].as_str();
+            if arg == "--" {
+                idx += 1;
+                break;
+            }
+            if matches!(arg, "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--super-prefix" | "--config-env") {
+                if arg == "-c" {
+                    if let Some(val) = seg.get(idx + 1) {
+                        let low = val.to_ascii_lowercase();
+                        if low.starts_with("alias.")
+                            && low
+                                .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                                .any(is_mutating_git_verb)
+                        {
+                            return Some(DENY_MSG);
+                        }
+                    }
+                }
+                idx += 2;
+                continue;
+            }
+            if arg.starts_with("-c") && arg.len() > 2 {
+                let low = arg[2..].to_ascii_lowercase();
+                if low.starts_with("alias.")
+                    && low
+                        .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+                        .any(is_mutating_git_verb)
+                {
+                    return Some(DENY_MSG);
+                }
+                idx += 1;
+                continue;
+            }
+            if arg.starts_with('-') {
+                idx += 1;
+                continue;
+            }
+            break;
+        }
+        if let Some(sub) = seg.get(idx) {
+            let sub_low = sub.to_ascii_lowercase();
+            if is_mutating_git_verb(&sub_low) {
+                return Some(DENY_MSG);
+            }
+            if sub_low == "reset" && seg[idx + 1..].iter().any(|a| a == "--hard") {
+                return Some(DENY_MSG);
+            }
+        }
     }
     None
 }
@@ -1302,5 +1444,43 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("deep"), dir.join("link")).unwrap();
         assert!(!inside(&dir, "link/../x.txt"));
         assert!(inside(&dir, "src/../x.txt"));
+    }
+
+    #[test]
+    fn h1_subsession_git_mutation_blocks_bypasses_and_avoids_false_positives() {
+        let dir = tmp();
+        // Bypasses y variantes mutantes que DEBEN denegarse en subsesión:
+        for cmd in [
+            "git commit -m 'msg'",
+            "git -C /tmp/repo push origin main",
+            "env FOO=1 git merge feat",
+            "g\\it commit -m x",
+            "git c\"\"ommit -m x",
+            "g''it p''ush",
+            "git status && git pull --rebase",
+            "git revert HEAD",
+            "git am patch.mbox",
+            "git reset --hard HEAD~1",
+            "git -c alias.x=rebase x",
+        ] {
+            assert!(
+                matches!(evaluate_for_session(Mode::Full, &dir, Kind::Exec, &[], Some(cmd), true), PolicyDecision::DenyPolicy { .. }),
+                "debería denegar en subsesión: {cmd}"
+            );
+        }
+        // Consultas benignas que NO deben generar falsos positivos:
+        for cmd in [
+            "git log --grep=commit",
+            "git log -S \"cherry-pick\"",
+            "git diff origin/merge",
+            "git log fix/commit",
+            "git status && echo \"ready for commit\"",
+            "git diff && rg \"push\" src/",
+        ] {
+            assert!(
+                is_subsession_git_mutation(cmd).is_none(),
+                "falso positivo en comando benigno: {cmd}"
+            );
+        }
     }
 }

@@ -466,9 +466,9 @@ pub async fn home_summary(app: AppHandle, paths: Vec<String>, focus: Option<Stri
         return Err("máximo de 31 resúmenes de proyecto por consulta".into());
     }
     crate::background_read(app, move |state| {
-        let mut summaries = state.db_read.read(|conn| {
-            Ok(read_summaries(conn, &paths, focus.as_deref()))
-        }).map_err(err)??;
+        let mut summaries = state.db_read.read_cmd(|conn| {
+            read_summaries(conn, &paths, focus.as_deref())
+        })?;
         // Ejecutar Git después de soltar SQLite, con un máximo de cuatro procesos a la vez.
         std::thread::scope(|scope| {
             for batch in summaries.chunks_mut(8) {

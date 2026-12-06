@@ -1581,10 +1581,9 @@ pub struct RemoteRuntime(pub std::sync::Mutex<Option<RemoteServerHandle>>);
 impl RemoteRuntime {
     /// Detiene el servidor HTTP remoto si está activo (invocado al cerrar la app).
     pub fn shutdown(&self) {
-        if let Ok(mut slot) = self.0.lock() {
-            if let Some(handle) = slot.take() {
-                handle.stop();
-            }
+        let active = self.0.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(handle) = active {
+            handle.stop();
         }
     }
 }

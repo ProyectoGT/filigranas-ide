@@ -116,12 +116,15 @@ pub async fn brain_links(app: AppHandle, project: String) -> CmdResult<Vec<Link>
 }
 
 /// Read-only relationships for the complete library, across visible projects.
+/// Nota: `workspace::project_names` delega en `workspace::load`, que puede registrar proyectos
+/// recién descubiertos; por eso usa `background_read` con el escritor `state.db` en lugar del pool RO.
 #[tauri::command]
 pub async fn brain_memory_links(app: AppHandle, project: Option<String>) -> CmdResult<Vec<Link>> {
-    crate::background_db_read(app, move |conn| {
-        let project = project.map(|p| project_path(conn, &p)).transpose()?;
-        let workspace = serde_json::to_string(&crate::workspace::project_names(conn)?).map_err(err)?;
-        memory_links(conn, project.as_deref(), &workspace)
+    crate::background_read(app, move |state| {
+        let conn = state.db.lock().map_err(err)?;
+        let project = project.map(|p| project_path(&conn, &p)).transpose()?;
+        let workspace = serde_json::to_string(&crate::workspace::project_names(&conn)?).map_err(err)?;
+        memory_links(&conn, project.as_deref(), &workspace)
     }).await
 }
 

@@ -20,28 +20,49 @@ impl DbReadPool {
         }
     }
 
-    pub fn read<T, F>(&self, f: F) -> rusqlite::Result<T>
-    where
-        F: FnOnce(&Connection) -> rusqlite::Result<T>,
-    {
-        let conn = match self.idle.lock().ok().and_then(|mut v| v.pop()) {
-            Some(c) => c,
+    fn checkout(&self) -> rusqlite::Result<Connection> {
+        match self.idle.lock().ok().and_then(|mut v| v.pop()) {
+            Some(c) => Ok(c),
             None => {
                 let c = Connection::open_with_flags(
                     &self.path,
                     OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
                 )?;
                 c.execute_batch("PRAGMA query_only=ON; PRAGMA busy_timeout=5000;")?;
-                c
+                Ok(c)
             }
-        };
+        }
+    }
+
+    fn checkin(&self, conn: Connection) {
+        if let Ok(mut v) = self.idle.lock() {
+            if v.len() < self.max_idle {
+                v.push(conn);
+            }
+        }
+    }
+
+    pub fn read<T, F>(&self, f: F) -> rusqlite::Result<T>
+    where
+        F: FnOnce(&Connection) -> rusqlite::Result<T>,
+    {
+        let conn = self.checkout()?;
         let res = f(&conn);
         if res.is_ok() {
-            if let Ok(mut v) = self.idle.lock() {
-                if v.len() < self.max_idle {
-                    v.push(conn);
-                }
-            }
+            self.checkin(conn);
+        }
+        res
+    }
+
+    /// Ejecuta una lectura `CmdResult<T>` descartando la conexión si devuelve `Err`.
+    pub fn read_cmd<T, F>(&self, f: F) -> crate::CmdResult<T>
+    where
+        F: FnOnce(&Connection) -> crate::CmdResult<T>,
+    {
+        let conn = self.checkout().map_err(crate::err)?;
+        let res = f(&conn);
+        if res.is_ok() {
+            self.checkin(conn);
         }
         res
     }
@@ -1141,6 +1162,8 @@ mod host_tests {
         for h in handles {
             assert_eq!(h.join().unwrap(), "keep-me-v3");
         }
+        // En Windows los descriptores abiertos del pool impiden borrar el directorio temporal.
+        drop(pool_arc);
         drop(restored);
         std::fs::remove_dir_all(dir).unwrap();
     }

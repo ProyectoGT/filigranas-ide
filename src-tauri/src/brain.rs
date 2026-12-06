@@ -566,7 +566,12 @@ mod tests {
         assert!(correct_inference(&conn, "other", id, "Otro proyecto".into()).is_err());
         correct_inference(&conn, "web", id, "Pendiente corregida para Brain".into()).unwrap();
         assert!(search(&conn, "web", "corregida", None).unwrap().is_empty());
-        // Sin `share` explícito (None) o con `Some(false)` preserva la privacidad del borrador.
+        // Sin `share` explícito (`None`) preserva `draft.share`; `Some(false)` mantiene privada.
+        let none_id = propose(&conn, "web", draft("Hereda privacidad")).unwrap();
+        let none_entry = decide_inference(&conn, "web", none_id, true, None).unwrap().unwrap();
+        let none_res = search(&conn, "web", "Hereda", None).unwrap();
+        assert_eq!(none_res[0].draft.id, Some(none_entry));
+        assert!(!none_res[0].draft.share);
         let priv_id = propose(&conn, "web", draft("Privada explícita")).unwrap();
         let priv_entry = decide_inference(&conn, "web", priv_id, true, Some(false)).unwrap().unwrap();
         let priv_res = search(&conn, "web", "Privada", None).unwrap();

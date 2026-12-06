@@ -211,10 +211,13 @@ pub struct Codex {
 }
 
 impl Codex {
-    /// H1 / HALL-031: detiene el proceso `codex app-server` al salir de la aplicación.
+    /// H1 / HALL-031: detiene y recolecta el proceso `codex app-server` al salir de la aplicación,
+    /// soltando antes el lock de `self.server` para evitar esperas bloqueantes bajo mutex.
     pub fn shutdown(&self) {
-        if let Ok(mut server) = self.server.lock() {
-            server.take();
+        let old = self.server.lock().ok().and_then(|mut server| server.take());
+        if let Some(mut old) = old {
+            let _ = old.child.kill();
+            let _ = old.child.wait();
         }
     }
 }

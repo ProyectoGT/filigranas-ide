@@ -637,14 +637,14 @@ pub async fn session_catalog(app: AppHandle, paths: Vec<String>) -> CmdResult<Se
 #[tauri::command]
 pub async fn session_list(app: AppHandle, project: String) -> CmdResult<Vec<db::Session>> {
     crate::background_read(app, move |state| {
-        state.db_read.read(|conn| Ok((|| -> CmdResult<Vec<db::Session>> {
+        state.db_read.read_cmd(|conn| {
             let path = project_path(conn, &project)?;
             let mut list = db::sessions(conn, &path).map_err(err)?;
             for s in &mut list {
                 s.status = crate::delegate::session_status(state, conn, s);
             }
             Ok(list)
-        })())).map_err(err)?
+        })
     }).await
 }
 

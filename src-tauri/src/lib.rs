@@ -156,7 +156,7 @@ pub(crate) async fn background_db_read<T: Send + 'static>(
     read: impl FnOnce(&rusqlite::Connection) -> CmdResult<T> + Send + 'static,
 ) -> CmdResult<T> {
     tauri::async_runtime::spawn_blocking(move || {
-        app.state::<AppState>().db_read.read(|conn| Ok(read(conn))).map_err(err)?
+        app.state::<AppState>().db_read.read_cmd(read)
     })
     .await
     .map_err(err)?
