@@ -40,7 +40,7 @@ export function montarMarco(plataforma: string) {
     aplicar();
     if (plataforma === 'mac' && isTauri()) void invoke('set_app_icon', { dark: html.dataset.theme === 'dark' }).catch(error => console.warn('No se pudo actualizar el icono', error));
     const pref = S.themePref;
-    void win.setTheme(pref === 'claro' ? 'light' : pref === 'oscuro' ? 'dark' : null).catch(() => {});
+    void win.setTheme(pref === 'claro' ? 'light' : (pref === 'oscuro' || pref === 'grafito' || pref === 'negro') ? 'dark' : null).catch(() => {});
   };
   window.applyTheme();
 

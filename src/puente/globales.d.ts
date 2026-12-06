@@ -26,6 +26,8 @@ declare global {
   const MODE_RANK: Record<string, number>;
   const AGENT_LETTER: Record<string, string>;
   const ISO: string;
+  const ICONS: Record<string, string>;
+  const SET_CATS: [string, string, string][];
   const SET_INDEX: [string, string][];
   const ISO_SMALL: string;
   const BRAIN_OTHER: any[];
