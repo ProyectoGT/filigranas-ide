@@ -485,13 +485,15 @@ fn correct_inference(conn: &Connection, project: &str, id: i64, title: String) -
     Ok(())
 }
 
-fn decide_inference(conn: &Connection, project: &str, id: i64, approve: bool) -> CmdResult<Option<i64>> {
+fn decide_inference(conn: &Connection, project: &str, id: i64, approve: bool, share: Option<bool>) -> CmdResult<Option<i64>> {
     let tx = conn.unchecked_transaction().map_err(err)?;
     let mut draft = inference_draft(&tx, project, id)?;
     let entry = if approve {
-        // H1 / HALL-101: al aprobar una inferencia, se habilita `share = true` para alimentar
-        // el contexto de los agentes (coherente con UI "Aprobado · ya alimenta el contexto").
-        draft.share = true;
+        // H1 / HALL-101: respeta la decisión explícita del usuario (`share: Some(bool)`).
+        // Si no se especifica (`None`), preserva el valor guardado en el borrador sin mutarlo en silencio.
+        if let Some(explicit_share) = share {
+            draft.share = explicit_share;
+        }
         Some(save(&tx, project, draft)?)
     } else { None };
     tx.execute("DELETE FROM brain_inferences WHERE id=?1 AND project=?2", params![id,project]).map_err(err)?;
@@ -527,9 +529,9 @@ pub fn brain_correct_inference(state: State<AppState>, project: String, id: i64,
 }
 
 #[tauri::command]
-pub fn brain_decide_inference(state: State<AppState>, project: String, id: i64, approve: bool) -> CmdResult<Option<i64>> {
+pub fn brain_decide_inference(state: State<AppState>, project: String, id: i64, approve: bool, share: Option<bool>) -> CmdResult<Option<i64>> {
     let conn = state.db.lock().map_err(err)?;
-    decide_inference(&conn, &project_path(&conn, &project)?, id, approve)
+    decide_inference(&conn, &project_path(&conn, &project)?, id, approve, share)
 }
 
 #[cfg(test)]
@@ -556,19 +558,25 @@ mod tests {
         let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
         let id = propose(&conn, "web", draft("Pendiente para Brain")).unwrap();
         assert!(search(&conn, "web", "Pendiente", None).unwrap().is_empty());
-        assert!(decide_inference(&conn, "other", id, true).is_err());
+        assert!(decide_inference(&conn, "other", id, true, Some(true)).is_err());
         assert!(correct_inference(&conn, "other", id, "Otro proyecto".into()).is_err());
         correct_inference(&conn, "web", id, "Pendiente corregida para Brain".into()).unwrap();
         assert!(search(&conn, "web", "corregida", None).unwrap().is_empty());
-        let entry_id = decide_inference(&conn, "web", id, true).unwrap().unwrap();
-        assert!(decide_inference(&conn, "web", id, true).is_err());
+        // Sin `share` explícito (None) o con `Some(false)` preserva la privacidad del borrador.
+        let priv_id = propose(&conn, "web", draft("Privada explícita")).unwrap();
+        let priv_entry = decide_inference(&conn, "web", priv_id, true, Some(false)).unwrap().unwrap();
+        let priv_res = search(&conn, "web", "Privada", None).unwrap();
+        assert_eq!(priv_res[0].draft.id, Some(priv_entry));
+        assert!(!priv_res[0].draft.share);
+        // Con `Some(true)` explícito alimenta el contexto de los agentes.
+        let entry_id = decide_inference(&conn, "web", id, true, Some(true)).unwrap().unwrap();
+        assert!(decide_inference(&conn, "web", id, true, Some(true)).is_err());
         let results = search(&conn, "web", "Pendiente", None).unwrap();
         assert_eq!(results[0].draft.id, Some(entry_id));
         assert_eq!(results[0].draft.title, "Pendiente corregida para Brain");
-        // H1 / HALL-101: al aprobar la inferencia pasa a `share = true` para alimentar el contexto.
         assert!(results[0].draft.share);
         let discard = propose(&conn, "web", draft("Descartar")).unwrap();
-        assert_eq!(decide_inference(&conn, "web", discard, false).unwrap(), None);
+        assert_eq!(decide_inference(&conn, "web", discard, false, None).unwrap(), None);
         assert!(search(&conn, "web", "Descartar", None).unwrap().is_empty());
     }
 
