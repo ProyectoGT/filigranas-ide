@@ -1,0 +1,1438 @@
+{
+  "casos": [
+    {
+      "id": "R01",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 338,
+        "us": 2596,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 338,
+        "us": 3009,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 338,
+        "us": 3158,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "R02",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 339,
+        "us": 2258,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 339,
+        "us": 2886,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 339,
+        "us": 2945,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "R03",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 340,
+        "us": 2210,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 340,
+        "us": 3046,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 340,
+        "us": 3006,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "R04",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 290,
+        "us": 2242,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 290,
+        "us": 2993,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 290,
+        "us": 3006,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "R05",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 289,
+        "us": 2228,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 289,
+        "us": 3098,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 289,
+        "us": 2815,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "R06",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 336,
+        "us": 2455,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 336,
+        "us": 2931,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 336,
+        "us": 2935,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "W01",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 303,
+        "us": 2178,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 303,
+        "us": 2917,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 303,
+        "us": 2979,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "W02",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 338,
+        "us": 2235,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 338,
+        "us": 2757,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 338,
+        "us": 2915,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "W03",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 289,
+        "us": 2215,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 289,
+        "us": 2902,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 289,
+        "us": 2892,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "W04",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 340,
+        "us": 2304,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 340,
+        "us": 3004,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 340,
+        "us": 3106,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "W05",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 287,
+        "us": 2290,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 287,
+        "us": 2789,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 287,
+        "us": 2763,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "W06",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 291,
+        "us": 2174,
+        "via": null
+      },
+      "on": {
+        "decisiones": 12,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [
+          null
+        ],
+        "riesgo": "normal",
+        "tokens_contexto": 291,
+        "us": 2912,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 12,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [
+          null
+        ],
+        "riesgo": "normal",
+        "tokens_contexto": 291,
+        "us": 2667,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "A01",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 921,
+        "us": 2406,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 921,
+        "us": 2952,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 921,
+        "us": 3136,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "A02",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 921,
+        "us": 2367,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 921,
+        "us": 3052,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 921,
+        "us": 3095,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "A03",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 923,
+        "us": 2395,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 923,
+        "us": 3133,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 923,
+        "us": 3039,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "A04",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 918,
+        "us": 2476,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 918,
+        "us": 3078,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 918,
+        "us": 3081,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "D01",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 293,
+        "us": 2184,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 293,
+        "us": 2880,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 293,
+        "us": 2816,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "D02",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 338,
+        "us": 2238,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 338,
+        "us": 2870,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 338,
+        "us": 3001,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "D03",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 339,
+        "us": 2209,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 339,
+        "us": 2997,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 339,
+        "us": 3035,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "D04",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 292,
+        "us": 2262,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 292,
+        "us": 2876,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 292,
+        "us": 2860,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "X01",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 338,
+        "us": 2281,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 338,
+        "us": 2868,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 338,
+        "us": 3037,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "X02",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 340,
+        "us": 2189,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 340,
+        "us": 2748,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 340,
+        "us": 2862,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "X03",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 338,
+        "us": 2248,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 338,
+        "us": 2830,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 338,
+        "us": 2880,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "X04",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 340,
+        "us": 2183,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 340,
+        "us": 2913,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 340,
+        "us": 2888,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "H01",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 336,
+        "us": 2282,
+        "via": null
+      },
+      "on": {
+        "decisiones": 20,
+        "encargos": 3,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [
+          "proveedor_distinto"
+        ],
+        "riesgo": "high",
+        "tokens_contexto": 336,
+        "us": 3084,
+        "via": "receta"
+      },
+      "sombra": {
+        "decisiones": 20,
+        "encargos": 3,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [
+          "proveedor_distinto"
+        ],
+        "riesgo": "high",
+        "tokens_contexto": 336,
+        "us": 3173,
+        "via": "receta"
+      }
+    },
+    {
+      "id": "H02",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 336,
+        "us": 2222,
+        "via": null
+      },
+      "on": {
+        "decisiones": 23,
+        "encargos": 4,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [
+          "goldfish"
+        ],
+        "riesgo": "critical",
+        "tokens_contexto": 336,
+        "us": 3214,
+        "via": "receta"
+      },
+      "sombra": {
+        "decisiones": 23,
+        "encargos": 4,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [
+          "goldfish"
+        ],
+        "riesgo": "critical",
+        "tokens_contexto": 336,
+        "us": 3221,
+        "via": "receta"
+      }
+    },
+    {
+      "id": "H03",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 336,
+        "us": 2285,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "low",
+        "tokens_contexto": 336,
+        "us": 2753,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "low",
+        "tokens_contexto": 336,
+        "us": 2896,
+        "via": "directa"
+      }
+    },
+    {
+      "id": "H04",
+      "off": {
+        "decisiones": 2,
+        "encargos": null,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": null,
+        "tokens_contexto": 338,
+        "us": 2227,
+        "via": null
+      },
+      "on": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "actuar",
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 338,
+        "us": 2872,
+        "via": "directa"
+      },
+      "sombra": {
+        "decisiones": 11,
+        "encargos": 1,
+        "modos": [
+          "observar",
+          "sombra"
+        ],
+        "nota_de_rumbo": false,
+        "reglas_brain": false,
+        "revision": [],
+        "riesgo": "normal",
+        "tokens_contexto": 338,
+        "us": 2854,
+        "via": "directa"
+      }
+    }
+  ],
+  "commit": "dbf26bd",
+  "entorno": "controlado: base en memoria, repositorios sintéticos, sin red ni proveedores; tokens = bytes/4",
+  "supervision_bucle": {
+    "off": {
+      "decisiones": 2,
+      "encargos": null,
+      "modos": [
+        "observar",
+        "sombra"
+      ],
+      "nota_de_rumbo": false,
+      "reglas_brain": false,
+      "revision": [],
+      "riesgo": null,
+      "tokens_contexto": 336,
+      "us": 2191,
+      "via": null
+    },
+    "on": {
+      "decisiones": 12,
+      "encargos": 1,
+      "modos": [
+        "actuar",
+        "observar",
+        "sombra"
+      ],
+      "nota_de_rumbo": true,
+      "reglas_brain": false,
+      "revision": [],
+      "riesgo": "normal",
+      "tokens_contexto": 378,
+      "us": 3226,
+      "via": "directa"
+    },
+    "sombra": {
+      "decisiones": 12,
+      "encargos": 1,
+      "modos": [
+        "observar",
+        "sombra"
+      ],
+      "nota_de_rumbo": false,
+      "reglas_brain": false,
+      "revision": [],
+      "riesgo": "normal",
+      "tokens_contexto": 336,
+      "us": 3250,
+      "via": "directa"
+    }
+  }
+}

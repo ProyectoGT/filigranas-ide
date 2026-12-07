@@ -1,0 +1,32 @@
+{
+ "cli": "codex-cli 0.174.0",
+ "modo": "codex exec --json + exec resume, sandbox read-only, esfuerzo low",
+ "fecha": "2026-12-07",
+ "usage": [
+  {
+   "turno": 1,
+   "input_tokens": 19621,
+   "cached_input_tokens": 13440,
+   "cache_write_input_tokens": 0,
+   "output_tokens": 116,
+   "reasoning_output_tokens": 25
+  },
+  {
+   "turno": 2,
+   "input_tokens": 39378,
+   "cached_input_tokens": 33024,
+   "cache_write_input_tokens": 0,
+   "output_tokens": 237,
+   "reasoning_output_tokens": 100
+  },
+  {
+   "turno": 3,
+   "input_tokens": 59353,
+   "cached_input_tokens": 52736,
+   "cache_write_input_tokens": 0,
+   "output_tokens": 368,
+   "reasoning_output_tokens": 180
+  }
+ ],
+ "conclusion": "exec --json informa el uso acumulado del hilo; el adaptador de Filigranas usa app-server thread/tokenUsage/updated (last por turno, total acumulado)"
+}
