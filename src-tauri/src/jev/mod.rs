@@ -5,6 +5,7 @@ pub mod fijaciones;
 pub mod ledger;
 pub mod planner;
 pub mod recetas;
+pub mod supervisor;
 mod typesafe;
 
 use std::sync::Mutex;
