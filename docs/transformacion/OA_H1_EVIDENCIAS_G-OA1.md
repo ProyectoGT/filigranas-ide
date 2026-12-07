@@ -4,7 +4,7 @@
 |---|---|
 | Fecha | 2026-12-07 |
 | Rama | `sesion/orquestacion-agentica`, worktree `../filigranas-ide-worktrees/orquestacion-agentica` |
-| Base | `origin/sesion/transformacion-h1` @ `44c81a6` (H1 del agente 1 tras fusionar PR #138 en `66ea54a`, esquema v6). Las mediciones de `23b7976` se conservan como referencia del Incremento 1 |
+| Base | `origin/main` @ `23aa779` (PR #140 fusionada; mismo árbol que `sesion/transformacion-h1` @ `44c81a6`, esquema v6). Las mediciones de `23b7976` se conservan como referencia del Incremento 1 |
 | Línea base A | `main` @ `8797ab1` (fusión de H0, PR #137), anterior a toda optimización de H1 |
 | Especificación | [OA v1.0 candidata](./FILIGRANAS_2.0_ESPECIFICACION_ORQUESTACION_AGENTICA.md), §13.4, §14 y §17.2 |
 | Integración | La hace el agente 1. Esta rama no se fusiona ni se publica por su cuenta |
@@ -148,7 +148,7 @@ OA **no añade** DDL. Usa la v6 del agente 1 tal como está:
 
 ## 8. Verificación ejecutada en esta rama
 
-Sobre `44c81a6`, con `GIT_DIR`, `GIT_WORK_TREE` y `GIT_INDEX_FILE` sin definir (§11):
+Sobre `44c81a6` (árbol idéntico a `main` @ `23aa779`; cada commit conserva su árbol tras el último rebase), con `GIT_DIR`, `GIT_WORK_TREE` y `GIT_INDEX_FILE` sin definir (§11):
 
 - `cargo test --locked --offline`: lib 434 superadas, 0 fallidas y 22 ignoradas; `updater_download` 1 ignorada. La base `44c81a6` tiene 422.
 - Cada uno de los 10 commits de la rama compila y pasa la lib por separado (422 → 423 → 423 → 428 → 428 → 429 → 433 → 434 → 434 → 434).

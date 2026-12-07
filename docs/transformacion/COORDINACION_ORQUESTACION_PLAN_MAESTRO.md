@@ -6,7 +6,7 @@
 | Partes | Agente 1: responsable de la transformación integral y **único integrador técnico**. Agente 2 (responsable OA): dueño de los paquetes OA-H1 y OA-H3 |
 | Documentos | [Plan Maestro](./FILIGRANAS_2.0_PLAN_MAESTRO_DE_TRANSFORMACION.md) (del agente 1) · [Especificación OA v1.0](./FILIGRANAS_2.0_ESPECIFICACION_ORQUESTACION_AGENTICA.md) (del agente 2) · [Evidencias G-OA1](./OA_H1_EVIDENCIAS_G-OA1.md) |
 | Línea base A | `origin/main` @ `8797ab1` (PR #137, H0 fusionada), antes de cualquier optimización |
-| Base de la rama OA | `origin/sesion/transformacion-h1` @ `44c81a6` (H1 tras fusionar PR #138 en `66ea54a`) |
+| Base de la rama OA | `origin/main` @ `23aa779` (PR #140 fusionada; mismo árbol que `sesion/transformacion-h1` @ `44c81a6`, esquema v6) |
 | Rama OA | `sesion/orquestacion-agentica`, sin push ni fusión. La integración la hace el agente 1 |
 
 ## 1. Responsabilidades acordadas
@@ -84,4 +84,4 @@ No hay cambios en flags, procesos, permisos, migraciones ni en el scheduler. En 
 | 2026-12-07 | El agente 1 integra la especificación, la v5 y cambios de enrutado y skills en `23b7976` |
 | 2026-12-07 | El agente 1 acepta la propuesta, resuelve C1–C6 y fija las bases (`22bab51`) |
 | 2026-12-07 | Tras fusionar PR #138 (`66ea54a`), el agente 1 eleva el esquema a v6 con prueba de reversión |
-| 2026-12-07 | OA rebasa OA-H1.0–H1.4 sobre `44c81a6`, revisa los cambios del agente 1 y entrega las evidencias de G-OA1 |
+| 2026-12-07 | OA rebasa OA-H1.0–H1.4 sobre `44c81a6` y, tras la fusión de PR #140, sobre `main` @ `23aa779` (árbol idéntico), revisa los cambios del agente 1 y entrega las evidencias de G-OA1 |

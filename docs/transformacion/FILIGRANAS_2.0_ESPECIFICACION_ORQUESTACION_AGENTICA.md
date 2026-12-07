@@ -2,7 +2,7 @@
 
 **Versión:** 1.0 candidata · dirección arquitectónica aprobada por el usuario el 2026-12-07; pendiente de consolidación con el Plan Maestro y de aprobación del plan conjunto. **No autoriza implementación hasta que `G-H0` esté aceptado y el plan conjunto aprobado.**
 **Fecha:** 2026-12-07
-**Línea base:** `main` @ `8797ab1` (fusión de H0, PR #137). La ejecución de OA-H1 se rebasa sobre `origin/sesion/transformacion-h1` @ `44c81a6` (H1 tras fusionar PR #138, esquema v6); evidencias en [OA_H1_EVIDENCIAS_G-OA1.md](./OA_H1_EVIDENCIAS_G-OA1.md)
+**Línea base:** `main` @ `8797ab1` (fusión de H0, PR #137). La ejecución de OA-H1 se rebasa sobre `main` @ `23aa779` (H1 Incrementos 1–3 fusionados en PR #138 y #140, esquema v6); evidencias en [OA_H1_EVIDENCIAS_G-OA1.md](./OA_H1_EVIDENCIAS_G-OA1.md)
 **Responsable:** sesión de orquestación agéntica (paquetes `OA-*`). **Integrador técnico:** agente 1, responsable del Plan Maestro (§17.0 y [acuerdo de fronteras](./COORDINACION_ORQUESTACION_PLAN_MAESTRO.md))
 **Documentos que gobiernan este:** [Plan Maestro](./FILIGRANAS_2.0_PLAN_MAESTRO_DE_TRANSFORMACION.md) · [Matriz 189](./MATRIZ_TRAZABILIDAD_189.md) · [Ingeniería Agéntica `AE-01..36`](../ingenieria-agentica/ESPECIFICACION.md) · [Workspace v1.3](../consolidacion/FILIGRANAS_ESPECIFICACION_MAESTRA_WORKSPACE_V1.3.md) (`OR`, `TK`, `AU`, `MD`) · Auditoría 2026-12, cap. 6
 **Identificadores nuevos:** requisitos `OA-01..OA-33`, no funcionales `OA-NF-01..OA-NF-12`, escenarios `OA-T01..OA-T46`, sub-gates `G-OA1` (dentro de `G-H1`) y `G-OA3` (dentro de `G-H3`).
@@ -1247,7 +1247,7 @@ Larry hace un commit → cambia el HEAD → el backend invalida las revisiones l
 - **Responsables:** el agente 1 es el responsable de la transformación integral y el **integrador técnico**: revisa, integra y fusiona. El responsable de orquestación es **dueño de los paquetes OA-H1** y entrega en su propio worktree (`sesion/orquestacion-agentica`), sin fusionar.
 - **Acuerdo de fronteras, contratos y migraciones:** está en [`COORDINACION_ORQUESTACION_PLAN_MAESTRO.md`](./COORDINACION_ORQUESTACION_PLAN_MAESTRO.md). No se implementa nada de OA-H1 sin el visto bueno del agente 1 sobre ese documento.
 - **Estado a 2026-12-07 (actualizado):**
-  - H0 está fusionado en `main` (PR #137, `8797ab1`). H1 está en curso en `sesion/transformacion-h1` (Draft PR #138). OA-H1 se ejecuta en `sesion/orquestacion-agentica` sobre `44c81a6` y entrega su evidencia en [OA_H1_EVIDENCIAS_G-OA1.md](./OA_H1_EVIDENCIAS_G-OA1.md).
+  - H0 está fusionado en `main` (PR #137, `8797ab1`). Los Incrementos 1–3 de H1 están fusionados (PR #138 y #140, `23aa779`). OA-H1 se ejecuta en `sesion/orquestacion-agentica` sobre ese `main` y entrega su evidencia en [OA_H1_EVIDENCIAS_G-OA1.md](./OA_H1_EVIDENCIAS_G-OA1.md).
   - Lo que sigue en esta lista es el estado anterior al inicio de H1, que se conserva como historial:
   - H0 técnicamente cerrado en `sesion/transformacion-h0` (PR #137 abierto, sin fusionar).
   - `G-H0` está pendiente de aceptación del usuario.
