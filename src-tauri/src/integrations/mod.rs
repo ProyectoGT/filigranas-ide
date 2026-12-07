@@ -149,7 +149,7 @@ pub fn registry() -> impl Iterator<Item = &'static dyn ExternalCapability> {
         // H4.4 github
         None,
         // H4.5 dokploy
-        None,
+        Some(&crate::dokploy::CAPABILITY),
         // H4.6 cloudflare
         None,
     ];
