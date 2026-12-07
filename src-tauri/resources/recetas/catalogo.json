@@ -1,0 +1,101 @@
+[
+  {
+    "id": "directa", "version": 1, "tipos": [],
+    "fases": [{ "id": "resolver", "rol": "auto" }],
+    "skills": { "obligatorias": [], "sugeridas": [] },
+    "comprobaciones": { "low": ["prueba_relacionada"], "normal": ["suite_afectada"], "high": ["suite_completa", "revision"], "critical": ["suite_completa", "revision", "seguridad", "aprobacion_usuario"] }
+  },
+  {
+    "id": "correccion", "version": 1, "tipos": ["correccion"],
+    "fases": [
+      { "id": "reproducir", "rol": "builder", "opcional_si": "riesgo_bajo_y_causa_conocida" },
+      { "id": "corregir", "rol": "builder", "depende": ["reproducir"], "fusionable_con": "reproducir" },
+      { "id": "verificar", "rol": "verifier", "depende": ["corregir"], "minimo_riesgo": "normal" },
+      { "id": "revisar", "rol": "reviewer", "depende": ["corregir"], "minimo_riesgo": "high", "independencia": "proveedor_distinto" }
+    ],
+    "skills": { "obligatorias": ["debug"], "sugeridas": ["ponytail"] },
+    "comprobaciones": { "low": ["prueba_relacionada"], "normal": ["suite_afectada"], "high": ["suite_completa", "revision"], "critical": ["suite_completa", "revision", "seguridad", "aprobacion_usuario"] }
+  },
+  {
+    "id": "funcionalidad", "version": 1, "tipos": ["implementacion", "frontend", "arquitectura"],
+    "fases": [
+      { "id": "disenar", "rol": "architect", "opcional_si": "sin_cruce_de_modulos", "solo_lectura": true },
+      { "id": "construir", "rol": "builder", "depende": ["disenar"] },
+      { "id": "verificar", "rol": "verifier", "depende": ["construir"], "minimo_riesgo": "normal" },
+      { "id": "revisar", "rol": "reviewer", "depende": ["construir"], "minimo_riesgo": "high", "independencia": "proveedor_distinto" }
+    ],
+    "skills": { "obligatorias": ["implement"], "sugeridas": ["ponytail"] },
+    "comprobaciones": { "low": ["prueba_relacionada"], "normal": ["suite_afectada"], "high": ["suite_completa", "revision"], "critical": ["suite_completa", "revision", "seguridad", "aprobacion_usuario"] }
+  },
+  {
+    "id": "proyecto_nuevo", "version": 1, "tipos": ["proyecto_nuevo"],
+    "fases": [
+      { "id": "especificar", "rol": "architect", "solo_lectura": true },
+      { "id": "esqueleto", "rol": "builder", "depende": ["especificar"] },
+      { "id": "verificar", "rol": "verifier", "depende": ["esqueleto"] }
+    ],
+    "skills": { "obligatorias": ["implement"], "sugeridas": [] },
+    "comprobaciones": { "low": ["arranca"], "normal": ["arranca", "ci_minima"], "high": ["arranca", "ci_minima", "revision"], "critical": ["arranca", "ci_minima", "revision", "aprobacion_usuario"] }
+  },
+  {
+    "id": "investigacion", "version": 1, "tipos": ["investigacion", "estadistica"],
+    "fases": [{ "id": "investigar", "rol": "researcher", "solo_lectura": true, "paralelo_max": 3 }],
+    "skills": { "obligatorias": ["research"], "sugeridas": [] },
+    "comprobaciones": { "low": ["fuentes_fechadas"], "normal": ["fuentes_fechadas"], "high": ["fuentes_fechadas"], "critical": ["fuentes_fechadas", "aprobacion_usuario"] }
+  },
+  {
+    "id": "diseno_artifacts", "version": 1, "tipos": ["diseno", "logo", "efectos", "auditoria_visual"],
+    "fases": [
+      { "id": "piezas", "rol": "designer" },
+      { "id": "revisar_visual", "rol": "reviewer", "depende": ["piezas"], "minimo_riesgo": "normal", "especializacion": "graphic" }
+    ],
+    "skills": { "obligatorias": [], "sugeridas": ["ui-skills"] },
+    "comprobaciones": { "low": ["captura"], "normal": ["captura_comparada"], "high": ["captura_comparada", "revision"], "critical": ["captura_comparada", "revision", "aprobacion_usuario"] }
+  },
+  {
+    "id": "refactorizacion", "version": 1, "tipos": ["refactorizacion"],
+    "fases": [
+      { "id": "red_de_pruebas", "rol": "verifier", "solo_lectura": true },
+      { "id": "refactorizar", "rol": "builder", "depende": ["red_de_pruebas"] },
+      { "id": "revisar", "rol": "reviewer", "depende": ["refactorizar"], "minimo_riesgo": "normal" }
+    ],
+    "skills": { "obligatorias": ["ponytail"], "sugeridas": ["code-review"] },
+    "comprobaciones": { "low": ["suite_identica"], "normal": ["suite_identica"], "high": ["suite_identica", "revision"], "critical": ["suite_identica", "revision", "aprobacion_usuario"] }
+  },
+  {
+    "id": "auditoria", "version": 1, "tipos": ["revision", "revision_independiente", "auditoria"],
+    "fases": [{ "id": "auditar", "rol": "reviewer", "solo_lectura": true, "paralelo_max": 3 }],
+    "skills": { "obligatorias": ["code-review"], "sugeridas": [] },
+    "comprobaciones": { "low": ["hallazgos_con_ruta"], "normal": ["hallazgos_con_ruta"], "high": ["hallazgos_con_ruta"], "critical": ["hallazgos_con_ruta", "aprobacion_usuario"] }
+  },
+  {
+    "id": "seguridad", "version": 1, "tipos": ["threat_model", "seguridad"],
+    "fases": [
+      { "id": "amenazas", "rol": "reviewer", "especializacion": "security", "solo_lectura": true },
+      { "id": "corregir", "rol": "builder", "depende": ["amenazas"] },
+      { "id": "revision_limpia", "rol": "reviewer", "depende": ["corregir"], "independencia": "goldfish" }
+    ],
+    "skills": { "obligatorias": ["grim-prompter"], "sugeridas": ["code-review"] },
+    "comprobaciones": { "low": ["pruebas_adversas"], "normal": ["pruebas_adversas"], "high": ["pruebas_adversas", "revision"], "critical": ["pruebas_adversas", "revision", "aprobacion_usuario"] }
+  },
+  {
+    "id": "rendimiento", "version": 1, "tipos": ["rendimiento"],
+    "fases": [
+      { "id": "medir", "rol": "verifier", "solo_lectura": true },
+      { "id": "optimizar", "rol": "builder", "depende": ["medir"] },
+      { "id": "medir_de_nuevo", "rol": "verifier", "depende": ["optimizar"] }
+    ],
+    "skills": { "obligatorias": ["debug"], "sugeridas": [] },
+    "comprobaciones": { "low": ["medida_antes_despues"], "normal": ["medida_antes_despues"], "high": ["medida_antes_despues", "revision"], "critical": ["medida_antes_despues", "revision", "aprobacion_usuario"] }
+  },
+  {
+    "id": "despliegue", "version": 1, "tipos": ["despliegue"],
+    "fases": [
+      { "id": "staging", "rol": "operator" },
+      { "id": "verificar_staging", "rol": "verifier", "depende": ["staging"] },
+      { "id": "produccion", "rol": "operator", "depende": ["verificar_staging"], "requiere_aprobacion": true }
+    ],
+    "skills": { "obligatorias": ["github-flow"], "sugeridas": [] },
+    "comprobaciones": { "low": ["health"], "normal": ["health", "rollback"], "high": ["health", "rollback", "revision"], "critical": ["health", "rollback", "revision", "aprobacion_usuario"] }
+  }
+]

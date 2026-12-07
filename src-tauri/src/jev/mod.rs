@@ -1,6 +1,9 @@
 //! Opt-in routing for automatic task turns of the existing Codex coordinator.
 mod credential;
 pub mod diario;
+pub mod fijaciones;
+pub mod planner;
+pub mod recetas;
 mod typesafe;
 
 use std::sync::Mutex;
