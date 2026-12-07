@@ -206,7 +206,8 @@ fn rol_directo(i: &Intencion) -> &'static str {
     match i.tipo.as_deref() {
         Some("revision" | "revision_independiente") => "reviewer",
         Some("diseno" | "logo" | "efectos" | "auditoria_visual") => "designer",
-        Some("arquitectura") if i.solo_lectura => "architect",
+        Some("arquitectura" | "planificacion") => "architect",
+        Some("threat_model" | "seguridad") => "reviewer",
         Some("investigacion" | "estadistica") => "researcher",
         _ => "builder",
     }
