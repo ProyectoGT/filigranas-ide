@@ -52,6 +52,7 @@ import { montarAjustes6 } from './puente/ajustes6';
 import { montarEvolucion6 } from './puente/evolucion6';
 import { montarLinea6 } from './puente/linea6';
 import { montarEspecificacion6 } from './puente/especificacion6';
+import { mountStranglerShell as montarStranglerShell } from './ui/StranglerShell';
 
 const html = document.documentElement;
 const ua = navigator.userAgent;
@@ -128,6 +129,8 @@ async function arrancar() {
   montarEvolucion6();
   montarLinea6();
   montarEspecificacion6();
+  // H2 / ADR-T02: monta el shell reactivo SolidJS (Strangler Fig) sin alterar el aspecto de Contraluz VI.
+  montarStranglerShell();
   // Hasta tener los datos reales no se enseñan los de ejemplo.
   html.dataset.cargando = 'true';
   try {

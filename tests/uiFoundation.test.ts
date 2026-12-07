@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { escapeHtml, sanitizeUrl, safeText } from '../src/ui/sanitize.ts';
+import { createVisibilityPoller } from '../src/ui/visibility.ts';
 import { buildConsoleEquipoZone, projectDecisionsToPulso } from '../src/ui/jevContracts.ts';
 import {
   MACOS_TRAFFIC_LIGHT,
@@ -98,4 +99,31 @@ test('H2 contratos H3 Jev: proyección de solo lectura (observe_only) sin activa
   assert.equal(zone.mode, 'observe_only');
   assert.equal(zone.lastManifestTokens, 1026);
   assert.equal(zone.recentPulso.length, 1);
+});
+
+test('H2 visibility poller (HALL-021): pausa setInterval cuando el documento está oculto y limpia al detener', () => {
+  let hidden = false;
+  let listener: (() => void) | null = null;
+  let calls = 0;
+  const fakeDoc = {
+    get hidden() { return hidden; },
+    addEventListener(_t: 'visibilitychange', fn: () => void) { listener = fn; },
+    removeEventListener(_t: 'visibilitychange', fn: () => void) { if (listener === fn) listener = null; },
+  };
+  const poller = createVisibilityPoller(() => { calls++; }, 10_000, fakeDoc);
+  poller.start();
+  assert.equal(poller.isRunning(), true);
+
+  hidden = true;
+  listener?.();
+  assert.equal(poller.isRunning(), false, 'debe pausar el intervalo cuando la ventana pierde visibilidad');
+
+  hidden = false;
+  listener?.();
+  assert.equal(poller.isRunning(), true, 'debe reanudar al recuperar visibilidad');
+  assert.equal(calls, 1, 'debe refrescar una vez al volver a visible');
+
+  poller.stop();
+  assert.equal(poller.isRunning(), false);
+  assert.equal(listener, null, 'debe retirar el listener visibilitychange al detener');
 });
