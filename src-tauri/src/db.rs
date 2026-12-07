@@ -73,7 +73,7 @@ impl DbReadPool {
 /// v5 (H1 Inc. 1, fusionado en main @ 66ea54a): índices iniciales y tablas preliminares.
 /// v6 (H1 / G-OA1 / HALL-036): contrato completo OA §3 (`jev_decisions`, `context_manifests`, `jev_pins`,
 ///     `brain_entries.regla`, `sessions.role_v2`, `sessions.especializacion`) e índices críticos.
-pub(crate) const SCHEMA_VERSION: i64 = 6;
+pub(crate) const SCHEMA_VERSION: i64 = 7;
 
 fn schema_error(message: impl Into<String>) -> rusqlite::Error {
     rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA), Some(message.into()))
@@ -160,8 +160,12 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             crate::engineering_evidence::migrate(&tx)?;
         }
         if version < 6 {
-            crate::diag::info("db.migrate", "ejecutando migración de esquema", serde_json::json!({ "from": version, "to": SCHEMA_VERSION }));
+            crate::diag::info("db.migrate", "ejecutando migración de esquema", serde_json::json!({ "from": version, "to": 6 }));
             migrate_v6_oa_orchestration_and_indexes(&tx)?;
+        }
+        if version < 7 {
+            crate::diag::info("db.migrate", "ejecutando migración H3 v7", serde_json::json!({ "from": version, "to": SCHEMA_VERSION }));
+            migrate_v7_h3_agentic_engineering(&tx)?;
         }
         if let Err(e) = check_integrity(&tx) {
             crate::diag::warn("db.migrate", "fallo de integridad tras migración; revertido", serde_json::json!({ "error": e.to_string() }));
@@ -275,6 +279,116 @@ fn migrate_v6_oa_orchestration_and_indexes(conn: &Connection) -> rusqlite::Resul
             conn.execute(sql, [])?;
         }
     }
+    Ok(())
+}
+
+/// H3 / G-H3 / G-OA3: esquema v7 aditivo e idempotente sobre perfiles v6 poblados.
+/// Añade traza persistente Intención→Encargo→Admisión→Ejecución→Evidencias→Entrega (`encargo_events`),
+/// contabilidad de presupuestos (`budget_ledger`), ledger operativo de Jev (`jev_outcomes`),
+/// índice híbrido local de Brain (`brain_vectors`) y columnas de admisión/presupuesto/aislamiento en `engineering_envelopes`.
+fn migrate_v7_h3_agentic_engineering(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS encargo_events (
+             id          INTEGER PRIMARY KEY,
+             encargo_id  INTEGER NOT NULL,
+             project     TEXT NOT NULL,
+             stage       TEXT NOT NULL
+                         CHECK(stage IN ('intencion','encargo','admision','ejecucion','relevo','evidencias','entrega')),
+             status      TEXT NOT NULL,
+             detail      TEXT NOT NULL DEFAULT '',
+             actor       TEXT NOT NULL DEFAULT 'runtime',
+             created_at  INTEGER NOT NULL DEFAULT (unixepoch())
+         );
+         CREATE INDEX IF NOT EXISTS idx_encargo_events_encargo
+             ON encargo_events(encargo_id, id DESC);
+         CREATE INDEX IF NOT EXISTS idx_encargo_events_project_time
+             ON encargo_events(project, created_at DESC);
+
+         CREATE TABLE IF NOT EXISTS budget_ledger (
+             id              INTEGER PRIMARY KEY,
+             project         TEXT NOT NULL,
+             encargo_id      INTEGER,
+             run_id          INTEGER,
+             provider        TEXT NOT NULL DEFAULT '',
+             tokens_in       INTEGER NOT NULL DEFAULT 0,
+             tokens_cached   INTEGER NOT NULL DEFAULT 0,
+             tokens_out      INTEGER NOT NULL DEFAULT 0,
+             cost_cents      INTEGER NOT NULL DEFAULT 0,
+             estimated_cents INTEGER NOT NULL DEFAULT 0,
+             created_at      INTEGER NOT NULL DEFAULT (unixepoch())
+         );
+         CREATE INDEX IF NOT EXISTS idx_budget_ledger_project_time
+             ON budget_ledger(project, created_at DESC);
+         CREATE INDEX IF NOT EXISTS idx_budget_ledger_encargo
+             ON budget_ledger(encargo_id);
+
+         CREATE TABLE IF NOT EXISTS jev_outcomes (
+             id              INTEGER PRIMARY KEY,
+             encargo_id      INTEGER,
+             run_id          INTEGER,
+             decision_id     TEXT,
+             provider        TEXT NOT NULL DEFAULT '',
+             model           TEXT NOT NULL DEFAULT '',
+             role_v2         TEXT NOT NULL DEFAULT '',
+             recipe          TEXT NOT NULL DEFAULT 'directa',
+             outcome         TEXT NOT NULL,
+             tokens_in       INTEGER NOT NULL DEFAULT 0,
+             tokens_cached   INTEGER NOT NULL DEFAULT 0,
+             tokens_out      INTEGER NOT NULL DEFAULT 0,
+             cost_cents      INTEGER NOT NULL DEFAULT 0,
+             duration_ms     INTEGER NOT NULL DEFAULT 0,
+             created_at      INTEGER NOT NULL DEFAULT (unixepoch())
+         );
+         CREATE INDEX IF NOT EXISTS idx_jev_outcomes_encargo
+             ON jev_outcomes(encargo_id, id DESC);
+         CREATE INDEX IF NOT EXISTS idx_jev_outcomes_decision
+             ON jev_outcomes(decision_id);
+
+         CREATE TABLE IF NOT EXISTS brain_vectors (
+             entry_id    INTEGER PRIMARY KEY,
+             model       TEXT NOT NULL,
+             dims        INTEGER NOT NULL,
+             vector_json TEXT NOT NULL,
+             updated_at  INTEGER NOT NULL DEFAULT (unixepoch())
+         );",
+    )?;
+
+    let has_table = |table: &str| -> rusqlite::Result<bool> {
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)",
+            [table],
+            |r| r.get(0),
+        )
+    };
+    let has_col = |table: &str, col: &str| -> rusqlite::Result<bool> {
+        conn.query_row(
+            &format!("SELECT EXISTS(SELECT 1 FROM pragma_table_info('{table}') WHERE name=?1)"),
+            [col],
+            |r| r.get(0),
+        )
+    };
+
+    if has_table("engineering_envelopes")? {
+        for (col, alter_sql) in [
+            ("budget_tokens", "ALTER TABLE engineering_envelopes ADD COLUMN budget_tokens INTEGER"),
+            ("budget_usd", "ALTER TABLE engineering_envelopes ADD COLUMN budget_usd REAL"),
+            ("isolation_mode", "ALTER TABLE engineering_envelopes ADD COLUMN isolation_mode TEXT NOT NULL DEFAULT 'worktree'"),
+            ("admission_status", "ALTER TABLE engineering_envelopes ADD COLUMN admission_status TEXT NOT NULL DEFAULT 'pending'"),
+            ("admission_reason", "ALTER TABLE engineering_envelopes ADD COLUMN admission_reason TEXT"),
+            ("handoff_tx_id", "ALTER TABLE engineering_envelopes ADD COLUMN handoff_tx_id TEXT"),
+            ("recipe", "ALTER TABLE engineering_envelopes ADD COLUMN recipe TEXT NOT NULL DEFAULT 'directa'"),
+            ("parent_encargo_id", "ALTER TABLE engineering_envelopes ADD COLUMN parent_encargo_id INTEGER"),
+        ] {
+            if !has_col("engineering_envelopes", col)? {
+                conn.execute(alter_sql, [])?;
+            }
+        }
+        conn.execute(
+            "CREATE INDEX IF NOT EXISTS idx_engineering_envelopes_admission ON engineering_envelopes(project, admission_status)",
+            [],
+        )?;
+    }
+
     Ok(())
 }
 
@@ -1237,6 +1351,89 @@ mod host_tests {
             .query_row("SELECT value FROM settings WHERE key='rollback_sentinel'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(sentinel, "intacto-tras-fallo");
+        drop(check);
+
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn h3_v6_to_v7_populated_upgrade_preserves_data_and_atomic_rollback() {
+        let dir = std::env::temp_dir().join(format!("filigranas-v6v7-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let file = dir.join("profile-v6.db");
+
+        // 1. Poblar una BD real simulando un perfil v6 de main @ f78e7fc (sin tablas v7).
+        let conn = open(&file).unwrap();
+        set_setting(&conn, "h3_sentinel", "valor-previo-v6").unwrap();
+        let session = create_session(&conn, "/proj/h3", "claude", "prov-h3", &["H3"]).unwrap();
+        conn.execute(
+            "INSERT INTO brain_entries(project, kind, title, body, source, share, created, updated) VALUES('/proj/h3', 'decision', 'Contrato H2', 'Preservado en v7', 'manual', 0, 200, 200)",
+            [],
+        )
+        .unwrap();
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS encargo_events;
+             DROP TABLE IF EXISTS budget_ledger;
+             DROP TABLE IF EXISTS jev_outcomes;
+             DROP TABLE IF EXISTS brain_vectors;",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 6).unwrap();
+        drop(conn);
+
+        // 2. Reabrir: migra atómicamente v6 -> v7 preservando todos los datos y creando backup pre-v7.
+        let conn = open(&file).unwrap();
+        let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(ver, 7);
+        assert_eq!(get_setting(&conn, "h3_sentinel").unwrap().as_deref(), Some("valor-previo-v6"));
+        assert_eq!(super::session(&conn, session.id).unwrap().unwrap().provider_session, "prov-h3");
+        let body: String = conn
+            .query_row("SELECT body FROM brain_entries WHERE title='Contrato H2'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(body, "Preservado en v7");
+        for tbl in ["encargo_events", "budget_ledger", "jev_outcomes", "brain_vectors"] {
+            let exists: bool = conn
+                .query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)", [tbl], |r| r.get(0))
+                .unwrap();
+            assert!(exists, "falta tabla H3 v7 {tbl}");
+        }
+        for col in [
+            "budget_tokens",
+            "budget_usd",
+            "isolation_mode",
+            "admission_status",
+            "admission_reason",
+            "handoff_tx_id",
+            "recipe",
+            "parent_encargo_id",
+        ] {
+            let exists: bool = conn
+                .query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('engineering_envelopes') WHERE name=?1)", [col], |r| r.get(0))
+                .unwrap();
+            assert!(exists, "falta columna H3 v7 engineering_envelopes.{col}");
+        }
+        drop(conn);
+
+        // 3. Inyección de fallo en v6 -> v7: conflicto en `jev_outcomes` provoca rollback atómico total.
+        let fail_file = dir.join("fail-v6v7.db");
+        let conn = open(&fail_file).unwrap();
+        set_setting(&conn, "v7_rollback_sentinel", "intacto-v6").unwrap();
+        conn.execute_batch(
+            "DROP TABLE IF EXISTS jev_outcomes;
+             CREATE VIEW jev_outcomes AS SELECT 1 AS dummy;",
+        )
+        .unwrap();
+        conn.pragma_update(None, "user_version", 6).unwrap();
+        drop(conn);
+
+        assert!(open(&fail_file).is_err(), "la migración v6->v7 con conflicto debe revertirse");
+        let check = Connection::open(&fail_file).unwrap();
+        let ver_after: i64 = check.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        assert_eq!(ver_after, 6, "rollback atómico debe preservar user_version=6");
+        let sentinel: String = check
+            .query_row("SELECT value FROM settings WHERE key='v7_rollback_sentinel'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(sentinel, "intacto-v6");
         drop(check);
 
         std::fs::remove_dir_all(dir).unwrap();
