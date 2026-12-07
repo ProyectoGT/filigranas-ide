@@ -392,7 +392,7 @@ pub fn validate_start(conn: &Connection, project: &str, id: i64) -> CmdResult<()
     }
     let status: String = conn.query_row("SELECT status FROM tasks WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
     if let Some(reason) = unqueueable(&status) { return Err(reason.into()); }
-    Ok(())
+    crate::admission::check_host_launch(conn, id)
 }
 
 pub fn context(conn: &Connection, id: i64, text: &str) -> CmdResult<String> {
