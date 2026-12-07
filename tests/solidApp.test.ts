@@ -29,14 +29,15 @@ test('superficies H3 Jev en H2 proyectan datos reales en modo estricto observe_o
   const decisions: JevDecisionRecord[] = [
     {
       decisionId: 'd1',
+      runId: null,
       project: '/repo',
-      encargoId: null,
       decisionKind: 'route',
       tier: 'T1',
       mode: 'observe_only',
-      chosenJson: '{}',
-      alternativesJson: '[]',
+      choiceJson: '{}',
+      alternatives: '[]',
       reason: 'Clasificación de solo lectura',
+      evidenceJson: '{}',
       costTokens: 120,
       costMs: 14,
       createdAt: Date.now(),
@@ -44,14 +45,16 @@ test('superficies H3 Jev en H2 proyectan datos reales en modo estricto observe_o
   ];
   const manifests: ContextManifestRecord[] = [
     {
-      id: 1,
+      manifestId: 'm1',
+      runId: null,
       project: '/repo',
-      encargoId: null,
-      roleKey: 'senior',
-      turn: 1,
-      manifestHash: 'abc123',
-      tokensTotal: 1420,
+      adapter: 'claude',
+      delivery: 'prompt',
       segmentsJson: '[]',
+      nativeJson: '{}',
+      excludedJson: '[]',
+      hashTotal: 'abc123',
+      tokensTotal: 1420,
       createdAt: Date.now(),
     },
   ];

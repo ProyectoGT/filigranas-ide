@@ -72,7 +72,7 @@ function handleSessionEvent(payload: SessionStreamPayload): void {
   }
 
   if (event.kind === 'turn_end') {
-    if (event.reason === 'exit' || event.reason === 'error') {
+    if (event.reason === 'exit' || event.reason === 'paused' || event.reason === 'error') {
       appActions.clearSessionPermissions(sid);
       if (event.error) appActions.pushToast(event.error, 'error');
     }

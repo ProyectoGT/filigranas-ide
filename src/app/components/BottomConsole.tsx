@@ -2,7 +2,7 @@
 // Integra Terminal (xterm.js en ImperativeHost sin reinicialización), Servicios, Problemas
 // y la zona reservada `EQUIPO` para H3 en modo estricto solo-lectura (`observe_only`).
 import '@xterm/xterm/css/xterm.css';
-import { For, Show, createMemo, onCleanup, type Component } from 'solid-js';
+import { For, Show, createEffect, createMemo, onCleanup, type Component } from 'solid-js';
 import { Channel } from '@tauri-apps/api/core';
 import { pty, type PtyEvent } from '../../ipc';
 import type { ConsoleTabId } from '../../ui/store';
@@ -14,6 +14,13 @@ import { Icon } from './Icons';
 
 export const BottomConsole: Component = () => {
   let termMountedCount = 0;
+  let attachPtyIfReady: (() => void) | null = null;
+
+  createEffect(() => {
+    if (appState.nativeRuntime && appState.activeProject) {
+      attachPtyIfReady?.();
+    }
+  });
 
   const problems = createMemo(() => {
     const out: { severity: 'warn' | 'error'; source: string; message: string }[] = [];
@@ -62,6 +69,35 @@ export const BottomConsole: Component = () => {
         term.loadAddon(fit);
         term.open(el);
         let ptyId: number | null = null;
+        let openingPty = false;
+
+        const openPty = async () => {
+          if (disposed || ptyId !== null || openingPty || !appState.nativeRuntime || !appState.activeProject) return;
+          openingPty = true;
+          try {
+            const channel = new Channel<PtyEvent>();
+            channel.onmessage = (ev) => {
+              if (ev.kind === 'data') term.write(ev.data);
+            };
+            const opened = await pty.open(
+              appState.activeProject,
+              null,
+              Math.max(20, term.cols),
+              Math.max(5, term.rows),
+              channel,
+            );
+            if (disposed) {
+              void pty.close(opened);
+            } else {
+              ptyId = opened;
+            }
+          } catch {
+            ptyId = null;
+          } finally {
+            openingPty = false;
+          }
+        };
+        attachPtyIfReady = () => { void openPty(); };
 
         const safeFit = () => {
           if (el.clientWidth > 40 && el.clientHeight > 40) {
@@ -77,25 +113,7 @@ export const BottomConsole: Component = () => {
         ro.observe(el);
         safeFit();
 
-        if (appState.nativeRuntime && appState.activeProject) {
-          try {
-            const channel = new Channel<PtyEvent>();
-            channel.onmessage = (ev) => {
-              if (ev.kind === 'data') {
-                term.write(ev.data);
-              }
-            };
-            ptyId = await pty.open(
-              appState.activeProject,
-              null,
-              Math.max(20, term.cols),
-              Math.max(5, term.rows),
-              channel,
-            );
-          } catch {
-            ptyId = null;
-          }
-        }
+        await openPty();
 
         if (ptyId === null) {
           term.writeln('\x1b[1;37mFiligranas Terminal\x1b[0m · Contraluz VI (xterm.js persistente)');
@@ -115,6 +133,7 @@ export const BottomConsole: Component = () => {
           }
         });
         disposeTerm = () => {
+          attachPtyIfReady = null;
           ro.disconnect();
           onData.dispose();
           if (ptyId !== null) void pty.close(ptyId);
