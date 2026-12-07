@@ -1430,8 +1430,8 @@ export const brain = {
   inferences: (project: string) => invoke<BrainInference[]>('brain_inferences', { project }),
   propose: (project: string, draft: BrainDraft) => invoke<number>('brain_propose', { project, draft }),
   correctInference: (project: string, id: number, title: string) => invoke<void>('brain_correct_inference', { project, id, title }),
-  decide: (project: string, id: number, approve: boolean) =>
-    invoke<number | null>('brain_decide_inference', { project, id, approve }),
+  decide: (project: string, id: number, approve: boolean, share?: boolean) =>
+    invoke<number | null>('brain_decide_inference', { project, id, approve, share: share ?? null }),
   graph: (filter: BrainGraphFilter) => invoke<BrainGraphData>('brain_graph', { filter }),
   entry: (project: string | null, id: number) => invoke<BrainEntry>('brain_entry', { project, id }),
   search: (project: string | null, query: string, kind: BrainKind | null) => invoke<BrainEntry[]>('brain_search', { project, query, kind }),

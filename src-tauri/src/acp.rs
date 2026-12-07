@@ -330,6 +330,7 @@ impl Acp {
             move |msg| publish_observed(&projection, msg, &emit)
         };
         let tracker_handle = app.clone();
+        let is_subsession = session.parent_session.is_some() || session.delegated_by_pm;
         let rpc = Rpc::start_with(
             stdout,
             stdin,
@@ -368,7 +369,7 @@ impl Acp {
                     // Nivel de permisos de la sesión: Filigranas puede aprobar por su cuenta.
                     let mode = tracker_handle.state::<AppState>().permissions.get(id);
                     let (kind, paths, command) = crate::autoapprove::acp_request(&params["toolCall"]);
-                    let decision = crate::autoapprove::evaluate(mode, &cwd, kind, &paths, command.as_deref());
+                    let decision = crate::autoapprove::evaluate_for_session(mode, &cwd, kind, &paths, command.as_deref(), is_subsession);
                     if let crate::autoapprove::PolicyDecision::DenyPolicy { origin, reason } = &decision {
                         let _ = rpc.respond(rid, json!({ "outcome": { "outcome": "cancelled" } }));
                         on_emit(json!({ "type": "policy_denied", "origin": origin, "reason": reason }));

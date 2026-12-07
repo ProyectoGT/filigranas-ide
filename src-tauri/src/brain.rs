@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde::{Deserialize, Serialize};
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::{err, workspace::project_path, AppState, CmdResult};
 
@@ -380,26 +380,29 @@ pub fn augment(tx: &rusqlite::Transaction<'_>, run: i64, project: &str, task: i6
 }
 
 #[tauri::command]
-pub fn brain_search(state: State<AppState>, project: Option<String>, query: String, kind: Option<String>) -> CmdResult<Vec<Entry>> {
-    let conn = state.db.lock().map_err(err)?;
-    let project = project.as_deref().map(|path| project_path(&conn, path)).transpose()?;
-    let project = project.as_deref().unwrap_or_default();
-    search(&conn, project, &query, kind.as_deref())
+pub async fn brain_search(app: AppHandle, project: Option<String>, query: String, kind: Option<String>) -> CmdResult<Vec<Entry>> {
+    crate::background_db_read(app, move |conn| {
+        let project = project.as_deref().map(|path| project_path(conn, path)).transpose()?;
+        let project = project.as_deref().unwrap_or_default();
+        search(conn, project, &query, kind.as_deref())
+    }).await
 }
 
 #[tauri::command]
-pub fn brain_entry(state: State<AppState>, project: Option<String>, id: i64) -> CmdResult<Entry> {
-    let conn = state.db.lock().map_err(err)?;
-    let project = project.as_deref().map(|path| project_path(&conn, path)).transpose()?;
-    let project = project.as_deref().unwrap_or_default();
-    conn.query_row(&format!("SELECT {FIELDS} FROM brain_entries b WHERE b.id=?1 AND (b.project=?2 OR b.project IS NULL)"),
-        params![id,project],entry).optional().map_err(err)?.ok_or_else(|| "el recuerdo ya no está disponible en este proyecto".into())
+pub async fn brain_entry(app: AppHandle, project: Option<String>, id: i64) -> CmdResult<Entry> {
+    crate::background_db_read(app, move |conn| {
+        let project = project.as_deref().map(|path| project_path(conn, path)).transpose()?;
+        let project = project.as_deref().unwrap_or_default();
+        conn.query_row(&format!("SELECT {FIELDS} FROM brain_entries b WHERE b.id=?1 AND (b.project=?2 OR b.project IS NULL)"),
+            params![id,project],entry).optional().map_err(err)?.ok_or_else(|| "el recuerdo ya no está disponible en este proyecto".into())
+    }).await
 }
 
 #[tauri::command]
-pub fn brain_preview(state: State<AppState>, project: String, task: i64, query: String) -> CmdResult<Vec<Entry>> {
-    let conn = state.db.lock().map_err(err)?;
-    recall(&conn, &project_path(&conn,&project)?, task, &query)
+pub async fn brain_preview(app: AppHandle, project: String, task: i64, query: String) -> CmdResult<Vec<Entry>> {
+    crate::background_db_read(app, move |conn| {
+        recall(conn, &project_path(conn, &project)?, task, &query)
+    }).await
 }
 
 #[tauri::command]
@@ -485,13 +488,15 @@ fn correct_inference(conn: &Connection, project: &str, id: i64, title: String) -
     Ok(())
 }
 
-fn decide_inference(conn: &Connection, project: &str, id: i64, approve: bool) -> CmdResult<Option<i64>> {
+fn decide_inference(conn: &Connection, project: &str, id: i64, approve: bool, share: Option<bool>) -> CmdResult<Option<i64>> {
     let tx = conn.unchecked_transaction().map_err(err)?;
     let mut draft = inference_draft(&tx, project, id)?;
     let entry = if approve {
-        // H1 / HALL-101: al aprobar una inferencia, se habilita `share = true` para alimentar
-        // el contexto de los agentes (coherente con UI "Aprobado · ya alimenta el contexto").
-        draft.share = true;
+        // H1 / HALL-101: respeta la decisión explícita del usuario (`share: Some(bool)`).
+        // Si no se especifica (`None`), preserva el valor guardado en el borrador sin mutarlo en silencio.
+        if let Some(explicit_share) = share {
+            draft.share = explicit_share;
+        }
         Some(save(&tx, project, draft)?)
     } else { None };
     tx.execute("DELETE FROM brain_inferences WHERE id=?1 AND project=?2", params![id,project]).map_err(err)?;
@@ -506,18 +511,19 @@ pub fn brain_propose(state: State<AppState>, project: String, draft: Draft) -> C
 }
 
 #[tauri::command]
-pub fn brain_inferences(state: State<AppState>, project: String) -> CmdResult<Vec<Inference>> {
-    let conn = state.db.lock().map_err(err)?;
-    let project = project_path(&conn, &project)?;
-    let mut query = conn.prepare(
-        "SELECT id,draft,created FROM brain_inferences WHERE project=?1 ORDER BY created DESC,id DESC LIMIT 61",
-    ).map_err(err)?;
-    let rows = query.query_map([project], |row|
-        Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?))).map_err(err)?;
-    rows.map(|row| {
-        let (id, raw, created) = row.map_err(err)?;
-        Ok(Inference { id, draft: serde_json::from_str(&raw).map_err(err)?, created })
-    }).collect()
+pub async fn brain_inferences(app: AppHandle, project: String) -> CmdResult<Vec<Inference>> {
+    crate::background_db_read(app, move |conn| {
+        let project = project_path(conn, &project)?;
+        let mut query = conn.prepare(
+            "SELECT id,draft,created FROM brain_inferences WHERE project=?1 ORDER BY created DESC,id DESC LIMIT 61",
+        ).map_err(err)?;
+        let rows = query.query_map([project], |row|
+            Ok((row.get(0)?, row.get::<_, String>(1)?, row.get(2)?))).map_err(err)?;
+        rows.map(|row| {
+            let (id, raw, created) = row.map_err(err)?;
+            Ok(Inference { id, draft: serde_json::from_str(&raw).map_err(err)?, created })
+        }).collect()
+    }).await
 }
 
 #[tauri::command]
@@ -527,9 +533,9 @@ pub fn brain_correct_inference(state: State<AppState>, project: String, id: i64,
 }
 
 #[tauri::command]
-pub fn brain_decide_inference(state: State<AppState>, project: String, id: i64, approve: bool) -> CmdResult<Option<i64>> {
+pub fn brain_decide_inference(state: State<AppState>, project: String, id: i64, approve: bool, share: Option<bool>) -> CmdResult<Option<i64>> {
     let conn = state.db.lock().map_err(err)?;
-    decide_inference(&conn, &project_path(&conn, &project)?, id, approve)
+    decide_inference(&conn, &project_path(&conn, &project)?, id, approve, share)
 }
 
 #[cfg(test)]
@@ -556,19 +562,30 @@ mod tests {
         let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
         let id = propose(&conn, "web", draft("Pendiente para Brain")).unwrap();
         assert!(search(&conn, "web", "Pendiente", None).unwrap().is_empty());
-        assert!(decide_inference(&conn, "other", id, true).is_err());
+        assert!(decide_inference(&conn, "other", id, true, Some(true)).is_err());
         assert!(correct_inference(&conn, "other", id, "Otro proyecto".into()).is_err());
         correct_inference(&conn, "web", id, "Pendiente corregida para Brain".into()).unwrap();
         assert!(search(&conn, "web", "corregida", None).unwrap().is_empty());
-        let entry_id = decide_inference(&conn, "web", id, true).unwrap().unwrap();
-        assert!(decide_inference(&conn, "web", id, true).is_err());
+        // Sin `share` explícito (`None`) preserva `draft.share`; `Some(false)` mantiene privada.
+        let none_id = propose(&conn, "web", draft("Hereda privacidad")).unwrap();
+        let none_entry = decide_inference(&conn, "web", none_id, true, None).unwrap().unwrap();
+        let none_res = search(&conn, "web", "Hereda", None).unwrap();
+        assert_eq!(none_res[0].draft.id, Some(none_entry));
+        assert!(!none_res[0].draft.share);
+        let priv_id = propose(&conn, "web", draft("Privada explícita")).unwrap();
+        let priv_entry = decide_inference(&conn, "web", priv_id, true, Some(false)).unwrap().unwrap();
+        let priv_res = search(&conn, "web", "Privada", None).unwrap();
+        assert_eq!(priv_res[0].draft.id, Some(priv_entry));
+        assert!(!priv_res[0].draft.share);
+        // Con `Some(true)` explícito alimenta el contexto de los agentes.
+        let entry_id = decide_inference(&conn, "web", id, true, Some(true)).unwrap().unwrap();
+        assert!(decide_inference(&conn, "web", id, true, Some(true)).is_err());
         let results = search(&conn, "web", "Pendiente", None).unwrap();
         assert_eq!(results[0].draft.id, Some(entry_id));
         assert_eq!(results[0].draft.title, "Pendiente corregida para Brain");
-        // H1 / HALL-101: al aprobar la inferencia pasa a `share = true` para alimentar el contexto.
         assert!(results[0].draft.share);
         let discard = propose(&conn, "web", draft("Descartar")).unwrap();
-        assert_eq!(decide_inference(&conn, "web", discard, false).unwrap(), None);
+        assert_eq!(decide_inference(&conn, "web", discard, false, None).unwrap(), None);
         assert!(search(&conn, "web", "Descartar", None).unwrap().is_empty());
     }
 

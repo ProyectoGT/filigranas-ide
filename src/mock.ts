@@ -1117,7 +1117,8 @@ mockIPC(
         if (!a.approve) return null;
         const id = 6000 + a.id;
         const now = Math.floor(Date.now() / 1000);
-        mockBrainEntries.push({ ...draft, id, version: 1, project: a.project, created: now, updated: now });
+        const share = typeof a.share === 'boolean' ? a.share : Boolean(draft.share);
+        mockBrainEntries.push({ ...draft, share, id, version: 1, project: a.project, created: now, updated: now });
         return id;
       }
       case 'brain_save': {

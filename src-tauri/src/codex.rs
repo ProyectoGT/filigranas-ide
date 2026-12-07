@@ -210,6 +210,18 @@ pub struct Codex {
     thread_gate: Mutex<()>,
 }
 
+impl Codex {
+    /// H1 / HALL-031: detiene y recolecta el proceso `codex app-server` al salir de la aplicación,
+    /// soltando antes el lock de `self.server` para evitar esperas bloqueantes bajo mutex.
+    pub fn shutdown(&self) {
+        let old = self.server.lock().ok().and_then(|mut server| server.take());
+        if let Some(mut old) = old {
+            let _ = old.child.kill();
+            let _ = old.child.wait();
+        }
+    }
+}
+
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 struct Event {
@@ -567,16 +579,16 @@ impl Codex {
                         } else {
                             crate::autoapprove::Mode::Ask
                         };
-                        let cwd = sh.sessions.get(&thread).and_then(|sid| {
+                        let (cwd, is_subsession) = sh.sessions.get(&thread).and_then(|sid| {
                             let state = handle.state::<AppState>();
-                            let conn = state.db.lock().ok()?;
-                            db::session(&conn, *sid).ok().flatten().map(|s| s.worktree.unwrap_or(s.project))
-                        }).or_else(|| sh.projects.get(&thread).cloned()).unwrap_or_default();
+                            state.db_read.read(|conn| db::session(conn, *sid)).ok().flatten()
+                                .map(|s| (s.worktree.unwrap_or(s.project), s.parent_session.is_some() || s.delegated_by_pm))
+                        }).unwrap_or_else(|| (sh.projects.get(&thread).cloned().unwrap_or_default(), false));
                         let (kind, mut paths, command) = crate::autoapprove::codex_request(&method, &params);
                         if method == "item/fileChange/requestApproval" && paths.is_empty() {
                             paths = sh.patch_paths.get(&format!("{thread}:{}", params["itemId"].as_str().unwrap_or(""))).cloned().unwrap_or_default();
                         }
-                        match crate::autoapprove::evaluate(mode, std::path::Path::new(&cwd), kind, &paths, command.as_deref()) {
+                        match crate::autoapprove::evaluate_for_session(mode, std::path::Path::new(&cwd), kind, &paths, command.as_deref(), is_subsession) {
                             crate::autoapprove::PolicyDecision::Allow => {
                                 let _ = rpc.respond(id, json!({ "decision": "accept" }));
                                 Event { method: "filigranas/autoApproved".into(), params: json!({ "threadId": thread, "request": method, "params": { "command": command } }), request_id: None }

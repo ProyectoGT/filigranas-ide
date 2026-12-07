@@ -444,9 +444,8 @@ pub async fn recent_sessions(app: AppHandle, paths: Vec<String>, limit: Option<u
         return Err("máximo de 64 proyectos por consulta".into());
     }
     let cap = limit.unwrap_or(24).clamp(1, 50);
-    crate::background_read(app, move |state| {
-        let conn = state.db.lock().map_err(err)?;
-        read_recent_sessions(&conn, &paths, cap)
+    crate::background_db_read(app, move |conn| {
+        read_recent_sessions(conn, &paths, cap)
     }).await
 }
 
@@ -456,9 +455,8 @@ pub async fn home_activity(app: AppHandle, paths: Vec<String>, limit: Option<usi
         return Err("máximo de 64 proyectos por consulta".into());
     }
     let cap = limit.unwrap_or(18).clamp(1, 40);
-    crate::background_read(app, move |state| {
-        let conn = state.db.lock().map_err(err)?;
-        read_home_activity(&conn, &paths, cap)
+    crate::background_db_read(app, move |conn| {
+        read_home_activity(conn, &paths, cap)
     }).await
 }
 
@@ -468,10 +466,9 @@ pub async fn home_summary(app: AppHandle, paths: Vec<String>, focus: Option<Stri
         return Err("máximo de 31 resúmenes de proyecto por consulta".into());
     }
     crate::background_read(app, move |state| {
-        let mut summaries = {
-            let conn = state.db.lock().map_err(err)?;
-            read_summaries(&conn, &paths, focus.as_deref())?
-        };
+        let mut summaries = state.db_read.read_cmd(|conn| {
+            read_summaries(conn, &paths, focus.as_deref())
+        })?;
         // Ejecutar Git después de soltar SQLite, con un máximo de cuatro procesos a la vez.
         std::thread::scope(|scope| {
             for batch in summaries.chunks_mut(8) {

@@ -106,6 +106,18 @@ pub struct Claude {
     pending: Arc<Mutex<HashMap<String, PermissionRequest>>>,
 }
 
+impl Claude {
+    /// H1 / HALL-031: cierra todos los subprocesos Claude activos al salir de la aplicación.
+    pub fn shutdown(&self) {
+        if let Ok(mut procs) = self.procs.lock() {
+            procs.clear();
+        }
+        if let Ok(mut pending) = self.pending.lock() {
+            pending.clear();
+        }
+    }
+}
+
 #[derive(Serialize, Clone)]
 struct Event {
     id: i64,
@@ -491,7 +503,7 @@ impl Claude {
                     // Nivel de permisos de la sesión: Filigranas puede aprobar por su cuenta.
                     let mode = handle.state::<AppState>().permissions.get(id);
                     let (kind, paths, command) = crate::autoapprove::claude_request(&msg["request"]);
-                    let decision = crate::autoapprove::evaluate(mode, &cwd, kind, &paths, command.as_deref());
+                    let decision = crate::autoapprove::evaluate_for_session(mode, &cwd, kind, &paths, command.as_deref(), is_subsession);
                     if let crate::autoapprove::PolicyDecision::DenyPolicy { origin, reason } = &decision {
                         let _ = write_line(&input, &json!({ "type": "control_response", "response": { "subtype": "success",
                             "request_id": request_id, "response": { "behavior": "deny", "message": reason } } }));
@@ -623,14 +635,17 @@ pub async fn session_catalog(app: AppHandle, paths: Vec<String>) -> CmdResult<Se
 }
 
 #[tauri::command]
-pub fn session_list(state: State<AppState>, project: String) -> CmdResult<Vec<db::Session>> {
-    let conn = state.db.lock().map_err(err)?;
-    let path = project_path(&conn, &project)?;
-    let mut list = db::sessions(&conn, &path).map_err(err)?;
-    for s in &mut list {
-        s.status = crate::delegate::session_status(&state, &conn, s);
-    }
-    Ok(list)
+pub async fn session_list(app: AppHandle, project: String) -> CmdResult<Vec<db::Session>> {
+    crate::background_read(app, move |state| {
+        state.db_read.read_cmd(|conn| {
+            let path = project_path(conn, &project)?;
+            let mut list = db::sessions(conn, &path).map_err(err)?;
+            for s in &mut list {
+                s.status = crate::delegate::session_status(state, conn, s);
+            }
+            Ok(list)
+        })
+    }).await
 }
 
 /// Crea una subsesión hija de `parent_id` compartiendo su carpeta, rama y permisos.

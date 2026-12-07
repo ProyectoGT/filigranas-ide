@@ -76,25 +76,10 @@ pub fn apply_effects(window: &WebviewWindow) {
     #[cfg(target_os = "windows")]
     {
         let mica = window_vibrancy::apply_mica(window, Some(true)).is_ok();
-        let _ = BACKDROP.set(mica);
         if !mica {
             let _ = window.set_background_color(Some(tauri::window::Color(0, 0, 0, 255)));
         }
     }
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = window.set_background_color(Some(tauri::window::Color(0, 0, 0, 255)));
-}
-
-#[cfg(target_os = "windows")]
-static BACKDROP: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-
-/// Si la ventana deja ver un material nativo detrás de la barra lateral.
-#[tauri::command]
-pub fn window_backdrop() -> bool {
-    #[cfg(target_os = "macos")]
-    return true;
-    #[cfg(target_os = "windows")]
-    return BACKDROP.get().copied().unwrap_or(false);
-    #[cfg(not(any(target_os = "macos", target_os = "windows")))]
-    return false;
 }

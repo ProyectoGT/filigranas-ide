@@ -37,6 +37,18 @@ impl Login {
 #[derive(Default)]
 pub(crate) struct GithubLogin(Mutex<Option<Arc<Mutex<Login>>>>);
 
+impl GithubLogin {
+    /// Cancela cualquier proceso `gh auth login` en curso al cerrar la aplicación.
+    pub(crate) fn shutdown(&self) {
+        let active = self.0.lock().ok().and_then(|mut slot| slot.take());
+        if let Some(login) = active {
+            if let Ok(mut guard) = login.lock() {
+                guard.stop(LoginStatus::Cancelled);
+            }
+        }
+    }
+}
+
 impl Drop for GithubLogin {
     fn drop(&mut self) {
         if let Ok(Some(login)) = self.0.get_mut() {

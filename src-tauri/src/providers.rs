@@ -20,8 +20,7 @@ pub const PROVIDERS: [Provider; 3] = [
     Provider { id:"agy",name:"Antigravity",vendor:"Google",transport:"acp",project_manager:false },
 ];
 
-#[tauri::command]
-pub fn provider_catalog() -> &'static [Provider] { &PROVIDERS }
+// H1 / HALL-038: `provider_catalog` retirado (0 consumidores en frontend y pruebas).
 
 use sha2::{Digest, Sha256};
 

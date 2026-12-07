@@ -327,7 +327,7 @@ export function montarBrain() {
   ACT.binfer = (el) => {
     const b = item(el.dataset.id!); const ruta = rutaDe(S.project); if (!b?.inf || !ruta) return;
     const ok = el.dataset.ok === '1';
-    brainApi.decide(ruta, b.inf.id, ok).then((id) => { toast(ok ? 'Aprobado · ya alimenta el contexto' : 'Propuesta descartada'); if (ok && id != null) S.brain.sel = `m${id}`; return cargar(S.project); }, (err) => toast(`No se pudo decidir: ${err}`));
+    brainApi.decide(ruta, b.inf.id, ok, ok ? true : undefined).then((id) => { toast(ok ? 'Aprobado · ya alimenta el contexto' : 'Propuesta descartada'); if (ok && id != null) S.brain.sel = `m${id}`; return cargar(S.project); }, (err) => toast(`No se pudo decidir: ${err}`));
   };
   ACT.bref = (el) => { const b = item(el.dataset.id!); if (b) referenciar(b); };
   ACT.bfrom = (el) => { const b = item(el.dataset.id!); const t = b?.raw?.sourceTask; if (t != null) window.openTask(`T-${t}`); else toast('El origen no está en este equipo'); };
