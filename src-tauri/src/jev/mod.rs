@@ -1,4 +1,5 @@
 //! Opt-in routing for automatic task turns of the existing Codex coordinator.
+pub mod asesor;
 mod credential;
 pub mod conocimiento;
 pub mod diario;
