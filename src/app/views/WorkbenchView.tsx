@@ -10,8 +10,8 @@ import { unifiedDiff } from '../../unifiedDiff';
 import { StreamTurnList, ImperativeHost } from '../../ui/components/StreamTurnList';
 import { dispatchComposerSend, getSlashItems, type ComposerChip } from '../domain/slashCommands';
 import { safeIpc } from '../ipcTyped';
-import { appActions, appState, type CorrederaTab } from '../store';
-import { Icon } from '../components/Icons';
+import { appActions, appState, type CompositionId, type CorrederaTab } from '../store';
+import { Icon, ProviderLogo, type IconName } from '../components/Icons';
 
 const pendingSends = new Set<string>();
 
@@ -751,33 +751,42 @@ const CorrederaDrawer: Component = () => {
   const [studioBrief, setStudioBrief] = createSignal('');
   let dragOrigin: { x: number; y: number } | null = null;
 
-  const tabs: { id: Exclude<CorrederaTab, 'closed'>; label: string }[] = [
-    { id: 'files', label: 'Archivos' },
-    { id: 'diff', label: 'Entrega' },
-    { id: 'studio', label: 'Studio' },
-    { id: 'spec', label: 'Spec' },
+  const tabs: { id: Exclude<CorrederaTab, 'closed'>; label: string; icon: IconName }[] = [
+    { id: 'files', label: 'Archivos', icon: 'folder' },
+    { id: 'diff', label: 'Entrega', icon: 'diff' },
+    { id: 'studio', label: 'Studio', icon: 'studio' },
+    { id: 'spec', label: 'Spec', icon: 'spec' },
+    { id: 'team', label: 'Telar', icon: 'team' },
   ];
 
+  const projectSessions = createMemo(() => Object.values(appState.sessions));
+
   return (
-    <aside class="corredera" aria-label="Corredera contextual" hidden={appState.corredera === 'closed'}>
-      <div class="corredera-head">
-        <div class="seg">
-          <For each={tabs}>
-            {(t) => (
+    <aside class="corredera" id="lens" aria-label="Banco de herramientas" hidden={appState.corredera === 'closed'}>
+      <div class="lens-bar">
+        <For each={tabs}>
+          {(t) => {
+            const active = () => appState.corredera === t.id;
+            return (
               <button
                 type="button"
-                class={appState.corredera === t.id ? 'on' : ''}
+                class={`bk ${active() ? 'on' : ''}`}
+                title={t.label}
+                aria-pressed={active()}
                 onClick={() => appActions.setCorredera(t.id)}
               >
-                {t.label}
+                <span class="bk-led" aria-hidden="true" />
+                <Icon name={t.icon} size={15} />
+                <span class="bk-l">{t.label}</span>
               </button>
-            )}
-          </For>
-        </div>
+            );
+          }}
+        </For>
+        <span style={{ flex: 1 }} />
         <button
           type="button"
           class="icon-btn"
-          aria-label="Cerrar corredera"
+          aria-label="Cerrar banco"
           onClick={() => appActions.setCorredera('closed')}
         >
           <Icon name="close" size={14} />
@@ -822,6 +831,21 @@ const CorrederaDrawer: Component = () => {
         </div>
 
         <div class="corredera-pane" hidden={appState.corredera !== 'diff'}>
+          {/* Banner de estado del Gate (evolucion3.js §15) */}
+          <div class={`e3-dlv ${(appState.gitStatus?.changes?.length ?? 0) === 0 ? 'ok' : ''}`} role="status">
+            <Icon name={(appState.gitStatus?.changes?.length ?? 0) === 0 ? 'check' : 'shield'} size={15} />
+            <div style={{ flex: 1 }}>
+              <strong>
+                {(appState.gitStatus?.changes?.length ?? 0) === 0
+                  ? 'Árbol limpio · listo para integrar'
+                  : `${appState.gitStatus?.changes.length} archivo(s) con cambios en ${appState.gitStatus?.branch ?? 'rama actual'}`}
+              </strong>
+              <p class="muted" style={{ margin: '2px 0 0', 'font-size': '11.5px' }}>
+                Publicar o fusionar sigue siendo siempre tu decisión explícita.
+              </p>
+            </div>
+          </div>
+
           {/* Cadena visual de Entrega: Cambios → Tests → Commits → PR → CI → Integración */}
           <div class="delivery-chain" aria-label="Cadena de entrega">
             <div class={`delivery-step ${(appState.gitStatus?.changes?.length ?? 0) > 0 ? 'active' : 'done'}`}>
@@ -1050,18 +1074,176 @@ const CorrederaDrawer: Component = () => {
             )}
           </Show>
         </div>
+        <div class="corredera-pane" hidden={appState.corredera !== 'team'}>
+          <div class="stack-sm">
+            <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
+              <span class="mono muted" style={{ 'font-size': '10.5px', 'letter-spacing': '0.12em' }}>
+                TELAR · {appState.gitStatus?.branch ?? 'LOCAL'}
+              </span>
+              <button
+                type="button"
+                class="btn-link"
+                onClick={() => appActions.toggleConsoleDrawer('objetivo')}
+              >
+                Ajustar política en consola
+              </button>
+            </div>
+
+            <svg class="tm-svg" viewBox="0 0 560 220" role="img" aria-label="Telar de agentes del proyecto">
+              <For
+                each={
+                  projectSessions().length > 0
+                    ? projectSessions().slice(0, 4).map((s) => ({
+                        id: String(s.id),
+                        who: s.title || `Sesión #${s.id}`,
+                        role: s.engine,
+                        state: appState.streamingBySession[String(s.id)]
+                          ? 'run'
+                          : (appState.permissionsBySession[String(s.id)]?.length ?? 0) > 0
+                            ? 'perm'
+                            : 'idle',
+                      }))
+                    : [
+                        { id: 'pm', who: 'Project Manager', role: 'Coordina', state: 'idle' },
+                        { id: 'impl', who: 'Agente local', role: 'Listo para encargo', state: 'idle' },
+                      ]
+                }
+              >
+                {(lane, idx) => {
+                  const y = () => 34 + idx() * 46;
+                  const pathD = () => {
+                    const pts: string[] = [`M 135 ${y()}`];
+                    for (let k = 1; k <= 18; k += 1) {
+                      const x = 135 + (k * 395) / 18;
+                      const dy = lane.state === 'run' ? Math.sin(k * 1.25) * 2.5 : 0;
+                      pts.push(`L ${x.toFixed(1)} ${(y() + dy).toFixed(1)}`);
+                    }
+                    return pts.join(' ');
+                  };
+                  return (
+                    <g
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => {
+                        if (lane.id !== 'pm' && lane.id !== 'impl') {
+                          appActions.openSessionInWorkbench(lane.id);
+                        }
+                      }}
+                    >
+                      <text class="tm-who" x="10" y={y() - 3}>
+                        {lane.who.slice(0, 18)}
+                      </text>
+                      <text class="tm-role" x="10" y={y() + 10}>
+                        {lane.role} · {lane.state}
+                      </text>
+                      <path class={`tm-th st-${lane.state}`} d={pathD()} />
+                      <g class={`tm-k ${lane.state === 'perm' ? 'k-decide' : 'k-ok'}`} transform={`translate(340,${y()})`}>
+                        <Show when={lane.state === 'perm'} fallback={<circle r="4" />}>
+                          <path d="M0 -6 6 0 0 6 -6 0z" />
+                        </Show>
+                        <text y="-10">{lane.state === 'run' ? 'en curso' : lane.state === 'perm' ? 'permiso' : 'listo'}</text>
+                      </g>
+                    </g>
+                  );
+                }}
+              </For>
+              <line class="tm-now" x1="485" y1="12" x2="485" y2="200" />
+              <text class="tm-nowl" x="480" y="212">ahora</text>
+            </svg>
+          </div>
+        </div>
       </div>
     </aside>
   );
 };
 
-export const WorkbenchView: Component = () => (
-  <section class="view workbench-view" aria-label="Workbench">
-    <div class="wb-grid">
-      <div class="wb-panes">
-        <ChatSplitTree node={appState.chatLayout.root} />
+const COMPOSITIONS: { id: CompositionId; label: string; key: string }[] = [
+  { id: 'conversacion', label: 'Conversación', key: '⌥1' },
+  { id: 'revision', label: 'Revisión', key: '⌥2' },
+  { id: 'supervision', label: 'Supervisión', key: '⌥3' },
+  { id: 'codigo', label: 'Código', key: '⌥4' },
+  { id: 'studio', label: 'Studio', key: '⌥5' },
+];
+
+export const WorkbenchView: Component = () => {
+  const projectSessions = createMemo(() => Object.values(appState.sessions));
+
+  return (
+    <section class="view workbench-view" aria-label="Workbench">
+      {/* Franja del objetivo Contraluz VI (composiciones ⌥1–⌥5, AUTO, Focus, carrete de agentes) */}
+      <div class="e3-strip">
+        <div class="e3-comp" role="group" aria-label="Composición del Workspace">
+          <For each={COMPOSITIONS}>
+            {(c) => (
+              <button
+                type="button"
+                class={appState.composition === c.id ? 'on' : ''}
+                title={`${c.label} (${c.key})`}
+                onClick={() => appActions.setComposition(c.id)}
+              >
+                <span class="ec-led" aria-hidden="true" />
+                <span>{c.label}</span>
+              </button>
+            )}
+          </For>
+        </div>
+
+        <button
+          type="button"
+          class={`e3-auto ${appState.autoComp ? 'on' : ''}`}
+          aria-pressed={appState.autoComp}
+          title="Composición adaptativa"
+          onClick={() => appActions.toggleAutoComp()}
+        >
+          <i aria-hidden="true" />
+          <span>AUTO</span>
+        </button>
+
+        <Show when={projectSessions().length > 0}>
+          <div class="e3-reel" aria-label="Agentes del proyecto">
+            <For each={projectSessions().slice(0, 5)}>
+              {(s) => {
+                const st = () =>
+                  appState.streamingBySession[String(s.id)]
+                    ? 'st-run'
+                    : (appState.permissionsBySession[String(s.id)]?.length ?? 0) > 0
+                      ? 'st-perm'
+                      : 'st-idle';
+                return (
+                  <button
+                    type="button"
+                    class={`rl ${st()}`}
+                    title={`${s.title || `Sesión #${s.id}`} · ${s.engine}`}
+                    onClick={() => appActions.openSessionInWorkbench(String(s.id))}
+                  >
+                    <ProviderLogo provider={s.engine} size={13} />
+                    <i aria-hidden="true" />
+                  </button>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
+
+        <span style={{ flex: 1 }} />
+
+        <button
+          type="button"
+          class={`e3-focusb ${appState.focusMode ? 'on' : ''}`}
+          aria-pressed={appState.focusMode}
+          title="Modo Focus (reorganiza el Workspace para una sesión larga)"
+          onClick={() => appActions.toggleFocusMode()}
+        >
+          <Icon name="focus" size={13} />
+          <span>Focus</span>
+        </button>
       </div>
-      <CorrederaDrawer />
-    </div>
-  </section>
-);
+
+      <div class="wb-grid">
+        <div class="wb-panes">
+          <ChatSplitTree node={appState.chatLayout.root} />
+        </div>
+        <CorrederaDrawer />
+      </div>
+    </section>
+  );
+};

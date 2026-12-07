@@ -9,7 +9,7 @@ const KINDS: BrainKind[] = ['fact', 'decision', 'preference', 'constraint', 'evi
 
 export const BrainView: Component = () => {
   const [query, setQuery] = createSignal(appState.brainQuery);
-  const [viewMode, setViewMode] = createSignal<'atlas' | 'lista'>('atlas');
+  const [viewMode, setViewMode] = createSignal<'atlas' | 'lista' | 'linea'>('atlas');
   const [newTitle, setNewTitle] = createSignal('');
   const [newBody, setNewBody] = createSignal('');
   const [newKind, setNewKind] = createSignal<BrainKind>('decision');
@@ -102,6 +102,15 @@ export const BrainView: Component = () => {
             >
               Lista
             </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode() === 'linea'}
+              class={viewMode() === 'linea' ? 'on' : ''}
+              onClick={() => setViewMode('linea')}
+            >
+              Línea de ingeniería
+            </button>
           </div>
           <form class="brain-search-form" onSubmit={onSearch}>
             <label class="sr" for="brain-search-input">Buscar en Brain</label>
@@ -171,9 +180,56 @@ export const BrainView: Component = () => {
         <article class="card" aria-label="Atlas interactivo de recuerdos">
           <div class="card-head">
             <span class="card-kicker mono">
-              {viewMode() === 'atlas' ? 'ATLAS DE MEMORIA' : 'LISTA DE RECUERDOS'} ({appState.brainEntries.length})
+              {viewMode() === 'atlas'
+                ? 'ATLAS DE MEMORIA'
+                : viewMode() === 'linea'
+                  ? 'LÍNEA DE INGENIERÍA'
+                  : 'LISTA DE RECUERDOS'}{' '}
+              ({appState.brainEntries.length})
             </span>
           </div>
+
+          <Show when={viewMode() === 'linea'}>
+            <svg class="bl-svg" viewBox="0 0 600 220" role="img" aria-label="Línea de ingeniería del proyecto">
+              <line x1="28" y1="110" x2="572" y2="110" stroke="var(--hair-strong)" stroke-width="2" />
+              <For each={appState.brainEntries.slice(0, 8)}>
+                {(entry, idx) => {
+                  const x = () => 54 + idx() * 70;
+                  const y = () => (idx() % 2 === 0 ? 74 : 146);
+                  const isSel = () => selectedEntry()?.id === entry.id;
+                  return (
+                    <g
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => setSelectedId(entry.id)}
+                    >
+                      <line x1={x()} y1="110" x2={x()} y2={y()} stroke="var(--hair-strong)" stroke-dasharray="3 2" />
+                      <circle
+                        cx={x()}
+                        cy={y()}
+                        r={isSel() ? 7 : 5}
+                        fill={
+                          entry.kind === 'evidence'
+                            ? 'var(--sig-ok)'
+                            : entry.kind === 'constraint'
+                              ? 'var(--sig-dec)'
+                              : 'var(--sig-tool)'
+                        }
+                      />
+                      <text
+                        x={x()}
+                        y={idx() % 2 === 0 ? y() - 12 : y() + 18}
+                        text-anchor="middle"
+                        font-size="9.5"
+                        fill="var(--t2)"
+                      >
+                        {entry.title.slice(0, 14)}
+                      </text>
+                    </g>
+                  );
+                }}
+              </For>
+            </svg>
+          </Show>
 
           <Show
             when={appState.brainEntries.length > 0}

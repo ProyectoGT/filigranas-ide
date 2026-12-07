@@ -73,7 +73,38 @@ import { hhmm } from './domain/formatters';
 import { safeIpc } from './ipcTyped';
 
 export type TempoMode = 'organico' | 'instrumental';
-export type CorrederaTab = 'closed' | 'files' | 'diff' | 'studio' | 'spec';
+export type TempoPref = 'auto' | 'ceremonial' | 'instrumental';
+export type ConsoleMode = 'consola' | 'cinta';
+export type ConsoleDrawerId = 'equipo' | 'proyecto' | 'objetivo' | 'terminal' | null;
+export type CompositionId = 'conversacion' | 'revision' | 'supervision' | 'codigo' | 'studio';
+export type CorrederaTab = 'closed' | 'files' | 'diff' | 'studio' | 'spec' | 'team';
+export type BrainViewMode = 'notas' | 'linea';
+export type SettingsCatId =
+  | 'resumen'
+  | 'apariencia'
+  | 'movimiento'
+  | 'atajos'
+  | 'proveedores'
+  | 'roles'
+  | 'integraciones'
+  | 'extensiones'
+  | 'datos'
+  | 'acerca';
+
+export interface FocusShortcut {
+  meta: boolean;
+  ctrl: boolean;
+  alt: boolean;
+  shift: boolean;
+  key: string;
+}
+
+export interface ObjectivePolicy {
+  autonomia: number; // 0: Supervisada, 1: Delegada, 2: Amplia
+  rigor: number; // 0: Ligero, 1: Estándar, 2: Crítico
+  capacidad: number; // 0..5 => 1..6 agentes
+  presupuesto: number; // 0: 5 €, 1: 20 €, 2: 60 €
+}
 
 export interface QueuedMessage {
   id: string;
@@ -110,7 +141,23 @@ export interface AppState {
   themePref: 'system' | ThemeId;
   calma: boolean;
   tempo: TempoMode;
+  tempoPref: TempoPref;
+  soundEnabled: boolean;
   focusMode: boolean;
+  focusKey: FocusShortcut;
+  heldToasts: string[];
+  consoleMode: ConsoleMode;
+  consoleDrawer: ConsoleDrawerId;
+  pulsoOpen: boolean;
+  halt: boolean;
+  autoPaused: boolean;
+  autoComp: boolean;
+  composition: CompositionId;
+  objectivePolicy: ObjectivePolicy;
+  brainView: BrainViewMode;
+  settingsCat: SettingsCatId;
+  settingsQuery: string;
+  settingsHighlight: string | null;
   destination: DestinationId;
   activeProject: string | null;
   consoleOpen: boolean;
@@ -213,7 +260,29 @@ function createInitialState(): AppState {
     themePref: persisted?.theme ?? 'dark',
     calma: persisted?.calma ?? false,
     tempo: 'organico',
+    tempoPref: (storage?.getItem('e3.tempo') as TempoPref) || 'auto',
+    soundEnabled: storage?.getItem('e3.sound') === '1',
     focusMode: persisted?.focusMode ?? false,
+    focusKey: (() => {
+      try {
+        const raw = storage?.getItem('e3.focusKey');
+        if (raw) return JSON.parse(raw) as FocusShortcut;
+      } catch {}
+      return { meta: true, ctrl: false, alt: false, shift: true, key: 'j' };
+    })(),
+    heldToasts: [],
+    consoleMode: (storage?.getItem('evo.barra6') as ConsoleMode) === 'cinta' ? 'cinta' : 'consola',
+    consoleDrawer: null,
+    pulsoOpen: false,
+    halt: false,
+    autoPaused: false,
+    autoComp: storage?.getItem('e3.auto') !== '0',
+    composition: 'conversacion',
+    objectivePolicy: { autonomia: 1, rigor: 1, capacidad: 2, presupuesto: 1 },
+    brainView: 'notas',
+    settingsCat: 'resumen',
+    settingsQuery: '',
+    settingsHighlight: null,
     destination: persisted?.destination ?? 'inicio',
     activeProject: persisted?.activeProject ?? null,
     consoleOpen: persisted?.consoleOpen ?? false,
@@ -327,12 +396,19 @@ export function applyThemeToDocument(): void {
     delete html.dataset.tone;
   }
   html.classList.toggle('calma', appState.calma);
-  html.classList.toggle('focus-mode', appState.focusMode);
-  html.dataset.amb = Object.values(appState.streamingBySession).some(Boolean)
-    ? 'run'
-    : Object.values(appState.permissionsBySession).some((p) => p.length > 0)
-      ? 'wait'
-      : 'idle';
+  if (appState.calma) html.dataset.calma = '1';
+  else delete html.dataset.calma;
+  const focusActive = appState.focusMode && appState.destination === 'workbench';
+  html.classList.toggle('focus-mode', focusActive);
+  html.dataset.focus = focusActive ? '1' : '';
+  html.dataset.halt = appState.halt ? '1' : '';
+  html.dataset.amb = appState.halt
+    ? 'halt'
+    : Object.values(appState.streamingBySession).some(Boolean)
+      ? 'run'
+      : Object.values(appState.permissionsBySession).some((p) => p.length > 0)
+        ? 'wait'
+        : 'idle';
 }
 
 export const appActions = {
@@ -341,6 +417,14 @@ export const appActions = {
   },
 
   pushToast(message: string, kind: ToastNotice['kind'] = 'info') {
+    if (
+      appState.focusMode &&
+      appState.destination === 'workbench' &&
+      (kind === 'info' || kind === 'ok')
+    ) {
+      setAppState('heldToasts', (prev) => [...prev, message]);
+      return;
+    }
     const id = `t-${++toastSeq}`;
     setAppState('toasts', (prev) => [...prev.slice(-3), { id, message, kind }]);
     if (typeof setTimeout !== 'undefined') {
@@ -373,9 +457,41 @@ export const appActions = {
   },
 
   setFocusMode(focus: boolean) {
-    setAppState('focusMode', focus);
-    applyThemeToDocument();
-    persistPreferences();
+    const run = () => {
+      batch(() => {
+        if (focus && appState.destination !== 'workbench') {
+          setAppState('destination', 'workbench');
+        }
+        setAppState('focusMode', focus);
+        if (focus) {
+          setAppState('consoleDrawer', null);
+          setAppState('pulsoOpen', false);
+          setAppState('consoleOpen', false);
+        }
+      });
+      applyThemeToDocument();
+      persistPreferences();
+    };
+    const doc = typeof document !== 'undefined' ? (document as Document & { startViewTransition?: (fn: () => void) => { finished: Promise<void> } }) : null;
+    if (doc?.startViewTransition && !appState.calma && appState.tempoPref !== 'instrumental') {
+      const root = doc.documentElement;
+      root.classList.add('e3-fvt', focus ? 'e3-fin' : 'e3-fout');
+      const vt = doc.startViewTransition(run);
+      vt.finished.catch(() => {}).finally(() => root.classList.remove('e3-fvt', 'e3-fin', 'e3-fout'));
+    } else {
+      run();
+    }
+    if (!focus && appState.heldToasts.length > 0) {
+      const held = [...appState.heldToasts];
+      setAppState('heldToasts', []);
+      const last = held[held.length - 1];
+      setTimeout(() => {
+        this.pushToast(
+          `Mientras estabas en Focus · ${held.length} ${held.length === 1 ? 'aviso' : 'avisos'} · el último: ${last}`,
+          'info',
+        );
+      }, 360);
+    }
   },
 
   toggleFocusMode() {
@@ -384,6 +500,9 @@ export const appActions = {
 
   setDestination(dest: DestinationId) {
     setAppState('destination', dest);
+    setAppState('consoleDrawer', null);
+    setAppState('pulsoOpen', false);
+    applyThemeToDocument();
     persistPreferences();
   },
 
@@ -1054,6 +1173,112 @@ export const appActions = {
     } else {
       this.pushToast(res.error.message, 'error');
     }
+  },
+
+  setTempoPref(pref: TempoPref) {
+    setAppState('tempoPref', pref);
+    setAppState('tempo', pref === 'instrumental' || appState.calma ? 'instrumental' : 'organico');
+    safeStorage()?.setItem('e3.tempo', pref);
+  },
+
+  setSoundEnabled(enabled: boolean) {
+    setAppState('soundEnabled', enabled);
+    safeStorage()?.setItem('e3.sound', enabled ? '1' : '0');
+  },
+
+  setConsoleMode(mode: ConsoleMode) {
+    setAppState('consoleMode', mode);
+    setAppState('pulsoOpen', false);
+    safeStorage()?.setItem('evo.barra6', mode);
+  },
+
+  toggleConsoleDrawer(drawer: Exclude<ConsoleDrawerId, null>) {
+    setAppState('pulsoOpen', false);
+    setAppState('consoleDrawer', (prev) => (prev === drawer ? null : drawer));
+  },
+
+  closeConsoleDrawer() {
+    setAppState('consoleDrawer', null);
+  },
+
+  togglePulso() {
+    setAppState('consoleDrawer', null);
+    setAppState('pulsoOpen', (prev) => !prev);
+  },
+
+  setPulsoOpen(open: boolean) {
+    if (open) setAppState('consoleDrawer', null);
+    setAppState('pulsoOpen', open);
+  },
+
+  toggleHalt() {
+    const next = !appState.halt;
+    setAppState('halt', next);
+    if (next) {
+      for (const sid of Object.keys(appState.streamingBySession)) {
+        if (appState.streamingBySession[sid]) {
+          void safeIpc(() => sessions.pause(Number(sid)));
+          setAppState('streamingBySession', sid, false);
+        }
+      }
+      this.pushToast('Nuevos efectos detenidos · lo que corría termina su paso', 'warn');
+    } else {
+      this.pushToast('Efectos reanudados', 'ok');
+    }
+    applyThemeToDocument();
+  },
+
+  toggleAutoPaused() {
+    setAppState('autoPaused', (prev) => !prev);
+  },
+
+  toggleAutoComp() {
+    const next = !appState.autoComp;
+    setAppState('autoComp', next);
+    safeStorage()?.setItem('e3.auto', next ? '1' : '0');
+  },
+
+  setComposition(comp: CompositionId) {
+    setAppState('composition', comp);
+    if (comp === 'conversacion') setAppState('corredera', 'closed');
+    else if (comp === 'revision') setAppState('corredera', 'diff');
+    else if (comp === 'supervision') setAppState('corredera', 'team');
+    else if (comp === 'codigo') setAppState('corredera', 'files');
+    else if (comp === 'studio') setAppState('corredera', 'studio');
+  },
+
+  setObjectivePolicy(key: keyof ObjectivePolicy, value: number) {
+    const maxMap: Record<keyof ObjectivePolicy, number> = {
+      autonomia: 2,
+      rigor: 2,
+      capacidad: 5,
+      presupuesto: 2,
+    };
+    const clamped = Math.max(0, Math.min(maxMap[key], value));
+    setAppState('objectivePolicy', key, clamped);
+  },
+
+  setFocusKey(key: FocusShortcut) {
+    setAppState('focusKey', key);
+    safeStorage()?.setItem('e3.focusKey', JSON.stringify(key));
+  },
+
+  setBrainView(view: BrainViewMode) {
+    setAppState('brainView', view);
+  },
+
+  setSettingsCat(cat: SettingsCatId, highlight: string | null = null) {
+    setAppState('settingsCat', cat);
+    setAppState('settingsHighlight', highlight);
+    if (highlight) {
+      setTimeout(() => {
+        if (appState.settingsHighlight === highlight) setAppState('settingsHighlight', null);
+      }, 1700);
+    }
+  },
+
+  setSettingsQuery(q: string) {
+    setAppState('settingsQuery', q);
   },
 };
 

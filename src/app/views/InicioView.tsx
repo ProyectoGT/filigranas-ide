@@ -293,7 +293,7 @@ export const InicioView: Component = () => {
               <button
                 type="button"
                 class="lnk"
-                onClick={() => appActions.setConsole(true, 'equipo')}
+                onClick={() => appActions.togglePulso()}
               >
                 Pulso ⌘.
               </button>

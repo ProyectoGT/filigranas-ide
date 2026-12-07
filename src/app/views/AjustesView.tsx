@@ -1,283 +1,731 @@
-// Vista Ajustes · Contraluz VI (3 temas, Calma, Ritmo, Focus, Consola, Proveedores,
-// Jev solo lectura y búsqueda por sinónimos).
-import { For, Show, createMemo, createSignal, type Component } from 'solid-js';
+// Vista Ajustes · Contraluz VI §21 (Ajustes Reorganizados):
+// Ordenados por alcance (Tú · Agentes · Proyecto · Conexiones · Sistema),
+// búsqueda con sinónimos, tablero Resumen con LCDs y accesos rápidos,
+// Calma en Movimiento y sonido, Ritmo + atajo de Focus reasignable en Workspace y teclado.
+import { For, Match, Show, Switch, createMemo, createSignal, onCleanup, type Component } from 'solid-js';
 import type { ThemeId } from '../../ui/store';
-import { SETTINGS_SEARCH_INDEX } from '../domain/formatters';
-import { appActions, appState } from '../store';
+import { appActions, appState, type FocusShortcut, type SettingsCatId, type TempoPref } from '../store';
+import { Icon, ProviderLogo, type IconName } from '../components/Icons';
 
-const THEMES: { id: ThemeId; name: string; desc: string; swatch: string }[] = [
-  { id: 'light', name: 'Claro · Papel mineral', desc: 'Luz diurna cálida y lectura nítida', swatch: '#F7F5F1' },
-  { id: 'dark', name: 'Oscuro · Grafito', desc: 'Contraste equilibrado para sesiones largas', swatch: '#242528' },
-  { id: 'amoled', name: 'Negro profundo', desc: 'Máximo recogimiento sobre superficies OLED', swatch: '#0D0D0F' },
+type ScopeId = 'tu' | 'agentes' | 'proyecto' | 'conexiones' | 'sistema';
+
+interface SettingsCatDef {
+  id: SettingsCatId;
+  label: string;
+  icon: IconName;
+  scope: ScopeId | null;
+  status: () => { text: string; led: 'off' | 'ok' | 'dec' | 'bad' | 'tool' };
+}
+
+const SCOPE_LABELS: Record<ScopeId, string> = {
+  tu: 'Tú · en este equipo',
+  agentes: 'Agentes',
+  proyecto: 'Proyecto',
+  conexiones: 'Conexiones',
+  sistema: 'Sistema',
+};
+
+const THEME_LABELS: Record<ThemeId, string> = {
+  light: 'Claro',
+  dark: 'Grafito',
+  amoled: 'Negro profundo',
+};
+
+const SYNONYM_INDEX: { cat: SettingsCatId; label: string; syn: string }[] = [
+  { cat: 'apariencia', label: 'Tema', syn: 'oscuro claro grafito negro modo apariencia color fondo' },
+  { cat: 'movimiento', label: 'Calma', syn: 'reducir movimiento animaciones accesibilidad quieto distracciones' },
+  { cat: 'movimiento', label: 'Sonido', syn: 'audio volumen silencio ruido' },
+  { cat: 'atajos', label: 'Focus', syn: 'concentracion pantalla completa zen sesion larga' },
+  { cat: 'atajos', label: 'Ritmo', syn: 'transiciones animaciones ceremonial instrumental velocidad' },
+  { cat: 'atajos', label: 'Consola inferior', syn: 'barra estado cinta abajo' },
+  { cat: 'atajos', label: 'Atajos de teclado', syn: 'teclas shortcuts combinaciones' },
+  { cat: 'proveedores', label: 'Proveedores', syn: 'claude codex antigravity credenciales llave token api key cuota' },
+  { cat: 'proveedores', label: 'Jev', syn: 'enrutamiento origen decision reglas' },
+  { cat: 'roles', label: 'Roles y permisos', syn: 'project manager implementador auditor larry pm reglas automatizaciones' },
+  { cat: 'integraciones', label: 'Conexiones', syn: 'remote movil github docker sandboxes dokploy cloudflare inbox' },
+  { cat: 'extensiones', label: 'Extensiones', syn: 'skills plugins mcp capacidades' },
+  { cat: 'datos', label: 'Privacidad y diagnóstico', syn: 'local diagnostico logs soporte' },
+  { cat: 'acerca', label: 'Acerca de Filigranas', syn: 'version actualizaciones' },
 ];
 
+function formatShortcut(k: FocusShortcut): string {
+  return `${k.meta ? '⌘' : ''}${k.ctrl ? '⌃' : ''}${k.alt ? '⌥' : ''}${k.shift ? '⇧' : ''}${k.key === 'enter' ? '↩' : k.key.toUpperCase()}`;
+}
+
 export const AjustesView: Component = () => {
-  const [search, setSearch] = createSignal('');
+  const [capturingFocusKey, setCapturingFocusKey] = createSignal(false);
   const [newIdea, setNewIdea] = createSignal('');
 
-  const matchingGroups = createMemo(() => {
-    const q = search().trim().toLowerCase();
-    if (!q) return new Set(SETTINGS_SEARCH_INDEX.map((s) => s.group));
-    const hits = SETTINGS_SEARCH_INDEX.filter(
-      (entry) =>
-        entry.title.toLowerCase().includes(q) ||
-        entry.keywords.some((k) => k.includes(q)),
-    );
-    return new Set(hits.map((h) => h.group));
+  const activeProjectName = createMemo(
+    () => appState.projects.find((p) => p.path === appState.activeProject)?.name ?? 'este proyecto',
+  );
+
+  // Captura interactiva del atajo de Focus (evolucion3.js §19)
+  const onKeyCapture = (e: KeyboardEvent) => {
+    if (!capturingFocusKey()) return;
+    if (['Shift', 'Meta', 'Control', 'Alt'].includes(e.key)) return;
+    e.preventDefault();
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape') {
+      setCapturingFocusKey(false);
+      return;
+    }
+    if (!(e.metaKey || e.ctrlKey || e.altKey)) {
+      appActions.pushToast('Usa al menos ⌘, ⌃ o ⌥ para no chocar con la escritura', 'warn');
+      return;
+    }
+    const next: FocusShortcut = {
+      meta: e.metaKey,
+      ctrl: e.ctrlKey,
+      alt: e.altKey,
+      shift: e.shiftKey,
+      key: e.key.toLowerCase(),
+    };
+    appActions.setFocusKey(next);
+    setCapturingFocusKey(false);
+    appActions.pushToast(`Atajo de Focus · ${formatShortcut(next)}`, 'ok');
+  };
+
+  if (typeof window !== 'undefined') {
+    window.addEventListener('keydown', onKeyCapture, true);
+    onCleanup(() => window.removeEventListener('keydown', onKeyCapture, true));
+  }
+
+  const cats: SettingsCatDef[] = [
+    { id: 'resumen', label: 'Resumen', icon: 'home', scope: null, status: () => ({ text: '', led: 'off' }) },
+    {
+      id: 'apariencia',
+      label: 'Aspecto',
+      icon: 'sun',
+      scope: 'tu',
+      status: () => ({ text: `${THEME_LABELS[appState.theme]} · Contraluz VI`, led: 'off' }),
+    },
+    {
+      id: 'movimiento',
+      label: 'Movimiento y sonido',
+      icon: 'wave',
+      scope: 'tu',
+      status: () => ({
+        text: appState.calma
+          ? 'Calma activa'
+          : `${appState.tempoPref} · ${appState.soundEnabled ? 'sonido activo' : 'sin sonido'}`,
+        led: appState.calma ? 'tool' : 'off',
+      }),
+    },
+    {
+      id: 'atajos',
+      label: 'Workspace y teclado',
+      icon: 'keyboard',
+      scope: 'tu',
+      status: () => ({
+        text: `Focus ${formatShortcut(appState.focusKey)} · ${appState.consoleMode === 'cinta' ? 'Cinta' : 'Consola'} · ${appState.autoComp ? 'adaptativa' : 'fijada'}`,
+        led: 'off',
+      }),
+    },
+    {
+      id: 'proveedores',
+      label: 'Proveedores y Jev',
+      icon: 'key',
+      scope: 'agentes',
+      status: () => {
+        const ok = appState.providersHealth.filter((p) => p.connected).length;
+        const total = appState.providersHealth.length;
+        return {
+          text: total > 0 ? `${ok}/${total} conectados · Jev observe_only` : 'Sin comprobar · Jev observe_only',
+          led: total === 0 ? 'off' : ok > 0 ? 'ok' : 'bad',
+        };
+      },
+    },
+    {
+      id: 'roles',
+      label: 'Equipo y permisos',
+      icon: 'shield',
+      scope: 'proyecto',
+      status: () => ({
+        text: `Automatizaciones ${appState.autoPaused ? 'en pausa' : 'activas'}`,
+        led: appState.autoPaused ? 'dec' : 'ok',
+      }),
+    },
+    {
+      id: 'integraciones',
+      label: 'Conexiones',
+      icon: 'globe',
+      scope: 'conexiones',
+      status: () => ({
+        text: `Remote ${appState.remoteStatus?.running ? 'activo' : 'apagado'} · Sandboxes ${appState.sandboxDiagnostics?.available ? 'ok' : 'sin comprobar'}`,
+        led: appState.sandboxDiagnostics?.available ? 'ok' : 'off',
+      }),
+    },
+    {
+      id: 'extensiones',
+      label: 'Extensiones',
+      icon: 'puzzle',
+      scope: 'conexiones',
+      status: () => ({ text: 'Skills y MCP locales', led: 'off' }),
+    },
+    {
+      id: 'datos',
+      label: 'Privacidad y diagnóstico',
+      icon: 'lock',
+      scope: 'sistema',
+      status: () => ({ text: 'Nada sale de este equipo', led: 'ok' }),
+    },
+    {
+      id: 'acerca',
+      label: 'Acerca de Filigranas',
+      icon: 'info',
+      scope: 'sistema',
+      status: () => ({ text: 'Filigranas 2.0 · Contraluz VI', led: 'off' }),
+    },
+  ];
+
+  const searchHits = createMemo(() => {
+    const q = appState.settingsQuery.trim().toLowerCase();
+    if (!q) return [];
+    const words = q.split(/\s+/).filter((w) => w.length > 1);
+    return SYNONYM_INDEX.filter((item) => {
+      const hay = `${item.label} ${item.syn}`.toLowerCase();
+      return words.every((w) => hay.includes(w));
+    });
   });
 
+  const scopeText = (scope: ScopeId) =>
+    scope === 'proyecto' ? `Proyecto · ${activeProjectName()}` : SCOPE_LABELS[scope];
+
+  const activeCat = createMemo(() => cats.find((c) => c.id === appState.settingsCat) ?? cats[0]);
+
+  const topChips: { cat: SettingsCatId; label: string }[] = [
+    { cat: 'apariencia', label: 'Tema' },
+    { cat: 'movimiento', label: 'Calma' },
+    { cat: 'atajos', label: 'Focus' },
+    { cat: 'movimiento', label: 'Sonido' },
+    { cat: 'roles', label: 'Roles' },
+    { cat: 'integraciones', label: 'Remote' },
+    { cat: 'proveedores', label: 'Proveedores' },
+  ];
+
+  const renderHeader = (subtitle: string) => (
+    <header class="e3s-head">
+      <div>
+        <h1>{activeCat().label}</h1>
+        <Show when={subtitle}>
+          <p>{subtitle}</p>
+        </Show>
+      </div>
+      <Show when={activeCat().scope}>
+        {(sc) => <span class="e3s-scope">{scopeText(sc())}</span>}
+      </Show>
+    </header>
+  );
+
   return (
-    <section class="view ajustes-view" aria-label="Ajustes">
-      <header class="view-head">
-        <div>
-          <h1>Ajustes</h1>
-          <p class="muted">Preferencias persistentes (esquema v1), apariencia Contraluz VI y salud del núcleo.</p>
-        </div>
-        <div>
-          <label class="sr" for="settings-search">Buscar ajustes</label>
+    <section class="e3s-layout" aria-label="Ajustes">
+      {/* Explorador lateral agrupado por alcance + búsqueda con sinónimos */}
+      <aside class="e3s-nav" aria-label="Categorías de ajustes">
+        <div class="e3s-q">
+          <Icon name="search" size={13} />
           <input
-            id="settings-search"
             type="search"
-            class="field-input"
-            placeholder="Buscar ajustes (tema, calma, jev, foco…)"
-            value={search()}
-            onInput={(e) => setSearch(e.currentTarget.value)}
+            value={appState.settingsQuery}
+            placeholder="Buscar: oscuro, sonido, permisos…"
+            aria-label="Buscar ajustes"
+            onInput={(e) => appActions.setSettingsQuery(e.currentTarget.value)}
           />
         </div>
-      </header>
 
-      <div class="stack-md">
-        <Show when={matchingGroups().has('apariencia')}>
-          <article class="panel4">
-            <div class="p4-lcd">
-              <span>CONTRALUZ VI · INSTRUMENTO</span>
-              <span>
-                TEMA: {appState.theme.toUpperCase()} · RITMO: {appState.tempo.toUpperCase()} · CALMA: {appState.calma ? 'ON' : 'OFF'}
-              </span>
-            </div>
-            <div class="theme-grid">
-              <For each={THEMES}>
-                {(th) => (
-                  <button
-                    type="button"
-                    class={`theme-card ${appState.theme === th.id ? 'on' : ''}`}
-                    aria-pressed={appState.theme === th.id}
-                    onClick={() => appActions.setTheme(th.id)}
-                  >
-                    <span class="theme-swatch" style={{ background: th.swatch }} aria-hidden="true" />
-                    <strong>{th.name}</strong>
-                    <span class="muted">{th.desc}</span>
-                  </button>
+        <Show
+          when={appState.settingsQuery.trim().length > 0}
+          fallback={
+            <>
+              <button
+                type="button"
+                class={`e3s-row ${appState.settingsCat === 'resumen' ? 'sel' : ''}`}
+                onClick={() => appActions.setSettingsCat('resumen')}
+              >
+                <Icon name="home" size={14} />
+                <span class="lbl">Resumen</span>
+              </button>
+              <For each={(['tu', 'agentes', 'proyecto', 'conexiones', 'sistema'] as ScopeId[])}>
+                {(sc) => (
+                  <>
+                    <div class="e3s-g">{scopeText(sc)}</div>
+                    <For each={cats.filter((c) => c.scope === sc)}>
+                      {(c) => {
+                        const st = () => c.status();
+                        return (
+                          <button
+                            type="button"
+                            class={`e3s-row ${appState.settingsCat === c.id ? 'sel' : ''}`}
+                            onClick={() => appActions.setSettingsCat(c.id)}
+                          >
+                            <Icon name={c.icon} size={14} />
+                            <span class="lbl">{c.label}</span>
+                            <span class={`e3s-led ${st().led}`} aria-hidden="true" />
+                          </button>
+                        );
+                      }}
+                    </For>
+                  </>
                 )}
               </For>
-            </div>
-
-            <div class="pref-list">
-              <div class="pref-row">
-                <div>
-                  <strong>Modo Calma</strong>
-                  <p class="muted">Desactiva grano, textura y movimientos ambientales (`prefers-reduced-motion`).</p>
-                </div>
+            </>
+          }
+        >
+          <Show
+            when={searchHits().length > 0}
+            fallback={
+              <p class="muted" style={{ padding: '8px', 'font-size': '12px' }}>
+                Nada coincide con «{appState.settingsQuery}». Prueba «calma», «focus», «tema» o «remote».
+              </p>
+            }
+          >
+            <For each={searchHits()}>
+              {(hit) => (
                 <button
                   type="button"
-                  role="switch"
-                  aria-checked={appState.calma}
-                  aria-label="Alternar modo Calma"
-                  class={`rocker ${appState.calma ? 'on' : ''}`}
-                  onClick={() => appActions.setCalma(!appState.calma)}
+                  class="e3s-row"
+                  onClick={() => {
+                    appActions.setSettingsCat(hit.cat, hit.label);
+                    appActions.setSettingsQuery('');
+                  }}
                 >
-                  <span class="rk-led" />
-                  <span class="rk-paddle" />
+                  <span class="lbl">{hit.label}</span>
                 </button>
-              </div>
-
-              <div class="pref-row">
-                <div>
-                  <strong>Ritmo visual</strong>
-                  <p class="muted">Orgánico anima las transiciones; Instrumental prioriza respuesta inmediata.</p>
-                </div>
-                <div class="seg">
-                  <button
-                    type="button"
-                    class={appState.tempo === 'organico' ? 'on' : ''}
-                    onClick={() => appActions.setTempo('organico')}
-                  >
-                    Orgánico
-                  </button>
-                  <button
-                    type="button"
-                    class={appState.tempo === 'instrumental' ? 'on' : ''}
-                    onClick={() => appActions.setTempo('instrumental')}
-                  >
-                    Instrumental
-                  </button>
-                </div>
-              </div>
-            </div>
-          </article>
+              )}
+            </For>
+          </Show>
         </Show>
+      </aside>
 
-        <Show when={matchingGroups().has('espacio')}>
-          <article class="card">
-            <div class="card-head">
-              <span class="card-kicker mono">ESPACIO DE TRABAJO</span>
-            </div>
-            <div class="pref-list">
-              <label class="pref-row">
-                <div>
-                  <strong>Modo Focus</strong>
-                  <p class="muted">Oculta el explorador lateral para concentrar toda la atención en el diálogo.</p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={appState.focusMode}
-                  onChange={(e) => appActions.setFocusMode(e.currentTarget.checked)}
-                />
-              </label>
-
-              <label class="pref-row">
-                <div>
-                  <strong>Consola inferior desplegada</strong>
-                  <p class="muted">Terminal xterm.js persistente, Servicios, Problemas y EQUIPO (solo lectura).</p>
-                </div>
-                <input
-                  type="checkbox"
-                  checked={appState.consoleOpen}
-                  onChange={(e) => appActions.setConsole(e.currentTarget.checked)}
-                />
-              </label>
-            </div>
-          </article>
-        </Show>
-
-        <Show when={matchingGroups().has('motores')}>
-          <article class="card">
-            <div class="card-head">
-              <span class="card-kicker mono">MOTORES Y PROVEEDORES ({appState.providersHealth.length})</span>
-            </div>
-            <Show
-              when={appState.providersHealth.length > 0}
-              fallback={<p class="muted">Sin datos de proveedores aún.</p>}
-            >
-              <div class="stack-sm">
-                <For each={appState.providersHealth}>
-                  {(prov) => (
-                    <div class="attn-row">
-                      <span class={`led ${prov.connected ? 'ok' : prov.connected === false ? 'bad' : ''}`} />
-                      <div class="attn-text">
-                        <strong>{prov.id}</strong>
-                        <span class="muted">{prov.message || (prov.connected ? 'Conectado' : 'Sin verificar')}</span>
-                      </div>
-                      <Show when={prov.quotaModel}>
-                        <span class="mono muted">{prov.quotaModel}</span>
-                      </Show>
+      {/* Contenido de la sección activa */}
+      <div class="e3s-main">
+        <div class={`e3s-in ${appState.settingsCat === 'resumen' ? 'e3s-wide' : ''}`}>
+          <Switch>
+            {/* ═══ RESUMEN ═══ */}
+            <Match when={appState.settingsCat === 'resumen'}>
+              <header class="e3s-hero">
+                <h1>Ajustes</h1>
+                <p>
+                  Ordenados por lo que quieres cambiar. Los de <strong>Tú</strong> viajan contigo; los de{' '}
+                  <strong>Proyecto</strong> solo afectan a {activeProjectName()}.
+                </p>
+                <div class="e3s-chips">
+                  <span>Lo más buscado</span>
+                  <For each={topChips}>
+                    {(ch) => (
                       <button
                         type="button"
-                        class="btn"
-                        onClick={() => void appActions.probeProvider(prov.id)}
+                        class="chip"
+                        onClick={() => appActions.setSettingsCat(ch.cat, ch.label)}
                       >
-                        Comprobar
+                        {ch.label}
                       </button>
-                    </div>
-                  )}
+                    )}
+                  </For>
+                </div>
+              </header>
+
+              <div class="e3s-board">
+                <For each={cats.filter((c) => c.id !== 'resumen')}>
+                  {(c) => {
+                    const st = () => c.status();
+                    return (
+                      <article class="e3s-card">
+                        <button
+                          type="button"
+                          class="e3s-open"
+                          onClick={() => appActions.setSettingsCat(c.id)}
+                        >
+                          <Icon name={c.icon} size={15} />
+                          <b>{c.label}</b>
+                          <Icon name="chev" size={12} />
+                        </button>
+                        <div class="e3s-lcd mono">
+                          <span class={`e3s-led ${st().led}`} aria-hidden="true" />
+                          <span>{st().text}</span>
+                        </div>
+
+                        <Show when={c.id === 'apariencia'}>
+                          <div class="e3s-quick">
+                            <div class="seg">
+                              {(['light', 'dark', 'amoled'] as ThemeId[]).map((th) => (
+                                <button
+                                  type="button"
+                                  class={appState.theme === th ? 'on' : ''}
+                                  onClick={() => appActions.setTheme(th)}
+                                >
+                                  {th === 'light' ? 'Claro' : th === 'dark' ? 'Grafito' : 'Negro'}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                        </Show>
+
+                        <Show when={c.id === 'movimiento'}>
+                          <div class="e3s-quick">
+                            <button
+                              type="button"
+                              class={`btn sm ${appState.calma ? 'primary' : ''}`}
+                              onClick={() => appActions.setCalma(!appState.calma)}
+                            >
+                              Calma: {appState.calma ? 'ON' : 'OFF'}
+                            </button>
+                            <button
+                              type="button"
+                              class={`btn sm ${appState.soundEnabled ? 'primary' : ''}`}
+                              onClick={() => appActions.setSoundEnabled(!appState.soundEnabled)}
+                            >
+                              Sonido: {appState.soundEnabled ? 'ON' : 'OFF'}
+                            </button>
+                          </div>
+                        </Show>
+
+                        <Show when={c.id === 'atajos'}>
+                          <div class="e3s-quick">
+                            <button
+                              type="button"
+                              class="btn sm"
+                              onClick={() => appActions.setSettingsCat('atajos', 'Focus')}
+                            >
+                              Focus {formatShortcut(appState.focusKey)}
+                            </button>
+                            <button
+                              type="button"
+                              class={`btn sm ${appState.autoComp ? 'primary' : ''}`}
+                              onClick={() => appActions.toggleAutoComp()}
+                            >
+                              Adaptativa: {appState.autoComp ? 'ON' : 'OFF'}
+                            </button>
+                          </div>
+                        </Show>
+
+                        <Show when={c.id === 'roles'}>
+                          <div class="e3s-quick">
+                            <button
+                              type="button"
+                              class="btn sm"
+                              onClick={() => appActions.toggleAutoPaused()}
+                            >
+                              {appState.autoPaused ? 'Reanudar automatizaciones' : 'Pausar automatizaciones'}
+                            </button>
+                          </div>
+                        </Show>
+                      </article>
+                    );
+                  }}
                 </For>
               </div>
-            </Show>
-          </article>
-        </Show>
+            </Match>
 
-        <Show when={matchingGroups().has('seguridad') || matchingGroups().has('diagnostico')}>
-          <article class="card">
-            <div class="card-head">
-              <span class="card-kicker mono">ENTORNO, SANDBOXES, REMOTE, CLOUD Y BANDEJA</span>
-              <button type="button" class="btn" onClick={() => void appActions.checkUpdates()}>
-                Buscar actualizaciones
-              </button>
-            </div>
-            <div class="stack-sm">
-              <div class="attn-row">
-                <span class={`led ${appState.sandboxDiagnostics?.available ? 'ok' : ''}`} />
-                <div class="attn-text">
-                  <strong>Docker Sandboxes (sbx)</strong>
-                  <span class="muted">
-                    {appState.sandboxDiagnostics?.available
-                      ? `Disponible (${appState.sandboxDiagnostics.version ?? 'sbx'})`
-                      : appState.sandboxDiagnostics?.reason ?? 'No detectado'}
-                  </span>
+            {/* ═══ ASPECTO ═══ */}
+            <Match when={appState.settingsCat === 'apariencia'}>
+              {renderHeader('Cómo se ve Filigranas. Se aplica al instante.')}
+              <div class={`panel4 amp ${appState.settingsHighlight === 'Tema' ? 'e3s-hl' : ''}`}>
+                <span class="p4-screw a" aria-hidden="true" />
+                <span class="p4-screw b" aria-hidden="true" />
+                <span class="p4-screw c" aria-hidden="true" />
+                <span class="p4-screw d" aria-hidden="true" />
+                <div class="amp-plate">
+                  <span>Tema · Contraluz VI</span>
+                  <span class="mono">{THEME_LABELS[appState.theme].toUpperCase()}</span>
                 </div>
-              </div>
-              <div class="attn-row">
-                <span class={`led ${appState.remoteStatus?.running ? 'ok' : ''}`} />
-                <div class="attn-text">
-                  <strong>Remote Pairing</strong>
-                  <span class="muted">
-                    {appState.remoteStatus?.running
-                      ? `Activo en ${appState.remoteStatus.addr ?? 'local'}`
-                      : 'Inactivo'}
-                  </span>
-                </div>
-              </div>
-            </div>
-
-            <form
-              class="form-row"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (!newIdea().trim()) return;
-                void appActions.createInboxIdea(newIdea());
-                setNewIdea('');
-              }}
-            >
-              <label class="sr" for="inbox-idea-input">Nueva idea en bandeja</label>
-              <input
-                id="inbox-idea-input"
-                type="text"
-                class="field-input grow"
-                placeholder="Anotar idea rápida en la bandeja del proyecto…"
-                value={newIdea()}
-                onInput={(e) => setNewIdea(e.currentTarget.value)}
-              />
-              <button type="submit" class="btn">Anotar</button>
-            </form>
-            <Show when={appState.inboxItems.length > 0}>
-              <div class="stack-sm">
-                <For each={appState.inboxItems.slice(0, 5)}>
-                  {(it) => (
-                    <div class="attn-row">
-                      <span class="attn-text">
-                        <strong>{it.title}</strong>
+                <div class="theme-cards" style={{ 'margin-top': '12px' }}>
+                  {(['light', 'dark', 'amoled'] as ThemeId[]).map((th) => (
+                    <button
+                      type="button"
+                      class={`theme-card ${appState.theme === th ? 'on' : ''}`}
+                      onClick={() => appActions.setTheme(th)}
+                    >
+                      <strong>{THEME_LABELS[th]}</strong>
+                      <span class="muted">
+                        {th === 'light'
+                          ? 'Papel mineral #F3F2EE'
+                          : th === 'dark'
+                            ? 'Grafito #18181A'
+                            : 'Negro profundo OLED #0A0A0B'}
                       </span>
-                      <button
-                        type="button"
-                        class="btn"
-                        onClick={() => void appActions.promoteInboxIdea(it.id)}
-                      >
-                        Promover a Flow
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p class="muted" style={{ 'margin-top': '14px', 'font-size': '12px' }}>
+                ¿Buscas <strong>Calma</strong>? Está en{' '}
+                <button
+                  type="button"
+                  class="btn-link"
+                  onClick={() => appActions.setSettingsCat('movimiento', 'Calma')}
+                >
+                  Movimiento y sonido
+                </button>
+                , porque reduce movimiento, no color.
+              </p>
+            </Match>
+
+            {/* ═══ MOVIMIENTO Y SONIDO ═══ */}
+            <Match when={appState.settingsCat === 'movimiento'}>
+              {renderHeader('Cuánto se mueve y suena. El sonido nunca empieza solo.')}
+              <div class="panel4 amp">
+                <span class="p4-screw a" aria-hidden="true" />
+                <span class="p4-screw b" aria-hidden="true" />
+                <span class="p4-screw c" aria-hidden="true" />
+                <span class="p4-screw d" aria-hidden="true" />
+                <div class="amp-plate">
+                  <span>Calma y sonido</span>
+                  <span class="mono">{appState.calma ? 'CALMA' : 'ACTIVO'}</span>
+                </div>
+                <div style={{ display: 'flex', gap: '20px', 'margin-top': '14px', 'flex-wrap': 'wrap' }}>
+                  <button
+                    type="button"
+                    class={`btn ${appState.calma ? 'primary' : ''}`}
+                    onClick={() => appActions.setCalma(!appState.calma)}
+                  >
+                    Calma (reducir movimiento): {appState.calma ? 'Activada' : 'Desactivada'}
+                  </button>
+                  <button
+                    type="button"
+                    class={`btn ${appState.soundEnabled ? 'primary' : ''}`}
+                    onClick={() => appActions.setSoundEnabled(!appState.soundEnabled)}
+                  >
+                    Sonido táctil: {appState.soundEnabled ? 'Activado' : 'Silencio'}
+                  </button>
+                </div>
+              </div>
+            </Match>
+
+            {/* ═══ WORKSPACE Y TECLADO (Ritmo + Focus + Consola/Cinta + Atajos) ═══ */}
+            <Match when={appState.settingsCat === 'atajos'}>
+              {renderHeader('Cómo se organiza el Workspace y cómo llegas a cada cosa con el teclado.')}
+              <div class={`panel4 amp ${appState.settingsHighlight === 'Focus' ? 'e3s-hl' : ''}`}>
+                <span class="p4-screw a" aria-hidden="true" />
+                <span class="p4-screw b" aria-hidden="true" />
+                <span class="p4-screw c" aria-hidden="true" />
+                <span class="p4-screw d" aria-hidden="true" />
+                <div class="amp-plate">
+                  <span>Ritmo</span>
+                  <span class="mono">{(appState.calma ? 'instrumental' : appState.tempoPref).toUpperCase()}</span>
+                </div>
+                <div class="e3-rsel" role="radiogroup" aria-label="Ritmo de la interfaz">
+                  {(
+                    [
+                      ['auto', 'Según cómo trabajes'],
+                      ['ceremonial', 'Ceremonial'],
+                      ['instrumental', 'Instrumental'],
+                    ] as [TempoPref, string][]
+                  ).map(([k, lbl]) => (
+                    <button
+                      type="button"
+                      role="radio"
+                      aria-checked={appState.tempoPref === k}
+                      class={appState.tempoPref === k ? 'on' : ''}
+                      onClick={() => appActions.setTempoPref(k)}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
+                <div class="amp-plate" style={{ 'margin-top': '14px' }}>
+                  <span>Focus</span>
+                  <span class="mono">{formatShortcut(appState.focusKey)}</span>
+                </div>
+                <p class="muted" style={{ margin: '8px 0 10px', 'font-size': '12px' }}>
+                  Reorganiza el Workspace para una sesión larga: repliega la navegación, reduce la consola a Cinta y
+                  retiene avisos no esenciales hasta que salgas.
+                </p>
+                <div style={{ display: 'flex', gap: '8px', 'flex-wrap': 'wrap' }}>
+                  <button
+                    type="button"
+                    class={`btn ${capturingFocusKey() ? 'primary' : ''}`}
+                    onClick={() => setCapturingFocusKey(!capturingFocusKey())}
+                  >
+                    {capturingFocusKey() ? 'Pulsa la combinación… (Esc cancela)' : 'Cambiar atajo de Focus'}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn"
+                    onClick={() => appActions.toggleAutoComp()}
+                  >
+                    Composición adaptativa: {appState.autoComp ? 'ON' : 'OFF'}
+                  </button>
+                  <div class="seg" role="radiogroup" aria-label="Consola inferior">
+                    <button
+                      type="button"
+                      class={appState.consoleMode === 'consola' ? 'on' : ''}
+                      onClick={() => appActions.setConsoleMode('consola')}
+                    >
+                      Consola
+                    </button>
+                    <button
+                      type="button"
+                      class={appState.consoleMode === 'cinta' ? 'on' : ''}
+                      onClick={() => appActions.setConsoleMode('cinta')}
+                    >
+                      Cinta
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="card" style={{ 'margin-top': '16px' }}>
+                <div class="card-kicker mono" style={{ 'margin-bottom': '10px' }}>ATAJOS DE TECLADO</div>
+                <div class="e3s-keys">
+                  <section>
+                    <h4>Moverte</h4>
+                    <div class="e3s-k"><span>Paleta de comandos</span><kbd class="kbd">⌘K</kbd></div>
+                    <div class="e3s-k"><span>Inicio · Workbench · Flow · Brain</span><kbd class="kbd">⌘1 – ⌘4</kbd></div>
+                    <div class="e3s-k"><span>Ajustes</span><kbd class="kbd">⌘,</kbd></div>
+                  </section>
+                  <section>
+                    <h4>Workspace</h4>
+                    <div class="e3s-k"><span>Focus</span><kbd class="kbd">{formatShortcut(appState.focusKey)}</kbd></div>
+                    <div class="e3s-k"><span>Consola / Terminal</span><kbd class="kbd">⌘J</kbd></div>
+                    <div class="e3s-k"><span>Pulso · intervención</span><kbd class="kbd">⌘.</kbd></div>
+                    <div class="e3s-k"><span>Composiciones</span><kbd class="kbd">⌥1 – ⌥5</kbd></div>
+                    <div class="e3s-k"><span>Último cajón de consola</span><kbd class="kbd">⌃`</kbd></div>
+                  </section>
+                </div>
+                <p class="muted" style={{ 'margin-top': '10px', 'font-size': '11.5px' }}>
+                  Aprobar un permiso no tiene atajo global. Monaco, el terminal y el IME tienen prioridad dentro de su área.
+                </p>
+              </div>
+            </Match>
+
+            {/* ═══ PROVEEDORES Y JEV ═══ */}
+            <Match when={appState.settingsCat === 'proveedores'}>
+              {renderHeader('Con quién trabajan tus agentes. Las credenciales nunca entran en prompts ni Brain.')}
+              <div class="stack-sm">
+                <div class="row-actions">
+                  <button type="button" class="btn primary" onClick={() => void appActions.loadProvidersAndJev()}>
+                    Comprobar proveedores
+                  </button>
+                </div>
+                <For each={appState.providersHealth}>
+                  {(p) => (
+                    <div class="card" style={{ display: 'flex', 'align-items': 'center', gap: '12px' }}>
+                      <ProviderLogo provider={p.id} size={18} />
+                      <div style={{ flex: 1 }}>
+                        <strong style={{ 'text-transform': 'capitalize' }}>{p.id}</strong>
+                        <p class="muted" style={{ margin: 0, 'font-size': '12px' }}>{p.message || 'Disponible'}</p>
+                      </div>
+                      <button type="button" class="btn sm" onClick={() => void appActions.probeProvider(p.id)}>
+                        Probar
                       </button>
+                      <span class={`led ${p.connected ? 'ok' : 'bad'}`} />
                     </div>
                   )}
                 </For>
+                <div class="card">
+                  <div class="card-kicker mono">JEV · MODO {appState.jevMode.toUpperCase()}</div>
+                  <p class="muted" style={{ margin: '6px 0 0', 'font-size': '12px' }}>
+                    Superficie preparada para H3 en modo estrictamente pasivo (solo observación).
+                  </p>
+                </div>
               </div>
-            </Show>
-          </article>
-        </Show>
+            </Match>
 
-        <Show when={matchingGroups().has('orquestacion') || matchingGroups().has('diagnostico')}>
-          <article class="card">
-            <div class="card-head">
-              <span class="card-kicker mono">ORQUESTACIÓN JEV & DIAGNÓSTICO (H2)</span>
-              <span class="mono badge">{appState.jevMode}</span>
-            </div>
-            <p class="muted">
-              Superficies de H3 preparadas en modo <strong>solo lectura</strong> (`observe_only`). Decisiones registradas:{' '}
-              <strong>{appState.jevDecisions.length}</strong> · Manifiestos de contexto:{' '}
-              <strong>{appState.contextManifests.length}</strong>.
-            </p>
-            <p class="muted mono">
-              Motor frontend: SolidJS 1.9 (sin especimen.js ni puente legacy) · Semáforo macOS: 48 pt · Contratos IPC: 359/359.
-            </p>
-          </article>
-        </Show>
+            {/* ═══ EQUIPO Y PERMISOS ═══ */}
+            <Match when={appState.settingsCat === 'roles'}>
+              {renderHeader(`Quién puede hacer qué en ${activeProjectName()}. Subir un permiso pide confirmación.`)}
+              <div class="card">
+                <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
+                  <div>
+                    <strong>Automatizaciones del proyecto</strong>
+                    <p class="muted" style={{ margin: '2px 0 0', 'font-size': '12px' }}>
+                      Revisiones programadas y sincronización automática en {activeProjectName()}.
+                    </p>
+                  </div>
+                  <button type="button" class="btn" onClick={() => appActions.toggleAutoPaused()}>
+                    {appState.autoPaused ? 'Reanudar' : 'Pausar'}
+                  </button>
+                </div>
+              </div>
+            </Match>
+
+            {/* ═══ CONEXIONES (Remote, Sandboxes, Inbox) ═══ */}
+            <Match when={appState.settingsCat === 'integraciones'}>
+              {renderHeader('Todo lo que actúa fuera de esta ventana.')}
+              <div class="two-col">
+                <article class="card">
+                  <div class="card-kicker mono">DOCKER SANDBOXES</div>
+                  <p class="muted" style={{ 'font-size': '12px' }}>
+                    Estado: {appState.sandboxDiagnostics?.available ? 'Disponible' : 'Sin comprobar'}
+                  </p>
+                  <button type="button" class="btn" onClick={() => void appActions.loadProvidersAndJev()}>
+                    Comprobar entorno
+                  </button>
+                </article>
+                <article class="card">
+                  <div class="card-kicker mono">REMOTE PAIRING</div>
+                  <p class="muted" style={{ 'font-size': '12px' }}>
+                    Servidor remoto: {appState.remoteStatus?.running ? 'Activo' : 'Detenido'}
+                  </p>
+                  <button type="button" class="btn" onClick={() => void appActions.loadProvidersAndJev()}>
+                    Actualizar estado
+                  </button>
+                </article>
+              </div>
+              <article class="card" style={{ 'margin-top': '14px' }}>
+                <div class="card-kicker mono">INBOX DE IDEAS ({appState.inboxItems.length})</div>
+                <form
+                  style={{ display: 'flex', gap: '8px', 'margin-top': '8px' }}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newIdea().trim()) return;
+                    void appActions.createInboxIdea(newIdea().trim());
+                    setNewIdea('');
+                  }}
+                >
+                  <input
+                    class="field-input"
+                    style={{ flex: 1 }}
+                    value={newIdea()}
+                    placeholder="Anotar idea rápida para el proyecto…"
+                    onInput={(e) => setNewIdea(e.currentTarget.value)}
+                  />
+                  <button type="submit" class="btn primary">Guardar</button>
+                </form>
+              </article>
+            </Match>
+
+            {/* ═══ EXTENSIONES ═══ */}
+            <Match when={appState.settingsCat === 'extensiones'}>
+              {renderHeader('Capacidades que los agentes cargan solo cuando la tarea las necesita.')}
+              <div class="card">
+                <p class="muted" style={{ margin: 0, 'font-size': '12.5px' }}>
+                  Skills y servidores MCP locales configurados en tu espacio de trabajo.
+                </p>
+              </div>
+            </Match>
+
+            {/* ═══ PRIVACIDAD Y DIAGNÓSTICO ═══ */}
+            <Match when={appState.settingsCat === 'datos'}>
+              {renderHeader('Local. Nada sale de este equipo sin que lo exportes tú.')}
+              <div class="card">
+                <p class="muted" style={{ margin: 0, 'font-size': '12.5px' }}>
+                  Toda la persistencia (sesiones, Brain, preferencias y reglas) se almacena localmente en SQLite y
+                  localStorage de este equipo.
+                </p>
+              </div>
+            </Match>
+
+            {/* ═══ ACERCA DE FILIGRANAS ═══ */}
+            <Match when={appState.settingsCat === 'acerca'}>
+              {renderHeader('Filigranas 2.0 · Contraluz VI sobre SolidJS.')}
+              <div class="card">
+                <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
+                  <div>
+                    <strong>Filigranas IDE</strong>
+                    <p class="muted" style={{ margin: '2px 0 0', 'font-size': '12px' }}>
+                      Arquitectura SolidJS + Tauri IPC tipado · Identidad oficial Contraluz VI.
+                    </p>
+                  </div>
+                  <button type="button" class="btn" onClick={() => void appActions.checkUpdates()}>
+                    Comprobar actualizaciones
+                  </button>
+                </div>
+              </div>
+            </Match>
+          </Switch>
+        </div>
       </div>
     </section>
   );

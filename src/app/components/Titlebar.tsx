@@ -118,16 +118,17 @@ export const Titlebar: Component = () => {
           </button>
         </Show>
 
-        <button
-          type="button"
-          class={`tb-btn ${appState.focusMode ? 'on' : ''}`}
-          onClick={() => appActions.toggleFocusMode()}
-          aria-pressed={appState.focusMode}
-          title="Alternar modo Focus (⌘⇧F)"
-        >
-          <Icon name="focus" size={14} />
-          <span>Focus</span>
-        </button>
+        <Show when={appState.destination === 'workbench' && appState.focusMode}>
+          <button
+            type="button"
+            class="tb-btn on"
+            onClick={() => appActions.setFocusMode(false)}
+            title="Salir de Focus (Esc)"
+          >
+            <Icon name="focus" size={14} />
+            <span>Salir de Focus</span>
+          </button>
+        </Show>
       </div>
     </header>
   );

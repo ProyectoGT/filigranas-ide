@@ -42,7 +42,7 @@ export const Sidebar: Component = () => {
   });
 
   return (
-    <aside class="sidebar glass" aria-label="Explorador contextual" hidden={appState.focusMode || appState.destination === 'inicio'}>
+    <aside class="sidebar glass" aria-label="Explorador contextual" hidden={appState.focusMode || appState.destination === 'inicio' || appState.destination === 'ajustes'}>
       <div class="sb-head">
         <span class="sb-title">
           {appState.destination === 'workbench'
