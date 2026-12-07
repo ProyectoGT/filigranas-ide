@@ -3625,3 +3625,265 @@ svg.flow {
     border-bottom: 1px solid var(--hair-soft);
   }
 }
+
+/* ═══ Brain · Atlas circular de 6 constelaciones (contraluz.css L1513-1553) ═══ */
+.brain-split.is-atlas {
+  grid-template-columns: minmax(0, 1fr) 390px;
+}
+
+.brain-list-pane.atlaspane {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.atlas-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(70% 70% at 50% 50%, color-mix(in srgb, var(--paper) 80%, transparent), transparent);
+}
+
+svg.atlas {
+  flex: 1;
+  min-height: 360px;
+  width: 100%;
+  font-family: var(--sans);
+}
+
+.at-orb {
+  fill: none;
+  stroke: var(--t1);
+  stroke-width: 0.5;
+  stroke-dasharray: 1 3;
+  opacity: 0.4;
+}
+
+.at-orb.outer {
+  stroke-dasharray: none;
+  opacity: 0.5;
+}
+
+.at-mer {
+  stroke: var(--t1);
+  stroke-width: 0.4;
+  opacity: 0.25;
+}
+
+.at-tick {
+  stroke: var(--t1);
+  stroke-width: 0.5;
+  opacity: 0.45;
+}
+
+.at-sect {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  fill: var(--t3);
+}
+
+.at-edge {
+  fill: none;
+  stroke: var(--t1);
+  stroke-width: 0.7;
+  opacity: 0.2;
+}
+
+.at-edge.hl {
+  opacity: 0.95;
+  stroke-width: 1.3;
+}
+
+.at-edge.sup {
+  stroke-dasharray: 3 3;
+}
+
+.at-node {
+  cursor: pointer;
+}
+
+.at-hit {
+  fill: transparent;
+}
+
+.ag {
+  fill: var(--paper);
+  stroke: var(--t1);
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+}
+
+.k-dec .ag {
+  fill: var(--t1);
+}
+
+.ag-t {
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 8px;
+  fill: var(--t1);
+}
+
+.at-l {
+  font-size: 11px;
+  fill: var(--t2);
+}
+
+.at-node.near .at-l {
+  fill: var(--t1);
+  font-weight: 500;
+}
+
+.at-node.sel .at-l {
+  font-weight: 700;
+  fill: var(--t1);
+  font-size: 12px;
+}
+
+.at-node:not(.near) {
+  opacity: 0.55;
+}
+
+.at-node:hover {
+  opacity: 1;
+}
+
+.at-halo {
+  fill: var(--paper);
+  stroke: var(--t1);
+  stroke-width: 0.8;
+}
+
+.at-halo2 {
+  stroke: none;
+}
+
+.at-h {
+  stroke: var(--hatch, var(--hair));
+  stroke-width: 1;
+}
+
+.at-seal {
+  fill: var(--t1);
+  stroke: var(--paper);
+  stroke-width: 1;
+}
+
+.at-rose circle {
+  fill: var(--paper);
+  stroke: var(--t1);
+  stroke-width: 0.8;
+}
+
+.at-rose .at-rose-h {
+  stroke: none;
+}
+
+.at-rose path {
+  stroke: var(--t1);
+  stroke-width: 0.5;
+  opacity: 0.5;
+}
+
+.at-rose text {
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 13px;
+  fill: var(--t1);
+}
+
+.atlas-cap {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  padding: 8px 16px 12px;
+  font-size: 11.5px;
+  color: var(--t3);
+  border-top: 1px solid var(--hair-soft);
+}
+
+.serif-i {
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 14px;
+  color: var(--t1);
+}
+
+.atlas-card .ac-h {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.atlas-card .ac-s {
+  color: var(--t2);
+  font-size: 13px;
+  margin: 8px 0 14px;
+}
+
+.ac-k {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--t3);
+  min-width: 86px;
+}
+
+.d-sect h4 {
+  margin: 14px 0 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--t3);
+}
+
+.rel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+@media (max-width: 1120px) {
+  .brain-split.is-atlas {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Workspace · Acciones discretas en esquina (sin barra IDE), .ctx-line y sangría de subsesión */
+.chat-pane {
+  position: relative;
+}
+
+.pane-corner {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0.45;
+  transition: opacity 150ms var(--ease);
+}
+
+.chat-pane:hover .pane-corner,
+.pane-corner:focus-within {
+  opacity: 1;
+}
+
+.ctx-line {
+  font-size: 11px;
+  color: var(--t3);
+  padding: 0 6px 5px;
+  letter-spacing: 0.02em;
+}
+
+.sb-row.sb-child {
+  padding-left: 24px;
+}

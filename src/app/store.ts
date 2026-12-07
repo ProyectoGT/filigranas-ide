@@ -24,6 +24,7 @@ import {
   updateCheck,
   type BrainEntry,
   type BrainInference,
+  type BrainLink,
   type ContextManifestRecord,
   type DesignScreen,
   type DockerContainer,
@@ -213,7 +214,10 @@ export interface AppState {
   // Brain
   brainEntries: BrainEntry[];
   brainInferences: BrainInference[];
+  brainLinks: BrainLink[];
   brainQuery: string;
+  brainFilterType: 'Todos' | 'Decisión' | 'Nota' | 'Referencia' | 'Artefacto';
+  brainFilterState: 'Vigentes' | 'Propuestas' | 'Sustituidas' | 'Archivadas' | 'Todas';
 
   // Ajustes / Proveedores / Servicios / Docker / Entorno
   providersHealth: ProviderHealth[];
@@ -333,7 +337,10 @@ function createInitialState(): AppState {
 
     brainEntries: [],
     brainInferences: [],
+    brainLinks: [],
     brainQuery: '',
+    brainFilterType: 'Todos',
+    brainFilterState: 'Vigentes',
 
     providersHealth: [],
     localServices: [],
@@ -992,6 +999,7 @@ export const appActions = {
       flowRes,
       brainRes,
       infRes,
+      brainLinksRes,
       filesRes,
       svcRes,
       dockerRes,
@@ -1007,6 +1015,7 @@ export const appActions = {
       safeIpc(() => tasks.flow(projectPath)),
       safeIpc(() => brain.search(projectPath, appState.brainQuery, null)),
       safeIpc(() => brain.inferences(projectPath)),
+      safeIpc(() => brain.memoryLinks(projectPath)),
       safeIpc(() => api.listDir(projectPath)),
       safeIpc(() => localServices.list(projectPath, null)),
       safeIpc(() => dockerContainers.list(projectPath)),
@@ -1042,6 +1051,7 @@ export const appActions = {
       }
       if (brainRes.ok) setAppState('brainEntries', brainRes.data);
       if (infRes.ok) setAppState('brainInferences', infRes.data);
+      if (brainLinksRes.ok) setAppState('brainLinks', brainLinksRes.data);
       if (filesRes.ok) setAppState('workspaceFiles', filesRes.data);
       if (svcRes.ok) setAppState('localServices', svcRes.data);
       if (dockerRes.ok) {
@@ -1272,6 +1282,14 @@ export const appActions = {
 
   setBrainView(view: BrainViewMode) {
     setAppState('brainView', view);
+  },
+
+  setBrainFilterType(t: AppState['brainFilterType']) {
+    setAppState('brainFilterType', t);
+  },
+
+  setBrainFilterState(s: AppState['brainFilterState']) {
+    setAppState('brainFilterState', s);
   },
 
   setSettingsCat(cat: SettingsCatId, highlight: string | null = null) {

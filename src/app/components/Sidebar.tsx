@@ -1,12 +1,31 @@
-// Explorador contextual Contraluz VI (232px, oculto automáticamente en modo Focus).
+// Explorador contextual Contraluz VI (especimen.js L656–728):
+// - Workbench: Árbol de sesiones (padre/hija) + Ramas locales y remotas
+// - Brain: Ámbito (proyectos) + Tipo (Todo/Decisiones/Notas/Referencias/Artefactos con contadores) + Estado
+// - Actividad: Planes del proyecto
+// Oculto automáticamente en Inicio, Ajustes y modo Focus.
 import { For, Show, createMemo, createSignal, type Component } from 'solid-js';
-import { appActions, appState } from '../store';
+import { appActions, appState, type AppState } from '../store';
 import { chatPanes } from '../../chatPanels';
 import { Icon, ProviderLogo } from './Icons';
 
+const BRAIN_TYPES: { key: AppState['brainFilterType']; label: string }[] = [
+  { key: 'Todos', label: 'Todo' },
+  { key: 'Decisión', label: 'Decisiones' },
+  { key: 'Nota', label: 'Notas' },
+  { key: 'Referencia', label: 'Referencias' },
+  { key: 'Artefacto', label: 'Artefactos' },
+];
+
+const BRAIN_STATES: AppState['brainFilterState'][] = [
+  'Vigentes',
+  'Propuestas',
+  'Sustituidas',
+  'Archivadas',
+  'Todas',
+];
+
 export const Sidebar: Component = () => {
   const [filter, setFilter] = createSignal('');
-  const [newEngine, setNewEngine] = createSignal('claude');
 
   const sessionList = createMemo(() => {
     const q = filter().trim().toLowerCase();
@@ -20,12 +39,7 @@ export const Sidebar: Component = () => {
     );
   });
 
-  const filteredProjects = createMemo(() => {
-    const q = filter().trim().toLowerCase();
-    const list = appState.projects.filter((p) => !p.archived);
-    if (!q) return list;
-    return list.filter((p) => p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q));
-  });
+  const activeProjects = createMemo(() => appState.projects.filter((p) => !p.archived));
 
   const filteredPlans = createMemo(() => {
     const q = filter().trim().toLowerCase();
@@ -41,92 +55,76 @@ export const Sidebar: Component = () => {
     return ids;
   });
 
+  const countBrainType = (t: AppState['brainFilterType']) => {
+    if (t === 'Todos') return appState.brainEntries.length;
+    return appState.brainEntries.filter((b) => {
+      if (t === 'Decisión') return b.kind === 'decision';
+      if (t === 'Artefacto') return b.kind === 'evidence' || b.kind === 'outcome';
+      if (t === 'Referencia') return b.kind === 'constraint' || b.kind === 'fact';
+      return b.kind === 'preference';
+    }).length;
+  };
+
   return (
-    <aside class="sidebar glass" aria-label="Explorador contextual" hidden={appState.focusMode || appState.destination === 'inicio' || appState.destination === 'ajustes'}>
+    <aside
+      class="sidebar glass"
+      aria-label="Explorador contextual"
+      hidden={appState.focusMode || appState.destination === 'inicio' || appState.destination === 'ajustes'}
+    >
       <div class="sb-head">
         <span class="sb-title">
           {appState.destination === 'workbench'
             ? 'Sesiones'
             : appState.destination === 'actividad'
-              ? 'Flow & Planes'
+              ? 'Actividad'
               : appState.destination === 'brain'
-                ? 'Memoria Brain'
-                : appState.destination === 'ajustes'
-                  ? 'Preferencias'
-                  : 'Proyectos'}
+                ? 'Brain'
+                : 'Proyectos'}
         </span>
-        <Show when={appState.destination === 'workbench' || appState.destination === 'inicio'}>
-          <div class="row-actions">
-            <label class="sr" for="sb-engine">Motor nueva sesión</label>
-            <select
-              id="sb-engine"
-              class="tb-select mono"
-              value={newEngine()}
-              onChange={(e) => setNewEngine(e.currentTarget.value)}
-            >
-              <option value="claude">claude</option>
-              <option value="codex">codex</option>
-              <option value="gemini">gemini</option>
-              <option value="opencode">opencode</option>
-            </select>
-            <button
-              type="button"
-              class="icon-btn"
-              title={`Nueva sesión (${newEngine()})`}
-              aria-label="Nueva sesión"
-              onClick={() => void appActions.createSession(newEngine())}
-            >
-              <Icon name="plus" size={14} />
-            </button>
-          </div>
+        <Show when={appState.destination === 'workbench'}>
+          <button
+            type="button"
+            class="icon-btn"
+            title="Nueva sesión · ⌘N"
+            aria-label="Nueva sesión"
+            onClick={() => void appActions.createSession('claude')}
+          >
+            <Icon name="plus" size={14} />
+          </button>
         </Show>
       </div>
 
-      <div class="sb-search">
-        <Icon name="search" size={13} />
-        <input
-          type="search"
-          class="sb-input"
-          placeholder="Filtrar…"
-          aria-label="Filtrar elementos del explorador"
-          value={filter()}
-          onInput={(e) => setFilter(e.currentTarget.value)}
-        />
-      </div>
+      <Show when={appState.destination === 'workbench' || appState.destination === 'actividad'}>
+        <div class="sb-search">
+          <Icon name="search" size={13} />
+          <input
+            type="search"
+            class="sb-input"
+            placeholder="Filtrar…"
+            aria-label="Filtrar elementos del explorador"
+            value={filter()}
+            onInput={(e) => setFilter(e.currentTarget.value)}
+          />
+        </div>
+      </Show>
 
       <div class="sb-body">
-        <Show when={appState.destination === 'inicio'}>
-          <div class="sb-section">
-            <div class="sb-label">Espacio de trabajo</div>
-            <For each={filteredProjects()}>
-              {(proj) => (
-                <button
-                  type="button"
-                  class={`sb-row ${appState.activeProject === proj.path ? 'on' : ''}`}
-                  onClick={() => void appActions.selectProject(proj.path)}
-                >
-                  <Icon name="folder" size={14} />
-                  <span class="sb-row-text">{proj.name}</span>
-                </button>
-              )}
-            </For>
-          </div>
-        </Show>
-
+        {/* ═══ WORKBENCH: Sesiones (árbol) + Ramas locales y remotas ═══ */}
         <Show when={appState.destination === 'workbench'}>
           <div class="sb-section">
-            <div class="sb-label">Conversaciones ({sessionList().length})</div>
+            <div class="sb-label">Sesiones ({sessionList().length})</div>
             <Show
               when={sessionList().length > 0}
               fallback={
                 <div class="sb-empty">
-                  <p>Sin sesiones abiertas en este proyecto.</p>
+                  <p>Aún no hay sesiones en este proyecto.</p>
                   <button
                     type="button"
-                    class="btn primary"
+                    class="btn sm primary"
                     onClick={() => void appActions.createSession('claude')}
                   >
-                    Iniciar conversación
+                    <Icon name="plus" size={13} />
+                    <span>Nueva sesión</span>
                   </button>
                 </div>
               }
@@ -137,10 +135,11 @@ export const Sidebar: Component = () => {
                   const isOpen = () => openSessionIds().has(sid);
                   const isStreaming = () => Boolean(appState.streamingBySession[sid]);
                   const permCount = () => (appState.permissionsBySession[sid] ?? []).length;
+                  const isChild = () => Boolean(sess.parentSession);
                   return (
                     <button
                       type="button"
-                      class={`sb-row ${isOpen() ? 'on' : ''}`}
+                      class={`sb-row ${isChild() ? 'sb-child' : ''} ${isOpen() ? 'on' : ''}`}
                       onClick={() => appActions.openSessionInWorkbench(sid)}
                     >
                       <span
@@ -156,8 +155,18 @@ export const Sidebar: Component = () => {
               </For>
             </Show>
           </div>
+
+          <div class="sb-section" style={{ 'margin-top': '10px' }}>
+            <div class="sb-label">Ramas</div>
+            <div class="sb-row static">
+              <Icon name="branch" size={13} />
+              <span class="sb-row-text mono">{appState.gitStatus?.branch ?? 'local'}</span>
+              <span class="sb-meta mono">Activa</span>
+            </div>
+          </div>
         </Show>
 
+        {/* ═══ ACTIVIDAD: Planes ═══ */}
         <Show when={appState.destination === 'actividad'}>
           <div class="sb-section">
             <div class="sb-label">Planes ({appState.plans.length})</div>
@@ -175,30 +184,57 @@ export const Sidebar: Component = () => {
           </div>
         </Show>
 
+        {/* ═══ BRAIN: Explorador exacto Contraluz VI (Ámbito / Tipo / Estado) ═══ */}
         <Show when={appState.destination === 'brain'}>
           <div class="sb-section">
-            <div class="sb-label">Resumen</div>
-            <div class="sb-row static">
-              <Icon name="brain" size={14} />
-              <span class="sb-row-text">Recuerdos activos</span>
-              <span class="sb-meta mono">{appState.brainEntries.length}</span>
-            </div>
-            <div class="sb-row static">
-              <Icon name="spark" size={14} />
-              <span class="sb-row-text">Inferencias pendientes</span>
-              <span class="sb-meta mono">{appState.brainInferences.length}</span>
-            </div>
+            <div class="sb-label">Ámbito</div>
+            <For each={activeProjects().slice(0, 6)}>
+              {(proj) => {
+                const isCur = () => appState.activeProject === proj.path;
+                return (
+                  <button
+                    type="button"
+                    class={`sb-row ${isCur() ? 'on' : ''}`}
+                    onClick={() => void appActions.selectProject(proj.path)}
+                  >
+                    <Icon name={isCur() ? 'folder' : 'lock'} size={13} />
+                    <span class="sb-row-text">{proj.name}</span>
+                    <span class="sb-meta">{isCur() ? 'activo' : 'proyecto'}</span>
+                  </button>
+                );
+              }}
+            </For>
           </div>
-        </Show>
 
-        <Show when={appState.destination === 'ajustes'}>
-          <div class="sb-section">
-            <div class="sb-label">Secciones</div>
-            <div class="sb-row static"><span class="sb-row-text">Apariencia y Contraluz VI</span></div>
-            <div class="sb-row static"><span class="sb-row-text">Espacio de trabajo y Focus</span></div>
-            <div class="sb-row static"><span class="sb-row-text">Motores y proveedores</span></div>
-            <div class="sb-row static"><span class="sb-row-text">Proveedores y Jev</span></div>
-            <div class="sb-row static"><span class="sb-row-text">Diagnóstico y contratos</span></div>
+          <div class="sb-section" style={{ 'margin-top': '10px' }}>
+            <div class="sb-label">Tipo</div>
+            <For each={BRAIN_TYPES}>
+              {(t) => (
+                <button
+                  type="button"
+                  class={`sb-row ${appState.brainFilterType === t.key ? 'on' : ''}`}
+                  onClick={() => appActions.setBrainFilterType(t.key)}
+                >
+                  <span class="sb-row-text">{t.label}</span>
+                  <span class="sb-meta mono">{countBrainType(t.key)}</span>
+                </button>
+              )}
+            </For>
+          </div>
+
+          <div class="sb-section" style={{ 'margin-top': '10px' }}>
+            <div class="sb-label">Estado</div>
+            <For each={BRAIN_STATES}>
+              {(st) => (
+                <button
+                  type="button"
+                  class={`sb-row ${appState.brainFilterState === st ? 'on' : ''}`}
+                  onClick={() => appActions.setBrainFilterState(st)}
+                >
+                  <span class="sb-row-text">{st}</span>
+                </button>
+              )}
+            </For>
           </div>
         </Show>
       </div>

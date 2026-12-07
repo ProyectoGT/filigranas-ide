@@ -207,101 +207,106 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
     );
   };
 
+  const isMultiPane = () => appState.chatLayout.root.kind === 'split';
+  const activeProjectName = () =>
+    appState.projects.find((p) => p.path === appState.activeProject)?.name ?? 'proyecto';
+
   return (
     <div
       class={`chat-pane ${isActive() ? 'active' : ''}`}
       data-chat-panel={props.paneKey}
       onMouseDown={() => appActions.setActivePane(props.paneKey)}
     >
-      <div class="pane-head">
-        <div class="pane-title">
-          <span class={`led ${isStreaming() ? 'run' : perms().length > 0 ? 'dec' : 'ok'}`} />
-          <Show when={session()?.engine}>
-            {(eng) => <ProviderLogo provider={eng()} size={13} />}
-          </Show>
-          <strong>{session()?.name ?? (props.sessionId ? `Sesión #${props.sessionId}` : 'Panel vacío')}</strong>
-          <Show when={session()?.engine}>
-            <span class="mono badge">{session()?.engine}</span>
-          </Show>
-        </div>
-        <div class="pane-actions">
-          <Show when={props.sessionId}>
-            {(sid) => (
-              <>
-                <button
-                  type="button"
-                  class="tb-btn"
-                  title="Modelo de sesión (/modelo)"
-                  onClick={() => {
-                    setPermPickerOpen(false);
-                    setModelPickerOpen((v) => !v);
-                  }}
-                >
-                  <span class="mono">{appState.modelBySession[sid()] ?? 'modelo'}</span>
-                </button>
-                <button
-                  type="button"
-                  class="tb-btn"
-                  title="Permisos de sesión (/permisos)"
-                  onClick={() => {
-                    setModelPickerOpen(false);
-                    setPermPickerOpen((v) => !v);
-                  }}
-                >
-                  <span class="mono">{appState.permModeBySession[sid()] ?? 'ask'}</span>
-                </button>
-                <button
-                  type="button"
-                  class="icon-btn"
-                  title="Crear subsesión"
-                  aria-label="Crear subsesión"
-                  onClick={() => void appActions.createSubsession(sid(), session()?.engine ?? 'claude')}
-                >
-                  <Icon name="plus" size={13} />
-                </button>
-                <button
-                  type="button"
-                  class="icon-btn"
-                  title="Pausar sesión"
-                  aria-label="Pausar sesión"
-                  onClick={() => void appActions.pauseSession(sid())}
-                >
-                  <Icon name="stop" size={13} />
-                </button>
-              </>
-            )}
-          </Show>
-          <button
-            type="button"
-            class="icon-btn"
-            title="Dividir horizontalmente"
-            aria-label="Dividir panel horizontalmente"
-            onClick={() => appActions.splitActivePane('row', null)}
-          >
-            <Icon name="splitRow" size={14} />
-          </button>
-          <button
-            type="button"
-            class="icon-btn"
-            title="Dividir verticalmente"
-            aria-label="Dividir panel verticalmente"
-            onClick={() => appActions.splitActivePane('column', null)}
-          >
-            <Icon name="splitCol" size={14} />
-          </button>
-          <Show when={props.paneKey !== 'main'}>
+      <Show
+        when={isMultiPane()}
+        fallback={
+          <div class="pane-corner" aria-label="Acciones del panel">
+            <Show when={props.sessionId}>
+              {(sid) => (
+                <>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    title="Crear subsesión"
+                    aria-label="Crear subsesión"
+                    onClick={() => void appActions.createSubsession(sid(), session()?.engine ?? 'claude')}
+                  >
+                    <Icon name="plus" size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    title="Pausar sesión"
+                    aria-label="Pausar sesión"
+                    onClick={() => void appActions.pauseSession(sid())}
+                  >
+                    <Icon name="stop" size={13} />
+                  </button>
+                </>
+              )}
+            </Show>
             <button
               type="button"
               class="icon-btn"
-              title="Cerrar panel"
-              aria-label="Cerrar panel"
-              onClick={() => appActions.closePane(props.paneKey)}
+              title="Dividir horizontalmente"
+              aria-label="Dividir panel horizontalmente"
+              onClick={() => appActions.splitActivePane('row', null)}
             >
-              <Icon name="close" size={14} />
+              <Icon name="splitRow" size={13} />
             </button>
-          </Show>
+            <button
+              type="button"
+              class="icon-btn"
+              title="Dividir verticalmente"
+              aria-label="Dividir panel verticalmente"
+              onClick={() => appActions.splitActivePane('column', null)}
+            >
+              <Icon name="splitCol" size={13} />
+            </button>
+          </div>
+        }
+      >
+        <div class="pane-head">
+          <div class="pane-title">
+            <span class={`led ${isStreaming() ? 'run' : perms().length > 0 ? 'dec' : 'ok'}`} />
+            <Show when={session()?.engine}>
+              {(eng) => <ProviderLogo provider={eng()} size={13} />}
+            </Show>
+            <strong>{session()?.name ?? (props.sessionId ? `Sesión #${props.sessionId}` : 'Panel vacío')}</strong>
+          </div>
+          <div class="pane-actions">
+            <button
+              type="button"
+              class="icon-btn"
+              title="Dividir horizontalmente"
+              aria-label="Dividir panel horizontalmente"
+              onClick={() => appActions.splitActivePane('row', null)}
+            >
+              <Icon name="splitRow" size={14} />
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              title="Dividir verticalmente"
+              aria-label="Dividir panel verticalmente"
+              onClick={() => appActions.splitActivePane('column', null)}
+            >
+              <Icon name="splitCol" size={14} />
+            </button>
+            <Show when={props.paneKey !== 'main'}>
+              <button
+                type="button"
+                class="icon-btn"
+                title="Cerrar panel"
+                aria-label="Cerrar panel"
+                onClick={() => appActions.closePane(props.paneKey)}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </Show>
+          </div>
         </div>
-      </div>
+      </Show>
 
       <Show
         when={props.sessionId}
@@ -496,6 +501,10 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
 
             {/* Compositor multimodal */}
             <div class="composer-wrap" id={isActive() ? 'composer-box' : undefined}>
+              <div class="ctx-line mono">
+                {activeProjectName()}
+                {appState.gitStatus?.branch ? ` / ${appState.gitStatus.branch}` : ''}
+              </div>
               <Show when={modelPickerOpen()}>
                 <div class="slash-menu" role="dialog" aria-label="Selector de modelo de sesión">
                   <div class="card-head">
