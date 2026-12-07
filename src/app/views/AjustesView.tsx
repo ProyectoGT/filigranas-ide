@@ -685,7 +685,7 @@ export const AjustesView: Component = () => {
                       onClick={async () => {
                         const proj = appState.activeProject;
                         if (!proj) return;
-                        const res = await safeIpc(() => jevMando.olvidarAprendizaje({ Proyecto: { project: proj } }));
+                        const res = await safeIpc(() => jevMando.olvidarAprendizaje({ alcance: 'proyecto', project: proj }));
                         if (res.ok) appActions.pushToast(`Olvidados ${res.data} registros del proyecto`, 'info');
                       }}
                     >
@@ -699,7 +699,7 @@ export const AjustesView: Component = () => {
                         {(pin) => (
                           <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'font-size': '11.5px' }}>
                             <span class="mono">{pin.target_kind}</span>
-                            <span class="muted" style={{ flex: 1 }}>{pin.value_json}</span>
+                            <span class="muted" style={{ flex: 1 }}>{JSON.stringify(pin.value)}</span>
                             <button
                               type="button"
                               class="btn sm"

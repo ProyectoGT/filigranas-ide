@@ -551,29 +551,8 @@ pub fn plan_quota_relay(
     }
 }
 
-/// Resuelve el modo efectivo unificado de Jev (T-2):
-/// combina `orquestacion.v2:<proyecto>` con restricciones superiores (pausa/revocación de política o bloqueo global).
+/// Resuelve el modo efectivo unificado de Jev (T-2) delegando en la única fuente de verdad `jev::orquestacion::modo`.
 pub fn effective_jev_mode(conn: &Connection, project: &str) -> String {
-    let global_disabled: bool = conn
-        .query_row("SELECT value FROM settings WHERE key = 'jev_autonomy_mode'", [], |r| r.get::<_, String>(0))
-        .optional()
-        .ok()
-        .flatten()
-        .is_some_and(|v| matches!(v.as_str(), "disabled" | "locked_off"));
-    let policy_paused: bool = conn
-        .query_row(
-            "SELECT COALESCE(paused, 0) != 0 OR revoked_at IS NOT NULL
-             FROM engineering_autonomy_policies WHERE project = ?1 LIMIT 1",
-            params![project],
-            |r| r.get(0),
-        )
-        .optional()
-        .ok()
-        .flatten()
-        .unwrap_or(false);
-    if global_disabled || policy_paused {
-        return "off".to_string();
-    }
     crate::jev::orquestacion::modo(conn, project).as_str().to_string()
 }
 

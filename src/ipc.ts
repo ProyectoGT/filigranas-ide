@@ -2248,10 +2248,14 @@ export type JevPinRecord = {
   scope_kind: 'global' | 'project' | 'objective' | 'encargo';
   scope_key: string;
   target_kind: string;
-  value_json: string;
+  value: Record<string, unknown>;
   reason: string;
-  active: boolean;
 };
+
+export type JevOlvido =
+  | { alcance: 'proyecto'; project: string }
+  | { alcance: 'celda'; project: string; receta: string; rol: string }
+  | { alcance: 'todo' };
 
 export const jevMando = {
   estado: (project: string) => invoke<JevOrchestrationState>('jev_orquestacion_estado', { project }),
@@ -2263,8 +2267,7 @@ export const jevMando = {
   levantarFijacion: (pinId: string) => invoke<boolean>('jev_fijacion_levantar', { pinId }),
   exportarAprendizaje: (project?: string | null) =>
     invoke<Record<string, unknown>>('jev_aprendizaje_exportar', { project: project ?? null }),
-  olvidarAprendizaje: (olvido: Record<string, unknown>) =>
-    invoke<number>('jev_aprendizaje_olvidar', { olvido }),
+  olvidarAprendizaje: (olvido: JevOlvido) => invoke<number>('jev_aprendizaje_olvidar', { olvido }),
   congelarAprendizaje: (project: string, congelar: boolean) =>
     invoke<void>('jev_aprendizaje_congelar', { project, congelar }),
   previsualizarPlan: (project: string, objetivo: string, tipo?: string | null) =>

@@ -39,8 +39,31 @@ fn ajuste(conn: &Connection, clave: &str) -> bool {
         .is_some_and(|v| matches!(v.as_str(), "1" | "true" | "on"))
 }
 
-/// Modo por proyecto (`settings`: `orquestacion.v2:<proyecto>`). Sin valor, `off`.
+/// Modo efectivo por proyecto (`settings`: `orquestacion.v2:<proyecto>`), subordinado a restricciones superiores:
+/// bloqueo global (`jev_autonomy_mode` = `disabled`/`locked_off`) o cualquier política pausada/revocada del proyecto imponen `off`.
 pub fn modo(conn: &Connection, project: &str) -> Modo {
+    let global_disabled: bool = conn
+        .query_row("SELECT value FROM settings WHERE key='jev_autonomy_mode'", [], |r| r.get::<_, String>(0))
+        .optional()
+        .ok()
+        .flatten()
+        .is_some_and(|v| matches!(v.as_str(), "disabled" | "locked_off"));
+    if global_disabled {
+        return Modo::Off;
+    }
+    let policy_paused: bool = conn
+        .query_row(
+            "SELECT EXISTS(SELECT 1 FROM engineering_autonomy_policies WHERE project=?1 AND (COALESCE(paused,0)!=0 OR revoked_at IS NOT NULL))",
+            [project],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or(false);
+    if policy_paused {
+        return Modo::Off;
+    }
     let v: Option<String> = conn.query_row("SELECT value FROM settings WHERE key=?1", [format!("{FLAG}:{project}")], |r| r.get(0)).optional().ok().flatten();
     match v.as_deref() { Some("sombra") => Modo::Sombra, Some("on") => Modo::On, _ => Modo::Off }
 }
@@ -116,7 +139,8 @@ fn estado(conn: &Connection, session: i64, run: i64, modo_registro: &str) -> Est
             |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)?.max(0), r.get(3)?)),
         )
         .unwrap_or((false, false, 0, String::new()));
-    let ahora_s = crate::runs::now() / 1000;
+    let ahora_ms = crate::runs::now();
+    let ahora_s = ahora_ms / 1000;
     let cuota_agotada = if provider_id.is_empty() {
         false
     } else {
@@ -133,6 +157,7 @@ fn estado(conn: &Connection, session: i64, run: i64, modo_registro: &str) -> Est
         permiso_pendiente,
         activo,
         ultimo_evento_ms,
+        ahora_ms,
         ..Default::default()
     }
 }

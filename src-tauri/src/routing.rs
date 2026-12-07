@@ -124,7 +124,7 @@ pub fn prepare(app: &AppHandle, session: &db::Session, run: i64, effort: Option<
     if session.engine == "agy" {
         state.acp.apply_delegation_model(app, &state, session, &key, &selection.model)?;
         let (_, refreshed) = state.acp.delegation_models(app, &state, session)?;
-        selection = select(&session.engine, &request, Some(&selection.model), effort.as_deref(), &refreshed)?;
+        selection = select(&session.engine, &request, Some(&selection.model), effective_effort, &refreshed)?;
     } else {
         db::update_session_option(&*state.db.lock().map_err(err)?, session.id, &key, Some(&selection.model)).map_err(err)?;
     }
