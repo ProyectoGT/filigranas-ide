@@ -5,7 +5,6 @@ const P: &str = "/tmp/filigranas-oa-h3-proyecto";
 fn open() -> (Connection, std::path::PathBuf, i64) {
     let path = std::env::temp_dir().join(format!("filigranas-oa-h3-{}.db", uuid::Uuid::new_v4()));
     let conn = crate::db::open(&path).unwrap();
-    ledger::migrate_v7(&conn).unwrap();
     let s = crate::db::create_session(&conn, P, "codex", "thread-1", &["Rahul"]).unwrap();
     (conn, path, s.id)
 }
@@ -110,8 +109,8 @@ fn oa_t21_intencion_duplicada_entre_sesiones() {
     let dup = d.iter().find(|(k, _, ch)| k == "D-SUP" && ch.contains("duplicado_de")).expect("duplicado detectado");
     assert_eq!(dup.1, "proponer");
     assert!(dup.2.contains(&activo.to_string()));
-    let senales: i64 = c.query_row("SELECT count(*) FROM jev_signals WHERE run_id=?1 AND kind='redundancia'", [r], |r| r.get(0)).unwrap();
-    assert_eq!(senales, 1);
+    // `jev_signals` no está en el contrato v7: la señal vive en la evidencia de la D-SUP.
+    assert!(!ledger::senal(&c, P, Some(r), "redundancia", "x", 1.0));
     let _ = std::fs::remove_file(path);
 }
 

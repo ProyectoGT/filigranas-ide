@@ -1,6 +1,10 @@
 //! Comandos de control de Jev para Ajustes › Agentes y Equipo (OA §11.4, §12).
 //! Solo acciones explícitas del usuario: modo por proyecto, fijaciones, ver,
 //! olvidar, congelar y exportar lo aprendido, y vista previa del plan.
+//!
+//! `lib.rs` es del agente 1: el registro en `generate_handler!` está pedido en
+//! `OA_H3_EVIDENCIAS_G-OA3.md` (traspaso T-1). Hasta entonces no son alcanzables.
+#![allow(dead_code)]
 use rusqlite::params;
 use serde::Serialize;
 use serde_json::Value;
