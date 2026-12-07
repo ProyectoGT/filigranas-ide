@@ -572,6 +572,19 @@ fn classifier_covers_the_initial_matrix() {
 }
 
 #[test]
+fn oa_t08_negations_and_whole_words_do_not_trigger_a_type() {
+    let kind = |t: &str| classify(t).map(|c| c.0);
+    // Una negación cercana anula la palabra clave, también en inglés con apóstrofo.
+    assert_ne!(kind("No hagas un modelado de amenazas, solo implementa la mejora"), Some("threat_model"));
+    assert_ne!(kind("Don't do a threat model, just implement the change"), Some("threat_model"));
+    assert_ne!(kind("Don’t do a threat model, just implement the change"), Some("threat_model"));
+    // «sin embargo» no niega.
+    assert_eq!(kind("Sin embargo, realiza un modelado de amenazas de la autenticación"), Some("threat_model"));
+    // La negación no cruza la cláusula.
+    assert_eq!(kind("No toques el login. Realiza un modelado de amenazas de la autenticación"), Some("threat_model"));
+}
+
+#[test]
 fn bundled_catalog_is_pinned_complete_and_consistent() {
     let list = catalog();
     let ids: Vec<&str> = list.iter().map(|m| m.id.as_str()).collect();
