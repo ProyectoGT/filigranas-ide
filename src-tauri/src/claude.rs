@@ -372,17 +372,19 @@ impl Claude {
                 },
             ])
             .args(["--append-system-prompt", &prompt]);
-        // Solo lectura y el PM no cargan servidores MCP de la configuración personal:
-        // sus herramientas no pasarían por la política de Filigranas.
+        // H1 / S-OA5: cuando `personal_config != "all"` (valor por defecto), ninguna sesión
+        // (tampoco el chat directo) hereda servidores MCP ni hooks personales de `~/.claude`,
+        // ya que sus herramientas y hooks escaparían de la política `ask` de Filigranas.
         if is_pm { cmd.args(["--tools", "", "--strict-mcp-config"]); }
-        else if readonly { cmd.arg("--strict-mcp-config"); }
+        else if readonly || isolate { cmd.arg("--strict-mcp-config"); }
         if can_delegate {
             cmd.args(["--mcp-config", r#"{"mcpServers":{"filigranas":{"type":"sdk","name":"filigranas"}}}"#]);
         }
-        // El PM y las subsesiones no heredan CLAUDE.md, skills, plugins ni
-        // conectores personales: su contexto lo administra Filigranas.
-        if (is_pm || is_subsession) && isolate {
-            cmd.args(["--setting-sources", "project,local", "--strict-mcp-config", "--disable-slash-commands"]);
+        if isolate {
+            cmd.args(["--setting-sources", "project,local"]);
+            if is_pm || is_subsession {
+                cmd.arg("--disable-slash-commands");
+            }
         }
         if transcript(&session.provider_session).is_some() {
             cmd.args(["--resume", &session.provider_session]);
@@ -419,6 +421,11 @@ impl Claude {
                         *saved = models.clone();
                     }
                     let _ = handle.emit("session", Event { id, msg: json!({ "type": "model_catalog", "models": models }) });
+                }
+                if msg["type"].as_str() == Some("system")
+                    && matches!(msg["subtype"].as_str(), Some("compact_boundary" | "microcompact_boundary"))
+                {
+                    crate::capabilities::on_compacted(&handle, id);
                 }
                 let active = active_run.lock().ok().and_then(|run| *run);
                 if active.is_some() {

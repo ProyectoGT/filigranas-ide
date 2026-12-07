@@ -341,6 +341,9 @@ impl Acp {
                         if visible_update(update) {
                             if let Ok(mut h) = captured.lock() { h.push(update.clone()); }
                         }
+                        if matches!(update["sessionUpdate"].as_str(), Some("session_compacted" | "context_compacted")) {
+                            crate::capabilities::on_compacted(&tracker_handle, id);
+                        }
                         if update["sessionUpdate"] == json!("agent_message_chunk") {
                             if let Some(text) = update.pointer("/content/text").and_then(Value::as_str) {
                                 tracker_handle.state::<AppState>().tracker.chunk(id, text);

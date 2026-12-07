@@ -487,6 +487,10 @@ impl Codex {
                                 crate::claude::notify_subsession(&handle, *id);
                             }
                             "item/started" => crate::capabilities::observe_codex(&handle, *id, &method, &params),
+                            "thread/compacted" => crate::capabilities::on_compacted(&handle, *id),
+                            "item/completed" if params.pointer("/item/type").and_then(Value::as_str) == Some("contextCompaction") => {
+                                crate::capabilities::on_compacted(&handle, *id);
+                            }
                             "item/agentMessage/delta" => {
                                 if let Some(delta) = params["delta"].as_str() {
                                     state.tracker.chunk(*id, delta);
