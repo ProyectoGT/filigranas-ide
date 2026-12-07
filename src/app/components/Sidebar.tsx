@@ -2,7 +2,7 @@
 import { For, Show, createMemo, createSignal, type Component } from 'solid-js';
 import { appActions, appState } from '../store';
 import { chatPanes } from '../../chatPanels';
-import { Icon } from './Icons';
+import { Icon, ProviderLogo } from './Icons';
 
 export const Sidebar: Component = () => {
   const [filter, setFilter] = createSignal('');
@@ -147,6 +147,7 @@ export const Sidebar: Component = () => {
                         class={`led ${isStreaming() ? 'run' : permCount() > 0 ? 'dec' : 'ok'}`}
                         aria-hidden="true"
                       />
+                      <ProviderLogo provider={sess.engine} size={13} />
                       <span class="sb-row-text">{sess.name || `Sesión #${sess.id}`}</span>
                       <span class="sb-meta mono">{sess.engine}</span>
                     </button>

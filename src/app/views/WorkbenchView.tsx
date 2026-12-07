@@ -169,6 +169,44 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
     appActions.setDraft(sid, next);
   };
 
+  const contextRatio = createMemo<number | null>(() => {
+    const sup = appState.h3Supervision;
+    if (!sup) return null;
+    if (sup.budget.maxBudgetCents && sup.budget.maxBudgetCents > 0) {
+      return Math.max(0, Math.min(1, sup.budget.spentCents / sup.budget.maxBudgetCents));
+    }
+    return null;
+  });
+
+  const renderBobina = () => {
+    const ratio = contextRatio();
+    const unknown = ratio === null;
+    const f = unknown ? 0 : ratio;
+    const n = 7;
+    const on = Math.round(f * n);
+    const pctLabel = unknown ? '—' : `${Math.round(f * 100)} %`;
+    return (
+      <span
+        class="bobina"
+        title={unknown ? 'Contexto · No disponible' : `Contexto · ${pctLabel}`}
+        aria-label={unknown ? 'Contexto: no disponible' : `Contexto: ${pctLabel}`}
+      >
+        <svg viewBox="0 0 20 16" aria-hidden="true">
+          <path d="M2 2.2v11.6M18 2.2v11.6" class="flange" />
+          <For each={[0, 1, 2, 3, 4, 5, 6]}>
+            {(i) => (
+              <path
+                d={`M${(4.2 + i * 1.9).toFixed(1)} 3.4l-1.3 9.2`}
+                class={unknown ? 't-unk' : i < on ? 't-on' : 't-off'}
+              />
+            )}
+          </For>
+        </svg>
+        <span class="pct mono">{pctLabel}</span>
+      </span>
+    );
+  };
+
   return (
     <div
       class={`chat-pane ${isActive() ? 'active' : ''}`}
@@ -178,6 +216,9 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
       <div class="pane-head">
         <div class="pane-title">
           <span class={`led ${isStreaming() ? 'run' : perms().length > 0 ? 'dec' : 'ok'}`} />
+          <Show when={session()?.engine}>
+            {(eng) => <ProviderLogo provider={eng()} size={13} />}
+          </Show>
           <strong>{session()?.name ?? (props.sessionId ? `Sesión #${props.sessionId}` : 'Panel vacío')}</strong>
           <Show when={session()?.engine}>
             <span class="mono badge">{session()?.engine}</span>
@@ -284,19 +325,41 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
               class="pane-scroll"
               onScroll={(e) => appActions.setScrollPosition(sid(), e.currentTarget.scrollTop)}
             >
-              <Show
-                when={turns().length > 0}
-                fallback={
-                  <div class="pane-welcome">
-                    <h2>¿En qué trabajamos hoy?</h2>
-                    <p class="muted">
-                      Escribe una instrucción, usa <kbd class="kbd">/</kbd> para comandos o arrastra imágenes al compositor.
-                    </p>
+              <div class="doc">
+                <header class="sess-head">
+                  <div class="sess-head-main">
+                    <h1>
+                      {session()?.name ?? `Sesión #${sid()}`}
+                      <span class="sess-num mono"> #{sid()}</span>
+                    </h1>
+                    <div class="sub">
+                      <ProviderLogo provider={session()?.engine ?? 'claude'} size={13} />
+                      <span class="mono">{session()?.engine ?? 'claude'}</span>
+                      <span>·</span>
+                      <span class="mono">{appState.modelBySession[sid()] ?? 'default'}</span>
+                      <span>·</span>
+                      <span class="mono">{appState.permModeBySession[sid()] ?? 'ask'}</span>
+                      <Show when={appState.gitStatus?.branch}>
+                        <span>·</span>
+                        <span class="mono">{appState.gitStatus?.branch}</span>
+                      </Show>
+                    </div>
                   </div>
-                }
-              >
-                <StreamTurnList turns={turns()} />
-              </Show>
+                </header>
+
+                <Show
+                  when={turns().length > 0}
+                  fallback={
+                    <div class="pane-welcome">
+                      <h2>¿En qué trabajamos hoy?</h2>
+                      <p class="muted">
+                        Escribe una instrucción, usa <kbd class="kbd">/</kbd> para comandos, <kbd class="kbd">@</kbd> para referenciar archivos o Brain, o arrastra imágenes al compositor.
+                      </p>
+                    </div>
+                  }
+                >
+                  <StreamTurnList turns={turns()} />
+                </Show>
 
               {/* Tarjetas de permisos por sesión */}
               <Show when={perms().length > 0}>
@@ -352,6 +415,7 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
                   </For>
                 </div>
               </Show>
+              </div>
             </div>
 
             {/* Cola de mensajes pendientes (editar, reordenar, cancelar) */}
@@ -643,6 +707,8 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
                   </div>
 
                   <div class="grow" />
+
+                  {renderBobina()}
 
                   <div class={`grille ${isStreaming() ? 'live' : ''}`} aria-hidden="true">
                     <i /><i /><i /><i /><i />

@@ -2911,3 +2911,426 @@ svg.telar {
 :root[data-tempo="instrumental"] .win-light {
   animation: none;
 }
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   RECUPERACIÓN FIEL CONTRALUZ VI · WORKSPACE & BRAIN (contraluz.css + evolucion3.css)
+   0 !important — hoja editorial .kdoc.paper, .krow, .blinea LCD oscuro + .amp,
+   Bobina SVG en compositor, .sess-head editorial y .gnode/.gedge Atlas.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ═══ Brain Contraluz VI ═══ */
+.brain-v6 {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.brain-v6 .bl-bar.in {
+  padding: 10px 16px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: none;
+}
+
+.brain-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px 10px;
+  border-bottom: 1px solid var(--hair-soft);
+  flex: none;
+}
+
+.brain-search input {
+  flex: 1;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--recess);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08), inset 0 0 0 1px var(--hair-soft);
+  color: var(--t1);
+  padding: 0 10px;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.brain-search input:focus {
+  outline: none;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--t2);
+}
+
+.brain-split {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(280px, 44%) minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.brain-list-pane {
+  overflow-y: auto;
+  padding: 8px 10px 24px;
+  background: var(--recess);
+  box-shadow: inset -1px 0 0 var(--hair-soft);
+}
+
+.brain-list-pane.atlas-mode {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+}
+
+.brain-detail-pane {
+  overflow-y: auto;
+  padding: 18px 24px 40px;
+  background: var(--content);
+}
+
+.krow {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 48px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--t1);
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  transition: background 120ms;
+}
+
+.krow:hover {
+  background: color-mix(in srgb, var(--selected) 60%, transparent);
+}
+
+.krow.sel {
+  background: var(--selected);
+  box-shadow: inset 0 1px 0 var(--edge);
+}
+
+.krow.sel::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  background: var(--t1);
+}
+
+.krow .tt {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.krow .sb {
+  display: block;
+  font-size: 11px;
+  color: var(--t3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kdoc.paper {
+  position: relative;
+  padding: 24px 28px 36px;
+  max-width: 680px;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow:
+    inset 0 1px 0 var(--edge),
+    0 0 0 1px var(--hair-soft),
+    var(--contact);
+}
+
+.kdoc .fold-big {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 20px;
+  height: 20px;
+  background: linear-gradient(225deg, var(--content) 50%, var(--hair) 50%, var(--selected));
+  border-bottom-left-radius: 4px;
+}
+
+.kdoc .ktype {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--t3);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.kdoc h1 {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: 26px;
+  line-height: 1.24;
+  margin: 8px 0 14px;
+  color: var(--t1);
+}
+
+.kdoc .body {
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--t1);
+  white-space: pre-wrap;
+}
+
+.prov {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 6px 12px;
+  font-size: 12px;
+  border-top: 1px dashed var(--hair);
+  padding-top: 12px;
+  margin-top: 18px;
+}
+
+.prov dt {
+  color: var(--t3);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.prov dd {
+  margin: 0;
+  color: var(--t2);
+}
+
+/* Brain · Atlas pill nodes */
+.gnode {
+  cursor: pointer;
+}
+.gnode rect {
+  fill: var(--paper);
+  stroke: var(--hair-strong);
+  stroke-width: 1;
+}
+.gnode.sel rect {
+  fill: var(--selected);
+  stroke: var(--t1);
+  stroke-width: 1.4;
+}
+.gnode text {
+  fill: var(--t1);
+  font: 500 11px/1 var(--sans);
+}
+.gedge {
+  stroke: var(--hair-strong);
+  stroke-width: 1;
+  opacity: 0.55;
+}
+
+/* Brain · Línea de ingeniería (evolucion3.css §11: LCD oscuro + .bl-detail .amp) */
+.blinea {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 14px;
+  padding: 10px 16px 18px;
+  overflow: auto;
+  align-content: start;
+}
+
+.bl-wrap {
+  min-width: 0;
+  border-radius: 9px;
+  background: var(--lcd-bg, #181715);
+  padding: 12px 8px;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.bl-wrap .bl-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  background: transparent;
+  border: 0;
+}
+
+.bl-lane {
+  fill: rgba(237, 231, 214, 0.45);
+  font: 600 8.5px/1 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.bl-ll {
+  stroke: rgba(237, 231, 214, 0.09);
+}
+
+.bl-e {
+  fill: none;
+  stroke: rgba(237, 231, 214, 0.26);
+  stroke-width: 1.1;
+}
+
+.bl-n {
+  cursor: pointer;
+}
+
+.bl-n circle {
+  fill: #0b0b0c;
+  stroke: #ede7d6;
+  stroke-width: 1.4;
+  transition: r 150ms;
+}
+
+.bl-n.k-decision circle { fill: var(--sig-dec); stroke: none; }
+.bl-n.k-evidence circle { fill: var(--sig-ok); stroke: none; }
+.bl-n.k-constraint circle { fill: var(--sig-bad); stroke: none; }
+.bl-n.k-fact circle { fill: #ede7d6; stroke: none; }
+.bl-n.on circle { r: 8; filter: drop-shadow(0 0 6px rgba(240, 200, 120, 0.7)); }
+
+.bl-n text {
+  fill: #ede7d6;
+  font: 600 9px/1 var(--sans);
+  text-anchor: middle;
+}
+
+.bl-detail {
+  padding: 14px 16px;
+  border-radius: 9px;
+  align-self: start;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.bl-detail h3 {
+  margin: 4px 0 8px;
+  font: 400 22px/1.2 var(--serif);
+}
+
+/* Workspace · Bobina SVG en compositor (contraluz.css L877) */
+.bobina {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--t3);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.bobina svg {
+  width: 18px;
+  height: 14px;
+  stroke-linecap: round;
+  fill: none;
+}
+
+.bobina .flange {
+  stroke: var(--t2);
+  stroke-width: 1.5;
+}
+
+.bobina .t-on {
+  stroke: var(--t1);
+  stroke-width: 1.3;
+}
+
+.bobina .t-off {
+  stroke: var(--hair-strong);
+  stroke-width: 1.2;
+}
+
+.bobina .t-unk {
+  stroke: var(--t3);
+  stroke-width: 1.1;
+  stroke-dasharray: 1.4 1.6;
+}
+
+.bobina .pct {
+  font-size: 11px;
+  color: var(--t2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cabecera editorial de sesión en Workspace (contraluz.css L822-826 + L1264) */
+.doc {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 20px 28px 28px;
+}
+
+.sess-head {
+  border-bottom: 0;
+  padding-bottom: 14px;
+  margin-bottom: 18px;
+  position: relative;
+}
+
+.sess-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 5px;
+  background: radial-gradient(var(--hair) 0.9px, transparent 1.1px) 0 0 / 6px 5px;
+  opacity: 0.9;
+}
+
+.sess-head h1 {
+  margin: 0;
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: calc(28px * var(--ts));
+  line-height: 1.12;
+  letter-spacing: -0.005em;
+  color: var(--t1);
+}
+
+.sess-head .sess-num {
+  font-size: 14px;
+  color: var(--t3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.sess-head .sub {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--t3);
+  margin-top: 6px;
+}
+
+/* Costura vertical de selección en explorador Contraluz VI */
+.sb-row {
+  position: relative;
+}
+
+.sb-row.on::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  border-radius: 1px;
+  background: repeating-linear-gradient(to bottom, var(--t1) 0 4px, transparent 4px 6px);
+}
