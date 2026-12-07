@@ -33,33 +33,35 @@ export const Titlebar: Component = () => {
 
         <div class="crumb">
           <span class="wordmark">filigranas</span>
-          <span class="sep" aria-hidden="true">/</span>
-          <label class="sr" for="project-switcher">Proyecto activo</label>
-          <select
-            id="project-switcher"
-            class="tb-select"
-            value={appState.activeProject ?? ''}
-            onChange={(e) => {
-              const val = e.currentTarget.value;
-              if (val) void appActions.selectProject(val);
-            }}
-          >
-            <Show when={appState.projects.length === 0}>
-              <option value="">Sin proyectos</option>
-            </Show>
-            <For each={appState.projects.filter((p) => !p.archived)}>
-              {(proj) => <option value={proj.path}>{proj.name}</option>}
-            </For>
-          </select>
-
-          <Show when={appState.gitStatus?.branch}>
-            <span class="branch-pill mono" title={`Rama actual: ${appState.gitStatus?.branch}`}>
-              <Icon name="branch" size={13} />
-              <span>{appState.gitStatus?.branch}</span>
-              <Show when={(appState.gitStatus?.changes?.length ?? 0) > 0}>
-                <span class="branch-dirty">· {appState.gitStatus?.changes.length}</span>
+          <Show when={appState.destination !== 'inicio'}>
+            <span class="sep" aria-hidden="true">/</span>
+            <label class="sr" for="project-switcher">Proyecto activo</label>
+            <select
+              id="project-switcher"
+              class="tb-select"
+              value={appState.activeProject ?? ''}
+              onChange={(e) => {
+                const val = e.currentTarget.value;
+                if (val) void appActions.selectProject(val);
+              }}
+            >
+              <Show when={appState.projects.length === 0}>
+                <option value="">Sin proyectos</option>
               </Show>
-            </span>
+              <For each={appState.projects.filter((p) => !p.archived)}>
+                {(proj) => <option value={proj.path}>{proj.name}</option>}
+              </For>
+            </select>
+
+            <Show when={appState.gitStatus?.branch}>
+              <span class="branch-pill mono" title={`Rama actual: ${appState.gitStatus?.branch}`}>
+                <Icon name="branch" size={13} />
+                <span>{appState.gitStatus?.branch}</span>
+                <Show when={(appState.gitStatus?.changes?.length ?? 0) > 0}>
+                  <span class="branch-dirty">· {appState.gitStatus?.changes.length}</span>
+                </Show>
+              </span>
+            </Show>
           </Show>
         </div>
       </div>
@@ -73,7 +75,9 @@ export const Titlebar: Component = () => {
         >
           <Icon name="search" size={14} />
           <span class="palette-placeholder">
-            {DEST_LABELS[appState.destination] ?? 'Filigranas'} · {activeProjectObj()?.name ?? 'Ir a…'}
+            {appState.destination === 'inicio'
+              ? 'Ir, buscar o ejecutar'
+              : `${DEST_LABELS[appState.destination] ?? 'Filigranas'} · ${activeProjectObj()?.name ?? 'Ir a…'}`}
           </span>
           <kbd class="kbd">⌘K</kbd>
         </button>

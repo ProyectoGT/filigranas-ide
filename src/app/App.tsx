@@ -25,6 +25,11 @@ export const App: Component = () => {
       if (target?.closest('.monaco-editor, .xterm')) return;
 
       const mod = e.metaKey || e.ctrlKey;
+      if (mod && e.key === '.') {
+        e.preventDefault();
+        appActions.toggleConsole('equipo');
+        return;
+      }
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         appActions.setPaletteOpen(!appState.paletteOpen);
@@ -57,7 +62,7 @@ export const App: Component = () => {
     <>
       <AmbientField />
       <div
-        class={`win zoomed ${appState.focusMode ? 'focus' : ''} ${appState.calma ? 'calma' : ''}`}
+        class={`win zoomed ${appState.focusMode ? 'focus' : ''} ${appState.destination === 'inicio' ? 'no-sidebar' : ''} ${appState.calma ? 'calma' : ''}`}
         data-dest={appState.destination}
         data-solid-app="v2"
       >

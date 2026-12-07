@@ -153,7 +153,399 @@
   }
 }
 
-/* ═══ Inicio · Cuaderno de Trama (3 superficies originales Contraluz VI) ═══ */
+/* ═══ Inicio VI (exacto a Contraluz VI: 3 módulos Marshall .amp + LCD oscuro + Intención) ═══ */
+.win.no-sidebar {
+  grid-template-columns: var(--rail-w) 0 minmax(0, 1fr);
+}
+
+.amp {
+  position: relative;
+  border-radius: 9px;
+  color: var(--amp-ink);
+  background:
+    repeating-linear-gradient(90deg, var(--amp-line) 0 1px, transparent 1px 3px),
+    linear-gradient(180deg, var(--amp-a), var(--amp-b));
+  box-shadow:
+    inset 0 1px 0 var(--amp-pipe),
+    inset 0 0 0 1px var(--amp-edge),
+    0 1px 2px rgba(0, 0, 0, 0.08),
+    0 14px 34px -18px rgba(0, 0, 0, 0.45);
+}
+
+.home6 {
+  height: 100%;
+  width: 100%;
+  overflow: auto;
+}
+
+.h6-in {
+  max-width: 1220px;
+  margin: 0 auto;
+  padding: 26px 32px 40px;
+}
+
+.h6-date {
+  margin: 0 0 16px;
+  font-size: 10.5px;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--t3);
+}
+
+.h6-grid {
+  display: grid;
+  grid-template-columns: 1.15fr 1fr 1fr;
+  gap: 16px;
+  align-items: start;
+}
+
+.h6-q {
+  padding: 14px 14px 12px;
+  border-radius: 9px;
+  min-width: 0;
+}
+
+.h6-h {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  margin: 0 0 12px;
+  font: 600 10px/1 var(--mono);
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--amp-sub);
+}
+
+.h6-h .mono {
+  color: var(--amp-ink);
+  font-size: 11px;
+}
+
+.h6-resume {
+  display: grid;
+  gap: 8px;
+  width: 100%;
+  padding: 14px;
+  border: 0;
+  border-radius: 7px;
+  text-align: left;
+  cursor: pointer;
+  color: #e9e4d6;
+  font: inherit;
+  background: var(--lcd-bg, #1a1a18);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07), inset 0 2px 6px rgba(0, 0, 0, 0.55);
+  transition: transform 120ms var(--ease);
+}
+
+.h6-resume:hover {
+  transform: translateY(-1px);
+}
+
+.h6-resume:active {
+  transform: translateY(1px);
+}
+
+.h6-path {
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  color: rgba(233, 228, 214, 0.52);
+}
+
+.h6-resume b {
+  font: 500 20px/1.25 var(--serif);
+  color: #f4efe2;
+}
+
+.h6-last {
+  font-size: 12.5px;
+  line-height: 1.48;
+  color: rgba(237, 231, 214, 0.8);
+}
+
+.h6-draft {
+  font-size: 11.5px;
+  color: var(--sig-dec);
+}
+
+.h6-go {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #f4efe2;
+}
+
+.h6-go kbd {
+  font: 500 10px/1 var(--mono);
+  padding: 3px 5px;
+  border-radius: 3px;
+  box-shadow: inset 0 0 0 1px rgba(237, 231, 214, 0.32);
+}
+
+.h6-sub {
+  margin: 14px 0 6px;
+  font: 600 9px/1 var(--mono);
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--amp-sub);
+}
+
+.h6-log {
+  list-style: none;
+  margin: 0 0 10px;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.h6-log li {
+  display: grid;
+  grid-template-columns: 14px 40px 1fr;
+  align-items: baseline;
+  gap: 6px;
+  color: var(--amp-sub);
+}
+
+.h6-rec {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+}
+
+.h6-rec button {
+  display: grid;
+  grid-template-columns: 96px 1fr;
+  gap: 1px 10px;
+  width: 100%;
+  padding: 8px 6px;
+  border: 0;
+  border-top: 1px solid var(--amp-edge);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: var(--amp-ink);
+  font: inherit;
+}
+
+.h6-rec button:hover {
+  background: rgba(127, 127, 127, 0.08);
+}
+
+.h6-rec .mono {
+  grid-row: 1 / 3;
+  font-size: 10.5px;
+  color: var(--amp-sub);
+  padding-top: 2px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.h6-rec b {
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.h6-rec small {
+  font-size: 11px;
+  color: var(--amp-sub);
+}
+
+.h6-quiet {
+  margin: 10px 0 0;
+  font-size: 11px;
+  color: var(--amp-sub);
+}
+
+.h6-quiet .lnk {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  color: var(--amp-ink);
+}
+
+.h6-intent {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 7px;
+  background: var(--content);
+  box-shadow: inset 0 0 0 1px var(--hair);
+}
+
+.h6-intent textarea {
+  border: 0;
+  outline: none;
+  resize: none;
+  background: none;
+  font-family: var(--serif);
+  font-size: 16px;
+  line-height: 1.42;
+  color: var(--t1);
+}
+
+.h6-intent textarea::placeholder {
+  color: var(--t3);
+  font-style: italic;
+}
+
+.h6-sugg {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 20px;
+  font-size: 11.5px;
+  color: var(--t2);
+}
+
+.h6-sugg .dim {
+  color: var(--t3);
+}
+
+.h6-sugg .pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--subtle);
+  border: 1px solid var(--hair);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--t1);
+}
+
+.h6-ia {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.h6-ia select {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 7px;
+  border: 1px solid var(--hair);
+  background: var(--subtle);
+  color: var(--t1);
+  font: 500 12px/1 var(--sans);
+  cursor: pointer;
+}
+
+.h6-ia select:hover {
+  border-color: var(--hair-strong);
+}
+
+.h6-ideas {
+  list-style: none;
+  margin: 10px 0 0;
+  padding: 0;
+  display: grid;
+}
+
+.h6-ideas button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 6px;
+  border: 0;
+  border-top: 1px solid var(--amp-edge);
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  color: var(--amp-ink);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.h6-ideas button:hover {
+  background: rgba(127, 127, 127, 0.08);
+}
+
+/* Consola inferior Marshall 3 zonas (Contraluz VI) */
+.cn-lcd-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 4px;
+  background: var(--lcd-bg, #1a1a18);
+  color: #e9e4d6;
+  font: 600 10px/1 var(--mono);
+  letter-spacing: 0.1em;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), inset 0 2px 5px rgba(0, 0, 0, 0.55);
+}
+
+.cn-attn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 26px;
+  padding: 0 11px 0 9px;
+  border-radius: 5px;
+  color: rgba(233, 228, 214, 0.72);
+  font: 600 11px/1 var(--sans);
+  background: var(--lcd-bg, #1a1a18);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.06), inset 0 2px 6px rgba(0, 0, 0, 0.6);
+}
+
+.cn-attn.on {
+  color: #f4efe2;
+}
+
+.cn-attn .lamp {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #3a3834;
+}
+
+.cn-attn.on .lamp {
+  background: var(--sig-dec);
+  box-shadow: 0 0 8px var(--e3-glow);
+}
+
+.cz-stop {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 5px;
+  font: 600 9px/1 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--amp-ink);
+  background: linear-gradient(180deg, var(--amp-a), var(--amp-b));
+  box-shadow: 0 1px 0 var(--amp-edge), inset 0 1px 0 var(--amp-pipe), inset 0 0 0 1px var(--amp-edge);
+}
+
+@media (max-width: 1100px) {
+  .h6-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .h6-where {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 760px) {
+  .h6-grid {
+    grid-template-columns: 1fr;
+  }
+  .h6-in {
+    padding: 18px 16px 30px;
+  }
+}
+
+/* ═══ Inicio · Cuaderno de Trama (legacy fallback) ═══ */
 .home4 {
   max-width: 1180px;
   width: 100%;

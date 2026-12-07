@@ -10,7 +10,6 @@ import { ImperativeHost } from '../../ui/components/StreamTurnList';
 import { ConsoleEquipoZone } from '../../ui/components/ConsoleEquipoZone';
 import { buildConsoleEquipoZone } from '../../ui/jevContracts';
 import { appActions, appState } from '../store';
-import { Icon } from './Icons';
 
 export const BottomConsole: Component = () => {
   let termMountedCount = 0;
@@ -202,8 +201,44 @@ export const BottomConsole: Component = () => {
       </Show>
 
       <div class="cn-row">
+        {/* Zona 1 · EQUIPO + LCD en marcha + DETENER */}
+        <button
+          type="button"
+          class={`cz ${appState.consoleOpen && appState.consoleTab === 'equipo' ? 'on' : ''}`}
+          onClick={() => appActions.toggleConsole('equipo')}
+          title="Zona EQUIPO (Jev solo lectura H2)"
+        >
+          <span class="cz-k">EQUIPO</span>
+          <span
+            class={`led ${Object.values(appState.streamingBySession).some(Boolean) ? 'run' : 'ok'}`}
+            aria-hidden="true"
+          />
+        </button>
+
+        <span class="cn-lcd-pill" title="Sesiones activas en marcha">
+          <span>
+            {String(Object.values(appState.streamingBySession).filter(Boolean).length).padStart(2, '0')} EN MARCHA
+          </span>
+        </span>
+
+        <button
+          type="button"
+          class="cz-stop"
+          title="Detener sesiones en ejecución"
+          onClick={() => {
+            for (const [sid, running] of Object.entries(appState.streamingBySession)) {
+              if (running) appActions.finishStream(sid);
+            }
+          }}
+        >
+          <span>□ DETENER</span>
+        </button>
+
+        <span class="cz-sep" aria-hidden="true" />
+
+        {/* Zona 2 · Proyecto, Hilos y cajones Terminal / Servicios / Problemas */}
         <div class="cn-tabs" role="tablist" aria-label="Zonas de la consola">
-          <For each={tabs}>
+          <For each={tabs.filter((t) => t.id !== 'equipo')}>
             {(tab) => {
               const active = () => appState.consoleOpen && appState.consoleTab === tab.id;
               return (
@@ -224,29 +259,42 @@ export const BottomConsole: Component = () => {
           </For>
         </div>
 
+        <span class="cz-sep" aria-hidden="true" />
+
+        <button
+          type="button"
+          class="cz"
+          onClick={() => appActions.setDestination('workbench')}
+          title="Ir a los hilos del proyecto"
+        >
+          <span class="cz-k">
+            {(appState.activeProject?.split('/').pop() ?? 'FILIGRANAS').toUpperCase()} · REPOSO
+          </span>
+        </button>
+
         <div class="grow" />
 
-        <div class="cn-status mono">
-          <Show when={appState.systemMetrics}>
-            {(m) => (
+        {/* Zona 3 · Lámpara de atención (Pulso ⌘.) */}
+        {(() => {
+          const waiting = () =>
+            Object.values(appState.permissionsBySession).reduce((n, l) => n + l.length, 0) +
+            appState.brainInferences.length;
+          return (
+            <button
+              type="button"
+              class={`cn-attn ${waiting() > 0 ? 'on' : ''}`}
+              onClick={() => appActions.toggleConsole('equipo')}
+              title="Pulso · atención (⌘.)"
+            >
+              <span class="lamp" aria-hidden="true" />
               <span>
-                CPU {Math.round(m().cpuPercent)}% · RAM {Math.round(m().ramPercent)}%
+                {waiting() > 0
+                  ? `${waiting()} te ${waiting() === 1 ? 'espera' : 'esperan'}`
+                  : 'Nada te espera'}
               </span>
-            )}
-          </Show>
-          <span class="cz-sep" aria-hidden="true" />
-          <span class="cn-jev-badge" title="Modo solo-lectura de H2; orquestación Jev reservada a H3">
-            Jev · solo lectura
-          </span>
-          <button
-            type="button"
-            class="icon-btn"
-            aria-label={appState.consoleOpen ? 'Contraer consola' : 'Expandir consola'}
-            onClick={() => appActions.toggleConsole()}
-          >
-            <Icon name={appState.consoleOpen ? 'close' : 'terminal'} size={13} />
-          </button>
-        </div>
+            </button>
+          );
+        })()}
       </div>
 
       <div

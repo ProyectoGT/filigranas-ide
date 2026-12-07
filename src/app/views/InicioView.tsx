@@ -1,361 +1,397 @@
-// Vista Inicio · Contraluz VI (Cuaderno de Trama · 3 superficies originales + Telar interactivo SVG).
-import { For, Show, createMemo, type Component } from 'solid-js';
-import { JevPulsoPanel } from '../../ui/components/JevPulsoPanel';
-import { projectDecisionsToPulso } from '../../ui/jevContracts';
+// Vista Inicio VI · Contraluz VI exacto:
+// 01 DÓNDE LO DEJASTE (tarjeta LCD oscura + Desde tu última visita + otros proyectos)
+// 02 QUÉ NECESITA TU ATENCIÓN (intervenciones urgentes + Pulso ⌘.)
+// 03 QUÉ PODEMOS HACER AHORA (intención con modalidad sugerida + proyecto + Empezar + Crear proyecto)
+import { For, Show, createMemo, createSignal, type Component } from 'solid-js';
 import { appActions, appState } from '../store';
-import { diaDelAno, fechaLarga, hace, hhmm } from '../domain/formatters';
+import { hace, hhmm } from '../domain/formatters';
+import { Icon } from '../components/Icons';
 
-const AGENT_INITIAL = (engine?: string | null) => {
-  const e = (engine ?? 'c').toLowerCase();
-  if (e.includes('codex')) return 'x';
-  if (e.includes('gemini')) return 'g';
-  if (e.includes('open')) return 'o';
-  return 'c';
+const DIAS6 = ['DOMINGO', 'LUNES', 'MARTES', 'MIÉRCOLES', 'JUEVES', 'VIERNES', 'SÁBADO'];
+const MESES6 = [
+  'ENERO', 'FEBRERO', 'MARZO', 'ABRIL', 'MAYO', 'JUNIO',
+  'JULIO', 'AGOSTO', 'SEPTIEMBRE', 'OCTUBRE', 'NOVIEMBRE', 'DICIEMBRE',
+];
+
+type ModeProposal = {
+  key: 'exploracion' | 'directo' | 'ingenieria';
+  label: string;
+  reason: string;
 };
 
-export const InicioView: Component = () => {
-  const todayStr = () => fechaLarga().toUpperCase();
-  const dayNum = () => diaDelAno();
-  const clockStr = () => hhmm();
+function suggestMode(text: string): ModeProposal | null {
+  const x = text.toLowerCase();
+  if (!x.trim()) return null;
+  if (/(permis|auth|autentic|migraci|secret|despleg|borrar|datos|esquema|pago)/.test(x)) {
+    return {
+      key: 'ingenieria',
+      label: 'Ingeniería',
+      reason: 'Toca autorización, datos o despliegue · perfil Crítico propuesto',
+    };
+  }
+  if (/(investig|explor|prototip|idea|compar|¿|\?|probar si|y si)/.test(x)) {
+    return {
+      key: 'exploracion',
+      label: 'Exploración',
+      reason: 'Es una pregunta abierta · los resultados quedan como hipótesis',
+    };
+  }
+  if (/(funcionalidad|replante|refactor|nuevo proyecto|módulo|integraci)/.test(x)) {
+    return {
+      key: 'ingenieria',
+      label: 'Ingeniería',
+      reason: 'Cambio relevante · conviene alcance y criterios · perfil Estándar',
+    };
+  }
+  return {
+    key: 'directo',
+    label: 'Directo',
+    reason: 'Cambio acotado · verificación proporcional, sin documentación extra',
+  };
+}
 
-  const primaryRecent = createMemo(() => appState.recentSessions[0] ?? null);
-  const activeCount = createMemo(
-    () =>
-      Object.values(appState.streamingBySession).filter(Boolean).length ||
-      appState.recentSessions.filter((r) => r.running).length,
+export const InicioView: Component = () => {
+  const [intent, setIntent] = createSignal('');
+  let intentRef: HTMLTextAreaElement | undefined;
+
+  const now = new Date();
+  const dateHeader = () => {
+    const running = Object.values(appState.streamingBySession).filter(Boolean).length;
+    return `${DIAS6[now.getDay()]} ${now.getDate()} DE ${MESES6[now.getMonth()]} · ${hhmm(now)} · LOCAL · ${running} EN MARCHA`;
+  };
+
+  const activeProjects = createMemo(() => appState.projects.filter((p) => !p.archived));
+  const currentProject = createMemo(
+    () => activeProjects().find((p) => p.path === appState.activeProject) ?? activeProjects()[0] ?? null,
   );
 
+  const primaryRecent = createMemo(() => appState.recentSessions[0] ?? null);
+  const otherRecents = createMemo(() => appState.recentSessions.slice(1, 4));
   const pendingPerms = createMemo(() => Object.values(appState.permissionsBySession).flat());
-  const totalWaiting = createMemo(() => pendingPerms().length + appState.brainInferences.length);
+  const totalAttention = createMemo(() => pendingPerms().length + appState.brainInferences.length);
+  const proposedMode = createMemo(() => suggestMode(intent()));
 
-  // Hilos del Telar interactivo SVG (cada sesión reciente/abierta traza un hilo clicable)
-  const loomThreads = createMemo(() => {
-    const list = appState.recentSessions.slice(0, 6);
-    const count = Math.max(list.length, 4);
-    return Array.from({ length: count }, (_, i) => {
-      const rec = list[i] ?? null;
-      const y = 26 + i * ((148 - 26) / Math.max(1, count - 1));
-      const amp = 7 + (i % 3) * 4;
-      const d = `M 8 ${y} C 85 ${y - amp}, 165 ${y + amp}, 240 ${y - amp * 0.5} S 345 ${y + amp * 0.7}, 392 ${y}`;
-      const isLive = Boolean(rec?.running || (rec?.sessionId != null && appState.streamingBySession[String(rec.sessionId)]));
-      const isPaused = Boolean(rec?.paused || rec?.closed);
-      const hasKnot = Boolean(
-        rec?.sessionId != null && (appState.permissionsBySession[String(rec.sessionId)]?.length ?? 0) > 0,
-      );
-      return {
-        key: rec ? `${rec.project}-${rec.sessionId ?? i}` : `idle-${i}`,
-        rec,
-        d,
-        knotX: 140 + (i * 53) % 190,
-        knotY: y,
-        isLive,
-        isPaused,
-        hasKnot: hasKnot || (i === 0 && totalWaiting() > 0),
-      };
-    });
-  });
-
-  const openRecent = (rec: NonNullable<ReturnType<typeof primaryRecent>>) => {
-    void appActions.selectProject(rec.project).then(() => {
-      if (rec.sessionId != null) {
-        appActions.openSessionInWorkbench(String(rec.sessionId));
+  const openSession = (projectPath: string, sessionId: number | null) => {
+    void appActions.selectProject(projectPath).then(() => {
+      if (sessionId != null) {
+        appActions.openSessionInWorkbench(String(sessionId));
       } else {
         appActions.setDestination('workbench');
       }
     });
   };
 
+  const handleStartIntent = async () => {
+    const text = intent().trim();
+    const proj = currentProject();
+    if (!text || !proj) return;
+
+    if (text.toLowerCase().startsWith('nuevo proyecto:')) {
+      const name = text.slice('nuevo proyecto:'.length).trim();
+      if (name) {
+        await appActions.createProject(name);
+        setIntent('');
+        return;
+      }
+    }
+
+    await appActions.selectProject(proj.path);
+    const sid = await appActions.createSession('claude');
+    if (sid) {
+      appActions.setDraft(sid, text);
+      setIntent('');
+      const mode = proposedMode();
+      appActions.pushToast(
+        `Sesión lista en ${mode?.label ?? 'Directo'} · borrador preparado, no se ha enviado`,
+        'ok',
+      );
+    }
+  };
+
   return (
-    <section class="home4" aria-label="Inicio · Cuaderno de Trama">
-      {/* ═══ Superficie 1 · Cabecera editorial Cuaderno de Trama ═══ */}
-      <header>
-        <div class="mh-top">
-          <span>CUADERNO DE TRAMA · Nº {dayNum()}</span>
-          <span>{todayStr()}</span>
-          <span>
-            {clockStr()} · {activeCount()} {activeCount() === 1 ? 'LANZADERA EN MARCHA' : 'LANZADERAS EN MARCHA'}
-          </span>
-        </div>
+    <div class="home6" aria-label="Inicio · Contraluz VI">
+      <div class="h6-in">
+        <p class="h6-date mono">{dateHeader()}</p>
 
-        <div class="mh-title-wrap">
-          <svg class="mh-thread back" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true">
-            <path class="mt" d="M 0 68 C 220 52, 410 82, 620 58 S 860 72, 1000 62" />
-          </svg>
-          <h1 class="mh-title">filigranas</h1>
-          <svg class="mh-thread front" viewBox="0 0 1000 120" preserveAspectRatio="none" aria-hidden="true">
-            <path class="mt" d="M 0 68 C 220 52, 410 82, 620 58 S 860 72, 1000 62" />
-            <circle class="mt-k" cx="514" cy="64" r="3.5" />
-          </svg>
-        </div>
+        <div class="h6-grid">
+          {/* ═══ 01 DÓNDE LO DEJASTE ═══ */}
+          <section class="h6-q h6-where amp" aria-label="Dónde lo dejaste">
+            <h2 class="h6-h">
+              <span class="mono">01</span>
+              <span>Dónde lo dejaste</span>
+            </h2>
 
-        <div class="mh-sub">
-          <span>Trabajo continuo</span>
-          <i aria-hidden="true" />
-          <span>
-            {totalWaiting() > 0
-              ? `${totalWaiting()} ${totalWaiting() === 1 ? 'decisión te espera' : 'decisiones te esperan'}`
-              : `${appState.projects.filter((p) => !p.archived).length} proyectos en el taller`}
-          </span>
-        </div>
-      </header>
-
-      {/* ═══ Superficie 2 · Tríptico central (Continúa · Lámina I El Telar · Te esperan) ═══ */}
-      <div class="h4-grid">
-        {/* Columna izquierda: Continúa donde lo dejaste + Mientras no mirabas */}
-        <article class="h4-lead">
-          <div class="h4-kicker">
-            <span class={`led ${activeCount() > 0 ? 'run' : 'ok'}`} />
-            <span>CONTINÚA DONDE LO DEJASTE</span>
-            <Show when={primaryRecent()}>
-              {(r) => <span>· {hace(r().lastActiveMs)}</span>}
-            </Show>
-          </div>
-
-          <Show
-            when={primaryRecent()}
-            fallback={
-              <>
-                <h2 class="h4-lead-title">Tu mesa de taller está lista</h2>
-                <p class="h4-quote">
-                  «Abre una conversación en el Workbench o elige un proyecto para retomar el hilo donde lo dejaste.»
-                </p>
-                <div class="h4-cta-row">
-                  <button
-                    type="button"
-                    class="key big primary"
-                    onClick={() => void appActions.createSession('claude')}
-                  >
-                    <span>Nueva conversación</span>
-                    <span aria-hidden="true">→</span>
-                  </button>
-                </div>
-              </>
-            }
-          >
-            {(rec) => (
-              <>
-                <h2 class="h4-lead-title">{rec().name || 'Sesión reciente'}</h2>
-                <p class="h4-quote">
-                  «{rec().task || (rec().lastOutcome && rec().lastOutcome!.length > 18 ? rec().lastOutcome : `Conversación en ${rec().project.split('/').pop()} lista para continuar con su contexto, terminales y herramientas.`)}»
-                </p>
-                <div class="h4-meta">
-                  <span class="medal">
-                    <span class="m-face"><i>{AGENT_INITIAL(rec().engine)}</i></span>
-                    <Show when={rec().running}>
-                      <span class="m-orbit" />
-                    </Show>
-                  </span>
-                  <span>{rec().engine}</span>
-                  <span>·</span>
-                  <span>{rec().project.split('/').pop()}</span>
-                  <Show when={rec().branch}>
-                    <span>· {rec().branch}</span>
-                  </Show>
-                </div>
-                <div class="h4-cta-row">
-                  <button type="button" class="key big" onClick={() => openRecent(rec())}>
-                    <span>Continuar</span>
-                    <span aria-hidden="true">→</span>
-                  </button>
-                  <span class="h4-cta-note">
-                    La conversación, sus terminales y herramientas vuelven tal como estaban.
-                  </span>
-                </div>
-              </>
-            )}
-          </Show>
-
-          <div class="h4-while">
-            <div class="h4-kicker">MIENTRAS NO MIRABAS</div>
             <Show
-              when={appState.homeActivity.length > 0}
-              fallback={<p class="muted">Sin novedades recientes mientras estabas fuera.</p>}
-            >
-              <For each={appState.homeActivity.slice(0, 4)}>
-                {(item) => (
-                  <div class="h4-while-row">
-                    <time>{hhmm(new Date(item.timestampMs))}</time>
-                    <span>{item.title}</span>
-                  </div>
-                )}
-              </For>
-            </Show>
-          </div>
-        </article>
-
-        {/* Columna central: Lámina I · El Telar interactivo */}
-        <figure class="h4-loom" style={{ margin: 0 }}>
-          <div class="loom-frame">
-            <svg class="telar" viewBox="0 0 400 176" role="img" aria-label="El telar de sesiones activas">
-              {/* Urdimbre vertical de taller */}
-              <For each={[28, 68, 108, 148, 188, 228, 268, 308, 348, 384]}>
-                {(x) => <line class="telar-grid" x1={x} y1="8" x2={x} y2="168" />}
-              </For>
-              <For each={[26, 62, 98, 134, 166]}>
-                {(y) => <line class="telar-grid" x1="8" y1={y} x2="392" y2={y} />}
-              </For>
-
-              {/* Hilos de sesiones clicables */}
-              <For each={loomThreads()}>
-                {(th) => (
-                  <g
-                    onClick={() => {
-                      if (th.rec) openRecent(th.rec);
-                      else appActions.setDestination('workbench');
-                    }}
-                  >
-                    <path
-                      class={`telar-thread ${th.isLive ? 'live' : th.isPaused ? 'paused' : ''}`}
-                      d={th.d}
-                    >
-                      <title>{th.rec ? `${th.rec.name} (${th.rec.engine})` : 'Hilo disponible'}</title>
-                    </path>
-                    <Show when={th.hasKnot}>
-                      <circle class="telar-knot" cx={th.knotX} cy={th.knotY} r="5.5" />
-                      <circle class="telar-knot-core" cx={th.knotX} cy={th.knotY} r="2" />
-                    </Show>
-                  </g>
-                )}
-              </For>
-            </svg>
-            <div class="loom-foot">
-              <span>fig. 1 — telar de {appState.activeProject?.split('/').pop() ?? 'filigranas'}</span>
-              <span>
-                {loomThreads().length} pasadas · {totalWaiting()} {totalWaiting() === 1 ? 'nudo' : 'nudos'}
-              </span>
-            </div>
-          </div>
-          <figcaption class="loom-caption">
-            Lámina I. El telar de hoy. Cada hilo es una sesión; los nudos, lo que espera tu decisión.
-          </figcaption>
-        </figure>
-
-        {/* Columna derecha: Te esperan */}
-        <aside class="h4-wait" aria-label="Te esperan">
-          <div class="card-head">
-            <span class="h4-kicker">TE ESPERAN</span>
-            <span class="mono muted">{totalWaiting()}</span>
-          </div>
-
-          <Show
-            when={totalWaiting() > 0}
-            fallback={
-              <p class="muted">
-                Todo despejado en el telar. No hay permisos ni inferencias esperando tu decisión.
-              </p>
-            }
-          >
-            <div>
-              <For each={pendingPerms()}>
-                {(perm) => (
-                  <button
-                    type="button"
-                    class="h4-wait-item"
-                    onClick={() => appActions.openSessionInWorkbench(perm.sessionId)}
-                  >
-                    <span class="led dec" style={{ 'margin-top': '5px' }} />
-                    <span>
-                      <span class="h4-wait-title">Permiso: {perm.toolName}</span>
-                      <span class="h4-wait-sub">Sesión #{perm.sessionId} · {perm.receivedAt}</span>
-                    </span>
-                    <span class="muted">›</span>
-                  </button>
-                )}
-              </For>
-              <For each={appState.brainInferences.slice(0, 4)}>
-                {(inf) => (
-                  <button
-                    type="button"
-                    class="h4-wait-item"
-                    onClick={() => appActions.setDestination('brain')}
-                  >
-                    <span class="led new" style={{ 'margin-top': '5px' }} />
-                    <span>
-                      <span class="h4-wait-title">{inf.draft.title}</span>
-                      <span class="h4-wait-sub">Inferencia Brain esperando aprobación</span>
-                    </span>
-                    <span class="muted">›</span>
-                  </button>
-                )}
-              </For>
-            </div>
-          </Show>
-        </aside>
-      </div>
-
-      {/* ═══ Superficie 3 · Banda inferior (En el telar · Proyectos · Artefactos & Pulso) ═══ */}
-      <div class="h4-cols">
-        <section class="h4-col" aria-label="En el telar">
-          <div class="h4-kicker">EN EL TELAR</div>
-          <Show
-            when={appState.recentSessions.length > 0}
-            fallback={<p class="muted">Sin hilos activos todavía.</p>}
-          >
-            <For each={appState.recentSessions.slice(0, 4)}>
-              {(rec) => (
-                <button type="button" class="h4-list-row" onClick={() => openRecent(rec)}>
-                  <span class="medal">
-                    <span class="m-face"><i>{AGENT_INITIAL(rec.engine)}</i></span>
-                    <Show when={rec.running}><span class="m-orbit" /></Show>
-                  </span>
-                  <span class="attn-text">
-                    <strong>{rec.name || `Sesión #${rec.sessionId}`}</strong>
-                    <span class="muted">{rec.project.split('/').pop()} · {rec.engine}</span>
-                  </span>
-                  <span class="mono muted">{hace(rec.lastActiveMs)}</span>
-                </button>
-              )}
-            </For>
-          </Show>
-        </section>
-
-        <section class="h4-col" aria-label="Proyectos">
-          <div class="h4-kicker">PROYECTOS ({appState.projects.filter((p) => !p.archived).length})</div>
-          <For each={appState.projects.filter((p) => !p.archived).slice(0, 5)}>
-            {(proj) => {
-              const summary = () => appState.homeSummaries.find((s) => s.path === proj.path);
-              return (
+              when={primaryRecent()}
+              fallback={
                 <button
                   type="button"
-                  class="h4-list-row"
+                  class="h6-resume"
                   onClick={() => {
-                    void appActions.selectProject(proj.path).then(() => {
-                      appActions.setDestination('workbench');
+                    const p = currentProject();
+                    if (p) openSession(p.path, null);
+                    else appActions.setDestination('workbench');
+                  }}
+                >
+                  <span class="h6-path mono">
+                    {currentProject()?.name ?? 'Filigranas'} › Project Manager
+                  </span>
+                  <b>
+                    {currentProject()
+                      ? `Project Manager · ${currentProject()!.name}`
+                      : 'Empieza por un proyecto'}
+                  </b>
+                  <span class="h6-go">
+                    <span>Continuar</span>
+                    <kbd>↩</kbd>
+                  </span>
+                </button>
+              }
+            >
+              {(rec) => {
+                const projName = () => rec().project.split('/').pop() ?? rec().project;
+                const draftText = () =>
+                  rec().sessionId != null ? (appState.drafts[String(rec().sessionId)] ?? '').trim() : '';
+                return (
+                  <button
+                    type="button"
+                    class="h6-resume"
+                    onClick={() => openSession(rec().project, rec().sessionId)}
+                  >
+                    <span class="h6-path mono">
+                      {projName()} › {rec().isPm ? 'Project Manager' : rec().name}
+                    </span>
+                    <b>
+                      {rec().isPm ? `Project Manager · ${projName()}` : rec().name || `Project Manager · ${projName()}`}
+                    </b>
+                    <Show when={draftText()}>
+                      <span class="h6-draft">
+                        Tu borrador sigue ahí: «{draftText().slice(0, 72)}{draftText().length > 72 ? '…' : ''}»
+                      </span>
+                    </Show>
+                    <span class="h6-go">
+                      <span>Continuar</span>
+                      <kbd>↩</kbd>
+                    </span>
+                  </button>
+                );
+              }}
+            </Show>
+
+            <Show when={appState.homeActivity.length > 0}>
+              <h6 class="h6-sub">Desde tu última visita</h6>
+              <ul class="h6-log">
+                <For each={appState.homeActivity.slice(0, 5)}>
+                  {(ev) => (
+                    <li>
+                      <Icon name={ev.kind === 'delivery' ? 'branch' : 'check'} size={12} />
+                      <span class="mono">{hhmm(new Date(ev.timestampMs))}</span>
+                      <span>{ev.detail ? `${ev.title} · ${ev.detail}` : ev.title}</span>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+
+            <Show when={otherRecents().length > 0 || activeProjects().length > 1}>
+              <ul class="h6-rec">
+                <For
+                  each={
+                    otherRecents().length > 0
+                      ? otherRecents().map((r) => ({
+                          projectPath: r.project,
+                          projectName: r.project.split('/').pop() ?? r.project,
+                          title: r.isPm ? 'Project Manager' : r.name || 'Sesión',
+                          when: hace(r.lastActiveMs),
+                          sessionId: r.sessionId,
+                        }))
+                      : activeProjects()
+                          .filter((p) => p.path !== currentProject()?.path)
+                          .slice(0, 3)
+                          .map((p) => ({
+                            projectPath: p.path,
+                            projectName: p.name,
+                            title: 'Project Manager',
+                            when: 'listo',
+                            sessionId: null as number | null,
+                          }))
+                  }
+                >
+                  {(row) => (
+                    <li>
+                      <button
+                        type="button"
+                        onClick={() => openSession(row.projectPath, row.sessionId)}
+                      >
+                        <span class="mono">{row.projectName}</span>
+                        <b>{row.title}</b>
+                        <small>{row.when}</small>
+                      </button>
+                    </li>
+                  )}
+                </For>
+              </ul>
+            </Show>
+          </section>
+
+          {/* ═══ 02 QUÉ NECESITA TU ATENCIÓN ═══ */}
+          <section class="h6-q h6-attn amp" aria-label="Qué necesita tu atención">
+            <h2 class="h6-h">
+              <span class="mono">02</span>
+              <span>Qué necesita tu atención</span>
+            </h2>
+
+            <Show
+              when={totalAttention() > 0}
+              fallback={
+                <p style={{ margin: '0 0 8px', 'font-size': '12.5px', color: 'var(--amp-sub)' }}>
+                  Nada te espera. Los agentes pueden seguir solos.
+                </p>
+              }
+            >
+              <div class="stack-sm">
+                <For each={pendingPerms().slice(0, 4)}>
+                  {(perm) => (
+                    <div class="attn-row">
+                      <span class="led dec" />
+                      <div class="attn-text">
+                        <strong>Autorizar {perm.toolName}</strong>
+                        <span class="muted">Sesión #{perm.sessionId} · {perm.receivedAt}</span>
+                      </div>
+                      <button
+                        type="button"
+                        class="btn primary"
+                        onClick={() => appActions.openSessionInWorkbench(perm.sessionId)}
+                      >
+                        Ver
+                      </button>
+                    </div>
+                  )}
+                </For>
+                <For each={appState.brainInferences.slice(0, 3)}>
+                  {(inf) => (
+                    <div class="attn-row">
+                      <span class="led new" />
+                      <div class="attn-text">
+                        <strong>{inf.draft.title}</strong>
+                        <span class="muted">Inferencia Brain pendiente</span>
+                      </div>
+                      <button
+                        type="button"
+                        class="btn"
+                        onClick={() => appActions.setDestination('brain')}
+                      >
+                        Decidir
+                      </button>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
+
+            <p class="h6-quiet mono">
+              <button
+                type="button"
+                class="lnk"
+                onClick={() => appActions.setConsole(true, 'equipo')}
+              >
+                Pulso ⌘.
+              </button>
+            </p>
+          </section>
+
+          {/* ═══ 03 QUÉ PODEMOS HACER AHORA ═══ */}
+          <section class="h6-q h6-now amp" aria-label="Qué podemos hacer ahora">
+            <h2 class="h6-h">
+              <span class="mono">03</span>
+              <span>Qué podemos hacer ahora</span>
+            </h2>
+
+            <div class="h6-intent">
+              <textarea
+                ref={intentRef}
+                id="e3-intent"
+                rows={3}
+                placeholder="Describe lo que quieres conseguir: una idea, un fallo, un proyecto nuevo…"
+                aria-label="Intención"
+                value={intent()}
+                onInput={(e) => setIntent(e.currentTarget.value)}
+                onKeyDown={(e) => {
+                  if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleStartIntent();
+                  }
+                }}
+              />
+
+              <div class="h6-sugg" aria-live="polite">
+                <Show
+                  when={proposedMode()}
+                  fallback={
+                    <span class="dim">
+                      Filigranas propondrá la modalidad y te dirá por qué. Eliges tú.
+                    </span>
+                  }
+                >
+                  {(m) => (
+                    <>
+                      <span class="pill">{m().label}</span>
+                      <span>{m().reason}</span>
+                    </>
+                  )}
+                </Show>
+              </div>
+
+              <div class="h6-ia">
+                <Show when={activeProjects().length > 0}>
+                  <label class="sr" for="h6-proj-select">Proyecto destino</label>
+                  <select
+                    id="h6-proj-select"
+                    class="key"
+                    value={currentProject()?.path ?? ''}
+                    onChange={(e) => {
+                      const v = e.currentTarget.value;
+                      if (v) void appActions.selectProject(v);
+                    }}
+                  >
+                    <For each={activeProjects()}>
+                      {(p) => <option value={p.path}>📁 {p.name}</option>}
+                    </For>
+                  </select>
+                </Show>
+                <button
+                  type="button"
+                  class="btn primary"
+                  disabled={!proposedMode() || !currentProject()}
+                  onClick={() => void handleStartIntent()}
+                >
+                  {proposedMode() ? `Empezar en ${proposedMode()!.label}` : 'Empezar'}
+                </button>
+              </div>
+            </div>
+
+            <ul class="h6-ideas">
+              <li>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIntent('Nuevo proyecto: ');
+                    queueMicrotask(() => {
+                      intentRef?.focus();
+                      intentRef?.setSelectionRange(16, 16);
                     });
                   }}
                 >
-                  <span class="attn-text">
-                    <strong>{proj.name}</strong>
-                    <span class="muted mono">{summary()?.branch ?? 'main'}</span>
-                  </span>
-                  <span class="mono muted">
-                    {summary()?.sessions?.length ?? 0} hilos · {summary()?.tasks?.length ?? 0} tareas
+                  <Icon name="plus" size={14} />
+                  <span>
+                    <b>Crear</b> un proyecto desde una intención
                   </span>
                 </button>
-              );
-            }}
-          </For>
-        </section>
-
-        <section class="h4-col" aria-label="Pulso y Artefactos">
-          <div class="card-head">
-            <span class="h4-kicker">PULSO · SOLO LECTURA H2</span>
-            <button type="button" class="link-btn" onClick={() => appActions.setDestination('actividad')}>
-              Ver Flow →
-            </button>
-          </div>
-          <JevPulsoPanel
-            encargos={[]}
-            pulso={projectDecisionsToPulso(appState.jevDecisions, 5)}
-          />
-        </section>
+              </li>
+            </ul>
+          </section>
+        </div>
       </div>
-
-      <div class="h4-colophon" aria-hidden="true">
-        <i />
-        <span>Contraluz VI · SolidJS · Taller de ingeniería</span>
-        <i />
-      </div>
-    </section>
+    </div>
   );
 };

@@ -16,7 +16,6 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'workbench', label: 'Workbench', shortcut: '⌘2', icon: 'workbench' },
   { id: 'actividad', label: 'Actividad', shortcut: '⌘3', icon: 'activity' },
   { id: 'brain', label: 'Brain', shortcut: '⌘4', icon: 'brain' },
-  { id: 'ajustes', label: 'Ajustes', shortcut: '⌘5', icon: 'settings' },
 ];
 
 export const Rail: Component = () => {
@@ -59,6 +58,17 @@ export const Rail: Component = () => {
           onClick={() => appActions.toggleConsole()}
         >
           <Icon name="terminal" size={18} />
+        </button>
+        <button
+          type="button"
+          class={`rail-btn ${appState.destination === 'ajustes' ? 'on' : ''}`}
+          aria-label="Ajustes (⌘5)"
+          aria-current={appState.destination === 'ajustes' ? 'page' : undefined}
+          title="Ajustes (⌘5)"
+          data-dest="ajustes"
+          onClick={() => appActions.setDestination('ajustes')}
+        >
+          <Icon name="settings" size={18} />
         </button>
       </div>
     </nav>
