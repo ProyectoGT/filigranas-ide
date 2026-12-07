@@ -14,10 +14,19 @@ pub(crate) const UPDATE_LIMIT: Duration = Duration::from_secs(300);
 /// consola: sin `CREATE_NO_WINDOW`, cada hijo de consola abriría su ventana.
 /// `creation_flags` sustituye el valor: quien lo cambie debe conservar este.
 /// Los terminales integrados usan `portable-pty` y no pasan por aquí.
+///
+/// Ningún hijo hereda las variables con las que Git localiza un repositorio:
+/// cada llamada fija su carpeta con `current_dir`. Si Filigranas o sus pruebas
+/// se lanzan desde `git rebase -x`, un *hook* o `git bisect run`, `GIT_DIR`
+/// apuntaría al repositorio real y los `git init/commit/config/push` de las
+/// pruebas lo modificarían (incidente del 2026-12-07). Quien necesite una de
+/// estas variables la fija después con `.env(...)`.
 pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
     #[allow(clippy::disallowed_methods)]
-    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut command = Command::new(program);
+    for name in GIT_LOCAL_ENV {
+        command.env_remove(name);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -25,6 +34,15 @@ pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
     }
     command
 }
+
+/// Salida de `git rev-parse --local-env-vars` (Git 2.54): lo mismo que Git
+/// limpia al entrar en un submódulo.
+const GIT_LOCAL_ENV: [&str; 15] = [
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_CONFIG", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+    "GIT_OBJECT_DIRECTORY", "GIT_DIR", "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE",
+    "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS", "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE",
+    "GIT_COMMON_DIR",
+];
 
 /// Programa externo listo para lanzar. En Windows, `Command` solo busca
 /// `.exe` en el PATH y las CLI pueden instalarse como `.cmd`: se resuelve la
@@ -209,6 +227,28 @@ impl Drop for ChildProcess { fn drop(&mut self) { finish_child(&mut self.0); } }
 mod tests {
     use super::*;
     use std::time::Instant;
+
+    #[test]
+    fn children_never_inherit_the_variables_that_locate_a_git_repository() {
+        let cmd = command("git");
+        let removed: Vec<String> = cmd.get_envs()
+            .filter(|(_, v)| v.is_none())
+            .map(|(k, _)| k.to_string_lossy().into_owned())
+            .collect();
+        for name in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY"] {
+            assert!(removed.iter().any(|r| r == name), "{name} se heredaría");
+        }
+        // La lista sigue a la de Git instalado, si lo hay.
+        if let Ok(out) = command("git").args(["rev-parse", "--local-env-vars"]).output() {
+            for name in String::from_utf8_lossy(&out.stdout).split_whitespace() {
+                assert!(GIT_LOCAL_ENV.contains(&name), "falta {name} en GIT_LOCAL_ENV");
+            }
+        }
+        // Quien necesite una de ellas la fija después.
+        let mut explicit = command("git");
+        explicit.env("GIT_INDEX_FILE", "/tmp/index");
+        assert!(explicit.get_envs().any(|(k, v)| k == "GIT_INDEX_FILE" && v.is_some()));
+    }
 
     #[test]
     fn a_launch_waits_for_the_update_in_progress() {
