@@ -100,6 +100,8 @@ pub struct EncargoPlan {
     pub independencia: Option<String>,
     /// Exigida por el riesgo o por la receta (no la recorta el límite anti-burocracia).
     pub obligatoria: bool,
+    /// Instancias en paralelo permitidas por la receta (solo lectura).
+    pub paralelo_max: u8,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -280,7 +282,10 @@ fn fase_activa(f: &Fase, i: &Intencion, riesgo: Riesgo, cx: Complejidad) -> Opti
 /// Compila el plan de un encargo con T0. `t1` permite sustituir el esfuerzo de
 /// un encargo por una recomendación del ledger (§11.3); devuelve `None` si la
 /// celda no tiene muestra suficiente.
-pub fn planificar(i: &Intencion, e: &Entorno, t1: &dyn Fn(&str, &str, &[&str]) -> Option<(String, String, Value)>) -> Plan {
+/// Recomendación T1 por (rol, receta, esfuerzos permitidos): `(esfuerzo, tier, evidencia)`.
+pub type T1<'a> = dyn Fn(&str, &str, &[&str]) -> Option<(String, String, Value)> + 'a;
+
+pub fn planificar(i: &Intencion, e: &Entorno, t1: &T1) -> Plan {
     let inicio = Instant::now();
     let (riesgo, motivos) = riesgo_efectivo(i);
     let cx = complejidad(i, riesgo);
@@ -323,6 +328,7 @@ pub fn planificar(i: &Intencion, e: &Entorno, t1: &dyn Fn(&str, &str, &[&str]) -
                 fase: f.id.clone(), rol, especializacion: es, perfil: Perfil { proveedor: None, nivel: Level::Medio, esfuerzo: "medium" },
                 depende, solo_lectura: f.solo_lectura || i.solo_lectura, independencia: f.independencia.clone(),
                 obligatoria: f.minimo_riesgo.is_some() || f.independencia.is_some() || f.requiere_aprobacion,
+                paralelo_max: if f.solo_lectura { f.paralelo_max.unwrap_or(1) } else { 1 },
             });
         }
     }
@@ -332,13 +338,12 @@ pub fn planificar(i: &Intencion, e: &Entorno, t1: &dyn Fn(&str, &str, &[&str]) -
     if riesgo >= Riesgo::High && !tiene_revisor && !i.pregunta && !i.solo_lectura {
         let autor = encargos.last().map(|x| x.fase.clone()).into_iter().collect();
         encargos.push(EncargoPlan { fase: "revisar".into(), rol: "reviewer".into(), especializacion: espec.clone(),
-            perfil: Perfil { proveedor: None, nivel: Level::Fuerte, esfuerzo: "high" }, depende: autor, solo_lectura: true, obligatoria: true,
+            perfil: Perfil { proveedor: None, nivel: Level::Fuerte, esfuerzo: "high" }, depende: autor, solo_lectura: true, obligatoria: true, paralelo_max: 1,
             independencia: Some(if riesgo == Riesgo::Critical { "goldfish" } else { "proveedor_distinto" }.into()) });
-        decisiones.push(dec("D-REV", "actuar", json!("revision_independiente"), json!([]), format!("mínimo obligatorio del riesgo {}", riesgo.as_str()), vec!["§9.3".into()]));
     }
     if riesgo == Riesgo::Critical && !i.pregunta {
         encargos.insert(0, EncargoPlan { fase: "planificacion_critica".into(), rol: "architect".into(), especializacion: espec.clone(),
-            perfil: Perfil { proveedor: None, nivel: Level::Maximo, esfuerzo: "high" }, depende: vec![], solo_lectura: true, independencia: None, obligatoria: true });
+            perfil: Perfil { proveedor: None, nivel: Level::Maximo, esfuerzo: "high" }, depende: vec![], solo_lectura: true, independencia: None, obligatoria: true, paralelo_max: 1 });
         if let Some(r) = encargos.iter_mut().find(|x| x.rol == "reviewer") { r.independencia = Some("goldfish".into()); }
     }
     match i.peticiones.revision_independiente {
@@ -354,7 +359,7 @@ pub fn planificar(i: &Intencion, e: &Entorno, t1: &dyn Fn(&str, &str, &[&str]) -
         Some(true) if !encargos.iter().any(|x| x.rol == "reviewer") => {
             let autor = encargos.last().map(|x| x.fase.clone()).into_iter().collect();
             encargos.push(EncargoPlan { fase: "revisar".into(), rol: "reviewer".into(), especializacion: espec.clone(),
-                perfil: Perfil { proveedor: None, nivel: Level::Fuerte, esfuerzo: "high" }, depende: autor, solo_lectura: true, independencia: Some("proveedor_distinto".into()), obligatoria: false });
+                perfil: Perfil { proveedor: None, nivel: Level::Fuerte, esfuerzo: "high" }, depende: autor, solo_lectura: true, independencia: Some("proveedor_distinto".into()), obligatoria: false, paralelo_max: 1 });
         }
         _ => {}
     }
@@ -405,9 +410,16 @@ pub fn planificar(i: &Intencion, e: &Entorno, t1: &dyn Fn(&str, &str, &[&str]) -
             x.perfil = Perfil { proveedor: p, nivel, esfuerzo };
         }
     }
+    for x in encargos.iter().filter(|x| x.rol == "reviewer") {
+        decisiones.push(dec("D-REV", "actuar", json!({"fase": x.fase, "independencia": x.independencia, "proveedor": x.perfil.proveedor}),
+            json!(["proveedor_distinto", "goldfish", "mismo_proveedor"]),
+            if riesgo >= Riesgo::High { format!("mínimo obligatorio del riesgo {}", riesgo.as_str()) } else { "fase de la receta".into() },
+            if riesgo >= Riesgo::High { vec!["§9.3".into()] } else { vec![] }));
+    }
     decisiones.push(dec("D-EQUIPO", "actuar", json!(encargos.iter().map(|x| format!("{}:{}", x.fase, x.rol)).collect::<Vec<_>>()), json!([]),
         format!("{} encargo(s) para riesgo {}", encargos.len(), riesgo.as_str()), vec![]));
-    let paralelos: Vec<&str> = encargos.iter().filter(|x| x.depende.is_empty() && x.solo_lectura).map(|x| x.fase.as_str()).collect();
+    let paralelos: Vec<Value> = encargos.iter().filter(|x| x.depende.is_empty() && x.solo_lectura)
+        .map(|x| json!({"fase": x.fase, "paralelo_max": x.paralelo_max})).collect();
     decisiones.push(dec("D-PAR", "actuar", json!({"sin_dependencias_solo_lectura": paralelos}), json!([]),
         "un escritor por checkout; solo lectura en paralelo".into(), vec![]));
 
@@ -421,11 +433,23 @@ pub fn planificar(i: &Intencion, e: &Entorno, t1: &dyn Fn(&str, &str, &[&str]) -
     decisiones.push(dec("D-PRES", modo, json!({"estimacion_tokens": estimacion, "confianza": "baja", "origen": "T0"}),
         json!([]), por_que, vec!["Jev no amplía el presupuesto aprobado".into()]));
 
+    // D-SKILL: obligatorias de la receta más las pedidas, menos las vetadas por el usuario.
+    let vetadas = e.fijaciones.skills_vetadas();
+    let mut skills: Vec<String> = receta.skills.obligatorias.iter().chain(&i.peticiones.skills).cloned().collect();
+    skills.dedup();
+    let retiradas: Vec<String> = skills.iter().filter(|s| vetadas.contains(s)).cloned().collect();
+    skills.retain(|s| !vetadas.contains(s));
+    if !directa || !skills.is_empty() {
+        decisiones.push(dec("D-SKILL", "actuar", json!({"obligatorias": skills}), json!(receta.skills.sugeridas),
+            format!("receta {}; sugeridas en modo índice", receta.id),
+            retiradas.iter().map(|s| format!("{s}: vetada por fijación del usuario")).collect()));
+    }
+
     let comprobaciones = receta.comprobaciones.get(riesgo.as_str()).cloned().unwrap_or_default();
     Plan {
         via: if directa { "directa" } else if encargos.len() > 1 { "equipo" } else { "receta" },
         receta: receta.id.clone(), receta_version: receta.version, riesgo, complejidad: cx, encargos, comprobaciones,
-        skills_obligatorias: receta.skills.obligatorias.clone(), decisiones, rechazos, limitaciones, deuda,
+        skills_obligatorias: skills, decisiones, rechazos, limitaciones, deuda,
         estimacion_tokens: estimacion, coste_ms: inicio.elapsed().as_millis() as u64,
     }
 }

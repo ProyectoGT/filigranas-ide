@@ -56,7 +56,8 @@ impl Fijaciones {
     pub fn skills_vetadas(&self) -> Vec<String> {
         self.0.iter().filter(|f| f.target_kind == "veto_skill").filter_map(|f| f.valor().map(str::to_owned)).collect()
     }
-    /// Exploración T1 autorizada y vigente para el proyecto (§11.3).
+    /// Exploración T1 autorizada y vigente para el proyecto (§11.3). H3 no explora:
+    /// la fijación se valida y se muestra, pero Jev aún no usa exploración.
     pub fn exploracion(&self, ahora: i64) -> bool {
         self.0.iter().any(|f| f.target_kind == "exploracion" && f.value.get("hasta").and_then(Value::as_i64).is_none_or(|h| h > ahora))
     }
