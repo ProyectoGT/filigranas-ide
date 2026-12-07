@@ -211,3 +211,17 @@ fn d_pres_propone_si_supera_lo_aprobado() {
     let d = p.decisiones.iter().find(|d| d.kind == "D-PRES").unwrap();
     assert_eq!((d.modo, d.eleccion["confianza"].as_str()), ("proponer", Some("baja")));
 }
+
+/// OA-T05: la misma intención desde un PM de Claude o de Codex produce las mismas decisiones T0
+/// (solo cambia el proveedor que se conserva).
+#[test]
+fn oa_t05_mismas_decisiones_desde_claude_o_codex() {
+    let i = intencion("añade exportación de decisiones a Pulso", Some("implementacion"), &["src-tauri/src/jev/diario.rs", "src/features/pulso/Pulso.tsx", "src/lib/api/jev.ts"]);
+    let mut desde_claude = entorno();
+    desde_claude.actual = Some("claude".into());
+    let (a, b) = (planificar(&i, &entorno(), &sin_t1), planificar(&i, &desde_claude, &sin_t1));
+    let sin_prov = |p: &Plan| p.decisiones.iter().filter(|d| !matches!(d.kind, "D-PROV" | "D-REV")).map(|d| (d.kind, d.eleccion.clone())).collect::<Vec<_>>();
+    assert_eq!(sin_prov(&a), sin_prov(&b));
+    assert_eq!(a.encargos.iter().map(|e| (&e.fase, &e.rol, e.perfil.esfuerzo)).collect::<Vec<_>>(),
+        b.encargos.iter().map(|e| (&e.fase, &e.rol, e.perfil.esfuerzo)).collect::<Vec<_>>());
+}

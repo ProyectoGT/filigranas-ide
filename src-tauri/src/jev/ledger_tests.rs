@@ -88,6 +88,7 @@ fn desde_run_toma_traits_aplicados_y_no_los_de_sombra() {
     assert_eq!((o.aceptado_primera, o.aceptado_final, o.reintentos), (false, true, 1));
     assert_eq!((o.skills_ofrecidas, o.familia.as_str(), o.duracion_ms), (2, "gpt-codex", Some(5000)));
     assert_eq!(o.skills_hash.len(), 12);
+    assert_eq!(o.tests_delta, None, "OA-T28: sin verificación del runtime, tests_delta es desconocido; lo que afirme el agente no cuenta");
     assert!(desde_run(&c, 99).is_none());
 }
 
