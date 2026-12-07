@@ -293,7 +293,7 @@ pub fn planificar(i: &Intencion, e: &Entorno, t1: &dyn Fn(&str, &str, &[&str]) -
     let directa = i.pregunta || (cx <= Complejidad::Acotada && riesgo <= Riesgo::Normal)
         || (riesgo <= Riesgo::Normal && i.tipo.is_none());
     let receta: &Receta = if directa { recetas::por_id("directa") } else { recetas::para_tipo(i.tipo.as_deref(), &i.objetivo) };
-    decisiones.push(dec("D-VIA", "actuar", json!(if directa { "directa" } else { "receta" }), json!(["directa", "receta", "equipo"]),
+    decisiones.push(dec("D-VIA", "actuar", json!({"via": if directa { "directa" } else { "receta" }, "riesgo": riesgo, "complejidad": cx}), json!(["directa", "receta", "equipo"]),
         format!("riesgo {} · complejidad {:?}{}", riesgo.as_str(), cx, if i.pregunta { " · pregunta: sin plan" } else { "" }),
         motivos.clone()));
     decisiones.push(dec("D-REC", "actuar", json!({"receta": receta.id, "version": receta.version}), json!(recetas::ids()),

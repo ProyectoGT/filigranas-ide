@@ -2,6 +2,7 @@
 mod credential;
 pub mod diario;
 pub mod fijaciones;
+pub mod ledger;
 pub mod planner;
 pub mod recetas;
 mod typesafe;
