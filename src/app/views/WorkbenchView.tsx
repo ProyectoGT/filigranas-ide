@@ -140,6 +140,35 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
     });
   };
 
+  const atMatch = createMemo(() => {
+    const m = draft().match(/(?:^|\s)@([^\s@]{0,32})$/);
+    return m ? m[1].toLowerCase() : null;
+  });
+
+  const atItems = createMemo(() => {
+    const q = atMatch();
+    if (q === null) return [];
+    const list: { kind: string; label: string; value: string }[] = [];
+    for (const f of appState.workspaceFiles.slice(0, 24)) {
+      list.push({ kind: f.dir ? 'DIR' : 'FILE', label: f.name, value: `@${f.name}` });
+    }
+    for (const req of appState.engineeringSnapshot?.requirements ?? []) {
+      list.push({ kind: 'SPEC', label: req.title, value: `@REQ-${req.id}` });
+    }
+    for (const b of appState.brainEntries.slice(0, 12)) {
+      list.push({ kind: 'BRAIN', label: b.title, value: `@BRAIN-${b.id}` });
+    }
+    return list
+      .filter((it) => !q || it.label.toLowerCase().includes(q) || it.value.toLowerCase().includes(q))
+      .slice(0, 8);
+  });
+
+  const pickAtItem = (sid: string, value: string) => {
+    const cur = draft();
+    const next = cur.replace(/@[^\s@]{0,32}$/, `${value} `);
+    appActions.setDraft(sid, next);
+  };
+
   return (
     <div
       class={`chat-pane ${isActive() ? 'active' : ''}`}
@@ -499,6 +528,23 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
                           ×
                         </button>
                       </span>
+                    )}
+                  </For>
+                </div>
+              </Show>
+
+              <Show when={atItems().length > 0}>
+                <div class="e3-at" role="listbox" aria-label="Referencias del proyecto">
+                  <For each={atItems()}>
+                    {(item) => (
+                      <button
+                        type="button"
+                        role="option"
+                        onClick={() => pickAtItem(sid(), item.value)}
+                      >
+                        <span class="k">{item.kind}</span>
+                        <span>{item.label}</span>
+                      </button>
                     )}
                   </For>
                 </div>

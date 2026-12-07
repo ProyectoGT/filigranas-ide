@@ -1,6 +1,7 @@
 mod app_icon;
 mod acp;
 mod acp_projection;
+mod admission;
 mod providers;
 mod antigravity;
 mod approval;
@@ -586,6 +587,20 @@ pub fn run() {
             jev::jev_euro_rate,
             jev::jev_configure,
             jev::diario::jev_decisions_list,
+            jev::mando::jev_orquestacion_estado,
+            jev::mando::jev_orquestacion_fijar,
+            jev::mando::jev_fijaciones_listar,
+            jev::mando::jev_fijacion_crear,
+            jev::mando::jev_fijacion_levantar,
+            jev::mando::jev_aprendizaje_exportar,
+            jev::mando::jev_aprendizaje_olvidar,
+            jev::mando::jev_aprendizaje_congelar,
+            jev::mando::jev_plan_previsualizar,
+            admission::h3_admit_encargo,
+            admission::h3_encargo_events,
+            admission::h3_budget_status,
+            admission::h3_plan_quota_relay,
+            admission::h3_runtime_supervision_snapshot,
             contexto::context_manifests_list,
             services::services_list,
             services::service_save,

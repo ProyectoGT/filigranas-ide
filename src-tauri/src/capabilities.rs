@@ -22,9 +22,11 @@ const CATALOG: &str = include_str!("../resources/extensions/catalog.json");
 const POLICY_TITLE: &str = "# Políticas fundamentales de Filigranas IDE";
 /// Presupuesto por defecto, en tokens estimados, para las extensiones de un turno.
 pub const DEFAULT_BUDGET: u32 = 12_000;
-/// Se repite el bloque completo cada cierto número de turnos aunque no cambie,
-/// para sobrevivir a la compactación del historial del proveedor.
-const REFRESH_TURNS: i64 = 20;
+/// Marca de compactación o reinicio del hilo observado por el adaptador. El bloque
+/// sin cambios no se reenvía por número de turnos (OA-T15): los tres adaptadores
+/// avisan de la compactación y S-OA3 midió que reinyectar cada turno cuesta
+/// ≈ 15 % más de entrada sin mejorar la caché.
+const COMPACTED: i64 = -1;
 const MAX_FILE: u64 = 2_000_000;
 const MAX_IMPORT: u64 = 12_000_000;
 const MAX_IMPORT_FILES: usize = 250;
@@ -736,7 +738,7 @@ pub fn import_github(store: &Path, repo: &str, reference: &str, subpath: &str) -
 pub fn mark_compacted(conn: &Connection, session_id: i64) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE capability_context SET turns = ?2 WHERE session_id = ?1",
-        params![session_id, REFRESH_TURNS],
+        params![session_id, COMPACTED],
     )?;
     Ok(())
 }
@@ -901,7 +903,7 @@ pub fn prepare(conn: &Connection, store: Option<&Path>, root: Option<&Path>, pro
     let previous: Option<(String, String, i64, bool)> = conn.query_row(
         "SELECT c.provider_key, c.hash, c.turns, EXISTS(SELECT 1 FROM task_runs r WHERE r.id=c.run_id AND r.outcome='completed')
          FROM capability_context c WHERE c.session_id=?1", [s.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().map_err(err)?;
-    let repeat = previous.as_ref().is_some_and(|(key, h, turns, delivered)| *delivered && *key == provider_key && *h == hash && *turns < REFRESH_TURNS && !s.provider_session.is_empty());
+    let repeat = previous.as_ref().is_some_and(|(key, h, turns, delivered)| *delivered && *key == provider_key && *h == hash && *turns != COMPACTED && !s.provider_session.is_empty());
     let block = if repeat {
         format!("Contexto administrado sin cambios desde el turno anterior (huella {}).", &hash[..12])
     } else {
@@ -913,7 +915,10 @@ pub fn prepare(conn: &Connection, store: Option<&Path>, root: Option<&Path>, pro
         conn.execute("INSERT INTO capability_context(session_id,provider_key,hash,turns,run_id) VALUES(?1,?2,?3,0,?4)
             ON CONFLICT(session_id) DO UPDATE SET provider_key=excluded.provider_key, hash=excluded.hash, turns=0, run_id=excluded.run_id", params![s.id, provider_key, hash, run]).map_err(err)?;
     }
-    let manifest_id = record_manifest(conn, s, project, run, engine, is_acp, subsession, repeat, &built);
+    // Jev (OA-H3, `orquestacion.v2` por proyecto; `off` no hace nada). Sus segmentos
+    // son volátiles: van fuera del bloque administrado para no romper su caché.
+    let jev = crate::jev::orquestacion::en_turno(conn, project, s.id, &s.engine, run, &text, res.kind.as_deref(), role.canonical().key);
+    let manifest_id = record_manifest(conn, s, project, run, engine, is_acp, subsession, repeat, &built, &jev);
     observe_decisions(conn, s, project, run, role, &res, &methods, &built, manifest_id.as_deref(), &requested);
     for c in &built.choices {
         conn.execute("INSERT OR REPLACE INTO capability_runs(run_id,ext,name,version,commit_sha,policy,origin,state,reason,hash,tokens,kind,role)
@@ -921,17 +926,19 @@ pub fn prepare(conn: &Connection, store: Option<&Path>, root: Option<&Path>, pro
             params![run, c.id, c.name, c.version, c.commit, c.policy, c.origin, c.state, c.reason,
                 (c.state == "loaded").then(|| hash.clone()), c.tokens, res.kind, res.role]).map_err(err)?;
     }
-    Ok(format!("{text}{}{block}", crate::skills::MARKER))
+    let jev_text: String = jev.iter().map(|x| format!("\n\n{}", x.texto)).collect();
+    Ok(format!("{text}{}{block}{jev_text}", crate::skills::MARKER))
 }
 
 /// Manifiesto del turno (OA-H1.3). Un fallo se informa y no interrumpe el turno.
 #[allow(clippy::too_many_arguments)]
-fn record_manifest(conn: &Connection, s: &db::Session, project: &str, run: i64, engine: &str, is_acp: bool, subsession: bool, repeat: bool, built: &Built) -> Option<String> {
+fn record_manifest(conn: &Connection, s: &db::Session, project: &str, run: i64, engine: &str, is_acp: bool, subsession: bool, repeat: bool, built: &Built, jev: &[crate::contexto::Segmento]) -> Option<String> {
     use crate::contexto::{sistema, Manifiesto, Sesion};
     let mut m = Manifiesto::nuevo(engine);
     if !is_acp { m.agregar("system", &sistema(engine, Sesion::of(false, subsession), &s.name)); }
     let delivery = if repeat { "vigente" } else { "first_user" };
     m.agregar(delivery, &built.segments);
+    if !jev.is_empty() { m.agregar("jev", jev); }
     m.entrega = if is_acp { delivery.into() } else { format!("system+{delivery}") };
     m.nativos = crate::contexto::nativos(engine, Path::new(project));
     m.excluidos = built.choices.iter().filter(|c| matches!(c.state.as_str(), "skipped" | "blocked" | "failed"))
@@ -1686,3 +1693,5 @@ pub fn personal_config(conn: &Connection) -> String {
 mod tests;
 #[cfg(test)]
 mod oa_banco;
+#[cfg(test)]
+mod oa_banco_h3;

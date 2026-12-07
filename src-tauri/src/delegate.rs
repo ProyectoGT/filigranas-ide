@@ -339,13 +339,13 @@ fn capability_args(args: &Value) -> CmdResult<(Option<String>, Vec<String>)> {
 
 /// Valida capacidades y rutas antes del primer efecto persistente o de Git de la
 /// delegación, para que un error no deje tarea, sesión ni worktree residuales (F27).
-fn validate_side_effects(conn: &rusqlite::Connection, project: &str, kind: Option<&str>, capabilities: &[String], args: &Value) -> CmdResult<Option<Vec<String>>> {
+fn validate_side_effects(conn: &rusqlite::Connection, project: &str, kind: Option<&str>, capabilities: &[String], args: &Value) -> CmdResult<(Option<Vec<String>>, Option<String>)> {
     crate::capabilities::validate_assignment(conn,kind,capabilities)?;
     let paths=args["archivos"].as_array().map(|paths|paths.iter().map(|p|p.as_str().map(str::to_owned).ok_or("ruta no válida")).collect::<Result<Vec<_>,_>>()).transpose()?;
     if let Some(paths)=&paths { crate::work::validate_paths(conn,project,paths)?; }
     let summary = args["objetivo"].as_str().or_else(|| args["tarea"].as_str()).unwrap_or("");
-    let _ = crate::engineering_flow::preflight_delegation(conn, project, None, paths.as_deref().unwrap_or(&[]), summary)?;
-    Ok(paths)
+    let preflight_header = crate::engineering_flow::preflight_delegation(conn, project, None, paths.as_deref().unwrap_or(&[]), summary)?;
+    Ok((paths, preflight_header))
 }
 
 /// Both PM providers use this path: independent task, plan and linked session.
@@ -361,7 +361,7 @@ fn dispatch_delegation(app: &AppHandle, project: &str, parent: Option<i64>, pare
     let (kind,capabilities)=capability_args(args)?;
     let routing=crate::routing::Request::from_args(args)?;
     if routing.modelo.is_some() && requested=="auto" { return Err("indica agente al solicitar un modelo concreto".into()); }
-    let paths=validate_side_effects(&*state.db.lock().map_err(err)?,project,kind.as_deref(),&capabilities,args)?;
+    let (paths, preflight_header)=validate_side_effects(&*state.db.lock().map_err(err)?,project,kind.as_deref(),&capabilities,args)?;
     // Retomar un intento que falló a mitad (F27): se reutilizan su tarea y su sesión.
     let resumed=match args["sesion"].as_str().filter(|q|!q.trim().is_empty()) {
         Some(query)=>{
@@ -403,7 +403,22 @@ fn dispatch_delegation(app: &AppHandle, project: &str, parent: Option<i64>, pare
         return Err(late_failure(task,session.id,&error));
     }
     let effort=args["esfuerzo"].as_str().map(str::to_owned);
-    let result=claude::send_message(app,session.id,prompt.into(),effort);
+    let effective_prompt = match preflight_header {
+        Some(hdr) if !hdr.trim().is_empty() => format!("{hdr}\n\n{prompt}"),
+        _ => prompt.to_string(),
+    };
+    if let Ok(conn) = state.db.lock() {
+        let _ = crate::admission::record_stage_event(
+            &conn,
+            task,
+            project,
+            "ejecucion",
+            "dispatched",
+            &format!("Delegado a {engine} (sesión #{})", session.id),
+            if parent.is_some() { "pm" } else { "runtime" },
+        );
+    }
+    let result=claude::send_message(app,session.id,effective_prompt,effort);
     crate::tasks::changed(app);
     Ok(format!("Tarea #{task} · sesión #{} · {title} · {}. {}. Usa esperar_sesion {{\"sesion\":\"{}\"}}.",session.id,label(engine),
         match result {Ok(())=>"Encargo enviado".into(),Err(error)=>format!("Inicio fallido, prompt conservado: {error}")},session.id))
@@ -561,7 +576,7 @@ mod tests {
         let bad_path=serde_json::json!({"tarea":"t","archivos":[1]});
         assert!(validate_side_effects(&conn,"/a",None,&[],&bad_path).is_err());
         let ok=serde_json::json!({"tarea":"t","capacidades":[valid],"archivos":["src"]});
-        assert_eq!(validate_side_effects(&conn,"/a",None,std::slice::from_ref(&valid),&ok).unwrap(),Some(vec!["src".to_owned()]));
+        assert_eq!(validate_side_effects(&conn,"/a",None,std::slice::from_ref(&valid),&ok).unwrap().0,Some(vec!["src".to_owned()]));
         let session=db::create_session(&conn,"/a","claude","s",&["one"]).unwrap();
         assert!(crate::capabilities::assign(&conn,session.id,Some("logo"),&capabilities,"pm").is_err());
         let kinds:i64=conn.query_row("SELECT count(*) FROM session_capabilities WHERE session_id=?1",[session.id],|r|r.get(0)).unwrap();

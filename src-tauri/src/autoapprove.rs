@@ -530,7 +530,14 @@ fn is_mutating_git_verb(verb: &str) -> bool {
 /// H1 / Coordinación OA §6.4: las subsesiones delegadas no pueden ejecutar mutaciones Git de entrega
 /// (`commit`, `push`, `merge`, `rebase`, `cherry-pick`, `pull`, `revert`, `am`, `reset --hard`, etc.).
 pub fn is_subsession_git_mutation(cmd: &str) -> Option<&'static str> {
+    is_subsession_git_mutation_depth(cmd, 0)
+}
+
+fn is_subsession_git_mutation_depth(cmd: &str, depth: usize) -> Option<&'static str> {
     const DENY_MSG: &str = "Las subsesiones delegadas no pueden hacer commit, push, merge ni rebase; deja los cambios listos para Entrega/Larry.";
+    if depth > 4 {
+        return Some(DENY_MSG);
+    }
     for seg in shell_segments(cmd) {
         let mut idx = 0;
         // Saltar asignaciones VAR=valor y envoltorios comunes (env, command, exec, nohup).
@@ -552,7 +559,33 @@ pub fn is_subsession_git_mutation(cmd: &str) -> Option<&'static str> {
             continue;
         }
         let head = seg[idx].rsplit(['/', '\\']).next().unwrap_or(&seg[idx]).to_ascii_lowercase();
-        if head.trim_end_matches(".exe") != "git" {
+        let head_clean = head.trim_end_matches(".exe");
+        // H3 / OA-H3.1: analizar subshells anidadas (`sh -c "..."`, `bash -lc "..."`, `zsh -c "..."`, `cmd /c "..."`).
+        if matches!(head_clean, "sh" | "bash" | "zsh" | "dash" | "ksh" | "pwsh" | "powershell" | "cmd") {
+            let mut j = idx + 1;
+            while j < seg.len() {
+                let flag = seg[j].to_ascii_lowercase();
+                let is_cmd_flag = flag == "-c"
+                    || flag == "/c"
+                    || flag == "-command"
+                    || (flag.starts_with('-') && !flag.starts_with("--") && flag.contains('c'));
+                if is_cmd_flag {
+                    let mut next_idx = j + 1;
+                    if seg.get(next_idx).map(String::as_str) == Some("--") {
+                        next_idx += 1;
+                    }
+                    if let Some(inner) = seg.get(next_idx) {
+                        if let Some(reason) = is_subsession_git_mutation_depth(inner, depth + 1) {
+                            return Some(reason);
+                        }
+                    }
+                    break;
+                }
+                j += 1;
+            }
+            continue;
+        }
+        if head_clean != "git" {
             continue;
         }
         idx += 1;
@@ -1462,6 +1495,10 @@ mod tests {
             "git am patch.mbox",
             "git reset --hard HEAD~1",
             "git -c alias.x=rebase x",
+            "sh -c \"git commit -m nested\"",
+            "bash -lc 'git push origin main'",
+            "/bin/zsh -c \"FOO=1 git merge feat/x\"",
+            "sh -c -- \"git commit -m dashdash\"",
         ] {
             assert!(
                 matches!(evaluate_for_session(Mode::Full, &dir, Kind::Exec, &[], Some(cmd), true), PolicyDecision::DenyPolicy { .. }),
@@ -1476,6 +1513,7 @@ mod tests {
             "git log fix/commit",
             "git status && echo \"ready for commit\"",
             "git diff && rg \"push\" src/",
+            "sh -c \"git status\"",
         ] {
             assert!(
                 is_subsession_git_mutation(cmd).is_none(),

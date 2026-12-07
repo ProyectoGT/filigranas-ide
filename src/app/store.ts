@@ -10,6 +10,7 @@ import {
   dockerContainers,
   engineering,
   git,
+  h3Admission,
   inbox,
   jev,
   jevDecisionsList,
@@ -41,6 +42,7 @@ import {
   type ProviderHealth,
   type RecentSession,
   type RemoteServerStatus,
+  type RuntimeSupervisionSnapshot,
   type SandboxDiagnostics,
   type Session,
   type SystemMetrics,
@@ -228,6 +230,7 @@ export interface AppState {
   jevStatus: JevStatus | null;
   jevDecisions: JevDecisionRecord[];
   contextManifests: ContextManifestRecord[];
+  h3Supervision: RuntimeSupervisionSnapshot | null;
 
   // Notificaciones
   toasts: ToastNotice[];
@@ -345,6 +348,7 @@ function createInitialState(): AppState {
     jevStatus: null,
     jevDecisions: [],
     contextManifests: [],
+    h3Supervision: null,
 
     toasts: [],
   };
@@ -996,6 +1000,7 @@ export const appActions = {
       studioRes,
       engRes,
       inboxRes,
+      h3SupRes,
     ] = await Promise.all([
       safeIpc(() => sessions.list(projectPath)),
       safeIpc(() => git.status(projectPath)),
@@ -1010,6 +1015,7 @@ export const appActions = {
       safeIpc(() => design.list(projectPath)),
       safeIpc(() => engineering.snapshot(projectPath)),
       safeIpc(() => inbox.list({ project: projectPath })),
+      safeIpc(() => h3Admission.supervisionSnapshot(projectPath)),
     ]);
 
     if (!token.isCurrent()) return;
@@ -1029,6 +1035,7 @@ export const appActions = {
         }
       }
       if (gitRes.ok) setAppState('gitStatus', gitRes.data);
+      if (h3SupRes.ok) setAppState('h3Supervision', h3SupRes.data);
       if (flowRes.ok) {
         setAppState('tasks', flowRes.data.tasks);
         setAppState('plans', flowRes.data.plans);

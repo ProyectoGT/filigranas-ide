@@ -731,4 +731,19 @@ fn oa_t15_mark_compacted_forces_full_reinjection_on_next_turn() {
     super::mark_compacted(&f.conn, s.id).unwrap();
     let (_, run3) = f.turn(&s, "corrige el bug del login");
     assert_eq!(delivery(run3), "system+first_user", "tras compactación el turno siguiente debe reinyectar completo");
+    let (_, run4) = f.turn(&s, "corrige el bug del login");
+    assert_eq!(delivery(run4), "system+vigente", "después de reinyectar vuelve a reutilizar");
+}
+
+/// OA-T15: 30 turnos sin cambios en la misma sesión no reinyectan nada (tampoco en el turno 20).
+#[test]
+fn oa_t15_treinta_turnos_sin_cambios_no_reinyectan() {
+    let f = Fixture::new();
+    let s = f.session("claude", Role::Senior);
+    let entregas: Vec<String> = (0..30).map(|_| {
+        let (_, run) = f.turn(&s, "corrige el bug del login");
+        f.conn.query_row("SELECT delivery FROM context_manifests WHERE run_id=?1", [run], |r| r.get(0)).unwrap()
+    }).collect();
+    assert_eq!(entregas[0], "system+first_user");
+    assert!(entregas[1..].iter().all(|d| d == "system+vigente"), "{entregas:?}");
 }

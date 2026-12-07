@@ -324,6 +324,16 @@ export const BottomConsole: Component = () => {
                 <li>Entorno: {appState.nativeRuntime ? 'Nativo Tauri' : 'Navegador'}</li>
                 <li>Git: {appState.gitStatus?.branch ? `rama ${appState.gitStatus.branch}` : 'listo'}</li>
                 <li>Servicios locales: {appState.localServices.length}</li>
+                <li>
+                  Sandboxes (`sbx`):{' '}
+                  {appState.h3Supervision?.sandbox.available
+                    ? `disponible (${appState.h3Supervision.sandbox.version ?? 'sbx'})`
+                    : 'no disponible · capacidades sandbox bloqueadas sin fallback'}
+                </li>
+                <li>
+                  Autonomía Jev:{' '}
+                  <span class="mono">{appState.h3Supervision?.jevAutonomyMode ?? 'observe_only'}</span>
+                </li>
               </ul>
             </section>
             <section>
@@ -459,6 +469,35 @@ export const BottomConsole: Component = () => {
                 {POL_SPEC[focusedKnob()].values[appState.objectivePolicy[focusedKnob()]]?.desc}
               </p>
             </section>
+            <Show when={appState.h3Supervision}>
+              {(sup) => (
+                <section class="span2">
+                  <h6>Presupuesto y trazabilidad H3</h6>
+                  <p class="muted mono" style={{ margin: '0 0 6px', 'font-size': '11px' }}>
+                    Gastado: {(sup().budget.spentCents / 100).toFixed(2)} €
+                    {sup().budget.maxBudgetCents != null
+                      ? ` / Tope ${(sup().budget.maxBudgetCents! / 100).toFixed(2)} €`
+                      : ' · sin tope fijo'}
+                    {' · '}Caché: {sup().budget.tokensCached} tok
+                    {sup().budget.interventionRequired ? ' · AVISO +25%' : ''}
+                    {sup().budget.budgetExceeded ? ' · PRESUPUESTO AGOTADO' : ''}
+                  </p>
+                  <Show when={sup().recentEvents.length > 0}>
+                    <div style={{ display: 'grid', gap: '3px', 'font-size': '11px' }}>
+                      <For each={sup().recentEvents.slice(0, 4)}>
+                        {(ev) => (
+                          <div style={{ display: 'flex', gap: '8px', 'align-items': 'baseline' }}>
+                            <span class="mono" style={{ opacity: 0.7 }}>{ev.stage.toUpperCase()}</span>
+                            <span style={{ flex: 1 }}>{ev.detail}</span>
+                            <span class="mono muted">{ev.status}</span>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
+                </section>
+              )}
+            </Show>
             <section class="span2" style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
               <button
                 type="button"

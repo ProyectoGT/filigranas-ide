@@ -11,10 +11,12 @@ use tauri::AppHandle;
 
 use crate::{err, workspace::project_path, CmdResult};
 
-/// Códigos del catálogo de decisiones (OA §8.1) que se registran en H1.
-pub const KINDS: [&str; 4] = ["D-PROV", "D-PERF", "D-SKILL", "D-CTX"];
+/// Catálogo de decisiones (OA §8.1). H1 registraba D-PROV/D-PERF/D-SKILL/D-CTX; H3, todo.
+pub const KINDS: [&str; 14] = ["D-VIA", "D-REC", "D-EQUIPO", "D-ROL", "D-PROV", "D-PERF", "D-SKILL", "D-CTX", "D-PAR",
+    "D-PRES", "D-REV", "D-SUP", "D-RELEVO", "D-OPT"];
 pub const TIERS: [&str; 3] = ["T0", "T1", "T2"];
-pub const MODES: [&str; 2] = ["observar", "sombra"];
+/// `observar` (camino vigente), `sombra` (lo que Jev habría hecho), `proponer` y `actuar` (H3, `orquestacion.v2 = on`).
+pub const MODES: [&str; 4] = ["observar", "sombra", "proponer", "actuar"];
 
 pub struct Decision<'a> {
     pub kind: &'a str,
@@ -48,6 +50,14 @@ pub fn anotar(conn: &Connection, d: &Decision) -> Option<String> {
         Ok(id) => Some(id),
         Err(error) => { eprintln!("[jev] no se pudo registrar {}: {error}", d.kind); None }
     }
+}
+
+/// Retención de `jev_decisions` (180 días, T-9) y `jev_signals` (30 días, T-4).
+pub fn purgar(conn: &Connection, ahora_s: i64, dias_decisiones: i64, dias_senales: i64) {
+    let corte_dec = ahora_s - dias_decisiones.max(1) * 86_400;
+    let _ = conn.execute("DELETE FROM jev_decisions WHERE created_at < ?1", [corte_dec]);
+    let corte_sig = ahora_s - dias_senales.max(1) * 86_400;
+    let _ = conn.execute("DELETE FROM jev_signals WHERE created_at < ?1", [corte_sig]);
 }
 
 pub fn project_of_run(conn: &Connection, run: i64) -> String {
