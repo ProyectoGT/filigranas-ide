@@ -1,0 +1,179 @@
+/*
+ * Filigranas 2.0 · Tokens de diseño Contraluz VI (consolidado H2, 0 !important).
+ * Preserva estrictamente los 3 temas (Claro / Papel mineral, Oscuro / Grafito, Negro profundo),
+ * materiales Liquid Glass, superficies metálicas Marshall, AmbientField y colores semánticos.
+ */
+
+:root {
+  /* Tipografía */
+  --sans: 'Geist', -apple-system, BlinkMacSystemFont, 'SF Pro Text', system-ui, 'Segoe UI', Roboto, sans-serif;
+  --display: 'Geist', -apple-system, BlinkMacSystemFont, 'SF Pro Display', system-ui, sans-serif;
+  --serif: 'Instrument Serif', 'New York', 'Iowan Old Style', Charter, Georgia, serif;
+  --mono: 'Geist Mono', ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+
+  /* Geometría y semáforo macOS (48 pt obligatorio) */
+  --titlebar-h: 48px;
+  --rail-w: 48px;
+  --sidebar-w: 232px;
+  --con-h: 40px;
+  --tape-h: 30px;
+  --radius-sm: 6px;
+  --radius-md: 10px;
+  --radius-lg: 14px;
+
+  /* Capas z-index limpias */
+  --z-desk: 0;
+  --z-win: 10;
+  --z-chrome: 20;
+  --z-console: 30;
+  --z-menu: 50;
+  --z-modal: 80;
+  --z-toast: 100;
+
+  /* Movimiento */
+  --mv-fast: 140ms;
+  --mv: 220ms;
+  --mv-slow: 420ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --out: cubic-bezier(0.16, 1, 0.3, 1);
+
+  /* Tema Claro · Papel mineral */
+  --rail: #d8d5d0;
+  --frame: #e1dfda;
+  --subtle: #e9e6e1;
+  --recess: #e9e6e1;
+  --content: #f7f5f1;
+  --paper: #fbfaf8;
+  --raised: #fefdfb;
+  --selected: #d5d1cb;
+  --t1: #232322;
+  --t2: #47443f;
+  --t3: #55524e;
+  --hair: #c6c2bb;
+  --hair-soft: rgba(70, 62, 52, 0.13);
+  --ring: #292825;
+  --fill: #292825;
+  --ink: #fbfaf8;
+
+  /* Glass & AmbientField (Claro) */
+  --glass: rgba(233, 230, 224, 0.78);
+  --desk1: #cfcac2;
+  --desk2: #b7b1a7;
+  --dot: rgba(35, 35, 34, 0.14);
+  --light: rgba(255, 253, 248, 0.55);
+  --shadow: 0 0 0 0.5px rgba(60, 50, 40, 0.22), 0 24px 64px rgba(60, 48, 34, 0.18);
+  --elev: 0 12px 32px rgba(40, 32, 24, 0.18), 0 1px 3px rgba(40, 32, 24, 0.1);
+
+  /* Marshall brushed metal (Claro) */
+  --amp-a: #e9e6e0;
+  --amp-b: #dcd8d1;
+  --amp-line: rgba(0, 0, 0, 0.045);
+  --amp-pipe: rgba(255, 255, 255, 0.75);
+  --amp-edge: rgba(0, 0, 0, 0.14);
+  --amp-ink: #1b1a18;
+  --amp-sub: #5e5a54;
+
+  /* Color estrictamente semántico */
+  --sig-run: #4e8a84;
+  --sig-ok: #5a8651;
+  --sig-dec: #b3822d;
+  --sig-bad: #a64b3e;
+  --sig-tool: #4f6c92;
+  --sig-new: #8a5d81;
+  --sig-off: #8c877f;
+  --sig-run-glow: rgba(78, 138, 132, 0.45);
+  --e3-glow: rgba(179, 130, 45, 0.4);
+
+  color-scheme: light;
+}
+
+/* Tema Oscuro · Grafito */
+:root[data-theme='dark'] {
+  --rail: #151619;
+  --frame: #18191c;
+  --subtle: #1b1c1f;
+  --recess: #1b1c1f;
+  --content: #242528;
+  --paper: #292a2d;
+  --raised: #313236;
+  --selected: #3a3b3f;
+  --t1: #f1efeb;
+  --t2: #c4c1bd;
+  --t3: #b0ada8;
+  --hair: #4a4b50;
+  --hair-soft: rgba(255, 255, 255, 0.08);
+  --ring: #e1dfda;
+  --fill: #e5e2dd;
+  --ink: #232322;
+
+  --glass: rgba(23, 24, 27, 0.78);
+  --desk1: #202226;
+  --desk2: #0b0c0e;
+  --dot: rgba(241, 239, 235, 0.08);
+  --light: rgba(200, 214, 230, 0.07);
+  --shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 30px 80px rgba(0, 0, 0, 0.6);
+  --elev: 0 12px 32px rgba(0, 0, 0, 0.48), 0 1px 3px rgba(0, 0, 0, 0.3);
+
+  --amp-a: #1d1d20;
+  --amp-b: #151517;
+  --amp-line: rgba(255, 255, 255, 0.028);
+  --amp-pipe: rgba(255, 255, 255, 0.07);
+  --amp-edge: rgba(0, 0, 0, 0.6);
+  --amp-ink: #eceae6;
+  --amp-sub: #9d9a95;
+
+  --sig-run: #7ab2a9;
+  --sig-ok: #8cb97d;
+  --sig-dec: #dcad59;
+  --sig-bad: #df7f6e;
+  --sig-tool: #8da7ca;
+  --sig-new: #c298b5;
+  --sig-off: #77736b;
+  --sig-run-glow: rgba(122, 178, 169, 0.45);
+  --e3-glow: rgba(220, 173, 89, 0.45);
+
+  color-scheme: dark;
+}
+
+/* Tema Negro profundo (OLED) */
+:root[data-theme='dark'][data-tone='negro'] {
+  --rail: #070708;
+  --frame: #09090b;
+  --subtle: #0b0b0d;
+  --recess: #08080a;
+  --content: #0d0d0f;
+  --paper: #111113;
+  --raised: #151518;
+  --selected: #1e1e22;
+  --t1: #ededed;
+  --t2: #a0a0a5;
+  --t3: #8c8c92;
+  --hair: #232326;
+  --hair-soft: rgba(255, 255, 255, 0.055);
+  --ring: #e8e8e8;
+  --fill: #e9e9e9;
+  --ink: #0b0b0d;
+
+  --glass: rgba(9, 9, 11, 0.8);
+  --desk1: #101115;
+  --desk2: #030304;
+  --dot: rgba(237, 237, 237, 0.05);
+  --light: rgba(196, 208, 228, 0.045);
+
+  --amp-a: #121214;
+  --amp-b: #0b0b0c;
+  --amp-line: rgba(255, 255, 255, 0.022);
+  --amp-pipe: rgba(255, 255, 255, 0.055);
+  --amp-edge: rgba(0, 0, 0, 0.8);
+  --amp-ink: #ededed;
+  --amp-sub: #8c8c92;
+
+  --sig-run: #68a69d;
+  --sig-ok: #7dac6f;
+  --sig-dec: #d1a04b;
+  --sig-bad: #d87262;
+  --sig-tool: #7d99c1;
+  --sig-new: #b689aa;
+
+  color-scheme: dark;
+}

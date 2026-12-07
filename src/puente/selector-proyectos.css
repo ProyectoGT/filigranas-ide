@@ -1,8 +1,0 @@
-/* Selector de proyectos de Contraluz VI (evolucion2.css §3) sobre un <dialog> modal.
-   Solo se neutralizan los estilos del agente de usuario; el aspecto es el de .evo-proj. */
-dialog.evo-proj { inset:auto; margin:0; padding:0; border:0; max-width:none; overflow:hidden; }
-dialog.evo-proj:not([open]) { display:none; }
-dialog.evo-proj::backdrop { background:transparent; }
-dialog.evo-proj .pj-row { border:0; background:none; font:inherit; cursor:pointer; }
-dialog.evo-proj .pj-row:focus-visible { outline:2px solid #EDEDED; outline-offset:-2px; }
-.titlebar [data-act="projmenu"][aria-expanded="true"] > svg:last-child { transform: rotate(180deg); }
