@@ -10,12 +10,17 @@ import {
   dockerContainers,
   engineering,
   git,
+  inbox,
   jev,
   jevDecisionsList,
+  larry,
   localServices,
   providers,
+  remotePairing,
+  sandboxes,
   sessions,
   tasks,
+  updateCheck,
   type BrainEntry,
   type BrainInference,
   type ContextManifestRecord,
@@ -27,12 +32,16 @@ import {
   type Group,
   type HomeActivityItem,
   type HomeSummary,
+  type InboxItem,
   type JevDecisionRecord,
   type JevStatus,
+  type LarryPlan,
   type LocalService,
   type Project,
   type ProviderHealth,
   type RecentSession,
+  type RemoteServerStatus,
+  type SandboxDiagnostics,
   type Session,
   type SystemMetrics,
   type Task,
@@ -157,10 +166,15 @@ export interface AppState {
   brainInferences: BrainInference[];
   brainQuery: string;
 
-  // Ajustes / Proveedores / Servicios / Docker
+  // Ajustes / Proveedores / Servicios / Docker / Entorno
   providersHealth: ProviderHealth[];
   localServices: LocalService[];
   dockerContainers: DockerContainer[];
+  sandboxDiagnostics: SandboxDiagnostics | null;
+  remoteStatus: RemoteServerStatus | null;
+  inboxItems: InboxItem[];
+  larryPlan: LarryPlan | null;
+  updateInfo: Record<string, unknown> | null;
 
   // Superficies H3 Jev en modo estricto solo-lectura (`observe_only`)
   jevMode: JevSurfaceMode;
@@ -252,6 +266,11 @@ function createInitialState(): AppState {
     providersHealth: [],
     localServices: [],
     dockerContainers: [],
+    sandboxDiagnostics: null,
+    remoteStatus: null,
+    inboxItems: [],
+    larryPlan: null,
+    updateInfo: null,
 
     jevMode: 'observe_only',
     jevStatus: null,
@@ -672,14 +691,162 @@ export const appActions = {
     });
   },
 
+  setSessionEffort(sid: string, effort: string) {
+    setAppState('effortBySession', sid, effort);
+  },
+
+  async renameSession(sid: string, title: string) {
+    const numId = Number(sid);
+    if (!Number.isFinite(numId) || !title.trim()) return;
+    const res = await safeIpc(() => sessions.rename(numId, title.trim()));
+    if (res.ok) {
+      await this.refreshSessions();
+      this.pushToast('Sesión renombrada', 'ok');
+    } else {
+      this.pushToast(res.error.message, 'error');
+    }
+  },
+
+  async pauseSession(sid: string) {
+    const numId = Number(sid);
+    if (!Number.isFinite(numId)) return;
+    const res = await safeIpc(() => sessions.pause(numId));
+    if (res.ok) {
+      this.pushToast('Sesión pausada', 'info');
+      await this.refreshSessions();
+    } else {
+      this.pushToast(res.error.message, 'error');
+    }
+  },
+
+  async createSubsession(parentSid: string, engine = 'claude') {
+    const numId = Number(parentSid);
+    if (!Number.isFinite(numId)) return;
+    const res = await safeIpc(() => sessions.createSubsession(numId, engine, null, null));
+    if (res.ok) {
+      await this.refreshSessions();
+      this.openSessionInWorkbench(String(res.data.id));
+      this.pushToast('Subsesión creada', 'ok');
+    } else {
+      this.pushToast(res.error.message, 'error');
+    }
+  },
+
+  async handoffSession(sid: string, targetEngine: string) {
+    const numId = Number(sid);
+    if (!Number.isFinite(numId)) return;
+    const res = await safeIpc(() => sessions.handoff(numId, targetEngine));
+    if (res.ok) {
+      await this.refreshSessions();
+      this.openSessionInWorkbench(String(res.data.id));
+      this.pushToast(`Handoff completado a ${targetEngine}`, 'ok');
+    } else {
+      this.pushToast(res.error.message, 'error');
+    }
+  },
+
+  async createProject(name: string) {
+    if (!name.trim()) return;
+    const res = await safeIpc(() => api.createProject(name.trim()));
+    if (res.ok) {
+      await this.loadWorkspace();
+      this.pushToast(`Proyecto «${name.trim()}» creado`, 'ok');
+    } else {
+      this.pushToast(res.error.message, 'error');
+    }
+  },
+
+  async revealActiveProject() {
+    if (!appState.activeProject) return;
+    const res = await safeIpc(() => api.revealProject(appState.activeProject!));
+    if (!res.ok) this.pushToast(res.error.message, 'error');
+  },
+
+  async proposeLarryCommits() {
+    if (!appState.activeProject) return;
+    const res = await safeIpc(() => larry.propose(appState.activeProject!, null));
+    if (res.ok) {
+      setAppState('larryPlan', res.data);
+      this.pushToast(`Larry propuso ${res.data.commits.length} commit(s)`, 'ok');
+    } else {
+      this.pushToast(res.error.message, 'error');
+    }
+  },
+
+  async applyLarryCommits() {
+    if (!appState.activeProject || !appState.larryPlan) return;
+    const res = await safeIpc(() => larry.commit(appState.activeProject!, null, appState.larryPlan!.commits, false));
+    if (res.ok) {
+      setAppState('larryPlan', null);
+      await this.selectProject(appState.activeProject);
+      this.pushToast(`Larry creó ${res.data.created.length} commit(s)`, 'ok');
+    } else {
+      this.pushToast(res.error.message, 'error');
+    }
+  },
+
+  async probeProvider(id: string) {
+    const res = await safeIpc(() => providers.probe(id));
+    if (res.ok) {
+      setAppState('providersHealth', (prev) => prev.map((p) => (p.id === id ? res.data : p)));
+      this.pushToast(`Proveedor ${id}: ${res.data.connected ? 'conectado' : 'sin conexión'}`, res.data.connected ? 'ok' : 'warn');
+    } else {
+      this.pushToast(res.error.message, 'error');
+    }
+  },
+
+  async createInboxIdea(title: string) {
+    if (!appState.activeProject || !title.trim()) return;
+    const res = await safeIpc(() =>
+      inbox.save({
+        project: appState.activeProject!,
+        title: title.trim(),
+        body: '',
+        kind: 'idea',
+        priority: 'normal',
+      }),
+    );
+    if (res.ok) {
+      setAppState('inboxItems', (prev) => [res.data, ...prev]);
+      this.pushToast('Idea anotada en la bandeja', 'ok');
+    } else {
+      this.pushToast(res.error.message, 'error');
+    }
+  },
+
+  async promoteInboxIdea(id: number) {
+    if (!appState.activeProject) return;
+    const res = await safeIpc(() => inbox.promoteToTask(id, { project: appState.activeProject! }));
+    if (res.ok) {
+      await this.refreshTasks();
+      this.pushToast(`Idea promovida a tarea #${res.data.taskId}`, 'ok');
+    } else {
+      this.pushToast(res.error.message, 'error');
+    }
+  },
+
+  async checkUpdates() {
+    const res = await safeIpc(() => updateCheck(null));
+    if (res.ok) {
+      setAppState('updateInfo', res.data);
+      this.pushToast('Comprobación de actualizaciones completada', 'info');
+    } else {
+      this.pushToast(res.error.message, 'error');
+    }
+  },
+
   async loadProvidersAndJev() {
-    const [provRes, jevRes] = await Promise.all([
+    const [provRes, jevRes, sbxRes, remoteRes] = await Promise.all([
       safeIpc(() => providers.health()),
       safeIpc(() => jev.status()),
+      safeIpc(() => sandboxes.diagnostics()),
+      safeIpc(() => remotePairing.serverStatus()),
     ]);
     batch(() => {
       if (provRes.ok) setAppState('providersHealth', provRes.data);
       if (jevRes.ok) setAppState('jevStatus', jevRes.data);
+      if (sbxRes.ok) setAppState('sandboxDiagnostics', sbxRes.data);
+      if (remoteRes.ok) setAppState('remoteStatus', remoteRes.data);
     });
   },
 
@@ -709,6 +876,7 @@ export const appActions = {
       manifestRes,
       studioRes,
       engRes,
+      inboxRes,
     ] = await Promise.all([
       safeIpc(() => sessions.list(projectPath)),
       safeIpc(() => git.status(projectPath)),
@@ -722,6 +890,7 @@ export const appActions = {
       safeIpc(() => contextManifestsList(projectPath, 24)),
       safeIpc(() => design.list(projectPath)),
       safeIpc(() => engineering.snapshot(projectPath)),
+      safeIpc(() => inbox.list({ project: projectPath })),
     ]);
 
     if (!token.isCurrent()) return;
@@ -760,6 +929,8 @@ export const appActions = {
       if (manifestRes.ok) setAppState('contextManifests', manifestRes.data);
       if (studioRes.ok) setAppState('studioScreens', studioRes.data);
       if (engRes.ok) setAppState('engineeringSnapshot', engRes.data);
+      if (inboxRes.ok) setAppState('inboxItems', inboxRes.data);
+      setAppState('larryPlan', null);
     });
   },
 

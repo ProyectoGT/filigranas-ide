@@ -13,6 +13,7 @@ const THEMES: { id: ThemeId; name: string; desc: string; swatch: string }[] = [
 
 export const AjustesView: Component = () => {
   const [search, setSearch] = createSignal('');
+  const [newIdea, setNewIdea] = createSignal('');
 
   const matchingGroups = createMemo(() => {
     const q = search().trim().toLowerCase();
@@ -161,6 +162,89 @@ export const AjustesView: Component = () => {
                       <Show when={prov.quotaModel}>
                         <span class="mono muted">{prov.quotaModel}</span>
                       </Show>
+                      <button
+                        type="button"
+                        class="btn"
+                        onClick={() => void appActions.probeProvider(prov.id)}
+                      >
+                        Comprobar
+                      </button>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
+          </article>
+        </Show>
+
+        <Show when={matchingGroups().has('seguridad') || matchingGroups().has('diagnostico')}>
+          <article class="card">
+            <div class="card-head">
+              <span class="card-kicker mono">ENTORNO, SANDBOXES, REMOTE, CLOUD Y BANDEJA</span>
+              <button type="button" class="btn" onClick={() => void appActions.checkUpdates()}>
+                Buscar actualizaciones
+              </button>
+            </div>
+            <div class="stack-sm">
+              <div class="attn-row">
+                <span class={`led ${appState.sandboxDiagnostics?.available ? 'ok' : ''}`} />
+                <div class="attn-text">
+                  <strong>Docker Sandboxes (sbx)</strong>
+                  <span class="muted">
+                    {appState.sandboxDiagnostics?.available
+                      ? `Disponible (${appState.sandboxDiagnostics.version ?? 'sbx'})`
+                      : appState.sandboxDiagnostics?.reason ?? 'No detectado'}
+                  </span>
+                </div>
+              </div>
+              <div class="attn-row">
+                <span class={`led ${appState.remoteStatus?.running ? 'ok' : ''}`} />
+                <div class="attn-text">
+                  <strong>Remote Pairing</strong>
+                  <span class="muted">
+                    {appState.remoteStatus?.running
+                      ? `Activo en ${appState.remoteStatus.addr ?? 'local'}`
+                      : 'Inactivo'}
+                  </span>
+                </div>
+              </div>
+            </div>
+
+            <form
+              class="form-row"
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (!newIdea().trim()) return;
+                void appActions.createInboxIdea(newIdea());
+                setNewIdea('');
+              }}
+            >
+              <label class="sr" for="inbox-idea-input">Nueva idea en bandeja</label>
+              <input
+                id="inbox-idea-input"
+                type="text"
+                class="field-input grow"
+                placeholder="Anotar idea rápida en la bandeja del proyecto…"
+                value={newIdea()}
+                onInput={(e) => setNewIdea(e.currentTarget.value)}
+              />
+              <button type="submit" class="btn">Anotar</button>
+            </form>
+            <Show when={appState.inboxItems.length > 0}>
+              <div class="stack-sm">
+                <For each={appState.inboxItems.slice(0, 5)}>
+                  {(it) => (
+                    <div class="attn-row">
+                      <span class="attn-text">
+                        <strong>{it.title}</strong>
+                      </span>
+                      <button
+                        type="button"
+                        class="btn"
+                        onClick={() => void appActions.promoteInboxIdea(it.id)}
+                      >
+                        Promover a Flow
+                      </button>
                     </div>
                   )}
                 </For>

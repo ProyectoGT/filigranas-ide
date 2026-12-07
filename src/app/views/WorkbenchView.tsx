@@ -6,6 +6,7 @@ import type { ChatNode } from '../../chatPanels';
 import { panelElementId } from '../../chatPanels';
 import { validarAdjuntos, leerAdjunto } from '../../composerAttachments';
 import { validateBlocksForAdapter } from '../../orderedComposer';
+import { unifiedDiff } from '../../unifiedDiff';
 import { StreamTurnList, ImperativeHost } from '../../ui/components/StreamTurnList';
 import { dispatchComposerSend, getSlashItems, type ComposerChip } from '../domain/slashCommands';
 import { safeIpc } from '../ipcTyped';
@@ -154,6 +155,52 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
           </Show>
         </div>
         <div class="pane-actions">
+          <Show when={props.sessionId}>
+            {(sid) => (
+              <>
+                <button
+                  type="button"
+                  class="tb-btn"
+                  title="Modelo de sesión (/modelo)"
+                  onClick={() => {
+                    setPermPickerOpen(false);
+                    setModelPickerOpen((v) => !v);
+                  }}
+                >
+                  <span class="mono">{appState.modelBySession[sid()] ?? 'modelo'}</span>
+                </button>
+                <button
+                  type="button"
+                  class="tb-btn"
+                  title="Permisos de sesión (/permisos)"
+                  onClick={() => {
+                    setModelPickerOpen(false);
+                    setPermPickerOpen((v) => !v);
+                  }}
+                >
+                  <span class="mono">{appState.permModeBySession[sid()] ?? 'ask'}</span>
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  title="Crear subsesión"
+                  aria-label="Crear subsesión"
+                  onClick={() => void appActions.createSubsession(sid(), session()?.engine ?? 'claude')}
+                >
+                  <Icon name="plus" size={13} />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  title="Pausar sesión"
+                  aria-label="Pausar sesión"
+                  onClick={() => void appActions.pauseSession(sid())}
+                >
+                  <Icon name="stop" size={13} />
+                </button>
+              </>
+            )}
+          </Show>
           <button
             type="button"
             class="icon-btn"
@@ -503,9 +550,18 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
                         }}
                       />
                     </label>
-                    <span class="mono muted">
-                      {appState.effortBySession[sid()] ?? 'Medio'}
-                    </span>
+                    <label class="sr" for={`effort-${props.paneKey}`}>Esfuerzo</label>
+                    <select
+                      id={`effort-${props.paneKey}`}
+                      class="field-input mono"
+                      value={appState.effortBySession[sid()] ?? 'Medio'}
+                      onChange={(e) => appActions.setSessionEffort(sid(), e.currentTarget.value)}
+                    >
+                      <option value="Bajo">Bajo</option>
+                      <option value="Medio">Medio</option>
+                      <option value="Alto">Alto</option>
+                      <option value="Máximo">Máximo</option>
+                    </select>
                   </div>
 
                   <div class="composer-send">
@@ -724,6 +780,38 @@ const CorrederaDrawer: Component = () => {
         </div>
 
         <div class="corredera-pane" hidden={appState.corredera !== 'diff'}>
+          <div class="row-actions">
+            <button
+              type="button"
+              class="btn"
+              onClick={() => void appActions.proposeLarryCommits()}
+            >
+              Proponer commits (Larry)
+            </button>
+            <Show when={appState.larryPlan}>
+              <button
+                type="button"
+                class="btn primary"
+                onClick={() => void appActions.applyLarryCommits()}
+              >
+                Crear commits ({appState.larryPlan?.commits.length ?? 0})
+              </button>
+            </Show>
+          </div>
+          <Show when={appState.larryPlan}>
+            {(plan) => (
+              <div class="card">
+                <div class="card-kicker mono">PLAN LARRY · {plan().branch}</div>
+                <For each={plan().commits}>
+                  {(c) => (
+                    <div class="mono">
+                      <strong>{c.message}</strong> ({c.files.length} archivos)
+                    </div>
+                  )}
+                </For>
+              </div>
+            )}
+          </Show>
           <Show
             when={(appState.gitStatus?.changes?.length ?? 0) > 0}
             fallback={<p class="muted">Árbol de trabajo limpio.</p>}
@@ -744,11 +832,22 @@ const CorrederaDrawer: Component = () => {
             </div>
           </Show>
           <Show when={appState.activeDiffTexts}>
-            {(diff) => (
-              <pre class="diff-preview mono">
-                {`--- ${appState.activeDiffFile}\n+++ ${appState.activeDiffFile}\n${diff().new.slice(0, 1200)}`}
-              </pre>
-            )}
+            {(diff) => {
+              const rows = () => unifiedDiff(diff().old, diff().new).rows.slice(0, 200);
+              return (
+                <div class="diff-table mono" aria-label={`Diff de ${appState.activeDiffFile}`}>
+                  <For each={rows()}>
+                    {(r) => (
+                      <div class={`diff-line ${r.type === 'added' ? 'add' : r.type === 'removed' ? 'del' : ''}`}>
+                        <span class="diff-ln">{r.original ?? ''}</span>
+                        <span class="diff-ln">{r.modified ?? ''}</span>
+                        <span>{r.type === 'added' ? '+' : r.type === 'removed' ? '-' : ' '}{r.text}</span>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              );
+            }}
           </Show>
         </div>
 

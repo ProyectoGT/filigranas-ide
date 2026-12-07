@@ -6,6 +6,7 @@ import { Icon } from './Icons';
 
 export const Sidebar: Component = () => {
   const [filter, setFilter] = createSignal('');
+  const [newEngine, setNewEngine] = createSignal('claude');
 
   const sessionList = createMemo(() => {
     const q = filter().trim().toLowerCase();
@@ -55,15 +56,29 @@ export const Sidebar: Component = () => {
                   : 'Proyectos'}
         </span>
         <Show when={appState.destination === 'workbench' || appState.destination === 'inicio'}>
-          <button
-            type="button"
-            class="icon-btn"
-            title="Nueva sesión"
-            aria-label="Nueva sesión"
-            onClick={() => void appActions.createSession('claude')}
-          >
-            <Icon name="plus" size={14} />
-          </button>
+          <div class="row-actions">
+            <label class="sr" for="sb-engine">Motor nueva sesión</label>
+            <select
+              id="sb-engine"
+              class="tb-select mono"
+              value={newEngine()}
+              onChange={(e) => setNewEngine(e.currentTarget.value)}
+            >
+              <option value="claude">claude</option>
+              <option value="codex">codex</option>
+              <option value="gemini">gemini</option>
+              <option value="opencode">opencode</option>
+            </select>
+            <button
+              type="button"
+              class="icon-btn"
+              title={`Nueva sesión (${newEngine()})`}
+              aria-label="Nueva sesión"
+              onClick={() => void appActions.createSession(newEngine())}
+            >
+              <Icon name="plus" size={14} />
+            </button>
+          </div>
         </Show>
       </div>
 
