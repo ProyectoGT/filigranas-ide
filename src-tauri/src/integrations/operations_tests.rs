@@ -8,6 +8,8 @@ const P: &str = "/repo/h4";
 const HEAD: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
 const NEW_HEAD: &str = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
 
+type Hook = Box<dyn FnOnce(&Context, &Invocation) + Send>;
+
 /// Destino simulado: respuestas programadas por operación y recuento de efectos.
 struct Fake {
     id: &'static str,
@@ -16,7 +18,7 @@ struct Fake {
     execute: Mutex<VecDeque<Outcome>>,
     reconcile: Mutex<VecDeque<Outcome>>,
     calls: Mutex<BTreeMap<&'static str, usize>>,
-    during: Mutex<Option<Box<dyn FnOnce(&Context, &Invocation) + Send>>>,
+    during: Mutex<Option<Hook>>,
 }
 
 impl Fake {
