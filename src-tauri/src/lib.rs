@@ -68,6 +68,7 @@ mod remote_pairing;
 #[cfg(test)]
 mod remote_tests;
 mod remote_tls;
+mod runtime_daemon;
 mod rpc;
 mod runs;
 mod sandbox;
@@ -204,6 +205,10 @@ fn lock_profile(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut context = tauri::generate_context!();
+    if runtime_daemon::started_hidden() {
+        for window in &mut context.config_mut().app.windows { window.visible = false; }
+    }
     let builder = tauri::Builder::default();
     // macOS: ⌘Q pasa por la protección de archivos sin guardar (F09).
     #[cfg(target_os = "macos")]
@@ -216,10 +221,11 @@ pub fn run() {
         .manage(browser::Browsers::default())
         .manage(remote_app::RemoteRuntime::default())
         .manage(remote_client::RemoteLinks::default())
+        .manage(runtime_daemon::Control::default())
         .on_menu_event(close_guard::on_menu)
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" && close_guard::request(window.app_handle()) {
+                if window.label() == "main" && (runtime_daemon::keep_running(window) || close_guard::request(window.app_handle())) {
                     api.prevent_close();
                 }
             }
@@ -230,7 +236,7 @@ pub fn run() {
             let profile_lock = match lock_profile(&data_dir) {
                 Ok(lock) => lock,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    eprintln!("{error}");
+                    if !runtime_daemon::signal_running(&data_dir) { eprintln!("{error}"); }
                     app.handle().exit(0);
                     return Ok(());
                 }
@@ -266,6 +272,7 @@ pub fn run() {
                 chat_gate: Default::default(),
             });
             runs::wake_queue(app.handle());
+            runtime_daemon::setup(app.handle());
             remote_app::resume(app.handle());
             tools::start_auto(app.handle().clone());
             acp::start_reaper(app.handle().clone());
@@ -502,6 +509,9 @@ pub fn run() {
             remote_client::remote_host_call,
             remote_client::remote_file_download,
             remote_client::remote_file_upload,
+            runtime_daemon::runtime_status,
+            runtime_daemon::runtime_background,
+            runtime_daemon::runtime_stop,
             remote_pairing::remote_terminal_policy,
             remote_pairing::remote_devices_list,
             remote_pairing::remote_project_grant,
@@ -661,9 +671,11 @@ pub fn run() {
             engineering_evidence::engineering_accept_candidate,
             engineering_evidence::engineering_delivery_readiness,
         ]))
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error al iniciar Filigranas")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = &event { runtime_daemon::show(app); }
             if let tauri::RunEvent::ExitRequested { api, .. } = &event {
                 if close_guard::request(app) {
                     api.prevent_exit();
