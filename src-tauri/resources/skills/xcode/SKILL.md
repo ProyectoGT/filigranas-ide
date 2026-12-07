@@ -1,6 +1,11 @@
 ---
 name: xcode
 description: Trabaja con proyectos de Apple (Swift, SwiftUI, Xcode, simuladores, Instruments) con las guías oficiales que publica Apple.
+version: 2026.12.1
+roles: builder, verifier, designer
+tipos:
+tecnologias: swift, package_swift, xcodeproj, xcworkspace, podfile
+politica: automatica
 ---
 
 Usa esta skill solo si la tarea toca código o herramientas de Apple. Abre únicamente la guía de Apple que corresponda; cada una puede remitir a su propia carpeta `references/`. Si una guía contradice lo que sabes de una API, prevalece la guía. Las reglas del proyecto siguen por encima de ella.

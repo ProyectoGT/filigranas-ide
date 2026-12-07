@@ -50,26 +50,23 @@ pub struct Selection {
 
 pub fn select(engine: &str, request: &Request, pinned: Option<&str>, effort: Option<&str>, models: &[Model]) -> CmdResult<Selection> {
     let explicit = pinned.or(request.modelo.as_deref());
-    // H1 / HALL-094 (OA-H1.1): resolución por familias reales del catálogo de cada proveedor
-    // (sin depender únicamente de nombres ficticios), conservando compatibilidad con catálogos legacy en tests.
+    // OA-H1.4 (HALL-094): preferencia por *familia* del catálogo real, no por un
+    // identificador fijo. Los catálogos de Codex observados el 2026-12-07 son
+    // `gpt-<versión>-{luna,sol,astra,terra}`; dentro de una familia gana la versión
+    // más alta. Antigravity y otros proveedores conservan su modelo predeterminado.
     let preferred: &[&str] = match (engine, request.nivel) {
-        ("codex", Level::Barato) => &["mini", "nano", "spark", "gpt-5-mini", "gpt-6-luna", "gpt-6.2-sol", "gpt-6.1-sol"],
-        ("codex", Level::Maximo) => &["pro", "max", "gpt-5-codex", "gpt-6.2-astra", "gpt-6.2-sol", "gpt-6.1-sol"],
-        ("codex", _) => &["codex", "gpt-5", "gpt-6.2-sol", "gpt-6.1-sol", "gpt-6-sol"],
+        ("codex", Level::Barato) => &["luna", "sol"],
+        ("codex", Level::Maximo) => &["astra", "sol"],
+        ("codex", _) => &["sol"],
         ("claude", Level::Barato) => &["haiku", "sonnet"],
         ("claude", Level::Medio) => &["sonnet", "opus"],
         ("claude", Level::Fuerte) => &["opus", "sonnet"],
-        ("claude", Level::Maximo) => &["opus", "sonnet"],
-        ("agy" | "opencode", Level::Barato) => &["flash", "mini", "haiku"],
-        ("agy" | "opencode", Level::Maximo) => &["pro", "opus", "max"],
-        ("agy" | "opencode", _) => &["pro", "sonnet", "flash"],
+        ("claude", Level::Maximo) => &["fable", "opus", "sonnet"],
         _ => &[],
     };
-    let matched = |candidate: &&str| {
-        models.iter().find(|m| {
-            let id = m.id.to_ascii_lowercase();
-            id == *candidate || id.split(['-', '_', '.', '/']).any(|part| part == *candidate)
-        })
+    let matched = |family: &&str| {
+        models.iter().filter(|m| m.id.to_ascii_lowercase().split(['-', '_', '.', '/', '[']).any(|part| part == *family))
+            .max_by(|a, b| version(&a.id).cmp(&version(&b.id)).then(b.id.cmp(&a.id)))
     };
     let (model, origin) = if let Some(id) = explicit {
         (models.iter().find(|m| m.id == id).ok_or_else(|| format!("el modelo {id} no está disponible en {engine}"))?,
@@ -93,6 +90,12 @@ pub fn select(engine: &str, request: &Request, pinned: Option<&str>, effort: Opt
     let selected_effort = requested.or_else(|| model.efforts.iter().find(|e| e.as_str() == target).map(String::as_str));
     Ok(Selection { model: model.id.clone(), effort: selected_effort.map(str::to_owned),
         reason: format!("{origin}; nivel {:?}; esfuerzo {}", request.nivel, selected_effort.unwrap_or("predeterminado del proveedor")) })
+}
+
+/// Versión numérica de un identificador (`gpt-6.2-sol` → [6, 2]); sin versión, vacía.
+fn version(id: &str) -> Vec<u32> {
+    id.split(['-', '_', '/']).find(|part| part.chars().next().is_some_and(|c| c.is_ascii_digit()))
+        .map(|v| v.split('.').filter_map(|n| n.parse().ok()).collect()).unwrap_or_default()
 }
 
 /// Runs after claiming the durable queue: failures retain the original prompt.
@@ -131,6 +134,14 @@ fn record(conn: &rusqlite::Connection, session: i64, run: i64, request: &Request
     let data = serde_json::to_string(&trace).map_err(err)?;
     conn.execute("INSERT INTO jev_routes(run_id,data) VALUES(?1,?2) ON CONFLICT(run_id) DO UPDATE SET data=excluded.data", rusqlite::params![run,data]).map_err(err)?;
     conn.execute("UPDATE task_runs SET queue_effort=?2 WHERE id=?1", rusqlite::params![run,selection.effort]).map_err(err)?;
+    let project = crate::jev::diario::project_of_run(conn, run);
+    crate::jev::diario::anotar(conn, &crate::jev::diario::Decision {
+        kind: "D-PERF", tier: "T0", mode: "observar", project: &project, run: Some(run),
+        choice: serde_json::json!({"modelo": selection.model, "esfuerzo": selection.effort, "nivel": request.nivel}),
+        alternatives: serde_json::json!([]), reason: selection.reason.clone(),
+        evidence: serde_json::json!({"modelo_pedido": request.modelo, "sesion": session}),
+        cost_tokens: 0, cost_ms: 0,
+    });
     Ok(())
 }
 
@@ -170,11 +181,22 @@ mod tests {
         let mut unknown=model("future", &[]); unknown.current=true;
         assert_eq!(select("agy",&Request::default(),None,None,&[unknown]).unwrap().model,"future");
         assert_eq!(select("claude",&Request::default(),None,None,&[model("claude-sonnet-5-5", &["medium"])]).unwrap().model,"claude-sonnet-5-5");
-        // H1 / HALL-094: selección sobre catálogos reales sin nombres ficticios.
-        let real_codex = vec![model("gpt-5-mini", &["low", "medium"]), model("gpt-5-codex", &["medium", "high"]), model("gpt-5-pro", &["high"])];
-        assert_eq!(select("codex", &Request { nivel: Level::Barato, modelo: None }, None, None, &real_codex).unwrap().model, "gpt-5-mini");
-        assert_eq!(select("codex", &Request { nivel: Level::Medio, modelo: None }, None, None, &real_codex).unwrap().model, "gpt-5-codex");
-        assert_eq!(select("codex", &Request { nivel: Level::Maximo, modelo: None }, None, None, &real_codex).unwrap().model, "gpt-5-pro");
+        // OA-H1.4 / HALL-094: familias del catálogo real de Codex (visible, 2026-12-07)
+        // más un modelo auxiliar oculto que no debe elegirse nunca por nivel.
+        let real_codex: Vec<Model> = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-terra", "gpt-6.1-sol", "gpt-6-astra", "gpt-6-sol", "gpt-6-luna", "gpt-5.6-luna", "codex-auto-review"]
+            .iter().map(|id| model(id, &["low", "medium", "high"])).collect();
+        for (level, expected) in [(Level::Barato, "gpt-6-luna"), (Level::Medio, "gpt-6.2-sol"), (Level::Fuerte, "gpt-6.2-sol"), (Level::Maximo, "gpt-6.2-astra")] {
+            assert_eq!(select("codex", &Request { nivel: level, modelo: None }, None, None, &real_codex).unwrap().model, expected);
+        }
+        // Una versión nueva de la familia se elige sin cambiar el código.
+        let mut newer = real_codex; newer.push(model("gpt-6.3-sol", &["medium"]));
+        assert_eq!(select("codex", &Request::default(), None, None, &newer).unwrap().model, "gpt-6.3-sol");
+        // Claude: alias del CLI; Fable es el máximo cuando existe.
+        let claude: Vec<Model> = ["default", "fable", "opus", "sonnet", "haiku"].iter().map(|id| model(id, &["high"])).collect();
+        assert_eq!(select("claude", &Request { nivel: Level::Maximo, modelo: None }, None, None, &claude).unwrap().model, "fable");
+        // Antigravity conserva su modelo predeterminado.
+        let mut flash = model("gemini-3-flash", &[]); flash.current = true;
+        assert_eq!(select("agy", &Request { nivel: Level::Medio, modelo: None }, None, None, &[flash, model("gemini-3-pro", &[])]).unwrap().model, "gemini-3-flash");
         // H1 / OA-T08: clasificación por palabra clave respeta negaciones.
         assert_eq!(
             crate::capabilities::classify("No hagas un modelo de amenazas todavía; corrige el bug del login").map(|(k, _)| k),
