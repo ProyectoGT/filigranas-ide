@@ -1,9 +1,9 @@
-use std::{io::{Read, Write}, process::Stdio};
+use std::time::Duration;
 
 use serde_json::Value;
 
 const ORIGIN: &str = "https://api.typesafe.ai";
-const MAX_BODY_BYTES: u64 = 65_536;
+const MAX_BODY_BYTES: usize = 65_536;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Failure {
@@ -32,76 +32,125 @@ impl Failure {
     }
 }
 
-pub(super) use crate::system_curl::command as curl_command;
-
 pub fn models(key: &str, timeout: u32) -> Result<Value, Failure> {
-    request(&format!("{ORIGIN}/v1/models"), "=https", key, timeout, None)
+    request(&format!("{ORIGIN}/v1/models"), true, key, timeout, None)
 }
 
 pub fn evaluate(key: &str, timeout: u32, body: &Value) -> Result<Value, Failure> {
-    request(&format!("{ORIGIN}/v1/systemone"), "=https", key, timeout, Some(body))
+    request(&format!("{ORIGIN}/v1/systemone"), true, key, timeout, Some(body))
 }
 
-// The token travels via stdin. Disable curlrc, proxies and inherited overrides
-// (including TLS and debugging settings). Curl verifies the system TLS trust.
-fn request(url: &str, protocols: &str, key: &str, timeout: u32, body: Option<&Value>) -> Result<Value, Failure> {
+fn ensure_tls_provider() {
+    static INIT: std::sync::Once = std::sync::Once::new();
+    INIT.call_once(|| {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+    });
+}
+
+fn build_client(https_only: bool, timeout_secs: u64) -> Result<reqwest::Client, Failure> {
+    ensure_tls_provider();
+    reqwest::Client::builder()
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .https_only(https_only)
+        .timeout(Duration::from_secs(timeout_secs.max(1)))
+        .build()
+        .map_err(|_| Failure::Unavailable)
+}
+
+/// Descarga texto acotado sobre HTTPS sin subprocesos externos (`curl`) para el cambio del BCE.
+pub(super) fn fetch_text_https(url: &str, timeout_secs: u64, max_bytes: usize) -> Result<String, Failure> {
+    let url = url.to_owned();
+    run_async(async move {
+        let client = build_client(true, timeout_secs)?;
+        let resp = client.get(&url).send().await.map_err(map_reqwest_err)?;
+        if !resp.status().is_success() {
+            return Err(Failure::Http(resp.status().as_u16()));
+        }
+        if resp.content_length().is_some_and(|n| n as usize > max_bytes) {
+            return Err(Failure::InvalidResponse);
+        }
+        let bytes = resp.bytes().await.map_err(map_reqwest_err)?;
+        if bytes.len() > max_bytes {
+            return Err(Failure::InvalidResponse);
+        }
+        String::from_utf8(bytes.to_vec()).map_err(|_| Failure::InvalidResponse)
+    })
+}
+
+fn map_reqwest_err(e: reqwest::Error) -> Failure {
+    if e.is_timeout() {
+        Failure::Timeout
+    } else {
+        Failure::Unavailable
+    }
+}
+
+fn run_async<T: Send + 'static, F>(fut: F) -> Result<T, Failure>
+where
+    F: std::future::Future<Output = Result<T, Failure>> + Send + 'static,
+{
+    // Ejecuta en un hilo auxiliar con runtime current_thread dedicado para ser seguro
+    // tanto desde hilos síncronos como desde workers Tokio sin bloquear el ejecutor.
+    std::thread::spawn(move || {
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .map_err(|_| Failure::Unavailable)?;
+        rt.block_on(fut)
+    })
+    .join()
+    .map_err(|_| Failure::Unavailable)?
+}
+
+/// H1 / HALL-095: cliente HTTP Rust nativo (`reqwest` + `rustls`), sin `curl` ni proxy heredado,
+/// sin redirecciones y con límite estricto de tamaño de respuesta.
+fn request(url: &str, https_only: bool, key: &str, timeout: u32, body: Option<&Value>) -> Result<Value, Failure> {
     if key.is_empty() || key.len() > 2048 || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~+/=".contains(&b)) {
         return Err(Failure::Credential);
     }
-    let mut command = curl_command();
-    command.args(["--disable", "--proto", protocols, "--noproxy", "*", "--silent",
-        "--max-time", &timeout.to_string(), "--max-filesize", &MAX_BODY_BYTES.to_string(),
-        "--write-out", "\n%{http_code}", "--config", "-", "--url", url]);
-    let mut child = command.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
-        .spawn().map_err(|_| Failure::Unavailable)?;
-    let written = {
-        let mut stdin = child.stdin.take().ok_or(Failure::Unavailable)?;
-        writeln!(stdin, "header = \"Authorization: Bearer {key}\"").and_then(|()| {
-            if let Some(body) = body {
-                // Quotes and backslashes in the JSON must survive curl's
-                // config quoting. All payload strings are controlled ASCII.
-                writeln!(stdin, "header = \"Content-Type: application/json\"")?;
-                writeln!(stdin, "data-binary = {}", Value::String(body.to_string()))?;
+    let url = url.to_owned();
+    let auth = format!("Bearer {key}");
+    let payload = body.map(|v| v.to_string());
+    let timeout_secs = u64::from(timeout.max(1));
+    run_async(async move {
+        let client = build_client(https_only, timeout_secs)?;
+        let req = match payload {
+            Some(json_body) => client
+                .post(&url)
+                .header("Authorization", auth)
+                .header("Content-Type", "application/json")
+                .body(json_body),
+            None => client.get(&url).header("Authorization", auth),
+        };
+        let resp = req.send().await.map_err(map_reqwest_err)?;
+        let status = resp.status().as_u16();
+        match status {
+            200 => {
+                if resp.content_length().is_some_and(|n| n as usize > MAX_BODY_BYTES) {
+                    return Err(Failure::InvalidResponse);
+                }
+                let bytes = resp.bytes().await.map_err(map_reqwest_err)?;
+                if bytes.len() > MAX_BODY_BYTES {
+                    return Err(Failure::InvalidResponse);
+                }
+                serde_json::from_slice(&bytes).map_err(|_| Failure::InvalidResponse)
             }
-            Ok(())
-        })
-    };
-    let mut stdout = Vec::new();
-    let read = child.stdout.take().ok_or(Failure::Unavailable)?
-        .take(MAX_BODY_BYTES + 5).read_to_end(&mut stdout);
-    if read.is_err() || stdout.len() as u64 > MAX_BODY_BYTES + 4 {
-        let _ = child.kill();
-        let _ = child.wait();
-        return Err(Failure::InvalidResponse);
-    }
-    let exit = child.wait().map_err(|_| Failure::Unavailable)?;
-    if exit.code() == Some(28) {
-        return Err(Failure::Timeout);
-    }
-    if written.is_err() || !exit.success() {
-        return Err(Failure::Unavailable);
-    }
-    let (data, status) = stdout.split_at(stdout.len().checked_sub(4).ok_or(Failure::InvalidResponse)?);
-    match status {
-        b"\n200" => serde_json::from_slice(data).map_err(|_| Failure::InvalidResponse),
-        b"\n401" => Err(Failure::Http(401)),
-        b"\n403" => Err(Failure::Http(403)),
-        b"\n429" => Err(Failure::RateLimit),
-        _ => {
-            let code = std::str::from_utf8(status).ok().and_then(|s| s.trim().parse::<u16>().ok());
-            Err(code.filter(|c| (100..=599).contains(c)).map(Failure::Http).unwrap_or(Failure::Unavailable))
+            401 => Err(Failure::Http(401)),
+            403 => Err(Failure::Http(403)),
+            429 => Err(Failure::RateLimit),
+            code => Err(Failure::Http(code)),
         }
-    }
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{io::{BufRead, BufReader}, net::TcpListener, thread, time::Duration};
+    use std::{io::{BufRead, BufReader, Read, Write}, net::TcpListener, thread, time::Duration};
     use super::super::{configure, decide, Change, Mode, Policy, Signals};
 
     #[test]
-    #[ignore = "requires local TCP and system curl"]
     fn configures_and_applies_choice_over_the_wire() {
         let server = TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", server.local_addr().unwrap());
@@ -117,10 +166,19 @@ mod tests {
                     if line == "\r\n" { break; }
                     headers.push_str(&line);
                 }
-                assert!(headers.contains("Authorization: Bearer fixture-token\r\n"));
+                let lower_headers = headers.to_ascii_lowercase();
+                assert!(lower_headers.contains("authorization: bearer fixture-token\r\n"), "{headers}");
                 let body = if post {
                     assert!(headers.starts_with("POST /v1/systemone HTTP/"));
-                    let size: usize = headers.lines().find_map(|line| line.strip_prefix("Content-Length: ")).unwrap().parse().unwrap();
+                    let size: usize = headers
+                        .lines()
+                        .find_map(|line| {
+                            let (k, v) = line.split_once(':')?;
+                            k.eq_ignore_ascii_case("content-length").then(|| v.trim())
+                        })
+                        .unwrap()
+                        .parse()
+                        .unwrap();
                     let mut data = vec![0; size];
                     reader.read_exact(&mut data).unwrap();
                     let payload: Value = serde_json::from_slice(&data).unwrap();
@@ -139,14 +197,15 @@ mod tests {
             }
         });
         let settings = configure(Change { mode: Mode::Active, policy: Policy::Balanced, timeout_secs: 2, consent: true, light_model: None }, |timeout| {
-            request(&format!("{url}/v1/models"), "=http", "fixture-token", timeout, None)
+            request(&format!("{url}/v1/models"), false, "fixture-token", timeout, None)
         }).unwrap();
         let signals = Signals { risk: "low", priority: "normal", scope: "small", history: "fresh", ambiguous_failure: false };
         let trace = decide(&settings, &signals, &["low".into(), "medium".into(), "high".into()], false, |body| {
-            request(&format!("{url}/v1/systemone"), "=http", "fixture-token", 2, Some(body)).map_err(Failure::code)
+            request(&format!("{url}/v1/systemone"), false, "fixture-token", 2, Some(body)).map_err(Failure::code)
         });
         assert_eq!((trace.source.as_str(), trace.effort.as_deref(), trace.input_tokens), ("jev", Some("low"), Some(220)));
         worker.join().unwrap();
-        assert_eq!(request(&url, "=http", "injected\nheader", 1, None), Err(Failure::Credential));
+        assert_eq!(request(&url, false, "injected\nheader", 1, None), Err(Failure::Credential));
+        assert_eq!(request(&url, true, "fixture-token", 1, None), Err(Failure::Unavailable));
     }
 }

@@ -701,3 +701,21 @@ fn oa_h1_turn_records_its_manifest_and_the_observed_and_shadow_skill_decisions()
     assert_eq!(delivery, "system");
     assert!(segments.contains("resources/coordinadores/politica.md") && !segments.contains("resources/reglas.md"));
 }
+
+#[test]
+fn oa_t15_mark_compacted_forces_full_reinjection_on_next_turn() {
+    let f = Fixture::new();
+    let s = f.session("claude", Role::Senior);
+    let (_, run1) = f.turn(&s, "corrige el bug del login");
+    let (_, run2) = f.turn(&s, "corrige el bug del login");
+    let delivery = |run: i64| -> String {
+        f.conn.query_row("SELECT delivery FROM context_manifests WHERE run_id=?1", [run], |r| r.get(0)).unwrap()
+    };
+    assert_eq!(delivery(run1), "system+first_user");
+    assert_eq!(delivery(run2), "system+vigente", "sin compactación el turno 2 reutiliza contexto");
+
+    // Al observar compactación en el adaptador (`compact_boundary` / `thread/compacted`), el siguiente turno reinyecta completo.
+    super::mark_compacted(&f.conn, s.id).unwrap();
+    let (_, run3) = f.turn(&s, "corrige el bug del login");
+    assert_eq!(delivery(run3), "system+first_user", "tras compactación el turno siguiente debe reinyectar completo");
+}
