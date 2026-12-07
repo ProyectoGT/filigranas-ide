@@ -11,10 +11,12 @@ use tauri::AppHandle;
 
 use crate::{err, workspace::project_path, CmdResult};
 
-/// Códigos del catálogo de decisiones (OA §8.1) que se registran en H1.
-pub const KINDS: [&str; 4] = ["D-PROV", "D-PERF", "D-SKILL", "D-CTX"];
+/// Catálogo de decisiones (OA §8.1). H1 registraba D-PROV/D-PERF/D-SKILL/D-CTX; H3, todo.
+pub const KINDS: [&str; 14] = ["D-VIA", "D-REC", "D-EQUIPO", "D-ROL", "D-PROV", "D-PERF", "D-SKILL", "D-CTX", "D-PAR",
+    "D-PRES", "D-REV", "D-SUP", "D-RELEVO", "D-OPT"];
 pub const TIERS: [&str; 3] = ["T0", "T1", "T2"];
-pub const MODES: [&str; 2] = ["observar", "sombra"];
+/// `observar` (camino vigente), `sombra` (lo que Jev habría hecho), `proponer` y `actuar` (H3, `orquestacion.v2 = on`).
+pub const MODES: [&str; 4] = ["observar", "sombra", "proponer", "actuar"];
 
 pub struct Decision<'a> {
     pub kind: &'a str,

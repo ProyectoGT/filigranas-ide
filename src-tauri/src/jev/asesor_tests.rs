@@ -83,7 +83,9 @@ fn oa_t46_un_solo_asesor_y_sin_cadena() {
 
 #[test]
 fn texto_solo_con_consentimiento_y_recortado() {
-    let c = conn(&[T2_ACTIVO, CONSENTIMIENTO_SENALES]);
+    let c = conn(&[T2_ACTIVO]);
+    c.execute("INSERT INTO settings VALUES ('jev.routing.v2', ?1)", [json!({"mode": "active", "policy": "balanced", "timeoutSecs": 3, "model": "m", "lightModel": null}).to_string()]).unwrap();
+    assert!(consentimiento_senales(&c));
     let ts = Falso::new("typesafe", Clase::Senales, ok("high", 0.9));
     consultar(&c, &[&ts], &necesidad(), consulta());
     assert!(ts.visto.borrow().as_ref().unwrap().objetivo.is_none(), "TypeSafe nunca recibe texto");

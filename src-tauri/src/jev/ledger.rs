@@ -170,7 +170,9 @@ pub fn desde_run(conn: &Connection, run: i64) -> Option<Outcome> {
             let s = |k: &str| c.get(k).and_then(Value::as_str).map(str::to_owned);
             match kind.as_str() {
                 "D-REC" => if let Some(r) = s("receta") { o.receta = r },
-                "D-ROL" => { if let Some(r) = s("rol") { o.rol = r } if let Some(f) = s("fase") { o.fase = f }
+                "D-ROL" => {
+                    if let Some(r) = s("rol") { o.rol = r }
+                    if let Some(f) = s("fase") { o.fase = f }
                     if let Some(e) = c.get("especializacion").and_then(Value::as_array) {
                         o.especializacion = e.iter().filter_map(Value::as_str).collect::<Vec<_>>().join("+") } }
                 "D-PERF" => { if let Some(e) = s("esfuerzo") { o.esfuerzo = e } o.tier = tier }
@@ -227,6 +229,7 @@ pub struct Recomendacion {
 
 /// Estimador T1 por celda receta × rol × esfuerzo (y familia si se indica), con
 /// decaimiento temporal y contracción hacia la familia receta × rol.
+#[allow(clippy::too_many_arguments)]
 pub fn estimar(conn: &Connection, project: &str, receta: &str, rol: &str, familia: Option<&str>, t0: &str, permitidos: &[&str], ahora: i64) -> Recomendacion {
     let vacia = |motivo: &str| Recomendacion { esfuerzo: None, base: t0.into(), celdas: vec![], motivo: motivo.into() };
     if !tabla(conn, "jev_outcomes") { return vacia("datos insuficientes: ledger sin migrar"); }

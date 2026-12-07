@@ -7,8 +7,7 @@ use rusqlite::{params, Connection};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-/// Consentimiento de señales categóricas (TypeSafe, H1) y de texto (modelos propios).
-pub const CONSENTIMIENTO_SENALES: &str = "jev.routing.v2";
+/// Consentimiento de texto para modelos propios o locales (el de señales es `jev.routing.v2`, de H1).
 pub const CONSENTIMIENTO_TEXTO: &str = "jev.advisor.text.v1";
 pub const T2_ACTIVO: &str = "jev.t2";
 pub const DIARIAS_MAX: u32 = 20;
@@ -19,6 +18,7 @@ pub const OBJETIVO_MAX: usize = 300;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
+#[cfg_attr(not(test), allow(dead_code))] // ModeloPropio/ModeloLocal: sin adaptador conectado aún (ver traspaso H3).
 pub enum Clase { Senales, ModeloPropio, ModeloLocal }
 
 /// Pregunta de elección cerrada. `senales` son categóricas; `objetivo` solo
@@ -70,9 +70,23 @@ fn activo(conn: &Connection, clave: &str) -> bool {
     ajuste(conn, clave).is_some_and(|v| matches!(v.as_str(), "1" | "true" | "on"))
 }
 
+/// Consentimiento de H1 para TypeSafe: `jev.routing.v2` guarda la configuración
+/// (modo distinto de `local` y modelo elegido). Sin ella, TypeSafe no se consulta.
+pub fn consentimiento_senales(conn: &Connection) -> bool {
+    super::settings(conn).is_ok_and(|s| s.mode != super::Mode::Local && s.model.is_some())
+}
+
+/// TypeSafe como asesor si el usuario lo configuró en H1.
+pub fn typesafe(conn: &Connection) -> Option<TypeSafe> {
+    let s = super::settings(conn).ok()?;
+    (s.mode != super::Mode::Local).then_some(())?;
+    s.model.map(|modelo| TypeSafe { modelo })
+}
+
 /// Un asesor local solo se ofrece si superó la prueba de contrato (OA-T46).
 pub fn contrato_superado(conn: &Connection, id: &str) -> bool { activo(conn, &format!("jev.asesor.contrato:{id}")) }
 
+#[cfg_attr(not(test), allow(dead_code))]
 /// Prueba de contrato del asesor local: esquema válido, latencia ≤ 5 s y ≥ 95 % de respuestas válidas.
 pub fn probar_contrato(a: &dyn Asesor, casos: &[Consulta]) -> (bool, Value) {
     let (mut validas, mut lento) = (0usize, false);
@@ -104,7 +118,7 @@ pub fn consultar(conn: &Connection, asesores: &[&dyn Asesor], n: &Necesidad, mut
     let texto = activo(conn, CONSENTIMIENTO_TEXTO);
     // El primero disponible en el orden del usuario. Nunca un segundo si este falla.
     let elegido = asesores.iter().find(|a| match a.clase() {
-        Clase::Senales => activo(conn, CONSENTIMIENTO_SENALES),
+        Clase::Senales => consentimiento_senales(conn),
         Clase::ModeloPropio => true,
         Clase::ModeloLocal => contrato_superado(conn, a.id()),
     } && usadas_hoy(conn, Some(a.id())) < DIARIAS_MAX);
@@ -143,7 +157,9 @@ impl Asesor for TypeSafe {
 }
 
 /// Modelo propio o local a través de una función de salida estructurada
-/// (`run_structured` del proveedor conectado o adaptador local).
+/// (`run_structured` del proveedor conectado o adaptador local). Punto de
+/// extensión: el runtime lo construye cuando exista el adaptador.
+#[cfg_attr(not(test), allow(dead_code))]
 pub struct Estructurado<F: Fn(&str, &Value) -> Result<(Value, u64), String>> { pub id: String, pub clase: Clase, pub llamar: F }
 
 impl<F: Fn(&str, &Value) -> Result<(Value, u64), String>> Asesor for Estructurado<F> {

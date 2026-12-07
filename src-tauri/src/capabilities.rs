@@ -913,7 +913,10 @@ pub fn prepare(conn: &Connection, store: Option<&Path>, root: Option<&Path>, pro
         conn.execute("INSERT INTO capability_context(session_id,provider_key,hash,turns,run_id) VALUES(?1,?2,?3,0,?4)
             ON CONFLICT(session_id) DO UPDATE SET provider_key=excluded.provider_key, hash=excluded.hash, turns=0, run_id=excluded.run_id", params![s.id, provider_key, hash, run]).map_err(err)?;
     }
-    let manifest_id = record_manifest(conn, s, project, run, engine, is_acp, subsession, repeat, &built);
+    // Jev (OA-H3, `orquestacion.v2` por proyecto; `off` no hace nada). Sus segmentos
+    // son volátiles: van fuera del bloque administrado para no romper su caché.
+    let jev = crate::jev::orquestacion::en_turno(conn, project, s.id, &s.engine, run, &text, res.kind.as_deref(), role.canonical().key);
+    let manifest_id = record_manifest(conn, s, project, run, engine, is_acp, subsession, repeat, &built, &jev);
     observe_decisions(conn, s, project, run, role, &res, &methods, &built, manifest_id.as_deref(), &requested);
     for c in &built.choices {
         conn.execute("INSERT OR REPLACE INTO capability_runs(run_id,ext,name,version,commit_sha,policy,origin,state,reason,hash,tokens,kind,role)
@@ -921,17 +924,19 @@ pub fn prepare(conn: &Connection, store: Option<&Path>, root: Option<&Path>, pro
             params![run, c.id, c.name, c.version, c.commit, c.policy, c.origin, c.state, c.reason,
                 (c.state == "loaded").then(|| hash.clone()), c.tokens, res.kind, res.role]).map_err(err)?;
     }
-    Ok(format!("{text}{}{block}", crate::skills::MARKER))
+    let jev_text: String = jev.iter().map(|x| format!("\n\n{}", x.texto)).collect();
+    Ok(format!("{text}{}{block}{jev_text}", crate::skills::MARKER))
 }
 
 /// Manifiesto del turno (OA-H1.3). Un fallo se informa y no interrumpe el turno.
 #[allow(clippy::too_many_arguments)]
-fn record_manifest(conn: &Connection, s: &db::Session, project: &str, run: i64, engine: &str, is_acp: bool, subsession: bool, repeat: bool, built: &Built) -> Option<String> {
+fn record_manifest(conn: &Connection, s: &db::Session, project: &str, run: i64, engine: &str, is_acp: bool, subsession: bool, repeat: bool, built: &Built, jev: &[crate::contexto::Segmento]) -> Option<String> {
     use crate::contexto::{sistema, Manifiesto, Sesion};
     let mut m = Manifiesto::nuevo(engine);
     if !is_acp { m.agregar("system", &sistema(engine, Sesion::of(false, subsession), &s.name)); }
     let delivery = if repeat { "vigente" } else { "first_user" };
     m.agregar(delivery, &built.segments);
+    if !jev.is_empty() { m.agregar("jev", jev); }
     m.entrega = if is_acp { delivery.into() } else { format!("system+{delivery}") };
     m.nativos = crate::contexto::nativos(engine, Path::new(project));
     m.excluidos = built.choices.iter().filter(|c| matches!(c.state.as_str(), "skipped" | "blocked" | "failed"))

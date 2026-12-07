@@ -5,6 +5,7 @@ pub mod conocimiento;
 pub mod diario;
 pub mod fijaciones;
 pub mod ledger;
+pub mod orquestacion;
 pub mod planner;
 pub mod recetas;
 pub mod supervisor;
