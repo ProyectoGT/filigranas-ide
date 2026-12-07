@@ -139,7 +139,7 @@ export const AjustesView: Component = () => {
       icon: 'keyboard',
       scope: 'tu',
       status: () => ({
-        text: `Focus ${formatShortcut(appState.focusKey)} · ${appState.consoleMode === 'cinta' ? 'Cinta' : 'Consola'} · ${appState.autoComp ? 'adaptativa' : 'fijada'}`,
+        text: `Focus ${formatShortcut(appState.focusKey)} · ${appState.consoleMode === 'cinta' ? 'Cinta' : 'Consola'}`,
         led: 'off',
       }),
     },
@@ -174,7 +174,7 @@ export const AjustesView: Component = () => {
       icon: 'globe',
       scope: 'conexiones',
       status: () => ({
-        text: `Remote ${appState.remoteStatus?.running ? 'activo' : 'apagado'} · Sandboxes ${appState.sandboxDiagnostics?.available ? 'ok' : 'sin comprobar'}`,
+        text: `Remote ${appState.remoteStatus?.running ? 'on' : 'off'} · sbx ${appState.sandboxDiagnostics?.available ? 'ok' : '—'}`,
         led: appState.sandboxDiagnostics?.available ? 'ok' : 'off',
       }),
     },

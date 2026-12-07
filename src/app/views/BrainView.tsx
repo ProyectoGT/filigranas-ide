@@ -286,7 +286,7 @@ export const BrainView: Component = () => {
     for (const sct of ATLAS_SECT) {
       const ns = N.filter((n) => n.k === sct.k).sort((a, b) => b.deg - a.deg);
       ns.forEach((n, i) => {
-        n.ang = sct.a + (ns.length > 1 ? (i / (ns.length - 1) - 0.5) * 54 : 0);
+        n.ang = sct.a + (ns.length > 1 ? (i / (ns.length - 1) - 0.5) * 34 : 0);
         n.r = Math.max(0.38, 0.9 - Math.min(n.deg, 7) * 0.075) + (i % 2 ? 0.05 : -0.02);
       });
     }
@@ -523,7 +523,8 @@ export const BrainView: Component = () => {
             class={appState.brainView === 'notas' ? 'on' : ''}
             onClick={() => appActions.setBrainView('notas')}
           >
-            Notas y Atlas
+            <Icon name="brain" size={13} />
+            <span>Notas y Atlas</span>
           </button>
           <button
             type="button"
@@ -532,7 +533,8 @@ export const BrainView: Component = () => {
             class={appState.brainView === 'linea' ? 'on' : ''}
             onClick={() => appActions.setBrainView('linea')}
           >
-            Línea de ingeniería
+            <Icon name="branch" size={13} />
+            <span>Línea de ingeniería</span>
           </button>
         </div>
 
