@@ -60,9 +60,20 @@ export const CommandPalette: Component = () => {
     setQuery('');
     setSelectedIdx(0);
     queueMicrotask(() => inputRef?.focus());
-    if (!dialogRef) return;
-    const disposeTrap = installFocusTrap(dialogRef, () => appActions.setPaletteOpen(false));
-    onCleanup(disposeTrap);
+    const onGlobalEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        appActions.setPaletteOpen(false);
+      }
+    };
+    document.addEventListener('keydown', onGlobalEsc);
+    const disposeTrap = dialogRef
+      ? installFocusTrap(dialogRef, () => appActions.setPaletteOpen(false))
+      : () => {};
+    onCleanup(() => {
+      document.removeEventListener('keydown', onGlobalEsc);
+      disposeTrap();
+    });
   });
 
   const execute = (act: PaletteAction | undefined) => {

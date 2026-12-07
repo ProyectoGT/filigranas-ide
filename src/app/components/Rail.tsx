@@ -1,5 +1,5 @@
 // Rail de navegación lateral Contraluz VI (48px, iconos monocromos).
-import { For, type Component } from 'solid-js';
+import { For, Show, type Component } from 'solid-js';
 import type { DestinationId } from '../../ui/store';
 import { appActions, appState } from '../store';
 import { Icon, type IconName } from './Icons';
@@ -40,9 +40,9 @@ export const Rail: Component = () => {
                 onClick={() => appActions.setDestination(item.id)}
               >
                 <Icon name={item.icon} size={18} />
-                <span class="rail-badge" hidden={item.id !== 'workbench' || pendingPerms() === 0}>
-                  {pendingPerms()}
-                </span>
+                <Show when={item.id === 'workbench' && pendingPerms() > 0}>
+                  <span class="rail-badge">{pendingPerms()}</span>
+                </Show>
               </button>
             );
           }}

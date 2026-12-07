@@ -6,6 +6,7 @@ import './styles/app.css';
 
 import { render } from 'solid-js/web';
 import { isTauri } from '@tauri-apps/api/core';
+import { api } from './ipc';
 import { App } from './app/App';
 import { appActions, appState, applyThemeToDocument } from './app/store';
 import { iniciarDiarios, startEventHub } from './app/events';
@@ -52,7 +53,6 @@ if (nativo) {
     const { mockWindows } = await import('@tauri-apps/api/mocks');
     await import('./mock');
     mockWindows('main');
-    const { api } = await import('./ipc');
     await api.setRoot('/Users/demo/repositorios');
     await arrancar();
   })();

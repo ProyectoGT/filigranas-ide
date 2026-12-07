@@ -1,6 +1,7 @@
 // Consola inferior Contraluz VI (superficie metálica Marshall `.e3-con`).
 // Integra Terminal (xterm.js en ImperativeHost sin reinicialización), Servicios, Problemas
 // y la zona reservada `EQUIPO` para H3 en modo estricto solo-lectura (`observe_only`).
+import '@xterm/xterm/css/xterm.css';
 import { For, Show, createMemo, onCleanup, type Component } from 'solid-js';
 import type { ConsoleTabId } from '../../ui/store';
 import { ImperativeHost } from '../../ui/components/StreamTurnList';
@@ -58,7 +59,14 @@ export const BottomConsole: Component = () => {
         const fit = new FitAddon();
         term.loadAddon(fit);
         term.open(el);
-        fit.fit();
+        const safeFit = () => {
+          if (el.clientWidth > 40 && el.clientHeight > 40) {
+            try { fit.fit(); } catch { /* ignorar mientras esté oculto */ }
+          }
+        };
+        const ro = new ResizeObserver(() => safeFit());
+        ro.observe(el);
+        safeFit();
         term.writeln('\x1b[1;37mFiligranas Terminal\x1b[0m · Contraluz VI (xterm.js persistente)');
         term.writeln(`Proyecto: ${appState.activeProject ?? 'sin seleccionar'}`);
         term.write('$ ');
@@ -68,6 +76,7 @@ export const BottomConsole: Component = () => {
           else term.write(data);
         });
         disposeTerm = () => {
+          ro.disconnect();
           onData.dispose();
           term.dispose();
         };
