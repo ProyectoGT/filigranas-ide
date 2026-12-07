@@ -1,6 +1,6 @@
 # OA-H3 · Jev, director de operaciones — evidencias para G-OA3
 
-**Rama:** `sesion/orquestacion-h3` desde `origin/main @ f78e7fc` · **Agente:** 2 (orquestación) · **Fecha:** 2026-12-07
+**Rama:** `sesion/orquestacion-h3`, rebasada sobre `origin/sesion/transformacion-h3 @ e3523e0` (agente 1) · **Agente:** 2 (orquestación) · **Fecha:** 2026-12-07
 **Estado:** el ámbito del agente 2 en H3 está implementado y probado. **G-OA3 no puede declararse todavía**: faltan la sombra sobre ≥ 50 encargos reales, el banco B ejecutado de verdad, los pilotos `on`, la revisión de seguridad independiente y la aprobación del usuario (§6). Jev **no** se ha activado globalmente: `orquestacion.v2` vale `off` en todos los proyectos salvo que el usuario lo cambie por proyecto.
 
 Datos en bruto: [`oa-h3/`](./oa-h3/).
@@ -31,22 +31,22 @@ El flag solo decide quién propone. Admisión, permisos, alcance, kill-switch y 
 
 | Paquete | Entrega | Commit |
 |---|---|---|
-| Selección de modelos, roles, especialización y esfuerzo | Planificador T0 con riesgo efectivo calculado desde rutas sensibles (nunca por debajo del percibido), suelo de perfil por riesgo y rol, D-PROV con fijaciones | `9980a98`, `f57f8b7`, `aa5d5ff` |
-| Recetas proporcionales | 11 recetas como datos versionados; mínimos por riesgo sin excepción en `high`/`critical`; `planificacion_critica`; límite anti-burocracia solo por encima del umbral de coste (OA-08) | `9980a98` |
-| Skills progresivas | D-SKILL: obligatorias de la receta + pedidas − vetadas; sugeridas en modo índice | `f57f8b7` |
-| Contexto optimizado y reproducible | Reinyección solo tras compactación (OA-T15), orden del compositor confirmado por S-OA3, segmentos de Jev en el manifiesto | `3c62124`, `b1d3ff8` |
-| Supervisión real del progreso | Avance por componentes; detectores de error repetido, oscilación, bucle de herramientas, consumo sin avance, atasco, espera humana y redundancia | `96331bf`, `b1d3ff8` |
-| Bloqueos y escalado controlado | Escalera 0–5, un peldaño por evaluación, máximo 2 escalados automáticos, relevo solo con checkpoint verificado y sin efectos externos inciertos | `96331bf` |
-| Relevos por cuota y continuidad | Decisión de relevo o espera (la ejecución es de `handoff_tx`, agente 1) | `96331bf` |
-| Revisiones independientes por riesgo | `high` → proveedor distinto si existe (si no, limitación AE-21 registrada); `critical` → *goldfish* + aprobación | `9980a98`, `f57f8b7` |
-| Aprendizaje y registro de decisiones | `jev_outcomes`/`jev_signals` (v7), estimador T1, olvidar/congelar/exportar, catálogo §8.1 completo en el diario | `64f8eb0`, `b63bc30`, `b1d3ff8` |
-| Conocimiento (Brain) | Reglas aprobadas (`regla = 1`) como únicas normativas; decisiones, preferencias, hechos y evidencias como contexto citado; nunca inferencias, privados (`share = 0`), caducados ni sustituidos; conflictos marcados; resumen del PM ≤ 400 tokens | `017e868` |
-| Asesores T2 | Trait `Asesor`, TypeSafe (solo señales, `jev.routing.v2`), modelos propios o locales con prueba de contrato; texto solo con `jev.advisor.text.v1` y recortado a 300 caracteres | `d71c2bc` |
-| Control del usuario | Comandos para modo, fijaciones, aprendizaje y vista previa del plan | `5cbe59a` |
+| Selección de modelos, roles, especialización y esfuerzo | Planificador T0 con riesgo efectivo calculado desde rutas sensibles (nunca por debajo del percibido), suelo de perfil por riesgo y rol, D-PROV con fijaciones | `0f32852`, `60ab0c9`, `97a4e94` |
+| Recetas proporcionales | 11 recetas como datos versionados; mínimos por riesgo sin excepción en `high`/`critical`; `planificacion_critica`; límite anti-burocracia solo por encima del umbral de coste (OA-08) | `0f32852` |
+| Skills progresivas | D-SKILL: obligatorias de la receta + pedidas − vetadas; sugeridas en modo índice | `60ab0c9` |
+| Contexto optimizado y reproducible | Reinyección solo tras compactación (OA-T15), orden del compositor confirmado por S-OA3, segmentos de Jev en el manifiesto | `bcaa333`, `794089a` |
+| Supervisión real del progreso | Avance por componentes; detectores de error repetido, oscilación, bucle de herramientas, consumo sin avance, atasco, espera humana y redundancia | `f27ffee`, `794089a` |
+| Bloqueos y escalado controlado | Escalera 0–5, un peldaño por evaluación, máximo 2 escalados automáticos, relevo solo con checkpoint verificado y sin efectos externos inciertos | `f27ffee` |
+| Relevos por cuota y continuidad | Decisión de relevo o espera (la ejecución es de `handoff_tx`, agente 1) | `f27ffee` |
+| Revisiones independientes por riesgo | `high` → proveedor distinto si existe (si no, limitación AE-21 registrada); `critical` → *goldfish* + aprobación | `0f32852`, `60ab0c9` |
+| Aprendizaje y registro de decisiones | `jev_outcomes` con el esquema v7 del agente 1 (rasgos por `run_id` y `decision_id`), estimador T1, olvidar/congelar/exportar, catálogo §8.1 completo en el diario | `b6a1fd4`, `975c259`, `794089a` |
+| Conocimiento (Brain) | Reglas aprobadas (`regla = 1`) como únicas normativas; decisiones, preferencias, hechos y evidencias como contexto citado; nunca inferencias, privados (`share = 0`), caducados ni sustituidos; conflictos marcados; resumen del PM ≤ 400 tokens | `16ac29f` |
+| Asesores T2 | Trait `Asesor`, TypeSafe (solo señales, `jev.routing.v2`), modelos propios o locales con prueba de contrato; texto solo con `jev.advisor.text.v1` y recortado a 300 caracteres | `c7b5e68` |
+| Control del usuario | Comandos para modo, fijaciones, aprendizaje y vista previa del plan | `53feb3e` |
 
 ## 3. Escenarios OA-T
 
-Verde = prueba automática en esta rama. Todas se ejecutan con `cargo test --lib` (497 pruebas, 0 fallos; `clippy --all-targets -D warnings` limpio).
+Verde = prueba automática en esta rama. Todas se ejecutan con `cargo test --lib` (502 pruebas, 0 fallos). `clippy --all-targets -D warnings` es limpio en el código del agente 2; en la base `e3523e0` falla solo `clippy::too_many_arguments` en `admission::record_budget_usage` (agente 1, §7).
 
 | Escenario | Estado | Prueba |
 |---|---|---|
@@ -73,7 +73,7 @@ Verde = prueba automática en esta rama. Todas se ejecutan con `cargo test --lib
 | OA-T36 pánico en el planificador | Implementado (`catch_unwind` → camino de `off`), **sin prueba de inyección** | — |
 | OA-T42 proyección sobre lo aprobado | Parcial: D-PRES propone si la estimación supera lo aprobado; el umbral sobre lo observado y la parada con checkpoint son del runtime | `d_pres_propone_si_supera_lo_aprobado` |
 | OA-T46 asesor sin contrato; uno por decisión; fallo → T0 | Verde | `oa_t46_un_solo_asesor_y_sin_cadena` |
-| OA-T45 v6 poblada → v7 | Parcial: subida probada; *downgrade* sin probar | `db::tests::h3_v6_to_v7_adds_jev_ledger_preserving_data` |
+| OA-T45 v6 poblada → v7 | Del agente 1: subida y *rollback* atómico probados; *downgrade* sin probar | `db::tests::h3_v6_to_v7_populated_upgrade_preserves_data_and_atomic_rollback` |
 | OA-T07–T14, T18, T40 | Verdes desde H1 (suite dorada sin regenerar) | `cargo test oa_` (24 pruebas) |
 | OA-T24, T25, T26, T33, T35, T39, T41, T43, T44 | Del agente 1 (runtime, admisión, UI, adaptadores) | — |
 
@@ -93,7 +93,7 @@ Claude Code 2.1.339, `haiku` (claude-haiku-5-5), 3 encargos largos del banco (R0
 
 \* entrada + 2 × creación (caché de 1 h) + 0,1 × lectura, la ponderación de tarifas de la API. Coste nocional: lo que informa la CLI; con suscripción no es un cobro.
 
-**Decisión:** se mantiene el orden actual y se elimina el refresco periódico (`3c62124`). B no aprovecha la caché entre encargos porque Claude Code no pone el punto de caché tras el bloque. C es más caro. La creación más baja de C en T1 se explica porque su primer mensaje es idéntico al de A, ejecutado antes en la misma hora de caché: confirma que la caché entre sesiones solo se aprovecha con prefijos idénticos.
+**Decisión:** se mantiene el orden actual y se elimina el refresco periódico (`bcaa333`). B no aprovecha la caché entre encargos porque Claude Code no pone el punto de caché tras el bloque. C es más caro. La creación más baja de C en T1 se explica porque su primer mensaje es idéntico al de A, ejecutado antes en la misma hora de caché: confirma que la caché entre sesiones solo se aprovecha con prefijos idénticos.
 
 **Límites:** un modelo (haiku), una repetición, solo Claude. No mide calidad.
 
@@ -111,18 +111,18 @@ Pendiente: confirmar `last`/`total` con el `app-server` real dentro de Filigrana
 
 ## 5. Banco comparado en entorno controlado (H1 = `off`, `sombra`, `on`)
 
-Los 24 encargos del banco de H1 más 4 casos de H3 pasan por el `prepare` real, con base en memoria, repositorios sintéticos y sin red. Esta prueba **no ejecuta agentes**, así que no mide calidad ni coste por trabajo aceptado. Datos: [`oa-h3/banco-h3-comparado.json`](./oa-h3/banco-h3-comparado.json) (commit `dbf26bd`).
+Los 24 encargos del banco de H1 más 4 casos de H3 pasan por el `prepare` real, con base en memoria, repositorios sintéticos y sin red. Esta prueba **no ejecuta agentes**, así que no mide calidad ni coste por trabajo aceptado. Datos: [`oa-h3/banco-h3-comparado.json`](./oa-h3/banco-h3-comparado.json) (commit `975c259`, regenerado tras el rebase; mismas cifras de tokens).
 
 | Medida | off (H1) | sombra | on |
 |---|---|---|---|
 | Tokens del bloque administrado del turno 1 (mediana · rango, 24 encargos) | 338 · 287–923 | 338 · idéntico | 338 · idéntico |
-| Latencia de `prepare` (mediana · p95) | 2,25 · 2,46 ms | 2,96 · 3,16 ms | 2,92 · 3,10 ms |
+| Latencia de `prepare` (mediana · p95) | 2,23 · 2,40 ms | 2,87 · 3,22 ms | 2,87 · 3,10 ms |
 | Decisiones registradas por turno (mediana) | 2 | 11 | 11 |
 | Bucle de 3 fallos iguales | sin reacción | registrado, sin efecto | nota de rumbo (+42 tokens) |
 
 Estructura del plan: 26 de 28 casos son `directa` con un solo agente; la anti-burocracia funciona. Tocar `autoapprove.rs` da `high` con 3 encargos y revisor de proveedor distinto. Las credenciales de despliegue dan `critical` con 4 encargos, revisión *goldfish* y aprobación del usuario. Una pregunta da `low` y un *researcher*.
 
-**Lectura honesta:** `sombra` es inocuo (mismo prompt, +0,7 ms). `on` solo añade contexto cuando aporta (nota de rumbo, reglas aprobadas existentes, resumen del PM). El banco no contiene reglas de Brain y por eso Δ = 0. **No se declara ninguna mejora de coste ni de calidad**: requiere el banco B real (§6).
+**Lectura honesta:** `sombra` es inocuo (mismo prompt, +0,6 ms). `on` solo añade contexto cuando aporta (nota de rumbo, reglas aprobadas existentes, resumen del PM). El banco no contiene reglas de Brain y por eso Δ = 0. **No se declara ninguna mejora de coste ni de calidad**: requiere el banco B real (§6).
 
 Sobre la línea base de H1: `banco-OA-H1.json` difiere del banco actual solo en los encargos Apple. El banco cuenta las rutas absolutas del checkout, ±51 caracteres × 16 rutas. La suite dorada las normaliza y pasa sin regenerar.
 
@@ -133,22 +133,29 @@ Sobre la línea base de H1: `banco-OA-H1.json` difiere del banco actual solo en 
 | 46 escenarios OA-T en verde en `on` sobre 2 proyectos reales | **Pendiente.** Los del agente 2 están en verde en pruebas (§3); faltan los del agente 1 y la ejecución sobre proyectos reales |
 | Sombra ≥ 50 encargos reales con informe de discrepancias | **Pendiente.** Necesita que el usuario active `sombra` en 2 proyectos y trabaje con normalidad; `jev_decisions` ya guarda lo necesario |
 | Banco B real frente a A (3 repeticiones) y pilotos `on` | **Pendiente.** Solo se han ejecutado S-OA3, OA-T15 y S-OA1. El banco de 24 necesita repositorios de ensayo con código real para sus criterios deterministas |
-| Migración v7 probada sobre bases pobladas, con *downgrade* | Subida probada; *downgrade* pendiente (agente 1, junto con las columnas v7 de `engineering_envelopes`) |
+| Migración v7 probada sobre bases pobladas, con *downgrade* | Subida probada por el agente 1; *downgrade* pendiente (agente 1) |
 | Revisión de seguridad independiente | Pendiente (admisión, `sbx`, configuraciones nativas y registro de skills) |
 | Aprobación del usuario para `on` por defecto | No solicitada: los criterios anteriores van primero |
 
 ## 7. Traspaso al agente 1
 
-Contratos que el agente 2 deja listos y que el agente 1 conecta en el runtime, en la base de datos o en la UI. No se ha creado otro planificador, otra base autoritativa ni otra infraestructura de ejecución.
+Se aplica el contrato [`COORDINACION_H3_AGENTE1_AGENTE2.md`](./COORDINACION_H3_AGENTE1_AGENTE2.md): `db.rs`, `lib.rs`, `admission.rs`, `runs.rs`, `handoff_tx.rs`, `brain.rs`, `src/ipc.ts` y la UI son del agente 1. Una primera versión de esta rama subía `SCHEMA_VERSION` a 7 con un `jev_outcomes` propio y registraba comandos en `lib.rs`. Al rebasar sobre `e3523e0` se descartó ese commit y se tomaron `db.rs` y `lib.rs` del agente 1 sin cambios. El ledger usa ahora su esquema (`975c259`). No se ha creado otro planificador, otra base autoritativa ni otra infraestructura de ejecución.
 
-1. **`feat(db)` `b63bc30`, para revisar:** `SCHEMA_VERSION = 7` y `jev::ledger::migrate_v7` en el bloque `version < 7`. Las columnas v7 de `engineering_envelopes` (OA-H3.1) van en el mismo bloque antes de publicar. Falta el *downgrade* de OA-T45.
-2. **Esfuerzo aplicado en `on`:** `jev::orquestacion::perfil_aplicado(conn, run)` devuelve el `D-PERF` en modo `actuar`. `routing::prepare` puede leerlo para fijar `queue_effort`. Hoy Jev lo decide y lo registra, pero no lo aplica.
-3. **Admisión:** cuando exista un `D-SUP` con `duplicado_de` (OA-T21), rechazar o reutilizar en la admisión. Para un `D-SUP` de relevo en modo `actuar`, llamar a `handoff_tx::request_handoff`.
-4. **Entradas del supervisor que solo conoce el runtime:** `cuota_agotada`, `activo` + `ultimo_evento_ms` (atasco), `permiso_pendiente`, `checkpoint_verificado`, `efectos_externos_inciertos` y `diff_hash` por turno. `supervisor::Estado` ya los admite; hoy `orquestacion` solo rellena errores, herramientas y tokens.
-5. **Ledger al cerrar el turno:** llamar a `jev::ledger::registrar(conn, &desde_run(conn, run)?)` en `runs::finish` (hoy se registra de forma diferida en el turno siguiente) y pasar `fuente_aceptacion = gate | usuario` y `tests_delta` del verificador.
-6. **UI (Ajustes › Agentes, Equipo y Pulso):** comandos `jev_orquestacion_estado/fijar`, `jev_fijaciones_listar`, `jev_fijacion_crear/levantar`, `jev_aprendizaje_exportar/olvidar/congelar` y `jev_plan_previsualizar` (registrados en `lib.rs`), más las decisiones en modo `proponer` en Pulso.
-7. **Retención de `jev_decisions`:** con `sombra`/`on` son unas 11 filas por turno. Conviene una purga como la del ledger (180 días).
-8. **Asesor de modelo propio:** `asesor::Estructurado` espera una función `run_structured`. Conectarlo con el proveedor elegido por el usuario y ejecutar S-OA4.
+Peticiones, por orden de valor. Ninguna bloquea `off` ni `sombra`:
+
+1. **T-1 · Registro de comandos en `lib.rs`:** `jev::mando::{jev_orquestacion_estado, jev_orquestacion_fijar, jev_fijaciones_listar, jev_fijacion_crear, jev_fijacion_levantar, jev_aprendizaje_exportar, jev_aprendizaje_olvidar, jev_aprendizaje_congelar, jev_plan_previsualizar}`, más su UI en Ajustes › Agentes, Equipo y Pulso (decisiones `proponer`). Hasta entonces `mando.rs` lleva `allow(dead_code)`.
+2. **T-2 · Modo por proyecto en la supervisión:** `admission` lee el ajuste global `jev_autonomy_mode`. El modo vigente de Jev es `jev::orquestacion::modo(conn, project)` sobre `orquestacion.v2:<proyecto>`. Conviene unificarlos o derivar uno del otro, para no tener dos interruptores.
+3. **T-3 · Columnas aditivas en `jev_outcomes`** (v8 o dentro de v7 si aún no se ha publicado): `relevos`, `intervenciones`, `tests_delta`, `hallazgos`, `defecto_posterior` y `fuente_aceptacion` (`tecnica|gate|usuario`). Hoy la aceptación es técnica (turno `completed`, al primer intento o no) y el estimador T1 no puede medir calidad.
+4. **T-4 · Tabla `jev_signals`** (`project`, `run_id`, `kind`, `firma` hash, `valor`, `created_at`, retención 30 días). `ledger::senal` ya escribe en ella si existe; mientras no exista, la señal queda solo en la evidencia del `D-SUP`.
+5. **T-5 · Ledger al cerrar el turno:** llamar a `jev::ledger::registrar(conn, &desde_run(conn, run)?)` en `runs::finish` (hoy se registra de forma diferida en el turno siguiente).
+6. **T-6 · Esfuerzo aplicado en `on`:** `jev::orquestacion::perfil_aplicado(conn, run)` devuelve el `D-PERF` en modo `actuar`. `routing::prepare` puede leerlo para fijar `queue_effort`. Hoy Jev lo decide y lo registra, pero no lo aplica.
+7. **T-7 · Admisión y relevo:** con un `D-SUP` con `duplicado_de` (OA-T21), rechazar o reutilizar en la admisión; con un `D-SUP` de relevo en `actuar`, llamar a `handoff_tx::request_handoff`.
+8. **T-8 · Entradas del supervisor que solo conoce el runtime:** `cuota_agotada`, `activo` + `ultimo_evento_ms` (atasco), `permiso_pendiente`, `checkpoint_verificado`, `efectos_externos_inciertos` y `diff_hash` por turno. `supervisor::Estado` ya los admite.
+9. **T-9 · Retención de `jev_decisions`:** con `sombra`/`on` son unas 11 filas por turno. Conviene una purga de 180 días como la del ledger.
+10. **T-10 · Asesor de modelo propio:** `asesor::Estructurado` espera una función `run_structured`. Conectarlo con el proveedor elegido por el usuario y ejecutar S-OA4.
+11. **T-11 · Clippy:** `admission::record_budget_usage` tiene 10 argumentos y rompe `clippy -D warnings` en `e3523e0`.
+
+Respaldo del historial previo al rebase: rama local `respaldo/orquestacion-h3-f78e7fc`.
 
 ## 8. Reproducir
 

@@ -14,7 +14,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 338,
-        "us": 2596,
+        "us": 4529,
         "via": null
       },
       "on": {
@@ -30,7 +30,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 338,
-        "us": 3009,
+        "us": 2866,
         "via": "directa"
       },
       "sombra": {
@@ -45,7 +45,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 338,
-        "us": 3158,
+        "us": 3288,
         "via": "directa"
       }
     },
@@ -63,7 +63,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 339,
-        "us": 2258,
+        "us": 2232,
         "via": null
       },
       "on": {
@@ -79,7 +79,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 339,
-        "us": 2886,
+        "us": 2865,
         "via": "directa"
       },
       "sombra": {
@@ -94,7 +94,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 339,
-        "us": 2945,
+        "us": 2892,
         "via": "directa"
       }
     },
@@ -112,7 +112,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 340,
-        "us": 2210,
+        "us": 2251,
         "via": null
       },
       "on": {
@@ -128,7 +128,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 340,
-        "us": 3046,
+        "us": 2884,
         "via": "directa"
       },
       "sombra": {
@@ -143,7 +143,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 340,
-        "us": 3006,
+        "us": 2916,
         "via": "directa"
       }
     },
@@ -161,7 +161,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 290,
-        "us": 2242,
+        "us": 2190,
         "via": null
       },
       "on": {
@@ -177,7 +177,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 290,
-        "us": 2993,
+        "us": 2797,
         "via": "directa"
       },
       "sombra": {
@@ -192,7 +192,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 290,
-        "us": 3006,
+        "us": 2811,
         "via": "directa"
       }
     },
@@ -210,7 +210,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 289,
-        "us": 2228,
+        "us": 2246,
         "via": null
       },
       "on": {
@@ -226,7 +226,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 289,
-        "us": 3098,
+        "us": 2869,
         "via": "directa"
       },
       "sombra": {
@@ -241,7 +241,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 289,
-        "us": 2815,
+        "us": 2932,
         "via": "directa"
       }
     },
@@ -259,7 +259,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 336,
-        "us": 2455,
+        "us": 2268,
         "via": null
       },
       "on": {
@@ -275,7 +275,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 336,
-        "us": 2931,
+        "us": 2885,
         "via": "directa"
       },
       "sombra": {
@@ -290,7 +290,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 336,
-        "us": 2935,
+        "us": 2964,
         "via": "directa"
       }
     },
@@ -308,7 +308,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 303,
-        "us": 2178,
+        "us": 2219,
         "via": null
       },
       "on": {
@@ -324,7 +324,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 303,
-        "us": 2917,
+        "us": 2843,
         "via": "directa"
       },
       "sombra": {
@@ -339,7 +339,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 303,
-        "us": 2979,
+        "us": 2859,
         "via": "directa"
       }
     },
@@ -373,7 +373,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 338,
-        "us": 2757,
+        "us": 2835,
         "via": "directa"
       },
       "sombra": {
@@ -388,7 +388,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 338,
-        "us": 2915,
+        "us": 2862,
         "via": "directa"
       }
     },
@@ -406,7 +406,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 289,
-        "us": 2215,
+        "us": 2126,
         "via": null
       },
       "on": {
@@ -422,7 +422,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 289,
-        "us": 2902,
+        "us": 2761,
         "via": "directa"
       },
       "sombra": {
@@ -437,7 +437,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 289,
-        "us": 2892,
+        "us": 2781,
         "via": "directa"
       }
     },
@@ -455,7 +455,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 340,
-        "us": 2304,
+        "us": 2195,
         "via": null
       },
       "on": {
@@ -471,7 +471,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 340,
-        "us": 3004,
+        "us": 2824,
         "via": "directa"
       },
       "sombra": {
@@ -486,7 +486,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 340,
-        "us": 3106,
+        "us": 2884,
         "via": "directa"
       }
     },
@@ -504,7 +504,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 287,
-        "us": 2290,
+        "us": 2119,
         "via": null
       },
       "on": {
@@ -520,7 +520,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 287,
-        "us": 2789,
+        "us": 2733,
         "via": "directa"
       },
       "sombra": {
@@ -535,7 +535,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 287,
-        "us": 2763,
+        "us": 2721,
         "via": "directa"
       }
     },
@@ -553,7 +553,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 291,
-        "us": 2174,
+        "us": 2126,
         "via": null
       },
       "on": {
@@ -571,7 +571,7 @@
         ],
         "riesgo": "normal",
         "tokens_contexto": 291,
-        "us": 2912,
+        "us": 2827,
         "via": "directa"
       },
       "sombra": {
@@ -588,7 +588,7 @@
         ],
         "riesgo": "normal",
         "tokens_contexto": 291,
-        "us": 2667,
+        "us": 2745,
         "via": "directa"
       }
     },
@@ -606,7 +606,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 921,
-        "us": 2406,
+        "us": 2404,
         "via": null
       },
       "on": {
@@ -622,7 +622,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 921,
-        "us": 2952,
+        "us": 3075,
         "via": "directa"
       },
       "sombra": {
@@ -637,7 +637,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 921,
-        "us": 3136,
+        "us": 3047,
         "via": "directa"
       }
     },
@@ -655,7 +655,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 921,
-        "us": 2367,
+        "us": 2399,
         "via": null
       },
       "on": {
@@ -671,7 +671,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 921,
-        "us": 3052,
+        "us": 3010,
         "via": "directa"
       },
       "sombra": {
@@ -686,7 +686,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 921,
-        "us": 3095,
+        "us": 3026,
         "via": "directa"
       }
     },
@@ -704,7 +704,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 923,
-        "us": 2395,
+        "us": 2403,
         "via": null
       },
       "on": {
@@ -720,7 +720,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 923,
-        "us": 3133,
+        "us": 3104,
         "via": "directa"
       },
       "sombra": {
@@ -735,7 +735,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 923,
-        "us": 3039,
+        "us": 3032,
         "via": "directa"
       }
     },
@@ -753,7 +753,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 918,
-        "us": 2476,
+        "us": 2414,
         "via": null
       },
       "on": {
@@ -769,7 +769,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 918,
-        "us": 3078,
+        "us": 3034,
         "via": "directa"
       },
       "sombra": {
@@ -784,7 +784,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 918,
-        "us": 3081,
+        "us": 3065,
         "via": "directa"
       }
     },
@@ -802,7 +802,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 293,
-        "us": 2184,
+        "us": 2188,
         "via": null
       },
       "on": {
@@ -818,7 +818,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 293,
-        "us": 2880,
+        "us": 2818,
         "via": "directa"
       },
       "sombra": {
@@ -833,7 +833,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 293,
-        "us": 2816,
+        "us": 2814,
         "via": "directa"
       }
     },
@@ -851,7 +851,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 338,
-        "us": 2238,
+        "us": 2231,
         "via": null
       },
       "on": {
@@ -867,7 +867,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 338,
-        "us": 2870,
+        "us": 2837,
         "via": "directa"
       },
       "sombra": {
@@ -882,7 +882,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 338,
-        "us": 3001,
+        "us": 2870,
         "via": "directa"
       }
     },
@@ -900,7 +900,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 339,
-        "us": 2209,
+        "us": 2204,
         "via": null
       },
       "on": {
@@ -916,7 +916,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 339,
-        "us": 2997,
+        "us": 2877,
         "via": "directa"
       },
       "sombra": {
@@ -931,7 +931,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 339,
-        "us": 3035,
+        "us": 2875,
         "via": "directa"
       }
     },
@@ -949,7 +949,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 292,
-        "us": 2262,
+        "us": 2159,
         "via": null
       },
       "on": {
@@ -965,7 +965,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 292,
-        "us": 2876,
+        "us": 2764,
         "via": "directa"
       },
       "sombra": {
@@ -980,7 +980,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 292,
-        "us": 2860,
+        "us": 2765,
         "via": "directa"
       }
     },
@@ -998,7 +998,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 338,
-        "us": 2281,
+        "us": 2136,
         "via": null
       },
       "on": {
@@ -1014,7 +1014,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 338,
-        "us": 2868,
+        "us": 2839,
         "via": "directa"
       },
       "sombra": {
@@ -1029,7 +1029,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 338,
-        "us": 3037,
+        "us": 2866,
         "via": "directa"
       }
     },
@@ -1047,7 +1047,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 340,
-        "us": 2189,
+        "us": 2210,
         "via": null
       },
       "on": {
@@ -1063,7 +1063,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 340,
-        "us": 2748,
+        "us": 2954,
         "via": "directa"
       },
       "sombra": {
@@ -1078,7 +1078,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 340,
-        "us": 2862,
+        "us": 2839,
         "via": "directa"
       }
     },
@@ -1096,7 +1096,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 338,
-        "us": 2248,
+        "us": 2212,
         "via": null
       },
       "on": {
@@ -1112,7 +1112,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 338,
-        "us": 2830,
+        "us": 2871,
         "via": "directa"
       },
       "sombra": {
@@ -1127,7 +1127,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 338,
-        "us": 2880,
+        "us": 2827,
         "via": "directa"
       }
     },
@@ -1145,7 +1145,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 340,
-        "us": 2183,
+        "us": 2226,
         "via": null
       },
       "on": {
@@ -1161,7 +1161,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 340,
-        "us": 2913,
+        "us": 2910,
         "via": "directa"
       },
       "sombra": {
@@ -1176,7 +1176,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 340,
-        "us": 2888,
+        "us": 2969,
         "via": "directa"
       }
     },
@@ -1194,7 +1194,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 336,
-        "us": 2282,
+        "us": 2255,
         "via": null
       },
       "on": {
@@ -1212,7 +1212,7 @@
         ],
         "riesgo": "high",
         "tokens_contexto": 336,
-        "us": 3084,
+        "us": 3146,
         "via": "receta"
       },
       "sombra": {
@@ -1229,7 +1229,7 @@
         ],
         "riesgo": "high",
         "tokens_contexto": 336,
-        "us": 3173,
+        "us": 3217,
         "via": "receta"
       }
     },
@@ -1247,7 +1247,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 336,
-        "us": 2222,
+        "us": 2291,
         "via": null
       },
       "on": {
@@ -1265,7 +1265,7 @@
         ],
         "riesgo": "critical",
         "tokens_contexto": 336,
-        "us": 3214,
+        "us": 3216,
         "via": "receta"
       },
       "sombra": {
@@ -1282,7 +1282,7 @@
         ],
         "riesgo": "critical",
         "tokens_contexto": 336,
-        "us": 3221,
+        "us": 3273,
         "via": "receta"
       }
     },
@@ -1300,7 +1300,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 336,
-        "us": 2285,
+        "us": 2218,
         "via": null
       },
       "on": {
@@ -1316,7 +1316,7 @@
         "revision": [],
         "riesgo": "low",
         "tokens_contexto": 336,
-        "us": 2753,
+        "us": 2834,
         "via": "directa"
       },
       "sombra": {
@@ -1331,7 +1331,7 @@
         "revision": [],
         "riesgo": "low",
         "tokens_contexto": 336,
-        "us": 2896,
+        "us": 2870,
         "via": "directa"
       }
     },
@@ -1349,7 +1349,7 @@
         "revision": [],
         "riesgo": null,
         "tokens_contexto": 338,
-        "us": 2227,
+        "us": 2229,
         "via": null
       },
       "on": {
@@ -1365,7 +1365,7 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 338,
-        "us": 2872,
+        "us": 3045,
         "via": "directa"
       },
       "sombra": {
@@ -1380,12 +1380,12 @@
         "revision": [],
         "riesgo": "normal",
         "tokens_contexto": 338,
-        "us": 2854,
+        "us": 2846,
         "via": "directa"
       }
     }
   ],
-  "commit": "dbf26bd",
+  "commit": "975c259",
   "entorno": "controlado: base en memoria, repositorios sintéticos, sin red ni proveedores; tokens = bytes/4",
   "supervision_bucle": {
     "off": {
@@ -1400,7 +1400,7 @@
       "revision": [],
       "riesgo": null,
       "tokens_contexto": 336,
-      "us": 2191,
+      "us": 2221,
       "via": null
     },
     "on": {
@@ -1416,7 +1416,7 @@
       "revision": [],
       "riesgo": "normal",
       "tokens_contexto": 378,
-      "us": 3226,
+      "us": 3124,
       "via": "directa"
     },
     "sombra": {
@@ -1431,7 +1431,7 @@
       "revision": [],
       "riesgo": "normal",
       "tokens_contexto": 336,
-      "us": 3250,
+      "us": 3100,
       "via": "directa"
     }
   }
