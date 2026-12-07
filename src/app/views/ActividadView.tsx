@@ -1,13 +1,16 @@
-// Vista Actividad · Flow, Living Spec / Decisiones / Evidencias y Pulso Jev solo lectura.
+// Vista Actividad · Flow completo (Lista/Tablero, Cronología y Grafo de Dependencias),
+// Especificación viva y Pulso Jev en modo solo lectura (`observe_only`).
 import { For, Show, createMemo, createSignal, type Component } from 'solid-js';
 import { JevPulsoPanel } from '../../ui/components/JevPulsoPanel';
 import { projectDecisionsToPulso } from '../../ui/jevContracts';
 import { appState } from '../store';
 
 type FlowFilter = 'all' | 'pending' | 'in_progress' | 'done';
+type FlowMode = 'lista' | 'cronologia' | 'dependencias';
 
 export const ActividadView: Component = () => {
   const [filter, setFilter] = createSignal<FlowFilter>('all');
+  const [mode, setMode] = createSignal<FlowMode>('lista');
 
   const filteredTasks = createMemo(() => {
     const f = filter();
@@ -20,59 +23,163 @@ export const ActividadView: Component = () => {
     });
   });
 
+  // Posiciones para el grafo SVG de dependencias
+  const depNodes = createMemo(() =>
+    filteredTasks().slice(0, 12).map((t, idx) => ({
+      task: t,
+      x: 70 + (idx % 3) * 190,
+      y: 44 + Math.floor(idx / 3) * 76,
+    })),
+  );
+
   return (
     <section class="view actividad-view" aria-label="Actividad y Flow">
       <header class="view-head">
         <div>
-          <h1>Actividad & Flow</h1>
+          <h1 style={{ 'font-family': 'var(--serif)', 'font-weight': 400, 'font-size': '32px' }}>
+            Actividad &amp; Flow
+          </h1>
           <p class="muted">
-            Tareas, planes, especificación viva y telemetría Jev en modo solo lectura.
+            Tareas, cronología, dependencias, especificación viva y Pulso Jev en solo lectura.
           </p>
         </div>
-        <div class="seg" role="tablist" aria-label="Filtro de estado de tareas">
-          {(['all', 'pending', 'in_progress', 'done'] as FlowFilter[]).map((f) => (
-            <button
-              type="button"
-              role="tab"
-              aria-selected={filter() === f}
-              class={filter() === f ? 'on' : ''}
-              onClick={() => setFilter(f)}
-            >
-              {f === 'all' ? 'Todas' : f === 'pending' ? 'Pendientes' : f === 'in_progress' ? 'En curso' : 'Hechas'}
-            </button>
-          ))}
+        <div class="row-actions">
+          <div class="seg" role="tablist" aria-label="Vista de Flow">
+            {([
+              ['lista', 'Lista'],
+              ['cronologia', 'Cronología'],
+              ['dependencias', 'Dependencias'],
+            ] as [FlowMode, string][]).map(([m, label]) => (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode() === m}
+                class={mode() === m ? 'on' : ''}
+                onClick={() => setMode(m)}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div class="seg" role="tablist" aria-label="Filtro de estado de tareas">
+            {(['all', 'pending', 'in_progress', 'done'] as FlowFilter[]).map((f) => (
+              <button
+                type="button"
+                role="tab"
+                aria-selected={filter() === f}
+                class={filter() === f ? 'on' : ''}
+                onClick={() => setFilter(f)}
+              >
+                {f === 'all' ? 'Todas' : f === 'pending' ? 'Pendientes' : f === 'in_progress' ? 'En curso' : 'Hechas'}
+              </button>
+            ))}
+          </div>
         </div>
       </header>
 
       <div class="two-col">
         <article class="card">
           <div class="card-head">
-            <span class="card-kicker mono">TAREAS ({filteredTasks().length})</span>
+            <span class="card-kicker mono">
+              {mode() === 'lista'
+                ? `TAREAS (${filteredTasks().length})`
+                : mode() === 'cronologia'
+                  ? `CRONOLOGÍA (${filteredTasks().length})`
+                  : `GRAFO DE DEPENDENCIAS (${depNodes().length})`}
+            </span>
           </div>
+
           <Show
             when={filteredTasks().length > 0}
             fallback={<p class="muted">Sin tareas en esta categoría para el proyecto activo.</p>}
           >
-            <div class="stack-sm">
-              <For each={filteredTasks()}>
-                {(task) => (
-                  <div class="task-row">
-                    <span
-                      class={`led ${
-                        task.status === 'done' ? 'ok' : task.status === 'running' ? 'run' : 'dec'
-                      }`}
-                    />
-                    <div class="task-main">
-                      <strong>{task.title}</strong>
-                      <Show when={task.goal}>
-                        <p class="muted">{task.goal}</p>
-                      </Show>
+            <Show when={mode() === 'lista'}>
+              <div class="stack-sm">
+                <For each={filteredTasks()}>
+                  {(task) => (
+                    <div class="task-row">
+                      <span
+                        class={`led ${
+                          task.status === 'done' ? 'ok' : task.status === 'running' ? 'run' : 'dec'
+                        }`}
+                      />
+                      <div class="task-main">
+                        <strong>T-{task.id} · {task.title}</strong>
+                        <Show when={task.goal}>
+                          <p class="muted">{task.goal}</p>
+                        </Show>
+                      </div>
+                      <span class="mono badge">{task.status}</span>
                     </div>
-                    <span class="mono badge">{task.status}</span>
-                  </div>
-                )}
-              </For>
-            </div>
+                  )}
+                </For>
+              </div>
+            </Show>
+
+            <Show when={mode() === 'cronologia'}>
+              <div class="stack-sm">
+                <For each={filteredTasks()}>
+                  {(task, idx) => {
+                    const pct = () =>
+                      task.status === 'done' ? 100 : task.status === 'running' ? 62 : 22 + ((idx() * 17) % 30);
+                    return (
+                      <div class="task-row">
+                        <span class="mono muted" style={{ width: '44px' }}>T-{task.id}</span>
+                        <span style={{ width: '160px', overflow: 'hidden', 'text-overflow': 'ellipsis', 'white-space': 'nowrap' }}>
+                          {task.title}
+                        </span>
+                        <div class="timeline-bar-track">
+                          <div
+                            class={`timeline-bar-fill ${task.status === 'done' ? 'done' : ''}`}
+                            style={{ width: `${pct()}%` }}
+                          />
+                        </div>
+                        <span class="mono muted">{pct()}%</span>
+                      </div>
+                    );
+                  }}
+                </For>
+              </div>
+            </Show>
+
+            <Show when={mode() === 'dependencias'}>
+              <svg class="atlas-svg" viewBox="0 0 600 320" role="img" aria-label="Grafo de dependencias de tareas">
+                <For each={depNodes()}>
+                  {(node) => (
+                    <For each={node.task.dependencies ?? []}>
+                      {(depId) => {
+                        const target = depNodes().find((n) => n.task.id === depId);
+                        return (
+                          <Show when={target}>
+                            {(t) => (
+                              <line
+                                class="atlas-link"
+                                x1={t().x}
+                                y1={t().y}
+                                x2={node.x}
+                                y2={node.y}
+                              />
+                            )}
+                          </Show>
+                        );
+                      }}
+                    </For>
+                  )}
+                </For>
+                <For each={depNodes()}>
+                  {(node) => (
+                    <g class="atlas-node" transform={`translate(${node.x},${node.y})`}>
+                      <rect x="-78" y="-18" width="156" height="36" rx="8" fill="var(--paper)" stroke="var(--hair)" />
+                      <circle cx="-64" cy="0" r="4" />
+                      <text x="-54" y="4" font-size="11">
+                        {`T-${node.task.id} ${node.task.title.slice(0, 14)}`}
+                      </text>
+                    </g>
+                  )}
+                </For>
+              </svg>
+            </Show>
           </Show>
         </article>
 

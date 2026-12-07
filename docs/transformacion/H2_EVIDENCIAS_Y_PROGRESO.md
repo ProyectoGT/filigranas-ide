@@ -2,7 +2,7 @@
 
 - **Rama candidata:** `sesion/transformacion-h2` (worktree independiente `../filigranas-ide-worktrees/transformacion-h2`, **Draft PR #144**).
 - **Base de integración confirmada (H1 + OA-H1):** `origin/main @ d4e28f9` (PR #143 fusionada, verificada y aceptada documentalmente incluyendo los 7 commits del agente 2, aislamiento `GIT_*`, `reqwest`+`rustls` y mitigación RustSec `serde_json 1.0.157`).
-- **Estado del Gate `G-H2`:** **Candidata completa lista para aceptación del usuario** (pendiente de autorización explícita para fusionar PR #144; **no se fusiona, no se publica release ni se inicia H3**).
+- **Estado del Gate `G-H2`:** **REABIERTO (2026-12-07 16:25)** — Aceptación visual/funcional anterior invalidada; reconstrucción fiel de Contraluz VI sobre SolidJS en curso en **Draft PR #146** tomando `73bf77d` como referencia visual y funcional directa. **No se fusiona, no se publica release ni se inicia H3 hasta autorización expresa.**
 
 ---
 

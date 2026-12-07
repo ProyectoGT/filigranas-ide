@@ -306,8 +306,12 @@ svg.i {
 }
 
 .rail-btn.on {
-  background: var(--fill);
-  color: var(--ink);
+  background: linear-gradient(180deg, var(--key-top), var(--key-bot));
+  color: var(--t1);
+  box-shadow:
+    0 1px 0 var(--key-lip),
+    inset 0 1px 0 rgba(255, 255, 255, 0.35),
+    0 2px 6px rgba(0, 0, 0, 0.14);
 }
 
 .rail-badge {
@@ -1203,6 +1207,78 @@ svg.i {
   border-radius: var(--radius-sm);
   background: var(--subtle);
   overflow-x: auto;
+}
+
+.h2-turn-parts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.h2-turn-heading {
+  margin: 4px 0 0;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.h2-turn-body {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.h2-code-block {
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  background: var(--subtle);
+}
+
+.h2-code-head {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--hair-soft);
+  color: var(--t3);
+  font-size: 11px;
+}
+
+.h2-turn-code {
+  margin: 0;
+  padding: 10px;
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.diff-table {
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--hair);
+  border-radius: var(--radius-sm);
+  overflow: hidden;
+  font-size: 11.5px;
+}
+
+.diff-line {
+  display: grid;
+  grid-template-columns: 36px 36px 1fr;
+  gap: 6px;
+  padding: 1px 8px;
+  white-space: pre;
+  overflow-x: auto;
+}
+
+.diff-line.add {
+  background: color-mix(in srgb, var(--sig-ok) 15%, transparent);
+}
+
+.diff-line.del {
+  background: color-mix(in srgb, var(--sig-bad) 15%, transparent);
+}
+
+.diff-ln {
+  color: var(--t3);
+  text-align: right;
+  user-select: none;
 }
 
 /* ═══ Consola inferior Marshall (.e3-con) ═══ */

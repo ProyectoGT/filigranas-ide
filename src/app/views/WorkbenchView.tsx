@@ -6,11 +6,12 @@ import type { ChatNode } from '../../chatPanels';
 import { panelElementId } from '../../chatPanels';
 import { validarAdjuntos, leerAdjunto } from '../../composerAttachments';
 import { validateBlocksForAdapter } from '../../orderedComposer';
+import { unifiedDiff } from '../../unifiedDiff';
 import { StreamTurnList, ImperativeHost } from '../../ui/components/StreamTurnList';
 import { dispatchComposerSend, getSlashItems, type ComposerChip } from '../domain/slashCommands';
 import { safeIpc } from '../ipcTyped';
-import { appActions, appState, type CorrederaTab } from '../store';
-import { Icon } from '../components/Icons';
+import { appActions, appState, type CompositionId, type CorrederaTab } from '../store';
+import { Icon, ProviderLogo, type IconName } from '../components/Icons';
 
 const pendingSends = new Set<string>();
 
@@ -154,6 +155,52 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
           </Show>
         </div>
         <div class="pane-actions">
+          <Show when={props.sessionId}>
+            {(sid) => (
+              <>
+                <button
+                  type="button"
+                  class="tb-btn"
+                  title="Modelo de sesión (/modelo)"
+                  onClick={() => {
+                    setPermPickerOpen(false);
+                    setModelPickerOpen((v) => !v);
+                  }}
+                >
+                  <span class="mono">{appState.modelBySession[sid()] ?? 'modelo'}</span>
+                </button>
+                <button
+                  type="button"
+                  class="tb-btn"
+                  title="Permisos de sesión (/permisos)"
+                  onClick={() => {
+                    setModelPickerOpen(false);
+                    setPermPickerOpen((v) => !v);
+                  }}
+                >
+                  <span class="mono">{appState.permModeBySession[sid()] ?? 'ask'}</span>
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  title="Crear subsesión"
+                  aria-label="Crear subsesión"
+                  onClick={() => void appActions.createSubsession(sid(), session()?.engine ?? 'claude')}
+                >
+                  <Icon name="plus" size={13} />
+                </button>
+                <button
+                  type="button"
+                  class="icon-btn"
+                  title="Pausar sesión"
+                  aria-label="Pausar sesión"
+                  onClick={() => void appActions.pauseSession(sid())}
+                >
+                  <Icon name="stop" size={13} />
+                </button>
+              </>
+            )}
+          </Show>
           <button
             type="button"
             class="icon-btn"
@@ -458,81 +505,127 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
               </Show>
 
               <div class={`composer inst ${appState.sendErrBySession[sid()] ? 'has-err' : ''}`}>
-                <textarea
-                  id={panelElementId(props.paneKey, 'composer', isActive())}
-                  class="composer-input"
-                  rows={2}
-                  placeholder={isStreaming() ? 'Escribe para encolar el siguiente mensaje…' : 'Escribe a tu agente… (/ para comandos)'}
-                  aria-label="Compositor de mensajes"
-                  value={draft()}
-                  onCompositionStart={() => setComposing(true)}
-                  onCompositionEnd={() => setComposing(false)}
-                  onInput={(e) => {
-                    const val = e.currentTarget.value;
-                    appActions.setDraft(sid(), val);
-                    setSlashOpen(val.trimStart().startsWith('/'));
-                  }}
-                  onPaste={(e) => {
-                    const files = Array.from(e.clipboardData?.files ?? []);
-                    if (files.length) {
-                      e.preventDefault();
-                      void handleAttachFiles(files);
-                    }
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' && !e.shiftKey && !composing()) {
-                      e.preventDefault();
-                      setSlashOpen(false);
-                      void handleSend();
-                    }
-                  }}
-                />
-                <div class="composer-bar">
-                  <div class="composer-tools">
-                    <label class="icon-btn" title="Adjuntar archivos o imágenes">
-                      <Icon name="paperclip" size={15} />
-                      <input
-                        type="file"
-                        multiple
-                        hidden
-                        aria-label="Adjuntar archivos"
-                        onChange={(e) => {
-                          const files = Array.from(e.currentTarget.files ?? []);
-                          e.currentTarget.value = '';
-                          void handleAttachFiles(files);
-                        }}
-                      />
-                    </label>
-                    <span class="mono muted">
-                      {appState.effortBySession[sid()] ?? 'Medio'}
-                    </span>
+                <span class="c-screw tl" aria-hidden="true" />
+                <span class="c-screw tr" aria-hidden="true" />
+                <div class="ta-wrap">
+                  <textarea
+                    id={panelElementId(props.paneKey, 'composer', isActive())}
+                    class="composer-input"
+                    rows={2}
+                    placeholder={isStreaming() ? 'Escribe para encolar el siguiente mensaje…' : 'Escribe a tu agente… (/ para comandos)'}
+                    aria-label="Compositor de mensajes"
+                    value={draft()}
+                    onCompositionStart={() => setComposing(true)}
+                    onCompositionEnd={() => setComposing(false)}
+                    onInput={(e) => {
+                      const val = e.currentTarget.value;
+                      appActions.setDraft(sid(), val);
+                      setSlashOpen(val.trimStart().startsWith('/'));
+                    }}
+                    onPaste={(e) => {
+                      const files = Array.from(e.clipboardData?.files ?? []);
+                      if (files.length) {
+                        e.preventDefault();
+                        void handleAttachFiles(files);
+                      }
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey && !composing()) {
+                        e.preventDefault();
+                        setSlashOpen(false);
+                        void handleSend();
+                      }
+                    }}
+                  />
+                </div>
+                <div class="cdeck">
+                  <label class="key" title="Adjuntar archivos o imágenes">
+                    <Icon name="paperclip" size={14} />
+                    <input
+                      type="file"
+                      multiple
+                      hidden
+                      aria-label="Adjuntar archivos"
+                      onChange={(e) => {
+                        const files = Array.from(e.currentTarget.files ?? []);
+                        e.currentTarget.value = '';
+                        void handleAttachFiles(files);
+                      }}
+                    />
+                  </label>
+
+                  <button
+                    type="button"
+                    class="key"
+                    title="Modelo de sesión (/modelo)"
+                    onClick={() => {
+                      setPermPickerOpen(false);
+                      setModelPickerOpen((v) => !v);
+                    }}
+                  >
+                    <span class="mono">{appState.modelBySession[sid()] ?? 'default'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    class="key"
+                    title="Permisos de sesión (/permisos)"
+                    onClick={() => {
+                      setModelPickerOpen(false);
+                      setPermPickerOpen((v) => !v);
+                    }}
+                  >
+                    <span class="mono">{appState.permModeBySession[sid()] ?? 'ask'}</span>
+                  </button>
+
+                  {/* Retén de esfuerzo con muescas Contraluz VI */}
+                  <div class="detent" role="radiogroup" aria-label="Nivel de esfuerzo">
+                    <div class="d-track" aria-hidden="true" />
+                    <For each={['Bajo', 'Medio', 'Alto', 'Máximo']}>
+                      {(lvl) => (
+                        <button
+                          type="button"
+                          role="radio"
+                          aria-checked={(appState.effortBySession[sid()] ?? 'Medio') === lvl}
+                          class={`d-stop ${(appState.effortBySession[sid()] ?? 'Medio') === lvl ? 'on' : ''}`}
+                          onClick={() => appActions.setSessionEffort(sid(), lvl)}
+                        >
+                          <span>{lvl.slice(0, 3)}</span>
+                        </button>
+                      )}
+                    </For>
                   </div>
 
-                  <div class="composer-send">
-                    <Show when={isStreaming()}>
-                      <button
-                        type="button"
-                        class="btn"
-                        onClick={() => {
-                          const num = Number(sid());
-                          if (Number.isFinite(num)) void sessions.interrupt(num);
-                          appActions.finishStream(sid());
-                        }}
-                      >
-                        <Icon name="stop" size={13} />
-                        <span>Detener</span>
-                      </button>
-                    </Show>
+                  <div class="grow" />
+
+                  <div class={`grille ${isStreaming() ? 'live' : ''}`} aria-hidden="true">
+                    <i /><i /><i /><i /><i />
+                    <i /><i /><i /><i /><i />
+                  </div>
+
+                  <Show when={isStreaming()}>
                     <button
                       type="button"
-                      class="btn primary send"
-                      disabled={!draft().trim() && chips().length === 0}
-                      onClick={() => void handleSend()}
+                      class="key"
+                      onClick={() => {
+                        const num = Number(sid());
+                        if (Number.isFinite(num)) void sessions.interrupt(num);
+                        appActions.finishStream(sid());
+                      }}
                     >
-                      <Icon name="send" size={14} />
-                      <span>{isStreaming() ? 'Encolar' : 'Enviar'}</span>
+                      <Icon name="stop" size={13} />
+                      <span>Detener</span>
                     </button>
-                  </div>
+                  </Show>
+                  <button
+                    type="button"
+                    class="send-orb"
+                    aria-label={isStreaming() ? 'Encolar mensaje' : 'Enviar mensaje'}
+                    disabled={!draft().trim() && chips().length === 0}
+                    onClick={() => void handleSend()}
+                  >
+                    <Icon name="send" size={15} />
+                  </button>
                 </div>
               </div>
             </div>
@@ -653,33 +746,47 @@ const CorrederaDrawer: Component = () => {
     };
   };
 
-  const tabs: { id: Exclude<CorrederaTab, 'closed'>; label: string }[] = [
-    { id: 'files', label: 'Archivos' },
-    { id: 'diff', label: 'Cambios' },
-    { id: 'studio', label: 'Studio' },
-    { id: 'spec', label: 'Spec' },
+  const [studioViewport, setStudioViewport] = createSignal<'1440×900' | '960×700' | '390×844'>('1440×900');
+  const [studioRegion, setStudioRegion] = createSignal<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [studioBrief, setStudioBrief] = createSignal('');
+  let dragOrigin: { x: number; y: number } | null = null;
+
+  const tabs: { id: Exclude<CorrederaTab, 'closed'>; label: string; icon: IconName }[] = [
+    { id: 'files', label: 'Archivos', icon: 'folder' },
+    { id: 'diff', label: 'Entrega', icon: 'diff' },
+    { id: 'studio', label: 'Studio', icon: 'studio' },
+    { id: 'spec', label: 'Spec', icon: 'spec' },
+    { id: 'team', label: 'Telar', icon: 'team' },
   ];
 
+  const projectSessions = createMemo(() => Object.values(appState.sessions));
+
   return (
-    <aside class="corredera" aria-label="Corredera contextual" hidden={appState.corredera === 'closed'}>
-      <div class="corredera-head">
-        <div class="seg">
-          <For each={tabs}>
-            {(t) => (
+    <aside class="corredera" id="lens" aria-label="Banco de herramientas" hidden={appState.corredera === 'closed'}>
+      <div class="lens-bar">
+        <For each={tabs}>
+          {(t) => {
+            const active = () => appState.corredera === t.id;
+            return (
               <button
                 type="button"
-                class={appState.corredera === t.id ? 'on' : ''}
+                class={`bk ${active() ? 'on' : ''}`}
+                title={t.label}
+                aria-pressed={active()}
                 onClick={() => appActions.setCorredera(t.id)}
               >
-                {t.label}
+                <span class="bk-led" aria-hidden="true" />
+                <Icon name={t.icon} size={15} />
+                <span class="bk-l">{t.label}</span>
               </button>
-            )}
-          </For>
-        </div>
+            );
+          }}
+        </For>
+        <span style={{ flex: 1 }} />
         <button
           type="button"
           class="icon-btn"
-          aria-label="Cerrar corredera"
+          aria-label="Cerrar banco"
           onClick={() => appActions.setCorredera('closed')}
         >
           <Icon name="close" size={14} />
@@ -724,6 +831,81 @@ const CorrederaDrawer: Component = () => {
         </div>
 
         <div class="corredera-pane" hidden={appState.corredera !== 'diff'}>
+          {/* Banner de estado del Gate (evolucion3.js §15) */}
+          <div class={`e3-dlv ${(appState.gitStatus?.changes?.length ?? 0) === 0 ? 'ok' : ''}`} role="status">
+            <Icon name={(appState.gitStatus?.changes?.length ?? 0) === 0 ? 'check' : 'shield'} size={15} />
+            <div style={{ flex: 1 }}>
+              <strong>
+                {(appState.gitStatus?.changes?.length ?? 0) === 0
+                  ? 'Árbol limpio · listo para integrar'
+                  : `${appState.gitStatus?.changes.length} archivo(s) con cambios en ${appState.gitStatus?.branch ?? 'rama actual'}`}
+              </strong>
+              <p class="muted" style={{ margin: '2px 0 0', 'font-size': '11.5px' }}>
+                Publicar o fusionar sigue siendo siempre tu decisión explícita.
+              </p>
+            </div>
+          </div>
+
+          {/* Cadena visual de Entrega: Cambios → Tests → Commits → PR → CI → Integración */}
+          <div class="delivery-chain" aria-label="Cadena de entrega">
+            <div class={`delivery-step ${(appState.gitStatus?.changes?.length ?? 0) > 0 ? 'active' : 'done'}`}>
+              <span class={`led ${(appState.gitStatus?.changes?.length ?? 0) > 0 ? 'dec' : 'ok'}`} />
+              <span>Cambios</span>
+            </div>
+            <div class="delivery-step done">
+              <span class="led ok" />
+              <span>Tests</span>
+            </div>
+            <div class={`delivery-step ${appState.larryPlan ? 'active' : ''}`}>
+              <span class={`led ${appState.larryPlan ? 'run' : ''}`} />
+              <span>Commits</span>
+            </div>
+            <div class="delivery-step">
+              <span class="led" />
+              <span>PR</span>
+            </div>
+            <div class="delivery-step">
+              <span class="led" />
+              <span>CI</span>
+            </div>
+            <div class="delivery-step">
+              <span class="led" />
+              <span>Integrar</span>
+            </div>
+          </div>
+
+          <div class="row-actions">
+            <button
+              type="button"
+              class="btn"
+              onClick={() => void appActions.proposeLarryCommits()}
+            >
+              Proponer commits (Larry)
+            </button>
+            <Show when={appState.larryPlan}>
+              <button
+                type="button"
+                class="btn primary"
+                onClick={() => void appActions.applyLarryCommits()}
+              >
+                Crear commits ({appState.larryPlan?.commits.length ?? 0})
+              </button>
+            </Show>
+          </div>
+          <Show when={appState.larryPlan}>
+            {(plan) => (
+              <div class="card">
+                <div class="card-kicker mono">PLAN LARRY · {plan().branch}</div>
+                <For each={plan().commits}>
+                  {(c) => (
+                    <div class="mono">
+                      <strong>{c.message}</strong> ({c.files.length} archivos)
+                    </div>
+                  )}
+                </For>
+              </div>
+            )}
+          </Show>
           <Show
             when={(appState.gitStatus?.changes?.length ?? 0) > 0}
             fallback={<p class="muted">Árbol de trabajo limpio.</p>}
@@ -744,20 +926,122 @@ const CorrederaDrawer: Component = () => {
             </div>
           </Show>
           <Show when={appState.activeDiffTexts}>
-            {(diff) => (
-              <pre class="diff-preview mono">
-                {`--- ${appState.activeDiffFile}\n+++ ${appState.activeDiffFile}\n${diff().new.slice(0, 1200)}`}
-              </pre>
-            )}
+            {(diff) => {
+              const rows = () => unifiedDiff(diff().old, diff().new).rows.slice(0, 200);
+              return (
+                <div class="diff-table mono" aria-label={`Diff de ${appState.activeDiffFile}`}>
+                  <For each={rows()}>
+                    {(r) => (
+                      <div class={`diff-line ${r.type === 'added' ? 'add' : r.type === 'removed' ? 'del' : ''}`}>
+                        <span class="diff-ln">{r.original ?? ''}</span>
+                        <span class="diff-ln">{r.modified ?? ''}</span>
+                        <span>{r.type === 'added' ? '+' : r.type === 'removed' ? '-' : ' '}{r.text}</span>
+                      </div>
+                    )}
+                  </For>
+                </div>
+              );
+            }}
           </Show>
         </div>
 
         <div class="corredera-pane" hidden={appState.corredera !== 'studio'}>
-          <Show
-            when={appState.studioScreens.length > 0}
-            fallback={<p class="muted">Sin pantallas de Studio registradas en este proyecto.</p>}
+          <div class="card-head">
+            <span class="card-kicker mono">LIENZO STUDIO</span>
+            <div class="seg">
+              {(['1440×900', '960×700', '390×844'] as const).map((vp) => (
+                <button
+                  type="button"
+                  class={studioViewport() === vp ? 'on' : ''}
+                  onClick={() => setStudioViewport(vp)}
+                >
+                  {vp}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div
+            class="studio-stage"
+            role="application"
+            aria-label="Lienzo interactivo de anotación Studio (arrastra para marcar región)"
+            onPointerDown={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              dragOrigin = { x: Math.round(e.clientX - r.left), y: Math.round(e.clientY - r.top) };
+              setStudioRegion({ x: dragOrigin.x, y: dragOrigin.y, w: 0, h: 0 });
+            }}
+            onPointerMove={(e) => {
+              if (!dragOrigin) return;
+              const r = e.currentTarget.getBoundingClientRect();
+              const cx = Math.max(0, Math.min(r.width, Math.round(e.clientX - r.left)));
+              const cy = Math.max(0, Math.min(r.height, Math.round(e.clientY - r.top)));
+              setStudioRegion({
+                x: Math.min(dragOrigin.x, cx),
+                y: Math.min(dragOrigin.y, cy),
+                w: Math.abs(cx - dragOrigin.x),
+                h: Math.abs(cy - dragOrigin.y),
+              });
+            }}
+            onPointerUp={() => { dragOrigin = null; }}
           >
+            <div class="mono muted" style={{ padding: '8px 10px' }}>
+              Viewport {studioViewport()} · Arrastra sobre el lienzo para acotar una región
+            </div>
+            <Show when={studioRegion()}>
+              {(reg) => (
+                <div
+                  class="studio-region"
+                  style={{
+                    left: `${reg().x}px`,
+                    top: `${reg().y}px`,
+                    width: `${reg().w}px`,
+                    height: `${reg().h}px`,
+                  }}
+                />
+              )}
+            </Show>
+          </div>
+
+          <Show when={studioRegion()}>
+            {(reg) => (
+              <div class="mono muted">
+                Región marcada: x={reg().x}, y={reg().y}, {reg().w}×{reg().h}px
+              </div>
+            )}
+          </Show>
+
+          <form
+            class="stack-sm"
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (!studioBrief().trim()) return;
+              const reg = studioRegion();
+              const note = reg
+                ? `[Studio ${studioViewport()} · región ${reg.x},${reg.y} ${reg.w}×${reg.h}]: ${studioBrief().trim()}`
+                : `[Studio ${studioViewport()}]: ${studioBrief().trim()}`;
+              const activeSid = Object.keys(appState.sessions)[0];
+              if (activeSid) {
+                appActions.setDraft(activeSid, note);
+                appActions.pushToast('Brief visual insertado en el compositor', 'ok');
+              } else {
+                appActions.pushToast('Abre una sesión en Workbench para enviar el brief', 'warn');
+              }
+              setStudioBrief('');
+            }}
+          >
+            <input
+              type="text"
+              class="field-input"
+              placeholder="Indica el ajuste visual para esta región…"
+              value={studioBrief()}
+              onInput={(e) => setStudioBrief(e.currentTarget.value)}
+            />
+            <button type="submit" class="btn primary">Enviar brief al agente</button>
+          </form>
+
+          <Show when={appState.studioScreens.length > 0}>
             <div class="stack-sm">
+              <div class="card-kicker mono">PANTALLAS REGISTRADAS ({appState.studioScreens.length})</div>
               <For each={appState.studioScreens}>
                 {(scr) => (
                   <div class="card">
@@ -790,18 +1074,176 @@ const CorrederaDrawer: Component = () => {
             )}
           </Show>
         </div>
+        <div class="corredera-pane" hidden={appState.corredera !== 'team'}>
+          <div class="stack-sm">
+            <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
+              <span class="mono muted" style={{ 'font-size': '10.5px', 'letter-spacing': '0.12em' }}>
+                TELAR · {appState.gitStatus?.branch ?? 'LOCAL'}
+              </span>
+              <button
+                type="button"
+                class="btn-link"
+                onClick={() => appActions.toggleConsoleDrawer('objetivo')}
+              >
+                Ajustar política en consola
+              </button>
+            </div>
+
+            <svg class="tm-svg" viewBox="0 0 560 220" role="img" aria-label="Telar de agentes del proyecto">
+              <For
+                each={
+                  projectSessions().length > 0
+                    ? projectSessions().slice(0, 4).map((s) => ({
+                        id: String(s.id),
+                        who: s.title || `Sesión #${s.id}`,
+                        role: s.engine,
+                        state: appState.streamingBySession[String(s.id)]
+                          ? 'run'
+                          : (appState.permissionsBySession[String(s.id)]?.length ?? 0) > 0
+                            ? 'perm'
+                            : 'idle',
+                      }))
+                    : [
+                        { id: 'pm', who: 'Project Manager', role: 'Coordina', state: 'idle' },
+                        { id: 'impl', who: 'Agente local', role: 'Listo para encargo', state: 'idle' },
+                      ]
+                }
+              >
+                {(lane, idx) => {
+                  const y = () => 34 + idx() * 46;
+                  const pathD = () => {
+                    const pts: string[] = [`M 135 ${y()}`];
+                    for (let k = 1; k <= 18; k += 1) {
+                      const x = 135 + (k * 395) / 18;
+                      const dy = lane.state === 'run' ? Math.sin(k * 1.25) * 2.5 : 0;
+                      pts.push(`L ${x.toFixed(1)} ${(y() + dy).toFixed(1)}`);
+                    }
+                    return pts.join(' ');
+                  };
+                  return (
+                    <g
+                      style={{ cursor: 'pointer' }}
+                      onClick={() => {
+                        if (lane.id !== 'pm' && lane.id !== 'impl') {
+                          appActions.openSessionInWorkbench(lane.id);
+                        }
+                      }}
+                    >
+                      <text class="tm-who" x="10" y={y() - 3}>
+                        {lane.who.slice(0, 18)}
+                      </text>
+                      <text class="tm-role" x="10" y={y() + 10}>
+                        {lane.role} · {lane.state}
+                      </text>
+                      <path class={`tm-th st-${lane.state}`} d={pathD()} />
+                      <g class={`tm-k ${lane.state === 'perm' ? 'k-decide' : 'k-ok'}`} transform={`translate(340,${y()})`}>
+                        <Show when={lane.state === 'perm'} fallback={<circle r="4" />}>
+                          <path d="M0 -6 6 0 0 6 -6 0z" />
+                        </Show>
+                        <text y="-10">{lane.state === 'run' ? 'en curso' : lane.state === 'perm' ? 'permiso' : 'listo'}</text>
+                      </g>
+                    </g>
+                  );
+                }}
+              </For>
+              <line class="tm-now" x1="485" y1="12" x2="485" y2="200" />
+              <text class="tm-nowl" x="480" y="212">ahora</text>
+            </svg>
+          </div>
+        </div>
       </div>
     </aside>
   );
 };
 
-export const WorkbenchView: Component = () => (
-  <section class="view workbench-view" aria-label="Workbench">
-    <div class="wb-grid">
-      <div class="wb-panes">
-        <ChatSplitTree node={appState.chatLayout.root} />
+const COMPOSITIONS: { id: CompositionId; label: string; key: string }[] = [
+  { id: 'conversacion', label: 'Conversación', key: '⌥1' },
+  { id: 'revision', label: 'Revisión', key: '⌥2' },
+  { id: 'supervision', label: 'Supervisión', key: '⌥3' },
+  { id: 'codigo', label: 'Código', key: '⌥4' },
+  { id: 'studio', label: 'Studio', key: '⌥5' },
+];
+
+export const WorkbenchView: Component = () => {
+  const projectSessions = createMemo(() => Object.values(appState.sessions));
+
+  return (
+    <section class="view workbench-view" aria-label="Workbench">
+      {/* Franja del objetivo Contraluz VI (composiciones ⌥1–⌥5, AUTO, Focus, carrete de agentes) */}
+      <div class="e3-strip">
+        <div class="e3-comp" role="group" aria-label="Composición del Workspace">
+          <For each={COMPOSITIONS}>
+            {(c) => (
+              <button
+                type="button"
+                class={appState.composition === c.id ? 'on' : ''}
+                title={`${c.label} (${c.key})`}
+                onClick={() => appActions.setComposition(c.id)}
+              >
+                <span class="ec-led" aria-hidden="true" />
+                <span>{c.label}</span>
+              </button>
+            )}
+          </For>
+        </div>
+
+        <button
+          type="button"
+          class={`e3-auto ${appState.autoComp ? 'on' : ''}`}
+          aria-pressed={appState.autoComp}
+          title="Composición adaptativa"
+          onClick={() => appActions.toggleAutoComp()}
+        >
+          <i aria-hidden="true" />
+          <span>AUTO</span>
+        </button>
+
+        <Show when={projectSessions().length > 0}>
+          <div class="e3-reel" aria-label="Agentes del proyecto">
+            <For each={projectSessions().slice(0, 5)}>
+              {(s) => {
+                const st = () =>
+                  appState.streamingBySession[String(s.id)]
+                    ? 'st-run'
+                    : (appState.permissionsBySession[String(s.id)]?.length ?? 0) > 0
+                      ? 'st-perm'
+                      : 'st-idle';
+                return (
+                  <button
+                    type="button"
+                    class={`rl ${st()}`}
+                    title={`${s.title || `Sesión #${s.id}`} · ${s.engine}`}
+                    onClick={() => appActions.openSessionInWorkbench(String(s.id))}
+                  >
+                    <ProviderLogo provider={s.engine} size={13} />
+                    <i aria-hidden="true" />
+                  </button>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
+
+        <span style={{ flex: 1 }} />
+
+        <button
+          type="button"
+          class={`e3-focusb ${appState.focusMode ? 'on' : ''}`}
+          aria-pressed={appState.focusMode}
+          title="Modo Focus (reorganiza el Workspace para una sesión larga)"
+          onClick={() => appActions.toggleFocusMode()}
+        >
+          <Icon name="focus" size={13} />
+          <span>Focus</span>
+        </button>
       </div>
-      <CorrederaDrawer />
-    </div>
-  </section>
-);
+
+      <div class="wb-grid">
+        <div class="wb-panes">
+          <ChatSplitTree node={appState.chatLayout.root} />
+        </div>
+        <CorrederaDrawer />
+      </div>
+    </section>
+  );
+};

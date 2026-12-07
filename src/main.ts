@@ -3,6 +3,7 @@
 import './styles/fonts.css';
 import './styles/tokens.css';
 import './styles/app.css';
+import './styles/contraluz-components.css';
 
 import { render } from 'solid-js/web';
 import { isTauri } from '@tauri-apps/api/core';
