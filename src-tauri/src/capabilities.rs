@@ -22,9 +22,11 @@ const CATALOG: &str = include_str!("../resources/extensions/catalog.json");
 const POLICY_TITLE: &str = "# Políticas fundamentales de Filigranas IDE";
 /// Presupuesto por defecto, en tokens estimados, para las extensiones de un turno.
 pub const DEFAULT_BUDGET: u32 = 12_000;
-/// Se repite el bloque completo cada cierto número de turnos aunque no cambie,
-/// para sobrevivir a la compactación del historial del proveedor.
-const REFRESH_TURNS: i64 = 20;
+/// Marca de compactación o reinicio del hilo observado por el adaptador. El bloque
+/// sin cambios no se reenvía por número de turnos (OA-T15): los tres adaptadores
+/// avisan de la compactación y S-OA3 midió que reinyectar cada turno cuesta
+/// ≈ 15 % más de entrada sin mejorar la caché.
+const COMPACTED: i64 = -1;
 const MAX_FILE: u64 = 2_000_000;
 const MAX_IMPORT: u64 = 12_000_000;
 const MAX_IMPORT_FILES: usize = 250;
@@ -736,7 +738,7 @@ pub fn import_github(store: &Path, repo: &str, reference: &str, subpath: &str) -
 pub fn mark_compacted(conn: &Connection, session_id: i64) -> rusqlite::Result<()> {
     conn.execute(
         "UPDATE capability_context SET turns = ?2 WHERE session_id = ?1",
-        params![session_id, REFRESH_TURNS],
+        params![session_id, COMPACTED],
     )?;
     Ok(())
 }
@@ -901,7 +903,7 @@ pub fn prepare(conn: &Connection, store: Option<&Path>, root: Option<&Path>, pro
     let previous: Option<(String, String, i64, bool)> = conn.query_row(
         "SELECT c.provider_key, c.hash, c.turns, EXISTS(SELECT 1 FROM task_runs r WHERE r.id=c.run_id AND r.outcome='completed')
          FROM capability_context c WHERE c.session_id=?1", [s.id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).optional().map_err(err)?;
-    let repeat = previous.as_ref().is_some_and(|(key, h, turns, delivered)| *delivered && *key == provider_key && *h == hash && *turns < REFRESH_TURNS && !s.provider_session.is_empty());
+    let repeat = previous.as_ref().is_some_and(|(key, h, turns, delivered)| *delivered && *key == provider_key && *h == hash && *turns != COMPACTED && !s.provider_session.is_empty());
     let block = if repeat {
         format!("Contexto administrado sin cambios desde el turno anterior (huella {}).", &hash[..12])
     } else {
