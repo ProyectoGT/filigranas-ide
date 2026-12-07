@@ -1,0 +1,807 @@
+// Vista Workbench · Multi-panel (chatPanels.ts), streaming O(1) (StreamTurnList),
+// permisos por sesión, compositor multimodal con cola editable/reordenable y Corredera (Monaco/Diff/Studio/Spec).
+import { For, Show, createEffect, createMemo, createSignal, type Component } from 'solid-js';
+import { sessions, type ChatAttachment, type MessageBlock } from '../../ipc';
+import type { ChatNode } from '../../chatPanels';
+import { panelElementId } from '../../chatPanels';
+import { validarAdjuntos, leerAdjunto } from '../../composerAttachments';
+import { validateBlocksForAdapter } from '../../orderedComposer';
+import { StreamTurnList, ImperativeHost } from '../../ui/components/StreamTurnList';
+import { dispatchComposerSend, getSlashItems, type ComposerChip } from '../domain/slashCommands';
+import { safeIpc } from '../ipcTyped';
+import { appActions, appState, type CorrederaTab } from '../store';
+import { Icon } from '../components/Icons';
+
+const pendingSends = new Set<string>();
+
+const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (props) => {
+  const isActive = () => appState.chatLayout.active === props.paneKey;
+  const session = createMemo(() => (props.sessionId ? appState.sessions[props.sessionId] : undefined));
+  const turns = createMemo(() => (props.sessionId ? appState.turnsBySession[props.sessionId] ?? [] : []));
+  const perms = createMemo(() => (props.sessionId ? appState.permissionsBySession[props.sessionId] ?? [] : []));
+  const draft = () => (props.sessionId ? appState.drafts[props.sessionId] ?? '' : '');
+  const chips = () => (props.sessionId ? appState.chipsBySession[props.sessionId] ?? [] : []);
+  const queue = () => (props.sessionId ? appState.queuedBySession[props.sessionId] ?? [] : []);
+  const isStreaming = () => (props.sessionId ? Boolean(appState.streamingBySession[props.sessionId]) : false);
+
+  const [composing, setComposing] = createSignal(false);
+  const [editingQueueId, setEditingQueueId] = createSignal<string | null>(null);
+  const [editingQueueText, setEditingQueueText] = createSignal('');
+  const [permScopes, setPermScopes] = createSignal<Record<string, 'once' | 'session'>>({});
+  const [slashOpen, setSlashOpen] = createSignal(false);
+  const [modelPickerOpen, setModelPickerOpen] = createSignal(false);
+  const [permPickerOpen, setPermPickerOpen] = createSignal(false);
+
+  const slashSuggestions = createMemo(() => {
+    const sid = props.sessionId;
+    const text = draft().trim();
+    if (!sid || !text.startsWith('/')) return [];
+    return getSlashItems(text, {
+      sessionId: sid,
+      isStreaming: isStreaming(),
+      onOpenModelMenu: () => {
+        setPermPickerOpen(false);
+        setModelPickerOpen(true);
+      },
+      onOpenPermMenu: () => {
+        setModelPickerOpen(false);
+        setPermPickerOpen(true);
+      },
+      onStopStream: () => {
+        const num = Number(sid);
+        if (Number.isFinite(num)) void sessions.interrupt(num);
+        appActions.finishStream(sid);
+      },
+      onInsertPrompt: (p) => appActions.setDraft(sid, p),
+      onToggleFocus: () => appActions.toggleFocusMode(),
+      onToggleConsole: () => appActions.toggleConsole(),
+    });
+  });
+
+  const handleAttachFiles = async (files: File[]) => {
+    const sid = props.sessionId;
+    if (!sid || !files.length) return;
+    try {
+      const current = chips();
+      validarAdjuntos(current, files);
+      const read = await Promise.all(files.map(leerAdjunto));
+      const nextChips: ComposerChip[] = [
+        ...current,
+        ...read.map((r, i) => ({
+          label: r.label,
+          bytes: r.bytes,
+          kind: r.kind,
+          attachment: r.attachment,
+          preview: r.preview,
+          ref: current.length + i + 1,
+        })),
+      ];
+      appActions.setChips(sid, nextChips);
+    } catch (err) {
+      appActions.pushToast(err instanceof Error ? err.message : String(err), 'error');
+    }
+  };
+
+  const handleSend = async () => {
+    const sid = props.sessionId;
+    if (!sid) return;
+    if (isStreaming()) {
+      const text = draft().trim();
+      if (text) {
+        appActions.enqueueMessage(sid, text);
+        appActions.setDraft(sid, '');
+        appActions.pushToast('Mensaje añadido a la cola', 'info');
+      }
+      return;
+    }
+
+    await dispatchComposerSend({
+      sessionId: sid,
+      getDraft: (id) => appState.drafts[id] ?? '',
+      setDraft: (id, text) => appActions.setDraft(id, text),
+      getChips: (id) => appState.chipsBySession[id] ?? [],
+      setChips: (id, next) => appActions.setChips(id, next),
+      getSessionMeta: (id) => ({
+        effort: appState.effortBySession[id] ?? 'Medio',
+        engine: appState.sessions[id]?.engine ?? 'claude',
+        model: appState.modelBySession[id],
+      }),
+      setSendError: (id, err) => appActions.setSendError(id, err),
+      pendingSends,
+      getSlashItems: (q) => slashSuggestions().filter((s) => s.id.includes(q.toLowerCase())),
+      checkVision: async (engine, text, attachments) => {
+        const hasVision = engine !== 'opencode';
+        const fileBlocks = attachments
+          .filter((a): a is Extract<ChatAttachment, { kind: 'file' }> => a.kind === 'file')
+          .map((a) => ({ kind: 'file' as const, name: a.name, data: a.data }));
+        return validateBlocksForAdapter(
+          [{ kind: 'text', text }, ...fileBlocks],
+          { vision: hasVision, interleavedImages: hasVision, steer: false },
+        );
+      },
+      sendToBackend: async (targetSid, text, effort, attachments: ChatAttachment[], blocks: MessageBlock[]) => {
+        appActions.appendTurn(targetSid, {
+          id: `u-${Date.now()}`,
+          role: 'user',
+          author: 'Tú',
+          text: text || `[${attachments.length} adjunto(s)]`,
+          timestamp: Date.now(),
+        });
+        const num = Number(targetSid);
+        if (!Number.isFinite(num)) return { ok: true };
+        const engine = appState.sessions[targetSid]?.engine ?? 'claude';
+        const res = await safeIpc(() =>
+          sessions.send(num, text, effort, null, attachments, engine, blocks.length ? blocks : null),
+        );
+        return res.ok ? { ok: true } : { ok: false, error: res.error.message };
+      },
+      onToast: (msg) => appActions.pushToast(msg, 'warn'),
+    });
+  };
+
+  return (
+    <div
+      class={`chat-pane ${isActive() ? 'active' : ''}`}
+      data-chat-panel={props.paneKey}
+      onMouseDown={() => appActions.setActivePane(props.paneKey)}
+    >
+      <div class="pane-head">
+        <div class="pane-title">
+          <span class={`led ${isStreaming() ? 'run' : perms().length > 0 ? 'dec' : 'ok'}`} />
+          <strong>{session()?.name ?? (props.sessionId ? `Sesión #${props.sessionId}` : 'Panel vacío')}</strong>
+          <Show when={session()?.engine}>
+            <span class="mono badge">{session()?.engine}</span>
+          </Show>
+        </div>
+        <div class="pane-actions">
+          <button
+            type="button"
+            class="icon-btn"
+            title="Dividir horizontalmente"
+            aria-label="Dividir panel horizontalmente"
+            onClick={() => appActions.splitActivePane('row', null)}
+          >
+            <Icon name="splitRow" size={14} />
+          </button>
+          <button
+            type="button"
+            class="icon-btn"
+            title="Dividir verticalmente"
+            aria-label="Dividir panel verticalmente"
+            onClick={() => appActions.splitActivePane('column', null)}
+          >
+            <Icon name="splitCol" size={14} />
+          </button>
+          <Show when={props.paneKey !== 'main'}>
+            <button
+              type="button"
+              class="icon-btn"
+              title="Cerrar panel"
+              aria-label="Cerrar panel"
+              onClick={() => appActions.closePane(props.paneKey)}
+            >
+              <Icon name="close" size={14} />
+            </button>
+          </Show>
+        </div>
+      </div>
+
+      <Show
+        when={props.sessionId}
+        fallback={
+          <div class="pane-empty">
+            <p class="muted">Selecciona una sesión en el explorador o inicia una nueva conversación.</p>
+            <button
+              type="button"
+              class="btn primary"
+              onClick={() => void appActions.createSession('claude')}
+            >
+              <Icon name="plus" size={14} />
+              <span>Nueva conversación</span>
+            </button>
+          </div>
+        }
+      >
+        {(sid) => (
+          <>
+            <div
+              class="pane-scroll"
+              onScroll={(e) => appActions.setScrollPosition(sid(), e.currentTarget.scrollTop)}
+            >
+              <Show
+                when={turns().length > 0}
+                fallback={
+                  <div class="pane-welcome">
+                    <h2>¿En qué trabajamos hoy?</h2>
+                    <p class="muted">
+                      Escribe una instrucción, usa <kbd class="kbd">/</kbd> para comandos o arrastra imágenes al compositor.
+                    </p>
+                  </div>
+                }
+              >
+                <StreamTurnList turns={turns()} />
+              </Show>
+
+              {/* Tarjetas de permisos por sesión */}
+              <Show when={perms().length > 0}>
+                <div class="perm-stack">
+                  <For each={perms()}>
+                    {(perm) => {
+                      const scope = () => permScopes()[perm.requestId] ?? perm.scope;
+                      return (
+                        <div class="perm-card" data-perm={sid()}>
+                          <div class="perm-head">
+                            <Icon name="shield" size={15} />
+                            <strong>Autorización solicitada: {perm.toolName}</strong>
+                            <span class="mono muted">{perm.receivedAt}</span>
+                          </div>
+                          <pre class="perm-summary mono">{perm.summary}</pre>
+                          <div class="perm-controls">
+                            <select
+                              id={panelElementId(props.paneKey, `permscope-${perm.requestId}`, isActive())}
+                              class="field-input"
+                              value={scope()}
+                              onChange={(e) =>
+                                setPermScopes((prev) => ({
+                                  ...prev,
+                                  [perm.requestId]: e.currentTarget.value as 'once' | 'session',
+                                }))
+                              }
+                            >
+                              <option value="once">Solo esta vez</option>
+                              <option value="session">Toda la sesión</option>
+                            </select>
+                            <button
+                              type="button"
+                              class="btn primary"
+                              onClick={() =>
+                                void appActions.respondPermission(sid(), perm.requestId, true, scope())
+                              }
+                            >
+                              Permitir
+                            </button>
+                            <button
+                              type="button"
+                              class="btn"
+                              onClick={() =>
+                                void appActions.respondPermission(sid(), perm.requestId, false, scope())
+                              }
+                            >
+                              Denegar
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    }}
+                  </For>
+                </div>
+              </Show>
+            </div>
+
+            {/* Cola de mensajes pendientes (editar, reordenar, cancelar) */}
+            <Show when={queue().length > 0}>
+              <div class="queue-tray" aria-label="Cola de mensajes pendientes">
+                <div class="queue-head mono">EN COLA ({queue().length})</div>
+                <For each={queue()}>
+                  {(item, idx) => (
+                    <div class="queue-item">
+                      <Show
+                        when={editingQueueId() === item.id}
+                        fallback={<span class="queue-text">{item.text}</span>}
+                      >
+                        <input
+                          type="text"
+                          class="field-input grow"
+                          value={editingQueueText()}
+                          onInput={(e) => setEditingQueueText(e.currentTarget.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              appActions.editQueuedMessage(sid(), item.id, editingQueueText());
+                              setEditingQueueId(null);
+                            } else if (e.key === 'Escape') {
+                              setEditingQueueId(null);
+                            }
+                          }}
+                        />
+                      </Show>
+                      <div class="queue-actions">
+                        <button
+                          type="button"
+                          class="icon-btn"
+                          title="Subir en cola"
+                          disabled={idx() === 0}
+                          onClick={() => appActions.reorderQueuedMessage(sid(), item.id, -1)}
+                        >
+                          ↑
+                        </button>
+                        <button
+                          type="button"
+                          class="icon-btn"
+                          title="Bajar en cola"
+                          disabled={idx() === queue().length - 1}
+                          onClick={() => appActions.reorderQueuedMessage(sid(), item.id, 1)}
+                        >
+                          ↓
+                        </button>
+                        <button
+                          type="button"
+                          class="icon-btn"
+                          title="Editar mensaje en cola"
+                          onClick={() => {
+                            if (editingQueueId() === item.id) {
+                              appActions.editQueuedMessage(sid(), item.id, editingQueueText());
+                              setEditingQueueId(null);
+                            } else {
+                              setEditingQueueId(item.id);
+                              setEditingQueueText(item.text);
+                            }
+                          }}
+                        >
+                          ✎
+                        </button>
+                        <button
+                          type="button"
+                          class="icon-btn"
+                          title="Cancelar mensaje"
+                          onClick={() => appActions.cancelQueuedMessage(sid(), item.id)}
+                        >
+                          ×
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </For>
+              </div>
+            </Show>
+
+            {/* Compositor multimodal */}
+            <div class="composer-wrap" id={isActive() ? 'composer-box' : undefined}>
+              <Show when={modelPickerOpen()}>
+                <div class="slash-menu" role="dialog" aria-label="Selector de modelo de sesión">
+                  <div class="card-head">
+                    <span class="card-kicker mono">MODELO DE SESIÓN</span>
+                    <button type="button" class="icon-btn" onClick={() => setModelPickerOpen(false)}>×</button>
+                  </div>
+                  <For each={['default', 'claude-sonnet-4-5', 'claude-opus-4-1', 'gpt-5-codex', 'gemini-2.5-pro']}>
+                    {(m) => (
+                      <button
+                        type="button"
+                        class="slash-item"
+                        onClick={() => {
+                          appActions.setSessionModel(sid(), m);
+                          setModelPickerOpen(false);
+                        }}
+                      >
+                        <span class="mono">{m}</span>
+                        <Show when={(appState.modelBySession[sid()] ?? 'default') === m}>
+                          <span class="mono">activo</span>
+                        </Show>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+
+              <Show when={permPickerOpen()}>
+                <div class="slash-menu" role="dialog" aria-label="Política de permisos de sesión">
+                  <div class="card-head">
+                    <span class="card-kicker mono">PERMISOS DE SESIÓN</span>
+                    <button type="button" class="icon-btn" onClick={() => setPermPickerOpen(false)}>×</button>
+                  </div>
+                  <For each={(['readonly', 'ask', 'auto', 'full'] as const)}>
+                    {(mode) => (
+                      <button
+                        type="button"
+                        class="slash-item"
+                        onClick={() => {
+                          void appActions.setSessionPermissionMode(sid(), mode);
+                          setPermPickerOpen(false);
+                        }}
+                      >
+                        <span class="mono">{mode}</span>
+                        <Show when={(appState.permModeBySession[sid()] ?? 'ask') === mode}>
+                          <span class="mono">activo</span>
+                        </Show>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+
+              <Show when={slashOpen() && slashSuggestions().length > 0}>
+                <div class="slash-menu" role="listbox" aria-label="Comandos de barra">
+                  <For each={slashSuggestions()}>
+                    {(cmd) => (
+                      <button
+                        type="button"
+                        role="option"
+                        class="slash-item"
+                        disabled={!cmd.ok}
+                        onClick={() => {
+                          setSlashOpen(false);
+                          appActions.setDraft(sid(), '');
+                          cmd.fn();
+                        }}
+                      >
+                        <strong class="mono">{cmd.l}</strong>
+                        <span class="muted">{cmd.desc}</span>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+
+              <Show when={chips().length > 0}>
+                <div class="chip-bar">
+                  <For each={chips()}>
+                    {(chip, idx) => (
+                      <span class="chip mono">
+                        <Show when={chip.preview}>
+                          <img class="chip-thumb" src={chip.preview} alt={chip.label} />
+                        </Show>
+                        <span>{chip.label}</span>
+                        <button
+                          type="button"
+                          class="chip-rm"
+                          aria-label={`Quitar ${chip.label}`}
+                          onClick={() => {
+                            const next = chips().filter((_, i) => i !== idx());
+                            appActions.setChips(sid(), next);
+                          }}
+                        >
+                          ×
+                        </button>
+                      </span>
+                    )}
+                  </For>
+                </div>
+              </Show>
+
+              <div class={`composer inst ${appState.sendErrBySession[sid()] ? 'has-err' : ''}`}>
+                <textarea
+                  id={panelElementId(props.paneKey, 'composer', isActive())}
+                  class="composer-input"
+                  rows={2}
+                  placeholder={isStreaming() ? 'Escribe para encolar el siguiente mensaje…' : 'Escribe a tu agente… (/ para comandos)'}
+                  aria-label="Compositor de mensajes"
+                  value={draft()}
+                  onCompositionStart={() => setComposing(true)}
+                  onCompositionEnd={() => setComposing(false)}
+                  onInput={(e) => {
+                    const val = e.currentTarget.value;
+                    appActions.setDraft(sid(), val);
+                    setSlashOpen(val.trimStart().startsWith('/'));
+                  }}
+                  onPaste={(e) => {
+                    const files = Array.from(e.clipboardData?.files ?? []);
+                    if (files.length) {
+                      e.preventDefault();
+                      void handleAttachFiles(files);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey && !composing()) {
+                      e.preventDefault();
+                      setSlashOpen(false);
+                      void handleSend();
+                    }
+                  }}
+                />
+                <div class="composer-bar">
+                  <div class="composer-tools">
+                    <label class="icon-btn" title="Adjuntar archivos o imágenes">
+                      <Icon name="paperclip" size={15} />
+                      <input
+                        type="file"
+                        multiple
+                        hidden
+                        aria-label="Adjuntar archivos"
+                        onChange={(e) => {
+                          const files = Array.from(e.currentTarget.files ?? []);
+                          e.currentTarget.value = '';
+                          void handleAttachFiles(files);
+                        }}
+                      />
+                    </label>
+                    <span class="mono muted">
+                      {appState.effortBySession[sid()] ?? 'Medio'}
+                    </span>
+                  </div>
+
+                  <div class="composer-send">
+                    <Show when={isStreaming()}>
+                      <button
+                        type="button"
+                        class="btn"
+                        onClick={() => {
+                          const num = Number(sid());
+                          if (Number.isFinite(num)) void sessions.interrupt(num);
+                          appActions.finishStream(sid());
+                        }}
+                      >
+                        <Icon name="stop" size={13} />
+                        <span>Detener</span>
+                      </button>
+                    </Show>
+                    <button
+                      type="button"
+                      class="btn primary send"
+                      disabled={!draft().trim() && chips().length === 0}
+                      onClick={() => void handleSend()}
+                    >
+                      <Icon name="send" size={14} />
+                      <span>{isStreaming() ? 'Encolar' : 'Enviar'}</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+      </Show>
+    </div>
+  );
+};
+
+const ChatSplitTree: Component<{ node: ChatNode }> = (props) => {
+  const splitNode = createMemo(() => (props.node.kind === 'split' ? props.node : null));
+  return (
+    <Show
+      when={splitNode()}
+      fallback={
+        <ChatPaneView
+          paneKey={props.node.key}
+          sessionId={props.node.kind === 'chat' ? props.node.session : null}
+        />
+      }
+    >
+      {(split) => (
+        <div
+          class={`chat-split chat-split-${split().direction}`}
+          style={{ '--split-ratio': `${split().ratio}%` }}
+        >
+          <div class="chat-split-slot first">
+            <ChatSplitTree node={split().first} />
+          </div>
+          <div class="chat-split-slot second">
+            <ChatSplitTree node={split().second} />
+          </div>
+        </div>
+      )}
+    </Show>
+  );
+};
+
+const CorrederaDrawer: Component = () => {
+  let monacoInitCount = 0;
+  let fallbackTextarea: HTMLTextAreaElement | null = null;
+  let monacoEditor: { getValue: () => string; setValue: (v: string) => void; dispose: () => void } | null = null;
+  let setEditorLanguage: ((lang: string) => void) | null = null;
+  let syncingFromStore = false;
+
+  // Sincronizar reactivamente el contenido y lenguaje cuando cambia `appState.openFile`
+  createEffect(() => {
+    const file = appState.openFile;
+    const nextVal = file?.content ?? '';
+    const nextLang = file?.language ?? 'plaintext';
+    if (monacoEditor) {
+      if (monacoEditor.getValue() !== nextVal) {
+        syncingFromStore = true;
+        monacoEditor.setValue(nextVal);
+        syncingFromStore = false;
+      }
+      setEditorLanguage?.(nextLang);
+    } else if (fallbackTextarea && fallbackTextarea.value !== nextVal) {
+      fallbackTextarea.value = nextVal;
+    }
+  });
+
+  const mountMonaco = (el: HTMLDivElement) => {
+    monacoInitCount += 1;
+    el.dataset.monacoInitCount = String(monacoInitCount);
+    const textarea = document.createElement('textarea');
+    textarea.className = 'monaco-fallback mono';
+    textarea.setAttribute('aria-label', 'Editor de código');
+    textarea.value = appState.openFile?.content ?? '';
+    textarea.addEventListener('input', () => {
+      appActions.updateOpenFileContent(textarea.value);
+    });
+    fallbackTextarea = textarea;
+    el.appendChild(textarea);
+
+    // Intento lazy de Monaco real; si no está disponible en entorno headless mínimo, conserva el editor ligero.
+    let disposed = false;
+    let disposeEditor: (() => void) | null = null;
+    void (async () => {
+      try {
+        const mod = await import('../../monacoLoader');
+        const monacoMod = await mod.loadMonaco();
+        if (disposed || !monacoMod) return;
+        const editorHandle = monacoMod.monaco.editor.create(el, {
+          ...monacoMod.baseOptions(),
+          value: appState.openFile?.content ?? '',
+          language: monacoMod.languageFor(appState.openFile?.path ?? 'untitled.ts'),
+        });
+        monacoEditor = editorHandle;
+        setEditorLanguage = (lang: string) => {
+          const m = editorHandle.getModel();
+          if (m) monacoMod.monaco.editor.setModelLanguage(m, lang);
+        };
+        const changeSub = editorHandle.onDidChangeModelContent(() => {
+          if (!syncingFromStore) {
+            appActions.updateOpenFileContent(editorHandle.getValue());
+          }
+        });
+        textarea.remove();
+        fallbackTextarea = null;
+        disposeEditor = () => {
+          changeSub.dispose();
+          monacoEditor = null;
+          setEditorLanguage = null;
+          editorHandle.dispose();
+        };
+      } catch {
+        // Mantener editor ligero accesible
+      }
+    })();
+
+    return () => {
+      disposed = true;
+      disposeEditor?.();
+      fallbackTextarea = null;
+      textarea.remove();
+    };
+  };
+
+  const tabs: { id: Exclude<CorrederaTab, 'closed'>; label: string }[] = [
+    { id: 'files', label: 'Archivos' },
+    { id: 'diff', label: 'Cambios' },
+    { id: 'studio', label: 'Studio' },
+    { id: 'spec', label: 'Spec' },
+  ];
+
+  return (
+    <aside class="corredera" aria-label="Corredera contextual" hidden={appState.corredera === 'closed'}>
+      <div class="corredera-head">
+        <div class="seg">
+          <For each={tabs}>
+            {(t) => (
+              <button
+                type="button"
+                class={appState.corredera === t.id ? 'on' : ''}
+                onClick={() => appActions.setCorredera(t.id)}
+              >
+                {t.label}
+              </button>
+            )}
+          </For>
+        </div>
+        <button
+          type="button"
+          class="icon-btn"
+          aria-label="Cerrar corredera"
+          onClick={() => appActions.setCorredera('closed')}
+        >
+          <Icon name="close" size={14} />
+        </button>
+      </div>
+
+      <div class="corredera-body">
+        <div class="corredera-pane" hidden={appState.corredera !== 'files'}>
+          <div class="file-list">
+            <For each={appState.workspaceFiles}>
+              {(entry) => (
+                <button
+                  type="button"
+                  class="file-row"
+                  onClick={() => {
+                    if (!entry.dir) void appActions.openFileInEditor(entry.path);
+                  }}
+                >
+                  <Icon name={entry.dir ? 'folder' : 'file'} size={13} />
+                  <span class="mono">{entry.name}</span>
+                </button>
+              )}
+            </For>
+          </div>
+          <div class="monaco-wrap">
+            <Show when={appState.openFile}>
+              {(f) => (
+                <div class="monaco-bar mono">
+                  <span>{f().path.split('/').pop()}</span>
+                  <button
+                    type="button"
+                    class="btn"
+                    onClick={() => void appActions.saveOpenFile(f().content)}
+                  >
+                    Guardar
+                  </button>
+                </div>
+              )}
+            </Show>
+            <ImperativeHost id="filigranas-monaco-host" class="monaco-host" onAttach={mountMonaco} />
+          </div>
+        </div>
+
+        <div class="corredera-pane" hidden={appState.corredera !== 'diff'}>
+          <Show
+            when={(appState.gitStatus?.changes?.length ?? 0) > 0}
+            fallback={<p class="muted">Árbol de trabajo limpio.</p>}
+          >
+            <div class="stack-sm">
+              <For each={appState.gitStatus?.changes ?? []}>
+                {(ch) => (
+                  <button
+                    type="button"
+                    class="file-row"
+                    onClick={() => void appActions.openFileDiff(ch.path)}
+                  >
+                    <span class="mono badge">{ch.status}</span>
+                    <span class="mono">{ch.path}</span>
+                  </button>
+                )}
+              </For>
+            </div>
+          </Show>
+          <Show when={appState.activeDiffTexts}>
+            {(diff) => (
+              <pre class="diff-preview mono">
+                {`--- ${appState.activeDiffFile}\n+++ ${appState.activeDiffFile}\n${diff().new.slice(0, 1200)}`}
+              </pre>
+            )}
+          </Show>
+        </div>
+
+        <div class="corredera-pane" hidden={appState.corredera !== 'studio'}>
+          <Show
+            when={appState.studioScreens.length > 0}
+            fallback={<p class="muted">Sin pantallas de Studio registradas en este proyecto.</p>}
+          >
+            <div class="stack-sm">
+              <For each={appState.studioScreens}>
+                {(scr) => (
+                  <div class="card">
+                    <strong>{scr.name}</strong>
+                    <p class="mono muted">{scr.url}</p>
+                  </div>
+                )}
+              </For>
+            </div>
+          </Show>
+        </div>
+
+        <div class="corredera-pane" hidden={appState.corredera !== 'spec'}>
+          <Show
+            when={appState.engineeringSnapshot}
+            fallback={<p class="muted">Sin especificación viva en este proyecto.</p>}
+          >
+            {(snap) => (
+              <div class="stack-sm">
+                <div class="mono muted">Modo: {snap().workspace.mode}</div>
+                <For each={snap().requirements}>
+                  {(req) => (
+                    <div class="card">
+                      <strong>{req.title}</strong>
+                      <p class="muted">{req.definitionStatus}</p>
+                    </div>
+                  )}
+                </For>
+              </div>
+            )}
+          </Show>
+        </div>
+      </div>
+    </aside>
+  );
+};
+
+export const WorkbenchView: Component = () => (
+  <section class="view workbench-view" aria-label="Workbench">
+    <div class="wb-grid">
+      <div class="wb-panes">
+        <ChatSplitTree node={appState.chatLayout.root} />
+      </div>
+      <CorrederaDrawer />
+    </div>
+  </section>
+);

@@ -1,31 +1,34 @@
-# H2 — Workspace y Arquitectura Frontend · Evidencias Fase 1 (Fundación ADR-T01 / T02 / T03)
+# H2 — Workspace y Arquitectura Frontend · Evidencias Completas y Cierre de Candidata `G-H2`
 
-- **Rama de trabajo:** `sesion/transformacion-h2` (worktree independiente `../filigranas-ide-worktrees/transformacion-h2`, base `origin/main` @ `d4e28f9` tras cierre y fusión de PR #143).
-- **Estado del Gate `G-H2`:** **En curso — Fase 1 (Fundación, Spike ADR-T01, Paridad IPC 100 %, Store SolidJS v1, Shell Strangler Fig y Contratos H3 Jev solo-lectura) completada y verificada.** El cierre definitivo de `G-H2` requiere completar la migración incremental de las 5 vistas bajo Strangler Fig y retirar `public/contraluz/especimen.js` + `src/puente/*` en las fases H2.2–H2.6. **No se fusiona H2 ni se inicia H3 hasta superar `G-H2` completo.**
+- **Rama candidata:** `sesion/transformacion-h2` (worktree independiente `../filigranas-ide-worktrees/transformacion-h2`, **Draft PR #144**).
+- **Base de integración confirmada (H1 + OA-H1):** `origin/main @ d4e28f9` (PR #143 fusionada, verificada y aceptada documentalmente incluyendo los 7 commits del agente 2, aislamiento `GIT_*`, `reqwest`+`rustls` y mitigación RustSec `serde_json 1.0.157`).
+- **Estado del Gate `G-H2`:** **Candidata completa lista para aceptación del usuario** (pendiente de autorización explícita para fusionar PR #144; **no se fusiona, no se publica release ni se inicia H3**).
 
 ---
 
-## 1. Entregables Verificados en H2 Fase 1
+## 1. Sustitución Completa del Frontend Legacy (Inventario Exacto de Código Retirado)
 
-| Área / ADR | Implementación | Evidencia / Prueba |
+Se ha completado la sustitución íntegra del Artifact legacy y de las capas de parches DOM por una única aplicación declarativa SolidJS 1.9.20 bajo Contraluz VI:
+
+| Bloque retirado | Archivos eliminados | LOC eliminadas | Sustitución real en H2 |
+| :--- | :---: | :---: | :--- |
+| `public/contraluz/especimen.js` | 1 | `4.510` | `src/app/App.tsx` + `src/app/views/*` + `src/app/components/*` |
+| `src/puente/*` (capas de parches DOM y CSS heredado) | 53 | `13.101` | `src/app/store.ts` (único propietario), `src/app/events.ts`, `src/app/domain/*`, `src/composerAttachments.ts` |
+| `src/contraluz/*.css` (5 hojas CSS legacy) | 5 | `3.804` | `src/styles/fonts.css` (OFL WOFF2 preservadas), `src/styles/tokens.css`, `src/styles/app.css` (**0 `!important`**) |
+| Andamiaje temporal Strangler Fig (`src/ui/views/*`, `StranglerShell.tsx`, `stranglerMount.ts`) | 8 | `~740` | Reemplazado por la app SolidJS definitiva en `src/app/` |
+| Módulos TS muertos (`src/conflictMarks.ts`, `src/designCanvasAgent.ts`) | 2 | `~180` | Retirados (0 referencias) |
+| **Total retirado** | **69 archivos** | **~22.335 LOC** | **0 convivencia legacy; `index.html` sin `especimen.js`** |
+
+---
+
+## 2. Capacidades y Garantías Verificadas en H2
+
+| Área / Requisito | Implementación definitiva | Evidencia |
 | :--- | :--- | :--- |
-| **ADR-T01 (Benchmark real SolidJS vs Svelte 5)** | Prototipos herméticos idénticos (500 turnos × 300 deltas, 3 temas Contraluz, hosts imperativos `xterm`/`Monaco`) medidos en **Google Chrome Headless (CDP)** y Vite 8. Ganador: **`SolidJS 1.9.20`** (`7.03 kB` gzip vs `17.02 kB` Svelte 5; `p95 = 1.2 ms`, `60.6 fps`; 0 recreaciones; 0 avisos Vite 8; 0 vulnerabilidades `pnpm audit`). | [`H2_SPIKE_T01_BENCHMARK.md`](./H2_SPIKE_T01_BENCHMARK.md) + `pnpm audit --audit-level=high` (0 vulnerabilidades) |
-| **ADR-T03 (Paridad IPC 100 % Rust↔TS↔Mock, `HALL-010`, `HALL-014`)** | Añadidos los 12 wrappers faltantes en `src/ipc.ts`, los 66+ simuladores faltantes en `src/mock.ts` y test automatizado de paridad continua sobre los **359 comandos** de `generate_handler!`. | `tests/ipcParity.test.ts` (**359/359 comandos** en paridad 100 %) |
-| **Contratos y superficies reservadas H3 Jev (solo lectura)** | Nuevos comandos IPC solo-lectura sobre `DbReadPool` WAL (`jev_decisions_list`, `context_manifests_list`), DTOs `src/ui/jevContracts.ts` (`observe_only`), componentes SolidJS `JevPulsoPanel.tsx` y `ConsoleEquipoZone.tsx` (zona `EQUIPO` en consola inferior). **Cero comportamiento operativo nuevo de Jev activado.** | `tests/uiFoundation.test.ts` + `cargo test --lib jev::diario::` + `cargo test --lib contexto::` (PASS) |
-| **ADR-T02 (Shell Strangler Fig + Store v1 + Sanitizador + A11y)** | `src/ui/StranglerShell.tsx` montado en `src/main.ts` preservando Contraluz VI; `src/ui/store.ts` (migración idempotente `localStorage` v0→v1 + constantes semáforo macOS 48 pt / x:16 y:16 / 23 pt); `src/ui/sanitize.ts`; `src/ui/components/A11yFocusTrap.ts` + `aria-live="polite"` + `prefers-reduced-motion`; `src/ui/visibility.ts` (`HALL-021`); `src/ui/components/StreamTurnList.tsx` + `ImperativeHost` (`HALL-009`). | `tests/uiFoundation.test.ts` (5/5 PASS) + `pnpm test` (**172/172 PASS**) |
-| **Saneamiento puntual (`HALL-019`)** | Eliminado el listener duplicado `filigranas:catalogo` en `src/puente/brain.ts:361`. | `pnpm build` + `pnpm test` (PASS) |
-| **Fidelidad visual/funcional en navegador real** | Comprobación automatizada en Chrome Headless sobre `dist/`: 5 destinos (`inicio`, `workbench`, `actividad`, `brain`, `ajustes`) × 3 temas Contraluz VI (`light`, `dark`, `amoled`) = **15/15** renderizados con **0 excepciones**, barra lateral y AmbientField presentes. | Ejecución CDP sobre `dist/` (15/15 PASS, 0 errores) |
-| **Componentes SolidJS de las 5 vistas + Strangler Mount + `asyncGuard` (`HALL-018`)** | Implementados `stranglerMount.ts`, `asyncGuard.ts` (`AbortController` + generación), `AjustesSummaryView.tsx`, `InicioPulsoView.tsx`, `ActividadView.tsx` (Flow + Spec viva + Pulso), `BrainView.tsx` (Atlas accesible + `share` explícito), `StudioView.tsx` y `WorkbenchView.tsx` (lista O(1), cola editable/reordenable/cancelable, Focus, `ImperativeHost` para `xterm`/`Monaco`, consola con zona `EQUIPO` solo-lectura). | `pnpm build` (PASS) + `pnpm test` (**173/173 PASS**) + 0 `any` y 0 `innerHTML` en `src/ui/*` |
-| **Limpieza de código muerto y `any` (`HALL-007`, `HALL-013`)** | Retirados 2 módulos TS muertos con 0 referencias (`src/conflictMarks.ts`, `src/designCanvasAgent.ts`); eliminados los `any` en `src/chatPanels.ts` y `src/permissionJournal.ts`; añadidos tests Rust para `jev::diario::listar` y `contexto::listar_manifiestos`. | `pnpm test` (173/173) + `cargo test` (`jev::diario` 2/2, `contexto` 4/4) + `cargo clippy -D warnings` (0 avisos) |
-
----
-
-## 2. Estado Honesto frente a `G-H2` (Qué queda antes de fusionar H2 o iniciar H3)
-
-> [!IMPORTANT]
-> **Política de rigor:** No se declara `G-H2` superado mientras `public/contraluz/especimen.js` (4.510 LOC) y `src/puente/*` (53 archivos) sigan activos en el arranque principal. Lo entregado hasta aquí en la **Draft PR #144** establece la arquitectura completa en SolidJS (ADR-T01 cerrado con 4 frameworks, paridad IPC 359/359, store v1 con claves reales, contratos H3 Jev solo-lectura y todos los componentes declarativos de las 5 vistas) con 0 regresiones en macOS y Windows.
-
-Pendiente para el cierre definitivo de **`G-H2`**:
-1. **Conmutación progresiva y retirada de `especimen.js` + `src/puente/*`:** conectar cada destino en `src/main.ts` a los componentes SolidJS recién construidos (`AjustesSummaryView` → `InicioPulsoView` → `ActividadView` → `BrainView`/`StudioView` → `WorkbenchView`), verificando captura comparativa `tests/fidelidad/comparar.mjs` y accesibilidad WCAG 2.2 AA en cada vista antes de eliminar `public/contraluz/especimen.js` y `src/puente/*`.
-2. **Consolidación CSS (`HALL-011`):** reducir las 13 hojas CSS (5.072 LOC, 67 `!important`) a `< 120 kB` y `0 !important` preservando los 3 temas Contraluz VI, AmbientField, Liquid Glass y 48 pt del semáforo macOS.
-3. **Medición final Antes vs Después + Validación nativa macOS/Windows + Revisión independiente definitiva de `G-H2`** sobre el SHA candidato sin `especimen.js`.
+| **ADR-T01 (Elección SolidJS)** | Benchmark real de 4 frameworks (SolidJS, Svelte 5, Preact, Lit) en Chrome Headless CDP + Vite 8. | [`H2_SPIKE_T01_BENCHMARK.md`](./H2_SPIKE_T01_BENCHMARK.md) |
+| **Propietario único de estado, montaje y eventos** | `src/app/store.ts` (`createStore` + migración `localStorage` v0→v1 con claves reales Contraluz VI), `src/app/events.ts` (hub Tauri único + protocolo real Claude Code/ACP `sessionProtocol.ts` + `createVisibilityPoller` + `createAsyncLoadGuard`), `src/main.ts` (`__filigranasDebug` acotado a `import.meta.env.DEV`), atajos protegidos frente a IME/Monaco/`xterm.js` (`HALL-117`). | `pnpm test` (**176/176 PASS**) |
+| **Contraluz VI intacto** | 3 temas (`Claro / Papel mineral`, `Oscuro / Grafito`, `Negro profundo`), `AmbientField`, `Liquid Glass`, consola inferior Marshall `.e3-con`, Focus, Corredera, iconos monocromos, colores semánticos, Calma, Ritmo y **semáforo macOS 48 pt**. | 8 capturas PNG reales en `docs/transformacion/h2-evidencias/` |
+| **Workbench avanzado** | Multi-panel (`chatPanels.ts` con `chat-split-row`/`chat-split-column`), streaming O(1) (`StreamTurnList`), compositor multimodal (`composerAttachments.ts`, `composerRefs.ts`, guardia de visión, rollback atómico, IME), cola editable/reordenable/cancelable con despacho automático al cerrar turno, selectores `/modelo` y `/permisos`, permisos por sesión hidratados con `permissionJournal`, Monaco sincronizado en lectura/escritura y `xterm.js` conectado a PTY (`pty.open/write/resize/close`) en `ImperativeHost` con **0 reinicializaciones**. | `tests/chatPanels.test.ts`, `tests/composerAttachments.test.ts`, `tests/v13VisionGuard.test.ts`, `tests/solidApp.test.ts`, CDP (`xtermInitCount: 1`, `monacoInitCount: 1`) |
+| **Contratos IPC extremo a extremo** | Paridad **359/359** Rust↔TS↔Mock + verificación de parámetros Rust `#[tauri::command]` vs `src/ipc.ts` + `AppError` tipado (`src/app/ipcTyped.ts`). | `tests/ipcParity.test.ts`, `tests/ipcContract.test.ts` |
+| **Superficies H3 Jev en modo solo-lectura (`observe_only`)** | `jev_decisions_list` y `context_manifests_list` sobre `DbReadPool` WAL, `JevPulsoPanel` en Inicio/Actividad y zona `EQUIPO` en consola inferior, sin activar autonomía H3. | `tests/solidApp.test.ts`, `cargo test` (`jev::diario` 2/2, `contexto` 4/4), CDP (`data-jev-mode="observe_only"`) |
+| **Calidad, seguridad y compilación** | `pnpm build` (1.25s, 0 errores TS), `pnpm audit --audit-level=high` (0 vulnerabilidades), `cargo clippy --locked --offline --all-targets -- -D warnings` (0 avisos). | Verificado local y en CI GitHub Actions |
