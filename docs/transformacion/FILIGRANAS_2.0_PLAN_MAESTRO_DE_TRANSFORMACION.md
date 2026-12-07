@@ -346,7 +346,7 @@ Todas las decisiones estructurales se gobiernan por criterios medibles y ensayos
 
 ### ADR-T01 · Framework Reactivo para Contraluz v2 (SolidJS vs Svelte 5 vs Preact/Lit)
 
-- **Estado:** Propuesta para decisión mediante spike medido al inicio de H2 (prerequisito de H2).
+- **Estado:** **Aceptada (`SolidJS`)** tras benchmark real en Chrome Headless ([H2_SPIKE_T01_BENCHMARK.md](./H2_SPIKE_T01_BENCHMARK.md): `7.03 kB` gzip vs `17.02 kB` Svelte 5; `p95 = 1.2 ms`, `60.6 fps` en 500 turnos × 300 deltas; 0 recreaciones de `xterm`/Monaco; compatibilidad nativa con Vite 8 y `tsc --noEmit`).
 - **Contexto:** `public/contraluz/especimen.js` (4.508 LOC) + 36 `montar*()` + `app.innerHTML = renderWin()` producen destrucción de foco (`HALL-123`), jank O(N²) en streaming (`HALL-009`), 28 regex `.replace()` (`HALL-002`) y 2,4 % de cobertura UI (`HALL-008`). Contraluz exige mantener exactamente los 3 temas, AmbientField, Liquid Glass, Focus, consola inferior y fidelidad píxel a píxel.
 - **Opciones evaluadas:**
   1. **SolidJS:** reactividad de grano fino por señales sin Virtual DOM, JSX tipado estrictamente en TypeScript, actualización quirúrgica de nodos DOM sin re-renderizar subárboles.

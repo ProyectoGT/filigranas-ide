@@ -358,7 +358,7 @@ export function montarBrain() {
     const n = nombreDe(ambitoPid()); if (b && n && b.textContent !== n) b.textContent = n;
   });
 
-  window.addEventListener('filigranas:catalogo', () => { datos.delete(S.project); });
+  // H2 / HALL-019: eliminado listener duplicado de `filigranas:catalogo` (ya registrado en línea 353).
   // Al cambiar de proyecto, el ámbito vuelve al propio y se recarga. La paleta
   // del guion abre los recuerdos con el ámbito fijo del Artifact ('filigranas').
   let ultimo: string | null = null;

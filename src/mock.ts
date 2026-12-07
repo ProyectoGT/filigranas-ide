@@ -1642,6 +1642,108 @@ mockIPC(
           deployAuthorized: false,
           createdAt: Math.floor(Date.now() / 1000),
         };
+      // ── H2 / ADR-T03 · Paridad 100 % de comandos IPC en modo navegador/pruebas ──
+      case 'jev_decisions_list':
+        return [];
+      case 'context_manifests_list':
+        return [];
+      case 'set_app_icon':
+      case 'editor_unsaved':
+      case 'close_confirmed':
+      case 'update_install':
+      case 'browser_open':
+      case 'browser_place':
+      case 'browser_action':
+      case 'browser_external':
+      case 'browser_bookmark_remove':
+      case 'browser_history_clear':
+      case 'git_stage':
+      case 'git_unstage':
+      case 'git_commit_staged':
+      case 'git_push_branch':
+      case 'jev_credential_set':
+      case 'jev_credential_delete':
+      case 'task_link':
+      case 'pr_update':
+      case 'pr_set_draft':
+      case 'pr_comment':
+      case 'pr_reply_thread':
+      case 'pr_request_reviewers':
+      case 'pr_set_state':
+      case 'pr_rerun_checks':
+      case 'pr_merge':
+      case 'pr_merge_number':
+      case 'delivery_policy_save':
+      case 'delivery_cancel_autofix':
+      case 'health_resolve':
+      case 'engineering_link_task':
+        return null;
+      case 'update_status':
+      case 'update_check':
+      case 'update_download':
+        return { channel: 'stable', current: '0.1.0', available: null, downloaded: false, blockers: [] };
+      case 'update_blockers':
+      case 'browser_history':
+      case 'browser_bookmarks':
+      case 'git_branch_log':
+      case 'coordinator_pending_approvals':
+      case 'session_pending_permissions':
+      case 'work_list_active':
+      case 'writer_lease_list':
+      case 'health_file':
+        return [];
+      case 'project_clone':
+        return { hostId: 'mock-host', root: '/Users/demo/repositorios', groups: [], projects: [] };
+      case 'browser_status':
+        return { url: '', title: '', loading: false, canBack: false, canForward: false, width: 0, height: 0, error: null };
+      case 'browser_bookmark':
+        return 1;
+      case 'git_compare_branch':
+        return { base: 'main', branch: 'main', ahead: 0, behind: 0, files: [] };
+      case 'git_review_push_branch':
+      case 'pr_review_create_for_branch':
+      case 'pr_review_merge_number':
+        return { token: 'mock-review-token', expiresAt: Math.floor(Date.now() / 1000) + 300, summary: 'Revisión simulada' };
+      case 'session_create_subsession':
+        return { id: 9001, project: a.project ?? '/Users/demo/repositorios/calaix', engine: a.engine ?? 'claude', name: a.title ?? 'Subsesión', providerSession: 'mock-sub-1', status: 'idle' };
+      case 'session_acp_partial_projection':
+        return { status: 'unavailable', scope: a.scope ?? { hostId: 'mock', project: '', sessionId: '' }, reason: 'mock' };
+      case 'session_result':
+        return null;
+      case 'jev_test_connection':
+        return { ok: true, model: 'jev-mock', latencyMs: 12 };
+      case 'jev_euro_rate':
+        return 1.08;
+      case 'flow_enqueue':
+      case 'task_save':
+        return 1;
+      case 'larry_propose_selected':
+        return { groups: [], message: 'Sin cambios pendientes' };
+      case 'pr_create_for_branch':
+        return { number: 999, url: 'https://github.com/ProyectoGT/filigranas-ide/pull/999', draft: false };
+      case 'pr_check_log':
+        return '';
+      case 'delivery_auto_status':
+        return { enabled: false, mode: 'manual', activeFixes: [] };
+      case 'delivery_request_autofix':
+      case 'delivery_cleanup_preview':
+      case 'delivery_cleanup_execute':
+      case 'quota_wait_schedule':
+      case 'quota_wait_complete':
+      case 'automation_reserve':
+      case 'design_generate':
+      case 'work_open_session':
+      case 'work_create_isolated':
+      case 'writer_lease_reconcile':
+      case 'engineering_promote_inbox':
+      case 'engineering_create_envelope':
+      case 'engineering_update_envelope_status':
+      case 'engineering_evaluate_autonomy':
+      case 'engineering_analyze_impact':
+      case 'engineering_context_pack':
+      case 'engineering_upsert_test_case':
+      case 'engineering_approve_evidence_equivalence':
+        return { ok: true };
       default:
         console.warn('[mock] comando sin simular:', cmd, args);
         return null;

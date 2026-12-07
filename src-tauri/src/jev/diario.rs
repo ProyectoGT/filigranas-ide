@@ -5,7 +5,11 @@
 //! Jev habría decidido sin aplicarlo (`modo = sombra`). Un fallo al registrar
 //! nunca interrumpe el turno: se informa por `stderr` y se sigue.
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
 use serde_json::Value;
+use tauri::AppHandle;
+
+use crate::{err, workspace::project_path, CmdResult};
 
 /// Códigos del catálogo de decisiones (OA §8.1) que se registran en H1.
 pub const KINDS: [&str; 4] = ["D-PROV", "D-PERF", "D-SKILL", "D-CTX"];
@@ -59,6 +63,66 @@ pub fn tier_of(source: &str) -> &'static str {
     if matches!(source, "jev" | "shadow") { "T2" } else { "T0" }
 }
 
+/// Fila tipada de solo lectura de `jev_decisions` (contrato H2 -> H3, sin activar autonomía H3).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DecisionRecord {
+    pub decision_id: String,
+    pub run_id: Option<i64>,
+    pub project: String,
+    pub decision_kind: String,
+    pub tier: String,
+    pub mode: String,
+    pub choice_json: String,
+    pub alternatives: String,
+    pub reason: String,
+    pub evidence_json: String,
+    pub cost_tokens: i64,
+    pub cost_ms: i64,
+    pub created_at: i64,
+}
+
+pub fn listar(conn: &Connection, project: &str, limit: usize) -> CmdResult<Vec<DecisionRecord>> {
+    let cap = limit.clamp(1, 200) as i64;
+    let mut stmt = conn
+        .prepare(
+            "SELECT decision_id, run_id, project, decision_kind, tier, mode, choice_json, alternatives, reason, evidence_json, cost_tokens, cost_ms, created_at
+             FROM jev_decisions WHERE project = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2",
+        )
+        .map_err(err)?;
+    let rows = stmt
+        .query_map(params![project, cap], |r| {
+            Ok(DecisionRecord {
+                decision_id: r.get(0)?,
+                run_id: r.get(1)?,
+                project: r.get(2)?,
+                decision_kind: r.get(3)?,
+                tier: r.get(4)?,
+                mode: r.get(5)?,
+                choice_json: r.get(6)?,
+                alternatives: r.get(7)?,
+                reason: r.get(8)?,
+                evidence_json: r.get(9)?,
+                cost_tokens: r.get(10)?,
+                cost_ms: r.get(11)?,
+                created_at: r.get(12)?,
+            })
+        })
+        .map_err(err)?;
+    rows.collect::<Result<_, _>>().map_err(err)
+}
+
+/// H2 / Contrato de solo lectura para superficies H3 de Jev (Equipo / Pulso). No ejecuta ni cambia decisiones.
+#[tauri::command]
+pub async fn jev_decisions_list(app: AppHandle, project: String, limit: Option<usize>) -> CmdResult<Vec<DecisionRecord>> {
+    let cap = limit.unwrap_or(50);
+    crate::background_db_read(app, move |conn| {
+        let path = project_path(conn, &project)?;
+        listar(conn, &path, cap)
+    })
+    .await
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -76,5 +140,32 @@ mod tests {
         assert!(anotar(&conn, &d).is_none());
         assert_eq!(tier_of("jev"), "T2");
         assert_eq!(tier_of("local"), "T0");
+    }
+
+    #[test]
+    fn h2_listar_isolates_project_and_clamps_limit() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        for (proj, reason) in [("/p1", "uno"), ("/p1", "dos"), ("/p2", "otro")] {
+            let d = Decision {
+                kind: "D-SKILL",
+                tier: "T0",
+                mode: "observar",
+                project: proj,
+                run: None,
+                choice: json!([]),
+                alternatives: json!([]),
+                reason: reason.into(),
+                evidence: json!({}),
+                cost_tokens: 0,
+                cost_ms: 0,
+            };
+            registrar(&conn, &d).unwrap();
+        }
+        let rows = listar(&conn, "/p1", 10).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].reason, "dos");
+        assert_eq!(rows[1].reason, "uno");
+        let clamped = listar(&conn, "/p1", 0).unwrap();
+        assert_eq!(clamped.len(), 1, "limit=0 se acota al mínimo 1");
     }
 }

@@ -585,6 +585,8 @@ pub fn run() {
             jev::jev_usage,
             jev::jev_euro_rate,
             jev::jev_configure,
+            jev::diario::jev_decisions_list,
+            contexto::context_manifests_list,
             services::services_list,
             services::service_save,
             services::service_action,

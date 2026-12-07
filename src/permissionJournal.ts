@@ -57,13 +57,14 @@ export const startPermissionJournal = startOnce(async () => {
 });
 
 /** Aprobaciones pendientes del Project Manager con Codex, por hilo. */
-type Approval = { requestId: unknown; method: string; params: any };
+type ApprovalParams = Record<string, unknown> | null | undefined;
+type Approval = { requestId: unknown; method: string; params: ApprovalParams };
 const COORDINATOR_APPROVALS = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'];
 const byThread = new Map<string, Approval[]>();
 const sameId = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 export const coordinatorJournal = {
-  record(method: string, params: any, requestId: unknown) {
+  record(method: string, params: ApprovalParams, requestId: unknown) {
     if (method === 'server/closed') return void byThread.clear();
     if (method === 'serverRequest/resolved') return void this.resolved(params?.requestId);
     if (!COORDINATOR_APPROVALS.includes(method) || typeof params?.threadId !== 'string') return;
@@ -83,7 +84,7 @@ export const coordinatorJournal = {
 
 export const startCoordinatorJournal = startOnce(async () => {
   const { listen } = await import('@tauri-apps/api/event');
-  await listen<{ method: string; params: any; requestId: unknown }>('coordinator', ({ payload }) => {
+  await listen<{ method: string; params: ApprovalParams; requestId: unknown }>('coordinator', ({ payload }) => {
     if (payload) coordinatorJournal.record(payload.method, payload.params, payload.requestId);
   });
 });
