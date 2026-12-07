@@ -11,9 +11,9 @@ use tauri::AppHandle;
 
 use crate::{err, workspace::project_path, CmdResult};
 
-/// Catálogo de decisiones (OA §8.1). H1 registraba D-PROV/D-PERF/D-SKILL/D-CTX; H3, todo.
-pub const KINDS: [&str; 14] = ["D-VIA", "D-REC", "D-EQUIPO", "D-ROL", "D-PROV", "D-PERF", "D-SKILL", "D-CTX", "D-PAR",
-    "D-PRES", "D-REV", "D-SUP", "D-RELEVO", "D-OPT"];
+/// Catálogo de decisiones (OA §8.1). H1 registraba D-PROV/D-PERF/D-SKILL/D-CTX; H3, todo. H4 añade D-OPS (operaciones externas).
+pub const KINDS: [&str; 15] = ["D-VIA", "D-REC", "D-EQUIPO", "D-ROL", "D-PROV", "D-PERF", "D-SKILL", "D-CTX", "D-PAR",
+    "D-PRES", "D-REV", "D-SUP", "D-RELEVO", "D-OPT", "D-OPS"];
 pub const TIERS: [&str; 3] = ["T0", "T1", "T2"];
 /// `observar` (camino vigente), `sombra` (lo que Jev habría hecho), `proponer` y `actuar` (H3, `orquestacion.v2 = on`).
 pub const MODES: [&str; 4] = ["observar", "sombra", "proponer", "actuar"];
