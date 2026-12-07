@@ -617,6 +617,28 @@ export const browser = {
   }) => invoke<BrowserQaActionEvent>('browser_qa_execute', input),
 };
 
+// Isolated QA contracts. No UI or simulated evidence is attached to these calls.
+export type QaRuntimeCommand =
+  | { kind: 'navigate'; url: string }
+  | { kind: 'click' | 'inspect'; selector: string }
+  | { kind: 'fill' | 'select'; selector: string; value: string }
+  | { kind: 'assertText' | 'waitText'; selector: string; expected: string }
+  | { kind: 'drag'; selector: string; to: string }
+  | { kind: 'scroll'; x: number; y: number }
+  | { kind: 'key'; key: string }
+  | { kind: 'capture'; includeCursor?: boolean }
+  | { kind: 'assertVisual'; expectedSha256: string }
+  | { kind: 'dom' | 'logs' | 'back' | 'forward' };
+export const browserQa = {
+  start: (sessionId: number, actorId: string, incidentKey: string) =>
+    invoke<{ runId: string; headSha: string; sequence: number }>('browser_qa_start', { sessionId, actorId, incidentKey }),
+  command: (runId: string, actorId: string, sequence: number, action: QaRuntimeCommand, approvalToken?: string) =>
+    invoke<{ runId: string; headSha: string; sequence: number; result: Record<string, unknown> }>('browser_qa_command', { runId, actorId, sequence, action, approvalToken }),
+  finish: (runId: string, actorId: string) => invoke<Record<string, unknown>>('browser_qa_finish', { runId, actorId }),
+  stop: (runId: string) => invoke<void>('browser_qa_stop', { runId }),
+  capabilities: () => invoke<{ engine: string; protocol: string; nativeWebviewAutomation: boolean; supportedTargets: string[]; limitations: string[] }>('browser_qa_capabilities'),
+};
+
 // Git (solo lectura). `project` es la ruta del proyecto; `path`, relativa a él.
 export type Change = {
   path: string;

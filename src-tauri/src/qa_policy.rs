@@ -8,6 +8,16 @@ use tauri::{AppHandle, Manager, Url};
 
 use crate::{err, workspace, AppState, CmdResult};
 
+pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch("CREATE TABLE IF NOT EXISTS qa_runs (
+      id TEXT PRIMARY KEY, session_id INTEGER NOT NULL REFERENCES qa_sessions(id), actor TEXT NOT NULL,
+      head_sha TEXT NOT NULL, action_id INTEGER NOT NULL, evidence_dir TEXT NOT NULL,
+      sequence INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'running', created_at INTEGER NOT NULL DEFAULT (unixepoch()));
+      CREATE TABLE IF NOT EXISTS qa_evidence (
+      run_id TEXT NOT NULL REFERENCES qa_runs(id), sequence INTEGER NOT NULL, status TEXT NOT NULL,
+      path TEXT NOT NULL, PRIMARY KEY(run_id,sequence));")
+}
+
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS qa_sessions (
@@ -54,7 +64,8 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             ("target_selector", "TEXT NOT NULL DEFAULT ''"),
             ("params_hash", "TEXT NOT NULL DEFAULT ''"),
         ],
-    )
+    )?;
+    migrate_h4(conn)
 }
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
@@ -69,6 +80,23 @@ pub struct QaSession {
     pub allowlist: Vec<String>,
     pub lease_generation: i64,
     pub updated_at: i64,
+}
+
+/// Initial runtime supports only a numeric loopback origin bound to a configured
+/// service of this project. DNS aliases and arbitrary ports never reach Chromium.
+pub fn runtime_origins(conn: &Connection, session: &QaSession) -> CmdResult<Vec<String>> {
+    let raw = crate::db::get_setting(conn, &format!("local-services:{}", session.project)).map_err(err)?
+        .ok_or("qa_workspace_service_required")?;
+    let services: Vec<serde_json::Value> = serde_json::from_str(&raw).map_err(err)?;
+    if session.allowlist.len() != 1 { return Err("qa_single_service_required".into()); }
+    for origin in &session.allowlist {
+        let url = Url::parse(origin).map_err(err)?;
+        if url.scheme() != "http" || url.host_str() != Some("127.0.0.1") || url.port().is_none()
+            || !services.iter().any(|s| s["port"].as_u64() == url.port().map(u64::from)) {
+            return Err("qa_workspace_port_denied".into());
+        }
+    }
+    Ok(session.allowlist.clone())
 }
 
 #[derive(Deserialize, Debug)]
@@ -230,7 +258,7 @@ pub fn validate_target_url(raw_url: &str, allowlist: &[String]) -> CmdResult<Str
     Ok(origin)
 }
 
-fn read_session(conn: &Connection, id: i64) -> CmdResult<QaSession> {
+pub fn read_session(conn: &Connection, id: i64) -> CmdResult<QaSession> {
     conn.query_row(
         "SELECT id, project, workspace_id, page_key, lease_holder, status, allowlist, lease_generation, updated_at
          FROM qa_sessions WHERE id = ?1",
@@ -326,6 +354,9 @@ pub fn control_session(conn: &Connection, id: i64, action: &str) -> CmdResult<Qa
 
 /// Comprueba si el agente tiene permiso real para ejecutar una acción en la página (QA-02, QA-06).
 pub fn authorize_agent_action(conn: &Connection, check: &QaActionCheck) -> CmdResult<String> {
+    if crate::automation::is_global_paused(conn)? {
+        return Err("automation_global_paused: Browser QA pausado globalmente".into());
+    }
     let session = read_session(conn, check.session_id)?;
     if session.lease_holder != "agent" || session.status != "running" {
         return Err(format!(
@@ -462,6 +493,33 @@ pub fn qa_authorize_action(app: AppHandle, check: QaActionCheck) -> CmdResult<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn runtime_requires_a_service_bound_to_the_same_project_and_global_switch() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let s = open_session(&conn,"/repo/a","ws-a","page",&["http://127.0.0.1:19873".into()]).unwrap();
+        assert!(runtime_origins(&conn,&s).is_err());
+        crate::db::set_setting(&conn,"local-services:/repo/b",r#"[{"port":19873}]"#).unwrap();
+        assert!(runtime_origins(&conn,&s).is_err());
+        crate::db::set_setting(&conn,"local-services:/repo/a",r#"[{"port":19874}]"#).unwrap();
+        assert!(runtime_origins(&conn,&s).is_err());
+        crate::db::set_setting(&conn,"local-services:/repo/a",r#"[{"port":19873}]"#).unwrap();
+        assert_eq!(runtime_origins(&conn,&s).unwrap(),s.allowlist);
+        crate::automation::set_global_paused(&conn,true).unwrap();
+        let check=QaActionCheck{session_id:s.id,url:s.allowlist[0].clone(),mutating:false,mutating_authorized:false,
+            actor_id:None,action_kind:None,target_selector:None,params_json:None,approval_token:None,touches_auth_or_captcha:false};
+        assert!(authorize_agent_action(&conn,&check).unwrap_err().starts_with("automation_global_paused"));
+    }
+
+    #[test]
+    fn h4_migration_preserves_existing_sessions_and_has_no_binary_columns() {
+        let conn=crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let session=open_session(&conn,"/repo/a","ws","page",&["http://127.0.0.1:19873".into()]).unwrap();
+        migrate_h4(&conn).unwrap();migrate_h4(&conn).unwrap();
+        assert_eq!(read_session(&conn,session.id).unwrap(),session);
+        let blobs:i64=conn.query_row("SELECT count(*) FROM pragma_table_info('qa_evidence') WHERE upper(type)='BLOB'",[],|r|r.get(0)).unwrap();
+        assert_eq!(blobs,0);
+    }
 
     #[test]
     fn user_take_control_immediately_blocks_agent_actions_until_resumed() {

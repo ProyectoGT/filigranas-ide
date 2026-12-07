@@ -4,36 +4,18 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::{
     webview::{NewWindowResponse, PageLoadEvent, WebviewBuilder},
-    AppHandle, Emitter, LogicalPosition, LogicalSize, Manager, Rect, State, Url, Webview, WebviewUrl,
+    AppHandle, LogicalPosition, LogicalSize, Manager, Rect, State, Url, Webview, WebviewUrl,
 };
 
 use crate::{err, AppState, CmdResult};
 
 const PREFIX: &str = "integrated-browser-";
-const QA_ACK_PREFIX: &str = "__FILIGRANAS_QA_ACK__:";
-
-#[derive(Deserialize, Debug, Clone, PartialEq)]
-pub struct QaDomAck {
-    pub ok: bool,
-    pub x: Option<f64>,
-    pub y: Option<f64>,
-    pub error: Option<String>,
-}
+pub mod qa_runtime;
+pub use qa_runtime::QaRuntimes;
 
 #[derive(Default)]
 pub struct Browsers {
     views: Mutex<HashMap<String, Navigation>>,
-    qa_acks: Mutex<HashMap<String, std::sync::mpsc::Sender<QaDomAck>>>,
-}
-
-fn parse_qa_dom_ack(title: &str) -> Option<(String, QaDomAck)> {
-    let rest = title.strip_prefix(QA_ACK_PREFIX)?;
-    let (nonce, json) = rest.split_once(':')?;
-    if nonce.trim().is_empty() {
-        return None;
-    }
-    let ack: QaDomAck = serde_json::from_str(json).ok()?;
-    Some((nonce.to_string(), ack))
 }
 
 #[derive(Default)]
@@ -260,15 +242,6 @@ pub async fn browser_open(app: AppHandle, url: String, bounds: Bounds, project: 
             })
             .on_document_title_changed(|view, title| {
                 let browsers = view.app_handle().state::<Browsers>();
-                if let Some((nonce, ack)) = parse_qa_dom_ack(&title) {
-                    if let Some(tx) = browsers.qa_acks.lock().ok().and_then(|mut m| m.remove(&nonce)) {
-                        let _ = tx.send(ack);
-                    }
-                    return;
-                }
-                if title.starts_with(QA_ACK_PREFIX) {
-                    return;
-                }
                 if let Ok(mut views) = browsers.views.lock() {
                     views.entry(view.label().to_owned()).or_default().title = title;
                 };
@@ -445,16 +418,6 @@ pub fn browser_history_clear(state: State<'_, AppState>) -> CmdResult<()> {
     Ok(())
 }
 
-/// Acción QA ejecutable sobre la vista WebView real embebida (QA-01..03).
-#[derive(Deserialize, Debug, Clone)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum BrowserQaAction {
-    Click { selector: String },
-    Fill { selector: String, value: String },
-    Scroll { x: f64, y: f64 },
-    Navigate { url: String },
-}
-
 /// Evento emitido a la interfaz únicamente tras ejecutar una acción efectiva en Browser.
 #[derive(Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -471,260 +434,14 @@ pub struct BrowserQaActionEvent {
     pub status: String,
 }
 
-fn validate_css_selector(selector: &str) -> CmdResult<&str> {
-    let trimmed = selector.trim();
-    if trimmed.is_empty() || trimmed.len() > 512 || trimmed.contains('\0') {
-        return Err("browser_invalid_selector: selector CSS vacío o no permitido".into());
-    }
-    Ok(trimmed)
-}
-
-/// Genera un script DOM seguro (escapado con JSON) para ejecutar la acción en el WebView real.
-#[cfg(test)]
-pub fn build_qa_action_script(action: &BrowserQaAction) -> CmdResult<String> {
-    build_qa_action_script_with_ack(action, None)
-}
-
-/// Genera el script DOM seguro con confirmación opcional mediante `QA_ACK_PREFIX` y coordenadas reales del elemento.
-pub fn build_qa_action_script_with_ack(action: &BrowserQaAction, ack_nonce: Option<&str>) -> CmdResult<String> {
-    let report = |body: String| -> String {
-        if let Some(nonce) = ack_nonce {
-            let prefix = serde_json::to_string(&format!("{QA_ACK_PREFIX}{nonce}:")).unwrap_or_default();
-            format!(
-                "(() => {{ const __ack = (payload) => {{ const __prev = document.title; const __title = {prefix} + JSON.stringify(payload); document.title = __title; setTimeout(() => {{ if (document.title === __title) document.title = __prev; }}, 100); }}; try {{ {body} }} catch (e) {{ __ack({{ ok: false, error: String(e && e.message ? e.message : e) }}); }} }})()"
-            )
-        } else {
-            format!("(() => {{ const __ack = () => {{}}; {body} }})()")
-        }
-    };
-    match action {
-        BrowserQaAction::Click { selector } => {
-            let sel = serde_json::to_string(validate_css_selector(selector)?).map_err(err)?;
-            Ok(report(format!(
-                "const el = document.querySelector({sel}); if (!el) throw new Error('qa_selector_not_found'); el.scrollIntoView({{ block: 'center', inline: 'center' }}); const r = el.getBoundingClientRect(); el.click(); __ack({{ ok: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }});"
-            )))
-        }
-        BrowserQaAction::Fill { selector, value } => {
-            let sel = serde_json::to_string(validate_css_selector(selector)?).map_err(err)?;
-            let val = serde_json::to_string(value).map_err(err)?;
-            Ok(report(format!(
-                "const el = document.querySelector({sel}); if (!el) throw new Error('qa_selector_not_found'); el.scrollIntoView({{ block: 'center', inline: 'center' }}); const r = el.getBoundingClientRect(); el.focus(); el.value = {val}; el.dispatchEvent(new Event('input', {{ bubbles: true }})); el.dispatchEvent(new Event('change', {{ bubbles: true }})); __ack({{ ok: true, x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }});"
-            )))
-        }
-        BrowserQaAction::Scroll { x, y } => {
-            if !x.is_finite() || !y.is_finite() {
-                return Err("browser_invalid_coords: coordenadas de scroll inválidas".into());
-            }
-            Ok(report(format!(
-                "window.scrollTo({x}, {y}); __ack({{ ok: true, x: Math.round(window.scrollX), y: Math.round(window.scrollY) }});"
-            )))
-        }
-        BrowserQaAction::Navigate { url } => {
-            let parsed = Url::parse(url).map_err(err)?;
-            if !permitted(&parsed) {
-                return Err("browser_url_forbidden: solo se permiten URLs HTTP/HTTPS válidas".into());
-            }
-            Ok(String::new())
-        }
-    }
-}
-
-/// Ejecuta una acción real de Browser QA sobre el WebView embebido exigiendo autorización obligatoria
-/// en `qa_policy::authorize_action` (sesión activa, allowlist, lease_generation y token SHA-256 para
-/// acciones mutantes) y emite `browser:qa_action` solo con coordenadas reales finitas.
+/// Retired manual-WebView endpoint. QA must explicitly start an isolated run.
 #[tauri::command]
-#[allow(clippy::too_many_arguments)]
+#[allow(clippy::too_many_arguments, unused_variables)]
 pub async fn browser_qa_execute(
-    app: AppHandle,
-    session_id: i64,
-    actor_id: String,
-    project: String,
-    action: BrowserQaAction,
-    target_x: f64,
-    target_y: f64,
-    approval_token: Option<String>,
+    app: AppHandle, session_id: i64, actor_id: String, project: String,
+    action: serde_json::Value, target_x: f64, target_y: f64, approval_token: Option<String>,
 ) -> CmdResult<BrowserQaActionEvent> {
-    if !target_x.is_finite() || !target_y.is_finite() || target_x < 0.0 || target_y < 0.0 {
-        return Err("browser_invalid_coords: se requieren coordenadas reales finitas".into());
-    }
-    let project = project.trim().to_string();
-    if project.is_empty() {
-        return Err("qa_project_required: project es obligatorio para vincular sesión QA y WebView".into());
-    }
-    // Resolver y verificar pertenencia de la sesión QA al proyecto ANTES de acceder al WebView.
-    let session_project = {
-        let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        let sp: String = conn
-            .query_row("SELECT project FROM qa_sessions WHERE id = ?1", [session_id], |r| r.get(0))
-            .map_err(|_| "qa_session_not_found: sesión QA inexistente".to_string())?;
-        if sp != project {
-            return Err("qa_project_mismatch: la sesión QA pertenece a otro proyecto".into());
-        }
-        sp
-    };
-    let key = label(Some(&session_project));
-    let webview = app
-        .get_webview(&key)
-        .ok_or("browser_not_open: abre una página real en Browser antes de ejecutar QA")?;
-    let current_url = webview.url().map(|u| u.to_string()).unwrap_or_default();
-
-    // Autorización obligatoria contra qa_policy antes de tocar el WebView.
-    let (action_kind, target_url, target_selector, params_json, is_mutating) = match &action {
-        BrowserQaAction::Click { selector } => (
-            "click",
-            current_url.clone(),
-            selector.clone(),
-            serde_json::json!({ "selector": selector }).to_string(),
-            true,
-        ),
-        BrowserQaAction::Fill { selector, value } => (
-            "fill",
-            current_url.clone(),
-            selector.clone(),
-            serde_json::json!({ "selector": selector, "value": value }).to_string(),
-            true,
-        ),
-        BrowserQaAction::Scroll { x, y } => (
-            "scroll",
-            current_url.clone(),
-            "window".into(),
-            serde_json::json!({ "x": x, "y": y }).to_string(),
-            false,
-        ),
-        BrowserQaAction::Navigate { url } => (
-            "navigate",
-            url.clone(),
-            "document".into(),
-            serde_json::json!({ "url": url }).to_string(),
-            false,
-        ),
-    };
-    {
-        let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        crate::qa_policy::authorize_agent_action(
-            &conn,
-            &crate::qa_policy::QaActionCheck {
-                session_id,
-                url: target_url,
-                mutating: is_mutating,
-                mutating_authorized: false,
-                touches_auth_or_captcha: false,
-                actor_id: Some(actor_id),
-                action_kind: Some(action_kind.into()),
-                target_selector: Some(target_selector),
-                params_json: Some(params_json),
-                approval_token,
-            },
-        )?;
-    }
-
-    let (state_name, action_name, selector, final_x, final_y, confirmed, status) = match &action {
-        BrowserQaAction::Click { selector } | BrowserQaAction::Fill { selector, .. } => {
-            let action_name = if matches!(action, BrowserQaAction::Click { .. }) {
-                "click"
-            } else {
-                "fill"
-            };
-            let nonce = uuid::Uuid::new_v4().to_string();
-            let script = build_qa_action_script_with_ack(&action, Some(&nonce))?;
-            let (tx, rx) = std::sync::mpsc::channel();
-            app.state::<Browsers>()
-                .qa_acks
-                .lock()
-                .map_err(err)?
-                .insert(nonce.clone(), tx);
-            if let Err(e) = webview.eval(&script) {
-                let _ = app.state::<Browsers>().qa_acks.lock().map(|mut m| m.remove(&nonce));
-                return Err(err(e));
-            }
-            // Do not block the async executor: WKWebView title callbacks must
-            // run while we wait for the page's acknowledgement.
-            let ack = tauri::async_runtime::spawn_blocking(move || {
-                rx.recv_timeout(Duration::from_millis(1500)).ok()
-            }).await.map_err(err)?;
-            let _ = app.state::<Browsers>().qa_acks.lock().map(|mut m| m.remove(&nonce));
-            match ack {
-                Some(QaDomAck { ok: true, x, y, .. }) => {
-                    let rx_coord = x.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(target_x);
-                    let ry_coord = y.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(target_y);
-                    ("clicking", action_name, Some(selector.clone()), rx_coord, ry_coord, true, "confirmed")
-                }
-                Some(QaDomAck { ok: false, error, .. }) => {
-                    return Err(format!(
-                        "browser_qa_dom_failed: {}",
-                        error.unwrap_or_else(|| "dom_action_failed".into())
-                    ));
-                }
-                None => (
-                    "clicking",
-                    action_name,
-                    Some(selector.clone()),
-                    target_x,
-                    target_y,
-                    false,
-                    "dispatched_unconfirmed",
-                ),
-            }
-        }
-        BrowserQaAction::Scroll { .. } => {
-            let nonce = uuid::Uuid::new_v4().to_string();
-            let script = build_qa_action_script_with_ack(&action, Some(&nonce))?;
-            let (tx, rx) = std::sync::mpsc::channel();
-            app.state::<Browsers>()
-                .qa_acks
-                .lock()
-                .map_err(err)?
-                .insert(nonce.clone(), tx);
-            if let Err(e) = webview.eval(&script) {
-                let _ = app.state::<Browsers>().qa_acks.lock().map(|mut m| m.remove(&nonce));
-                return Err(err(e));
-            }
-            // Do not block the async executor: WKWebView title callbacks must
-            // run while we wait for the page's acknowledgement.
-            let ack = tauri::async_runtime::spawn_blocking(move || {
-                rx.recv_timeout(Duration::from_millis(1500)).ok()
-            }).await.map_err(err)?;
-            let _ = app.state::<Browsers>().qa_acks.lock().map(|mut m| m.remove(&nonce));
-            match ack {
-                Some(QaDomAck { ok: true, x, y, .. }) => {
-                    let rx_coord = x.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(target_x);
-                    let ry_coord = y.filter(|v| v.is_finite() && *v >= 0.0).unwrap_or(target_y);
-                    ("moving", "scroll", None, rx_coord, ry_coord, true, "confirmed")
-                }
-                Some(QaDomAck { ok: false, error, .. }) => {
-                    return Err(format!(
-                        "browser_qa_dom_failed: {}",
-                        error.unwrap_or_else(|| "dom_scroll_failed".into())
-                    ));
-                }
-                None => ("moving", "scroll", None, target_x, target_y, false, "dispatched_unconfirmed"),
-            }
-        }
-        BrowserQaAction::Navigate { url } => {
-            let parsed = Url::parse(url).map_err(err)?;
-            if !permitted(&parsed) {
-                return Err("browser_url_forbidden: solo se permiten URLs HTTP/HTTPS válidas".into());
-            }
-            begin(&app, &key, &parsed);
-            webview.navigate(parsed).map_err(err)?;
-            ("moving", "navigate", None, target_x, target_y, false, "dispatched")
-        }
-    };
-    let ev = BrowserQaActionEvent {
-        project: Some(session_project),
-        state: state_name.into(),
-        action: action_name.into(),
-        selector,
-        x: final_x,
-        y: final_y,
-        url: current_url,
-        confirmed,
-        status: status.into(),
-    };
-    let _ = app.emit("browser:qa_action", &ev);
-    Ok(ev)
+    Err("qa_isolated_runtime_required: use browser_qa_start and browser_qa_command".into())
 }
 
 #[cfg(test)]
@@ -788,44 +505,4 @@ mod tests {
         assert!(validate_bookmark("file:///private/secret", "private").is_err());
     }
 
-    #[test]
-    fn qa_script_escapes_selector_and_validates_action() {
-        let click = build_qa_action_script(&BrowserQaAction::Click {
-            selector: r#"button[data-id="save"]"#.into(),
-        })
-        .unwrap();
-        assert!(click.contains(r#"document.querySelector("button[data-id=\"save\"]")"#));
-        assert!(click.contains("el.click()"));
-
-        assert!(build_qa_action_script(&BrowserQaAction::Click { selector: "   ".into() }).is_err());
-        assert!(build_qa_action_script(&BrowserQaAction::Scroll { x: f64::NAN, y: 10.0 }).is_err());
-        assert!(build_qa_action_script(&BrowserQaAction::Navigate { url: "file:///etc/passwd".into() }).is_err());
-        assert!(build_qa_action_script(&BrowserQaAction::Navigate { url: "http://127.0.0.1:3000".into() }).is_ok());
-
-        let ack_script = build_qa_action_script_with_ack(
-            &BrowserQaAction::Click { selector: "#submit".into() },
-            Some("nonce-123"),
-        )
-        .unwrap();
-        assert!(ack_script.contains(QA_ACK_PREFIX));
-        assert!(ack_script.contains("nonce-123"));
-        assert!(ack_script.contains("getBoundingClientRect"));
-
-        let (nonce, ack) = parse_qa_dom_ack(
-            r#"__FILIGRANAS_QA_ACK__:nonce-123:{"ok":true,"x":320,"y":180}"#,
-        )
-        .unwrap();
-        assert_eq!(nonce, "nonce-123");
-        assert!(ack.ok);
-        assert_eq!(ack.x, Some(320.0));
-        assert_eq!(ack.y, Some(180.0));
-
-        let (_, err_ack) = parse_qa_dom_ack(
-            r#"__FILIGRANAS_QA_ACK__:nonce-124:{"ok":false,"error":"qa_selector_not_found"}"#,
-        )
-        .unwrap();
-        assert!(!err_ack.ok);
-        assert_eq!(err_ack.error.as_deref(), Some("qa_selector_not_found"));
-        assert!(parse_qa_dom_ack("Regular page title").is_none());
-    }
 }

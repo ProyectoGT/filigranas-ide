@@ -551,6 +551,11 @@ mockIPC(
       case 'cloudflare_dns_plan_reconcile':
       case 'qa_mutation_grant':
       case 'browser_qa_execute':
+      case 'browser_qa_start':
+      case 'browser_qa_command':
+      case 'browser_qa_finish':
+      case 'browser_qa_stop':
+      case 'browser_qa_capabilities':
       case 'sandbox_exec':
       case 'sandbox_stop':
       case 'sandbox_remove':

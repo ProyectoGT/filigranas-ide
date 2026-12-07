@@ -217,6 +217,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            app.manage(browser::QaRuntimes::default());
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             let profile_lock = match lock_profile(&data_dir) {
@@ -389,6 +390,11 @@ pub fn run() {
             browser::browser_bookmark_remove,
             browser::browser_history_clear,
             browser::browser_qa_execute,
+            browser::qa_runtime::browser_qa_start,
+            browser::qa_runtime::browser_qa_command,
+            browser::qa_runtime::browser_qa_stop,
+            browser::qa_runtime::browser_qa_finish,
+            browser::qa_runtime::browser_qa_capabilities,
             qa_policy::qa_session_open,
             qa_policy::qa_mutation_grant,
             qa_policy::qa_session_control,
@@ -654,6 +660,7 @@ pub fn run() {
                 }
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                browser::qa_runtime::shutdown(app);
                 diag::info("lifecycle", "iniciando cierre ordenado de recursos", serde_json::json!({}));
                 if let Some(state) = app.try_state::<AppState>() {
                     if let Ok(mut w) = state.watcher.lock() {
