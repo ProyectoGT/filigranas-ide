@@ -564,6 +564,7 @@ fn classifier_covers_the_initial_matrix() {
         ("Crea un logotipo para la marca", "logo"),
         ("Haz un efecto de pixel art de explosión", "efectos"),
         ("Estima una regresión con diferencias en diferencias", "estadistica"),
+        ("Implementa el cambio y despliega en staging", "entrega"),
         ("Recomienda hooks y MCP para el repo (claude code setup)", "config_repo"),
     ] {
         assert_eq!(classify(text).map(|c| c.0), Some(kind), "{text}");
