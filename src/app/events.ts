@@ -1,6 +1,7 @@
 // Único propietario de eventos Tauri, diarios de permisos y polling consciente de visibilidad (H2).
 import { startCoordinatorJournal, startPermissionJournal } from '../permissionJournal';
 import { createVisibilityPoller } from '../ui/visibility';
+import { normalizeSessionMsg } from './domain/sessionProtocol';
 import { appActions, appState } from './store';
 import { hhmm } from './domain/formatters';
 import type { SessionStreamPayload } from './ipcTyped';
@@ -46,39 +47,35 @@ export function iniciarDiarios(): Promise<void> {
 
 function handleSessionEvent(payload: SessionStreamPayload): void {
   const sid = String(payload.id);
-  const msg = payload.msg;
-  if (!msg || typeof msg !== 'object') return;
+  const event = normalizeSessionMsg(payload.msg);
 
-  if (msg.type === 'control_request' && typeof msg.request_id === 'string') {
+  if (event.kind === 'permission') {
     appActions.addPendingPermission({
-      requestId: msg.request_id,
+      requestId: event.perm.requestId,
       sessionId: sid,
-      toolName: String(msg.tool_name ?? 'herramienta'),
-      summary: typeof msg.tool_input === 'string' ? msg.tool_input : JSON.stringify(msg.tool_input ?? {}),
+      toolName: event.perm.toolName,
+      summary: event.perm.summary,
       scope: 'once',
       receivedAt: hhmm(),
     });
     return;
   }
 
-  if (msg.type === 'delta' || msg.type === 'assistant_delta' || typeof msg.delta === 'string') {
-    appActions.appendStreamDelta(sid, String(msg.delta ?? msg.text ?? ''));
+  if (event.kind === 'delta') {
+    appActions.appendStreamDelta(sid, event.text);
     return;
   }
 
-  if (msg.type === 'assistant' && typeof msg.text === 'string') {
-    appActions.appendTurn(sid, {
-      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      role: 'agent',
-      author: 'Agente',
-      text: msg.text,
-      timestamp: Date.now(),
-    });
-    appActions.finishStream(sid);
+  if (event.kind === 'assistant_final') {
+    appActions.finalizeAssistantMessage(sid, event.text);
     return;
   }
 
-  if (msg.type === 'result' || msg.type === 'turn_end' || msg.type === 'done') {
+  if (event.kind === 'turn_end') {
+    if (event.reason === 'exit' || event.reason === 'error') {
+      appActions.clearSessionPermissions(sid);
+      if (event.error) appActions.pushToast(event.error, 'error');
+    }
     appActions.finishStream(sid);
   }
 }
@@ -101,10 +98,10 @@ export async function startEventHub(): Promise<() => void> {
       void appActions.loadWorkspace();
     });
     const unlistenTasks = await listen('tasks-changed', () => {
-      if (appState.activeProject) void appActions.selectProject(appState.activeProject);
+      void appActions.refreshTasks();
     });
     const unlistenSessions = await listen('sessions-changed', () => {
-      if (appState.activeProject) void appActions.selectProject(appState.activeProject);
+      void appActions.refreshSessions();
     });
     unlisteners.push(unlistenSession, unlistenWorkspace, unlistenTasks, unlistenSessions);
   } catch {

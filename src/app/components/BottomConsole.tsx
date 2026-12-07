@@ -3,6 +3,8 @@
 // y la zona reservada `EQUIPO` para H3 en modo estricto solo-lectura (`observe_only`).
 import '@xterm/xterm/css/xterm.css';
 import { For, Show, createMemo, onCleanup, type Component } from 'solid-js';
+import { Channel } from '@tauri-apps/api/core';
+import { pty, type PtyEvent } from '../../ipc';
 import type { ConsoleTabId } from '../../ui/store';
 import { ImperativeHost } from '../../ui/components/StreamTurnList';
 import { ConsoleEquipoZone } from '../../ui/components/ConsoleEquipoZone';
@@ -59,25 +61,63 @@ export const BottomConsole: Component = () => {
         const fit = new FitAddon();
         term.loadAddon(fit);
         term.open(el);
+        let ptyId: number | null = null;
+
         const safeFit = () => {
           if (el.clientWidth > 40 && el.clientHeight > 40) {
-            try { fit.fit(); } catch { /* ignorar mientras esté oculto */ }
+            try {
+              fit.fit();
+              if (ptyId !== null) {
+                void pty.resize(ptyId, term.cols, term.rows);
+              }
+            } catch { /* ignorar mientras esté oculto */ }
           }
         };
         const ro = new ResizeObserver(() => safeFit());
         ro.observe(el);
         safeFit();
-        term.writeln('\x1b[1;37mFiligranas Terminal\x1b[0m · Contraluz VI (xterm.js persistente)');
-        term.writeln(`Proyecto: ${appState.activeProject ?? 'sin seleccionar'}`);
-        term.write('$ ');
+
+        if (appState.nativeRuntime && appState.activeProject) {
+          try {
+            const channel = new Channel<PtyEvent>();
+            channel.onmessage = (ev) => {
+              if (ev.kind === 'data') {
+                term.write(ev.data);
+              }
+            };
+            ptyId = await pty.open(
+              appState.activeProject,
+              null,
+              Math.max(20, term.cols),
+              Math.max(5, term.rows),
+              channel,
+            );
+          } catch {
+            ptyId = null;
+          }
+        }
+
+        if (ptyId === null) {
+          term.writeln('\x1b[1;37mFiligranas Terminal\x1b[0m · Contraluz VI (xterm.js persistente)');
+          term.writeln(`Proyecto: ${appState.activeProject ?? 'sin seleccionar'}`);
+          term.write('$ ');
+        }
+
         const onData = term.onData((data) => {
-          if (data === '\r') term.write('\r\n$ ');
-          else if (data === '\x7f') term.write('\b \b');
-          else term.write(data);
+          if (ptyId !== null) {
+            void pty.write(ptyId, data);
+          } else if (data === '\r') {
+            term.write('\r\n$ ');
+          } else if (data === '\x7f') {
+            term.write('\b \b');
+          } else {
+            term.write(data);
+          }
         });
         disposeTerm = () => {
           ro.disconnect();
           onData.dispose();
+          if (ptyId !== null) void pty.close(ptyId);
           term.dispose();
         };
       } catch {
@@ -94,8 +134,10 @@ export const BottomConsole: Component = () => {
   let dragging = false;
   let startY = 0;
   let startH = 240;
+  let cleanupDrag: (() => void) | null = null;
 
   const onResizeStart = (e: PointerEvent) => {
+    cleanupDrag?.();
     dragging = true;
     startY = e.clientY;
     startH = appState.consoleHeightPx;
@@ -105,15 +147,20 @@ export const BottomConsole: Component = () => {
     };
     const onUp = () => {
       dragging = false;
-      window.removeEventListener('pointermove', onMove);
-      window.removeEventListener('pointerup', onUp);
+      cleanupDrag?.();
     };
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    cleanupDrag = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', onUp);
+      cleanupDrag = null;
+    };
   };
 
   onCleanup(() => {
     dragging = false;
+    cleanupDrag?.();
   });
 
   const tabs: { id: ConsoleTabId; label: string; count?: () => number }[] = [

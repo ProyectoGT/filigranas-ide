@@ -29,9 +29,7 @@ function collectRustCommands(): Map<string, string[]> {
             if (colon <= 0) continue;
             const paramName = clean.slice(0, colon).trim();
             const paramType = clean.slice(colon + 1).trim();
-            // Ignorar inyecciones de Tauri (AppHandle, State, Window, WebviewWindow)
             if (/\b(AppHandle|State|Window|WebviewWindow|Runtime)\b/.test(paramType)) continue;
-            // Convertir snake_case de Rust a camelCase (Tauri 2 rename_all = "camelCase")
             const camel = paramName.replace(/_([a-z0-9])/g, (_, ch: string) => ch.toUpperCase());
             params.push(camel);
           }
@@ -45,43 +43,71 @@ function collectRustCommands(): Map<string, string[]> {
   return commands;
 }
 
-test('contratos IPC extremo a extremo: nombres y argumentos de comandos críticos coinciden entre Rust y src/ipc.ts', () => {
+function extractIpcInvokeKeys(ipcSrc: string, cmd: string): string[] | null {
+  const escaped = cmd.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  // Soporta genéricos anidados como invoke<Record<string, unknown>>('cmd', { ... })
+  const re = new RegExp(`invoke(?:<[^()]+>)?\\(\\s*'${escaped}'\\s*(?:,\\s*\\{([\\s\\S]*?)\\})?\\s*\\)`);
+  const match = re.exec(ipcSrc);
+  if (!match) return null;
+  if (!match[1]) return [];
+  const body = match[1];
+  const keys: string[] = [];
+  for (const part of body.split(',')) {
+    const clean = part.trim();
+    if (!clean) continue;
+    const colon = clean.indexOf(':');
+    const key = (colon > 0 ? clean.slice(0, colon) : clean).trim();
+    if (/^[a-zA-Z_$][a-zA-Z0-9_$]*$/.test(key)) {
+      keys.push(key);
+    }
+  }
+  return keys;
+}
+
+test('contratos IPC extremo a extremo: claves reales pasadas por src/ipc.ts coinciden con firmas Rust #[tauri::command]', () => {
   const rustCmds = collectRustCommands();
   const ipcSrc = readFileSync(join(ROOT, 'src', 'ipc.ts'), 'utf8');
 
-  // Verificar comandos clave incluyendo los nuevos contratos H2/H3 y los corregidos en Fase 1
-  const criticalCalls = [
-    { cmd: 'jev_decisions_list', expectedKeys: ['project', 'limit'] },
-    { cmd: 'context_manifests_list', expectedKeys: ['project', 'limit'] },
-    { cmd: 'set_app_icon', expectedKeys: ['dark'] },
-    { cmd: 'update_install', expectedKeys: ['confirmed'] },
-    { cmd: 'quota_wait_schedule', expectedKeys: ['project', 'scope', 'provider', 'reason', 'attempt', 'maxAttempts'] },
-    { cmd: 'brain_decide_inference', expectedKeys: ['project', 'id', 'approve', 'share'] },
-    { cmd: 'session_send', expectedKeys: ['id', 'text', 'effort', 'task', 'attachments', 'expectedEngine', 'blocks'] },
+  const commandsToVerify = [
+    'jev_decisions_list',
+    'context_manifests_list',
+    'set_app_icon',
+    'update_install',
+    'quota_wait_schedule',
+    'brain_decide_inference',
+    'session_send',
+    'session_permission_mode',
+    'services_list',
+    'containers_list',
   ];
 
-  for (const check of criticalCalls) {
-    const rustParams = rustCmds.get(check.cmd);
-    assert.ok(rustParams, `Comando Rust #[tauri::command] no encontrado: ${check.cmd}`);
-    for (const key of check.expectedKeys) {
+  for (const cmd of commandsToVerify) {
+    const rustParams = rustCmds.get(cmd);
+    assert.ok(rustParams, `Comando Rust #[tauri::command] no encontrado: ${cmd}`);
+    const tsKeys = extractIpcInvokeKeys(ipcSrc, cmd);
+    assert.ok(tsKeys !== null, `Falta invoke('${cmd}', ...) en src/ipc.ts`);
+    for (const key of tsKeys) {
       assert.ok(
         rustParams.includes(key),
-        `Parámetro '${key}' en ${check.cmd} no existe en la firma Rust (${rustParams.join(', ')})`,
+        `Clave '${key}' enviada por src/ipc.ts en '${cmd}' no existe en la firma Rust (${rustParams.join(', ')})`,
       );
     }
-    assert.match(ipcSrc, new RegExp(`invoke(?:<[^>]+>)?\\('${check.cmd}'`), `Falta invoke('${check.cmd}') en src/ipc.ts`);
   }
 });
 
-test('AppError tipado: normalizeAppError y safeIpc manejan JSON estructurado, Error y texto plano', async () => {
+test('AppError tipado: normalizeAppError y safeIpc manejan formato Rust "CODE: msg", JSON, Error y texto plano', async () => {
+  const rustDisplay = normalizeAppError('PERMISSION_DENIED: ruta fuera del workspace');
+  assert.equal(rustDisplay.code, 'PERMISSION_DENIED');
+  assert.equal(rustDisplay.message, 'ruta fuera del workspace');
+  assert.equal(rustDisplay.retryable, false);
+
   const structured = normalizeAppError({ code: 'TIMEOUT', message: 'Tiempo agotado', detail: '5s' });
   assert.equal(structured.code, 'TIMEOUT');
   assert.equal(structured.retryable, true);
   assert.equal(structured.detail, '5s');
 
-  const fromJson = normalizeAppError(JSON.stringify({ code: 'PERMISSION_DENIED', message: 'Denegado' }));
-  assert.equal(fromJson.code, 'PERMISSION_DENIED');
-  assert.equal(fromJson.retryable, false);
+  const fromJson = normalizeAppError(JSON.stringify({ code: 'CONFLICT', message: 'Conflicto' }));
+  assert.equal(fromJson.code, 'CONFLICT');
 
   const okRes = await safeIpc(async () => 42);
   assert.deepEqual(okRes, { ok: true, data: 42 });

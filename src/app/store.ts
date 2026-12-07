@@ -57,6 +57,8 @@ import {
 import type { StreamTurnItem } from '../ui/components/StreamTurnList';
 import { createAsyncLoadGuard } from '../ui/asyncGuard';
 import type { JevSurfaceMode } from '../ui/jevContracts';
+import { permissionJournal } from '../permissionJournal';
+import { normalizeSessionMsg, parseHistoryEntry } from './domain/sessionProtocol';
 import type { ComposerChip } from './domain/slashCommands';
 import { hhmm } from './domain/formatters';
 import { safeIpc } from './ipcTyped';
@@ -262,6 +264,7 @@ function createInitialState(): AppState {
 
 const [appState, setAppState] = createStore<AppState>(createInitialState());
 const projectLoadGuard = createAsyncLoadGuard();
+const historyLoadGuard = createAsyncLoadGuard();
 let toastSeq = 0;
 
 function persistPreferences(): void {
@@ -497,8 +500,54 @@ export const appActions = {
     applyThemeToDocument();
   },
 
+  finalizeAssistantMessage(sid: string, text: string) {
+    if (!text) return;
+    const existing = appState.turnsBySession[sid];
+    if (existing && existing.length > 0 && appState.streamingBySession[sid]) {
+      const lastIdx = existing.length - 1;
+      if (existing[lastIdx].role === 'agent') {
+        setAppState('turnsBySession', sid, lastIdx, 'text', text);
+        this.finishStream(sid);
+        return;
+      }
+    }
+    this.appendTurn(sid, {
+      id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      role: 'agent',
+      author: 'Agente',
+      text,
+      timestamp: Date.now(),
+    });
+    this.finishStream(sid);
+  },
+
   finishStream(sid: string) {
     setAppState('streamingBySession', sid, false);
+    applyThemeToDocument();
+    // Despachar el siguiente mensaje encolado si existe
+    const queued = appState.queuedBySession[sid];
+    if (queued && queued.length > 0) {
+      const [next, ...rest] = queued;
+      setAppState('queuedBySession', sid, rest);
+      const num = Number(sid);
+      const engine = appState.sessions[sid]?.engine ?? 'claude';
+      this.appendTurn(sid, {
+        id: `u-q-${Date.now()}`,
+        role: 'user',
+        author: 'Tú',
+        text: next.text,
+        timestamp: Date.now(),
+      });
+      if (Number.isFinite(num)) {
+        void safeIpc(() => sessions.send(num, next.text, 'medium', null, [], engine, null)).then((res) => {
+          if (!res.ok) this.pushToast(`No se pudo enviar mensaje encolado: ${res.error.message}`, 'error');
+        });
+      }
+    }
+  },
+
+  clearSessionPermissions(sid: string) {
+    setAppState('permissionsBySession', sid, []);
     applyThemeToDocument();
   },
 
@@ -515,11 +564,63 @@ export const appActions = {
     const decision = allow ? (scope === 'session' ? 'acceptForSession' : 'accept') : 'decline';
     const res = await safeIpc(() => sessions.respond(requestId, decision as 'accept' | 'acceptForSession' | 'decline'));
     if (res.ok) {
+      permissionJournal.resolved(requestId);
       setAppState('permissionsBySession', sid, (prev) => (prev ?? []).filter((p) => p.requestId !== requestId));
       applyThemeToDocument();
       this.pushToast(allow ? 'Permiso concedido' : 'Permiso denegado', allow ? 'ok' : 'warn');
     } else {
       this.pushToast(res.error.message, 'error');
+    }
+  },
+
+  setSessionModel(sid: string, model: string) {
+    setAppState('modelBySession', sid, model);
+    const numId = Number(sid);
+    if (Number.isFinite(numId)) {
+      void safeIpc(() => sessions.setOption(numId, 'model', model));
+    }
+    this.pushToast(`Modelo fijado: ${model}`, 'ok');
+  },
+
+  async setSessionPermissionMode(sid: string, mode: 'readonly' | 'ask' | 'auto' | 'full') {
+    setAppState('permModeBySession', sid, mode);
+    const numId = Number(sid);
+    if (Number.isFinite(numId)) {
+      const res = await safeIpc(() => sessions.permissionMode(numId, mode, appState.activeProject));
+      if (!res.ok) {
+        this.pushToast(res.error.message, 'error');
+        return;
+      }
+    }
+    this.pushToast(`Permisos de sesión: ${mode}`, 'ok');
+  },
+
+  updateOpenFileContent(content: string) {
+    const current = appState.openFile;
+    if (!current) return;
+    setAppState('openFile', { ...current, content, dirty: true });
+  },
+
+  async refreshTasks() {
+    const project = appState.activeProject;
+    if (!project) return;
+    const flowRes = await safeIpc(() => tasks.flow(project));
+    if (flowRes.ok) {
+      batch(() => {
+        setAppState('tasks', flowRes.data.tasks);
+        setAppState('plans', flowRes.data.plans);
+      });
+    }
+  },
+
+  async refreshSessions() {
+    const project = appState.activeProject;
+    if (!project) return;
+    const sessRes = await safeIpc(() => sessions.list(project));
+    if (sessRes.ok) {
+      const map: Record<string, Session> = {};
+      for (const s of sessRes.data) map[String(s.id)] = s;
+      setAppState('sessions', map);
     }
   },
 
@@ -584,7 +685,15 @@ export const appActions = {
 
   async selectProject(projectPath: string) {
     const token = projectLoadGuard.begin();
-    setAppState('activeProject', projectPath);
+    const changed = appState.activeProject !== projectPath;
+    batch(() => {
+      setAppState('activeProject', projectPath);
+      if (changed) {
+        setAppState('openFile', null);
+        setAppState('activeDiffFile', null);
+        setAppState('activeDiffTexts', null);
+      }
+    });
     persistPreferences();
 
     const [
@@ -657,14 +766,31 @@ export const appActions = {
   async loadSessionHistory(sid: string) {
     const numId = Number(sid);
     if (!Number.isFinite(numId)) return;
+    const token = historyLoadGuard.begin();
+    // Hidratar permisos pendientes del diario sin esperar al historial
+    const pendingFromJournal = permissionJournal.pending(numId);
+    for (const rawPerm of pendingFromJournal) {
+      const norm = normalizeSessionMsg(rawPerm);
+      if (norm.kind === 'permission') {
+        this.addPendingPermission({
+          requestId: norm.perm.requestId,
+          sessionId: sid,
+          toolName: norm.perm.toolName,
+          summary: norm.perm.summary,
+          scope: 'once',
+          receivedAt: hhmm(),
+        });
+      }
+    }
     const res = await safeIpc(() => sessions.history(numId));
-    if (!res.ok) return;
-    const turns: StreamTurnItem[] = (res.data ?? []).map((raw: Record<string, unknown>, idx: number) => ({
-      id: `h-${sid}-${idx}`,
-      role: raw.role === 'user' ? 'user' : raw.role === 'system' ? 'system' : 'agent',
-      author: raw.role === 'user' ? 'Tú' : raw.role === 'system' ? 'Sistema' : 'Agente',
-      text: typeof raw.text === 'string' ? raw.text : typeof raw.content === 'string' ? raw.content : JSON.stringify(raw),
-    }));
+    if (!res.ok || !token.isCurrent()) return;
+    // No pisar turnos en curso si la sesión está haciendo streaming
+    if (appState.streamingBySession[sid]) return;
+    const turns: StreamTurnItem[] = [];
+    for (let idx = 0; idx < (res.data ?? []).length; idx++) {
+      const parsed = parseHistoryEntry(res.data[idx], sid, idx);
+      if (parsed) turns.push(parsed);
+    }
     setAppState('turnsBySession', sid, turns);
   },
 

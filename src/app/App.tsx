@@ -19,6 +19,11 @@ export const App: Component = () => {
     applyThemeToDocument();
 
     const onKeyDown = (e: KeyboardEvent) => {
+      // HALL-117: no secuestrar composición IME ni atajos dentro de Monaco o xterm.js
+      if (e.isComposing || e.keyCode === 229) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('.monaco-editor, .xterm')) return;
+
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();

@@ -1,5 +1,5 @@
 // Capa de errores y eventos IPC tipados de extremo a extremo (H2 · ADR-T03).
-// Normaliza el contrato `AppError` de Rust (`src-tauri/src/error.rs`) y tipa los eventos Tauri.
+// Normaliza el contrato `AppError` de Rust (`src-tauri/src/lib.rs`, formato `"CODE: msg"` y JSON) y tipa los eventos Tauri.
 
 export type AppErrorCode =
   | 'NOT_FOUND'
@@ -47,6 +47,16 @@ export function normalizeAppError(err: unknown): TypedAppError {
     }
   } catch {
     // Texto plano del backend
+  }
+  // Formato Display de Rust `AppError` en `src-tauri/src/lib.rs`: `"CODE: mensaje"`
+  const prefixMatch = /^([A-Z_]{3,24}):\s*(.+)$/.exec(text.trim());
+  if (prefixMatch) {
+    const code = prefixMatch[1] as AppErrorCode;
+    return {
+      code,
+      message: prefixMatch[2].trim(),
+      retryable: code === 'TIMEOUT' || code === 'NETWORK',
+    };
   }
   return {
     code: 'UNKNOWN',

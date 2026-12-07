@@ -19,6 +19,19 @@ export const Sidebar: Component = () => {
     );
   });
 
+  const filteredProjects = createMemo(() => {
+    const q = filter().trim().toLowerCase();
+    const list = appState.projects.filter((p) => !p.archived);
+    if (!q) return list;
+    return list.filter((p) => p.name.toLowerCase().includes(q) || p.path.toLowerCase().includes(q));
+  });
+
+  const filteredPlans = createMemo(() => {
+    const q = filter().trim().toLowerCase();
+    if (!q) return appState.plans;
+    return appState.plans.filter((pl) => pl.title.toLowerCase().includes(q));
+  });
+
   const openSessionIds = createMemo(() => {
     const ids = new Set<string>();
     for (const p of chatPanes(appState.chatLayout.root)) {
@@ -70,7 +83,7 @@ export const Sidebar: Component = () => {
         <Show when={appState.destination === 'inicio'}>
           <div class="sb-section">
             <div class="sb-label">Espacio de trabajo</div>
-            <For each={appState.projects.filter((p) => !p.archived)}>
+            <For each={filteredProjects()}>
               {(proj) => (
                 <button
                   type="button"
@@ -132,7 +145,7 @@ export const Sidebar: Component = () => {
         <Show when={appState.destination === 'actividad'}>
           <div class="sb-section">
             <div class="sb-label">Planes ({appState.plans.length})</div>
-            <For each={appState.plans}>
+            <For each={filteredPlans()}>
               {(plan) => (
                 <div class="sb-row static">
                   <Icon name="activity" size={14} />

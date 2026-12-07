@@ -1,6 +1,6 @@
 // Vista Workbench · Multi-panel (chatPanels.ts), streaming O(1) (StreamTurnList),
 // permisos por sesión, compositor multimodal con cola editable/reordenable y Corredera (Monaco/Diff/Studio/Spec).
-import { For, Show, createMemo, createSignal, type Component } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, type Component } from 'solid-js';
 import { sessions, type ChatAttachment, type MessageBlock } from '../../ipc';
 import type { ChatNode } from '../../chatPanels';
 import { panelElementId } from '../../chatPanels';
@@ -29,6 +29,8 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
   const [editingQueueText, setEditingQueueText] = createSignal('');
   const [permScopes, setPermScopes] = createSignal<Record<string, 'once' | 'session'>>({});
   const [slashOpen, setSlashOpen] = createSignal(false);
+  const [modelPickerOpen, setModelPickerOpen] = createSignal(false);
+  const [permPickerOpen, setPermPickerOpen] = createSignal(false);
 
   const slashSuggestions = createMemo(() => {
     const sid = props.sessionId;
@@ -37,8 +39,14 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
     return getSlashItems(text, {
       sessionId: sid,
       isStreaming: isStreaming(),
-      onOpenModelMenu: () => appActions.pushToast('Selector de modelo abierto', 'info'),
-      onOpenPermMenu: () => appActions.pushToast('Política de permisos abierta', 'info'),
+      onOpenModelMenu: () => {
+        setPermPickerOpen(false);
+        setModelPickerOpen(true);
+      },
+      onOpenPermMenu: () => {
+        setModelPickerOpen(false);
+        setPermPickerOpen(true);
+      },
       onStopStream: () => {
         const num = Number(sid);
         if (Number.isFinite(num)) void sessions.interrupt(num);
@@ -230,7 +238,7 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
                           <pre class="perm-summary mono">{perm.summary}</pre>
                           <div class="perm-controls">
                             <select
-                              id={panelElementId(props.paneKey, 'permscope', isActive())}
+                              id={panelElementId(props.paneKey, `permscope-${perm.requestId}`, isActive())}
                               class="field-input"
                               value={scope()}
                               onChange={(e) =>
@@ -348,6 +356,58 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
 
             {/* Compositor multimodal */}
             <div class="composer-wrap" id={isActive() ? 'composer-box' : undefined}>
+              <Show when={modelPickerOpen()}>
+                <div class="slash-menu" role="dialog" aria-label="Selector de modelo de sesión">
+                  <div class="card-head">
+                    <span class="card-kicker mono">MODELO DE SESIÓN</span>
+                    <button type="button" class="icon-btn" onClick={() => setModelPickerOpen(false)}>×</button>
+                  </div>
+                  <For each={['default', 'claude-sonnet-4-5', 'claude-opus-4-1', 'gpt-5-codex', 'gemini-2.5-pro']}>
+                    {(m) => (
+                      <button
+                        type="button"
+                        class="slash-item"
+                        onClick={() => {
+                          appActions.setSessionModel(sid(), m);
+                          setModelPickerOpen(false);
+                        }}
+                      >
+                        <span class="mono">{m}</span>
+                        <Show when={(appState.modelBySession[sid()] ?? 'default') === m}>
+                          <span class="mono">activo</span>
+                        </Show>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+
+              <Show when={permPickerOpen()}>
+                <div class="slash-menu" role="dialog" aria-label="Política de permisos de sesión">
+                  <div class="card-head">
+                    <span class="card-kicker mono">PERMISOS DE SESIÓN</span>
+                    <button type="button" class="icon-btn" onClick={() => setPermPickerOpen(false)}>×</button>
+                  </div>
+                  <For each={(['readonly', 'ask', 'auto', 'full'] as const)}>
+                    {(mode) => (
+                      <button
+                        type="button"
+                        class="slash-item"
+                        onClick={() => {
+                          void appActions.setSessionPermissionMode(sid(), mode);
+                          setPermPickerOpen(false);
+                        }}
+                      >
+                        <span class="mono">{mode}</span>
+                        <Show when={(appState.permModeBySession[sid()] ?? 'ask') === mode}>
+                          <span class="mono">activo</span>
+                        </Show>
+                      </button>
+                    )}
+                  </For>
+                </div>
+              </Show>
+
               <Show when={slashOpen() && slashSuggestions().length > 0}>
                 <div class="slash-menu" role="listbox" aria-label="Comandos de barra">
                   <For each={slashSuggestions()}>
@@ -514,6 +574,27 @@ const ChatSplitTree: Component<{ node: ChatNode }> = (props) => {
 
 const CorrederaDrawer: Component = () => {
   let monacoInitCount = 0;
+  let fallbackTextarea: HTMLTextAreaElement | null = null;
+  let monacoEditor: { getValue: () => string; setValue: (v: string) => void; dispose: () => void } | null = null;
+  let setEditorLanguage: ((lang: string) => void) | null = null;
+  let syncingFromStore = false;
+
+  // Sincronizar reactivamente el contenido y lenguaje cuando cambia `appState.openFile`
+  createEffect(() => {
+    const file = appState.openFile;
+    const nextVal = file?.content ?? '';
+    const nextLang = file?.language ?? 'plaintext';
+    if (monacoEditor) {
+      if (monacoEditor.getValue() !== nextVal) {
+        syncingFromStore = true;
+        monacoEditor.setValue(nextVal);
+        syncingFromStore = false;
+      }
+      setEditorLanguage?.(nextLang);
+    } else if (fallbackTextarea && fallbackTextarea.value !== nextVal) {
+      fallbackTextarea.value = nextVal;
+    }
+  });
 
   const mountMonaco = (el: HTMLDivElement) => {
     monacoInitCount += 1;
@@ -522,6 +603,10 @@ const CorrederaDrawer: Component = () => {
     textarea.className = 'monaco-fallback mono';
     textarea.setAttribute('aria-label', 'Editor de código');
     textarea.value = appState.openFile?.content ?? '';
+    textarea.addEventListener('input', () => {
+      appActions.updateOpenFileContent(textarea.value);
+    });
+    fallbackTextarea = textarea;
     el.appendChild(textarea);
 
     // Intento lazy de Monaco real; si no está disponible en entorno headless mínimo, conserva el editor ligero.
@@ -537,8 +622,24 @@ const CorrederaDrawer: Component = () => {
           value: appState.openFile?.content ?? '',
           language: monacoMod.languageFor(appState.openFile?.path ?? 'untitled.ts'),
         });
+        monacoEditor = editorHandle;
+        setEditorLanguage = (lang: string) => {
+          const m = editorHandle.getModel();
+          if (m) monacoMod.monaco.editor.setModelLanguage(m, lang);
+        };
+        const changeSub = editorHandle.onDidChangeModelContent(() => {
+          if (!syncingFromStore) {
+            appActions.updateOpenFileContent(editorHandle.getValue());
+          }
+        });
         textarea.remove();
-        disposeEditor = () => editorHandle.dispose();
+        fallbackTextarea = null;
+        disposeEditor = () => {
+          changeSub.dispose();
+          monacoEditor = null;
+          setEditorLanguage = null;
+          editorHandle.dispose();
+        };
       } catch {
         // Mantener editor ligero accesible
       }
@@ -547,6 +648,7 @@ const CorrederaDrawer: Component = () => {
     return () => {
       disposed = true;
       disposeEditor?.();
+      fallbackTextarea = null;
       textarea.remove();
     };
   };

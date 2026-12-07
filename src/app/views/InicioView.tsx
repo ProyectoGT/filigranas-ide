@@ -86,12 +86,14 @@ export const InicioView: Component = () => {
                     type="button"
                     class="btn primary"
                     onClick={() => {
-                      void appActions.selectProject(rec().project);
-                      if (rec().sessionId != null) {
-                        appActions.openSessionInWorkbench(String(rec().sessionId));
-                      } else {
-                        appActions.setDestination('workbench');
-                      }
+                      const target = rec();
+                      void appActions.selectProject(target.project).then(() => {
+                        if (target.sessionId != null) {
+                          appActions.openSessionInWorkbench(String(target.sessionId));
+                        } else {
+                          appActions.setDestination('workbench');
+                        }
+                      });
                     }}
                   >
                     Continuar sesión
