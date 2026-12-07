@@ -4,7 +4,7 @@
 |---|---|
 | Fecha | 2026-12-07 |
 | Rama | `sesion/orquestacion-agentica`, worktree `../filigranas-ide-worktrees/orquestacion-agentica` |
-| Base | `sesion/transformacion-h1` @ `23b7976` (Draft PR #138, último commit comunicado por el agente 1) |
+| Base | `origin/sesion/transformacion-h1` @ `44c81a6` (H1 del agente 1 tras fusionar PR #138 en `66ea54a`, esquema v6). Las mediciones de `23b7976` se conservan como referencia del Incremento 1 |
 | Línea base A | `main` @ `8797ab1` (fusión de H0, PR #137), anterior a toda optimización de H1 |
 | Especificación | [OA v1.0 candidata](./FILIGRANAS_2.0_ESPECIFICACION_ORQUESTACION_AGENTICA.md), §13.4, §14 y §17.2 |
 | Integración | La hace el agente 1. Esta rama no se fusiona ni se publica por su cuenta |
@@ -19,7 +19,7 @@
 | 3. Diario de Jev con el 100 % de las decisiones actuales | **Cumplido** en los cuatro puntos de decisión vigentes | §4 |
 | 4. Manifiesto reproducible (OA-NF-04) | **Cumplido** | `contexto::tests::oa_t14_*`, `capabilities::tests::oa_h1_turn_records_*` |
 | 5. Suite dorada: equivalentes idénticos y deliberados con diff aprobado | **Suite creada.** Los cambios deliberados están listados (§5) y esperan la revisión del usuario | `capabilities::oa_banco::oa_nf_12_*` |
-| 6. Migración v5 probada sobre bases pobladas | **Del agente 1.** OA no añade columnas a la v5 (§7) | `db::host_tests` (agente 1) |
+| 6. Migración probada sobre bases pobladas | **Cumplido por el agente 1 en v6.** OA no añade DDL (§7) | `db::host_tests::h1_oa_nf11_v5_to_v6_populated_upgrade_and_atomic_rollback_on_failure` (agente 1) |
 | 7. Cero regresiones y cero comportamiento operativo nuevo de Jev | **Cumplido.** Jev solo observa y registra en sombra | §8 |
 | 8. Tokens del turno 1 del `builder` frente al gate de H3 (≤ 1.200) | **1.026** (Claude, subsesión, sin extensiones) | §2 |
 
@@ -122,7 +122,7 @@ Un fallo al escribir en el diario se informa y no interrumpe el turno (`jev::dia
 
 Para quitar la reinyección cada 20 turnos sin perder el contexto administrado, el adaptador tiene que avisar cuando el proveedor compacta o reinicia el hilo. Hoy ningún adaptador emite ese evento (`claude.rs`, `codex.rs` y `acp.rs` no lo tratan). Retirar `REFRESH_TURNS` sin ese evento sería un cambio de comportamiento con riesgo de perder políticas tras una compactación. Por eso OA-T15 pasa a OA-H3.2 y depende de un evento de compactación en los adaptadores, que son del agente 1. En H1 el manifiesto ya registra cada entrega como `first_user` o `vigente`.
 
-## 6. Revisión de los cambios del agente 1 en `23b7976`
+## 6. Revisión de los cambios del agente 1 (`23b7976` y `22bab51..44c81a6`)
 
 | Cambio | Conformidad con OA v1.0 | Acción en esta rama |
 |---|---|---|
@@ -131,21 +131,28 @@ Para quitar la reinyección cada 20 turnos sin perder el contexto administrado, 
 | Negación en `classify` | Conforme en la ventana de negación. **Faltaba** la palabra completa (`css` coincidía con «cssom») | Se conserva la ventana, se añade palabra completa con raíces explícitas (`*`) y se excluye «sin embargo» |
 | `routing.rs` por familias | **No conforme.** (1) Partía de que `gpt-6.x` era ficticio, pero el catálogo real de Codex lo contiene. (2) Quitó `fable` del nivel máximo de Claude. (3) Cambió el modelo por defecto de Antigravity (elegía `pro` en el nivel medio). (4) El patrón `codex` coincidiría con `codex-auto-review`, un modelo auxiliar oculto, si `model/list` lo devolviera | Familias reales (`luna`, `sol`, `astra`) con la versión más alta, Fable restaurado y Antigravity con su modelo por defecto. Prueba con el catálogo real más el modelo oculto |
 
+| Esquema v6 (`bda8113`): mismas tablas que v5 más `jev_pins`, `brain_entries.regla`, `sessions.role_v2` y `sessions.especializacion` | Conforme. Las columnas de `jev_decisions` y `context_manifests` son idénticas a las de v5 | Los escritores de OA funcionan sin cambios. Las columnas nuevas quedan sin escribir en H1 (§7) |
+| `autoapprove::evaluate_for_session` (`e6ae5c3`) | Conforme con la petición de OA. Un `sh -c "git commit"` anidado queda fuera del análisis; se revisa en H3 con el alcance por encargo | Ninguna |
+| `delegate.rs` sin ID literal en el ejemplo de `modelo` (`b2507e3`) | Conforme | Se adopta su redacción en lugar de la de OA |
+
 **Corrección de la auditoría:** `HALL-094` partía de que `gpt-6.x` era ficticio. El catálogo de Codex observado el 2026-12-07 incluye `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6-luna` y otros. El problema real era la dependencia de identificadores fijos; se resuelve eligiendo por familia.
 
 ## 7. Migraciones
 
-OA **no añade** columnas a la v5:
+OA **no añade** DDL. Usa la v6 del agente 1 tal como está:
 
-- **`sessions.role_v2` y `sessions.especializacion`:** innecesarias. El rol del catálogo se deriva al leer (`Role::canonical`) y `skill_role` no se toca.
-- **`brain_entries.regla`:** la composición de decisiones de Brain como reglas de nivel 2 es un cambio de comportamiento y pasa a H3.
-- **`jev_pins`:** pasa a v6, como ya indica el Plan Maestro.
-
-La v5 del agente 1 basta para OA-H1. Las pruebas de bases pobladas siguen siendo suyas.
+- **`jev_decisions` y `context_manifests`:** las escribe OA (diario y manifiestos).
+- **`sessions.role_v2` y `sessions.especializacion`:** existen pero quedan a `NULL` en H1. El rol del catálogo se deriva al leer (`Role::canonical`) y `skill_role` no se toca. Se rellenan en H3, cuando el planner persista roles.
+- **`brain_entries.regla`:** existe. La inyección de decisiones de Brain como reglas de nivel 2 es un cambio de comportamiento y pasa a H3.
+- **`jev_pins`:** existe y queda sin uso hasta que Jev tenga fijaciones (H3).
 
 ## 8. Verificación ejecutada en esta rama
 
-- `cargo test --locked --offline`: lib 431 superadas, 0 fallidas y 22 ignoradas; `updater_download` 1 ignorada (en `23b7976` había 419 superadas en la lib).
+Sobre `44c81a6`, con `GIT_DIR`, `GIT_WORK_TREE` y `GIT_INDEX_FILE` sin definir (§11):
+
+- `cargo test --locked --offline`: lib 434 superadas, 0 fallidas y 22 ignoradas; `updater_download` 1 ignorada. La base `44c81a6` tiene 422.
+- Cada uno de los 10 commits de la rama compila y pasa la lib por separado (422 → 423 → 423 → 428 → 428 → 429 → 433 → 434 → 434 → 434).
+- Suite dorada (`oa_nf_12_*`) idéntica tras el rebase: los cambios del agente 1 entre `23b7976` y `44c81a6` no alteran ningún prompt ni decisión del banco.
 - `cargo clippy --locked --offline --all-targets -- -D warnings`: 0 avisos.
 - `pnpm build`: correcto. `pnpm test`: 166 de 166.
 - Jev no cambia ninguna decisión. Lo nuevo corre en `observar` o en `sombra`.
@@ -182,7 +189,22 @@ La verificación con las CLI reales queda pendiente. Exige lanzar sesiones auten
 |---|---|
 | Revisión independiente de esta evidencia y de la rama | Un agente distinto del implementador |
 | Aprobación del usuario del diff de prompts (§5.2) | Usuario |
-| Integración de la rama, pruebas de migración v5 sobre bases pobladas y CI en macOS y Windows | Agente 1 |
-| `autoapprove`: denegar `git commit`, `merge`, `rebase` y reescrituras en subsesiones, también en modo «Control total» (hoy `git commit` se permite en `Full`) | Agente 1 |
-| TypeSafe sin `curl`. Necesita un cliente HTTP en `Cargo.toml` (propiedad del agente 1). Hoy usa el `system_curl` endurecido en H0 | Agente 1 decide; OA lo adapta |
+| Integración de la rama y CI en macOS y Windows | Agente 1 |
+| Ajustes del Plan Maestro: OA-T15 a `G-OA3`, «v6 probada», `role_v2` en H3 y TypeSafe sin `curl` fuera de `G-OA1` (coordinación §6) | Agente 1 |
+| TypeSafe sin `curl`. Necesita un cliente HTTP en `Cargo.toml`. Hoy usa el `system_curl` endurecido en H0 | Agente 1 decide; OA lo adapta |
 | S-OA5 con las CLI reales y la corrección del chat directo (§9.2) | Agente 1 (adaptadores) |
+| Limpiar `GIT_DIR`, `GIT_WORK_TREE` y `GIT_INDEX_FILE` en los ayudantes de pruebas y en `pr::run` (§11) | Agente 1 |
+
+## 11. Incidente durante la verificación por commit
+
+El 2026-12-07 (00:49–00:50, hora de Madrid) la verificación por commit se lanzó con `git rebase -x 'cargo test --lib'`. Git exporta `GIT_DIR` a esas órdenes y las pruebas que crean repositorios temporales (`post_merge.rs`, `git.rs`, `work.rs`, `tasks.rs`, `health.rs`…) operaron sobre el repositorio real:
+
+- `core.bare = true`, identidad `Test` y `commit.gpgsign = false` en `.git/config`.
+- 17 ramas de prueba (`ide/*`, `feat/*`, `otra`) y 16 worktrees registrados en carpetas temporales.
+- El HEAD del worktree OA movido a commits de prueba y `refs/remotes/origin/main` movido localmente.
+
+**Remoto:** sin cambios. El registro de actividad de GitHub no tiene eventos entre las 23:47 y las 23:50 UTC; los `push` de las pruebas no llegaron.
+
+**Reparación:** se restauraron los valores de la configuración, se borraron las ramas y los registros de worktree (comprobado que todos apuntaban a carpetas temporales y que ninguna rama estaba en el remoto), `origin/main` se actualizó con `fetch` y el worktree OA volvió a su rama sin pérdidas. La carpeta principal del usuario no se tocó y sigue en `main`.
+
+**Prevención:** la verificación se repitió con `git checkout` por commit y las variables de Git eliminadas. Queda la petición al agente 1 de la tabla anterior.
