@@ -197,7 +197,7 @@ export const Sidebar: Component = () => {
             <div class="sb-row static"><span class="sb-row-text">Apariencia y Contraluz VI</span></div>
             <div class="sb-row static"><span class="sb-row-text">Espacio de trabajo y Focus</span></div>
             <div class="sb-row static"><span class="sb-row-text">Motores y proveedores</span></div>
-            <div class="sb-row static"><span class="sb-row-text">Jev (solo lectura H2)</span></div>
+            <div class="sb-row static"><span class="sb-row-text">Proveedores y Jev</span></div>
             <div class="sb-row static"><span class="sb-row-text">Diagnóstico y contratos</span></div>
           </div>
         </Show>

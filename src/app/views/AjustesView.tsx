@@ -151,8 +151,9 @@ export const AjustesView: Component = () => {
       status: () => {
         const ok = appState.providersHealth.filter((p) => p.connected).length;
         const total = appState.providersHealth.length;
+        const jevMode = jevOrq()?.modo ?? appState.h3Supervision?.jevAutonomyMode ?? 'off';
         return {
-          text: total > 0 ? `${ok}/${total} conectados · Jev observe_only` : 'Sin comprobar · Jev observe_only',
+          text: total > 0 ? `${ok}/${total} conectados · Jev ${jevMode}` : `Sin comprobar · Jev ${jevMode}`,
           led: total === 0 ? 'off' : ok > 0 ? 'ok' : 'bad',
         };
       },
