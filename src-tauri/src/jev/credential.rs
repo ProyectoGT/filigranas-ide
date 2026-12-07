@@ -185,13 +185,15 @@ fn read_windows(service_name: &str) -> Option<String> {
     }
 }
 
-pub fn read() -> Option<String> {
+pub fn read() -> Option<String> { read_service(SERVICE) }
+
+pub(crate) fn read_service(service: &str) -> Option<String> {
     #[cfg(target_os = "macos")]
-    { read_macos(SERVICE) }
+    { read_macos(service) }
     #[cfg(windows)]
-    { read_windows(SERVICE) }
+    { read_windows(service) }
     #[cfg(not(any(target_os = "macos", windows)))]
-    { None }
+    { let _ = service; None }
 }
 
 /// No shell, environment variable, argument vector or database receives the key.
@@ -288,16 +290,16 @@ pub fn save(key: &str) -> Result<(), String> {
     if key.is_empty() || key.len() > 2048 || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b"-._~+/=".contains(&b)) {
         return Err("Formato de credencial no válido".into());
     }
-    change(Some(key))
+    change_service(SERVICE, Some(key))
 }
-pub fn delete() -> Result<(), String> { change(None) }
-fn change(key: Option<&str>) -> Result<(), String> {
+pub fn delete() -> Result<(), String> { change_service(SERVICE, None) }
+pub(crate) fn change_service(service: &str, key: Option<&str>) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    { write_macos::change(SERVICE,key) }
+    { write_macos::change(service,key) }
     #[cfg(windows)]
-    { write_windows::change(SERVICE,key) }
+    { write_windows::change(service,key) }
     #[cfg(not(any(target_os = "macos", windows)))]
-    { let _ = key; Err("Almacén seguro no disponible en esta plataforma".into()) }
+    { let _ = (service, key); Err("Almacén seguro no disponible en esta plataforma".into()) }
 }
 
 #[cfg(all(test,target_os="macos"))]

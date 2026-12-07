@@ -55,6 +55,19 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     )
 }
 
+/// H4 v8: vincula la acción con su Encargo y hace única cada intención por incidente.
+pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
+    db::add_columns(
+        conn,
+        "automation_actions",
+        &[("encargo_id", "INTEGER"), ("operation", "TEXT"), ("idempotency_key", "TEXT")],
+    )?;
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS automation_actions_idempotency
+           ON automation_actions(root_id, idempotency_key) WHERE idempotency_key IS NOT NULL;",
+    )
+}
+
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AutomationRoot {
