@@ -1,9 +1,11 @@
 import { defineConfig } from 'vite';
+import solid from 'vite-plugin-solid';
 
 const host = process.env.TAURI_DEV_HOST;
 
 // https://v2.tauri.app/start/frontend/vite/
 export default defineConfig({
+  plugins: [solid()],
   clearScreen: false,
   optimizeDeps: { include: ['monaco-editor/editor/common/diff/linesDiffComputers.js'] },
   server: {
