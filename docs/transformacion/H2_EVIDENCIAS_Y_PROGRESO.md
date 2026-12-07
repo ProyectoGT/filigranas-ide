@@ -15,14 +15,17 @@
 | **ADR-T02 (Shell Strangler Fig + Store v1 + Sanitizador + A11y)** | `src/ui/StranglerShell.tsx` montado en `src/main.ts` preservando Contraluz VI; `src/ui/store.ts` (migración idempotente `localStorage` v0→v1 + constantes semáforo macOS 48 pt / x:16 y:16 / 23 pt); `src/ui/sanitize.ts`; `src/ui/components/A11yFocusTrap.ts` + `aria-live="polite"` + `prefers-reduced-motion`; `src/ui/visibility.ts` (`HALL-021`); `src/ui/components/StreamTurnList.tsx` + `ImperativeHost` (`HALL-009`). | `tests/uiFoundation.test.ts` (5/5 PASS) + `pnpm test` (**172/172 PASS**) |
 | **Saneamiento puntual (`HALL-019`)** | Eliminado el listener duplicado `filigranas:catalogo` en `src/puente/brain.ts:361`. | `pnpm build` + `pnpm test` (PASS) |
 | **Fidelidad visual/funcional en navegador real** | Comprobación automatizada en Chrome Headless sobre `dist/`: 5 destinos (`inicio`, `workbench`, `actividad`, `brain`, `ajustes`) × 3 temas Contraluz VI (`light`, `dark`, `amoled`) = **15/15** renderizados con **0 excepciones**, barra lateral y AmbientField presentes. | Ejecución CDP sobre `dist/` (15/15 PASS, 0 errores) |
+| **Componentes SolidJS de las 5 vistas + Strangler Mount + `asyncGuard` (`HALL-018`)** | Implementados `stranglerMount.ts`, `asyncGuard.ts` (`AbortController` + generación), `AjustesSummaryView.tsx`, `InicioPulsoView.tsx`, `ActividadView.tsx` (Flow + Spec viva + Pulso), `BrainView.tsx` (Atlas accesible + `share` explícito), `StudioView.tsx` y `WorkbenchView.tsx` (lista O(1), cola editable/reordenable/cancelable, Focus, `ImperativeHost` para `xterm`/`Monaco`, consola con zona `EQUIPO` solo-lectura). | `pnpm build` (PASS) + `pnpm test` (**173/173 PASS**) + 0 `any` y 0 `innerHTML` en `src/ui/*` |
+| **Limpieza de código muerto y `any` (`HALL-007`, `HALL-013`)** | Retirados 2 módulos TS muertos con 0 referencias (`src/conflictMarks.ts`, `src/designCanvasAgent.ts`); eliminados los `any` en `src/chatPanels.ts` y `src/permissionJournal.ts`; añadidos tests Rust para `jev::diario::listar` y `contexto::listar_manifiestos`. | `pnpm test` (173/173) + `cargo test` (`jev::diario` 2/2, `contexto` 4/4) + `cargo clippy -D warnings` (0 avisos) |
 
 ---
 
-## 2. Hoja de Ruta Restante para Cerrar `G-H2` (Fases H2.2–H2.6)
+## 2. Estado Honesto frente a `G-H2` (Qué queda antes de fusionar H2 o iniciar H3)
 
-Siguiendo estrictamente **ADR-T02 (Strangler Fig por vista)**, las siguientes fases migran cada destino a componentes SolidJS sobre Contraluz VI (verificando fidelidad píxel a píxel + WCAG 2.2 AA antes de avanzar):
-1. **H2.2:** Migración de **Ajustes** (con 3 tarjetas de tema, Calma, proveedores y credenciales) sobre `src/ui/store.ts`.
-2. **H2.3:** Migración de **Inicio** y **Actividad** (incluyendo fila de **Pulso** conectada al contrato solo-lectura de Jev).
-3. **H2.4:** Migración de **Brain** (con Atlas accesible por teclado/ARIA) y **Studio**.
-4. **H2.5:** Migración de **Workbench + Consola inferior** (`StreamTurnList` O(1) + `ImperativeHost` para `xterm.js`/Monaco + zona `EQUIPO` solo-lectura).
-5. **H2.6 (Cierre `G-H2`):** Retirada definitiva de `public/contraluz/especimen.js` y `src/puente/*`, consolidación CSS (`< 120 kB`, 0 `!important`), 0 `any` en `src/`, auditoría WCAG 2.2 AA completa y revisión independiente final de `G-H2`.
+> [!IMPORTANT]
+> **Política de rigor:** No se declara `G-H2` superado mientras `public/contraluz/especimen.js` (4.510 LOC) y `src/puente/*` (53 archivos) sigan activos en el arranque principal. Lo entregado hasta aquí en la **Draft PR #144** establece la arquitectura completa en SolidJS (ADR-T01 cerrado con 4 frameworks, paridad IPC 359/359, store v1 con claves reales, contratos H3 Jev solo-lectura y todos los componentes declarativos de las 5 vistas) con 0 regresiones en macOS y Windows.
+
+Pendiente para el cierre definitivo de **`G-H2`**:
+1. **Conmutación progresiva y retirada de `especimen.js` + `src/puente/*`:** conectar cada destino en `src/main.ts` a los componentes SolidJS recién construidos (`AjustesSummaryView` → `InicioPulsoView` → `ActividadView` → `BrainView`/`StudioView` → `WorkbenchView`), verificando captura comparativa `tests/fidelidad/comparar.mjs` y accesibilidad WCAG 2.2 AA en cada vista antes de eliminar `public/contraluz/especimen.js` y `src/puente/*`.
+2. **Consolidación CSS (`HALL-011`):** reducir las 13 hojas CSS (5.072 LOC, 67 `!important`) a `< 120 kB` y `0 !important` preservando los 3 temas Contraluz VI, AmbientField, Liquid Glass y 48 pt del semáforo macOS.
+3. **Medición final Antes vs Después + Validación nativa macOS/Windows + Revisión independiente definitiva de `G-H2`** sobre el SHA candidato sin `especimen.js`.

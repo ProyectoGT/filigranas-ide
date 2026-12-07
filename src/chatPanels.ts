@@ -36,18 +36,20 @@ export function selectPanelSession(layout: ChatLayout, session: string | null): 
 /** Local storage is untrusted; discard invalid references and duplicate chats. */
 export function restoreChatLayout(value: unknown, sessions: Set<string>, fallback: string | null): ChatLayout {
   const keys = new Set<string>(), used = new Set<string>();
-  const node = (raw: any, depth = 0): ChatNode | null => {
-    if (!raw || typeof raw.key !== 'string' || !/^[\w-]{1,100}$/.test(raw.key) || keys.has(raw.key) || depth > 12) return null;
-    keys.add(raw.key);
-    if (raw.kind === 'chat') {
-      const session = typeof raw.session === 'string' && sessions.has(raw.session) && !used.has(raw.session) ? raw.session : null;
+  const node = (raw: unknown, depth = 0): ChatNode | null => {
+    if (!raw || typeof raw !== 'object') return null;
+    const rec = raw as Record<string, unknown>;
+    if (typeof rec.key !== 'string' || !/^[\w-]{1,100}$/.test(rec.key) || keys.has(rec.key) || depth > 12) return null;
+    keys.add(rec.key);
+    if (rec.kind === 'chat') {
+      const session = typeof rec.session === 'string' && sessions.has(rec.session) && !used.has(rec.session) ? rec.session : null;
       if (session) used.add(session);
-      return { kind: 'chat', key: raw.key, session };
+      return { kind: 'chat', key: rec.key, session };
     }
-    if (raw.kind !== 'split' || !['row', 'column'].includes(raw.direction)) return null;
-    const first = node(raw.first, depth + 1), second = node(raw.second, depth + 1);
+    if (rec.kind !== 'split' || (rec.direction !== 'row' && rec.direction !== 'column')) return null;
+    const first = node(rec.first, depth + 1), second = node(rec.second, depth + 1);
     if (!first || !second) return first ?? second;
-    return { kind: 'split', key: raw.key, direction: raw.direction, ratio: typeof raw.ratio === 'number' && Number.isFinite(raw.ratio) ? Math.min(80, Math.max(20, raw.ratio)) : 50, first, second };
+    return { kind: 'split', key: rec.key, direction: rec.direction, ratio: typeof rec.ratio === 'number' && Number.isFinite(rec.ratio) ? Math.min(80, Math.max(20, rec.ratio)) : 50, first, second };
   };
   const raw = value as any;
   const root = node(raw?.root) ?? { kind: 'chat', key: 'main', session: fallback && sessions.has(fallback) ? fallback : null };

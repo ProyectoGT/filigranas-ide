@@ -141,4 +141,31 @@ mod tests {
         assert_eq!(tier_of("jev"), "T2");
         assert_eq!(tier_of("local"), "T0");
     }
+
+    #[test]
+    fn h2_listar_isolates_project_and_clamps_limit() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        for (proj, reason) in [("/p1", "uno"), ("/p1", "dos"), ("/p2", "otro")] {
+            let d = Decision {
+                kind: "D-SKILL",
+                tier: "T0",
+                mode: "observar",
+                project: proj,
+                run: None,
+                choice: json!([]),
+                alternatives: json!([]),
+                reason: reason.into(),
+                evidence: json!({}),
+                cost_tokens: 0,
+                cost_ms: 0,
+            };
+            registrar(&conn, &d).unwrap();
+        }
+        let rows = listar(&conn, "/p1", 10).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].reason, "dos");
+        assert_eq!(rows[1].reason, "uno");
+        let clamped = listar(&conn, "/p1", 0).unwrap();
+        assert_eq!(clamped.len(), 1, "limit=0 se acota al mínimo 1");
+    }
 }

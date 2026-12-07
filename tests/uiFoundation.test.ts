@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { escapeHtml, sanitizeUrl, safeText } from '../src/ui/sanitize.ts';
+import { createAsyncLoadGuard } from '../src/ui/asyncGuard.ts';
 import { createVisibilityPoller } from '../src/ui/visibility.ts';
 import { buildConsoleEquipoZone, projectDecisionsToPulso } from '../src/ui/jevContracts.ts';
 import {
@@ -126,4 +127,20 @@ test('H2 visibility poller (HALL-021): pausa setInterval cuando el documento est
   poller.stop();
   assert.equal(poller.isRunning(), false);
   assert.equal(listener, null, 'debe retirar el listener visibilitychange al detener');
+});
+
+test('H2 asyncLoadGuard (HALL-018): aborta cargas obsoletas al navegar rápido entre vistas/proyectos', () => {
+  const guard = createAsyncLoadGuard();
+  const t1 = guard.begin();
+  assert.equal(t1.isCurrent(), true);
+  assert.equal(t1.signal.aborted, false);
+
+  const t2 = guard.begin();
+  assert.equal(t1.isCurrent(), false, 'la carga anterior queda invalidada');
+  assert.equal(t1.signal.aborted, true, 'la carga anterior recibe abort');
+  assert.equal(t2.isCurrent(), true);
+
+  guard.cancel();
+  assert.equal(t2.isCurrent(), false);
+  assert.equal(t2.signal.aborted, true);
 });

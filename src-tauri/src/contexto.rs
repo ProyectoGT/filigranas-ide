@@ -274,4 +274,20 @@ mod tests {
         assert_eq!(changed, ["S5:implement"]);
         for _ in 0..100 { assert_eq!(build("v1").hash_total(), a.hash_total()); }
     }
+
+    #[test]
+    fn h2_listar_manifiestos_isolates_project_and_clamps_limit() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        for (run, proj) in [(1, "/p1"), (2, "/p1"), (3, "/p2")] {
+            let mut m = Manifiesto::nuevo("claude");
+            m.entrega = "system+first_user".into();
+            m.agregar("system", &sistema("claude", Sesion::Directa, "A"));
+            m.guardar(&conn, run, proj).unwrap();
+        }
+        let rows = listar_manifiestos(&conn, "/p1", 50).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].run_id, Some(2));
+        assert_eq!(rows[1].run_id, Some(1));
+        assert_eq!(listar_manifiestos(&conn, "/p1", 0).unwrap().len(), 1);
+    }
 }
