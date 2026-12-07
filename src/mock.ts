@@ -1025,7 +1025,7 @@ mockIPC(
       case 'h3_runtime_supervision_snapshot':
         return {
           project: a.project ?? `${ROOT}/bitacola`,
-          jevAutonomyMode: 'observe_only',
+          jevAutonomyMode: 'off',
           sandbox: { available: false, backend: null, version: null, dockerEngineDetected: true, fallbackForbidden: true, reason: 'sbx_missing_docker_engine_fallback_forbidden' },
           budget: {
             project: a.project ?? `${ROOT}/bitacola`,
@@ -1044,6 +1044,23 @@ mockIPC(
           activeEnvelopes: 0,
           blockedEnvelopes: 0,
         };
+      case 'jev_orquestacion_estado':
+        return { modo: 'off', t1: false, t1_congelado: false, exploracion_autorizada: false };
+      case 'jev_orquestacion_fijar':
+      case 'jev_aprendizaje_congelar':
+        return null;
+      case 'jev_fijaciones_listar':
+        return [];
+      case 'jev_fijacion_crear':
+        return 'pin-mock-1';
+      case 'jev_fijacion_levantar':
+        return true;
+      case 'jev_aprendizaje_exportar':
+        return { schema: 'jev.ledger.v1', outcomes: [] };
+      case 'jev_aprendizaje_olvidar':
+        return 0;
+      case 'jev_plan_previsualizar':
+        return { receta: 'directa', riesgo: 'low', decisiones: [] };
       case 'pr_draft':
         return {
           branch: mockWorks.get(a.path)?.branch ?? 'feat/autonomia',

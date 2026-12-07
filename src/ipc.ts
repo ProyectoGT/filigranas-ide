@@ -2233,3 +2233,40 @@ export const h3Admission = {
   supervisionSnapshot: (project: string) =>
     invoke<RuntimeSupervisionSnapshot>('h3_runtime_supervision_snapshot', { project }),
 };
+
+
+// ═══ H3 / OA-H3 · Comandos de control de Jev (jev::mando, T-1) ═══
+export type JevOrchestrationState = {
+  modo: 'off' | 'sombra' | 'on';
+  t1: boolean;
+  t1_congelado: boolean;
+  exploracion_autorizada: boolean;
+};
+
+export type JevPinRecord = {
+  pin_id: string;
+  scope_kind: 'global' | 'project' | 'objective' | 'encargo';
+  scope_key: string;
+  target_kind: string;
+  value_json: string;
+  reason: string;
+  active: boolean;
+};
+
+export const jevMando = {
+  estado: (project: string) => invoke<JevOrchestrationState>('jev_orquestacion_estado', { project }),
+  fijarModo: (project: string, modo: 'off' | 'sombra' | 'on') =>
+    invoke<void>('jev_orquestacion_fijar', { project, modo }),
+  listarFijaciones: (project: string) => invoke<JevPinRecord[]>('jev_fijaciones_listar', { project }),
+  crearFijacion: (project: string, fijacion: JevPinRecord) =>
+    invoke<string>('jev_fijacion_crear', { project, fijacion }),
+  levantarFijacion: (pinId: string) => invoke<boolean>('jev_fijacion_levantar', { pinId }),
+  exportarAprendizaje: (project?: string | null) =>
+    invoke<Record<string, unknown>>('jev_aprendizaje_exportar', { project: project ?? null }),
+  olvidarAprendizaje: (olvido: Record<string, unknown>) =>
+    invoke<number>('jev_aprendizaje_olvidar', { olvido }),
+  congelarAprendizaje: (project: string, congelar: boolean) =>
+    invoke<void>('jev_aprendizaje_congelar', { project, congelar }),
+  previsualizarPlan: (project: string, objetivo: string, tipo?: string | null) =>
+    invoke<Record<string, unknown>>('jev_plan_previsualizar', { project, objetivo, tipo: tipo ?? null }),
+};

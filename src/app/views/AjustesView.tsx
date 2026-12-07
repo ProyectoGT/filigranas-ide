@@ -2,8 +2,10 @@
 // Ordenados por alcance (Tú · Agentes · Proyecto · Conexiones · Sistema),
 // búsqueda con sinónimos, tablero Resumen con LCDs y accesos rápidos,
 // Calma en Movimiento y sonido, Ritmo + atajo de Focus reasignable en Workspace y teclado.
-import { For, Match, Show, Switch, createMemo, createSignal, onCleanup, type Component } from 'solid-js';
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, onCleanup, type Component } from 'solid-js';
+import { jevMando, type JevOrchestrationState, type JevPinRecord } from '../../ipc';
 import type { ThemeId } from '../../ui/store';
+import { safeIpc } from '../ipcTyped';
 import { appActions, appState, type FocusShortcut, type SettingsCatId, type TempoPref } from '../store';
 import { Icon, ProviderLogo, type IconName } from '../components/Icons';
 
@@ -55,6 +57,25 @@ function formatShortcut(k: FocusShortcut): string {
 export const AjustesView: Component = () => {
   const [capturingFocusKey, setCapturingFocusKey] = createSignal(false);
   const [newIdea, setNewIdea] = createSignal('');
+  const [jevOrq, setJevOrq] = createSignal<JevOrchestrationState | null>(null);
+  const [jevPins, setJevPins] = createSignal<JevPinRecord[]>([]);
+
+  const refreshJevOrq = async () => {
+    const project = appState.activeProject;
+    if (!project) return;
+    const [stRes, pinsRes] = await Promise.all([
+      safeIpc(() => jevMando.estado(project)),
+      safeIpc(() => jevMando.listarFijaciones(project)),
+    ]);
+    if (stRes.ok) setJevOrq(stRes.data);
+    if (pinsRes.ok) setJevPins(pinsRes.data);
+  };
+
+  createEffect(() => {
+    if (appState.settingsCat === 'proveedores' && appState.activeProject) {
+      void refreshJevOrq();
+    }
+  });
 
   const activeProjectName = createMemo(
     () => appState.projects.find((p) => p.path === appState.activeProject)?.name ?? 'este proyecto',
@@ -614,10 +635,86 @@ export const AjustesView: Component = () => {
                   )}
                 </For>
                 <div class="card">
-                  <div class="card-kicker mono">JEV · MODO {appState.jevMode.toUpperCase()}</div>
-                  <p class="muted" style={{ margin: '6px 0 0', 'font-size': '12px' }}>
-                    Superficie preparada para H3 en modo estrictamente pasivo (solo observación).
+                  <div class="card-kicker mono">
+                    JEV · ORQUESTACIÓN POR PROYECTO ({(jevOrq()?.modo ?? appState.h3Supervision?.jevAutonomyMode ?? 'off').toUpperCase()})
+                  </div>
+                  <p class="muted" style={{ margin: '6px 0 10px', 'font-size': '12px' }}>
+                    Por defecto desactivada (`off`). `sombra` registra decisiones sin alterar el turno; `on` aplica el plan por proyecto, siempre subordinado al runtime.
                   </p>
+                  <div style={{ display: 'flex', gap: '8px', 'flex-wrap': 'wrap', 'align-items': 'center' }}>
+                    <div class="seg" role="radiogroup" aria-label="Modo de orquestación Jev">
+                      {(['off', 'sombra', 'on'] as const).map((m) => (
+                        <button
+                          type="button"
+                          class={(jevOrq()?.modo ?? 'off') === m ? 'on' : ''}
+                          onClick={async () => {
+                            const proj = appState.activeProject;
+                            if (!proj) return;
+                            const res = await safeIpc(() => jevMando.fijarModo(proj, m));
+                            if (res.ok) {
+                              await refreshJevOrq();
+                              appActions.pushToast(`Orquestación Jev (${activeProjectName()}): ${m}`, 'ok');
+                            } else {
+                              appActions.pushToast(res.error.message, 'error');
+                            }
+                          }}
+                        >
+                          {m}
+                        </button>
+                      ))}
+                    </div>
+                    <button
+                      type="button"
+                      class="btn sm"
+                      onClick={async () => {
+                        const proj = appState.activeProject;
+                        if (!proj) return;
+                        const next = !(jevOrq()?.t1_congelado ?? false);
+                        const res = await safeIpc(() => jevMando.congelarAprendizaje(proj, next));
+                        if (res.ok) {
+                          await refreshJevOrq();
+                          appActions.pushToast(next ? 'Aprendizaje T1 congelado' : 'Aprendizaje T1 descongelado', 'info');
+                        }
+                      }}
+                    >
+                      {jevOrq()?.t1_congelado ? 'Descongelar T1' : 'Congelar T1'}
+                    </button>
+                    <button
+                      type="button"
+                      class="btn sm"
+                      onClick={async () => {
+                        const proj = appState.activeProject;
+                        if (!proj) return;
+                        const res = await safeIpc(() => jevMando.olvidarAprendizaje({ Proyecto: { project: proj } }));
+                        if (res.ok) appActions.pushToast(`Olvidados ${res.data} registros del proyecto`, 'info');
+                      }}
+                    >
+                      Olvidar proyecto
+                    </button>
+                  </div>
+                  <Show when={jevPins().length > 0}>
+                    <div style={{ 'margin-top': '10px', display: 'grid', gap: '4px' }}>
+                      <span class="mono muted" style={{ 'font-size': '10px' }}>FIJACIONES ACTIVAS ({jevPins().length})</span>
+                      <For each={jevPins()}>
+                        {(pin) => (
+                          <div style={{ display: 'flex', 'align-items': 'center', gap: '8px', 'font-size': '11.5px' }}>
+                            <span class="mono">{pin.target_kind}</span>
+                            <span class="muted" style={{ flex: 1 }}>{pin.value_json}</span>
+                            <button
+                              type="button"
+                              class="btn sm"
+                              onClick={async () => {
+                                await safeIpc(() => jevMando.levantarFijacion(pin.pin_id));
+                                await refreshJevOrq();
+                              }}
+                            >
+                              Quitar
+                            </button>
+                          </div>
+                        )}
+                      </For>
+                    </div>
+                  </Show>
                 </div>
               </div>
             </Match>
