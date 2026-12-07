@@ -23,6 +23,8 @@ pub struct Fase {
     pub fusionable_con: Option<String>,
     #[serde(default)]
     pub requiere_aprobacion: bool,
+    /// Operación de `integrations` que ejecuta el runtime en esta fase, sin agente.
+    pub operacion: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -84,6 +86,9 @@ mod tests {
             for f in &r.fases {
                 assert!(roles.contains(&f.rol.as_str()), "{}:{} rol {}", r.id, f.id, f.rol);
                 for d in &f.depende { assert!(r.fases.iter().any(|x| &x.id == d), "{}:{} depende de {d}", r.id, f.id); }
+            }
+            for op in r.fases.iter().filter_map(|f| f.operacion.as_deref()) {
+                assert!(!op.contains("prod"), "{}: Jev no propone producción", r.id);
             }
             // Las comprobaciones critical siempre piden aprobación del usuario (§9.3).
             assert!(r.comprobaciones["critical"].iter().any(|x| x == "aprobacion_usuario"), "{}", r.id);

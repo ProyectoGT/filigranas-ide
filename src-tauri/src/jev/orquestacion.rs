@@ -108,7 +108,9 @@ pub fn entorno_de(conn: &Connection, project: &str, engine: &str, huella: &[&str
         Proveedor { id: p.id.to_string(), sano, cuota }
     }).collect();
     Entorno { proveedores, actual: Some(engine.to_string()), huella: huella.iter().map(|s| s.to_string()).collect(),
-        fijaciones: fijaciones::cargar(conn, project, None, None).unwrap_or_default(), ..Default::default() }
+        fijaciones: fijaciones::cargar(conn, project, None, None).unwrap_or_default(),
+        operaciones: crate::integrations::registry().filter(|c| crate::integrations::operations::enabled_for_jev(conn, project, *c))
+            .flat_map(|c| c.capabilities()).map(|o| o.id.to_string()).collect(), ..Default::default() }
 }
 
 /// Historia observable de los turnos anteriores de la sesión para el supervisor.
