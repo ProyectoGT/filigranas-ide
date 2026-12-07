@@ -62,6 +62,7 @@ http::send(&Policy, Request) -> Result<Response, HttpError>       // HttpError: 
 Policy::public(&["api.cloudflare.com"]) / Policy::self_hosted()   // campos públicos: timeout, max_response…
 Request::get(url) / post(url) / new(Method::PUT, url) .bearer(&secret) .secret_header("x-api-key", &secret) .header(..) .json(&v) .body(tipo, bytes)
 Response { status, headers, body } .verdict() -> Accepted | Rejected | Uncertain, .json(), .header("retry-after")
+http::pinned_addresses(url, &Policy) -> Result<Vec<SocketAddr>, HttpError> // conexión propia sin segunda resolución
 http::validate_url(url, &Policy)                                  // al guardar un vínculo
 
 // secrets.rs: elemento «Filigranas IDE/<integración>/<nombre>» del llavero
@@ -76,6 +77,12 @@ Secret::new(&str) -> CmdResult<Secret>                            // ASCII visib
 - Los secretos van por destino: `secrets::read("cloudflare", connection_id)`.
 - `reconcile` devuelve `Failed` solo si el destino confirma que el efecto no existe ni puede aparecer después; ante la duda, `Uncertain`.
 - Una mutación con `HttpError::Uncertain` o `Verdict::Uncertain` devuelve `Outcome::Uncertain`; `Blocked` y `NotSent` devuelven `Outcome::Failed`.
+
+### Una sola reserva por efecto externo
+
+- Entrada por Jev o el recorrido (`execute`): reserva el dispatcher y pasa `Invocation::action_id`. El módulo no llama a `reserve_action` ni a `reconcile_action`. Antes del efecto ejecuta `ctx.db(|conn| call.check_reservation(conn))?`, que exige la acción en curso con el mismo proyecto, encargo, operación, destino, SHA y datos (`input`, donde va el id del plan), sin pausa, cancelación ni revocación. Si falla, devuelve `Outcome::Failed`.
+- Entrada manual por IPC: el módulo reserva con `automation::reserve_action`.
+- Quien reserva, reconcilia. Se aplica a las seis integraciones; QA y sandbox solo si su ejecución reserva en `automation`.
 
 ### Sandbox y lanzamiento (H4.0 ↔ H4.1)
 

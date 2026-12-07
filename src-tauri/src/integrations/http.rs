@@ -284,6 +284,12 @@ fn resolve(raw: &str, policy: &Policy, resolver: Resolver) -> Result<Target, Htt
     Ok(Target { url, host, addrs })
 }
 
+/// Direcciones ya validadas de un destino, para quien abre su propia conexión (proxy `CONNECT`
+/// de Browser QA). Hay que conectar a ellas, sin volver a resolver el nombre.
+pub fn pinned_addresses(raw: &str, policy: &Policy) -> Result<Vec<SocketAddr>, HttpError> {
+    resolve(raw, policy, system_resolver).map(|target| target.addrs)
+}
+
 /// Bloquea el hilo actual; DNS y petición tienen plazo. Llámalo sin el mutex de la base tomado.
 pub fn send(policy: &Policy, request: Request) -> Result<Response, HttpError> {
     send_with(policy, request, system_resolver)
@@ -429,6 +435,16 @@ mod tests {
         assert!(matches!(send("https://panel.example.test/", loopback), HttpError::Blocked(_)));
         assert!(matches!(send("http://localhost/", public), HttpError::Blocked(_)));
         assert!(matches!(send("https://panel.example.test/", missing), HttpError::NotSent(_)));
+    }
+
+    #[test]
+    fn pinned_addresses_returns_only_validated_destinations() {
+        let policy = Policy::public(&[]);
+        assert_eq!(pinned_addresses("https://93.184.216.34/", &policy), Ok(vec![SocketAddr::from(([93, 184, 216, 34], 443))]));
+        for url in ["https://localhost/", "https://10.0.0.5/", "https://169.254.169.254/", "http://93.184.216.34/"] {
+            assert!(matches!(pinned_addresses(url, &policy), Err(HttpError::Blocked(_))), "{url}");
+        }
+        assert!(pinned_addresses("http://localhost:3000/", &local()).unwrap().iter().all(|a| a.ip().is_loopback() && a.port() == 3000));
     }
 
     /// El nombre no existe en DNS: solo se llega si se usa la dirección validada.
