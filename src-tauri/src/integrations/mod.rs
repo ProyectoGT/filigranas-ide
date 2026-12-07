@@ -147,7 +147,7 @@ pub fn registry() -> impl Iterator<Item = &'static dyn ExternalCapability> {
         // H4.3 browser_qa
         None,
         // H4.4 github
-        None,
+        Some(&crate::delivery::CAPABILITY),
         // H4.5 dokploy
         None,
         // H4.6 cloudflare
