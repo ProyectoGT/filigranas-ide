@@ -9,15 +9,55 @@ use std::time::Duration;
 /// Plazo de una actualización (descarga incluida).
 pub(crate) const UPDATE_LIMIT: Duration = Duration::from_secs(300);
 
+/// Variables de entorno de Git que pueden desviar un subproceso hacia el repositorio padre
+/// (por ejemplo cuando `cargo test` o la app se ejecutan desde un hook o worktree con `GIT_DIR`).
+const GIT_INHERITED_REPO_VARS: [&str; 16] = [
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+    "GIT_PREFIX",
+    "GIT_SUPER_PREFIX",
+    "GIT_QUARANTINE_PATH",
+    "GIT_CONFIG",
+    "GIT_CONFIG_PARAMETERS",
+    "GIT_CONFIG_COUNT",
+    "GIT_NAMESPACE",
+    "GIT_GRAFT_FILE",
+    "GIT_REPLACE_REF_BASE",
+    "GIT_SHALLOW_FILE",
+];
+
+fn is_git_program(program: &OsStr) -> bool {
+    let raw = program.to_string_lossy();
+    let base = raw.rsplit(['/', '\\']).next().unwrap_or(&raw).to_ascii_lowercase();
+    matches!(base.as_str(), "git" | "git.exe" | "git.cmd" | "git.bat")
+}
+
 /// Punto único para crear un proceso hijo (`clippy.toml` prohíbe
 /// `Command::new` fuera de aquí). La build de release de Windows no tiene
 /// consola: sin `CREATE_NO_WINDOW`, cada hijo de consola abriría su ventana.
 /// `creation_flags` sustituye el valor: quien lo cambie debe conservar este.
 /// Los terminales integrados usan `portable-pty` y no pasan por aquí.
 pub(crate) fn command(program: impl AsRef<OsStr>) -> Command {
+    let program = program.as_ref();
     #[allow(clippy::disallowed_methods)]
-    #[cfg_attr(not(windows), allow(unused_mut))]
     let mut command = Command::new(program);
+    if is_git_program(program) {
+        for var in GIT_INHERITED_REPO_VARS {
+            command.env_remove(var);
+        }
+        #[cfg(test)]
+        {
+            command.env("GIT_CONFIG_NOSYSTEM", "1");
+            #[cfg(windows)]
+            command.env("GIT_CONFIG_GLOBAL", "NUL");
+            #[cfg(not(windows))]
+            command.env("GIT_CONFIG_GLOBAL", "/dev/null");
+        }
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -269,5 +309,76 @@ mod tests {
         } else {
             assert!(out.status.success() && text.contains("console_window=false"), "{text}");
         }
+    }
+
+    /// Regresión H1: aunque el proceso padre herede `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,
+    /// `GIT_COMMON_DIR` y `GIT_CONFIG_PARAMETERS` apuntando a un repositorio principal (como ocurre
+    /// dentro de un hook de Git), `cli::command("git")` los elimina y aísla la configuración para que
+    /// los tests nunca muten el repositorio principal, sus ramas, worktrees ni `.git/config`.
+    #[test]
+    fn h1_git_command_isolates_inherited_git_env_and_never_modifies_parent_repo() {
+        const CHILD_TEMP: &str = "FILIGRANAS_GIT_ISOLATION_TEMP_REPO";
+        if let Ok(temp_repo) = std::env::var(CHILD_TEMP) {
+            let dir = std::path::PathBuf::from(temp_repo);
+            let run = |args: &[&str]| {
+                let out = command("git").args(args).current_dir(&dir).output().unwrap();
+                assert!(out.status.success(), "git {args:?} falló: {}", String::from_utf8_lossy(&out.stderr));
+            };
+            run(&["init", "-q", "-b", "temp-main"]);
+            run(&["config", "user.name", "TempBot"]);
+            run(&["config", "user.email", "temp@example.invalid"]);
+            std::fs::write(dir.join("archivo.txt"), "aislado\n").unwrap();
+            run(&["add", "archivo.txt"]);
+            run(&["commit", "-q", "-m", "commit en repo temporal"]);
+            run(&["branch", "rama-temporal-contaminante"]);
+            let wt = dir.join("wt-temporal");
+            run(&["worktree", "add", "-q", "-b", "rama-wt", wt.to_str().unwrap()]);
+            return;
+        }
+
+        let base = std::env::temp_dir().join(format!("filigranas-git-iso-{}", uuid::Uuid::new_v4()));
+        let parent = base.join("parent");
+        let temp = base.join("temp");
+        std::fs::create_dir_all(&parent).unwrap();
+        std::fs::create_dir_all(&temp).unwrap();
+
+        let run_parent = |args: &[&str]| -> String {
+            let out = command("git").args(args).current_dir(&parent).output().unwrap();
+            assert!(out.status.success(), "git parent {args:?} falló: {}", String::from_utf8_lossy(&out.stderr));
+            String::from_utf8_lossy(&out.stdout).trim().to_string()
+        };
+        run_parent(&["init", "-q", "-b", "main"]);
+        run_parent(&["config", "user.name", "ParentUser"]);
+        run_parent(&["config", "user.email", "parent@example.invalid"]);
+        std::fs::write(parent.join("README.md"), "principal\n").unwrap();
+        run_parent(&["add", "README.md"]);
+        run_parent(&["commit", "-q", "-m", "inicial"]);
+
+        let head_before = run_parent(&["rev-parse", "HEAD"]);
+        let branches_before = run_parent(&["branch", "--list"]);
+        let worktrees_before = run_parent(&["worktree", "list", "--porcelain"]);
+        let config_before = std::fs::read_to_string(parent.join(".git/config")).unwrap();
+
+        // Relanza este test en un subproceso con variables GIT_* envenenadas apuntando a `parent`.
+        let mut child = command(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", "cli::tests::h1_git_command_isolates_inherited_git_env_and_never_modifies_parent_repo", "--nocapture"])
+            .env(CHILD_TEMP, &temp)
+            .env("GIT_DIR", parent.join(".git"))
+            .env("GIT_WORK_TREE", &parent)
+            .env("GIT_INDEX_FILE", parent.join(".git/index"))
+            .env("GIT_COMMON_DIR", parent.join(".git"))
+            .env("GIT_CONFIG_PARAMETERS", "'user.name=Poisoned'");
+        let out = child.output().unwrap();
+        assert!(out.status.success(), "subproceso falló:\n{}\n{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+
+        assert_eq!(run_parent(&["rev-parse", "HEAD"]), head_before, "HEAD del repo principal mutado");
+        assert_eq!(run_parent(&["branch", "--list"]), branches_before, "ramas del repo principal mutadas");
+        assert_eq!(run_parent(&["worktree", "list", "--porcelain"]), worktrees_before, "worktrees del repo principal mutados");
+        assert_eq!(run_parent(&["status", "--porcelain"]), "", "árbol del repo principal ensuciado");
+        assert_eq!(std::fs::read_to_string(parent.join(".git/config")).unwrap(), config_before, ".git/config del repo principal mutado");
+        assert!(temp.join(".git").exists(), "el repo temporal debe haberse creado de forma aislada");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
