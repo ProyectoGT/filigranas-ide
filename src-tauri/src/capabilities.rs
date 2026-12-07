@@ -1693,3 +1693,5 @@ pub fn personal_config(conn: &Connection) -> String {
 mod tests;
 #[cfg(test)]
 mod oa_banco;
+#[cfg(test)]
+mod oa_banco_h3;
