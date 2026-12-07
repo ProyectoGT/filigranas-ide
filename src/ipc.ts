@@ -2113,17 +2113,24 @@ export const jevDecisionsList = (project: string, limit?: number) =>
 export const contextManifestsList = (project: string, limit?: number) =>
   invoke<ContextManifestRecord[]>('context_manifests_list', { project, limit: limit ?? null });
 
-export const setAppIcon = (variant: string) => invoke<void>('set_app_icon', { variant });
+export const setAppIcon = (dark: boolean) => invoke<void>('set_app_icon', { dark });
 
 export const updateStatus = () => invoke<Record<string, unknown>>('update_status');
 export const updateCheck = (selected?: string | null) => invoke<Record<string, unknown>>('update_check', { selected: selected ?? null });
 export const updateDownload = () => invoke<Record<string, unknown>>('update_download');
 export const updateBlockers = () => invoke<string[]>('update_blockers');
-export const updateInstall = () => invoke<void>('update_install');
+export const updateInstall = (confirmed: boolean) => invoke<void>('update_install', { confirmed });
 
 export const projectClone = (address: string) => invoke<Workspace>('project_clone', { address });
 
-export const quotaWaitSchedule = (input: Record<string, unknown>) => invoke<Record<string, unknown>>('quota_wait_schedule', { input });
+export const quotaWaitSchedule = (
+  project: string,
+  scope: string,
+  provider: string,
+  reason: Record<string, unknown>,
+  attempt?: number | null,
+  maxAttempts?: number | null,
+) => invoke<Record<string, unknown>>('quota_wait_schedule', { project, scope, provider, reason, attempt: attempt ?? null, maxAttempts: maxAttempts ?? null });
 export const quotaWaitComplete = (id: number, status: string) => invoke<Record<string, unknown>>('quota_wait_complete', { id, status });
 export const automationReserve = (req: Record<string, unknown>) => invoke<Record<string, unknown>>('automation_reserve', { req });
 

@@ -30,11 +30,11 @@ test('H2 sanitize: escapa HTML y bloquea URLs peligrosas (javascript:, data:)', 
   assert.equal(safeText('hola\0mundo', 6), 'holamu…');
 });
 
-test('H2 store: migración idempotente localStorage v0 -> v1 conserva tema, calma y borradores', () => {
+test('H2 store: migración idempotente localStorage v0 -> v1 conserva claves reales Contraluz VI', () => {
   const storage = memoryStorage({
-    'contraluz.theme': 'amoled',
-    'filigranas.calma': 'true',
-    'filigranas.drafts': JSON.stringify({ 'sess-1': 'borrador intacto' }),
+    'contraluz.themePref': JSON.stringify('amoled'),
+    'filigranas.contraluz.prefs': JSON.stringify({ calma: true }),
+    'filigranas.borradores': JSON.stringify({ 'sess-1': 'borrador intacto' }),
   });
 
   const first = migrateUiStorageV0ToV1(storage);
@@ -45,7 +45,7 @@ test('H2 store: migración idempotente localStorage v0 -> v1 conserva tema, calm
   assert.ok(storage.data[UI_STORAGE_KEY], 'debe persistir esquema v1');
 
   // Segunda ejecución idempotente: no sobrescribe estado v1 con claves antiguas.
-  storage.data['contraluz.theme'] = 'light';
+  storage.data['contraluz.themePref'] = JSON.stringify('light');
   const second = migrateUiStorageV0ToV1(storage);
   assert.equal(second.theme, 'amoled');
   assert.equal(second.drafts['sess-1'], 'borrador intacto');

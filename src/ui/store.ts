@@ -67,10 +67,33 @@ function normalizeTheme(raw: unknown): ThemeId {
   return 'dark';
 }
 
+function parseStringMap(raw: unknown): Record<string, string> {
+  const out: Record<string, string> = {};
+  if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+    for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+      if (typeof v === 'string') out[k] = v;
+    }
+  }
+  return out;
+}
+
+function unquoteJsonString(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith('"') && trimmed.endsWith('"')) {
+    try {
+      const parsed = JSON.parse(trimmed);
+      if (typeof parsed === 'string') return parsed;
+    } catch {
+      // Mantener valor original si no es JSON válido.
+    }
+  }
+  return trimmed;
+}
+
 /**
- * Migra de forma idempotente claves legadas de `localStorage` v0 (`contraluz.theme`,
- * `filigranas.theme`, `filigranas.calma`, `filigranas.drafts`, etc.) al esquema versionado v1
- * sin perder preferencias del usuario.
+ * Migra de forma idempotente claves legadas reales de Contraluz VI en `localStorage` v0
+ * (`contraluz.themePref`, `filigranas.borradores`, `filigranas.contraluz.prefs`, además de alias)
+ * al esquema versionado v1 sin perder preferencias del usuario.
  */
 export function migrateUiStorageV0ToV1(storage: StorageLike): UiPersistedState {
   const existingRaw = storage.getItem(UI_STORAGE_KEY);
@@ -96,7 +119,7 @@ export function migrateUiStorageV0ToV1(storage: StorageLike): UiPersistedState {
             typeof parsed.consoleHeightPx === 'number' && Number.isFinite(parsed.consoleHeightPx)
               ? Math.max(120, Math.min(640, Math.round(parsed.consoleHeightPx)))
               : base.consoleHeightPx,
-          drafts: parsed.drafts && typeof parsed.drafts === 'object' ? { ...parsed.drafts } : {},
+          drafts: parseStringMap(parsed.drafts),
         };
       }
     } catch {
@@ -105,21 +128,34 @@ export function migrateUiStorageV0ToV1(storage: StorageLike): UiPersistedState {
   }
 
   const migrated = defaultUiState();
-  const legacyTheme = storage.getItem('contraluz.theme') ?? storage.getItem('filigranas.theme') ?? storage.getItem('theme');
-  if (legacyTheme) migrated.theme = normalizeTheme(legacyTheme);
+  const legacyPrefsRaw = storage.getItem('filigranas.contraluz.prefs');
+  if (legacyPrefsRaw) {
+    try {
+      const prefs = JSON.parse(legacyPrefsRaw) as Record<string, unknown>;
+      if (typeof prefs?.theme === 'string') migrated.theme = normalizeTheme(prefs.theme);
+      if (typeof prefs?.calma === 'boolean') migrated.calma = prefs.calma;
+    } catch {
+      // Ignorar JSON legado corrupto.
+    }
+  }
+
+  const legacyTheme =
+    storage.getItem('contraluz.themePref') ??
+    storage.getItem('contraluz.theme') ??
+    storage.getItem('filigranas.theme') ??
+    storage.getItem('theme');
+  if (legacyTheme) migrated.theme = normalizeTheme(unquoteJsonString(legacyTheme));
 
   const legacyCalma = storage.getItem('contraluz.calma') ?? storage.getItem('filigranas.calma');
   if (legacyCalma === '1' || legacyCalma === 'true') migrated.calma = true;
 
-  const legacyDrafts = storage.getItem('filigranas.drafts') ?? storage.getItem('contraluz.drafts');
+  const legacyDrafts =
+    storage.getItem('filigranas.borradores') ??
+    storage.getItem('filigranas.drafts') ??
+    storage.getItem('contraluz.drafts');
   if (legacyDrafts) {
     try {
-      const parsed = JSON.parse(legacyDrafts) as Record<string, unknown>;
-      if (parsed && typeof parsed === 'object') {
-        for (const [k, v] of Object.entries(parsed)) {
-          if (typeof v === 'string') migrated.drafts[k] = v;
-        }
-      }
+      migrated.drafts = parseStringMap(JSON.parse(legacyDrafts));
     } catch {
       // Ignorar borradores legados malformados sin bloquear el arranque.
     }

@@ -35,7 +35,10 @@ function StranglerHost(props: {
       <div role="status" aria-live="polite" aria-atomic="true">
         {props.announcement()}
       </div>
-      <ConsoleEquipoZone zone={props.equipoZone()} />
+      {/* Oculto al árbol de accesibilidad hasta montarse en la pestaña visible de la consola en H2.5 */}
+      <div aria-hidden="true" hidden>
+        <ConsoleEquipoZone zone={props.equipoZone()} />
+      </div>
     </div>
   );
 }
