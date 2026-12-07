@@ -166,21 +166,94 @@ export const Sidebar: Component = () => {
           </div>
         </Show>
 
-        {/* ═══ ACTIVIDAD: Planes ═══ */}
+        {/* ═══ ACTIVIDAD: Plan + Vistas guardadas + Ramas (especimen.js L692–704) ═══ */}
         <Show when={appState.destination === 'actividad'}>
           <div class="sb-section">
             <div class="sb-label">Planes ({appState.plans.length})</div>
-            <For each={filteredPlans()}>
-              {(plan) => (
+            <Show
+              when={filteredPlans().length > 0}
+              fallback={
                 <div class="sb-row static">
-                  <Icon name="activity" size={14} />
-                  <span class="sb-row-text">{plan.title}</span>
-                  <span class="sb-meta mono">
-                    {plan.progress.done}/{plan.progress.total}
-                  </span>
+                  <Icon name="activity" size={13} />
+                  <span class="sb-row-text">Trabajo continuo</span>
+                  <span class="sb-meta mono">{appState.tasks.length}</span>
                 </div>
-              )}
-            </For>
+              }
+            >
+              <For each={filteredPlans()}>
+                {(plan) => (
+                  <div class="sb-row static on">
+                    <Icon name="activity" size={14} />
+                    <span class="sb-row-text">{plan.title}</span>
+                    <span class="sb-meta mono">
+                      {plan.progress.done}/{plan.progress.total}
+                    </span>
+                  </div>
+                )}
+              </For>
+            </Show>
+          </div>
+
+          <div class="sb-section" style={{ 'margin-top': '10px' }}>
+            <div class="sb-label">Vistas guardadas</div>
+            {(
+              [
+                ['all', 'Todo el plan', appState.tasks.length],
+                [
+                  'pending',
+                  'En espera',
+                  appState.tasks.filter((t) => {
+                    const s = (t.status ?? '').toLowerCase();
+                    return s !== 'done' && s !== 'completed' && s !== 'running' && s !== 'in_progress' && s !== 'active';
+                  }).length,
+                ],
+                [
+                  'in_progress',
+                  'En marcha',
+                  appState.tasks.filter((t) => {
+                    const s = (t.status ?? '').toLowerCase();
+                    return s === 'running' || s === 'in_progress' || s === 'active';
+                  }).length,
+                ],
+                [
+                  'done',
+                  'Cerradas',
+                  appState.tasks.filter((t) => {
+                    const s = (t.status ?? '').toLowerCase();
+                    return s === 'done' || s === 'completed';
+                  }).length,
+                ],
+              ] as [AppState['actividadFilter'], string, number][]
+            ).map(([f, label, count]) => (
+              <button
+                type="button"
+                class={`sb-row ${appState.actividadReading === 'trabajo' && appState.actividadFilter === f ? 'on' : ''}`}
+                onClick={() => {
+                  appActions.setActividadReading('trabajo');
+                  appActions.setActividadFilter(f);
+                }}
+              >
+                <span class="sb-row-text">{label}</span>
+                <span class="sb-meta mono">{count}</span>
+              </button>
+            ))}
+          </div>
+
+          <div class="sb-section" style={{ 'margin-top': '10px' }}>
+            <div class="sb-label">Entrega y ramas</div>
+            <button
+              type="button"
+              class={`sb-row ${appState.actividadReading === 'cambios' ? 'on' : ''}`}
+              onClick={() => appActions.setActividadReading('cambios')}
+            >
+              <Icon name="branch" size={13} />
+              <span class="sb-row-text mono">{appState.gitStatus?.branch ?? 'local'}</span>
+              <span class="sb-meta mono">
+                {(appState.gitStatus?.changes?.length ?? 0) > 0
+                  ? `${appState.gitStatus?.changes.length} chg`
+                  : 'limpia'}
+              </span>
+            </button>
           </div>
         </Show>
 

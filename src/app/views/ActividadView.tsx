@@ -23,9 +23,11 @@ function taskBucket(status: string | undefined): 'you' | 'run' | 'wait' | 'done'
 }
 
 export const ActividadView: Component = () => {
-  const [reading, setReading] = createSignal<ActReading>('trabajo');
+  const reading = () => appState.actividadReading;
+  const setReading = (r: ActReading) => appActions.setActividadReading(r);
   const [rep, setRep] = createSignal<WorkRep>('flujo');
-  const [filter, setFilter] = createSignal<FlowFilter>('all');
+  const filter = () => appState.actividadFilter;
+  const setFilter = (f: FlowFilter) => appActions.setActividadFilter(f);
   const [zoom, setZoom] = createSignal<FlowZoom>('fit');
   const [selectedTaskId, setSelectedTaskId] = createSignal<number | null>(null);
 

@@ -870,6 +870,7 @@ const CorrederaDrawer: Component = () => {
   const [studioViewport, setStudioViewport] = createSignal<'1440×900' | '960×700' | '390×844'>('1440×900');
   const [studioRegion, setStudioRegion] = createSignal<{ x: number; y: number; w: number; h: number } | null>(null);
   const [studioBrief, setStudioBrief] = createSignal('');
+  const [selectedScreenId, setSelectedScreenId] = createSignal<number | null>(null);
   let dragOrigin: { x: number; y: number } | null = null;
 
   const tabs: { id: Exclude<CorrederaTab, 'closed'>; label: string; icon: IconName }[] = [
@@ -1125,8 +1126,17 @@ const CorrederaDrawer: Component = () => {
 
           <Show when={studioRegion()}>
             {(reg) => (
-              <div class="mono muted">
-                Región marcada: x={reg().x}, y={reg().y}, {reg().w}×{reg().h}px
+              <div class="row-actions" style={{ 'justify-content': 'space-between', 'align-items': 'center' }}>
+                <span class="mono muted" style={{ 'font-size': '11px' }}>
+                  Región: x={reg().x}, y={reg().y} · {reg().w}×{reg().h}px
+                </span>
+                <button
+                  type="button"
+                  class="btn-link"
+                  onClick={() => setStudioRegion(null)}
+                >
+                  Limpiar región
+                </button>
               </div>
             )}
           </Show>
@@ -1165,10 +1175,17 @@ const CorrederaDrawer: Component = () => {
               <div class="card-kicker mono">PANTALLAS REGISTRADAS ({appState.studioScreens.length})</div>
               <For each={appState.studioScreens}>
                 {(scr) => (
-                  <div class="card">
-                    <strong>{scr.name}</strong>
-                    <p class="mono muted">{scr.url}</p>
-                  </div>
+                  <button
+                    type="button"
+                    class={`krow ${selectedScreenId() === scr.id ? 'sel' : ''}`}
+                    onClick={() => setSelectedScreenId(scr.id)}
+                  >
+                    <Icon name="studio" size={14} />
+                    <span class="krow-main">
+                      <span class="tt">{scr.name}</span>
+                      <span class="sb mono">{scr.url}</span>
+                    </span>
+                  </button>
                 )}
               </For>
             </div>

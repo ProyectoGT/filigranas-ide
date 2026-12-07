@@ -3887,3 +3887,81 @@ svg.atlas {
 .sb-row.sb-child {
   padding-left: 24px;
 }
+
+/* Ajustes · Interruptores basculantes Marshall (.rocker-grid) */
+.rocker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 18px;
+  margin-top: 14px;
+}
+
+.rocker-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+/* Transiciones espaciales y menús Contraluz VI (respetan Calma y reduced-motion) */
+@keyframes cl-view-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cl-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.home6,
+.workbench-view,
+.act,
+.brain-v6,
+.e3s-layout {
+  animation: cl-view-in 180ms var(--ease) both;
+}
+
+.cn-drawer,
+.slash-menu,
+.e3-at,
+.palette-dialog {
+  animation: cl-pop-in 150ms var(--ease) both;
+}
+
+:root.calma .home6,
+:root.calma .workbench-view,
+:root.calma .act,
+:root.calma .brain-v6,
+:root.calma .e3s-layout,
+:root.calma .cn-drawer,
+:root.calma .slash-menu,
+:root.calma .e3-at,
+:root.calma .palette-dialog {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home6,
+  .workbench-view,
+  .act,
+  .brain-v6,
+  .e3s-layout,
+  .cn-drawer,
+  .slash-menu,
+  .e3-at,
+  .palette-dialog {
+    animation: none;
+  }
+}

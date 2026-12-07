@@ -210,6 +210,8 @@ export interface AppState {
   // Actividad / Flow
   tasks: Task[];
   plans: TaskPlan[];
+  actividadReading: 'trabajo' | 'cambios';
+  actividadFilter: 'all' | 'pending' | 'in_progress' | 'done';
 
   // Brain
   brainEntries: BrainEntry[];
@@ -334,6 +336,8 @@ function createInitialState(): AppState {
 
     tasks: [],
     plans: [],
+    actividadReading: 'trabajo',
+    actividadFilter: 'all',
 
     brainEntries: [],
     brainInferences: [],
@@ -1290,6 +1294,14 @@ export const appActions = {
 
   setBrainFilterState(s: AppState['brainFilterState']) {
     setAppState('brainFilterState', s);
+  },
+
+  setActividadReading(r: AppState['actividadReading']) {
+    setAppState('actividadReading', r);
+  },
+
+  setActividadFilter(f: AppState['actividadFilter']) {
+    setAppState('actividadFilter', f);
   },
 
   setSettingsCat(cat: SettingsCatId, highlight: string | null = null) {
