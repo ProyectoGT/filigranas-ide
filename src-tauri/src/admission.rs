@@ -1,0 +1,726 @@
+//! H3 · Contrato de admisión, supervisión, presupuestos, aislamiento (`sbx` fail-closed)
+//! y relevos ante cuota (`quota_policy` + `handoff_tx`).
+//!
+//! Principio rector: Jev y el PM proponen; este módulo del runtime Rust es la autoridad
+//! exclusiva que admite o bloquea. Ninguna skill, subagente ni propuesta puede elevar privilegios.
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Manager};
+
+use crate::{err, sandbox, workspace, AppState, CmdResult};
+
+pub const DEFAULT_INTERVENTION_THRESHOLD_PCT: i64 = 25;
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct EncargoEvent {
+    pub id: i64,
+    pub encargo_id: i64,
+    pub project: String,
+    pub stage: String,
+    pub status: String,
+    pub detail: String,
+    pub actor: String,
+    pub created_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetStatus {
+    pub project: String,
+    pub encargo_id: Option<i64>,
+    pub spent_cents: i64,
+    pub estimated_cents: i64,
+    pub max_budget_cents: Option<i64>,
+    pub tokens_in: i64,
+    pub tokens_cached: i64,
+    pub tokens_out: i64,
+    pub intervention_threshold_pct: i64,
+    pub intervention_required: bool,
+    pub budget_exceeded: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdmissionRequest {
+    pub encargo_id: i64,
+    pub project: String,
+    pub role: String,
+    pub read_only: bool,
+    pub checkout_path: String,
+    pub risk_profile: String,
+    pub isolation_mode: String, // "worktree" | "shared_readonly" | "sandbox"
+    pub requested_permission_ceiling: String, // "readonly" | "ask" | "auto" | "full"
+    pub allowed_permission_ceiling: String,
+    pub estimated_cents: i64,
+    pub max_budget_cents: Option<i64>,
+    pub approval_granted: bool,
+    pub kill_switch_active: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct AdmissionDecision {
+    pub admitted: bool,
+    pub status: String,
+    pub reason: String,
+    pub intervention_required: bool,
+    pub sandbox_blocked: bool,
+    pub budget: BudgetStatus,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct QuotaRelayPlan {
+    pub can_auto_relay: bool,
+    pub action: String, // "relay_verified_checkpoint" | "escalate_pulso" | "wait_quota"
+    pub from_provider: String,
+    pub to_provider: Option<String>,
+    pub reason: String,
+    pub preserves_permission_ceiling: bool,
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct RuntimeSupervisionSnapshot {
+    pub project: String,
+    pub jev_autonomy_mode: String,
+    pub sandbox: sandbox::SandboxDiagnostics,
+    pub budget: BudgetStatus,
+    pub recent_events: Vec<EncargoEvent>,
+    pub active_envelopes: i64,
+    pub blocked_envelopes: i64,
+}
+
+fn permission_rank(mode: &str) -> u8 {
+    match mode {
+        "readonly" => 0,
+        "ask" => 1,
+        "auto" => 2,
+        "full" => 3,
+        _ => 1,
+    }
+}
+
+/// Registra una transición persistente en `encargo_events` (Intención → Encargo → Admisión → Ejecución → Relevo → Evidencias → Entrega).
+pub fn record_stage_event(
+    conn: &Connection,
+    encargo_id: i64,
+    project: &str,
+    stage: &str,
+    status: &str,
+    detail: &str,
+    actor: &str,
+) -> rusqlite::Result<i64> {
+    conn.execute(
+        "INSERT INTO encargo_events (encargo_id, project, stage, status, detail, actor)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![encargo_id, project, stage, status, detail, actor],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+pub fn list_encargo_events(
+    conn: &Connection,
+    project: &str,
+    encargo_id: Option<i64>,
+    limit: i64,
+) -> rusqlite::Result<Vec<EncargoEvent>> {
+    let lim = limit.clamp(1, 200);
+    let mut out = Vec::new();
+    if let Some(eid) = encargo_id {
+        let mut stmt = conn.prepare(
+            "SELECT id, encargo_id, project, stage, status, detail, actor, created_at
+             FROM encargo_events
+             WHERE project = ?1 AND encargo_id = ?2
+             ORDER BY id DESC LIMIT ?3",
+        )?;
+        let rows = stmt.query_map(params![project, eid, lim], row_to_event)?;
+        for r in rows {
+            out.push(r?);
+        }
+    } else {
+        let mut stmt = conn.prepare(
+            "SELECT id, encargo_id, project, stage, status, detail, actor, created_at
+             FROM encargo_events
+             WHERE project = ?1
+             ORDER BY id DESC LIMIT ?2",
+        )?;
+        let rows = stmt.query_map(params![project, lim], row_to_event)?;
+        for r in rows {
+            out.push(r?);
+        }
+    }
+    Ok(out)
+}
+
+fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<EncargoEvent> {
+    Ok(EncargoEvent {
+        id: r.get(0)?,
+        encargo_id: r.get(1)?,
+        project: r.get(2)?,
+        stage: r.get(3)?,
+        status: r.get(4)?,
+        detail: r.get(5)?,
+        actor: r.get(6)?,
+        created_at: r.get(7)?,
+    })
+}
+
+/// Registra consumo real de tokens y coste en `budget_ledger`.
+#[allow(dead_code)]
+pub fn record_budget_usage(
+    conn: &Connection,
+    project: &str,
+    encargo_id: Option<i64>,
+    run_id: Option<i64>,
+    provider: &str,
+    tokens_in: i64,
+    tokens_cached: i64,
+    tokens_out: i64,
+    cost_cents: i64,
+    estimated_cents: i64,
+) -> rusqlite::Result<i64> {
+    conn.execute(
+        "INSERT INTO budget_ledger
+         (project, encargo_id, run_id, provider, tokens_in, tokens_cached, tokens_out, cost_cents, estimated_cents)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+        params![
+            project,
+            encargo_id,
+            run_id,
+            provider,
+            tokens_in.max(0),
+            tokens_cached.max(0),
+            tokens_out.max(0),
+            cost_cents.max(0),
+            estimated_cents.max(0)
+        ],
+    )?;
+    Ok(conn.last_insert_rowid())
+}
+
+/// Evalúa el presupuesto real y el umbral configurable de intervención (+25 % por defecto).
+/// Invariante OA §8.5: el umbral de intervención NUNCA autoriza superar un presupuesto aprobado.
+pub fn evaluate_budget(
+    conn: &Connection,
+    project: &str,
+    encargo_id: Option<i64>,
+    estimated_cents_override: i64,
+    max_budget_cents_override: Option<i64>,
+    threshold_pct: i64,
+) -> rusqlite::Result<BudgetStatus> {
+    let (spent_cents, est_sum, tokens_in, tokens_cached, tokens_out): (i64, i64, i64, i64, i64) =
+        if let Some(eid) = encargo_id {
+            conn.query_row(
+                "SELECT COALESCE(SUM(cost_cents),0), COALESCE(MAX(estimated_cents),0),
+                        COALESCE(SUM(tokens_in),0), COALESCE(SUM(tokens_cached),0), COALESCE(SUM(tokens_out),0)
+                 FROM budget_ledger WHERE project = ?1 AND encargo_id = ?2",
+                params![project, eid],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?
+        } else {
+            conn.query_row(
+                "SELECT COALESCE(SUM(cost_cents),0), COALESCE(SUM(estimated_cents),0),
+                        COALESCE(SUM(tokens_in),0), COALESCE(SUM(tokens_cached),0), COALESCE(SUM(tokens_out),0)
+                 FROM budget_ledger WHERE project = ?1",
+                params![project],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+            )?
+        };
+
+    let policy_max: Option<i64> = conn
+        .query_row(
+            "SELECT max_budget_cents FROM engineering_autonomy_policies WHERE project = ?1 LIMIT 1",
+            params![project],
+            |r| r.get::<_, Option<i64>>(0),
+        )
+        .optional()?
+        .flatten();
+
+    let max_budget_cents = max_budget_cents_override.or(policy_max);
+    let estimated_cents = estimated_cents_override.max(est_sum);
+    let pct = threshold_pct.clamp(1, 200);
+    let budget_exceeded = max_budget_cents.is_some_and(|cap| spent_cents >= cap);
+    let intervention_limit = if estimated_cents > 0 {
+        (estimated_cents * (100 + pct)) / 100
+    } else {
+        i64::MAX
+    };
+    let intervention_required = !budget_exceeded && estimated_cents > 0 && spent_cents > intervention_limit;
+
+    Ok(BudgetStatus {
+        project: project.to_string(),
+        encargo_id,
+        spent_cents,
+        estimated_cents,
+        max_budget_cents,
+        tokens_in,
+        tokens_cached,
+        tokens_out,
+        intervention_threshold_pct: pct,
+        intervention_required,
+        budget_exceeded,
+    })
+}
+
+/// Motor determinista de admisión del runtime (H3 / OA §5.3).
+/// Comprueba: kill-switch, política pausada/revocada, no escalada de permisos, riesgo crítico,
+/// aislamiento `sbx` fail-closed (sin fallback al host ni a Docker Engine), presupuesto y writer lease.
+pub fn evaluate_admission(
+    conn: &Connection,
+    req: &AdmissionRequest,
+    sandbox_diag: &sandbox::SandboxDiagnostics,
+) -> rusqlite::Result<AdmissionDecision> {
+    let budget = evaluate_budget(
+        conn,
+        &req.project,
+        Some(req.encargo_id),
+        req.estimated_cents,
+        req.max_budget_cents,
+        DEFAULT_INTERVENTION_THRESHOLD_PCT,
+    )?;
+
+    // 1. Kill-switch global o política del proyecto pausada/revocada.
+    let policy_paused: bool = conn
+        .query_row(
+            "SELECT COALESCE(paused, 0) != 0 OR revoked_at IS NOT NULL
+             FROM engineering_autonomy_policies WHERE project = ?1 LIMIT 1",
+            params![req.project],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or(false);
+
+    if req.kill_switch_active || policy_paused {
+        return Ok(AdmissionDecision {
+            admitted: false,
+            status: "blocked_killswitch".into(),
+            reason: "Admisión bloqueada: kill-switch o política de autonomía en pausa/revocada.".into(),
+            intervention_required: true,
+            sandbox_blocked: false,
+            budget,
+        });
+    }
+
+    // 2. Anti-escalada de privilegios (OA §4.1 / §7.5): nadie puede elevar el techo aprobado.
+    if permission_rank(&req.requested_permission_ceiling) > permission_rank(&req.allowed_permission_ceiling) {
+        return Ok(AdmissionDecision {
+            admitted: false,
+            status: "blocked_policy".into(),
+            reason: format!(
+                "Escalada de privilegios denegada: solicitado '{}' supera techo aprobado '{}'.",
+                req.requested_permission_ceiling, req.allowed_permission_ceiling
+            ),
+            intervention_required: true,
+            sandbox_blocked: false,
+            budget,
+        });
+    }
+    if req.read_only && req.requested_permission_ceiling != "readonly" && req.requested_permission_ceiling != "ask" {
+        return Ok(AdmissionDecision {
+            admitted: false,
+            status: "blocked_policy".into(),
+            reason: "Un encargo de solo lectura no puede solicitar permisos de escritura automática.".into(),
+            intervention_required: true,
+            sandbox_blocked: false,
+            budget,
+        });
+    }
+
+    // 3. Riesgo crítico exige aprobación explícita sin excepción (OA §9.3 / OA-T04).
+    if req.risk_profile == "critical" && !req.approval_granted {
+        return Ok(AdmissionDecision {
+            admitted: false,
+            status: "blocked_policy".into(),
+            reason: "Riesgo crítico requiere aprobación explícita del usuario; ninguna excepción omite esta garantía.".into(),
+            intervention_required: true,
+            sandbox_blocked: false,
+            budget,
+        });
+    }
+
+    // 4. Aislamiento Docker Sandboxes (`sbx`) fail-closed: nunca fallback al host ni Docker Engine ordinario.
+    if req.isolation_mode == "sandbox" && !sandbox_diag.available {
+        return Ok(AdmissionDecision {
+            admitted: false,
+            status: "blocked_sbx".into(),
+            reason: format!(
+                "Capacidad bloqueada por falta de aislamiento real `sbx` ({}). Prohibido fallback inseguro al host o Docker Engine.",
+                sandbox_diag.reason
+            ),
+            intervention_required: true,
+            sandbox_blocked: true,
+            budget,
+        });
+    }
+
+    // 5. Presupuesto máximo aprobado (invariante duro: nunca se supera).
+    if budget.budget_exceeded {
+        return Ok(AdmissionDecision {
+            admitted: false,
+            status: "blocked_budget".into(),
+            reason: format!(
+                "Presupuesto agotado ({}¢ de {}¢). Ningún umbral permite superar el tope aprobado.",
+                budget.spent_cents,
+                budget.max_budget_cents.unwrap_or(0)
+            ),
+            intervention_required: true,
+            sandbox_blocked: false,
+            budget,
+        });
+    }
+
+    // 6. Writer lease activo en el mismo checkout para escritores.
+    if !req.read_only && !req.checkout_path.trim().is_empty() {
+        let active_lease: Option<String> = conn
+            .query_row(
+                "SELECT owner_id FROM checkout_writer_leases
+                 WHERE canonical_checkout = ?1 AND status = 'active' LIMIT 1",
+                params![req.checkout_path],
+                |r| r.get(0),
+            )
+            .optional()
+            .unwrap_or(None);
+        if let Some(owner) = active_lease {
+            return Ok(AdmissionDecision {
+                admitted: false,
+                status: "blocked_lease".into(),
+                reason: format!("Checkout ocupado por escritor activo ({owner}); usa un worktree aislado."),
+                intervention_required: false,
+                sandbox_blocked: false,
+                budget,
+            });
+        }
+    }
+
+    Ok(AdmissionDecision {
+        admitted: true,
+        status: "admitted".into(),
+        reason: if budget.intervention_required {
+            "Admitido con aviso de intervención (+25% sobre estimación inicial, dentro del tope aprobado).".into()
+        } else {
+            "Encargo admitido por el runtime.".into()
+        },
+        intervention_required: budget.intervention_required,
+        sandbox_blocked: false,
+        budget,
+    })
+}
+
+/// Aplica y persiste la decisión de admisión sobre `engineering_envelopes` y `encargo_events`.
+pub fn admit_encargo(
+    conn: &Connection,
+    req: &AdmissionRequest,
+    sandbox_diag: &sandbox::SandboxDiagnostics,
+) -> rusqlite::Result<AdmissionDecision> {
+    let decision = evaluate_admission(conn, req, sandbox_diag)?;
+    conn.execute(
+        "UPDATE engineering_envelopes
+         SET admission_status = ?1, admission_reason = ?2, isolation_mode = ?3
+         WHERE id = ?4",
+        params![decision.status, decision.reason, req.isolation_mode, req.encargo_id],
+    )?;
+    record_stage_event(
+        conn,
+        req.encargo_id,
+        &req.project,
+        "admision",
+        &decision.status,
+        &decision.reason,
+        "runtime",
+    )?;
+    Ok(decision)
+}
+
+/// Planifica un relevo entre proveedores ante límite de cuota (OA §10.4).
+/// Distingue efectos locales observables (permite relevo con checkpoint verificado preservando techo de permisos)
+/// de efectos externos inciertos (bloquea relevo automático y escala a Pulso).
+pub fn plan_quota_relay(
+    from_provider: &str,
+    candidate_providers: &[String],
+    has_uncertain_external_effects: bool,
+    verified_checkpoint_sha: Option<&str>,
+) -> QuotaRelayPlan {
+    if has_uncertain_external_effects {
+        return QuotaRelayPlan {
+            can_auto_relay: false,
+            action: "escalate_pulso".into(),
+            from_provider: from_provider.to_string(),
+            to_provider: None,
+            reason: "Efectos externos inciertos detectados: el relevo automático se bloquea y se escala a Pulso.".into(),
+            preserves_permission_ceiling: true,
+        };
+    }
+    let Some(sha) = verified_checkpoint_sha.filter(|s| !s.trim().is_empty()) else {
+        return QuotaRelayPlan {
+            can_auto_relay: false,
+            action: "wait_quota".into(),
+            from_provider: from_provider.to_string(),
+            to_provider: None,
+            reason: "Sin checkpoint verificado en worktree: espera de cuota segura antes de relevar.".into(),
+            preserves_permission_ceiling: true,
+        };
+    };
+    let next = candidate_providers
+        .iter()
+        .find(|p| p.as_str() != from_provider)
+        .cloned();
+    match next {
+        Some(target) => QuotaRelayPlan {
+            can_auto_relay: true,
+            action: "relay_verified_checkpoint".into(),
+            from_provider: from_provider.to_string(),
+            to_provider: Some(target.clone()),
+            reason: format!(
+                "Efectos locales observables sobre checkpoint {sha}: relevo transaccional seguro de {from_provider} → {target} manteniendo techo de permisos."
+            ),
+            preserves_permission_ceiling: true,
+        },
+        None => QuotaRelayPlan {
+            can_auto_relay: false,
+            action: "wait_quota".into(),
+            from_provider: from_provider.to_string(),
+            to_provider: None,
+            reason: "No hay proveedor alternativo disponible; programada espera de cuota.".into(),
+            preserves_permission_ceiling: true,
+        },
+    }
+}
+
+pub fn build_supervision_snapshot(
+    conn: &Connection,
+    project: &str,
+    sandbox_diag: sandbox::SandboxDiagnostics,
+) -> rusqlite::Result<RuntimeSupervisionSnapshot> {
+    // H3 invariante: autonomía de Jev desactivada por defecto (`observe_only`) salvo activación explícita del usuario.
+    let jev_autonomy_mode: String = conn
+        .query_row(
+            "SELECT value FROM settings WHERE key = 'jev_autonomy_mode'",
+            [],
+            |r| r.get(0),
+        )
+        .optional()?
+        .unwrap_or_else(|| "observe_only".to_string());
+
+    let budget = evaluate_budget(conn, project, None, 0, None, DEFAULT_INTERVENTION_THRESHOLD_PCT)?;
+    let recent_events = list_encargo_events(conn, project, None, 20)?;
+    let active_envelopes: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM engineering_envelopes WHERE project = ?1 AND status IN ('prepared','dispatched')",
+            params![project],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+    let blocked_envelopes: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM engineering_envelopes WHERE project = ?1 AND admission_status LIKE 'blocked_%'",
+            params![project],
+            |r| r.get(0),
+        )
+        .unwrap_or(0);
+
+    Ok(RuntimeSupervisionSnapshot {
+        project: project.to_string(),
+        jev_autonomy_mode,
+        sandbox: sandbox_diag,
+        budget,
+        recent_events,
+        active_envelopes,
+        blocked_envelopes,
+    })
+}
+
+#[tauri::command]
+pub fn h3_admit_encargo(app: AppHandle, req: AdmissionRequest) -> CmdResult<AdmissionDecision> {
+    let state = app.state::<AppState>();
+    let diag = sandbox::detect_host_sandbox();
+    let conn = state.db.lock().map_err(|e| err(e.to_string()))?;
+    let canon = workspace::project_path(&conn, &req.project)?;
+    let mut normalized = req;
+    normalized.project = canon;
+    admit_encargo(&conn, &normalized, &diag).map_err(|e| err(e.to_string()))
+}
+
+#[tauri::command]
+pub fn h3_encargo_events(
+    app: AppHandle,
+    project: String,
+    encargo_id: Option<i64>,
+    limit: Option<i64>,
+) -> CmdResult<Vec<EncargoEvent>> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(|e| err(e.to_string()))?;
+    let canon = workspace::project_path(&conn, &project)?;
+    list_encargo_events(&conn, &canon, encargo_id, limit.unwrap_or(30)).map_err(|e| err(e.to_string()))
+}
+
+#[tauri::command]
+pub fn h3_budget_status(
+    app: AppHandle,
+    project: String,
+    encargo_id: Option<i64>,
+) -> CmdResult<BudgetStatus> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(|e| err(e.to_string()))?;
+    let canon = workspace::project_path(&conn, &project)?;
+    evaluate_budget(&conn, &canon, encargo_id, 0, None, DEFAULT_INTERVENTION_THRESHOLD_PCT)
+        .map_err(|e| err(e.to_string()))
+}
+
+#[tauri::command]
+pub fn h3_plan_quota_relay(
+    from_provider: String,
+    candidate_providers: Vec<String>,
+    has_uncertain_external_effects: bool,
+    verified_checkpoint_sha: Option<String>,
+) -> CmdResult<QuotaRelayPlan> {
+    Ok(plan_quota_relay(
+        &from_provider,
+        &candidate_providers,
+        has_uncertain_external_effects,
+        verified_checkpoint_sha.as_deref(),
+    ))
+}
+
+#[tauri::command]
+pub fn h3_runtime_supervision_snapshot(
+    app: AppHandle,
+    project: String,
+) -> CmdResult<RuntimeSupervisionSnapshot> {
+    let state = app.state::<AppState>();
+    let diag = sandbox::detect_host_sandbox();
+    let conn = state.db.lock().map_err(|e| err(e.to_string()))?;
+    let canon = workspace::project_path(&conn, &project)?;
+    build_supervision_snapshot(&conn, &canon, diag).map_err(|e| err(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::db;
+
+    fn test_db() -> (std::path::PathBuf, Connection) {
+        let dir = std::env::temp_dir().join(format!("filigranas-h3-adm-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let conn = db::open(&dir.join("h3.db")).unwrap();
+        (dir, conn)
+    }
+
+    fn base_req() -> AdmissionRequest {
+        AdmissionRequest {
+            encargo_id: 1,
+            project: "/proj/demo".into(),
+            role: "implementer".into(),
+            read_only: false,
+            checkout_path: "/proj/demo-wt1".into(),
+            risk_profile: "standard".into(),
+            isolation_mode: "worktree".into(),
+            requested_permission_ceiling: "auto".into(),
+            allowed_permission_ceiling: "auto".into(),
+            estimated_cents: 100,
+            max_budget_cents: Some(200),
+            approval_granted: false,
+            kill_switch_active: false,
+        }
+    }
+
+    #[test]
+    fn h3_sandbox_isolation_is_fail_closed_even_when_docker_engine_exists() {
+        let (dir, conn) = test_db();
+        let mut req = base_req();
+        req.isolation_mode = "sandbox".into();
+        let diag_no_sbx = sandbox::evaluate_diagnostics(None, true);
+        let dec = evaluate_admission(&conn, &req, &diag_no_sbx).unwrap();
+        assert!(!dec.admitted);
+        assert_eq!(dec.status, "blocked_sbx");
+        assert!(dec.sandbox_blocked);
+        assert!(dec.reason.contains("sbx"));
+
+        // En cambio, un encargo worktree sin sandbox sigue admitido normalmente.
+        let wt_req = base_req();
+        let wt_dec = evaluate_admission(&conn, &wt_req, &diag_no_sbx).unwrap();
+        assert!(wt_dec.admitted);
+        assert_eq!(wt_dec.status, "admitted");
+        drop(conn);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn h3_privilege_escalation_and_critical_risk_are_blocked() {
+        let (dir, conn) = test_db();
+        let diag = sandbox::evaluate_diagnostics(Some("sbx 1.0".into()), false);
+
+        let mut esc = base_req();
+        esc.requested_permission_ceiling = "full".into();
+        esc.allowed_permission_ceiling = "ask".into();
+        let dec = evaluate_admission(&conn, &esc, &diag).unwrap();
+        assert!(!dec.admitted);
+        assert_eq!(dec.status, "blocked_policy");
+
+        let mut crit = base_req();
+        crit.risk_profile = "critical".into();
+        crit.approval_granted = false;
+        let cdec = evaluate_admission(&conn, &crit, &diag).unwrap();
+        assert!(!cdec.admitted);
+        assert_eq!(cdec.status, "blocked_policy");
+
+        crit.approval_granted = true;
+        assert!(evaluate_admission(&conn, &crit, &diag).unwrap().admitted);
+        drop(conn);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn h3_budget_hard_cap_and_25pct_intervention_threshold() {
+        let (dir, conn) = test_db();
+        let diag = sandbox::evaluate_diagnostics(None, false);
+        let req = base_req(); // estimated=100, max=200
+
+        // 130¢ > 125¢ (+25% de 100¢), pero < 200¢ -> admitido con intervention_required = true.
+        record_budget_usage(&conn, "/proj/demo", Some(1), Some(10), "claude", 1000, 800, 300, 130, 100).unwrap();
+        let dec = evaluate_admission(&conn, &req, &diag).unwrap();
+        assert!(dec.admitted);
+        assert!(dec.intervention_required);
+        assert!(!dec.budget.budget_exceeded);
+
+        // +75¢ => 205¢ >= 200¢ -> bloqueado tajantemente (el umbral nunca autoriza superar el tope).
+        record_budget_usage(&conn, "/proj/demo", Some(1), Some(11), "claude", 1000, 800, 300, 75, 100).unwrap();
+        let dec2 = evaluate_admission(&conn, &req, &diag).unwrap();
+        assert!(!dec2.admitted);
+        assert_eq!(dec2.status, "blocked_budget");
+        assert!(dec2.budget.budget_exceeded);
+        drop(conn);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn h3_quota_relay_distinguishes_local_observable_vs_uncertain_external_effects() {
+        let providers = vec!["claude".to_string(), "codex".to_string()];
+
+        // Efectos locales observables + checkpoint SHA verificado -> relevo seguro.
+        let ok = plan_quota_relay("claude", &providers, false, Some("f78e7fc"));
+        assert!(ok.can_auto_relay);
+        assert_eq!(ok.to_provider.as_deref(), Some("codex"));
+        assert!(ok.preserves_permission_ceiling);
+
+        // Efectos externos inciertos -> bloqueado y escalado a Pulso.
+        let blk = plan_quota_relay("claude", &providers, true, Some("f78e7fc"));
+        assert!(!blk.can_auto_relay);
+        assert_eq!(blk.action, "escalate_pulso");
+        assert!(blk.to_provider.is_none());
+    }
+
+    #[test]
+    fn h3_supervision_snapshot_defaults_jev_autonomy_off() {
+        let (dir, conn) = test_db();
+        record_stage_event(&conn, 7, "/proj/demo", "intencion", "ok", "Intención registrada", "pm").unwrap();
+        record_stage_event(&conn, 7, "/proj/demo", "encargo", "prepared", "Encargo compilado", "jev").unwrap();
+        let snap = build_supervision_snapshot(&conn, "/proj/demo", sandbox::evaluate_diagnostics(None, true)).unwrap();
+        assert_eq!(snap.jev_autonomy_mode, "observe_only");
+        assert!(!snap.sandbox.available);
+        assert_eq!(snap.recent_events.len(), 2);
+        drop(conn);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}
