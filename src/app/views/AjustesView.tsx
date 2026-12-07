@@ -48,9 +48,12 @@ export const AjustesView: Component = () => {
 
       <div class="stack-md">
         <Show when={matchingGroups().has('apariencia')}>
-          <article class="card">
-            <div class="card-head">
-              <span class="card-kicker mono">APARIENCIA · CONTRALUZ VI</span>
+          <article class="panel4">
+            <div class="p4-lcd">
+              <span>CONTRALUZ VI · INSTRUMENTO</span>
+              <span>
+                TEMA: {appState.theme.toUpperCase()} · RITMO: {appState.tempo.toUpperCase()} · CALMA: {appState.calma ? 'ON' : 'OFF'}
+              </span>
             </div>
             <div class="theme-grid">
               <For each={THEMES}>
@@ -70,17 +73,23 @@ export const AjustesView: Component = () => {
             </div>
 
             <div class="pref-list">
-              <label class="pref-row">
+              <div class="pref-row">
                 <div>
                   <strong>Modo Calma</strong>
                   <p class="muted">Desactiva grano, textura y movimientos ambientales (`prefers-reduced-motion`).</p>
                 </div>
-                <input
-                  type="checkbox"
-                  checked={appState.calma}
-                  onChange={(e) => appActions.setCalma(e.currentTarget.checked)}
-                />
-              </label>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={appState.calma}
+                  aria-label="Alternar modo Calma"
+                  class={`rocker ${appState.calma ? 'on' : ''}`}
+                  onClick={() => appActions.setCalma(!appState.calma)}
+                >
+                  <span class="rk-led" />
+                  <span class="rk-paddle" />
+                </button>
+              </div>
 
               <div class="pref-row">
                 <div>

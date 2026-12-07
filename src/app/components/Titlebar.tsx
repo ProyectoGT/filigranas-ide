@@ -32,7 +32,7 @@ export const Titlebar: Component = () => {
         </Show>
 
         <div class="crumb">
-          <span class="brand-mark">Filigranas</span>
+          <span class="wordmark">filigranas</span>
           <span class="sep" aria-hidden="true">/</span>
           <label class="sr" for="project-switcher">Proyecto activo</label>
           <select

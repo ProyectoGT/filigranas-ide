@@ -1,7 +1,8 @@
 /*
- * Filigranas 2.0 · Tokens de diseño Contraluz VI (consolidado H2, 0 !important).
- * Preserva estrictamente los 3 temas (Claro / Papel mineral, Oscuro / Grafito, Negro profundo),
- * materiales Liquid Glass, superficies metálicas Marshall, AmbientField y colores semánticos.
+ * Filigranas 2.0 · Tokens completos de diseño Contraluz VI (consolidado H2, cero !important).
+ * Preserva íntegros los 3 temas (Claro / Papel mineral, Oscuro / Grafito, Negro profundo),
+ * materiales Liquid Glass, teclas convexas, metal cepillado Marshall/Braun, LCD, AmbientField,
+ * Telar, colores estrictamente semánticos y la norma obligatoria del semáforo macOS (48 pt).
  */
 
 :root {
@@ -14,9 +15,10 @@
   /* Geometría y semáforo macOS (48 pt obligatorio) */
   --titlebar-h: 48px;
   --rail-w: 48px;
-  --sidebar-w: 232px;
+  --sidebar-w: 236px;
   --con-h: 40px;
   --tape-h: 30px;
+  --ts: 1;
   --radius-sm: 6px;
   --radius-md: 10px;
   --radius-lg: 14px;
@@ -36,16 +38,17 @@
   --mv-slow: 420ms;
   --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
   --out: cubic-bezier(0.16, 1, 0.3, 1);
+  --spring: cubic-bezier(0.3, 1.35, 0.5, 1);
 
   /* Tema Claro · Papel mineral */
   --rail: #d8d5d0;
   --frame: #e1dfda;
   --subtle: #e9e6e1;
-  --recess: #e9e6e1;
-  --content: #f7f5f1;
-  --paper: #fbfaf8;
+  --recess: #e8e5df;
+  --content: #f8f6f2;
+  --paper: #fcfbf8;
   --raised: #fefdfb;
-  --selected: #d5d1cb;
+  --selected: #dad6cf;
   --t1: #232322;
   --t2: #47443f;
   --t3: #55524e;
@@ -54,17 +57,37 @@
   --ring: #292825;
   --fill: #292825;
   --ink: #fbfaf8;
+  --edge: rgba(255, 255, 255, 0.8);
 
   /* Glass & AmbientField (Claro) */
-  --glass: rgba(233, 230, 224, 0.78);
-  --desk1: #cfcac2;
-  --desk2: #b7b1a7;
-  --dot: rgba(35, 35, 34, 0.14);
-  --light: rgba(255, 253, 248, 0.55);
-  --shadow: 0 0 0 0.5px rgba(60, 50, 40, 0.22), 0 24px 64px rgba(60, 48, 34, 0.18);
+  --glass: rgba(233, 230, 224, 0.84);
+  --glass-solid: #e4e1db;
+  --desk1: #d9d4cb;
+  --desk2: #bdb6aa;
+  --dot: rgba(35, 35, 34, 0.15);
+  --light: rgba(255, 253, 248, 0.58);
+  --grain: 0.045;
+  --shadow: 0 0 0 0.5px rgba(60, 50, 40, 0.22), 0 30px 70px rgba(60, 48, 34, 0.22), 0 6px 18px rgba(60, 48, 34, 0.12);
   --elev: 0 12px 32px rgba(40, 32, 24, 0.18), 0 1px 3px rgba(40, 32, 24, 0.1);
 
-  /* Marshall brushed metal (Claro) */
+  /* Instrumento táctil: teclas convexas, metal cepillado, LCD y grafito de taller */
+  --key-top: #ffffff;
+  --key-bot: #e9e6e0;
+  --key-lip: rgba(60, 50, 40, 0.22);
+  --key-press: #e2ded7;
+  --metal1: #eeebe6;
+  --metal2: #d9d5ce;
+  --brushed: rgba(255, 255, 255, 0.5);
+  --led: #232322;
+  --led-glow: rgba(35, 35, 34, 0.2);
+  --led-off: #c3beb6;
+  --lcd: #dcd8cf;
+  --lcd-ink: #2b2a27;
+  --pencil: rgba(35, 35, 34, 0.36);
+  --hatch: rgba(35, 35, 34, 0.2);
+  --thread: #2a2926;
+
+  /* Consola inferior Marshall (Claro) */
   --amp-a: #e9e6e0;
   --amp-b: #dcd8d1;
   --amp-line: rgba(0, 0, 0, 0.045);
@@ -92,27 +115,46 @@
   --rail: #151619;
   --frame: #18191c;
   --subtle: #1b1c1f;
-  --recess: #1b1c1f;
-  --content: #242528;
-  --paper: #292a2d;
+  --recess: #1a1b1e;
+  --content: #232427;
+  --paper: #28292c;
   --raised: #313236;
-  --selected: #3a3b3f;
+  --selected: #38393d;
   --t1: #f1efeb;
   --t2: #c4c1bd;
-  --t3: #b0ada8;
-  --hair: #4a4b50;
-  --hair-soft: rgba(255, 255, 255, 0.08);
+  --t3: #a6a39e;
+  --hair: #3e3f44;
+  --hair-soft: rgba(255, 255, 255, 0.075);
   --ring: #e1dfda;
   --fill: #e5e2dd;
   --ink: #232322;
+  --edge: rgba(255, 255, 255, 0.1);
 
-  --glass: rgba(23, 24, 27, 0.78);
-  --desk1: #202226;
-  --desk2: #0b0c0e;
-  --dot: rgba(241, 239, 235, 0.08);
+  --glass: rgba(22, 23, 26, 0.84);
+  --glass-solid: #18191c;
+  --desk1: #1d1f23;
+  --desk2: #090a0c;
+  --dot: rgba(241, 239, 235, 0.09);
   --light: rgba(200, 214, 230, 0.07);
-  --shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 30px 80px rgba(0, 0, 0, 0.6);
-  --elev: 0 12px 32px rgba(0, 0, 0, 0.48), 0 1px 3px rgba(0, 0, 0, 0.3);
+  --grain: 0.055;
+  --shadow: 0 0 0 0.5px rgba(255, 255, 255, 0.1), 0 30px 80px rgba(0, 0, 0, 0.65), 0 6px 18px rgba(0, 0, 0, 0.45);
+  --elev: 0 14px 36px rgba(0, 0, 0, 0.52), 0 1px 3px rgba(0, 0, 0, 0.35);
+
+  --key-top: #3a3b3f;
+  --key-bot: #2a2b2f;
+  --key-lip: rgba(0, 0, 0, 0.58);
+  --key-press: #242529;
+  --metal1: #2c2d31;
+  --metal2: #202124;
+  --brushed: rgba(255, 255, 255, 0.045);
+  --led: #f4efe6;
+  --led-glow: rgba(255, 244, 225, 0.55);
+  --led-off: #4a4b50;
+  --lcd: #141517;
+  --lcd-ink: #e9e4da;
+  --pencil: rgba(241, 239, 235, 0.32);
+  --hatch: rgba(241, 239, 235, 0.14);
+  --thread: #ece8e1;
 
   --amp-a: #1d1d20;
   --amp-b: #151517;
@@ -153,12 +195,31 @@
   --ring: #e8e8e8;
   --fill: #e9e9e9;
   --ink: #0b0b0d;
+  --edge: rgba(255, 255, 255, 0.075);
 
-  --glass: rgba(9, 9, 11, 0.8);
+  --glass: rgba(9, 9, 11, 0.86);
+  --glass-solid: #0a0a0c;
   --desk1: #101115;
   --desk2: #030304;
-  --dot: rgba(237, 237, 237, 0.05);
+  --dot: rgba(237, 237, 237, 0.055);
   --light: rgba(196, 208, 228, 0.045);
+  --grain: 0.04;
+
+  --key-top: #1d1d21;
+  --key-bot: #121215;
+  --key-lip: rgba(0, 0, 0, 0.72);
+  --key-press: #0f0f11;
+  --metal1: #18181b;
+  --metal2: #0f0f11;
+  --brushed: rgba(255, 255, 255, 0.03);
+  --led: #f2f0ec;
+  --led-glow: rgba(226, 234, 255, 0.42);
+  --led-off: #2a2a2e;
+  --lcd: #060607;
+  --lcd-ink: #e2e2e2;
+  --pencil: rgba(237, 237, 237, 0.28);
+  --hatch: rgba(237, 237, 237, 0.11);
+  --thread: #e4e4e6;
 
   --amp-a: #121214;
   --amp-b: #0b0b0c;
