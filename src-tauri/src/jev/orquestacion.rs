@@ -157,7 +157,7 @@ fn estado(conn: &Connection, session: i64, run: i64, modo_registro: &str) -> Est
         permiso_pendiente,
         activo,
         ultimo_evento_ms,
-        ahora_ms,
+        ahora_ms: if ultimo_evento_ms > 0 { ahora_ms } else { 0 },
         ..Default::default()
     }
 }
