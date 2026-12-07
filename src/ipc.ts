@@ -385,24 +385,55 @@ export const crossReview = {
 
 export type RemoteInvite = { id: number; code: string; hostId: string; hostFingerprint: string; expiresAt: number };
 export type RemoteDevice = { id: number; deviceName: string; hostId: string; createdAt: number; lastSeenAt: number; revoked: boolean };
-export type PairedDeviceReceipt = { device: RemoteDevice; deviceToken: string };
-export type RemoteLease = { hostId: string; resourceKey: string; deviceId: number; generation: number };
-export type RemoteServerStatus = { running: boolean; addr: string | null };
+export type RemoteServerStatus = { running: boolean; addr: string | null; connected: number[] };
+/** Lado anfitrión: qué equipos entran en este y a qué proyectos. */
 export const remotePairing = {
-  createInvite: () => invoke<RemoteInvite>('remote_invite_create'),
-  acceptInvite: (code: string, expectedFingerprint: string, deviceName: string) =>
-    invoke<PairedDeviceReceipt>('remote_invite_accept', { code, expectedFingerprint, deviceName }),
+  /** `link` es lo que se pega en el otro equipo; caduca a los 5 minutos y sirve una vez. */
+  createInvite: () => invoke<RemoteInvite & { link: string }>('remote_invite_create'),
   listDevices: () => invoke<RemoteDevice[]>('remote_devices_list'),
   revokeDevice: (deviceId: number) => invoke<void>('remote_device_revoke', { deviceId }),
-  acquireLease: (deviceToken: string, resourceKey: string) =>
-    invoke<RemoteLease>('remote_lease_acquire', { deviceToken, resourceKey }),
+  /** Consulta (sin argumento) o cambia si los equipos con control pueden usar terminales. */
+  terminalPolicy: (enabled?: boolean) => invoke<boolean>('remote_terminal_policy', { enabled }),
   grantProject: (deviceId: number, project: string, role: 'read' | 'control' = 'control') =>
     invoke<void>('remote_project_grant', { deviceId, project, role }),
   revokeProject: (deviceId: number, project: string) =>
     invoke<void>('remote_project_revoke', { deviceId, project }),
+  /** Sin dirección solo escucha en loopback; `lan` abre el acceso a la red privada. */
   serverStart: (bindAddr?: string) => invoke<RemoteServerStatus>('remote_server_start', { bindAddr }),
   serverStop: () => invoke<RemoteServerStatus>('remote_server_stop'),
   serverStatus: () => invoke<RemoteServerStatus>('remote_server_status'),
+};
+
+export type RemoteLinkState = 'connected' | 'reconnecting' | 'offline' | 'incompatible' | 'revoked' | 'disconnected';
+export type RemoteHost = { hostId: string; name: string; fingerprint: string; addrs: string[]; state: RemoteLinkState };
+export type RemoteCommandStatus = { commandId?: number; status: 'queued' | 'running' | 'completed' | 'failed' | 'uncertain' | 'unknown'; result?: unknown };
+/**
+ * Lado cliente: trabajar con otro equipo. El evento `remote-host` trae
+ * `{ hostId, kind: 'state' | 'events', value }`; con `resync` hay que pedir otra instantánea.
+ */
+export const remoteHosts = {
+  pair: (link: string, deviceName?: string) => invoke<RemoteHost>('remote_host_pair', { link, deviceName }),
+  list: () => invoke<RemoteHost[]>('remote_hosts_list'),
+  connect: (hostId: string) => invoke<RemoteHost>('remote_host_connect', { hostId }),
+  disconnect: (hostId: string) => invoke<void>('remote_host_disconnect', { hostId }),
+  forget: (hostId: string) => invoke<void>('remote_host_forget', { hostId }),
+  call: <T>(hostId: string, method: string, params: Record<string, unknown> = {}) =>
+    invoke<T>('remote_host_call', { hostId, method, params }),
+  /** Guarda la clave `key` para consultar `command.status` si se pierde la conexión. */
+  command: (hostId: string, command: { key: string; project: string; targetKind: 'agent' | 'terminal'; targetId: string; action: string; payload?: unknown }) =>
+    invoke<RemoteCommandStatus>('remote_host_call', { hostId, method: 'command', params: command }),
+  download: (hostId: string, project: string, path: string, destination: string) =>
+    invoke<string>('remote_file_download', { hostId, project, path, destination }),
+  upload: (hostId: string, project: string, path: string, source: string, expectedSha256: string | null) =>
+    invoke<string>('remote_file_upload', { hostId, project, path, source, expectedSha256 }),
+};
+
+export type RuntimeStatus = { background: boolean; windowVisible: boolean; pid: number; active: string[] };
+/** Con el segundo plano activado, cerrar la ventana no detiene los trabajos. */
+export const hostRuntime = {
+  status: () => invoke<RuntimeStatus>('runtime_status'),
+  setBackground: (enabled: boolean) => invoke<RuntimeStatus>('runtime_background', { enabled }),
+  stop: () => invoke<void>('runtime_stop'),
 };
 
 export type DokployLink = {
