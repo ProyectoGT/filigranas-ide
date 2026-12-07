@@ -52,6 +52,7 @@ pub struct ApiError {
 
 impl ApiError {
     /// Verdadero cuando una mutación pudo haberse aplicado en GitHub sin confirmación fiable.
+    #[cfg(test)]
     pub fn is_uncertain(&self) -> bool {
         matches!(
             self.kind,
@@ -73,6 +74,7 @@ impl ApiError {
         )
     }
 
+    #[cfg(test)]
     pub fn backoff_secs(&self) -> Option<u64> {
         match self.kind {
             ApiErrorKind::RateLimited { retry_after_secs, .. } => Some(retry_after_secs.max(1)),
@@ -192,6 +194,7 @@ pub fn record_rate_limit_headers(scope: &str, remaining: Option<u64>, reset_at: 
     }
 }
 
+#[cfg(test)]
 pub fn clear_cooldown(scope: &str) {
     if let Ok(mut guard) = cooldowns().lock() {
         guard.remove(scope);
