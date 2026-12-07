@@ -93,6 +93,116 @@ fn verify_revision(rt: &Runtime) -> CmdResult<()> {
     }
     Ok(())
 }
+
+fn probe_dependencies() -> CmdResult<()> {
+    probe_dependencies_using("node")
+}
+
+fn probe_dependencies_using(node: &str) -> CmdResult<()> {
+    let script =
+        std::env::temp_dir().join(format!("filigranas-qa-probe-{}.mjs", uuid::Uuid::new_v4()));
+    std::fs::write(&script, include_str!("runtime.mjs")).map_err(err)?;
+    let result = (|| {
+        let mut child = crate::cli::command(node)
+            .arg(&script)
+            .arg("--probe")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .map_err(|e| format!("qa_node_unavailable: {e}"))?;
+        let start = std::time::Instant::now();
+        loop {
+            if child.try_wait().map_err(err)?.is_some() {
+                break;
+            }
+            if start.elapsed() > Duration::from_secs(3) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("qa_node_probe_timeout".into());
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let mut output = String::new();
+        child
+            .stdout
+            .take()
+            .ok_or("qa_probe_pipe_missing")?
+            .take(8192)
+            .read_to_string(&mut output)
+            .map_err(err)?;
+        let v: Value =
+            serde_json::from_str(&output).map_err(|_| "qa_node_probe_invalid_response")?;
+        if v["status"] != "available" {
+            return Err(v["error"]
+                .as_str()
+                .unwrap_or("qa_browser_unavailable")
+                .to_string());
+        }
+        Ok(())
+    })();
+    let _ = std::fs::remove_file(script);
+    result
+}
+
+fn prune_expired(app: &AppHandle, root: &std::path::Path) -> CmdResult<()> {
+    std::fs::create_dir_all(root).map_err(err)?;
+    let canonical = root.canonicalize().map_err(err)?;
+    let expired = {
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        let mut query=conn.prepare("SELECT id FROM qa_runs WHERE status NOT IN ('running','pruned') AND (created_at<unixepoch()-604800 OR id IN (SELECT id FROM qa_runs WHERE status!='pruned' ORDER BY created_at DESC,id DESC LIMIT -1 OFFSET 5))").map_err(err)?;
+        let ids = query
+            .query_map([], |r| r.get::<_, String>(0))
+            .map_err(err)?
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .map_err(err)?;
+        ids
+    };
+    for id in expired {
+        if uuid::Uuid::parse_str(&id).is_err() {
+            continue;
+        }
+        let target = canonical.join(&id);
+        if target.exists() {
+            let resolved = target.canonicalize().map_err(err)?;
+            if resolved != target || resolved.parent() != Some(canonical.as_path()) {
+                return Err("qa_retention_path_rejected".into());
+            }
+            std::fs::remove_dir_all(&resolved).map_err(err)?;
+        }
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        conn.execute("UPDATE qa_runs SET status='pruned' WHERE id=?1", [id])
+            .map_err(err)?;
+    }
+    Ok(())
+}
+
+pub fn recover(conn: &rusqlite::Connection) -> CmdResult<()> {
+    let mut query = conn
+        .prepare("SELECT action_id FROM qa_runs WHERE status='running'")
+        .map_err(err)?;
+    let ids = query
+        .query_map([], |r| r.get::<_, i64>(0))
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+    for id in ids {
+        let _ = automation::reconcile_action(
+            conn,
+            id,
+            "uncertain",
+            Some("QA host restarted; no automatic replay"),
+        );
+    }
+    conn.execute(
+        "UPDATE qa_runs SET status='stopped' WHERE status='running'",
+        [],
+    )
+    .map_err(err)?;
+    Ok(())
+}
 impl Drop for Runtime {
     fn drop(&mut self) {
         self.stop();
@@ -112,9 +222,9 @@ pub struct RuntimeCapabilities {
 #[tauri::command]
 pub fn browser_qa_capabilities() -> RuntimeCapabilities {
     RuntimeCapabilities { engine: "installed-chromium", protocol: "private-pipe-json-v1",
-        native_webview_automation: false, supported_targets: vec!["http://127.0.0.1:<authorized-port>"],
+        native_webview_automation: false, supported_targets: vec!["http://127.0.0.1:<authorized-port>","https://<granted-public-host>:443 (read-only)"],
         limitations: vec!["Node and Chromium/Edge must already be installed", "WKWebView and WebView2 native automation/capture are not certified",
-            "HTTPS, public staging, websockets, uploads, downloads and cross-origin frames are blocked or unsupported",
+            "Websockets, uploads, downloads and cross-origin frames are blocked or unsupported",
             "Browser frames are disk PNG artifacts; embedding and visual grants await Contraluz VI",
             "Visual assertions require an independently reviewed baseline; capture alone is not a pass"] }
 }
@@ -128,6 +238,7 @@ fn active(conn: &rusqlite::Connection, rt: &Runtime) -> CmdResult<()> {
         return Err("qa_lease_revoked".into());
     }
     qa_policy::runtime_origins(conn, &s)?;
+    qa_policy::authorize_runtime_actor(conn, &s, &rt.actor)?;
     qa_policy::authorize_agent_action(
         conn,
         &qa_policy::QaActionCheck {
@@ -146,7 +257,7 @@ fn active(conn: &rusqlite::Connection, rt: &Runtime) -> CmdResult<()> {
     let blocked: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM automation_actions a JOIN automation_roots r ON r.root_id=a.root_id
          WHERE a.id=?1 AND (r.status!='active' OR a.status!='running')) OR EXISTS(
-         SELECT 1 FROM automation_revocations WHERE (scope_kind='provider' AND scope_value='browser-qa')
+         SELECT 1 FROM automation_revocations WHERE (scope_kind='provider' AND scope_value='browser_qa')
          OR (scope_kind='target' AND scope_value=?2))", params![rt.action_id, format!("qa:{}", rt.session_id)], |r| r.get(0)).map_err(err)?;
     if blocked {
         return Err("qa_automation_revoked".into());
@@ -169,50 +280,69 @@ pub async fn browser_qa_start(
         let conn = state.db.lock().map_err(err)?;
         let session = qa_policy::read_session(&conn, session_id)?;
         qa_policy::runtime_origins(&conn, &session)?;
+        qa_policy::authorize_runtime_actor(&conn, &session, &actor_id)?;
         session
     };
-    // Fail closed to numeric loopback: no DNS resolution or rebinding is possible.
-    if session.allowlist.is_empty()
-        || session.allowlist.iter().any(|o| {
-            tauri::Url::parse(o)
-                .map(|u| {
-                    u.scheme() != "http" || u.host_str() != Some("127.0.0.1") || u.port().is_none()
-                })
-                .unwrap_or(true)
-        })
-    {
-        return Err(
-            "qa_runtime_target_unsupported: authorize explicit numeric loopback HTTP ports".into(),
-        );
-    }
-    let output = crate::cli::command("git")
-        .args(["-C", &session.project, "rev-parse", "HEAD"])
-        .output()
-        .map_err(err)?;
-    if !output.status.success() {
-        return Err("qa_revision_unavailable".into());
-    }
-    let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    let dirty = crate::cli::command("git")
-        .args(["-C", &session.project, "status", "--porcelain"])
-        .output()
-        .map_err(err)?;
-    if !dirty.status.success() || !dirty.stdout.is_empty() {
-        return Err("qa_dirty_revision: commit the tested tree before acceptance QA".into());
-    }
+    let preflight_origin = session.allowlist[0].clone();
+    let preflight_project = session.project.clone();
+    let (https_target, sha) = tauri::async_runtime::spawn_blocking(move || -> CmdResult<_> {
+        probe_dependencies()?;
+        let target_url = tauri::Url::parse(&preflight_origin).map_err(err)?;
+        let https_target = if target_url.scheme() == "https" {
+            let addresses = crate::integrations::http::pinned_addresses(
+                target_url.as_str(),
+                &crate::integrations::http::Policy::public(&[]),
+            )
+            .map_err(err)?;
+            let ip = addresses
+                .iter()
+                .find(|a| a.is_ipv4())
+                .or_else(|| addresses.first())
+                .ok_or("qa_https_dns_empty")?
+                .ip();
+            Some(json!({"origin":preflight_origin,"ip":ip.to_string()}))
+        } else {
+            None
+        };
+        let output = crate::cli::command("git")
+            .args(["-C", &preflight_project, "rev-parse", "HEAD"])
+            .output()
+            .map_err(err)?;
+        if !output.status.success() {
+            return Err("qa_revision_unavailable".into());
+        }
+        let sha = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let dirty = crate::cli::command("git")
+            .args(["-C", &preflight_project, "status", "--porcelain"])
+            .output()
+            .map_err(err)?;
+        if !dirty.status.success() || !dirty.stdout.is_empty() {
+            return Err("qa_dirty_revision: commit the tested tree before acceptance QA".into());
+        }
+        Ok((https_target, sha))
+    })
+    .await
+    .map_err(err)??;
     let run_id = uuid::Uuid::new_v4().to_string();
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(err)?
-        .join("qa-evidence")
-        .join(&run_id);
-    std::fs::create_dir_all(&dir).map_err(err)?;
+    let root = app.path().app_data_dir().map_err(err)?.join("qa-evidence");
+    prune_expired(&app, &root)?;
+    let dir = root.join(&run_id);
     let script = dir.join("broker.mjs");
-    std::fs::write(&script, include_str!("runtime.mjs")).map_err(err)?;
     let action_id = {
         let state = app.state::<AppState>();
         let mut conn = state.db.lock().map_err(err)?;
+        let retained: i64 = conn
+            .query_row(
+                "SELECT count(*) FROM qa_runs WHERE status!='pruned'",
+                [],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if retained >= 6 {
+            return Err(
+                "qa_storage_budget: six retained runs; evidence expires after seven days".into(),
+            );
+        }
         qa_policy::authorize_agent_action(
             &conn,
             &qa_policy::QaActionCheck {
@@ -229,7 +359,7 @@ pub async fn browser_qa_start(
             },
         )?;
         let attempts:i64=conn.query_row("SELECT count(*) FROM automation_actions a JOIN automation_roots r ON a.root_id=r.root_id
-            WHERE r.project=?1 AND r.incident_key=?2 AND a.provider='browser-qa'",params![session.project,incident_key],|r|r.get(0)).map_err(err)?;
+            WHERE r.project=?1 AND r.incident_key=?2 AND a.provider='browser_qa'",params![session.project,incident_key],|r|r.get(0)).map_err(err)?;
         if attempts >= 2 {
             return Err("qa_attempt_limit: maximum two verification runs per incident".into());
         }
@@ -241,7 +371,7 @@ pub async fn browser_qa_start(
                 objective: Some(session.workspace_id.clone()),
                 policy: Some("qa-verification".into()),
                 kind: "repair".into(),
-                provider: "browser-qa".into(),
+                provider: "browser_qa".into(),
                 target_key: format!("qa:{session_id}"),
                 head_sha: Some(sha.clone()),
                 intent_json: json!({"runId":run_id,"purpose":"bounded correction verification"})
@@ -254,6 +384,19 @@ pub async fn browser_qa_start(
             params![run_id,session_id,actor_id,sha,reservation.id,dir.to_string_lossy()]).map_err(err)?;
         reservation.id
     };
+    if let Err(e) = std::fs::create_dir_all(&dir)
+        .and_then(|_| std::fs::write(&script, include_str!("runtime.mjs")))
+    {
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        automation::reconcile_action(
+            &conn,
+            action_id,
+            "failed",
+            Some("QA storage unavailable before browser launch"),
+        )?;
+        return Err(err(e));
+    }
     let mut command = crate::cli::command("node");
     command
         .arg(&script)
@@ -322,7 +465,7 @@ pub async fn browser_qa_start(
     let origins = session.allowlist;
     let ready = tauri::async_runtime::spawn_blocking(move || {
         rt_open.exchange(&json!({"kind":"open","config":{
-        "origins":origins,"glove":glove,"evidenceDir":rt_open.evidence_dir,
+        "origins":origins,"httpsTarget":https_target,"glove":glove,"evidenceDir":rt_open.evidence_dir,
         "profileDir":rt_open.evidence_dir.join("profile"),"headless":false }}))
     })
     .await
@@ -361,15 +504,27 @@ pub async fn browser_qa_start(
         let started = std::time::Instant::now();
         while !watched.stopped.load(Ordering::SeqCst) {
             std::thread::sleep(Duration::from_millis(150));
+            if watched.stopped.load(Ordering::SeqCst) {
+                break;
+            }
             let state = watcher_app.state::<AppState>();
             let valid = state
                 .db
                 .lock()
                 .map_err(err)
                 .and_then(|conn| active(&conn, &watched));
-            if valid.is_err() || started.elapsed() > Duration::from_secs(300) {
+            let exited = watched
+                .child
+                .lock()
+                .map(|mut c| !matches!(c.try_wait(), Ok(None)))
+                .unwrap_or(true);
+            if valid.is_err() || exited || started.elapsed() > Duration::from_secs(300) {
                 watched.stop();
                 if let Ok(conn) = state.db.lock() {
+                    let _ = conn.execute(
+                        "UPDATE qa_runs SET status='stopped' WHERE id=?1",
+                        [&watched_id],
+                    );
                     let _ = automation::reconcile_action(
                         &conn,
                         watched.action_id,
@@ -460,7 +615,10 @@ pub async fn browser_qa_command(
     if actor_id != rt.actor {
         return Err("qa_actor_mismatch".into());
     }
-    verify_revision(&rt)?;
+    let revision = rt.clone();
+    tauri::async_runtime::spawn_blocking(move || verify_revision(&revision))
+        .await
+        .map_err(err)??;
     let payload = serde_json::to_value(&action).map_err(err)?;
     if payload.to_string().len() > 32768 || sequence < 1 || sequence > 200 {
         return Err("qa_budget_exhausted".into());
@@ -478,6 +636,14 @@ pub async fn browser_qa_command(
             | QaCommand::Key { .. }
             | QaCommand::Drag { .. }
     );
+    if mutating {
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        let s = qa_policy::read_session(&conn, rt.session_id)?;
+        if s.allowlist[0].starts_with("https:") {
+            return Err("qa_public_https_read_only".into());
+        }
+    }
     let assertion = matches!(
         action,
         QaCommand::AssertText { .. } | QaCommand::AssertVisual { .. } | QaCommand::WaitText { .. }
@@ -555,6 +721,9 @@ pub async fn browser_qa_command(
     };
     // Persist only bounded observations and file references, never images or input values.
     let evidence = json!({"runId":run_id,"headSha":rt.sha,"sequence":sequence,"result":result});
+    if evidence.to_string().len() > 65536 {
+        return Err("qa_observation_too_large".into());
+    }
     let file = rt.evidence_dir.join(format!("{sequence:04}.json"));
     std::fs::write(&file, serde_json::to_vec_pretty(&evidence).map_err(err)?).map_err(err)?;
     conn.execute(
@@ -576,7 +745,13 @@ pub async fn browser_qa_command(
 }
 
 #[tauri::command]
-pub fn browser_qa_stop(app: AppHandle, run_id: String) -> CmdResult<()> {
+pub async fn browser_qa_stop(app: AppHandle, run_id: String) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || stop_run(app, run_id))
+        .await
+        .map_err(err)?
+}
+
+fn stop_run(app: AppHandle, run_id: String) -> CmdResult<()> {
     let rt = app
         .state::<QaRuntimes>()
         .0
@@ -600,7 +775,17 @@ pub fn browser_qa_stop(app: AppHandle, run_id: String) -> CmdResult<()> {
 
 /// A run can pass only with at least one real assertion and no failed step.
 #[tauri::command]
-pub fn browser_qa_finish(app: AppHandle, run_id: String, actor_id: String) -> CmdResult<Value> {
+pub async fn browser_qa_finish(
+    app: AppHandle,
+    run_id: String,
+    actor_id: String,
+) -> CmdResult<Value> {
+    tauri::async_runtime::spawn_blocking(move || finish_run(app, run_id, actor_id))
+        .await
+        .map_err(err)?
+}
+
+fn finish_run(app: AppHandle, run_id: String, actor_id: String) -> CmdResult<Value> {
     let rt = app
         .state::<QaRuntimes>()
         .0
@@ -654,6 +839,204 @@ pub fn shutdown(app: &AppHandle) {
             for (_, rt) in runs.drain() {
                 rt.stop();
             }
+        }
+    }
+}
+
+pub struct BrowserQaCapability;
+pub static CAPABILITY: BrowserQaCapability = BrowserQaCapability;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::integrations::ExternalCapability;
+
+    #[test]
+    fn missing_node_is_an_explicit_unavailable_dependency() {
+        let e = probe_dependencies_using("filigranas-node-not-installed-test").unwrap_err();
+        assert!(e.starts_with("qa_node_unavailable:"), "{e}");
+    }
+
+    #[test]
+    fn revocation_invalidates_public_grants_and_leases_without_enabling_jev() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let session = qa_policy::open_session(
+            &conn,
+            "/repo",
+            "ws",
+            "page",
+            &["https://example.com".into()],
+        )
+        .unwrap();
+        qa_policy::grant_public_origin(&conn, session.id, "actor").unwrap();
+        let db = Mutex::new(conn);
+        let ctx = crate::integrations::Context::new(&db, None);
+        assert_eq!(CAPABILITY.id(), "browser_qa");
+        assert_eq!(CAPABILITY.jev_gate(), None);
+        assert_eq!(CAPABILITY.revoke_and_stop(&ctx, "test").unwrap().stopped, 1);
+        assert_eq!(
+            CAPABILITY.revoke_and_stop(&ctx, "again").unwrap().stopped,
+            0
+        );
+        let conn = db.lock().unwrap();
+        let stopped = qa_policy::read_session(&conn, session.id).unwrap();
+        assert_eq!(stopped.status, "stopped");
+        assert!(qa_policy::runtime_origins(&conn, &stopped).is_err());
+    }
+
+    #[test]
+    #[ignore = "requires installed Node/Chromium and real public HTTPS connectivity"]
+    fn real_public_https_browser() {
+        probe_dependencies().unwrap();
+        let origin = "https://example.com";
+        let addresses = crate::integrations::http::pinned_addresses(
+            origin,
+            &crate::integrations::http::Policy::public(&[]),
+        )
+        .unwrap();
+        let ip = addresses
+            .iter()
+            .find(|a| a.is_ipv4())
+            .unwrap_or(&addresses[0])
+            .ip();
+        let root =
+            std::env::temp_dir().join(format!("filigranas-qa-public-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("runtime.mjs"), include_str!("runtime.mjs")).unwrap();
+        std::fs::write(root.join("smoke.mjs"), include_str!("public_smoke.mjs")).unwrap();
+        let sha = crate::cli::command("git")
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        let config = json!({"origins":[origin],"httpsTarget":{"origin":origin,"ip":ip.to_string()},"headless":true,
+            "evidenceDir":root,"headSha":String::from_utf8_lossy(&sha.stdout).trim()});
+        let output = crate::cli::command("node")
+            .arg(root.join("smoke.mjs"))
+            .arg(config.to_string())
+            .output()
+            .unwrap();
+        println!("{}", String::from_utf8_lossy(&output.stdout));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+}
+
+impl crate::integrations::ExternalCapability for BrowserQaCapability {
+    fn id(&self) -> &'static str {
+        "browser_qa"
+    }
+    fn health_check(&self, ctx: &crate::integrations::Context) -> crate::integrations::Health {
+        use crate::integrations::{Health, HealthState};
+        if let Err(detail) = probe_dependencies() {
+            return Health {
+                state: HealthState::Unavailable,
+                detail,
+            };
+        }
+        let Some(app) = ctx.app else {
+            return Health {
+                state: HealthState::NotConfigured,
+                detail: "QA requires an explicit isolated run".into(),
+            };
+        };
+        let Some(runs) = app.try_state::<QaRuntimes>() else {
+            return Health {
+                state: HealthState::NotConfigured,
+                detail: "QA runtime not initialized".into(),
+            };
+        };
+        let rt = runs
+            .0
+            .lock()
+            .ok()
+            .and_then(|runs| runs.values().next().cloned());
+        let Some(rt) = rt else {
+            return Health {
+                state: HealthState::NotConfigured,
+                detail: "No isolated QA run is active".into(),
+            };
+        };
+        match rt.exchange(&json!({"kind":"health"})) {
+            Ok(v) if v["status"] == "ready" => Health {
+                state: HealthState::Ready,
+                detail: "Chromium answered over the private process pipe".into(),
+            },
+            _ => Health {
+                state: HealthState::Unavailable,
+                detail: "QA broker did not confirm a live browser".into(),
+            },
+        }
+    }
+    fn capabilities(&self) -> &'static [crate::integrations::Operation] {
+        use crate::integrations::{Effect, Operation};
+        &[Operation {
+            id: "browser_qa.run",
+            effect: Effect::Read,
+            needs_approval: false,
+        }]
+    }
+    fn revoke_and_stop(
+        &self,
+        ctx: &crate::integrations::Context,
+        reason: &str,
+    ) -> CmdResult<crate::integrations::StopReport> {
+        let stopped=ctx.db(|conn|{
+            automation::revoke_scope(conn,"provider","browser_qa",reason)?;
+            let count=conn.execute("UPDATE qa_sessions SET status='stopped',lease_holder='none',lease_generation=lease_generation+1 WHERE status!='stopped'",[]).map_err(err)?;
+            conn.execute("UPDATE qa_mutation_approvals SET expires_at=0 WHERE consumed_at IS NULL",[]).map_err(err)?;
+            Ok(count)
+        })?;
+        if let Some(app) = ctx.app {
+            shutdown(app);
+        }
+        let uncertain=ctx.db(|conn|{
+            let mut query=conn.prepare("SELECT id FROM automation_actions WHERE provider='browser_qa' AND status='running'").map_err(err)?;
+            let ids=query.query_map([],|r|r.get::<_,i64>(0)).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+            for id in &ids {automation::reconcile_action(conn,*id,"uncertain",Some("QA revoked; inspect evidence before replay"))?;}
+            Ok(ids.len())
+        })?;
+        Ok(crate::integrations::StopReport { stopped, uncertain })
+    }
+    // The common scheduler observes an explicitly started UI run. It cannot turn
+    // manual browsing into automation or silently launch a test profile.
+    fn execute(
+        &self,
+        ctx: &crate::integrations::Context,
+        call: &crate::integrations::Invocation,
+    ) -> crate::integrations::Outcome {
+        use crate::integrations::Outcome;
+        if call.operation != "browser_qa.run" {
+            return Outcome::Failed("qa_operation_unsupported".into());
+        }
+        self.reconcile(ctx, call)
+    }
+    fn reconcile(
+        &self,
+        ctx: &crate::integrations::Context,
+        call: &crate::integrations::Invocation,
+    ) -> crate::integrations::Outcome {
+        use crate::integrations::Outcome;
+        let Some(run_id) = call.input["runId"].as_str() else {
+            return Outcome::Failed("qa_explicit_run_required: start via browser_qa_start".into());
+        };
+        let row=ctx.db(|conn|conn.query_row("SELECT CASE WHEN r.status='pruned' THEN r.status WHEN a.status!='running' THEN a.status ELSE r.status END,r.head_sha FROM qa_runs r JOIN qa_sessions s ON s.id=r.session_id JOIN automation_actions a ON a.id=r.action_id WHERE r.id=?1 AND s.project=?2",
+            params![run_id,call.project],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?))).map_err(err));
+        match row {
+            Ok((status, sha)) if Some(sha.as_str()) == call.head_sha => {
+                let evidence = json!({"runId":run_id,"headSha":sha,"status":status});
+                match status.as_str() {
+                    "succeeded" => Outcome::Succeeded(evidence),
+                    "failed" => Outcome::Failed("QA assertions failed".into()),
+                    "running" => Outcome::Running(evidence),
+                    _ => {
+                        Outcome::Uncertain("QA stopped or lost its lease; inspect evidence".into())
+                    }
+                }
+            }
+            _ => Outcome::Uncertain("QA revision or run could not be reconciled".into()),
         }
     }
 }

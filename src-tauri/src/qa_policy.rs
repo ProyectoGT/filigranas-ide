@@ -15,7 +15,10 @@ pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
       sequence INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL DEFAULT 'running', created_at INTEGER NOT NULL DEFAULT (unixepoch()));
       CREATE TABLE IF NOT EXISTS qa_evidence (
       run_id TEXT NOT NULL REFERENCES qa_runs(id), sequence INTEGER NOT NULL, status TEXT NOT NULL,
-      path TEXT NOT NULL, PRIMARY KEY(run_id,sequence));")
+      path TEXT NOT NULL, PRIMARY KEY(run_id,sequence));
+      CREATE TABLE IF NOT EXISTS qa_public_origin_grants (
+      session_id INTEGER PRIMARY KEY REFERENCES qa_sessions(id), origin TEXT NOT NULL,
+      actor TEXT NOT NULL, lease_generation INTEGER NOT NULL, expires_at INTEGER NOT NULL);")
 }
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
@@ -85,6 +88,15 @@ pub struct QaSession {
 /// Initial runtime supports only a numeric loopback origin bound to a configured
 /// service of this project. DNS aliases and arbitrary ports never reach Chromium.
 pub fn runtime_origins(conn: &Connection, session: &QaSession) -> CmdResult<Vec<String>> {
+    if session.allowlist.len() != 1 { return Err("qa_single_service_required".into()); }
+    let url=Url::parse(&session.allowlist[0]).map_err(err)?;
+    if url.scheme()=="https" && url.port_or_known_default()==Some(443) {
+        crate::integrations::http::validate_url(url.as_str(),&crate::integrations::http::Policy::public(&[])).map_err(err)?;
+        let granted:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM qa_public_origin_grants WHERE session_id=?1 AND origin=?2 AND lease_generation=?3 AND expires_at>=unixepoch())",
+            params![session.id,session.allowlist[0],session.lease_generation],|r|r.get(0)).map_err(err)?;
+        if !granted {return Err("qa_https_origin_grant_required".into());}
+        return Ok(session.allowlist.clone());
+    }
     let raw = crate::db::get_setting(conn, &format!("local-services:{}", session.project)).map_err(err)?
         .ok_or("qa_workspace_service_required")?;
     let services: Vec<serde_json::Value> = serde_json::from_str(&raw).map_err(err)?;
@@ -97,6 +109,36 @@ pub fn runtime_origins(conn: &Connection, session: &QaSession) -> CmdResult<Vec<
         }
     }
     Ok(session.allowlist.clone())
+}
+
+/// Explicit UI decision for a single public HTTPS origin, read-only and lease-bound.
+#[tauri::command]
+pub fn qa_public_origin_grant(app:AppHandle,session_id:i64,actor_id:String) -> CmdResult<()> {
+    let state=app.state::<AppState>();let conn=state.db.lock().map_err(err)?;
+    grant_public_origin(&conn,session_id,&actor_id)
+}
+
+pub fn grant_public_origin(conn:&Connection,session_id:i64,actor:&str) -> CmdResult<()> {
+    let s=read_session(conn,session_id)?;
+    if actor.trim().is_empty() || s.allowlist.len()!=1 || s.lease_holder!="agent" || s.status!="running" {
+        return Err("qa_https_grant_invalid_session".into());
+    }
+    let url=Url::parse(&s.allowlist[0]).map_err(err)?;
+    if url.scheme()!="https" || url.port_or_known_default()!=Some(443) {return Err("qa_https_port_required".into());}
+    crate::integrations::http::validate_url(url.as_str(),&crate::integrations::http::Policy::public(&[])).map_err(err)?;
+    conn.execute("INSERT INTO qa_public_origin_grants(session_id,origin,actor,lease_generation,expires_at) VALUES(?1,?2,?3,?4,unixepoch()+300)
+       ON CONFLICT(session_id) DO UPDATE SET origin=excluded.origin,actor=excluded.actor,lease_generation=excluded.lease_generation,expires_at=excluded.expires_at",
+       params![session_id,s.allowlist[0],actor,s.lease_generation]).map_err(err)?;
+    Ok(())
+}
+
+pub fn authorize_runtime_actor(conn:&Connection,session:&QaSession,actor:&str) -> CmdResult<()> {
+    if session.allowlist.first().is_some_and(|o|o.starts_with("https:")) {
+        let bound:bool=conn.query_row("SELECT EXISTS(SELECT 1 FROM qa_public_origin_grants WHERE session_id=?1 AND actor=?2 AND lease_generation=?3 AND expires_at>=unixepoch())",
+            params![session.id,actor,session.lease_generation],|r|r.get(0)).map_err(err)?;
+        if !bound {return Err("qa_https_actor_denied".into());}
+    }
+    Ok(())
 }
 
 #[derive(Deserialize, Debug)]
@@ -493,6 +535,24 @@ pub fn qa_authorize_action(app: AppHandle, check: QaActionCheck) -> CmdResult<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn public_https_requires_an_actor_bound_grant_and_new_generation_invalidates_it() {
+        let conn=crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let s=open_session(&conn,"/repo/a","ws","page",&["https://example.com".into()]).unwrap();
+        assert!(runtime_origins(&conn,&s).unwrap_err().contains("grant_required"));
+        grant_public_origin(&conn,s.id,"qa-actor").unwrap();
+        assert!(runtime_origins(&conn,&s).is_ok());
+        assert!(authorize_runtime_actor(&conn,&s,"other").is_err());
+        authorize_runtime_actor(&conn,&s,"qa-actor").unwrap();
+        control_session(&conn,s.id,"pause").unwrap();
+        let resumed=control_session(&conn,s.id,"resume").unwrap();
+        assert!(runtime_origins(&conn,&resumed).is_err());
+        for origin in ["https://127.0.0.1", "https://169.254.169.254", "https://example.com:8443"] {
+            let bad=open_session(&conn,"/repo/a","ws",origin,&[origin.into()]);
+            if let Ok(bad)=bad {assert!(grant_public_origin(&conn,bad.id,"qa-actor").is_err());}
+        }
+    }
 
     #[test]
     fn runtime_requires_a_service_bound_to_the_same_project_and_global_switch() {

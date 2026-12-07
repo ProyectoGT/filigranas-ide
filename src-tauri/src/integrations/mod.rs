@@ -145,7 +145,7 @@ pub fn registry() -> impl Iterator<Item = &'static dyn ExternalCapability> {
         // H4.2 remote
         None,
         // H4.3 browser_qa
-        None,
+        Some(&crate::browser::qa_runtime::CAPABILITY),
         // H4.4 github
         None,
         // H4.5 dokploy

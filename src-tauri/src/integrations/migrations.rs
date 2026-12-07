@@ -13,7 +13,7 @@ pub fn run(conn: &Connection) -> rusqlite::Result<()> {
     // H4.2 remote
 
     // H4.3 browser_qa
-
+    crate::qa_policy::migrate_h4(conn)?;
     // H4.4 github
 
     // H4.5 dokploy

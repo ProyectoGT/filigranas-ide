@@ -1,11 +1,17 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, request } from 'node:http';
-import { mkdtemp, readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 // The broker has no third-party JS dependencies.
-const { localTarget, networkGate, launch } = await import('../src-tauri/src/browser/runtime.mjs');
+const { localTarget, networkGate, launch, probe } = await import('../src-tauri/src/browser/runtime.mjs');
+
+test('a missing Chromium dependency fails explicitly; Safari is not a fallback',()=>{
+  assert.throws(()=>probe([join(tmpdir(),'filigranas-no-browser-installed')]),/qa_browser_unavailable:.*Safari\/WKWebView/);
+});
 
 test('QA proxy rejects metadata, DNS aliases, private addresses and unapproved ports', async () => {
   const allowed = ['http://127.0.0.1:19873'];
@@ -30,11 +36,13 @@ test('QA proxy rejects metadata, DNS aliases, private addresses and unapproved p
 test('real Chromium: detect, correct and reverify a local application; capture glove and network errors',
   { skip: process.env.FILIGRANAS_REAL_BROWSER_QA !== '1' }, async () => {
     let broken = true;
+    const cookies: Array<string | undefined> = [];
     let forbiddenHits = 0;
     const forbidden = createServer((_, r) => { forbiddenHits++; r.end('must never be reached'); });
     await new Promise<void>(resolve => forbidden.listen(0, '127.0.0.1', resolve));
     const deniedPort = (forbidden.address() as {port:number}).port;
     const server = createServer((req, res) => {
+      if (req.url === '/profile') {cookies.push(req.headers.cookie);res.setHeader('set-cookie','qa_profile=1; SameSite=Strict');}
       if (req.url === '/redirect') { res.writeHead(302,{location:`http://127.0.0.1:${deniedPort}/`}).end(); return; }
       if (req.url === '/missing') { res.writeHead(500).end('fixture error'); return; }
       res.setHeader('content-type','text/html');
@@ -56,7 +64,12 @@ test('real Chromium: detect, correct and reverify a local application; capture g
     try {
       rt = await launch({origins:[origin],evidenceDir,glove,headless:true});
       let sequence=0;
-      const command = action => rt.command({sequence:++sequence,action});
+      const trace: Array<Record<string, unknown>> = [];
+      const command = async action => {
+        const seq=++sequence;
+        try { const r=await rt.command({sequence:seq,action});trace.push({sequence:seq,kind:action.kind,status:r.status});return r; }
+        catch(e) {trace.push({sequence:seq,kind:action.kind,status:'failed',error:e.message});throw e;}
+      };
       await command({kind:'navigate',url:origin});
       await command({kind:'fill',selector:'#name',value:'Usuario QA'});
       await command({kind:'click',selector:'#save'});
@@ -74,9 +87,23 @@ test('real Chromium: detect, correct and reverify a local application; capture g
       const logs = await command({kind:'logs'});
       assert.ok(logs.observation.logs.some(l => l.kind==='console' && l.level==='error'));
       assert.ok(logs.observation.logs.some(l => l.kind==='response' && l.status===500));
+      const clean=await command({kind:'capture'});
+      await command({kind:'assertVisual',expectedSha256:clean.observation.sha256});
+      await assert.rejects(command({kind:'assertVisual',expectedSha256:'0'.repeat(64)}),/qa_visual_assertion_failed/);
+      await command({kind:'navigate',url:origin+'/profile'});
+      await command({kind:'navigate',url:origin+'/profile'});
+      const second=await launch({origins:[origin],evidenceDir,glove,headless:true});
+      try {await second.command({sequence:1,action:{kind:'navigate',url:origin+'/profile'}});} finally {await second.close();}
+      assert.equal(cookies[0],undefined);assert.equal(cookies[1],'qa_profile=1');assert.equal(cookies[2],undefined);
       await assert.rejects(rt.command({sequence,action:{kind:'logs'}}),/qa_sequence_denied/);
       await assert.rejects(command({kind:'navigate',url:origin+'/redirect'}));
       assert.equal(forbiddenHits,0,'redirect must not reach an unapproved loopback port');
+      const headSha=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
+      const workingTreeDirty=execFileSync('git',['status','--porcelain'],{encoding:'utf8'}).trim().length>0;
+      const runtimeSha256=createHash('sha256').update(await readFile(new URL('../src-tauri/src/browser/runtime.mjs',import.meta.url))).digest('hex');
+      await writeFile(join(evidenceDir,'activity.png'),await readFile(join(evidenceDir,after.observation.artifact)));
+      await writeFile(join(evidenceDir,'local-cycle.json'),JSON.stringify({headSha,workingTreeDirty,runtimeSha256,fixture:'local synthetic booking application; real HTTP/CDP/PNG',
+        before:before.observation,after:after.observation,forbiddenHits,cookieIsolationVerified:true,photo:'activity.png',trace},null,2));
       console.log(JSON.stringify({evidenceDir,before:before.observation,after:after.observation,forbiddenHits}));
     } finally { await rt?.close(); server.closeAllConnections();server.close();forbidden.closeAllConnections();forbidden.close(); }
   });

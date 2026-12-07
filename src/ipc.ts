@@ -630,6 +630,7 @@ export type QaRuntimeCommand =
   | { kind: 'assertVisual'; expectedSha256: string }
   | { kind: 'dom' | 'logs' | 'back' | 'forward' };
 export const browserQa = {
+  grantPublicOrigin: (sessionId: number, actorId: string) => invoke<void>('qa_public_origin_grant', { sessionId, actorId }),
   start: (sessionId: number, actorId: string, incidentKey: string) =>
     invoke<{ runId: string; headSha: string; sequence: number }>('browser_qa_start', { sessionId, actorId, incidentKey }),
   command: (runId: string, actorId: string, sequence: number, action: QaRuntimeCommand, approvalToken?: string) =>

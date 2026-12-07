@@ -232,6 +232,7 @@ pub fn run() {
             };
             let db_path = data_dir.join("filigranas.db");
             let conn = db::open(&db_path)?;
+            if let Err(error) = browser::qa_runtime::recover(&conn) { eprintln!("recuperación Browser QA: {error}"); }
             let db_read = db::DbReadPool::new(db_path, 4);
             db::host_id(&conn)?;
             runs::recovery(&conn)?;
@@ -398,6 +399,7 @@ pub fn run() {
             browser::qa_runtime::browser_qa_capabilities,
             qa_policy::qa_session_open,
             qa_policy::qa_mutation_grant,
+            qa_policy::qa_public_origin_grant,
             qa_policy::qa_session_control,
             qa_policy::qa_authorize_action,
             files::list_dir,
