@@ -61,7 +61,13 @@ mod pr;
 mod pty;
 mod qa_policy;
 mod quota_policy;
+mod remote_app;
+mod remote_client;
+mod remote_host;
 mod remote_pairing;
+#[cfg(test)]
+mod remote_tests;
+mod remote_tls;
 mod rpc;
 mod runs;
 mod sandbox;
@@ -208,7 +214,8 @@ pub fn run() {
         .manage(updates::Updates::default())
         .manage(updates::UpdateOperation::default())
         .manage(browser::Browsers::default())
-        .manage(remote_pairing::RemoteRuntime::default())
+        .manage(remote_app::RemoteRuntime::default())
+        .manage(remote_client::RemoteLinks::default())
         .on_menu_event(close_guard::on_menu)
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -259,6 +266,7 @@ pub fn run() {
                 chat_gate: Default::default(),
             });
             runs::wake_queue(app.handle());
+            remote_app::resume(app.handle());
             tools::start_auto(app.handle().clone());
             acp::start_reaper(app.handle().clone());
             if let Some(root) = root {
@@ -481,16 +489,23 @@ pub fn run() {
             cross_review::cross_review_comment_add,
             cross_review::cross_review_invalidate_head,
             cross_review::cross_review_list,
-            remote_pairing::remote_invite_create,
-            remote_pairing::remote_invite_accept,
+            remote_app::remote_invite_create,
+            remote_app::remote_device_revoke,
+            remote_app::remote_server_start,
+            remote_app::remote_server_stop,
+            remote_app::remote_server_status,
+            remote_client::remote_host_pair,
+            remote_client::remote_host_connect,
+            remote_client::remote_host_disconnect,
+            remote_client::remote_host_forget,
+            remote_client::remote_hosts_list,
+            remote_client::remote_host_call,
+            remote_client::remote_file_download,
+            remote_client::remote_file_upload,
+            remote_pairing::remote_terminal_policy,
             remote_pairing::remote_devices_list,
-            remote_pairing::remote_device_revoke,
-            remote_pairing::remote_lease_acquire,
             remote_pairing::remote_project_grant,
             remote_pairing::remote_project_revoke,
-            remote_pairing::remote_server_start,
-            remote_pairing::remote_server_stop,
-            remote_pairing::remote_server_status,
             dokploy::dokploy_link_save,
             dokploy::dokploy_approval_grant,
             dokploy::dokploy_deploy_plan,
@@ -670,8 +685,11 @@ pub fn run() {
                     state.claude.shutdown();
                     state.codex.shutdown();
                 }
-                if let Some(remote) = app.try_state::<remote_pairing::RemoteRuntime>() {
+                if let Some(remote) = app.try_state::<remote_app::RemoteRuntime>() {
                     remote.shutdown();
+                }
+                if let Some(links) = app.try_state::<remote_client::RemoteLinks>() {
+                    links.shutdown();
                 }
             }
         });

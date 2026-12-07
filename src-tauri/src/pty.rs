@@ -2,11 +2,12 @@ use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use portable_pty::{native_pty_system, Child, CommandBuilder, MasterPty, PtySize};
 use rusqlite::OptionalExtension;
 use serde::Serialize;
-use tauri::{ipc::Channel, AppHandle, Manager, State};
+use tauri::{ipc::Channel, State};
 
 use crate::{db, err, workspace::project_path, AppState, CmdResult};
 
@@ -33,6 +34,48 @@ struct Pty {
     child: Box<dyn Child + Send + Sync>,
     project_root: String,
     scope: PtyScope,
+    output: Arc<Mutex<Scrollback>>,
+    /// Última tecla del usuario local: mientras escribe, un equipo remoto no puede hacerlo.
+    local_input: Option<Instant>,
+    /// Línea que un equipo remoto va tecleando, para aplicar la política a la orden completa.
+    remote_line: String,
+}
+
+const SCROLLBACK: usize = 256 * 1024;
+const LOCAL_PRIORITY: Duration = Duration::from_secs(2);
+
+/// Últimos KB de salida con la posición absoluta del final, para reconectar sin perder ni repetir.
+#[derive(Default)]
+struct Scrollback {
+    bytes: Vec<u8>,
+    end: u64,
+}
+
+impl Scrollback {
+    fn push(&mut self, text: &str) {
+        self.bytes.extend_from_slice(text.as_bytes());
+        self.end += text.len() as u64;
+        // Recorta por bloques para no mover el búfer en cada lectura.
+        if self.bytes.len() > 2 * SCROLLBACK {
+            self.bytes.drain(..self.bytes.len() - SCROLLBACK);
+        }
+    }
+
+    /// Salida desde `cursor`. `gap` avisa de que parte ya no está disponible.
+    fn since(&self, cursor: u64) -> PtyOutput {
+        let start = self.end - self.bytes.len() as u64;
+        let gap = cursor < start || cursor > self.end;
+        let from = if gap { 0 } else { (cursor - start) as usize };
+        PtyOutput { data: String::from_utf8_lossy(&self.bytes[from..]).into_owned(), cursor: self.end, gap }
+    }
+}
+
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PtyOutput {
+    pub data: String,
+    pub cursor: u64,
+    pub gap: bool,
 }
 
 #[derive(Default, Clone)]
@@ -100,13 +143,24 @@ fn size(cols: u16, rows: u16) -> PtySize {
 /// Abre un terminal en el proyecto y devuelve su identificador.
 #[tauri::command]
 pub fn pty_open(
-    app: AppHandle,
     state: State<AppState>,
     project: String,
     session: Option<i64>,
     cols: u16,
     rows: u16,
     on_event: Channel<PtyEvent>,
+) -> CmdResult<u32> {
+    open(&state, project, session, cols, rows, Some(on_event))
+}
+
+/// Sin canal, el terminal lo abre un equipo remoto y su salida se lee de `Scrollback`.
+pub(crate) fn open(
+    state: &AppState,
+    project: String,
+    session: Option<i64>,
+    cols: u16,
+    rows: u16,
+    on_event: Option<Channel<PtyEvent>>,
 ) -> CmdResult<u32> {
     let _update = crate::updates::PROCESS_GATE.lock().map_err(err)?;
     if crate::updates::INSTALLING.load(Ordering::SeqCst) { return Err("instalando actualización".into()); }
@@ -126,7 +180,7 @@ pub fn pty_open(
     // Terminal de una sesión aislada: en su worktree (registrado por el IDE).
     let dir = match session {
         Some(id) => {
-            let s = crate::claude::open_session(&state, id)?;
+            let s = crate::claude::open_session(state, id)?;
             if s.project != project_dir {
                 return Err("la sesión no es de este proyecto".into());
             }
@@ -134,63 +188,19 @@ pub fn pty_open(
         }
         None => project_dir.clone(),
     };
-    let pair = native_pty_system().openpty(size(cols, rows)).map_err(err)?;
+    let scope = PtyScope { id: 0, host_id, project_id, cwd: dir, session_id: session, runtime: "host" };
     // El shell por defecto como shell de login, para que tenga el PATH del
     // perfil del usuario aunque la app se abra desde el Finder.
-    let mut cmd = CommandBuilder::new_default_prog();
-    cmd.cwd(&dir);
-    cmd.env("TERM", "xterm-256color");
-    cmd.env("COLORTERM", "truecolor");
-    let child = pair.slave.spawn_command(cmd).map_err(err)?;
-    drop(pair.slave);
-    let mut reader = pair.master.try_clone_reader().map_err(err)?;
-    let writer = pair.master.take_writer().map_err(err)?;
-
-    let ptys = &state.ptys;
-    let id = ptys.next.fetch_add(1, Ordering::Relaxed);
-    let scope = PtyScope {
-        id,
-        host_id,
-        project_id,
-        cwd: dir,
-        session_id: session,
-        runtime: "host",
-    };
-    ptys.open.lock().map_err(err)?.insert(
-        id,
-        Pty {
-            master: pair.master,
-            writer: Arc::new(Mutex::new(writer)),
-            child,
-            project_root: project_dir,
-            scope,
-        },
-    );
-
-    std::thread::spawn(move || {
-        let mut buf = [0u8; 8192];
-        let mut pending = Vec::new();
-        while let Ok(n) = reader.read(&mut buf) {
-            if n == 0 {
-                break;
-            }
-            let text = decode(&mut pending, &buf[..n]);
-            if !text.is_empty() && on_event.send(PtyEvent::Data(text)).is_err() {
-                break;
-            }
-        }
-        // El shell terminó (o la ventana se cerró): recoger el proceso.
-        if let Some(mut pty) = app.state::<AppState>().ptys.open.lock().ok().and_then(|mut m| m.remove(&id)) {
-            let _ = pty.child.wait();
-        }
-        let _ = on_event.send(PtyEvent::Exit);
-    });
-    Ok(id)
+    state.ptys.spawn(CommandBuilder::new_default_prog(), project_dir, scope, cols, rows, on_event)
 }
 
 #[tauri::command]
 pub fn pty_write(state: State<AppState>, id: u32, data: String) -> CmdResult<()> {
-    let writer = state.ptys.open.lock().map_err(err)?.get(&id).map(|p| p.writer.clone()).ok_or("el terminal ya no existe")?;
+    let writer = state.ptys.open.lock().map_err(err)?.get_mut(&id).map(|p| {
+        // Las respuestas automáticas de xterm empiezan por ESC y no son teclas del usuario.
+        if !data.starts_with('\x1b') { p.local_input = Some(Instant::now()); }
+        p.writer.clone()
+    }).ok_or("el terminal ya no existe")?;
     let mut w = writer.lock().map_err(err)?;
     w.write_all(data.as_bytes()).and_then(|_| w.flush()).map_err(err)
 }
@@ -271,6 +281,83 @@ pub fn pty_scopes(state: State<AppState>) -> CmdResult<Vec<PtyScope>> {
 }
 
 impl Ptys {
+    /// Arranca el programa en un pseudoterminal y guarda su salida, haya o no una vista mirando.
+    pub(crate) fn spawn(
+        &self,
+        mut cmd: CommandBuilder,
+        project_root: String,
+        mut scope: PtyScope,
+        cols: u16,
+        rows: u16,
+        mut on_event: Option<Channel<PtyEvent>>,
+    ) -> CmdResult<u32> {
+        let pair = native_pty_system().openpty(size(cols, rows)).map_err(err)?;
+        cmd.cwd(&scope.cwd);
+        cmd.env("TERM", "xterm-256color");
+        cmd.env("COLORTERM", "truecolor");
+        let child = pair.slave.spawn_command(cmd).map_err(err)?;
+        drop(pair.slave);
+        let mut reader = pair.master.try_clone_reader().map_err(err)?;
+        let writer = Arc::new(Mutex::new(pair.master.take_writer().map_err(err)?));
+        // ConPTY no arranca el shell hasta que el terminal dice dónde está el cursor. Sin vista
+        // local contesta el host, y la pregunta no llega al cliente para que no conteste otra vez.
+        let mut greet = (cfg!(windows) && on_event.is_none()).then(|| writer.clone());
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        scope.id = id;
+        let output = Arc::new(Mutex::new(Scrollback::default()));
+        self.open.lock().map_err(err)?.insert(
+            id,
+            Pty {
+                master: pair.master,
+                writer: writer.clone(),
+                child,
+                project_root,
+                scope,
+                output: output.clone(),
+                local_input: None,
+                remote_line: String::new(),
+            },
+        );
+        let ptys = self.clone();
+        std::thread::spawn(move || {
+            let mut buf = [0u8; 8192];
+            let mut pending = Vec::new();
+            while let Ok(n) = reader.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let mut text = decode(&mut pending, &buf[..n]);
+                if text.contains("[6n") {
+                    if let Some(writer) = greet.take() {
+                        text = text.replacen("[6n", "", 1);
+                        if let Ok(mut w) = writer.lock() {
+                            let _ = w.write_all(b"[1;1R").and_then(|_| w.flush());
+                        }
+                    }
+                }
+                if text.is_empty() {
+                    continue;
+                }
+                if let Ok(mut output) = output.lock() {
+                    output.push(&text);
+                }
+                // RM-04: que la vista desaparezca no termina el shell.
+                if on_event.as_ref().is_some_and(|channel| channel.send(PtyEvent::Data(text)).is_err()) {
+                    on_event = None;
+                }
+            }
+            // El shell terminó: recoger el proceso.
+            let ended = ptys.open.lock().ok().and_then(|mut m| m.remove(&id));
+            if let Some(mut pty) = ended {
+                let _ = pty.child.wait();
+            }
+            if let Some(channel) = on_event {
+                let _ = channel.send(PtyEvent::Exit);
+            }
+        });
+        Ok(id)
+    }
+
     pub fn has_open(&self) -> CmdResult<bool> {
         Ok(!self.open.lock().map_err(err)?.is_empty())
     }
@@ -287,33 +374,69 @@ impl Ptys {
         Ok(scopes)
     }
 
-    /// Escribe en un terminal vivo verificando que pertenece al proyecto autorizado (Remote RM-04).
-    pub fn write_in_project(&self, id: u32, project: &str, data: &str) -> CmdResult<usize> {
-        let writer = {
-            let open = self.open.lock().map_err(err)?;
-            let Some(pty) = open.get(&id) else {
-                return Err("remote_target_not_found: terminal inexistente".into());
-            };
-            if pty.project_root != project && pty.scope.cwd != project {
-                return Err("remote_target_not_found: el terminal pertenece a otro proyecto".into());
-            }
-            pty.writer.clone()
-        };
-        let mut w = writer.lock().map_err(err)?;
-        w.write_all(data.as_bytes()).and_then(|_| w.flush()).map_err(err)?;
-        Ok(data.len())
-    }
-
-    /// Redimensiona un terminal vivo verificando que pertenece al proyecto autorizado (Remote RM-04).
-    pub fn resize_in_project(&self, id: u32, project: &str, cols: u16, rows: u16) -> CmdResult<()> {
-        let open = self.open.lock().map_err(err)?;
-        let Some(pty) = open.get(&id) else {
+    /// Ejecuta `f` sobre un terminal vivo tras comprobar que es del proyecto autorizado (RM-04).
+    fn in_project<T>(&self, id: u32, project: &str, f: impl FnOnce(&mut Pty) -> CmdResult<T>) -> CmdResult<T> {
+        let mut open = self.open.lock().map_err(err)?;
+        let Some(pty) = open.get_mut(&id) else {
             return Err("remote_target_not_found: terminal inexistente".into());
         };
         if pty.project_root != project && pty.scope.cwd != project {
             return Err("remote_target_not_found: el terminal pertenece a otro proyecto".into());
         }
-        pty.master.resize(size(cols, rows)).map_err(err)
+        f(pty)
+    }
+
+    /// Escritura de un equipo remoto. Aplica la política a la línea acumulada, no solo al
+    /// fragmento recibido. Es una barrera contra accidentes: un shell permite otras formas de
+    /// ejecutar lo mismo, por eso además exige opt-in del host, rol `control` y lease.
+    pub fn write_in_project(&self, id: u32, project: &str, data: &str) -> CmdResult<usize> {
+        let writer = self.in_project(id, project, |pty| {
+            if pty.local_input.is_some_and(|at| at.elapsed() < LOCAL_PRIORITY) {
+                return Err("remote_lease_busy: el usuario del host está escribiendo en este terminal".into());
+            }
+            let line = format!("{}{data}", pty.remote_line);
+            if crate::autoapprove::is_catastrophic_command(&line) || crate::autoapprove::publishes_remotely(&line).is_some() {
+                return Err("remote_terminal_policy_denied: comando bloqueado por política de seguridad del host".into());
+            }
+            let rest = line.rsplit(['\r', '\n', '\x03', '\x15']).next().unwrap_or("");
+            pty.remote_line = if rest.len() > 8192 { String::new() } else { rest.into() };
+            Ok(pty.writer.clone())
+        })?;
+        let mut w = writer.lock().map_err(err)?;
+        w.write_all(data.as_bytes()).and_then(|_| w.flush()).map_err(err)?;
+        Ok(data.len())
+    }
+
+    pub fn resize_in_project(&self, id: u32, project: &str, cols: u16, rows: u16) -> CmdResult<()> {
+        self.in_project(id, project, |pty| pty.master.resize(size(cols, rows)).map_err(err))
+    }
+
+    /// Termina el shell y lo retira de la lista.
+    pub fn close_in_project(&self, id: u32, project: &str) -> CmdResult<()> {
+        self.in_project(id, project, |pty| pty.child.kill().map_err(err))?;
+        // Fuera del cerrojo: en Windows cerrar la consola espera a que se lea su salida.
+        let ended = self.open.lock().map_err(err)?.remove(&id);
+        if let Some(mut pty) = ended {
+            let _ = pty.child.wait();
+        }
+        Ok(())
+    }
+
+    pub fn read_in_project(&self, id: u32, project: &str, cursor: u64) -> CmdResult<PtyOutput> {
+        let output = self.in_project(id, project, |pty| Ok(pty.output.clone()))?;
+        let output = output.lock().map_err(err)?;
+        Ok(output.since(cursor))
+    }
+
+    /// Terminales del proyecto autorizado.
+    pub fn list_in_project(&self, project: &str) -> CmdResult<Vec<PtyScope>> {
+        let open = self.open.lock().map_err(err)?;
+        let mut scopes: Vec<PtyScope> = open.values()
+            .filter(|p| p.project_root == project || p.scope.cwd == project)
+            .map(|p| p.scope.clone())
+            .collect();
+        scopes.sort_by_key(|s| s.id);
+        Ok(scopes)
     }
 
     #[cfg(all(test, unix))]
@@ -335,6 +458,9 @@ impl Ptys {
         self.open.lock().map_err(err)?.insert(
             id,
             Pty {
+                output: Default::default(),
+                local_input: None,
+                remote_line: String::new(),
                 master: pair.master,
                 writer: Arc::new(Mutex::new(writer)),
                 child,
@@ -374,6 +500,20 @@ mod tests {
         assert_eq!(decode(&mut pending, &bytes[4..]), "€");
         assert!(pending.is_empty());
         assert_eq!(decode(&mut pending, b"x\xffy"), "x\u{FFFD}y");
+    }
+
+    #[test]
+    fn scrollback_resumes_from_a_cursor_and_reports_gaps() {
+        let mut s = Scrollback::default();
+        s.push("hola ");
+        let first = s.since(0);
+        s.push("mundo");
+        assert_eq!(s.since(first.cursor), PtyOutput { data: "mundo".into(), cursor: 10, gap: false });
+        assert_eq!(s.since(10).data, "");
+        assert!(s.since(99).gap, "un cursor de otra vida del terminal no se da por bueno");
+        s.push(&"x".repeat(3 * SCROLLBACK));
+        assert!(s.since(first.cursor).gap);
+        assert_eq!(s.since(0).data.len(), SCROLLBACK);
     }
 
     #[cfg(unix)]
@@ -420,6 +560,9 @@ mod tests {
             ptys.open.lock().unwrap().insert(
                 id,
                 Pty {
+                    output: Default::default(),
+                    local_input: None,
+                    remote_line: String::new(),
                     master: pair.master,
                     writer: Arc::new(Mutex::new(writer)),
                     child,

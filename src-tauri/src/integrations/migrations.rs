@@ -11,7 +11,7 @@ pub fn run(conn: &Connection) -> rusqlite::Result<()> {
     // H4.1 sandbox
 
     // H4.2 remote
-
+    crate::remote_pairing::migrate_h4(conn)?;
     // H4.3 browser_qa
 
     // H4.4 github

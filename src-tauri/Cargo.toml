@@ -30,7 +30,9 @@ portable-pty = "0.9.0"
 uuid = { version = "1.29.2", features = ["v4"] }
 tauri-plugin-updater = "=2.14.1"
 reqwest = { version = "0.13.5", default-features = false }
-rustls = { version = "0.23.46", default-features = false }
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std"] }
+# Remote: genera la clave Ed25519 del dispositivo (ya presente a través de rustls).
+ring = "0.17"
 tokio = { version = "1", features = ["rt"] }
 
 [target.'cfg(unix)'.dependencies]

@@ -143,7 +143,7 @@ pub fn registry() -> impl Iterator<Item = &'static dyn ExternalCapability> {
         // H4.1 sandbox
         None,
         // H4.2 remote
-        None,
+        Some(&crate::remote_app::CAPABILITY),
         // H4.3 browser_qa
         None,
         // H4.4 github
