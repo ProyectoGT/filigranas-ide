@@ -1004,15 +1004,24 @@ mockIPC(
           interventionRequired: false,
           budgetExceeded: false,
         };
-      case 'h3_plan_quota_relay':
+      case 'h3_plan_quota_relay': {
+        const toProvider = a.hasUncertainExternalEffects
+          ? null
+          : (a.candidateProviders?.find((p: string) => p !== a.fromProvider) ?? null);
+        const canAutoRelay = !a.hasUncertainExternalEffects && !!a.verifiedCheckpointSha && !!toProvider;
         return {
-          canAutoRelay: !a.hasUncertainExternalEffects && !!a.verifiedCheckpointSha,
-          action: a.hasUncertainExternalEffects ? 'escalate_pulso' : a.verifiedCheckpointSha ? 'relay_verified_checkpoint' : 'wait_quota',
+          canAutoRelay,
+          action: a.hasUncertainExternalEffects
+            ? 'escalate_pulso'
+            : canAutoRelay
+              ? 'relay_verified_checkpoint'
+              : 'wait_quota',
           fromProvider: a.fromProvider ?? 'claude',
-          toProvider: a.hasUncertainExternalEffects ? null : (a.candidateProviders?.find((p: string) => p !== a.fromProvider) ?? null),
+          toProvider,
           reason: a.hasUncertainExternalEffects ? 'Efectos externos inciertos' : 'Relevo planificado',
           preservesPermissionCeiling: true,
         };
+      }
       case 'h3_runtime_supervision_snapshot':
         return {
           project: a.project ?? `${ROOT}/bitacola`,

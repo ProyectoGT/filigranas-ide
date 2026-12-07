@@ -536,7 +536,7 @@ pub fn is_subsession_git_mutation(cmd: &str) -> Option<&'static str> {
 fn is_subsession_git_mutation_depth(cmd: &str, depth: usize) -> Option<&'static str> {
     const DENY_MSG: &str = "Las subsesiones delegadas no pueden hacer commit, push, merge ni rebase; deja los cambios listos para Entrega/Larry.";
     if depth > 4 {
-        return None;
+        return Some(DENY_MSG);
     }
     for seg in shell_segments(cmd) {
         let mut idx = 0;
@@ -570,7 +570,11 @@ fn is_subsession_git_mutation_depth(cmd: &str, depth: usize) -> Option<&'static 
                     || flag == "-command"
                     || (flag.starts_with('-') && !flag.starts_with("--") && flag.contains('c'));
                 if is_cmd_flag {
-                    if let Some(inner) = seg.get(j + 1) {
+                    let mut next_idx = j + 1;
+                    if seg.get(next_idx).map(String::as_str) == Some("--") {
+                        next_idx += 1;
+                    }
+                    if let Some(inner) = seg.get(next_idx) {
                         if let Some(reason) = is_subsession_git_mutation_depth(inner, depth + 1) {
                             return Some(reason);
                         }
@@ -1494,6 +1498,7 @@ mod tests {
             "sh -c \"git commit -m nested\"",
             "bash -lc 'git push origin main'",
             "/bin/zsh -c \"FOO=1 git merge feat/x\"",
+            "sh -c -- \"git commit -m dashdash\"",
         ] {
             assert!(
                 matches!(evaluate_for_session(Mode::Full, &dir, Kind::Exec, &[], Some(cmd), true), PolicyDecision::DenyPolicy { .. }),

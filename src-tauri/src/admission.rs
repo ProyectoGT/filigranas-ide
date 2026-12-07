@@ -238,10 +238,14 @@ pub fn evaluate_budget(
         .optional()?
         .flatten();
 
-    let max_budget_cents = max_budget_cents_override.or(policy_max);
+    let max_budget_cents = match (max_budget_cents_override, policy_max) {
+        (Some(req_cap), Some(pol_cap)) => Some(req_cap.min(pol_cap)),
+        (a, b) => a.or(b),
+    };
     let estimated_cents = estimated_cents_override.max(est_sum);
     let pct = threshold_pct.clamp(1, 200);
-    let budget_exceeded = max_budget_cents.is_some_and(|cap| spent_cents >= cap);
+    let budget_exceeded = max_budget_cents
+        .is_some_and(|cap| spent_cents >= cap || (estimated_cents > 0 && estimated_cents > cap));
     let intervention_limit = if estimated_cents > 0 {
         (estimated_cents * (100 + pct)) / 100
     } else {
@@ -303,21 +307,47 @@ pub fn evaluate_admission(
         });
     }
 
+    let isolation = req.isolation_mode.trim().to_ascii_lowercase();
+    let risk = req.risk_profile.trim().to_ascii_lowercase();
+    let req_perm = req.requested_permission_ceiling.trim().to_ascii_lowercase();
+    let allow_perm = req.allowed_permission_ceiling.trim().to_ascii_lowercase();
+
+    if !matches!(isolation.as_str(), "worktree" | "shared_readonly" | "sandbox") {
+        return Ok(AdmissionDecision {
+            admitted: false,
+            status: "blocked_policy".into(),
+            reason: format!("Modo de aislamiento desconocido '{}'; admisión denegada (fail-closed).", req.isolation_mode),
+            intervention_required: true,
+            sandbox_blocked: false,
+            budget,
+        });
+    }
+    if !matches!(risk.as_str(), "light" | "standard" | "critical") {
+        return Ok(AdmissionDecision {
+            admitted: false,
+            status: "blocked_policy".into(),
+            reason: format!("Perfil de riesgo desconocido '{}'; admisión denegada (fail-closed).", req.risk_profile),
+            intervention_required: true,
+            sandbox_blocked: false,
+            budget,
+        });
+    }
+
     // 2. Anti-escalada de privilegios (OA §4.1 / §7.5): nadie puede elevar el techo aprobado.
-    if permission_rank(&req.requested_permission_ceiling) > permission_rank(&req.allowed_permission_ceiling) {
+    if permission_rank(&req_perm) > permission_rank(&allow_perm) {
         return Ok(AdmissionDecision {
             admitted: false,
             status: "blocked_policy".into(),
             reason: format!(
                 "Escalada de privilegios denegada: solicitado '{}' supera techo aprobado '{}'.",
-                req.requested_permission_ceiling, req.allowed_permission_ceiling
+                req_perm, allow_perm
             ),
             intervention_required: true,
             sandbox_blocked: false,
             budget,
         });
     }
-    if req.read_only && req.requested_permission_ceiling != "readonly" && req.requested_permission_ceiling != "ask" {
+    if req.read_only && req_perm != "readonly" && req_perm != "ask" {
         return Ok(AdmissionDecision {
             admitted: false,
             status: "blocked_policy".into(),
@@ -329,7 +359,7 @@ pub fn evaluate_admission(
     }
 
     // 3. Riesgo crítico exige aprobación explícita sin excepción (OA §9.3 / OA-T04).
-    if req.risk_profile == "critical" && !req.approval_granted {
+    if risk == "critical" && !req.approval_granted {
         return Ok(AdmissionDecision {
             admitted: false,
             status: "blocked_policy".into(),
@@ -341,7 +371,7 @@ pub fn evaluate_admission(
     }
 
     // 4. Aislamiento Docker Sandboxes (`sbx`) fail-closed: nunca fallback al host ni Docker Engine ordinario.
-    if req.isolation_mode == "sandbox" && !sandbox_diag.available {
+    if isolation == "sandbox" && !sandbox_diag.available {
         return Ok(AdmissionDecision {
             admitted: false,
             status: "blocked_sbx".into(),
@@ -418,8 +448,14 @@ pub fn admit_encargo(
     conn.execute(
         "UPDATE engineering_envelopes
          SET admission_status = ?1, admission_reason = ?2, isolation_mode = ?3
-         WHERE id = ?4",
-        params![decision.status, decision.reason, req.isolation_mode, req.encargo_id],
+         WHERE id = ?4 AND project = ?5",
+        params![
+            decision.status,
+            decision.reason,
+            req.isolation_mode.trim().to_ascii_lowercase(),
+            req.encargo_id,
+            req.project
+        ],
     )?;
     record_stage_event(
         conn,
