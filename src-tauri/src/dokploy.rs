@@ -4,7 +4,9 @@
 //! despliegue idempotente ligado al SHA con reconciliación tras resultado incierto,
 //! logs sanitizados, detección de estado terminal (p95 <= 30 s), rollback real (`rollback.rollback`),
 //! contrato de solo lectura para Cloudflare (H4.6) y coordinación con CI/QA/Jev vía `automation` y `admission`.
-use std::net::{IpAddr, Ipv4Addr, ToSocketAddrs};
+#[cfg(test)]
+use std::net::ToSocketAddrs;
+use std::net::{IpAddr, Ipv4Addr};
 use std::time::{Duration, Instant};
 
 use rusqlite::{params, Connection, OptionalExtension};
@@ -18,6 +20,7 @@ use crate::integrations::{Context, Effect, ExternalCapability, Health, HealthSta
 use crate::{admission, automation, db, err, workspace, AppState, CmdResult};
 
 const MAX_LOG_SNIPPET_BYTES: usize = 16 * 1024;
+#[allow(dead_code)]
 const DEFAULT_POLL_DEADLINE_MS: u64 = 25_000;
 const DOKPLOY_INTEGRATION_ID: &str = "dokploy";
 const LEGACY_TOKEN_SETTING_KEYS: [&str; 3] = [
@@ -162,7 +165,9 @@ pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
             ("failure_summary", "TEXT"),
             ("updated_at", "INTEGER NOT NULL DEFAULT 0"),
         ],
-    )
+    )?;
+    let _ = migrate_legacy_tokens(conn);
+    Ok(())
 }
 
 // ---------------------------------------------------------------------------
@@ -365,6 +370,7 @@ pub struct DokployCapabilityHealth {
 /// Contrato de solo lectura para H4.6 (Cloudflare) y verificación de origen de dominios.
 /// Garantiza que `target_host` es el ingress real (nunca el host del panel/API de Dokploy)
 /// y que `health_checked_at` corresponde a esa revisión verificada.
+#[allow(dead_code)]
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct VerifiedDeploymentOrigin {
@@ -678,12 +684,14 @@ fn extract_host_from_url(raw: &str) -> Option<String> {
     if clean.is_empty() { None } else { Some(clean) }
 }
 
+#[cfg(test)]
 struct ParsedTarget {
     host: String,
     port: u16,
     pinned_ip: IpAddr,
 }
 
+#[cfg(test)]
 fn parse_and_pin_target(raw: &str) -> Result<ParsedTarget, String> {
     let safe_url = validate_dokploy_url(raw)?;
     let lower = safe_url.to_ascii_lowercase();
@@ -747,6 +755,7 @@ fn parse_and_pin_target(raw: &str) -> Result<ParsedTarget, String> {
 }
 
 /// Resuelve DNS y devuelve `(safe_url, pinned_resolve)` para validar contra DNS rebinding (H0/H4).
+#[cfg(test)]
 pub(crate) fn resolve_and_pin_dokploy_url(raw: &str) -> Result<(String, Option<String>), String> {
     let safe_url = validate_dokploy_url(raw)?;
     let target = parse_and_pin_target(&safe_url)?;
@@ -990,6 +999,7 @@ pub fn remove_instance(conn: &Connection, instance_id: &str) -> CmdResult<bool> 
 
 /// Comprueba conectividad, versión (`GET /api/settings.getDokployVersion`) y permisos (`GET /api/project.all`)
 /// de una instancia Dokploy sin exponer la API key.
+#[cfg(test)]
 pub fn test_instance_connection(conn: &Connection, instance_id: &str) -> CmdResult<DokployInstance> {
     let inst = read_instance(conn, instance_id)?;
     let token = load_secret(&inst.secret_ref)?
@@ -1076,6 +1086,7 @@ pub fn test_instance_connection(conn: &Connection, instance_id: &str) -> CmdResu
 }
 
 /// Descubre proyectos y servicios (Application y Compose) en una instancia Dokploy (`GET /api/project.all`).
+#[cfg(test)]
 pub fn discover_projects_and_services(
     conn: &Connection,
     instance_id: &str,
@@ -1558,6 +1569,7 @@ pub fn delete_env_ref(conn: &Connection, link_id: i64, var_name: &str, scope: &s
 
 /// Resuelve las referencias de entorno/secretos en memoria justo a tiempo y las envía
 /// a `POST /api/application.saveEnvironment` sin escribir secretos en SQLite ni logs.
+#[cfg(test)]
 pub fn sync_env_to_dokploy(
     conn: &Connection,
     link_id: i64,
@@ -1914,6 +1926,7 @@ pub fn plan_deploy(
 }
 
 /// Planifica un rollback con token de aprobación backend separado; nunca permite restaurar DB/volúmenes automáticamente (DP-04).
+#[cfg(test)]
 pub fn plan_rollback(
     conn: &Connection,
     link_id: i64,
@@ -2113,6 +2126,7 @@ fn resolve_real_ingress_host(
 /// Una respuesta HTTP 2xx solo confirma aceptación (`running`); NUNCA marca `verified`
 /// hasta comprobar la finalización efectiva, el estado del servicio y la correspondencia
 /// exacta con el SHA/digest autorizado vía `verify_deployment_via_api`.
+#[cfg(test)]
 pub fn execute_deployment_via_api(
     conn: &Connection,
     deployment_id: i64,
@@ -2121,6 +2135,7 @@ pub fn execute_deployment_via_api(
     execute_deployment_with_optional_token(conn, deployment_id, Some(api_token))
 }
 
+#[cfg(test)]
 pub fn execute_deployment_with_optional_token(
     conn: &Connection,
     deployment_id: i64,
@@ -2194,6 +2209,7 @@ pub fn execute_deployment_with_optional_token(
 /// Verifica de forma efectiva un despliegue en curso (`running` o `uncertain`):
 /// comprueba finalización del despliegue, estado sano del servicio, correspondencia
 /// exacta con `revision_sha` (y `image_digest` si fue autorizado) y health check HTTP opcional.
+#[cfg(test)]
 pub fn verify_deployment_via_api(
     conn: &Connection,
     deployment_id: i64,
@@ -2503,6 +2519,7 @@ pub fn reconcile_uncertain_deployment(
 /// Sondea hasta detectar estado terminal (`verified`, `failed`, `cancelled`) con backoff acotado,
 /// registrando `detection_latency_ms` para certificar el SLA p95 <= 30 s.
 /// Un fallo transitorio de red durante el sondeo NO declara `failed` (DP-03).
+#[allow(dead_code)]
 pub fn poll_deployment_until_terminal(
     conn: &Connection,
     deployment_id: i64,
@@ -2837,6 +2854,7 @@ pub fn diagnose_deployment_failure(
 /// Reutiliza `dokploy_deployments` + `dokploy_links`, verifica inmutabilidad del destino,
 /// exige `status == "verified"`, timestamp `health_checked_at` de esa revisión y
 /// `target_host` de ingress real (nunca el host del panel/API de Dokploy).
+#[allow(dead_code)]
 pub(crate) fn read_verified_deployment_for_domain(
     conn: &Connection,
     project: &str,
