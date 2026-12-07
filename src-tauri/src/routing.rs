@@ -111,7 +111,16 @@ pub fn prepare(app: &AppHandle, session: &db::Session, run: i64, effort: Option<
         _ => return Err("proveedor de delegación no válido".into()),
     };
     let pinned = options.get(&key).and_then(Value::as_str);
-    let mut selection = select(&session.engine, &request, pinned, if session.engine == "agy" { None } else { effort.as_deref() }, &models)?;
+    // H3 / T-6: si Jev aplicó un perfil (`D-PERF` en modo `actuar`) para este turno y no hay esfuerzo explícito, aplicarlo.
+    let jev_effort = if effort.is_none() {
+        let conn = state.db.lock().map_err(err)?;
+        crate::jev::orquestacion::perfil_aplicado(&conn, run)
+            .and_then(|v| v.get("esfuerzo").and_then(Value::as_str).map(str::to_owned))
+    } else {
+        None
+    };
+    let effective_effort = effort.as_deref().or(jev_effort.as_deref());
+    let mut selection = select(&session.engine, &request, pinned, if session.engine == "agy" { None } else { effective_effort }, &models)?;
     if session.engine == "agy" {
         state.acp.apply_delegation_model(app, &state, session, &key, &selection.model)?;
         let (_, refreshed) = state.acp.delegation_models(app, &state, session)?;

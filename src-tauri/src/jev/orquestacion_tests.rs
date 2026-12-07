@@ -109,8 +109,10 @@ fn oa_t21_intencion_duplicada_entre_sesiones() {
     let dup = d.iter().find(|(k, _, ch)| k == "D-SUP" && ch.contains("duplicado_de")).expect("duplicado detectado");
     assert_eq!(dup.1, "proponer");
     assert!(dup.2.contains(&activo.to_string()));
-    // `jev_signals` no está en el contrato v7: la señal vive en la evidencia de la D-SUP.
-    assert!(!ledger::senal(&c, P, Some(r), "redundancia", "x", 1.0));
+    // H3 / T-4: `jev_signals` ya forma parte del contrato v7 y persiste la señal de supervisión.
+    assert!(ledger::senal(&c, P, Some(r), "redundancia", "x", 1.0));
+    let n_sig: i64 = c.query_row("SELECT count(*) FROM jev_signals WHERE run_id=?1 AND kind='redundancia'", [r], |row| row.get(0)).unwrap();
+    assert_eq!(n_sig, 2, "1 señal automática de en_turno + 1 señal explícita en jev_signals");
     let _ = std::fs::remove_file(path);
 }
 

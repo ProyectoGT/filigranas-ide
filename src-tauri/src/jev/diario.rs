@@ -52,6 +52,14 @@ pub fn anotar(conn: &Connection, d: &Decision) -> Option<String> {
     }
 }
 
+/// Retención de `jev_decisions` (180 días, T-9) y `jev_signals` (30 días, T-4).
+pub fn purgar(conn: &Connection, ahora_s: i64, dias_decisiones: i64, dias_senales: i64) {
+    let corte_dec = ahora_s - dias_decisiones.max(1) * 86_400;
+    let _ = conn.execute("DELETE FROM jev_decisions WHERE created_at < ?1", [corte_dec]);
+    let corte_sig = ahora_s - dias_senales.max(1) * 86_400;
+    let _ = conn.execute("DELETE FROM jev_signals WHERE created_at < ?1", [corte_sig]);
+}
+
 pub fn project_of_run(conn: &Connection, run: i64) -> String {
     conn.query_row("SELECT project FROM task_runs WHERE id=?1", [run], |r| r.get(0)).optional().ok().flatten().unwrap_or_default()
 }

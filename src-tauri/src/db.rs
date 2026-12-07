@@ -323,26 +323,45 @@ fn migrate_v7_h3_agentic_engineering(conn: &Connection) -> rusqlite::Result<()> 
              ON budget_ledger(encargo_id);
 
          CREATE TABLE IF NOT EXISTS jev_outcomes (
-             id              INTEGER PRIMARY KEY,
-             encargo_id      INTEGER,
-             run_id          INTEGER,
-             decision_id     TEXT,
-             provider        TEXT NOT NULL DEFAULT '',
-             model           TEXT NOT NULL DEFAULT '',
-             role_v2         TEXT NOT NULL DEFAULT '',
-             recipe          TEXT NOT NULL DEFAULT 'directa',
-             outcome         TEXT NOT NULL,
-             tokens_in       INTEGER NOT NULL DEFAULT 0,
-             tokens_cached   INTEGER NOT NULL DEFAULT 0,
-             tokens_out      INTEGER NOT NULL DEFAULT 0,
-             cost_cents      INTEGER NOT NULL DEFAULT 0,
-             duration_ms     INTEGER NOT NULL DEFAULT 0,
-             created_at      INTEGER NOT NULL DEFAULT (unixepoch())
+             id                INTEGER PRIMARY KEY,
+             encargo_id        INTEGER,
+             run_id            INTEGER,
+             decision_id       TEXT,
+             provider          TEXT NOT NULL DEFAULT '',
+             model             TEXT NOT NULL DEFAULT '',
+             role_v2           TEXT NOT NULL DEFAULT '',
+             recipe            TEXT NOT NULL DEFAULT 'directa',
+             outcome           TEXT NOT NULL,
+             tokens_in         INTEGER NOT NULL DEFAULT 0,
+             tokens_cached     INTEGER NOT NULL DEFAULT 0,
+             tokens_out        INTEGER NOT NULL DEFAULT 0,
+             cost_cents        INTEGER NOT NULL DEFAULT 0,
+             duration_ms       INTEGER NOT NULL DEFAULT 0,
+             relevos           INTEGER NOT NULL DEFAULT 0,
+             intervenciones    INTEGER NOT NULL DEFAULT 0,
+             tests_delta       INTEGER NOT NULL DEFAULT 0,
+             hallazgos         INTEGER NOT NULL DEFAULT 0,
+             defecto_posterior INTEGER NOT NULL DEFAULT 0,
+             fuente_aceptacion TEXT NOT NULL DEFAULT 'tecnica'
+                               CHECK(fuente_aceptacion IN ('tecnica','gate','usuario')),
+             created_at        INTEGER NOT NULL DEFAULT (unixepoch())
          );
          CREATE INDEX IF NOT EXISTS idx_jev_outcomes_encargo
              ON jev_outcomes(encargo_id, id DESC);
          CREATE INDEX IF NOT EXISTS idx_jev_outcomes_decision
              ON jev_outcomes(decision_id);
+
+         CREATE TABLE IF NOT EXISTS jev_signals (
+             id          INTEGER PRIMARY KEY,
+             project     TEXT NOT NULL,
+             run_id      INTEGER,
+             kind        TEXT NOT NULL,
+             firma       TEXT NOT NULL,
+             valor       REAL NOT NULL DEFAULT 0,
+             created_at  INTEGER NOT NULL DEFAULT (unixepoch())
+         );
+         CREATE INDEX IF NOT EXISTS idx_jev_signals_project_time
+             ON jev_signals(project, created_at DESC);
 
          CREATE TABLE IF NOT EXISTS brain_vectors (
              entry_id    INTEGER PRIMARY KEY,
@@ -387,6 +406,21 @@ fn migrate_v7_h3_agentic_engineering(conn: &Connection) -> rusqlite::Result<()> 
             "CREATE INDEX IF NOT EXISTS idx_engineering_envelopes_admission ON engineering_envelopes(project, admission_status)",
             [],
         )?;
+    }
+
+    if has_table("jev_outcomes")? {
+        for (col, alter_sql) in [
+            ("relevos", "ALTER TABLE jev_outcomes ADD COLUMN relevos INTEGER NOT NULL DEFAULT 0"),
+            ("intervenciones", "ALTER TABLE jev_outcomes ADD COLUMN intervenciones INTEGER NOT NULL DEFAULT 0"),
+            ("tests_delta", "ALTER TABLE jev_outcomes ADD COLUMN tests_delta INTEGER NOT NULL DEFAULT 0"),
+            ("hallazgos", "ALTER TABLE jev_outcomes ADD COLUMN hallazgos INTEGER NOT NULL DEFAULT 0"),
+            ("defecto_posterior", "ALTER TABLE jev_outcomes ADD COLUMN defecto_posterior INTEGER NOT NULL DEFAULT 0"),
+            ("fuente_aceptacion", "ALTER TABLE jev_outcomes ADD COLUMN fuente_aceptacion TEXT NOT NULL DEFAULT 'tecnica'"),
+        ] {
+            if !has_col("jev_outcomes", col)? {
+                conn.execute(alter_sql, [])?;
+            }
+        }
     }
 
     Ok(())
@@ -1391,11 +1425,17 @@ mod host_tests {
             .query_row("SELECT body FROM brain_entries WHERE title='Contrato H2'", [], |r| r.get(0))
             .unwrap();
         assert_eq!(body, "Preservado en v7");
-        for tbl in ["encargo_events", "budget_ledger", "jev_outcomes", "brain_vectors"] {
+        for tbl in ["encargo_events", "budget_ledger", "jev_outcomes", "jev_signals", "brain_vectors"] {
             let exists: bool = conn
                 .query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name=?1)", [tbl], |r| r.get(0))
                 .unwrap();
             assert!(exists, "falta tabla H3 v7 {tbl}");
+        }
+        for col in ["relevos", "intervenciones", "tests_delta", "hallazgos", "defecto_posterior", "fuente_aceptacion"] {
+            let exists: bool = conn
+                .query_row("SELECT EXISTS(SELECT 1 FROM pragma_table_info('jev_outcomes') WHERE name=?1)", [col], |r| r.get(0))
+                .unwrap();
+            assert!(exists, "falta columna calidad v7 jev_outcomes.{col}");
         }
         for col in [
             "budget_tokens",

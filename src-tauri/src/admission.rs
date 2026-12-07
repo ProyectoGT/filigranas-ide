@@ -167,34 +167,37 @@ fn row_to_event(r: &rusqlite::Row<'_>) -> rusqlite::Result<EncargoEvent> {
     })
 }
 
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetUsageEntry {
+    pub project: String,
+    pub encargo_id: Option<i64>,
+    pub run_id: Option<i64>,
+    pub provider: String,
+    pub tokens_in: i64,
+    pub tokens_cached: i64,
+    pub tokens_out: i64,
+    pub cost_cents: i64,
+    pub estimated_cents: i64,
+}
+
 /// Registra consumo real de tokens y coste en `budget_ledger`.
 #[allow(dead_code)]
-pub fn record_budget_usage(
-    conn: &Connection,
-    project: &str,
-    encargo_id: Option<i64>,
-    run_id: Option<i64>,
-    provider: &str,
-    tokens_in: i64,
-    tokens_cached: i64,
-    tokens_out: i64,
-    cost_cents: i64,
-    estimated_cents: i64,
-) -> rusqlite::Result<i64> {
+pub fn record_budget_usage(conn: &Connection, entry: &BudgetUsageEntry) -> rusqlite::Result<i64> {
     conn.execute(
         "INSERT INTO budget_ledger
          (project, encargo_id, run_id, provider, tokens_in, tokens_cached, tokens_out, cost_cents, estimated_cents)
          VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
         params![
-            project,
-            encargo_id,
-            run_id,
-            provider,
-            tokens_in.max(0),
-            tokens_cached.max(0),
-            tokens_out.max(0),
-            cost_cents.max(0),
-            estimated_cents.max(0)
+            entry.project,
+            entry.encargo_id,
+            entry.run_id,
+            entry.provider,
+            entry.tokens_in.max(0),
+            entry.tokens_cached.max(0),
+            entry.tokens_out.max(0),
+            entry.cost_cents.max(0),
+            entry.estimated_cents.max(0)
         ],
     )?;
     Ok(conn.last_insert_rowid())
@@ -401,7 +404,31 @@ pub fn evaluate_admission(
         });
     }
 
-    // 6. Writer lease activo en el mismo checkout para escritores.
+    // 6. Detección de encargo duplicado activo (OA-T21 / D-SUP duplicado_de).
+    let active_duplicate: Option<i64> = conn
+        .query_row(
+            "SELECT id FROM engineering_envelopes
+             WHERE project = ?1 AND id != ?2 AND status IN ('prepared','dispatched')
+               AND admission_status = 'admitted' AND checkout_path = ?3 AND role = ?4
+               AND read_only = ?5
+             LIMIT 1",
+            params![req.project, req.encargo_id, req.checkout_path, req.role, i32::from(req.read_only)],
+            |r| r.get(0),
+        )
+        .optional()
+        .unwrap_or(None);
+    if let Some(existing_id) = active_duplicate {
+        return Ok(AdmissionDecision {
+            admitted: false,
+            status: "blocked_duplicate".into(),
+            reason: format!("Encargo duplicado: ya existe el encargo activo #{existing_id} sobre el mismo checkout y rol."),
+            intervention_required: false,
+            sandbox_blocked: false,
+            budget,
+        });
+    }
+
+    // 7. Writer lease activo en el mismo checkout para escritores.
     if !req.read_only && !req.checkout_path.trim().is_empty() {
         let active_lease: Option<String> = conn
             .query_row(
@@ -524,20 +551,39 @@ pub fn plan_quota_relay(
     }
 }
 
+/// Resuelve el modo efectivo unificado de Jev (T-2):
+/// combina `orquestacion.v2:<proyecto>` con restricciones superiores (pausa/revocación de política o bloqueo global).
+pub fn effective_jev_mode(conn: &Connection, project: &str) -> String {
+    let global_disabled: bool = conn
+        .query_row("SELECT value FROM settings WHERE key = 'jev_autonomy_mode'", [], |r| r.get::<_, String>(0))
+        .optional()
+        .ok()
+        .flatten()
+        .is_some_and(|v| matches!(v.as_str(), "disabled" | "locked_off"));
+    let policy_paused: bool = conn
+        .query_row(
+            "SELECT COALESCE(paused, 0) != 0 OR revoked_at IS NOT NULL
+             FROM engineering_autonomy_policies WHERE project = ?1 LIMIT 1",
+            params![project],
+            |r| r.get(0),
+        )
+        .optional()
+        .ok()
+        .flatten()
+        .unwrap_or(false);
+    if global_disabled || policy_paused {
+        return "off".to_string();
+    }
+    crate::jev::orquestacion::modo(conn, project).as_str().to_string()
+}
+
 pub fn build_supervision_snapshot(
     conn: &Connection,
     project: &str,
     sandbox_diag: sandbox::SandboxDiagnostics,
 ) -> rusqlite::Result<RuntimeSupervisionSnapshot> {
-    // H3 invariante: autonomía de Jev desactivada por defecto (`observe_only`) salvo activación explícita del usuario.
-    let jev_autonomy_mode: String = conn
-        .query_row(
-            "SELECT value FROM settings WHERE key = 'jev_autonomy_mode'",
-            [],
-            |r| r.get(0),
-        )
-        .optional()?
-        .unwrap_or_else(|| "observe_only".to_string());
+    // H3 invariante (T-2): modo efectivo unificado por proyecto (`off` por defecto), subordinado a restricciones superiores.
+    let jev_autonomy_mode = effective_jev_mode(conn, project);
 
     let budget = evaluate_budget(conn, project, None, 0, None, DEFAULT_INTERVENTION_THRESHOLD_PCT)?;
     let recent_events = list_encargo_events(conn, project, None, 20)?;
@@ -714,14 +760,42 @@ mod tests {
         let req = base_req(); // estimated=100, max=200
 
         // 130¢ > 125¢ (+25% de 100¢), pero < 200¢ -> admitido con intervention_required = true.
-        record_budget_usage(&conn, "/proj/demo", Some(1), Some(10), "claude", 1000, 800, 300, 130, 100).unwrap();
+        record_budget_usage(
+            &conn,
+            &BudgetUsageEntry {
+                project: "/proj/demo".into(),
+                encargo_id: Some(1),
+                run_id: Some(10),
+                provider: "claude".into(),
+                tokens_in: 1000,
+                tokens_cached: 800,
+                tokens_out: 300,
+                cost_cents: 130,
+                estimated_cents: 100,
+            },
+        )
+        .unwrap();
         let dec = evaluate_admission(&conn, &req, &diag).unwrap();
         assert!(dec.admitted);
         assert!(dec.intervention_required);
         assert!(!dec.budget.budget_exceeded);
 
         // +75¢ => 205¢ >= 200¢ -> bloqueado tajantemente (el umbral nunca autoriza superar el tope).
-        record_budget_usage(&conn, "/proj/demo", Some(1), Some(11), "claude", 1000, 800, 300, 75, 100).unwrap();
+        record_budget_usage(
+            &conn,
+            &BudgetUsageEntry {
+                project: "/proj/demo".into(),
+                encargo_id: Some(1),
+                run_id: Some(11),
+                provider: "claude".into(),
+                tokens_in: 1000,
+                tokens_cached: 800,
+                tokens_out: 300,
+                cost_cents: 75,
+                estimated_cents: 100,
+            },
+        )
+        .unwrap();
         let dec2 = evaluate_admission(&conn, &req, &diag).unwrap();
         assert!(!dec2.admitted);
         assert_eq!(dec2.status, "blocked_budget");
@@ -753,9 +827,19 @@ mod tests {
         record_stage_event(&conn, 7, "/proj/demo", "intencion", "ok", "Intención registrada", "pm").unwrap();
         record_stage_event(&conn, 7, "/proj/demo", "encargo", "prepared", "Encargo compilado", "jev").unwrap();
         let snap = build_supervision_snapshot(&conn, "/proj/demo", sandbox::evaluate_diagnostics(None, true)).unwrap();
-        assert_eq!(snap.jev_autonomy_mode, "observe_only");
+        assert_eq!(snap.jev_autonomy_mode, "off");
         assert!(!snap.sandbox.available);
         assert_eq!(snap.recent_events.len(), 2);
+
+        // Unificación T-2: aunque el proyecto pida `on`, una política pausada impone `off`.
+        crate::jev::orquestacion::fijar_modo(&conn, "/proj/demo", "on").unwrap();
+        assert_eq!(effective_jev_mode(&conn, "/proj/demo"), "on");
+        conn.execute(
+            "INSERT INTO engineering_autonomy_policies (project, workspace_key, paused) VALUES ('/proj/demo', 'default', 1)",
+            [],
+        )
+        .unwrap();
+        assert_eq!(effective_jev_mode(&conn, "/proj/demo"), "off");
         drop(conn);
         std::fs::remove_dir_all(dir).unwrap();
     }

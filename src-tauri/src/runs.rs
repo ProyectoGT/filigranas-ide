@@ -244,6 +244,10 @@ pub fn finish(conn: &Connection, run: i64, outcome: &str) -> rusqlite::Result<()
     // ejecución, y no cuando alguien abra el panel (F08, D03).
     if ended {
         let _ = crate::capabilities::usage_for_runs(conn, &[run]);
+        // H3 / T-5: registrar el resultado en el ledger operativo de Jev al cerrar el turno (idempotente).
+        if let Some(o) = crate::jev::ledger::desde_run(conn, run) {
+            let _ = crate::jev::ledger::registrar(conn, &o);
+        }
     }
     Ok(())
 }

@@ -107,7 +107,34 @@ fn estado(conn: &Connection, session: i64, run: i64, modo_registro: &str) -> Est
         "SELECT coalesce(max(json_extract(d.choice_json,'$.peldano')),0), count(*) FROM jev_decisions d JOIN task_runs r ON r.id=d.run_id
          WHERE r.session_id=?1 AND d.decision_kind='D-SUP' AND d.mode=?2 AND json_extract(d.choice_json,'$.automatico')=1",
         params![session, modo_registro], |r| Ok((r.get(0)?, r.get(1)?))).unwrap_or((0, 0));
-    Estado { turnos, ultimo_peldano: ultimo as u8, escalados: escalados as u8, dentro_umbral: true, esfuerzo: "medium".into(), ..Default::default() }
+    // H3 / T-8: alimentar señales reales del runtime (permiso pendiente, cuota reciente, último evento).
+    let (permiso_pendiente, activo, ultimo_evento_ms, provider_id): (bool, bool, i64, String) = conn
+        .query_row(
+            "SELECT coalesce(waiting_permissions,0)>0, ended_ms IS NULL, coalesce(started_ms,0), coalesce(provider,'')
+             FROM task_runs WHERE id=?1",
+            [run],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)?.max(0), r.get(3)?)),
+        )
+        .unwrap_or((false, false, 0, String::new()));
+    let ahora_s = crate::runs::now() / 1000;
+    let cuota_agotada = if provider_id.is_empty() {
+        false
+    } else {
+        let h = crate::providers::health(conn, &provider_id);
+        h.quota_observed_at.is_some_and(|at| ahora_s - at < 1800)
+    };
+    Estado {
+        turnos,
+        ultimo_peldano: ultimo as u8,
+        escalados: escalados as u8,
+        dentro_umbral: true,
+        esfuerzo: "medium".into(),
+        cuota_agotada,
+        permiso_pendiente,
+        activo,
+        ultimo_evento_ms,
+        ..Default::default()
+    }
 }
 
 fn registrar_plan(conn: &Connection, project: &str, run: i64, plan: &Plan, modo: Modo) {
@@ -142,7 +169,9 @@ fn turno(conn: &Connection, project: &str, session: i64, engine: &str, run: i64,
     let previo: Option<i64> = conn.query_row("SELECT max(id) FROM task_runs WHERE session_id=?1 AND id<?2 AND ended_ms IS NOT NULL",
         params![session, run], |r| r.get(0)).ok().flatten();
     if let Some(o) = previo.and_then(|p| ledger::desde_run(conn, p)) { ledger::registrar(conn, &o); }
-    let _ = ledger::purgar(conn, crate::runs::now() / 1000, ledger::RETENCION_DIAS);
+    let ahora_purga = crate::runs::now() / 1000;
+    let _ = ledger::purgar(conn, ahora_purga, ledger::RETENCION_DIAS);
+    super::diario::purgar(conn, ahora_purga, 180, 30);
 
     // 2. Plan T0 de la intención de este turno.
     let huella = crate::huella::de(Path::new(project));
@@ -268,10 +297,7 @@ pub fn huella_corta(s: &str) -> String {
     Sha256::digest(s.as_bytes()).iter().take(8).map(|b| format!("{b:02x}")).collect()
 }
 
-/// Perfil que Jev aplicó a un turno en `on` (esfuerzo y nivel). Contrato para el
-/// runtime del agente 1: `routing::prepare` puede leerlo para aplicar el esfuerzo.
-/// Mientras no esté enganchado, solo lo usan las pruebas.
-#[cfg_attr(not(test), allow(dead_code))]
+/// Perfil que Jev aplicó a un turno en `on` (esfuerzo y nivel), consumido por `routing::prepare` (T-6).
 pub fn perfil_aplicado(conn: &Connection, run: i64) -> Option<Value> {
     conn.query_row("SELECT choice_json FROM jev_decisions WHERE run_id=?1 AND decision_kind='D-PERF' AND mode='actuar' ORDER BY created_at LIMIT 1",
         [run], |r| r.get::<_, String>(0)).optional().ok().flatten().and_then(|s| serde_json::from_str(&s).ok())
