@@ -572,6 +572,19 @@ fn classifier_covers_the_initial_matrix() {
 }
 
 #[test]
+fn oa_t08_negations_and_whole_words_do_not_trigger_a_type() {
+    let kind = |t: &str| classify(t).map(|c| c.0);
+    // Una negación cercana anula la palabra clave, también en inglés con apóstrofo.
+    assert_ne!(kind("No hagas un modelado de amenazas, solo implementa la mejora"), Some("threat_model"));
+    assert_ne!(kind("Don't do a threat model, just implement the change"), Some("threat_model"));
+    assert_ne!(kind("Don’t do a threat model, just implement the change"), Some("threat_model"));
+    // «sin embargo» no niega.
+    assert_eq!(kind("Sin embargo, realiza un modelado de amenazas de la autenticación"), Some("threat_model"));
+    // La negación no cruza la cláusula.
+    assert_eq!(kind("No toques el login. Realiza un modelado de amenazas de la autenticación"), Some("threat_model"));
+}
+
+#[test]
 fn bundled_catalog_is_pinned_complete_and_consistent() {
     let list = catalog();
     let ids: Vec<&str> = list.iter().map(|m| m.id.as_str()).collect();
@@ -700,4 +713,22 @@ fn oa_h1_turn_records_its_manifest_and_the_observed_and_shadow_skill_decisions()
     let (delivery, segments, _) = manifest(pm);
     assert_eq!(delivery, "system");
     assert!(segments.contains("resources/coordinadores/politica.md") && !segments.contains("resources/reglas.md"));
+}
+
+#[test]
+fn oa_t15_mark_compacted_forces_full_reinjection_on_next_turn() {
+    let f = Fixture::new();
+    let s = f.session("claude", Role::Senior);
+    let (_, run1) = f.turn(&s, "corrige el bug del login");
+    let (_, run2) = f.turn(&s, "corrige el bug del login");
+    let delivery = |run: i64| -> String {
+        f.conn.query_row("SELECT delivery FROM context_manifests WHERE run_id=?1", [run], |r| r.get(0)).unwrap()
+    };
+    assert_eq!(delivery(run1), "system+first_user");
+    assert_eq!(delivery(run2), "system+vigente", "sin compactación el turno 2 reutiliza contexto");
+
+    // Al observar compactación en el adaptador (`compact_boundary` / `thread/compacted`), el siguiente turno reinyecta completo.
+    super::mark_compacted(&f.conn, s.id).unwrap();
+    let (_, run3) = f.turn(&s, "corrige el bug del login");
+    assert_eq!(delivery(run3), "system+first_user", "tras compactación el turno siguiente debe reinyectar completo");
 }

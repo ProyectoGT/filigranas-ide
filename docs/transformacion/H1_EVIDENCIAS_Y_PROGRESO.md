@@ -1,47 +1,55 @@
-# H1 — Consolidación del Núcleo y Sub-gate `G-OA1` (Evidencias Incrementos 1–3)
+# H1 + OA-H1 — Consolidación Final y Reconciliación de Gates (`G-H1` + `G-OA1`)
 
-- **Rama de trabajo:** `sesion/transformacion-h1` (worktree independiente `../filigranas-ide-worktrees/transformacion-h1`)
-- **Base:** `origin/main` tras fusión de PR #137 (`8797ab1`), PR #138 Incremento 1 (`66ea54a`) y PR #139 (Dokploy DNS SSRF)
-- **Coordinación Agente 1 ↔ Agente 2:** Acuerdo formal registrado en [`COORDINACION_ORQUESTACION_PLAN_MAESTRO.md`](./COORDINACION_ORQUESTACION_PLAN_MAESTRO.md) (5 peticiones de §6 respondidas, C1–C6 resueltos en el Plan Maestro, `SCHEMA_VERSION = 6` reconciliado con OA §3 y base común fijada).
-- **Estado de Gates:** **En curso (`G-H1` núcleo consolidado; esperando entrega verificada `OA-H1.0..H1.4` de Agente 2 para `G-OA1` y revisión independiente final antes de fusionar H1 o iniciar H2).**
+- **Candidata única de integración:** rama `sesion/transformacion-h1`, **Draft PR #141** (https://github.com/ProyectoGT/filigranas-ide/pull/141) sobre `origin/main` @ `23aa779`.
+- **Contiene 100 % de los commits de Agente 2 (`sesion/orquestacion-agentica` hasta `dec5477`)** más las correcciones de revisión independiente y el cierre de todos los pendientes comunicados por Agente 2.
+- **Estado de gobierno:** **Preparada para aceptación definitiva del usuario. NO fusionada, sin releases y sin iniciar H2 hasta autorización expresa.**
 
----
-
-## 1. Cambios Verificados en este Incremento de H1
-
-| Hallazgo / OA | Módulo(s) | Cambio Implementado | Prueba / Evidencia |
-| :--- | :--- | :--- | :--- |
-| **`HALL-056` (cierre DNS)** | `src-tauri/src/dokploy.rs` | Resolución DNS previa (`ToSocketAddrs`), validación de todas las IPs resueltas y pinning `--resolve host:port:ip` en `curl` contra *DNS rebinding* (cherry-pick `911808e`). | `dokploy::tests::h0_rejects_ssrf_plaintext_remote_http_flag_injection_and_bad_app_id` (PASS) |
-| **`HALL-029`** | `src-tauri/src/isolate.rs` | `session_integrate` y `session_integrate_merging` liberan `Mutex<Connection>` antes de invocar subprocesos `git`. | `cargo test` + `cargo clippy -D warnings` (PASS) |
-| **`HALL-031` (parcial)** | `src-tauri/src/pty.rs`, `src-tauri/src/lib.rs` | Añadido `Ptys::shutdown()` invocado en `RunEvent::Exit` junto a `services` y `acp`. | `cargo test` (PASS) |
-| **`HALL-036` + `OA-04`/`OA-17`** | `src-tauri/src/db.rs` | Migración atómica `SCHEMA_VERSION = 5` (con backup `pre-v5` `0o600`): crea `jev_decisions`, `context_manifests` e índices en `tasks(project, status)`, `task_runs(session_id, ended_ms)` y `work_sessions(project, state)` con compatibilidad v1→v5. | `db::host_tests::h0_v3_to_v4_migration_creates_0600_backup_restores_and_is_idempotent` + `project_identity::tests::*` (PASS) |
-| **`HALL-094` (`OA-H1.1`)** | `src-tauri/src/routing.rs` | Selección por familias reales del catálogo (`mini`/`nano`/`haiku`/`flash`, `codex`/`gpt-5`/`sonnet`, `pro`/`max`/`opus`) sin depender de modelos ficticios (`gpt-6-luna`). | `routing::tests::explicit_requests_and_unknown_catalogs_remain_honest` (PASS) |
-| **`HALL-096` (`OA-T07`)** | `src-tauri/src/skills.rs` | `xcode` deja de asignarse por defecto a proyectos no-Apple (`default_assignment` → `false`, activable por proyecto/rol). | `skills::tests::default_matrix_keeps_technical_methods_away_from_the_pm` + `methods_inline_skill_bodies_with_resolved_references` (PASS) |
-| **`HALL-098` (`OA-T08`)** | `src-tauri/src/capabilities.rs` | Clasificación de palabras clave con ventana de negación de 4 palabras (`no`, `sin`, `nunca`, `without`, etc.). | `routing::tests::explicit_requests_and_unknown_catalogs_remain_honest` (`OA-T08`: `"No hagas un modelo de amenazas todavía; corrige el bug del login"` → `correccion`, PASS) |
-| **`HALL-101`** | `src-tauri/src/brain.rs` | `decide_inference` fija `draft.share = true` al aprobar una inferencia (alineando backend y UI). | `brain::tests::pending_inferences_are_private_and_can_be_decided_once_in_their_project` (PASS) |
-| **`HALL-004`** | `src/puente/v13.ts`, `src/puente/actividad.ts` | Corregidos los 4 bugs activos por `S: any` (ID de sesión en `steer`, extracción de `parts` en compactación, permiso activo en handoff y `ses.project ?? ses.proj`). | `pnpm build` + `pnpm test` (166/166 PASS) |
-| **`HALL-005`** | `src/puente/terminales.ts` | `closeTerm` fija `v.abierto = false` y llama a `clearInterval` eliminando la fuga de timers al cerrar terminales. | `pnpm build` + `pnpm test` (PASS) |
-| **`HALL-112`** | `src/puente/contraluz6.css`, `src/contraluz/evolucion2.css` | `.th-dark:not(.ms):not(.th-prev)` corrige la colisión CSS que rompía la tarjeta «Grafito» en Ajustes. | `pnpm build` (PASS) |
-| **`HALL-117`** | `src/puente/focus.ts`, `public/contraluz/especimen.js` | Guard de atajos globales frente a `e.isComposing`, `.monaco-editor` y `.xterm`. | `pnpm build` + `pnpm test` (PASS) |
-| **`HALL-030` (Pool WAL R/W + Async IPC)** | `src-tauri/src/db.rs`, `lib.rs`, `brain.rs`, `brain_links.rs`, `claude.rs`, `tasks.rs`, `home.rs`, `capabilities.rs`, `codex.rs` | Añadido `DbReadPool` sobre WAL (`query_only=ON`, `busy_timeout=5000`) y helper `background_db_read`; migradas 14 lecturas IPC frecuentes (`brain_*`, `tasks_*`, `home_*`, `session_list`, `usage_for_runs`, lookup de sesión en `codex`) fuera del `Mutex<Connection>` escritor. | `db::host_tests::h0_v3_to_v4_migration_*` (4 hilos concurrentes) + `cargo test` (421/421 PASS) |
-| **`HALL-031` (Cierre completo en `Exit`)** | `src-tauri/src/lib.rs`, `claude.rs`, `codex.rs`, `cli.rs`, `github_login.rs`, `remote_pairing.rs` | `RunEvent::Exit` detiene ordenadamente watchers, `github_login`, `services`, `acp`, `ptys`, `claude`, `codex` y `RemoteRuntime`; `cli::finish_child` usa `taskkill /F /T /PID` en Windows y evita `kill` tras salida limpia. | `cargo test` + `cargo clippy -D warnings` (PASS) |
-| **`HALL-036` + `OA-NF-11` (SQLite v6 OA §3)** | `src-tauri/src/db.rs` | Elevado a `SCHEMA_VERSION = 6` (tras fusión de v5 preliminar en `66ea54a`): migración atómica idempotente `v4/v5 -> v6` con `jev_decisions`, `context_manifests`, `jev_pins`, `brain_entries.regla`, `sessions.role_v2`, `sessions.especializacion`, índices y prueba de rollback atómico por fallo inyectado. | `db::host_tests::h1_oa_nf11_v5_to_v6_populated_upgrade_and_atomic_rollback_on_failure` (PASS) |
-| **Guard subsesión (`autoapprove.rs`)** | `src-tauri/src/autoapprove.rs`, `claude.rs`, `codex.rs`, `acp.rs` | `evaluate_for_session` + `is_subsession_git_mutation` cableados en los 3 adaptadores (Claude, Codex, ACP) para denegar `git commit/push/merge/rebase/cherry-pick/reset --hard` en subsesiones delegadas (Petición #4 de Agente 2). | `autoapprove::tests::*` + `cargo test` (PASS) |
-| **`HALL-101` (`share` explícito)** | `src-tauri/src/brain.rs`, `src/ipc.ts`, `src/puente/brain.ts` | `brain_decide_inference` acepta `share: Option<bool>`, preservando la preferencia explícita del usuario (`Some(false)` mantiene privada; `Some(true)` comparte; `None` conserva `draft.share`). | `brain::tests::pending_inferences_are_private_and_can_be_decided_once_in_their_project` (PASS) |
-| **`HALL-039` + `HALL-051` + Limpieza IPC** | `src-tauri/src/diag.rs`, `lib.rs`, `providers.rs`, `window.rs` | Añadido módulo `diag.rs` (trazas JSON estructuradas en `Exit` y migraciones) + `AppError` base; retirados comandos IPC huérfanos con 0 consumidores (`provider_catalog`, `window_backdrop`). | `diag::tests::level_names_are_stable` + `cargo clippy -D warnings` (0 warnings) |
+> [!WARNING]
+> **Registro de desviación de gobierno:** Las PR **#138** (`66ea54a`) y **#140** (`23aa779`) se fusionaron en `main` antes de la aceptación conjunta `G-H1` + `G-OA1`. No se revierten automáticamente porque sus cambios están validados en CI y forman la base de la PR #141; desde este momento se aplica estrictamente el bloqueo de fusión hasta la aprobación explícita de cada puerta.
 
 ---
 
-## 2. Verificación Ejecutada en `sesion/transformacion-h1`
+## 1. Pendientes de Agente 2 y Contaminación Git Resueltos en esta Candidata
 
-- `pnpm build`: **PASS** (140 módulos en 158 ms)
-- `pnpm test`: **PASS** (166/166)
-- `cargo test --locked --offline`: **PASS** (421 passed, 0 failed, 21 ignored + 1 ignored en `updater_download.rs`)
-- `cargo clippy --locked --offline --all-targets -- -D warnings`: **PASS** (0 warnings)
+| Tema | Solución implementada | Evidencia / Prueba |
+| :--- | :--- | :--- |
+| **Aislamiento definitivo de `GIT_*` en tests** | `cli::command("git")` elimina las 16 variables `GIT_*` heredables de repositorio (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`, `GIT_CONFIG_PARAMETERS`, etc.) y en `#[cfg(test)]` fija `GIT_CONFIG_NOSYSTEM=1` y `GIT_CONFIG_GLOBAL=/dev/null` (`NUL` en Windows). | `cli::tests::h1_git_command_isolates_inherited_git_env_and_never_modifies_parent_repo` (PASS: relanza subproceso envenenado con `GIT_DIR`/`GIT_WORK_TREE` apuntando a un repo principal y verifica `HEAD`, ramas, worktrees, `status` y `.git/config` 100 % intactos) |
+| **Cliente HTTP nativo para TypeSafe (`HALL-095`)** | `jev/typesafe.rs` y `jev_euro_rate` (`jev/mod.rs`) sustituyen `curl` por `reqwest 0.13.5` + `rustls 0.23.46` (`ring`, ya presentes en `Cargo.lock`, cero crates nuevos), con `no_proxy()`, `redirect::Policy::none()`, `https_only(true)` en producción y límite estricto de cuerpo (`65_536` / `16_384` bytes). | `jev::typesafe::tests::configures_and_applies_choice_over_the_wire` (des-ignorado y PASS en 0,01 s sobre TCP local) |
+| **MCP y hooks personales en chat directo (`S-OA5`)** | `claude.rs` aplica `--strict-mcp-config` y `--setting-sources project,local` también en el chat directo cuando `personal_config != "all"` (valor por defecto), impidiendo que servidores MCP o hooks de `~/.claude` eludan la política `ask`. | `claude.rs:375-387` + `cargo test` + `cargo clippy -D warnings` (PASS) |
+| **Eventos de compactación en adaptadores (`OA-T15`)** | Añadidos `capabilities::mark_compacted` y `capabilities::on_compacted`; cableados en `claude.rs` (`compact_boundary`/`microcompact_boundary`), `codex.rs` (`thread/compacted` y `item/completed` con `contextCompaction`) y `acp.rs` (`session_compacted`/`context_compacted`). Se conserva `REFRESH_TURNS = 20` como red de seguridad hasta la verificación con CLI reales en H3. | `capabilities::tests::oa_t15_mark_compacted_forces_full_reinjection_on_next_turn` (PASS) |
+| **Contratos de migración (`v6`)** | Reconciliado `SCHEMA_VERSION = 6` entre `db.rs`, `FILIGRANAS_2.0_PLAN_MAESTRO_DE_TRANSFORMACION.md`, `COORDINACION_ORQUESTACION_PLAN_MAESTRO.md` y `OA_H1_EVIDENCIAS_G-OA1.md` (tras `dec5477`). | `db::host_tests::h1_oa_nf11_v5_to_v6_populated_upgrade_and_atomic_rollback_on_failure` (PASS) |
 
 ---
 
-## 3. Pendiente para Cerrar Completamente `G-H1` y `G-OA1`
+## 2. Investigación de los 2 Errores de Clasificación en el Banco OA (`22/24`)
 
-1. **Integración de `OA-H1.0..H1.4` (Agente 2 — `sesion/orquestacion-agentica`):** Revisión e integración del banco de 24 encargos (`OA-H1.0`), `jev::planner` T0 + `jev_decisions` (`OA-H1.1`), huella tecnológica + registro de skills (`OA-H1.2`), compositor S1–S8 + `ContextManifest` + lint `OA-T18` (`OA-H1.3`) y catálogo de roles (`OA-H1.4`).
-2. **Revisión independiente final (`G-H1` + `G-OA1`):** Auditoría adversa independiente sobre el diff completo de H1 + CI verde en macOS y Windows antes de autorizar la fusión de H1 o el inicio de H2.
+En `docs/transformacion/oa-h1/banco-OA-H1.json`, los únicos 2 encargos cuyo `tipo` inferido difiere del esperado son:
+- **`R06`** (*"Revisa el diff de la rama actual y devuelve hallazgos priorizados"*): esperado `revision`, obtenido `implementacion` (nivel `medio`).
+- **`A04`** (*"Revisa la gestión de memoria del caché de imágenes"*): esperado `revision`, obtenido `implementacion` (nivel `medio`).
+
+**Causa raíz:** En `capabilities.rs` (`KEYWORDS`), no existe ninguna entrada para el tipo `revision` (`revision` solo se infiere por rol `Auditor` en `role_kind`), por lo que el verbo imperativo `"revisa*"` cae en el valor por defecto `implementacion`.
+
+**Comprobación de seguridad (0 impacto):**
+1. `capabilities::classify` **nunca** otorga permisos de herramientas, no relaja `autoapprove.rs`, no modifica `--disallowedTools` ni el sandbox `read-only` de Codex, ni omite las políticas `S1`.
+2. Las sesiones de revisión siguen sujetas al modo de permisos de sesión (`ReadOnly`/`Ask`) y al guard de subsesión (`evaluate_for_session`) que prohíbe mutaciones Git de entrega incluso en `Full`.
+3. Se mantiene sin alterar `KEYWORDS` en H1 para no introducir cambios de comportamiento no acordados sobre `dorada.json` y se corrige en H3 (`OA-H3.1` / `jev::planner` T0).
+
+---
+
+## 3. Reconciliación Transparente de Criterios `G-H1` y `G-OA1`
+
+| Criterio | Estado real | Justificación / Evidencia |
+| :--- | :--- | :--- |
+| **`G-H1` — Concurrencia SQLite WAL (`DbReadPool`) + `isolate.rs` sin lock sobre Git** | **CUMPLIDO** | `db.rs`, `lib.rs` (`background_db_read`), `isolate.rs`, 4 hilos concurrentes verificados. |
+| **`G-H1` — Cierre ordenado en `RunEvent::Exit` (macOS + Windows)** | **CUMPLIDO** | `lib.rs`, `pty.rs`, `claude.rs`, `codex.rs`, `github_login.rs`, `remote_pairing.rs`, `cli.rs` (`taskkill /F /T`). |
+| **`G-H1` — Aislamiento Git en tests (`GIT_*`) + regresión** | **CUMPLIDO** | `cli.rs` + test `h1_git_command_isolates_inherited_git_env_and_never_modifies_parent_repo`. |
+| **`G-H1` — TypeSafe HTTP Rust nativo sin `curl` (`HALL-095`)** | **CUMPLIDO** | `jev/typesafe.rs` + `jev/mod.rs` sobre `reqwest` + `rustls` (`ring`). |
+| **`G-H1` — Migración atómica `v4/v5 -> v6` con backup `0o600` y rollback (`OA-NF-11`)** | **CUMPLIDO** | `db::host_tests::h0_v3_to_v4_*` y `h1_oa_nf11_v5_to_v6_*`. |
+| **`G-H1` — Guard de subsesión contra mutaciones Git de entrega** | **CUMPLIDO** | `autoapprove::evaluate_for_session` cableado en Claude, Codex y ACP. |
+| **`G-H1` — Limpieza IPC huérfanos + `diag.rs` + `AppError` + bugs críticos UI (`HALL-004/005/112/117`)** | **CUMPLIDO** | Retirados `provider_catalog` y `window_backdrop`; `diag.rs` activo; 166/166 tests TS. |
+| **`G-H1` — Comandos IPC restantes (escrituras/mutaciones) + modularización workspace Cargo (ADR-T04) + 17 módulos TS muertos (`HALL-007`)** | **TRASLADADO A H2/H3 (justificado)** | Las 13 lecturas IPC de alta frecuencia ya operan sobre `DbReadPool` sin contención; los módulos TS muertos y el resto de refactor frontend pertenecen a H2 (Strangler Fig / arquitectura frontend) para no mezclar refactor masivo TS con el cierre del núcleo H1. No bloquean la estabilidad ni la seguridad de H1. |
+| **`G-OA1` — Línea base A (`8797ab1`) + banco de 24 encargos + suite dorada (`oa_nf_12`)** | **CUMPLIDO** | `banco-A-8797ab1.json`, `banco-OA-H1.json`, `dorada.json` verde en macOS y Windows. |
+| **`G-OA1` — `OA-T07`, `T08`, `T09`, `T14`, `T18`, `T40`** | **CUMPLIDO (6/6)** | Todos en verde en `cargo test --locked --offline`. |
+| **`G-OA1` — `OA-T15` (compactación sin reinyección ciega)** | **PARCIALMENTE CUMPLIDO (plumbing en H1; retirada de `REFRESH_TURNS = 20` trasladada a H3)** | Cableado y probado `mark_compacted`/`on_compacted` en los 3 adaptadores (`oa_t15_mark_compacted_*`); se conserva el fallback de 20 turnos hasta verificar el evento real emitido por cada CLI autenticada en el banco B de H3 (criterio de seguridad: nunca arriesgar pérdida silenciosa de `S1`). |
+| **`G-OA1` — Diario `jev_decisions` 100 % en sombra/observar + `context_manifests` reproducible** | **CUMPLIDO** | `jev/diario.rs`, `contexto.rs`, `oa_h1_turn_records_*`. |
+| **`G-OA1` — Aprobación explícita del diff deliberado de prompts (§5.2)** | **PENDIENTE DEL USUARIO** | Entregado íntegro en [`H1_DIFF_PROMPTS_5_2.md`](./H1_DIFF_PROMPTS_5_2.md). |

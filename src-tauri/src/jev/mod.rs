@@ -247,15 +247,16 @@ fn usd_per_euro(xml: &str) -> Option<f64> {
 #[tauri::command]
 pub async fn jev_euro_rate() -> CmdResult<f64> {
     tauri::async_runtime::spawn_blocking(|| {
-        let result = typesafe::curl_command().args([
-            "--disable", "--proto", "=https", "--fail", "--silent", "--max-time", "5",
-            "--max-filesize", "16384", "--url", "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",
-        ]).output().map_err(err)?;
-        if !result.status.success() {
-            return Err("Cambio del BCE no disponible".into());
-        }
-        usd_per_euro(&String::from_utf8_lossy(&result.stdout)).ok_or_else(|| "Cambio del BCE no disponible".into())
-    }).await.map_err(err)?
+        let xml = typesafe::fetch_text_https(
+            "https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml",
+            5,
+            16_384,
+        )
+        .map_err(|_| "Cambio del BCE no disponible".to_string())?;
+        usd_per_euro(&xml).ok_or_else(|| "Cambio del BCE no disponible".into())
+    })
+    .await
+    .map_err(err)?
 }
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {

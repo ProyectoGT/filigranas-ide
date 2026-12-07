@@ -731,6 +731,27 @@ pub fn import_github(store: &Path, repo: &str, reference: &str, subpath: &str) -
 
 // ---------------------------------------------------------------- inyección
 
+/// H1 / OA-T15: invalida la caché de contexto administrado de la sesión cuando el adaptador
+/// observa una compactación o reinicio del hilo, forzando re-inyección completa en el siguiente turno.
+pub fn mark_compacted(conn: &Connection, session_id: i64) -> rusqlite::Result<()> {
+    conn.execute(
+        "UPDATE capability_context SET turns = ?2 WHERE session_id = ?1",
+        params![session_id, REFRESH_TURNS],
+    )?;
+    Ok(())
+}
+
+/// Versión con `AppHandle` invocada desde los bucles de eventos de `claude`, `codex` y `acp`.
+pub fn on_compacted(app: &AppHandle, session_id: i64) {
+    let state = app.state::<crate::AppState>();
+    let res = state.db.lock().ok().map(|conn| mark_compacted(&conn, session_id));
+    match res {
+        Some(Err(e)) => crate::diag::warn("capabilities.compact", "no se pudo marcar compactación de sesión", json!({ "session": session_id, "error": e.to_string() })),
+        Some(Ok(())) => crate::diag::info("capabilities.compact", "contexto marcado para re-inyección tras compactación", json!({ "session": session_id })),
+        None => {}
+    }
+}
+
 pub fn budget(conn: &Connection) -> u32 {
     db::get_setting(conn, "capabilities.budget").ok().flatten().and_then(|v| v.parse().ok()).filter(|v| (1_000..=200_000).contains(v)).unwrap_or(DEFAULT_BUDGET)
 }

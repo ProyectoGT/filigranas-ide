@@ -2,7 +2,7 @@
 
 **Versión:** 1.0 candidata · dirección arquitectónica aprobada por el usuario el 2026-12-07; pendiente de consolidación con el Plan Maestro y de aprobación del plan conjunto. **No autoriza implementación hasta que `G-H0` esté aceptado y el plan conjunto aprobado.**
 **Fecha:** 2026-12-07
-**Línea base:** `main` @ `8797ab1` (fusión de H0, PR #137). La ejecución de OA-H1 parte de `sesion/transformacion-h1` @ `23b7976` (Draft PR #138); evidencias en [OA_H1_EVIDENCIAS_G-OA1.md](./OA_H1_EVIDENCIAS_G-OA1.md)
+**Línea base:** `main` @ `8797ab1` (fusión de H0, PR #137). La ejecución de OA-H1 se rebasa sobre `main` @ `23aa779` (H1 Incrementos 1–3 fusionados en PR #138 y #140, esquema v6); evidencias en [OA_H1_EVIDENCIAS_G-OA1.md](./OA_H1_EVIDENCIAS_G-OA1.md)
 **Responsable:** sesión de orquestación agéntica (paquetes `OA-*`). **Integrador técnico:** agente 1, responsable del Plan Maestro (§17.0 y [acuerdo de fronteras](./COORDINACION_ORQUESTACION_PLAN_MAESTRO.md))
 **Documentos que gobiernan este:** [Plan Maestro](./FILIGRANAS_2.0_PLAN_MAESTRO_DE_TRANSFORMACION.md) · [Matriz 189](./MATRIZ_TRAZABILIDAD_189.md) · [Ingeniería Agéntica `AE-01..36`](../ingenieria-agentica/ESPECIFICACION.md) · [Workspace v1.3](../consolidacion/FILIGRANAS_ESPECIFICACION_MAESTRA_WORKSPACE_V1.3.md) (`OR`, `TK`, `AU`, `MD`) · Auditoría 2026-12, cap. 6
 **Identificadores nuevos:** requisitos `OA-01..OA-33`, no funcionales `OA-NF-01..OA-NF-12`, escenarios `OA-T01..OA-T46`, sub-gates `G-OA1` (dentro de `G-H1`) y `G-OA3` (dentro de `G-H3`).
@@ -986,8 +986,9 @@ Boceto de la ficha de encargo en Equipo (orientativo; la dirección visual es de
 
 | Versión | Entrega | Cambios de OA (aditivos, con backup previo verificado y transacción `IMMEDIATE`) |
 |---|---|---|
-| v5 (H1) | H1 | Tablas nuevas `jev_decisions` y `context_manifests` con sus índices (implementadas por el agente 1 en `23b7976`). **Sin columnas nuevas de OA:** el rol del catálogo se deriva al leer (`Role::canonical`); `brain_entries.regla` pasa a H3 junto con la composición de reglas desde Brain, y `jev_pins` pasa a v6 |
-| v6 (H3) | H3 | Columnas nuevas en `engineering_envelopes`: `intencion_id`, `receta`, `fase`, `especializacion`, `perfil_json`, `skills_json`, `manifest_id`, `presupuesto_json`, `independencia_json` y `decision_id`. Tablas `jev_outcomes` y `jev_signals` (rotación de 30 días). El `CHECK` del rol pasa al catálogo nuevo mediante reconstrucción con copia **solo si la tabla tiene 0 filas**; si tiene filas, se copian con el mapeo de alias y se verifica el recuento |
+| v5 (H1) | H1 | Tablas `jev_decisions` y `context_manifests` con sus índices (agente 1, `23b7976`, fusionada en `main` @ `66ea54a`) |
+| v6 (H1) | H1 | Reconciliación del agente 1 para perfiles v4 y v5 (`bda8113`): mismas tablas, más `jev_pins`, `brain_entries.regla`, `sessions.role_v2` y `sessions.especializacion`, con prueba de reversión. En H1 OA solo escribe `jev_decisions` y `context_manifests`. El resto de columnas quedan sin escribir hasta H3: el rol del catálogo se deriva al leer (`Role::canonical`) |
+| v7 (H3) | H3 | Columnas nuevas en `engineering_envelopes`: `intencion_id`, `receta`, `fase`, `especializacion`, `perfil_json`, `skills_json`, `manifest_id`, `presupuesto_json`, `independencia_json` y `decision_id`. Tablas `jev_outcomes` y `jev_signals` (rotación de 30 días). El `CHECK` del rol pasa al catálogo nuevo mediante reconstrucción con copia **solo si la tabla tiene 0 filas**; si tiene filas, se copian con el mapeo de alias y se verifica el recuento |
 
 **Reglas de seguridad de datos** (OA-NF-11):
 
@@ -1002,7 +1003,7 @@ Boceto de la ficha de encargo en Equipo (orientativo; la dirección visual es de
 4. `sessions.skill_role` no se reescribe. El rol del catálogo se calcula al leer, así que no hay relleno ni doble columna.
 
 **Rollback:**
-- **H1:** el cambio es de observabilidad. Si falla, se desactiva la escritura de `jev_decisions` y `context_manifests` (las tablas quedan, vacías o con datos, sin efecto) y, solo si la base está dañada, se restaura el backup v4.
+- **H1:** el cambio es de observabilidad. Si falla, se desactiva la escritura de `jev_decisions` y `context_manifests` (las tablas quedan, vacías o con datos, sin efecto) y, solo si la base está dañada, se restaura el backup `pre-v6`.
 - **H3:** `orquestacion.v2 = off` devuelve el camino actual de decisión con las garantías intactas (§13.2). Las columnas nuevas se ignoran.
 
 ### 13.4 Refactorización equivalente frente a cambio deliberado
@@ -1030,10 +1031,11 @@ Cada cambio de H1 y H3 se declara en su PR como una de estas dos clases:
 
 | Versión | Entrega | Cambios (aditivos, con backup WAL previo y transacción `IMMEDIATE`) |
 |---|---|---|
-| v5 (H1) | H1 | `jev_decisions`, `context_manifests` e índices (agente 1). Sin columnas de OA (ver §13.3) |
-| v6 (H3) | H3 | `engineering_envelopes` + `intencion_id`, `receta`, `fase`, `especializacion`, `perfil_json`, `skills_json`, `manifest_id`, `presupuesto_json`, `independencia_json`, `decision_id`; el `CHECK` del rol pasa al catálogo nuevo (reconstrucción de tabla con copia, que es segura porque está vacía en todos los perfiles consultados); `jev_outcomes`; `jev_signals` (rotación de 30 días) |
+| v5 (H1) | H1 | `jev_decisions`, `context_manifests` e índices (agente 1) |
+| v6 (H1) | H1 | `jev_pins`, `brain_entries.regla`, `sessions.role_v2`, `sessions.especializacion` (agente 1). Sin uso de OA hasta H3 |
+| v7 (H3) | H3 | `engineering_envelopes` + `intencion_id`, `receta`, `fase`, `especializacion`, `perfil_json`, `skills_json`, `manifest_id`, `presupuesto_json`, `independencia_json`, `decision_id`; el `CHECK` del rol pasa al catálogo nuevo (reconstrucción de tabla con copia, que es segura porque está vacía en todos los perfiles consultados); `jev_outcomes`; `jev_signals` (rotación de 30 días) |
 
-**Rollback:** en H1, el cambio es de observabilidad. Si falla, se desactiva la escritura de `jev_decisions` y `context_manifests` y se restaura el backup v4. En H3, `orquestacion.v2 = off` devuelve el camino actual. Las columnas nuevas se ignoran.
+**Rollback:** en H1, el cambio es de observabilidad. Si falla, se desactiva la escritura de `jev_decisions` y `context_manifests` y se restaura el backup `pre-v6`. En H3, `orquestacion.v2 = off` devuelve el camino actual. Las columnas nuevas se ignoran.
 
 ---
 
@@ -1233,7 +1235,7 @@ Larry hace un commit → cambia el HEAD → el backend invalida las revisiones l
 | OA-T42 | OA-29 | Proyección +30 % sobre la estimación con confianza media: aviso y propuesta en Pulso; con confianza baja solo se evalúa lo observado; al alcanzar el presupuesto aprobado, parada con checkpoint y petición de ampliación (Jev no amplía) |
 | OA-T43 | OA-29 | Proveedor por suscripción sin precio: el coste consta como `no aplicable`, la cuota como informada o `desconocida` y nunca se convierte en euros |
 | OA-T44 | OA-32 | Con `orquestacion.v2 = off`: un relevo manual aplica el techo heredado, una delegación respeta el kill-switch y las rutas fuera de alcance se deniegan (los caminos antiguos no vuelven a ser inseguros) |
-| OA-T45 | OA-NF-11 | Copia anonimizada de una base de producción v4 poblada → v5 → v6: recuentos y sumas de control idénticos; fallo simulado a mitad → restauración automática sin pérdida; bajar de versión con la app anterior abre la base (columnas nuevas ignoradas) |
+| OA-T45 | OA-NF-11 | Copia anonimizada de una base de producción v4 poblada → v5 → v6 → v7: recuentos y sumas de control idénticos; fallo simulado a mitad → restauración automática sin pérdida; bajar de versión con la app anterior abre la base (columnas nuevas ignoradas) |
 | OA-T46 | OA-30 | Asesor local que no supera la prueba de contrato: no se ofrece; con dos asesores configurados, una decisión consulta como máximo uno y, si falla, se aplica T0/T1 |
 
 ---
@@ -1245,7 +1247,7 @@ Larry hace un commit → cambia el HEAD → el backend invalida las revisiones l
 - **Responsables:** el agente 1 es el responsable de la transformación integral y el **integrador técnico**: revisa, integra y fusiona. El responsable de orquestación es **dueño de los paquetes OA-H1** y entrega en su propio worktree (`sesion/orquestacion-agentica`), sin fusionar.
 - **Acuerdo de fronteras, contratos y migraciones:** está en [`COORDINACION_ORQUESTACION_PLAN_MAESTRO.md`](./COORDINACION_ORQUESTACION_PLAN_MAESTRO.md). No se implementa nada de OA-H1 sin el visto bueno del agente 1 sobre ese documento.
 - **Estado a 2026-12-07 (actualizado):**
-  - H0 está fusionado en `main` (PR #137, `8797ab1`). H1 está en curso en `sesion/transformacion-h1` (Draft PR #138). OA-H1 se ejecuta en `sesion/orquestacion-agentica` sobre `23b7976` y entrega su evidencia en [OA_H1_EVIDENCIAS_G-OA1.md](./OA_H1_EVIDENCIAS_G-OA1.md).
+  - H0 está fusionado en `main` (PR #137, `8797ab1`). Los Incrementos 1–3 de H1 están fusionados (PR #138 y #140, `23aa779`). OA-H1 se ejecuta en `sesion/orquestacion-agentica` sobre ese `main` y entrega su evidencia en [OA_H1_EVIDENCIAS_G-OA1.md](./OA_H1_EVIDENCIAS_G-OA1.md).
   - Lo que sigue en esta lista es el estado anterior al inicio de H1, que se conserva como historial:
   - H0 técnicamente cerrado en `sesion/transformacion-h0` (PR #137 abierto, sin fusionar).
   - `G-H0` está pendiente de aceptación del usuario.
@@ -1289,7 +1291,7 @@ Versión en texto (normativa):
 | Paquete | Clase (§13.4) | Contenido | Hallazgos | Archivos (propiedad OA salvo indicación) | Criterio de hecho |
 |---|---|---|---|---|---|
 | **OA-H1.0** Línea base | Medida (sin cambios de salida) | Spike S-OA1 (semántica de tokens por proveedor); banco de 24 encargos (§14.1); ejecución A completa **antes** de cualquier optimización; medición real de tokens del turno 1 por rol; suite dorada de prompts y decisiones (OA-NF-12) | TK-02, HALL-167 (parcial) | `tests/orquestacion/`, `docs/transformacion/` | Informe de línea base con mediana y rango por indicador del §14; suite dorada versionada |
-| **OA-H1.1** Roles | Equivalente, más alias | Catálogo §8.4 (8 claves en inglés con etiquetas traducidas) en `skills::Role::canonical` y `Role::parse_any`; `engineering_flow::ROLES` con equivalencias comprobadas por lint (el `CHECK` cambia en v6); sin columnas nuevas (el rol del catálogo se deriva al leer); lint de claves | HALL-089 | `skills.rs`, `engineering_flow.rs` (solo la constante), `resources/roles/` | Sesiones antiguas abren con el rol equivalente; 0 claves divergentes; suite dorada idéntica |
+| **OA-H1.1** Roles | Equivalente, más alias | Catálogo §8.4 (8 claves en inglés con etiquetas traducidas) en `skills::Role::canonical` y `Role::parse_any`; `engineering_flow::ROLES` con equivalencias comprobadas por lint (el `CHECK` cambia en v7); `sessions.role_v2` y `especializacion` existen desde v6 pero quedan sin escribir hasta H3 (el rol del catálogo se deriva al leer); lint de claves | HALL-089 | `skills.rs`, `engineering_flow.rs` (solo la constante), `resources/roles/` | Sesiones antiguas abren con el rol equivalente; 0 claves divergentes; suite dorada idéntica |
 | **OA-H1.2** Registro de skills | Equivalente en sombra; deliberados `xcode` y `tipo` | Esquema §6.1 para internas y catálogo; huella del proyecto; selección nueva en **sombra** (se registra la propuesta y se entrega la actual); `xcode` como extensión condicional; `tipo` por palabra completa con negación; importador que ignora campos de permisos; esquema de procedencia para la futura importación y exportación (§6.7) | HALL-096 (parcial), HALL-098 (parcial), HALL-140, HALL-159 | `skills.rs`, `capabilities.rs` (`classify`, `resolve`, selección), `resources/skills/`, `resources/extensions/` | OA-T07, T08, T09; informe sombra de selección sobre el banco |
 | **OA-H1.3** Reglas y contexto | Deliberado (lista cerrada) + compositor equivalente | Niveles de reglas como segmentos del compositor (S1 núcleo y S2 función, el resto por segmento); eliminación de las contradicciones del §3.3; políticas del núcleo en Claude directo (OA-27); compositor único S1–S8 con orden por estabilidad y salida idéntica salvo los cambios declarados; `context_manifests`; lint de contradicciones; matriz S-OA5 de configuraciones nativas; **petición** al agente 1 de denegar commit/push/merge en subsesiones en `autoapprove.rs` | HALL-089 (alineación), HALL-096 (parcial) | `capabilities.rs` (`build`, `prepare`), módulo nuevo `contexto.rs`, `resources/{politicas,reglas,coordinadores}`; llamadas de ensamblado en `claude.rs`/`codex.rs` acordadas | OA-T14, T18, T40 (OA-T15 pasa a H3); manifiesto reproducible (OA-NF-04); diff de prompts revisado por el usuario |
 | **OA-H1.4** Observabilidad de Jev | Equivalente | `jev::diario`: `jev_decisions` registra el 100 % de las decisiones actuales (`D-PROV`, `D-PERF` y `D-SKILL` en `observar`) y la selección del registro en `sombra`; familias de modelo desde el catálogo real (`HALL-094`) sin IDs literales en prompts (`delegate.rs:109`). **Aplazado:** la extracción a `jev::planner` dentro del crate `filigranas-runtime` sigue a ADR-T04 (agente 1); TypeSafe sin `curl` necesita un cliente HTTP en `Cargo.toml` (agente 1); el modelo de presupuesto por magnitudes (§8.5) pasa a OA-H3.4 | HALL-094, HALL-095 | `jev/diario.rs`, `jev/mod.rs` (registro), `routing.rs`; `delegate.rs` (solo el ejemplo) | Mismas elecciones que A en el banco; 100 % de las decisiones registradas; 0 IDs de modelo literales en prompts |
@@ -1301,7 +1303,7 @@ Versión en texto (normativa):
 3. Diario de Jev con el 100 % de las decisiones actuales.
 4. Manifiesto reproducible (OA-NF-04).
 5. Suite dorada: salidas idénticas en los cambios equivalentes; los deliberados, con diff aprobado y medidos frente a A.
-6. Migración v5 probada sobre bases pobladas (OA-NF-11, OA-T45, en la parte v4→v5) por el agente 1.
+6. Migración v6 probada sobre bases pobladas v4 y v5 (OA-NF-11, OA-T45 en la parte v4→v6) por el agente 1.
 7. Cero regresiones (`cargo test`, `pnpm test`) y cero comportamiento operativo nuevo de Jev fuera del modo sombra.
 8. Tokens del turno 1 del `builder` medidos e informados frente al gate de H3 (≤ 1.200).
 
@@ -1322,7 +1324,7 @@ P1..P6 ──> P7 UX (sobre G-H2)
 
 | Paquete | Contenido | Hallazgos / requisitos | Criterio de hecho |
 |---|---|---|---|
-| **OA-H3.1** | Herramienta `encargar` + alias `delegar`; despachador único del PM; Encargo en `engineering_envelopes` v6; admisión §5.3 con `sbx` obligatorio; worktree por escritor y alcance aplicado en `autoapprove`; `wait_session` sin *polling*; aprobaciones de Codex visibles; políticas del núcleo aplicadas a todas las sesiones | HALL-084, 086, 089, 180 · AE-14, AE-20 · OA-27, OA-28, OA-32 | OA-T05, T24, T25, T39, T41, T44 |
+| **OA-H3.1** | Herramienta `encargar` + alias `delegar`; despachador único del PM; Encargo en `engineering_envelopes` v7; admisión §5.3 con `sbx` obligatorio; worktree por escritor y alcance aplicado en `autoapprove`; `wait_session` sin *polling*; aprobaciones de Codex visibles; políticas del núcleo aplicadas a todas las sesiones | HALL-084, 086, 089, 180 · AE-14, AE-20 · OA-27, OA-28, OA-32 | OA-T05, T24, T25, T39, T41, T44 |
 | **OA-H3.2** | Selección completa, modos `indice`/`nativa` (spike S-OA2), acuse `consultada/aplicada`, transmisión real a subagentes y utilidad demostrable; importación y exportación controladas | HALL-096, 098 · OA-33 | OA-T11, T12, T13, T15 (con el evento de compactación de los adaptadores) · **≤ 1.200 tokens en el turno 1 del `builder` (gate)**, objetivo ≤ 1.000 |
 | **OA-H3.3** | Recetas como datos → planes de Flow; mínimos por riesgo sin excepción en `high`/`critical`; límite anti-burocracia; fase `planificacion_critica` | HALL-186 · AE-03, AE-13 | OA-T01–T04 |
 | **OA-H3.4** | Señales y supervisor; escalera; clasificador único y worker de `quota_policy`; `handoff_or_wait` por defecto; checkpoint verificado; `handoff_tx` como único relevo; kill-switch en admisión y cola; presupuestos y umbral del §8.5 aplicados | HALL-087, 092, 093 (parcial), 097, 157 · AU-01..05, AE-22 · OA-29, OA-31 | OA-T19–T23, T36–T38, T42, T43 |
@@ -1334,7 +1336,7 @@ P1..P6 ──> P7 UX (sobre G-H2)
 
 1. Los 46 escenarios OA-T en verde en modo `on`, sobre al menos 2 proyectos reales (este repositorio y un brownfield).
 2. **Sombra** (≥ 50 encargos reales, con informe de discrepancias) **y ejecución real** (banco B ejecutado frente a A con proveedores reales y pilotos `on`), con el criterio del §14 cumplido. Ninguna de las dos basta sola.
-3. Migración v6 probada sobre bases pobladas, con *downgrade*.
+3. Migración v7 probada sobre bases pobladas, con *downgrade*.
 4. Revisión independiente de seguridad sobre la admisión, `sbx`, las configuraciones nativas y el registro de skills.
 5. Aprobación del usuario para activar `on` por defecto.
 
@@ -1373,7 +1375,7 @@ P1..P6 ──> P7 UX (sobre G-H2)
 2. Objetivo de tokens del turno 1: gate ≤ 1.200 (Plan Maestro) y objetivo ≤ 1.000 (esta especificación).
 3. ~~Ubicación de `HALL-094`~~ **Resuelto:** OA-H1.4. Además se corrige su premisa: los modelos `gpt-6.x` son reales.
 4. Corrección de la referencia de Contraluz IV.2 a VI en el Plan Maestro.
-5. Propiedad de la migración v5 y orden de las funciones `migrate_v5` entre módulos.
+5. ~~Propiedad de la migración v5~~ **Resuelto:** el agente 1 es dueño de la cadena; v5 y v6 son suyas y OA-H1 no aporta DDL.
 6. Higiene del presupuesto de contexto en `capabilities.rs` + `context_economy.rs`: una sola propiedad (OA-H1.3) para no editar el mismo código en dos paquetes.
 
 ## 20. Trazabilidad

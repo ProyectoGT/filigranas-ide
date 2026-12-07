@@ -6,7 +6,7 @@
 | Partes | Agente 1: responsable de la transformación integral y **único integrador técnico**. Agente 2 (responsable OA): dueño de los paquetes OA-H1 y OA-H3 |
 | Documentos | [Plan Maestro](./FILIGRANAS_2.0_PLAN_MAESTRO_DE_TRANSFORMACION.md) (del agente 1) · [Especificación OA v1.0](./FILIGRANAS_2.0_ESPECIFICACION_ORQUESTACION_AGENTICA.md) (del agente 2) · [Evidencias G-OA1](./OA_H1_EVIDENCIAS_G-OA1.md) |
 | Línea base A | `origin/main` @ `8797ab1` (PR #137, H0 fusionada), antes de cualquier optimización |
-| Base de la rama OA | `origin/sesion/transformacion-h1` @ `44c81a6` (H1 tras fusionar PR #138 en `66ea54a`) |
+| Base de la rama OA | `main` @ `d66b892` (PR #141 integra OA-H1.0–H1.4). La rama conserva solo lo pendiente de integrar (§6.7) |
 | Rama OA | `sesion/orquestacion-agentica`, sin push ni fusión. La integración la hace el agente 1 |
 
 ## 1. Responsabilidades acordadas
@@ -65,6 +65,7 @@ No hay cambios en flags, procesos, permisos, migraciones ni en el scheduler. En 
 | R4 | Migración v5 → v6 | **Conforme.** Columnas compatibles con los escritores de OA |
 | R5 | `evaluate_for_session` | **Conforme** con la petición. Un `sh -c "git commit"` anidado queda fuera del análisis; basta para H1 porque la política de entrega ya lo prohíbe en el prompt. Revisar en H3 con el alcance por encargo |
 | R6 | `delegate.rs` sin ID literal en el ejemplo de `modelo` | **Conforme** |
+| R7 | `e25b1fe`: rutas Windows en la suite dorada, `acp_preamble` tras `MARKER` y negación «don't» | **Conforme.** Faltaba la prueba de «don't»; se añade en la rama OA (evidencias §12) |
 
 ## 6. Puntos pendientes del agente 1
 
@@ -74,7 +75,7 @@ No hay cambios en flags, procesos, permisos, migraciones ni en el scheduler. En 
 4. **`brain_entries.regla`.** La columna existe. En H1 el compositor no lee Brain. La inyección de reglas de Brain como nivel 2 llega con OA-H3.
 5. **S-OA5 en el chat directo.** En Claude, herramientas MCP personales fuera de la lista `ask` y *hooks* personales activos. En Codex, MCP y `hooks.json` personales activos. Propuesta en evidencias §9.2.
 6. **Evento de compactación o reinicio de hilo** en los adaptadores, necesario para OA-T15 en H3.
-7. **Pruebas que heredan `GIT_DIR`.** Las pruebas de `post_merge.rs`, `git.rs`, `work.rs`, `tasks.rs`, `health.rs`… invocan `git` sin limpiar `GIT_DIR`, `GIT_WORK_TREE` ni `GIT_INDEX_FILE`. Con `git rebase -x` o un *hook* de Git operan sobre el repositorio real e incluso intentan hacer push a `origin`. Ocurrió el 2026-12-07 durante la verificación por commit de OA y se reparó a mano (detalle en evidencias §10). Propuesta: que el ayudante de pruebas y `pr::run` eliminen esas variables.
+7. **Procesos hijos que heredan `GIT_DIR`.** Desde un worktree enlazado, `git rebase -x`, un *hook* o `git bisect run` exportan `GIT_DIR`, y las pruebas que crean repositorios temporales escribían en el real. **Corregido en la rama OA** (`fix(cli)`): `cli::command` elimina las variables locales de Git, con prueba. Reproducción controlada en evidencias §11. Petición: integrar ese commit, `test(capabilities)` (OA-T08 con «don't») y la documentación pendiente.
 
 ## 7. Registro
 
@@ -84,4 +85,5 @@ No hay cambios en flags, procesos, permisos, migraciones ni en el scheduler. En 
 | 2026-12-07 | El agente 1 integra la especificación, la v5 y cambios de enrutado y skills en `23b7976` |
 | 2026-12-07 | El agente 1 acepta la propuesta, resuelve C1–C6 y fija las bases (`22bab51`) |
 | 2026-12-07 | Tras fusionar PR #138 (`66ea54a`), el agente 1 eleva el esquema a v6 con prueba de reversión |
-| 2026-12-07 | OA rebasa OA-H1.0–H1.4 sobre `44c81a6`, revisa los cambios del agente 1 y entrega las evidencias de G-OA1 |
+| 2026-12-07 | OA rebasa OA-H1.0–H1.4 sobre `44c81a6` y, tras la fusión de PR #140, sobre `main` @ `23aa779` (árbol idéntico), revisa los cambios del agente 1 y entrega las evidencias de G-OA1 |
+| 2026-12-07 | PR #141 integra OA-H1 en `main` (`d66b892`). OA revisa la integración, corrige en código la herencia de `GIT_DIR`, deja el [punto de partida de H3](./OA_H3_PUNTO_DE_PARTIDA.md) y **termina su intervención en H1** |
