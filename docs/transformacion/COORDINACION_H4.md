@@ -39,3 +39,48 @@ Studio (`HALL-143`, `HALL-158`) figura en `G-H4` del Plan Maestro, pero no entre
 
 ## Acuerdos y peticiones
 
+
+### Base común publicada por H4.0 (fase 1)
+
+Todo está en `src-tauri/src/integrations/`. Pruebas en memoria: `secrets` no toca el llavero en `cargo test`.
+
+```rust
+// mod.rs: implementa el trait en tu módulo y expón `pub static CAPABILITY: …`.
+trait ExternalCapability: Sync {
+    fn id(&self) -> &'static str; // sandbox | remote | browser_qa | github | dokploy | cloudflare
+    fn health_check(&self, ctx: &Context) -> Health;              // Ready | NotConfigured | Unavailable
+    fn capabilities(&self) -> &'static [Operation];               // { id: "<integración>.<verbo>", effect: Read|Mutation, needs_approval }
+    fn revoke_and_stop(&self, ctx: &Context, reason: &str) -> CmdResult<StopReport>;
+    fn execute(&self, ctx: &Context, call: &Invocation) -> Outcome;   // opcional
+    fn reconcile(&self, ctx: &Context, call: &Invocation) -> Outcome; // opcional; consulta, nunca muta
+}
+// Outcome: Succeeded(Value) | Running(Value) | Failed(String) | Uncertain(String)
+// Context::db(|conn| …): préstamo corto; nunca red, Git ni subprocesos dentro.
+
+// http.rs
+http::send(&Policy, Request) -> Result<Response, HttpError>       // HttpError: Blocked | NotSent | Uncertain
+Policy::public(&["api.cloudflare.com"]) / Policy::self_hosted()   // campos públicos: timeout, max_response…
+Request::get(url) / post(url) / new(Method::PUT, url) .bearer(&secret) .secret_header("x-api-key", &secret) .header(..) .json(&v) .body(tipo, bytes)
+Response { status, headers, body } .verdict() -> Accepted | Rejected | Uncertain, .json(), .header("retry-after")
+http::validate_url(url, &Policy)                                  // al guardar un vínculo
+
+// secrets.rs: elemento «Filigranas IDE/<integración>/<nombre>» del llavero
+secrets::{read(integración, nombre) -> Option<Secret>, save(.., &Secret), delete(..)}
+Secret::new(&str) -> CmdResult<Secret>                            // ASCII visible, máx. 1280; Debug redactado
+```
+
+- Registro: sustituye el `None` de tu línea en `integrations::registry` por `Some(&crate::<módulo>::CAPABILITY)`.
+- Esquema v8: añade `crate::<módulo>::migrate_h4(conn)?;` bajo tu comentario en `migrations::run`. Un perfil de pruebas que ya esté en v8 no vuelve a ejecutar los pasos: bórralo al incorporar columnas nuevas.
+- Operaciones que espera el recorrido de entrega: `sandbox.create`, `browser_qa.run`, `github.ci`, `dokploy.deploy_staging`, `cloudflare.apply_dns` y `cloudflare.verify`.
+- Comprobar el hostname público de un despliegue (DNS, HTTPS): `Policy::public(&[])` admite cualquier host, con IP validada y fijada, TLS estricto y sin direcciones privadas, loopback ni metadatos.
+- Los secretos van por destino: `secrets::read("cloudflare", connection_id)`.
+- `reconcile` devuelve `Failed` solo si el destino confirma que el efecto no existe ni puede aparecer después; ante la duda, `Uncertain`.
+- Una mutación con `HttpError::Uncertain` o `Verdict::Uncertain` devuelve `Outcome::Uncertain`; `Blocked` y `NotSent` devuelven `Outcome::Failed`.
+
+### Sandbox y lanzamiento (H4.0 ↔ H4.1)
+
+- `sandbox::bind_runtime(conn, runtime_id, project, task_id, session_id) -> CmdResult<()>`.
+- `sandbox::verified_runtime(conn, project, task_id, session_id) -> CmdResult<VerifiedSandboxRuntime>`: solo SQLite; exige una comprobación viva de 30 s como máximo.
+- `sandbox::probe_runtime(&VerifiedSandboxRuntime) -> CmdResult<()>`: `sbx` vivo, sin `Connection`.
+- `VerifiedSandboxRuntime { runtime_id, workspace_id, guest_checkout, base_sha }`. Los IDs son `tasks.id` y `sessions.id`.
+- H4.0 cierra el lanzamiento en el host de los encargos `isolation_mode = 'sandbox'` (`sandbox_requerido`). Siguen bloqueados mientras no haya transporte de proveedor dentro de `sbx`.

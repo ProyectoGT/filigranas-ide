@@ -49,6 +49,7 @@ mod huella;
 mod registro;
 mod home;
 mod inbox;
+mod integrations;
 mod isolate;
 mod jev;
 mod larry;

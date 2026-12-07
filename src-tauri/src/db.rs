@@ -73,7 +73,9 @@ impl DbReadPool {
 /// v5 (H1 Inc. 1, fusionado en main @ 66ea54a): índices iniciales y tablas preliminares.
 /// v6 (H1 / G-OA1 / HALL-036): contrato completo OA §3 (`jev_decisions`, `context_manifests`, `jev_pins`,
 ///     `brain_entries.regla`, `sessions.role_v2`, `sessions.especializacion`) e índices críticos.
-pub(crate) const SCHEMA_VERSION: i64 = 7;
+/// v7 (H3): Encargo, presupuesto, resultados y señales de Jev.
+/// v8 (H4): pasos aditivos de cada integración en `integrations/migrations.rs`.
+pub(crate) const SCHEMA_VERSION: i64 = 8;
 
 fn schema_error(message: impl Into<String>) -> rusqlite::Error {
     rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA), Some(message.into()))
@@ -164,8 +166,12 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             migrate_v6_oa_orchestration_and_indexes(&tx)?;
         }
         if version < 7 {
-            crate::diag::info("db.migrate", "ejecutando migración H3 v7", serde_json::json!({ "from": version, "to": SCHEMA_VERSION }));
+            crate::diag::info("db.migrate", "ejecutando migración H3 v7", serde_json::json!({ "from": version, "to": 7 }));
             migrate_v7_h3_agentic_engineering(&tx)?;
+        }
+        if version < 8 {
+            crate::diag::info("db.migrate", "ejecutando migración H4 v8", serde_json::json!({ "from": version, "to": SCHEMA_VERSION }));
+            crate::integrations::migrations::run(&tx)?;
         }
         if let Err(e) = check_integrity(&tx) {
             crate::diag::warn("db.migrate", "fallo de integridad tras migración; revertido", serde_json::json!({ "error": e.to_string() }));
@@ -1177,6 +1183,52 @@ mod schema_tests {
     }
 
     #[test]
+    fn h4_v7_to_v8_is_backed_up_restorable_idempotent_and_atomic() {
+        let columns = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT count(*) FROM pragma_table_info('automation_actions') WHERE name IN ('encargo_id','operation','idempotency_key')", [], |r| r.get(0)).unwrap()
+        };
+        let to_v7 = |conn: &Connection| conn.execute_batch("DROP INDEX automation_actions_idempotency;
+            ALTER TABLE automation_actions DROP COLUMN encargo_id;
+            ALTER TABLE automation_actions DROP COLUMN operation;
+            ALTER TABLE automation_actions DROP COLUMN idempotency_key;
+            PRAGMA user_version=7;").unwrap();
+        let f = Fixture::new();
+        let old = open(&f.db()).unwrap();
+        set_setting(&old, "h4_sentinel", "v7").unwrap();
+        old.execute_batch("INSERT INTO automation_roots(root_id,project,incident_key) VALUES('r','/p','i');
+            INSERT INTO automation_actions(root_id,kind,provider,target_key,intent_json) VALUES('r','repair','github','t','{}');").unwrap();
+        to_v7(&old);
+        drop(old);
+
+        let conn = open(&f.db()).unwrap();
+        assert_eq!((version(&conn), columns(&conn)), (8, 3));
+        crate::integrations::migrations::run(&conn).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM automation_actions WHERE provider='github'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        drop(conn);
+
+        // Reversión: la copia previa sigue siendo un perfil v7 completo y vuelve a migrar.
+        let backups = f.backups();
+        assert_eq!(backups.len(), 1);
+        let restored = f.0.join("restored.db");
+        std::fs::copy(&backups[0], &restored).unwrap();
+        let copy = Connection::open(&restored).unwrap();
+        assert_eq!((version(&copy), columns(&copy)), (7, 0));
+        assert_eq!(get_setting(&copy, "h4_sentinel").unwrap().as_deref(), Some("v7"));
+        drop(copy);
+        assert_eq!(version(&open(&restored).unwrap()), 8);
+
+        // Un fallo dentro de v8 deja el perfil en v7, sin columnas a medias.
+        let broken = f.0.join("broken.db");
+        let conn = open(&broken).unwrap();
+        to_v7(&conn);
+        conn.execute_batch("CREATE TABLE automation_actions_idempotency(sentinel TEXT);").unwrap();
+        drop(conn);
+        assert!(open(&broken).is_err());
+        let check = Connection::open(&broken).unwrap();
+        assert_eq!((version(&check), columns(&check)), (7, 0));
+    }
+
+    #[test]
     fn future_version_is_rejected_without_writing_or_creating_backup() {
         let f = Fixture::new();
         let old = Connection::open(f.db()).unwrap();
@@ -1418,7 +1470,7 @@ mod host_tests {
         // 2. Reabrir: migra atómicamente v6 -> v7 preservando todos los datos y creando backup pre-v7.
         let conn = open(&file).unwrap();
         let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(ver, 7);
+        assert_eq!(ver, SCHEMA_VERSION);
         assert_eq!(get_setting(&conn, "h3_sentinel").unwrap().as_deref(), Some("valor-previo-v6"));
         assert_eq!(super::session(&conn, session.id).unwrap().unwrap().provider_session, "prov-h3");
         let body: String = conn
