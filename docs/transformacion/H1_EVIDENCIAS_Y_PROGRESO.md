@@ -27,7 +27,7 @@ En `docs/transformacion/oa-h1/banco-OA-H1.json`, los únicos 2 encargos cuyo `ti
 - **`R06`** (*"Revisa el diff de la rama actual y devuelve hallazgos priorizados"*): esperado `revision`, obtenido `implementacion` (nivel `medio`).
 - **`A04`** (*"Revisa la gestión de memoria del caché de imágenes"*): esperado `revision`, obtenido `implementacion` (nivel `medio`).
 
-**Causa raíz:** En `capabilities.rs` (`KEYWORDS`), el verbo imperativo `"revisa*"` no está listado en la entrada de `revision`, por lo que `classify` cae en el valor por defecto `implementacion`.
+**Causa raíz:** En `capabilities.rs` (`KEYWORDS`), no existe ninguna entrada para el tipo `revision` (`revision` solo se infiere por rol `Auditor` en `role_kind`), por lo que el verbo imperativo `"revisa*"` cae en el valor por defecto `implementacion`.
 
 **Comprobación de seguridad (0 impacto):**
 1. `capabilities::classify` **nunca** otorga permisos de herramientas, no relaja `autoapprove.rs`, no modifica `--disallowedTools` ni el sandbox `read-only` de Codex, ni omite las políticas `S1`.

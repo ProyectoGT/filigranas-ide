@@ -58,6 +58,20 @@ fn build_client(https_only: bool, timeout_secs: u64) -> Result<reqwest::Client, 
         .map_err(|_| Failure::Unavailable)
 }
 
+async fn read_bounded(mut resp: reqwest::Response, max_bytes: usize) -> Result<Vec<u8>, Failure> {
+    if resp.content_length().is_some_and(|n| n > max_bytes as u64) {
+        return Err(Failure::InvalidResponse);
+    }
+    let mut buf = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(map_reqwest_err)? {
+        if buf.len().saturating_add(chunk.len()) > max_bytes {
+            return Err(Failure::InvalidResponse);
+        }
+        buf.extend_from_slice(&chunk);
+    }
+    Ok(buf)
+}
+
 /// Descarga texto acotado sobre HTTPS sin subprocesos externos (`curl`) para el cambio del BCE.
 pub(super) fn fetch_text_https(url: &str, timeout_secs: u64, max_bytes: usize) -> Result<String, Failure> {
     let url = url.to_owned();
@@ -67,14 +81,8 @@ pub(super) fn fetch_text_https(url: &str, timeout_secs: u64, max_bytes: usize) -
         if !resp.status().is_success() {
             return Err(Failure::Http(resp.status().as_u16()));
         }
-        if resp.content_length().is_some_and(|n| n as usize > max_bytes) {
-            return Err(Failure::InvalidResponse);
-        }
-        let bytes = resp.bytes().await.map_err(map_reqwest_err)?;
-        if bytes.len() > max_bytes {
-            return Err(Failure::InvalidResponse);
-        }
-        String::from_utf8(bytes.to_vec()).map_err(|_| Failure::InvalidResponse)
+        let bytes = read_bounded(resp, max_bytes).await?;
+        String::from_utf8(bytes).map_err(|_| Failure::InvalidResponse)
     })
 }
 
@@ -127,13 +135,7 @@ fn request(url: &str, https_only: bool, key: &str, timeout: u32, body: Option<&V
         let status = resp.status().as_u16();
         match status {
             200 => {
-                if resp.content_length().is_some_and(|n| n as usize > MAX_BODY_BYTES) {
-                    return Err(Failure::InvalidResponse);
-                }
-                let bytes = resp.bytes().await.map_err(map_reqwest_err)?;
-                if bytes.len() > MAX_BODY_BYTES {
-                    return Err(Failure::InvalidResponse);
-                }
+                let bytes = read_bounded(resp, MAX_BODY_BYTES).await?;
                 serde_json::from_slice(&bytes).map_err(|_| Failure::InvalidResponse)
             }
             401 => Err(Failure::Http(401)),
