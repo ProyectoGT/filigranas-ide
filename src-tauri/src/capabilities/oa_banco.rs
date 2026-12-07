@@ -78,7 +78,20 @@ fn modelos(engine: &str) -> Vec<crate::routing::Model> {
 /// Texto normalizado para la suite dorada: sin rutas de la máquina ni la huella
 /// del bloque (que depende de esas rutas).
 fn normalizar(text: &str, root: &Path) -> String {
-    let mut out = text.replace(&root.display().to_string(), "<skills>");
+    let mut out = text.replace("\r\n", "\n").replace(&root.display().to_string(), "<skills>");
+    // En Windows `Path::join` introduce `\` tras `<skills>`; normalizar a `/` para hashes reproducibles.
+    let mut search_from = 0;
+    while let Some(rel) = out[search_from..].find("<skills>") {
+        let start = search_from + rel;
+        let end = out[start..]
+            .find(|c: char| c.is_whitespace() || matches!(c, ')' | ']' | '"' | '\'' | '`'))
+            .map_or(out.len(), |off| start + off);
+        if out[start..end].contains('\\') {
+            let fixed = out[start..end].replace('\\', "/");
+            out.replace_range(start..end, &fixed);
+        }
+        search_from = start + 8;
+    }
     while let Some(i) = out.find("(huella ").filter(|i| out[i + 8..].len() >= 12 && !out[i + 8..].starts_with('<')) {
         out.replace_range(i + 8..i + 20, "<h>");
     }

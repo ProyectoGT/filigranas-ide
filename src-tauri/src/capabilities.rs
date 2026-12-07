@@ -292,7 +292,7 @@ const KEYWORDS: [(&str, &[&str]); 13] = [
 ];
 
 fn fold(text: &str) -> String {
-    text.to_lowercase().chars().map(|c| match c {
+    text.to_lowercase().chars().filter(|c| !matches!(c, '\'' | '’')).map(|c| match c {
         'á' | 'à' | 'ä' => 'a', 'é' | 'è' | 'ë' => 'e', 'í' | 'ï' => 'i', 'ó' | 'ö' => 'o', 'ú' | 'ü' => 'u', 'ñ' => 'n', c => c,
     }).collect()
 }
@@ -741,9 +741,12 @@ pub fn executor_preamble(subsession: bool) -> String {
 }
 
 /// Añade las políticas a un turno de ACP si la sesión del proveedor es nueva
-/// y el texto aún no las contiene.
+/// y el bloque administrado aún no las contiene (evita bypass si el usuario cita `POLICY_TITLE`).
 pub fn acp_preamble(text: String, subsession: bool) -> String {
-    if text.contains(POLICY_TITLE) { text } else { format!("{}\n\n{text}", executor_preamble(subsession)) }
+    let already_managed = text
+        .split_once(crate::skills::MARKER)
+        .is_some_and(|(_, tail)| tail.contains(POLICY_TITLE));
+    if already_managed { text } else { format!("{}\n\n{text}", executor_preamble(subsession)) }
 }
 
 struct Built {
