@@ -2541,3 +2541,373 @@ svg.telar {
   border: 1px solid var(--hair);
   border-radius: 9px;
 }
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   DIRECCIÓN ARTÍSTICA INTEGRAL CONTRALUZ VI (contraluz.css L740–900)
+   Silueta continua Liquid Glass + luz de ventana (.win-light) + Mesa flotante (.mesa),
+   cero líneas perimetrales de IDE, conversación protagonista, Lente flotante,
+   iconografía monocromática de proveedores y coherencia total en las 7 vistas y 3 temas.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+:root {
+  --edge: rgba(255, 255, 255, 0.72);
+  --recess: #ebe9e3;
+  --light: rgba(255, 255, 255, 0.55);
+  --contact: 0 2px 6px -2px rgba(0, 0, 0, 0.08), 0 10px 24px -14px rgba(0, 0, 0, 0.22);
+  --contact-s: 0 1px 2px rgba(0, 0, 0, 0.08);
+  --glass-win: rgba(235, 233, 227, 0.78);
+}
+
+:root[data-theme="dark"] {
+  --edge: rgba(255, 255, 255, 0.08);
+  --recess: #141416;
+  --light: rgba(255, 255, 255, 0.055);
+  --contact: 0 2px 8px -2px rgba(0, 0, 0, 0.35), 0 14px 30px -14px rgba(0, 0, 0, 0.6);
+  --contact-s: 0 1px 3px rgba(0, 0, 0, 0.35);
+  --glass-win: rgba(24, 24, 26, 0.82);
+}
+
+:root[data-theme="dark"][data-tone="negro"] {
+  --edge: rgba(255, 255, 255, 0.07);
+  --recess: #080809;
+  --light: rgba(255, 255, 255, 0.04);
+  --glass-win: rgba(8, 8, 9, 0.88);
+}
+
+/* Silueta continua Liquid Glass + luz de ventana (AmbientField respira detrás) */
+.win {
+  background: var(--glass-win);
+  -webkit-backdrop-filter: blur(22px) saturate(1.25);
+  backdrop-filter: blur(22px) saturate(1.25);
+}
+
+.win-light {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(68% 52% at 0% 0%, var(--light), transparent 72%);
+  z-index: 0;
+}
+
+.calma .win-light {
+  display: none;
+}
+
+.win > * {
+  position: relative;
+  z-index: 1;
+}
+
+.win > .win-light {
+  position: absolute;
+  z-index: 0;
+}
+
+/* Eliminación de líneas perimetrales en Titlebar, Rail y Sidebar */
+.titlebar.glass,
+.titlebar {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-bottom: 0;
+}
+
+.palette-trigger {
+  border: 0;
+  background: var(--recess);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.09),
+    inset 0 0 0 1px var(--hair-soft),
+    0 1px 0 var(--edge);
+}
+
+.palette-trigger:hover {
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.1),
+    inset 0 0 0 1px var(--hair),
+    0 1px 0 var(--edge);
+}
+
+.rail.glass,
+.rail {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-right: 0;
+}
+
+.sidebar.glass,
+.sidebar {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  border-right: 0;
+  padding: 2px 6px 8px 4px;
+}
+
+.sb-search {
+  border: 0;
+  background: var(--recess);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08), inset 0 0 0 1px var(--hair-soft);
+}
+
+.sb-item {
+  position: relative;
+  border-radius: 7px;
+  transition: background 140ms var(--ease);
+}
+
+.sb-item.on {
+  background: var(--selected);
+  box-shadow: inset 0 1px 0 var(--edge);
+}
+
+.sb-item.on::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 6px;
+  bottom: 6px;
+  width: 2px;
+  border-radius: 0 2px 2px 0;
+  background: var(--t1);
+}
+
+/* Mesa flotante (.mesa): plano mate elevado con junta suave en TODAS las vistas */
+.main-stage {
+  background: transparent;
+  padding: 2px 8px 8px 0;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+}
+
+.main-stage.nox {
+  padding-left: 8px;
+}
+
+:root[data-focus="1"] .main-stage {
+  padding: 2px 8px 6px 8px;
+}
+
+.mesa {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--content);
+  border-radius: 12px;
+  overflow: hidden;
+  position: relative;
+  box-shadow:
+    0 0 0 1px var(--hair-soft),
+    inset 0 1px 0 var(--edge),
+    0 1px 2px rgba(0, 0, 0, 0.08),
+    0 8px 20px -10px rgba(0, 0, 0, 0.28);
+}
+
+.mesa > .view,
+.mesa > .home6,
+.mesa > .e3s-layout {
+  flex: 1;
+  min-height: 0;
+}
+
+/* ═══ Workspace: conversación como protagonista absoluta ═══ */
+.e3-strip {
+  background: transparent;
+  border-bottom: 0;
+  padding: 8px 16px 6px;
+}
+
+.e3-comp {
+  background: var(--recess);
+  border: 0;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08), inset 0 0 0 1px var(--hair-soft);
+}
+
+.e3-comp button.on {
+  background: var(--raised);
+  box-shadow: inset 0 1px 0 var(--edge), var(--contact-s);
+}
+
+.pane-head {
+  height: auto;
+  padding: 12px 28px 10px;
+  background: transparent;
+  border-bottom: 0;
+  position: relative;
+}
+
+.pane-head::after {
+  content: "";
+  position: absolute;
+  left: 28px;
+  right: 28px;
+  bottom: 0;
+  height: 4px;
+  background: radial-gradient(var(--hair) 0.85px, transparent 1.1px) 0 0 / 6px 4px;
+  opacity: 0.75;
+}
+
+.pane-title strong {
+  font-family: var(--serif);
+  font-size: 20px;
+  font-weight: 400;
+  letter-spacing: -0.005em;
+}
+
+.pane-scroll {
+  padding: 20px 32px 28px;
+  gap: 16px;
+}
+
+.stream-turns {
+  max-width: 740px;
+  gap: 18px;
+}
+
+/* Turnos del agente: prosa editorial directa sobre el papel mate, SIN cajas ni bordes */
+.stream-turn {
+  padding: 6px 2px;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+
+.stream-turn-head {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--t3);
+  margin-bottom: 6px;
+}
+
+.stream-turn-body {
+  font-size: 14.5px;
+  line-height: 1.62;
+  color: var(--t1);
+}
+
+/* Turnos del usuario: burbuja cálida/grafito alineada a la derecha (contraluz.css L827) */
+.stream-turn[data-role="user"] {
+  align-self: flex-end;
+  max-width: 82%;
+  padding: 10px 16px;
+  border: 0;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--selected);
+  box-shadow: inset 0 1px 0 var(--edge), 0 1px 2px rgba(0, 0, 0, 0.06);
+}
+
+/* Tarjeta de permiso en línea con nudo y canto elevado (contraluz.css L849) */
+.perm-card {
+  border: 0;
+  border-radius: 12px;
+  background: var(--paper);
+  box-shadow:
+    inset 2px 0 0 var(--sig-dec),
+    inset 0 1px 0 var(--edge),
+    0 0 0 1px var(--hair),
+    var(--contact);
+  padding: 14px 16px;
+}
+
+.perm-summary {
+  background: var(--recess);
+  border-radius: 8px;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08);
+}
+
+/* Compositor flotante con degradado suave inferior (contraluz.css L864) */
+.composer-wrap {
+  max-width: 780px;
+  padding: 14px 24px 18px;
+  margin-top: -12px;
+  background: linear-gradient(
+    to bottom,
+    color-mix(in srgb, var(--content) 0%, transparent),
+    var(--content) 22px
+  );
+}
+
+/* Alojamiento derecho / Lente flotante (contraluz.css L885) */
+.corredera {
+  background: var(--recess);
+  border-left: 0;
+  box-shadow: inset 1px 0 0 var(--hair-soft);
+}
+
+.lens-bar {
+  border-bottom: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 4px 10px;
+}
+
+.corredera-body {
+  margin: 0 10px 10px;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow:
+    inset 0 1px 0 var(--edge),
+    0 0 0 1px var(--hair-soft),
+    var(--contact);
+}
+
+.corredera-body .corredera-pane[hidden],
+.corredera[hidden] {
+  display: none;
+}
+
+/* Iconografía monocromática de proveedores en chrome (sin acentos saturados ruidosos) */
+.plogo.provider-logo {
+  color: var(--t2);
+  transition: color 140ms var(--ease);
+}
+
+.cz:hover .plogo.provider-logo,
+.rl:hover .plogo.provider-logo,
+.rl.on .plogo.provider-logo,
+.e3s-row:hover .plogo.provider-logo {
+  color: var(--t1);
+}
+
+.provider-medal .plogo.provider-logo {
+  color: var(--provider-color, var(--t1));
+}
+
+/* Coherencia en Ajustes, Flow y Brain: sin líneas duras, superficies elevadas suaves */
+.e3s-nav {
+  background: var(--recess);
+  border-right: 0;
+  box-shadow: inset -1px 0 0 var(--hair-soft);
+}
+
+.card {
+  border: 0;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow:
+    inset 0 1px 0 var(--edge),
+    0 0 0 1px var(--hair-soft),
+    var(--contact-s);
+}
+
+/* Animación sutil de respiración en estados activos (respeta Calma) */
+@keyframes cl-breathe {
+  0%, 100% { opacity: 0.72; }
+  50% { opacity: 1; }
+}
+
+:root[data-amb="run"] .win-light {
+  animation: cl-breathe 4.2s ease-in-out infinite;
+}
+
+:root[data-calma] .win-light,
+:root[data-tempo="instrumental"] .win-light {
+  animation: none;
+}

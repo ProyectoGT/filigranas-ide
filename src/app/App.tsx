@@ -99,28 +99,31 @@ export const App: Component = () => {
         data-dest={appState.destination}
         data-solid-app="v2"
       >
+        <div class="win-light" aria-hidden="true" />
         <Titlebar />
         <Rail />
         <Sidebar />
 
-        <main class="main-stage" id="main-content" aria-busy={appState.loading}>
-          <Switch fallback={<InicioView />}>
-            <Match when={appState.destination === 'inicio'}>
-              <InicioView />
-            </Match>
-            <Match when={appState.destination === 'workbench'}>
-              <WorkbenchView />
-            </Match>
-            <Match when={appState.destination === 'actividad'}>
-              <ActividadView />
-            </Match>
-            <Match when={appState.destination === 'brain'}>
-              <BrainView />
-            </Match>
-            <Match when={appState.destination === 'ajustes'}>
-              <AjustesView />
-            </Match>
-          </Switch>
+        <main class={`main-stage ${hideSidebar() ? 'nox' : ''}`} id="main-content" aria-busy={appState.loading}>
+          <div class="mesa">
+            <Switch fallback={<InicioView />}>
+              <Match when={appState.destination === 'inicio'}>
+                <InicioView />
+              </Match>
+              <Match when={appState.destination === 'workbench'}>
+                <WorkbenchView />
+              </Match>
+              <Match when={appState.destination === 'actividad'}>
+                <ActividadView />
+              </Match>
+              <Match when={appState.destination === 'brain'}>
+                <BrainView />
+              </Match>
+              <Match when={appState.destination === 'ajustes'}>
+                <AjustesView />
+              </Match>
+            </Switch>
+          </div>
         </main>
 
         <BottomConsole />
