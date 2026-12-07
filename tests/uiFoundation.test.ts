@@ -1,0 +1,101 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { escapeHtml, sanitizeUrl, safeText } from '../src/ui/sanitize.ts';
+import { buildConsoleEquipoZone, projectDecisionsToPulso } from '../src/ui/jevContracts.ts';
+import {
+  MACOS_TRAFFIC_LIGHT,
+  UI_STORAGE_KEY,
+  UI_STORE_VERSION,
+  migrateUiStorageV0ToV1,
+  type StorageLike,
+} from '../src/ui/store.ts';
+
+function memoryStorage(initial: Record<string, string> = {}): StorageLike & { data: Record<string, string> } {
+  const data = { ...initial };
+  return {
+    data,
+    getItem: (k) => (Object.prototype.hasOwnProperty.call(data, k) ? data[k] : null),
+    setItem: (k, v) => { data[k] = v; },
+  };
+}
+
+test('H2 sanitize: escapa HTML y bloquea URLs peligrosas (javascript:, data:)', () => {
+  assert.equal(escapeHtml(`<img src=x onerror="alert('xss')">`), '&lt;img src=x onerror=&quot;alert(&#39;xss&#39;)&quot;&gt;');
+  assert.equal(sanitizeUrl('javascript:alert(1)'), null);
+  assert.equal(sanitizeUrl('data:text/html,<script>alert(1)</script>'), null);
+  assert.equal(sanitizeUrl('//evil.example/x'), null);
+  assert.equal(sanitizeUrl('https://github.com/ProyectoGT/filigranas-ide'), 'https://github.com/ProyectoGT/filigranas-ide');
+  assert.equal(sanitizeUrl('#workbench'), '#workbench');
+  assert.equal(safeText('hola\0mundo', 6), 'holamu…');
+});
+
+test('H2 store: migración idempotente localStorage v0 -> v1 conserva tema, calma y borradores', () => {
+  const storage = memoryStorage({
+    'contraluz.theme': 'amoled',
+    'filigranas.calma': 'true',
+    'filigranas.drafts': JSON.stringify({ 'sess-1': 'borrador intacto' }),
+  });
+
+  const first = migrateUiStorageV0ToV1(storage);
+  assert.equal(first.version, UI_STORE_VERSION);
+  assert.equal(first.theme, 'amoled');
+  assert.equal(first.calma, true);
+  assert.equal(first.drafts['sess-1'], 'borrador intacto');
+  assert.ok(storage.data[UI_STORAGE_KEY], 'debe persistir esquema v1');
+
+  // Segunda ejecución idempotente: no sobrescribe estado v1 con claves antiguas.
+  storage.data['contraluz.theme'] = 'light';
+  const second = migrateUiStorageV0ToV1(storage);
+  assert.equal(second.theme, 'amoled');
+  assert.equal(second.drafts['sess-1'], 'borrador intacto');
+});
+
+test('H2 semáforo macOS: constantes cumplen norma obligatoria 48pt / x:16 y:16 / 23pt', () => {
+  assert.equal(MACOS_TRAFFIC_LIGHT.headerHeightPt, 48);
+  assert.equal(MACOS_TRAFFIC_LIGHT.originXPt, 16);
+  assert.equal(MACOS_TRAFFIC_LIGHT.originYPt, 16);
+  assert.equal(MACOS_TRAFFIC_LIGHT.spacingPt, 23);
+});
+
+test('H2 contratos H3 Jev: proyección de solo lectura (observe_only) sin activar autonomía H3', () => {
+  const decisions = [
+    {
+      decisionId: 'dec_1',
+      runId: 42,
+      project: '/p',
+      decisionKind: 'D-SKILL',
+      tier: 'T0',
+      mode: 'sombra',
+      choiceJson: '["implement"]',
+      alternatives: '[]',
+      reason: 'huella rust_ts',
+      evidenceJson: '{}',
+      costTokens: 0,
+      costMs: 1,
+      createdAt: 1700000000,
+    },
+  ];
+  const manifests = [
+    {
+      manifestId: 'ctx_42',
+      runId: 42,
+      project: '/p',
+      adapter: 'claude',
+      delivery: 'system+first_user',
+      segmentsJson: '[]',
+      nativeJson: '[]',
+      excludedJson: '[]',
+      hashTotal: 'abc123',
+      tokensTotal: 1026,
+      createdAt: 1700000000,
+    },
+  ];
+  const pulso = projectDecisionsToPulso(decisions);
+  assert.equal(pulso.length, 1);
+  assert.equal(pulso[0].decisionId, 'dec_1');
+  const zone = buildConsoleEquipoZone(decisions, manifests);
+  assert.equal(zone.zoneId, 'equipo');
+  assert.equal(zone.mode, 'observe_only');
+  assert.equal(zone.lastManifestTokens, 1026);
+  assert.equal(zone.recentPulso.length, 1);
+});

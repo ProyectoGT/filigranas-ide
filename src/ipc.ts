@@ -2074,3 +2074,58 @@ export const engineering = {
       blockingReasons: string[];
     }>('engineering_delivery_readiness', { project, candidateSha, worktreeState }),
 };
+
+// ── H2 / ADR-T03 · Paridad total con `src-tauri/src/lib.rs` + contratos H3 Jev (solo lectura) ──
+
+export type JevDecisionRecord = {
+  decisionId: string;
+  runId: number | null;
+  project: string;
+  decisionKind: string;
+  tier: string;
+  mode: string;
+  choiceJson: string;
+  alternatives: string;
+  reason: string;
+  evidenceJson: string;
+  costTokens: number;
+  costMs: number;
+  createdAt: number;
+};
+
+export type ContextManifestRecord = {
+  manifestId: string;
+  runId: number | null;
+  project: string;
+  adapter: string;
+  delivery: string;
+  segmentsJson: string;
+  nativeJson: string;
+  excludedJson: string;
+  hashTotal: string;
+  tokensTotal: number;
+  createdAt: number;
+};
+
+export const jevDecisionsList = (project: string, limit?: number) =>
+  invoke<JevDecisionRecord[]>('jev_decisions_list', { project, limit: limit ?? null });
+
+export const contextManifestsList = (project: string, limit?: number) =>
+  invoke<ContextManifestRecord[]>('context_manifests_list', { project, limit: limit ?? null });
+
+export const setAppIcon = (variant: string) => invoke<void>('set_app_icon', { variant });
+
+export const updateStatus = () => invoke<Record<string, unknown>>('update_status');
+export const updateCheck = (selected?: string | null) => invoke<Record<string, unknown>>('update_check', { selected: selected ?? null });
+export const updateDownload = () => invoke<Record<string, unknown>>('update_download');
+export const updateBlockers = () => invoke<string[]>('update_blockers');
+export const updateInstall = () => invoke<void>('update_install');
+
+export const projectClone = (address: string) => invoke<Workspace>('project_clone', { address });
+
+export const quotaWaitSchedule = (input: Record<string, unknown>) => invoke<Record<string, unknown>>('quota_wait_schedule', { input });
+export const quotaWaitComplete = (id: number, status: string) => invoke<Record<string, unknown>>('quota_wait_complete', { id, status });
+export const automationReserve = (req: Record<string, unknown>) => invoke<Record<string, unknown>>('automation_reserve', { req });
+
+export const editorUnsaved = (count: number) => invoke<void>('editor_unsaved', { count });
+export const closeConfirmed = () => invoke<void>('close_confirmed');

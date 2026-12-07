@@ -9,6 +9,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+use tauri::AppHandle;
+
+use crate::{err, workspace::project_path, CmdResult};
 
 pub const POLICIES: &str = include_str!("../resources/politicas.md");
 pub const RULES: &str = include_str!("../resources/reglas.md");
@@ -158,6 +161,62 @@ pub fn manifiesto_pm(conn: &Connection, run: i64) -> rusqlite::Result<Option<Str
     m.agregar("system", &sistema(&engine, Sesion::Pm, ""));
     m.nativos = nativos(&engine, std::path::Path::new(&project));
     m.guardar(conn, run, &project).map(Some)
+}
+
+/// Fila tipada de solo lectura de `context_manifests` (contrato H2 -> H3).
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ManifestRecord {
+    pub manifest_id: String,
+    pub run_id: Option<i64>,
+    pub project: String,
+    pub adapter: String,
+    pub delivery: String,
+    pub segments_json: String,
+    pub native_json: String,
+    pub excluded_json: String,
+    pub hash_total: String,
+    pub tokens_total: i64,
+    pub created_at: i64,
+}
+
+pub fn listar_manifiestos(conn: &Connection, project: &str, limit: usize) -> CmdResult<Vec<ManifestRecord>> {
+    let cap = limit.clamp(1, 200) as i64;
+    let mut stmt = conn
+        .prepare(
+            "SELECT manifest_id, run_id, project, adapter, delivery, segments_json, native_json, excluded_json, hash_total, tokens_total, created_at
+             FROM context_manifests WHERE project = ?1 ORDER BY created_at DESC, rowid DESC LIMIT ?2",
+        )
+        .map_err(err)?;
+    let rows = stmt
+        .query_map(params![project, cap], |r| {
+            Ok(ManifestRecord {
+                manifest_id: r.get(0)?,
+                run_id: r.get(1)?,
+                project: r.get(2)?,
+                adapter: r.get(3)?,
+                delivery: r.get(4)?,
+                segments_json: r.get(5)?,
+                native_json: r.get(6)?,
+                excluded_json: r.get(7)?,
+                hash_total: r.get(8)?,
+                tokens_total: r.get(9)?,
+                created_at: r.get(10)?,
+            })
+        })
+        .map_err(err)?;
+    rows.collect::<Result<_, _>>().map_err(err)
+}
+
+/// H2 / Contrato de solo lectura de manifiestos de contexto para inspección en H3.
+#[tauri::command]
+pub async fn context_manifests_list(app: AppHandle, project: String, limit: Option<usize>) -> CmdResult<Vec<ManifestRecord>> {
+    let cap = limit.unwrap_or(50);
+    crate::background_db_read(app, move |conn| {
+        let path = project_path(conn, &project)?;
+        listar_manifiestos(conn, &path, cap)
+    })
+    .await
 }
 
 #[cfg(test)]
