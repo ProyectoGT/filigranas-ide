@@ -4,7 +4,7 @@
 |---|---|
 | Fecha | 2026-12-07 |
 | Rama | `sesion/orquestacion-agentica`, worktree `../filigranas-ide-worktrees/orquestacion-agentica` |
-| Base | `origin/main` @ `23aa779` (PR #140 fusionada; mismo árbol que `sesion/transformacion-h1` @ `44c81a6`, esquema v6). Las mediciones de `23b7976` se conservan como referencia del Incremento 1 |
+| Base | Integrada en `main` @ `d66b892` (PR #141: OA-H1.0–H1.4 más `e25b1fe` del agente 1). Las mediciones de `23b7976` se conservan como referencia del Incremento 1 |
 | Línea base A | `main` @ `8797ab1` (fusión de H0, PR #137), anterior a toda optimización de H1 |
 | Especificación | [OA v1.0 candidata](./FILIGRANAS_2.0_ESPECIFICACION_ORQUESTACION_AGENTICA.md), §13.4, §14 y §17.2 |
 | Integración | La hace el agente 1. Esta rama no se fusiona ni se publica por su cuenta |
@@ -189,11 +189,11 @@ La verificación con las CLI reales queda pendiente. Exige lanzar sesiones auten
 |---|---|
 | Revisión independiente de esta evidencia y de la rama | Un agente distinto del implementador |
 | Aprobación del usuario del diff de prompts (§5.2) | Usuario |
-| Integración de la rama y CI en macOS y Windows | Agente 1 |
+| ~~Integración de la rama y CI en macOS y Windows~~ **Hecho:** PR #141, CI correcta en macOS y Windows | Agente 1 |
 | Ajustes del Plan Maestro: OA-T15 a `G-OA3`, «v6 probada», `role_v2` en H3 y TypeSafe sin `curl` fuera de `G-OA1` (coordinación §6) | Agente 1 |
 | TypeSafe sin `curl`. Necesita un cliente HTTP en `Cargo.toml`. Hoy usa el `system_curl` endurecido en H0 | Agente 1 decide; OA lo adapta |
 | S-OA5 con las CLI reales y la corrección del chat directo (§9.2) | Agente 1 (adaptadores) |
-| Limpiar `GIT_DIR`, `GIT_WORK_TREE` y `GIT_INDEX_FILE` en los ayudantes de pruebas y en `pr::run` (§11) | Agente 1 |
+| Integrar `fix(cli)` y `test(capabilities)` de la rama OA (§11, §12) | Agente 1 |
 
 ## 11. Incidente durante la verificación por commit
 
@@ -207,4 +207,38 @@ El 2026-12-07 (00:49–00:50, hora de Madrid) la verificación por commit se lan
 
 **Reparación:** se restauraron los valores de la configuración, se borraron las ramas y los registros de worktree (comprobado que todos apuntaban a carpetas temporales y que ninguna rama estaba en el remoto), `origin/main` se actualizó con `fetch` y el worktree OA volvió a su rama sin pérdidas. La carpeta principal del usuario no se tocó y sigue en `main`.
 
-**Prevención:** la verificación se repitió con `git checkout` por commit y las variables de Git eliminadas. Queda la petición al agente 1 de la tabla anterior.
+**Causa exacta:** Git exporta `GIT_DIR` a `git rebase -x` solo desde un **worktree enlazado**, que es como trabajan todas las sesiones de este proyecto. Desde un clon normal no lo exporta.
+
+**Corrección en el código** (`fix(cli)`, rama OA): `cli::command`, el único punto por el que Filigranas lanza procesos hijos (`clippy.toml` prohíbe `Command::new`), elimina las 15 variables de `git rev-parse --local-env-vars` (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR`…). Protege las pruebas y también la aplicación, Larry y las CLI de agentes lanzadas desde un *hook*. Prueba: `cli::tests::children_never_inherit_the_variables_that_locate_a_git_repository`, que además falla si una versión futura de Git añade variables a la lista.
+
+**Reproducción controlada** en clones desechables sin vínculo con el repositorio real, con `origin` apuntando a un repositorio local, desde un worktree enlazado y con `git rebase -x 'cargo test --lib'`:
+
+| Código | Pruebas | Cambios en el repositorio clonado |
+|---|---|---|
+| `main` @ `d66b892`, sin la corrección | 385 superadas, **49 fallidas** | **39 líneas**: `core.bare=true`, identidad `Test`, `commit.gpgsign=false`, ramas `feat/*` e `ide/*`, worktrees temporales |
+| Rama OA, con la corrección | **436 superadas, 0 fallidas** | **Ninguno** |
+
+## 12. Integración final en `main` (PR #141)
+
+**Commits integrados.** Los 10 commits de OA-H1 están en `main` con el mismo contenido (`git cherry` sin diferencias). Quedan por integrar los de la rama OA posteriores a `d66b892`:
+- Documentación: alineación con v6, evidencias, base de entrega, este apartado y [OA_H3_PUNTO_DE_PARTIDA.md](./OA_H3_PUNTO_DE_PARTIDA.md).
+- `fix(cli)` (§11) y `test(capabilities)`.
+
+**Revisión de `e25b1fe` (agente 1):**
+
+| Cambio | Veredicto |
+|---|---|
+| `oa_banco::normalizar`: CRLF y `\` tras `<skills>` | Conforme. Hace reproducible la suite dorada en Windows; la CI de Windows pasa |
+| `acp_preamble` busca `POLICY_TITLE` solo después de `skills::MARKER` | Conforme. Cierra la omisión de políticas si el usuario cita el título. Si la sesión del proveedor es nueva y el turno llevaba el bloque corto «sin cambios», las políticas se siguen anteponiendo |
+| `fold` elimina apóstrofos (`don't` → `dont`) | Conforme. La ventana va de la palabra más cercana hacia atrás, así que la excepción «sin embargo» sigue siendo correcta. Faltaba la prueba: `capabilities::tests::oa_t08_negations_and_whole_words_do_not_trigger_a_type` (`'` y `’`, «sin embargo» y límite de cláusula) |
+
+**Comprobación de lo integrado** (rama OA = `main` + los commits pendientes; lib 436 superadas, 0 fallidas, 22 ignoradas; clippy sin avisos):
+
+| Área | Resultado |
+|---|---|
+| Paridad de prompts | Suite dorada idéntica. El banco ejecutado sobre `main` coincide sesión a sesión (texto, segmentos y tokens) con [`oa-h1/banco-OA-H1.json`](./oa-h1/banco-OA-H1.json) |
+| Selección de skills | Los 24 encargos coinciden campo a campo: clasificación 22/24, `xcode` 24/24 y propuestas en sombra iguales |
+| Reproducibilidad del contexto | `oa_t14_*` y `oa_h1_turn_records_*` en verde: misma huella total para la misma entrada y manifiesto por turno |
+| Observabilidad de Jev | `D-PROV`, `D-PERF` y `D-SKILL` en `observar`, y `D-SKILL` en `sombra`, con pruebas. Ninguna decisión cambia de camino |
+
+**Nota de gobierno:** la descripción de PR #141 pedía no fusionar hasta aprobar `G-H1` y `G-OA1`, pero figura fusionada en `main` el 2026-12-07 a las 10:58 UTC. La verificación independiente y la aprobación del diff de prompts (§5.2) siguen pendientes.
