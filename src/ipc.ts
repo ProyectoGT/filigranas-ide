@@ -2136,3 +2136,100 @@ export const automationReserve = (req: Record<string, unknown>) => invoke<Record
 
 export const editorUnsaved = (count: number) => invoke<void>('editor_unsaved', { count });
 export const closeConfirmed = () => invoke<void>('close_confirmed');
+
+
+// ═══ H3 · Admisión, supervisión, presupuestos, sbx fail-closed y relevos ante cuota ═══
+export type EncargoEvent = {
+  id: number;
+  encargoId: number;
+  project: string;
+  stage: 'intencion' | 'encargo' | 'admision' | 'ejecucion' | 'relevo' | 'evidencias' | 'entrega';
+  status: string;
+  detail: string;
+  actor: string;
+  createdAt: number;
+};
+
+export type BudgetStatus = {
+  project: string;
+  encargoId: number | null;
+  spentCents: number;
+  estimatedCents: number;
+  maxBudgetCents: number | null;
+  tokensIn: number;
+  tokensCached: number;
+  tokensOut: number;
+  interventionThresholdPct: number;
+  interventionRequired: boolean;
+  budgetExceeded: boolean;
+};
+
+export type AdmissionRequest = {
+  encargoId: number;
+  project: string;
+  role: string;
+  readOnly: boolean;
+  checkoutPath: string;
+  riskProfile: 'light' | 'standard' | 'critical';
+  isolationMode: 'worktree' | 'shared_readonly' | 'sandbox';
+  requestedPermissionCeiling: 'readonly' | 'ask' | 'auto' | 'full';
+  allowedPermissionCeiling: 'readonly' | 'ask' | 'auto' | 'full';
+  estimatedCents: number;
+  maxBudgetCents: number | null;
+  approvalGranted: boolean;
+  killSwitchActive: boolean;
+};
+
+export type AdmissionDecision = {
+  admitted: boolean;
+  status: string;
+  reason: string;
+  interventionRequired: boolean;
+  sandboxBlocked: boolean;
+  budget: BudgetStatus;
+};
+
+export type QuotaRelayPlan = {
+  canAutoRelay: boolean;
+  action: 'relay_verified_checkpoint' | 'escalate_pulso' | 'wait_quota';
+  fromProvider: string;
+  toProvider: string | null;
+  reason: string;
+  preservesPermissionCeiling: boolean;
+};
+
+export type RuntimeSupervisionSnapshot = {
+  project: string;
+  jevAutonomyMode: string;
+  sandbox: SandboxDiagnostics;
+  budget: BudgetStatus;
+  recentEvents: EncargoEvent[];
+  activeEnvelopes: number;
+  blockedEnvelopes: number;
+};
+
+export const h3Admission = {
+  admitEncargo: (req: AdmissionRequest) => invoke<AdmissionDecision>('h3_admit_encargo', { req }),
+  encargoEvents: (project: string, encargoId?: number | null, limit?: number | null) =>
+    invoke<EncargoEvent[]>('h3_encargo_events', {
+      project,
+      encargoId: encargoId ?? null,
+      limit: limit ?? null,
+    }),
+  budgetStatus: (project: string, encargoId?: number | null) =>
+    invoke<BudgetStatus>('h3_budget_status', { project, encargoId: encargoId ?? null }),
+  planQuotaRelay: (
+    fromProvider: string,
+    candidateProviders: string[],
+    hasUncertainExternalEffects: boolean,
+    verifiedCheckpointSha?: string | null,
+  ) =>
+    invoke<QuotaRelayPlan>('h3_plan_quota_relay', {
+      fromProvider,
+      candidateProviders,
+      hasUncertainExternalEffects,
+      verifiedCheckpointSha: verifiedCheckpointSha ?? null,
+    }),
+  supervisionSnapshot: (project: string) =>
+    invoke<RuntimeSupervisionSnapshot>('h3_runtime_supervision_snapshot', { project }),
+};

@@ -967,6 +967,74 @@ mockIPC(
       case 'editor_unsaved':
       case 'close_confirmed':
         return null;
+      case 'h3_admit_encargo':
+        return {
+          admitted: a.req?.isolationMode !== 'sandbox',
+          status: a.req?.isolationMode === 'sandbox' ? 'blocked_sbx' : 'admitted',
+          reason: a.req?.isolationMode === 'sandbox' ? 'sbx_missing_docker_engine_fallback_forbidden' : 'Encargo admitido.',
+          interventionRequired: false,
+          sandboxBlocked: a.req?.isolationMode === 'sandbox',
+          budget: {
+            project: a.req?.project ?? `${ROOT}/bitacola`,
+            encargoId: a.req?.encargoId ?? null,
+            spentCents: 0,
+            estimatedCents: a.req?.estimatedCents ?? 0,
+            maxBudgetCents: a.req?.maxBudgetCents ?? null,
+            tokensIn: 0,
+            tokensCached: 0,
+            tokensOut: 0,
+            interventionThresholdPct: 25,
+            interventionRequired: false,
+            budgetExceeded: false,
+          },
+        };
+      case 'h3_encargo_events':
+        return [];
+      case 'h3_budget_status':
+        return {
+          project: a.project ?? `${ROOT}/bitacola`,
+          encargoId: a.encargoId ?? null,
+          spentCents: 0,
+          estimatedCents: 0,
+          maxBudgetCents: null,
+          tokensIn: 0,
+          tokensCached: 0,
+          tokensOut: 0,
+          interventionThresholdPct: 25,
+          interventionRequired: false,
+          budgetExceeded: false,
+        };
+      case 'h3_plan_quota_relay':
+        return {
+          canAutoRelay: !a.hasUncertainExternalEffects && !!a.verifiedCheckpointSha,
+          action: a.hasUncertainExternalEffects ? 'escalate_pulso' : a.verifiedCheckpointSha ? 'relay_verified_checkpoint' : 'wait_quota',
+          fromProvider: a.fromProvider ?? 'claude',
+          toProvider: a.hasUncertainExternalEffects ? null : (a.candidateProviders?.find((p: string) => p !== a.fromProvider) ?? null),
+          reason: a.hasUncertainExternalEffects ? 'Efectos externos inciertos' : 'Relevo planificado',
+          preservesPermissionCeiling: true,
+        };
+      case 'h3_runtime_supervision_snapshot':
+        return {
+          project: a.project ?? `${ROOT}/bitacola`,
+          jevAutonomyMode: 'observe_only',
+          sandbox: { available: false, backend: null, version: null, dockerEngineDetected: true, fallbackForbidden: true, reason: 'sbx_missing_docker_engine_fallback_forbidden' },
+          budget: {
+            project: a.project ?? `${ROOT}/bitacola`,
+            encargoId: null,
+            spentCents: 0,
+            estimatedCents: 0,
+            maxBudgetCents: null,
+            tokensIn: 0,
+            tokensCached: 0,
+            tokensOut: 0,
+            interventionThresholdPct: 25,
+            interventionRequired: false,
+            budgetExceeded: false,
+          },
+          recentEvents: [],
+          activeEnvelopes: 0,
+          blockedEnvelopes: 0,
+        };
       case 'pr_draft':
         return {
           branch: mockWorks.get(a.path)?.branch ?? 'feat/autonomia',
