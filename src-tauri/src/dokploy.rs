@@ -3082,10 +3082,11 @@ impl ExternalCapability for DokployCapability {
             return Outcome::Failed("dokploy_head_sha_required: falta head_sha".into());
         };
         let prepared = ctx.db(|conn| {
+            call.check_reservation(conn)?;
             let links = list_links(conn, call.project)?;
             let link = links
                 .into_iter()
-                .find(|l| l.environment == "staging" && (call.target.is_empty() || l.app_id == call.target || format!("dokploy:staging:{}", l.app_id) == call.target))
+                .find(|l| l.environment == "staging" && (call.target.is_empty() || format!("dokploy:staging:{}", l.app_id) == call.target || l.app_id == call.target))
                 .ok_or_else(|| "dokploy_staging_link_not_found: sin vínculo staging para el proyecto".to_string())?;
             let token = resolve_api_token(conn, &link, None)?;
             let secret = Secret::new(&token)?;
@@ -4721,11 +4722,54 @@ mod tests {
         assert_eq!(CAPABILITY.health_check(&ctx).state, HealthState::Ready);
 
         let input_json = serde_json::json!({});
-        let call = Invocation {
+        // Sin reserva válida en `automation_actions`, `execute` debe fallar antes de tocar el destino.
+        let invalid_call = Invocation {
+            action_id: 999_999,
             operation: "dokploy.deploy_staging",
             project: "/repo/cap",
             encargo_id: 7,
-            target: "app-cap-1",
+            target: "dokploy:staging:app-cap-1",
+            head_sha: Some("cafe123"),
+            idempotency_key: "idem-cap-1",
+            input: &input_json,
+        };
+        assert!(matches!(CAPABILITY.execute(&ctx, &invalid_call), Outcome::Failed(_)));
+
+        // Simular reserva tomada por el dispatcher (con el mismo target_key que la ruta manual IPC).
+        let reserved_id = ctx
+            .db(|c| {
+                let act = automation::reserve_action(
+                    c,
+                    automation::ReserveRequest {
+                        project: "/repo/cap".into(),
+                        incident_key: "cap-inc-1".into(),
+                        objective: Some("Deploy staging".into()),
+                        policy: Some("auto_staging".into()),
+                        kind: "staging_deploy".into(),
+                        provider: "dokploy".into(),
+                        target_key: "dokploy:staging:app-cap-1".into(),
+                        head_sha: Some("cafe123".into()),
+                        intent_json: input_json.to_string(),
+                    },
+                    "/repo/cap",
+                )?;
+                c.execute(
+                    "UPDATE automation_actions
+                     SET status = 'running', encargo_id = 7, operation = 'dokploy.deploy_staging', idempotency_key = 'idem-cap-1'
+                     WHERE id = ?1",
+                    [act.id],
+                )
+                .map_err(err)?;
+                Ok(act.id)
+            })
+            .unwrap();
+
+        let call = Invocation {
+            action_id: reserved_id,
+            operation: "dokploy.deploy_staging",
+            project: "/repo/cap",
+            encargo_id: 7,
+            target: "dokploy:staging:app-cap-1",
             head_sha: Some("cafe123"),
             idempotency_key: "idem-cap-1",
             input: &input_json,
