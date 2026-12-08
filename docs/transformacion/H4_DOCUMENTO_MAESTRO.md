@@ -44,7 +44,7 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 | 3 | Docker Sandboxes (`SB-01..06`, PR 1) | H4.1 | #154 (`sesion/h4-sandboxes`) | `ed638df` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; agente dentro de `sbx` pendiente en PR 2) |
 | 4 | Cloudflare (`CF-01..04`) | H4.6 | #155 (`sesion/h4-cloudflare`) | `615ec10` | #152 + #149 Dokploy | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; prueba real pendiente de zona/token restringido) |
 | 5 | Browser QA (`QA-01..06`) | H4.3 | #156 (`sesion/h4-browser-qa`) | `0434de9` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves) |
-| 6 | Certificación y migración v8 | H4.10 | #158 (`sesion/h4-certificacion`) | `acf7c0c` | #152 (revalidará tras Studio #157) | 3/3 verde | Siguiente en auditar e integrar (+ `drop(file)` en `db.rs` y `migrate_legacy_tokens` fuera de v8) |
+| 6 | Certificación y migración v8 | H4.10 | #158 (`sesion/h4-certificacion`) | `acf7c0c` | #152 (revalidará tras Studio #157) | 3/3 verde | **Integrada** (+ `drop(file)` en `db.rs` y `migrate_legacy_tokens` fuera de v8 con tests) |
 | 7 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | `6cd1182` | #152 | 3/3 verde | En cola de auditoría (esperando confirmación de H4.2) |
 | 8 | Docker Sandboxes (`SB-01..06`, PR 2 Claude en `sbx`) | H4.1 | #160 (`sesion/h4-sandboxes-agent`) | `130d797` | #154 | En curso | **Bloqueada (2 hallazgos graves devueltos a H4.1)** |
 | 9 | Studio (`ST-01..03`) | H4.8 | #157 (`sesion/h4-studio`) | — | #152 | Roja (en corrección por su sesión) | **En espera** (esperando CI verde) |
@@ -154,6 +154,21 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 - **Hallazgos graves devueltos a H4.1 (bloquean integración):**
   1. **[GRAVE]** `src-tauri/src/claude.rs` (`Proc::drop`): solo mata el proceso cliente `sbx exec -i` del host, sin matar el proceso `claude` dentro de la microVM.
   2. **[GRAVE]** `src-tauri/src/sandbox.rs` (`export_diff_from_runtime` / `apply_validated_patch`): solo valida `git status --porcelain -z` dentro de la microVM, sin validar en el host las rutas ni el modo `160000` (submódulos) del propio patch antes de `git apply` ni desactivar `core.hooksPath`/`core.fsmonitor` en los comandos `git` dentro de la VM.
+
+### 3.7 Certificación y migración v8 — PR #158 (`acf7c0c`)
+- **Archivos revisados:** `src-tauri/src/migracion_v8_tests.rs`, `src-tauri/src/lib.rs`, `docs/transformacion/h4/migracion-v8.md`, `docs/transformacion/h4/CERTIFICACION_REAL.md`.
+- **Comprobaciones de seguridad y contrato:**
+  - Todas las pruebas operan en directorios temporales aislados (`temp_dir`), sin tocar nunca la base real del usuario ni crear copias sin autorización.
+  - Aplicados los dos hallazgos reportados por H4.10 con pruebas unitarias propias:
+    1. `src-tauri/src/db.rs` (`backup_database_snapshot`): añadido `drop(file)` antes de `remove_file(&backup)` para evitar archivos `.sqlite3` huérfanos en Windows si falla `VACUUM INTO`; cubierto por `backup_database_snapshot_removes_partial_file_on_failure`.
+    2. `src-tauri/src/dokploy.rs` + `src-tauri/src/lib.rs`: sacado `dokploy::migrate_legacy_tokens` de `dokploy::migrate_h4` al arranque tras `db::open`; cubierto por `legacy_token_migration_is_outside_schema_tx_and_preserves_token_on_vault_failure` (si el llavero falla, el token permanece intacto en SQLite).
+- **Verificación tras integrar en `sesion/transformacion-h4`:**
+  - CI de la PR #158 (`acf7c0c`): **3/3 verde**.
+  - `pnpm build`: **OK**.
+  - `pnpm test`: **177/179 OK** (1 omitida real browser, 1 fallo ambiental `python3` en `tests/publishing.test.ts:133`).
+  - `cargo test --locked`: **557 passed, 0 failed, 22 ignored** (`filigranas_lib`) + 1 ignored (`updater_download`).
+  - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
+- **Pendiente tras Studio (#157):** avisar a H4.10 para repetir validación v7 → v8 + extracción de BLOBs y restauración.
 
 ---
 
