@@ -48,7 +48,17 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
         "cloudflare_zones",
         &[("verified_tls_mode", "TEXT NOT NULL DEFAULT 'unknown'"), ("connection_id", "TEXT NOT NULL DEFAULT 'default'")],
     )?;
-    crate::db::add_columns(conn, "cloudflare_dns_plans", &[("provider_record_id", "TEXT"), ("automation_action_id", "INTEGER"), ("before_snapshot", "TEXT"), ("automation_owned", "INTEGER NOT NULL DEFAULT 1")])
+    crate::db::add_columns(
+        conn,
+        "cloudflare_dns_plans",
+        &[
+            ("provider_record_id", "TEXT"),
+            ("automation_action_id", "INTEGER"),
+            ("before_snapshot", "TEXT"),
+            ("automation_owned", "INTEGER NOT NULL DEFAULT 1"),
+            ("rollback_of_plan_id", "INTEGER"),
+        ],
+    )
 }
 
 pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> { migrate(conn) }
@@ -94,40 +104,72 @@ impl crate::integrations::ExternalCapability for CloudflareCapability {
                 }
                 Ok(())
             })?;
-            let app = ctx.app.ok_or("cloudflare_app_context_required")?;
             let connection = call.input.get("connectionId").and_then(|v| v.as_str()).unwrap_or("default");
-            let plan = tauri::async_runtime::block_on(cloudflare_dns_plan_reconcile(app.clone(), id, None, Some(connection.into()), None))?;
+            #[cfg(test)]
+            let api_base = call.input.get("apiBaseUrl").and_then(|v| v.as_str()).map(str::to_string);
+            #[cfg(not(test))]
+            let api_base: Option<String> = None;
+            let plan = reconcile_dns_plan_core(ctx, id, None, Some(connection.into()), api_base)?;
             serde_json::to_value(plan).map_err(err)
         })();
         match result { Ok(value) => Outcome::Succeeded(value), Err(error) => Outcome::Uncertain(error) }
     }
     fn execute(&self, ctx: &crate::integrations::Context, call: &crate::integrations::Invocation) -> crate::integrations::Outcome {
         use crate::integrations::Outcome;
-        let result = (|| -> CmdResult<serde_json::Value> {
-            let id = call.input.get("planId").and_then(|v| v.as_i64()).ok_or("cloudflare_plan_id_required")?;
-            let connection = call.input.get("connectionId").and_then(|v| v.as_str()).unwrap_or("default");
-            ctx.db(|conn| {
+        let id = match call.input.get("planId").and_then(|v| v.as_i64()) {
+            Some(id) => id,
+            None => return Outcome::Failed("cloudflare_plan_id_required".into()),
+        };
+        let connection = call.input.get("connectionId").and_then(|v| v.as_str()).unwrap_or("default");
+        if let Err(error) = ctx.db(|conn| {
+            let plan = read_plan(conn, id)?;
+            let zone = read_zone(conn, &plan.zone_id)?;
+            if zone.project != call.project || call.target != format!("{}:{}", zone.zone_id, plan.record_name) {
+                return Err("cloudflare_invocation_scope_mismatch".into());
+            }
+            Ok(())
+        }) {
+            return Outcome::Failed(error);
+        }
+        if call.operation == "cloudflare.verify" {
+            let pair = ctx.db(|conn| {
                 let plan = read_plan(conn, id)?;
                 let zone = read_zone(conn, &plan.zone_id)?;
-                if zone.project != call.project || call.target != format!("{}:{}", zone.zone_id, plan.record_name) {
-                    return Err("cloudflare_invocation_scope_mismatch".into());
-                }
-                Ok(())
-            })?;
-            if call.operation == "cloudflare.verify" {
-                let plan = ctx.db(|conn| read_plan(conn, id))?;
-                let zone = ctx.db(|conn| read_zone(conn, &plan.zone_id))?;
-                return verify_plan(&plan, &zone);
-            }
-            if call.operation != "cloudflare.apply_dns" { return Err("cloudflare_operation_unavailable".into()); }
-            let app = ctx.app.ok_or("cloudflare_app_context_required")?;
-            let plan = apply_dns_plan_blocking(app.clone(), id, None, Some(connection.into()), None, Some(call))?;
-            serde_json::to_value(plan).map_err(err)
-        })();
-        match result {
-            Ok(value) => Outcome::Succeeded(value),
-            Err(error) if call.operation == "cloudflare.verify" || error.starts_with("integration_http_blocked") || error.starts_with("integration_http_not_sent") || error.starts_with("cloudflare_invocation_scope") || error.starts_with("cloudflare_reservation_denied") || error.starts_with("cloudflare_app_context_required") => Outcome::Failed(error),
-            Err(error) => Outcome::Uncertain(error),
+                Ok((plan, zone))
+            });
+            let (plan, zone) = match pair {
+                Ok(pair) => pair,
+                Err(error) => return Outcome::Failed(error),
+            };
+            #[cfg(test)]
+            let res = verify_plan_with_endpoints(
+                &plan,
+                &zone,
+                call.input.get("apiBaseUrl").and_then(|v| v.as_str()).unwrap_or("https://api.cloudflare.com/client/v4"),
+                call.input.get("dohBaseUrl").and_then(|v| v.as_str()).unwrap_or("https://cloudflare-dns.com/dns-query"),
+                call.input.get("httpsUrl").and_then(|v| v.as_str()),
+            );
+            #[cfg(not(test))]
+            let res = verify_plan(&plan, &zone);
+            return match res {
+                Ok(value) => Outcome::Succeeded(value),
+                Err(error) => Outcome::Failed(error),
+            };
+        }
+        if call.operation != "cloudflare.apply_dns" {
+            return Outcome::Failed("cloudflare_operation_unavailable".into());
+        }
+        #[cfg(test)]
+        let api_base = call.input.get("apiBaseUrl").and_then(|v| v.as_str()).map(str::to_string);
+        #[cfg(not(test))]
+        let api_base: Option<String> = None;
+        match apply_dns_plan_core(ctx, id, None, Some(connection.into()), api_base, Some(call)) {
+            Ok(plan) => match serde_json::to_value(plan).map_err(err) {
+                Ok(value) => Outcome::Succeeded(value),
+                Err(error) => Outcome::Uncertain(error),
+            },
+            Err(ApplyError::Failed(error)) => Outcome::Failed(error),
+            Err(ApplyError::Uncertain(error)) => Outcome::Uncertain(error),
         }
     }
 }
@@ -346,15 +388,36 @@ fn validate_bound_origin(conn: &Connection, zone: &CloudflareZone, hostname: &st
     Ok(())
 }
 
+fn validate_bound_origin_for_plan(conn: &Connection, zone: &CloudflareZone, plan: &DnsPlan) -> CmdResult<()> {
+    let rollback_of: Option<i64> = conn
+        .query_row("SELECT rollback_of_plan_id FROM cloudflare_dns_plans WHERE id = ?1", [plan.id], |r| r.get(0))
+        .optional()
+        .map_err(err)?
+        .flatten();
+    if let Some(orig_id) = rollback_of {
+        let orig = read_plan(conn, orig_id)?;
+        let valid_rollback = matches!(orig.status.as_str(), "applied" | "reconciled")
+            && orig.zone_id == plan.zone_id
+            && orig.record_name == plan.record_name
+            && orig.record_type == plan.record_type
+            && orig.before_value.as_deref() == Some(plan.after_value.as_str());
+        if valid_rollback {
+            return Ok(());
+        }
+    }
+    validate_bound_origin(conn, zone, &plan.record_name, &plan.record_type, &plan.after_value)
+}
+
 fn record_snapshot(record: &serde_json::Value) -> serde_json::Value {
     serde_json::json!({"id": record["id"], "type": record["type"], "name": record["name"],
         "content": record["content"], "ttl": record["ttl"], "proxied": record["proxied"]})
 }
 
-fn fetch_plan_snapshot(plan: &DnsPlan, zone: &CloudflareZone) -> CmdResult<String> {
+fn fetch_plan_snapshot_with_base(plan: &DnsPlan, zone: &CloudflareZone, api_base: &str) -> CmdResult<String> {
     let secret = connection_secret(Some(&zone.connection_id), "")?;
+    let base = validate_cloudflare_base_url(api_base)?;
     let zid = validate_cf_segment("zone_id", &zone.zone_id)?;
-    let url = format!("https://api.cloudflare.com/client/v4/zones/{zid}/dns_records?name={}", encode_cf_query(&plan.record_name));
+    let url = format!("{base}/zones/{zid}/dns_records?name={}", encode_cf_query(&plan.record_name));
     let (code, body) = cf_request("GET", &url, secret.expose(), None)?;
     let parsed: serde_json::Value = serde_json::from_str(&body).map_err(err)?;
     if !(200..300).contains(&code) || parsed["success"] != true { return Err(format!("cloudflare_preview_failed (HTTP {code})")); }
@@ -366,6 +429,10 @@ fn fetch_plan_snapshot(plan: &DnsPlan, zone: &CloudflareZone) -> CmdResult<Strin
         _ => return Err("cloudflare_preview_conflict: el estado observado difiere del plan".into()),
     }
     Ok(serde_json::Value::Array(records.iter().map(record_snapshot).collect()).to_string())
+}
+
+fn fetch_plan_snapshot(plan: &DnsPlan, zone: &CloudflareZone) -> CmdResult<String> {
+    fetch_plan_snapshot_with_base(plan, zone, "https://api.cloudflare.com/client/v4")
 }
 
 /// Local association only: it neither mutates Dokploy nor creates DNS.
@@ -395,16 +462,26 @@ pub fn create_rollback_plan(conn: &Connection, plan_id: i64) -> CmdResult<DnsPla
         return Err("cloudflare_rollback_requires_confirmed_plan".into());
     }
     let before = previous.before_value.ok_or("cloudflare_rollback_delete_requires_explicit_review")?;
-    let rollback = create_dns_plan(conn, CreateDnsPlanInput {
-        zone_id: previous.zone_id,
-        record_type: previous.record_type,
-        record_name: previous.record_name,
-        before_value: Some(previous.after_value),
-        after_value: before,
-    })?;
-    conn.execute("UPDATE cloudflare_dns_plans SET provider_record_id = ?2 WHERE id = ?1",
-        params![rollback.id, previous.provider_record_id]).map_err(err)?;
-    read_plan(conn, rollback.id)
+    let zone = read_zone(conn, &previous.zone_id)?;
+    if zone.dns_writer != "cloudflare_direct" {
+        return Err("cloudflare_writer_delegated: el escritor DNS único de esta zona es Dokploy; no escribir directamente".into());
+    }
+    let after = validate_dns_target(&previous.record_type, before.trim())?;
+    conn.execute(
+        "INSERT INTO cloudflare_dns_plans(zone_id, record_type, record_name, before_value, after_value, provider_record_id, status, rollback_of_plan_id)
+         VALUES(?1, ?2, ?3, ?4, ?5, ?6, 'planned', ?7)",
+        params![
+            previous.zone_id,
+            previous.record_type,
+            previous.record_name,
+            Some(previous.after_value),
+            after,
+            previous.provider_record_id,
+            plan_id,
+        ],
+    )
+    .map_err(err)?;
+    read_plan(conn, conn.last_insert_rowid())
 }
 
 /// Transiciones manuales del operador sobre un plan DNS (CF-02).
@@ -513,14 +590,31 @@ fn cf_request(method: &str, url: &str, api_token: &str, body_json: Option<&str>)
 }
 
 /// Independent observations: a successful HTTPS response never certifies a deployment revision or QA.
-fn observe_domain(plan: &DnsPlan) -> CmdResult<serde_json::Value> {
+fn observe_domain_with_endpoints(plan: &DnsPlan, doh_base: &str, https_url_override: Option<&str>) -> CmdResult<serde_json::Value> {
     let host = normalize_dns_name(&plan.record_name)?;
-    let dns_url = format!("https://cloudflare-dns.com/dns-query?name={}&type={}", encode_cf_query(&host), encode_cf_query(&plan.record_type));
-    let dns = http::send(&http::Policy::public(&["cloudflare-dns.com"]),
+    let dns_url = format!("{doh_base}?name={}&type={}", encode_cf_query(&host), encode_cf_query(&plan.record_type));
+    let doh_policy = http::Policy::public(&["cloudflare-dns.com"]);
+    #[cfg(test)]
+    let doh_policy = if dns_url.starts_with("http://127.0.0.1:") || dns_url.starts_with("http://[::1]:") {
+        http::Policy::self_hosted()
+    } else {
+        doh_policy
+    };
+    let dns = http::send(&doh_policy,
         http::Request::get(dns_url).header("accept", "application/dns-json")).map_err(err)?;
     if dns.status != 200 { return Err(format!("cloudflare_dns_observation_http_{}", dns.status)); }
     let dns = dns.json().ok_or("cloudflare_invalid_dns_observation")?;
-    let response = http::send(&http::Policy::public(&[]), http::Request::get(format!("https://{host}/")));
+    let https_url = https_url_override
+        .map(str::to_string)
+        .unwrap_or_else(|| format!("https://{host}/"));
+    let https_policy = http::Policy::public(&[]);
+    #[cfg(test)]
+    let https_policy = if https_url.starts_with("http://127.0.0.1:") || https_url.starts_with("http://[::1]:") {
+        http::Policy::self_hosted()
+    } else {
+        https_policy
+    };
+    let response = http::send(&https_policy, http::Request::get(https_url));
     let (status, tls, diagnostic) = match response {
         Ok(response) => (Some(response.status), true, match response.status {
             200..=299 => "revision_and_qa_pending",
@@ -537,17 +631,24 @@ fn observe_domain(plan: &DnsPlan) -> CmdResult<serde_json::Value> {
         "observedAt": std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_err(err)?.as_secs()}))
 }
 
-fn verify_plan(plan: &DnsPlan, zone: &CloudflareZone) -> CmdResult<serde_json::Value> {
+fn verify_plan_with_endpoints(
+    plan: &DnsPlan,
+    zone: &CloudflareZone,
+    api_base: &str,
+    doh_base: &str,
+    https_url_override: Option<&str>,
+) -> CmdResult<serde_json::Value> {
     let secret = connection_secret(Some(&zone.connection_id), "")?;
+    let base = validate_cloudflare_base_url(api_base)?;
     let zid = validate_cf_segment("zone_id", &zone.zone_id)?;
-    let url = format!("https://api.cloudflare.com/client/v4/zones/{zid}/dns_records?name={}&type={}", encode_cf_query(&plan.record_name), encode_cf_query(&plan.record_type));
+    let url = format!("{base}/zones/{zid}/dns_records?name={}&type={}", encode_cf_query(&plan.record_name), encode_cf_query(&plan.record_type));
     let (code, body) = cf_request("GET", &url, secret.expose(), None)?;
     let parsed: serde_json::Value = serde_json::from_str(&body).map_err(err)?;
     if !(200..300).contains(&code) || parsed["success"] != true { return Err(format!("cloudflare_verify_records_failed (HTTP {code})")); }
     let records = parsed["result"].as_array().ok_or("cloudflare_invalid_record_list")?;
     let configured = records.len() == 1 && record_matches_reconcile_target(&records[0], plan);
-    let tls = verify_zone_tls_via_api(secret.expose(), "https://api.cloudflare.com/client/v4", &zone.zone_id);
-    let mut observation = observe_domain(plan)?;
+    let tls = verify_zone_tls_via_api(secret.expose(), &base, &zone.zone_id);
+    let mut observation = observe_domain_with_endpoints(plan, doh_base, https_url_override)?;
     observation["providerRecordMatchesPlan"] = serde_json::json!(configured);
     observation["providerRecords"] = serde_json::json!(records.iter().map(record_snapshot).collect::<Vec<_>>());
     match tls {
@@ -555,6 +656,10 @@ fn verify_plan(plan: &DnsPlan, zone: &CloudflareZone) -> CmdResult<serde_json::V
         Err(reason) => observation["zoneTls"] = serde_json::json!({"mode":"unknown", "reason":reason}),
     }
     Ok(observation)
+}
+
+fn verify_plan(plan: &DnsPlan, zone: &CloudflareZone) -> CmdResult<serde_json::Value> {
+    verify_plan_with_endpoints(plan, zone, "https://api.cloudflare.com/client/v4", "https://cloudflare-dns.com/dns-query", None)
 }
 
 /// One-way migration of a supplied legacy credential; it is never returned to the renderer.
@@ -858,6 +963,19 @@ pub async fn cloudflare_zone_verify_tls(
     .map_err(err)?
 }
 
+enum ApplyError {
+    Failed(String),
+    Uncertain(String),
+}
+
+impl ApplyError {
+    fn into_string(self) -> String {
+        match self {
+            Self::Failed(e) | Self::Uncertain(e) => e,
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn cloudflare_dns_plan_apply(
     app: AppHandle,
@@ -866,7 +984,14 @@ pub async fn cloudflare_dns_plan_apply(
     connection_id: Option<String>,
     api_base_url: Option<String>,
 ) -> CmdResult<DnsPlan> {
-    tauri::async_runtime::spawn_blocking(move || apply_dns_plan_blocking(app, plan_id, api_token, connection_id, api_base_url, None)).await.map_err(err)?
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let ctx = crate::integrations::Context::new(&state.db, Some(&app));
+        apply_dns_plan_core(&ctx, plan_id, api_token, connection_id, api_base_url, None)
+            .map_err(ApplyError::into_string)
+    })
+    .await
+    .map_err(err)?
 }
 
 fn lookup_write_target(plan: &DnsPlan, zone: &CloudflareZone, token: &str, base: &str) -> CmdResult<(&'static str, String)> {
@@ -951,68 +1076,122 @@ fn lookup_write_target(plan: &DnsPlan, zone: &CloudflareZone, token: &str, base:
         write_decision
 }
 
-fn apply_dns_plan_blocking(app: AppHandle, plan_id: i64, api_token: Option<String>, connection_id: Option<String>, api_base_url: Option<String>, reservation: Option<&crate::integrations::Invocation>) -> CmdResult<DnsPlan> {
+fn abort_before_write(
+    ctx: &crate::integrations::Context,
+    plan_id: i64,
+    action_id: i64,
+    owns_action: bool,
+    reason: &str,
+) {
+    let _ = ctx.db(|conn| {
+        if owns_action {
+            let _ = crate::automation::reconcile_action(conn, action_id, "failed", Some(reason));
+        }
+        let _ = conn.execute(
+            "UPDATE cloudflare_dns_plans SET status = 'approved', updated_at = unixepoch()
+             WHERE id = ?1 AND status = 'uncertain'",
+            [plan_id],
+        );
+        Ok(())
+    });
+}
+
+fn apply_dns_plan_core(
+    ctx: &crate::integrations::Context,
+    plan_id: i64,
+    api_token: Option<String>,
+    connection_id: Option<String>,
+    api_base_url: Option<String>,
+    reservation: Option<&crate::integrations::Invocation>,
+) -> Result<DnsPlan, ApplyError> {
     let owns_action = reservation.is_none();
 
-        let secret = connection_secret(connection_id.as_deref(), api_token.as_deref().unwrap_or(""))?;
-        let token = secret.expose();
-        if token.is_empty() {
-            return Err("cloudflare_api_token_required".into());
-        }
-        let base = validate_cloudflare_base_url(
-            api_base_url.as_deref().unwrap_or("https://api.cloudflare.com/client/v4"),
-        )?;
-        // 1. Validación + reclamación atómica CAS (approved -> uncertain) y liberación del lock ANTES del HTTP.
-        let (plan, zone, action_id, root_id) = {
-            let state = app.state::<AppState>();
-            let mut conn = state.db.lock().map_err(err)?;
-            let plan = read_plan(&conn, plan_id)?;
+    let secret = connection_secret(connection_id.as_deref(), api_token.as_deref().unwrap_or(""))
+        .map_err(ApplyError::Failed)?;
+    let token = secret.expose();
+    if token.is_empty() {
+        return Err(ApplyError::Failed("cloudflare_api_token_required".into()));
+    }
+    let base = validate_cloudflare_base_url(
+        api_base_url.as_deref().unwrap_or("https://api.cloudflare.com/client/v4"),
+    )
+    .map_err(ApplyError::Failed)?;
+    // 1. Validación + reclamación atómica CAS (approved -> uncertain) y liberación del lock ANTES del HTTP.
+    let (plan, zone, action_id, root_id) = ctx
+        .db(|conn| {
+            let plan = read_plan(conn, plan_id)?;
             if plan.status != "approved" {
                 return Err(format!("cloudflare_plan_requires_approval: estado actual '{}'", plan.status));
             }
-            let zone = read_zone(&conn, &plan.zone_id)?;
+            let zone = read_zone(conn, &plan.zone_id)?;
             if connection_id.as_deref().unwrap_or("default") != zone.connection_id {
                 return Err("cloudflare_connection_scope_mismatch".into());
             }
-            validate_bound_origin(&conn, &zone, &plan.record_name, &plan.record_type, &plan.after_value)?;
+            validate_bound_origin_for_plan(conn, &zone, &plan)?;
             if zone.dns_writer != "cloudflare_direct" {
                 return Err("cloudflare_writer_delegated: escritor DNS delegado".into());
             }
-            let busy: bool = conn.query_row(
-                "SELECT EXISTS(SELECT 1 FROM cloudflare_dns_plans WHERE zone_id = ?1
-                 AND record_name = ?2 AND status = 'uncertain' AND id != ?3)",
-                params![plan.zone_id, plan.record_name, plan_id], |r| r.get(0),
-            ).map_err(err)?;
+            let busy: bool = conn
+                .query_row(
+                    "SELECT EXISTS(SELECT 1 FROM cloudflare_dns_plans WHERE zone_id = ?1
+                     AND record_name = ?2 AND status = 'uncertain' AND id != ?3)",
+                    params![plan.zone_id, plan.record_name, plan_id],
+                    |r| r.get(0),
+                )
+                .map_err(err)?;
             if busy {
                 return Err("cloudflare_record_busy: reconcilia la operacion anterior".into());
             }
-            let budget = crate::admission::evaluate_budget(&conn, &zone.project, None, 0, None,
-                crate::admission::DEFAULT_INTERVENTION_THRESHOLD_PCT).map_err(err)?;
+            let budget = crate::admission::evaluate_budget(
+                conn,
+                &zone.project,
+                None,
+                0,
+                None,
+                crate::admission::DEFAULT_INTERVENTION_THRESHOLD_PCT,
+            )
+            .map_err(err)?;
             if budget.budget_exceeded || budget.intervention_required {
                 return Err("cloudflare_admission_budget_blocked".into());
             }
             let (action_id, root_id) = if let Some(call) = reservation {
-                call.check_reservation(&conn).map_err(|e| format!("cloudflare_reservation_denied: {e}"))?;
-                if call.project != zone.project || call.target != format!("{}:{}", zone.zone_id, plan.record_name)
+                call.check_reservation(conn)
+                    .map_err(|e| format!("cloudflare_reservation_denied: {e}"))?;
+                if call.project != zone.project
+                    || call.target != format!("{}:{}", zone.zone_id, plan.record_name)
                     || call.input.get("planId").and_then(|v| v.as_i64()) != Some(plan_id)
-                    || call.input.get("planHash").and_then(|v| v.as_str()) != Some(plan.plan_hash.as_str()) {
+                    || call.input.get("planHash").and_then(|v| v.as_str()) != Some(plan.plan_hash.as_str())
+                {
                     return Err("cloudflare_invocation_scope_mismatch".into());
                 }
-                let root_id: String = conn.query_row("SELECT root_id FROM automation_actions WHERE id = ?1", [call.action_id], |r| r.get(0)).map_err(err)?;
+                let root_id: String = conn
+                    .query_row("SELECT root_id FROM automation_actions WHERE id = ?1", [call.action_id], |r| r.get(0))
+                    .map_err(err)?;
                 (call.action_id, root_id)
             } else {
-            let action = crate::automation::reserve_action(&mut conn, crate::automation::ReserveRequest {
-                project: zone.project.clone(), incident_key: format!("cloudflare-plan-{plan_id}"),
-                objective: Some("Apply reviewed DNS plan".into()), policy: Some("manual".into()),
-                kind: "external_mutation".into(), provider: "cloudflare".into(),
-                target_key: format!("{}:{}", zone.zone_id, plan.record_name), head_sha: None,
-                intent_json: serde_json::to_string(&plan).map_err(err)?,
-            }, &zone.project)?;
-            crate::automation::reconcile_action(&conn, action.id, "running", None)?;
+                let action = crate::automation::reserve_action(
+                    conn,
+                    crate::automation::ReserveRequest {
+                        project: zone.project.clone(),
+                        incident_key: format!("cloudflare-plan-{plan_id}"),
+                        objective: Some("Apply reviewed DNS plan".into()),
+                        policy: Some("manual".into()),
+                        kind: "external_mutation".into(),
+                        provider: "cloudflare".into(),
+                        target_key: format!("{}:{}", zone.zone_id, plan.record_name),
+                        head_sha: None,
+                        intent_json: serde_json::to_string(&plan).map_err(err)?,
+                    },
+                    &zone.project,
+                )?;
+                crate::automation::reconcile_action(conn, action.id, "running", None)?;
                 (action.id, action.root_id)
             };
-            conn.execute("UPDATE cloudflare_dns_plans SET automation_action_id = ?2, automation_owned = ?3 WHERE id = ?1",
-                params![plan_id, action_id, owns_action]).map_err(err)?;
+            conn.execute(
+                "UPDATE cloudflare_dns_plans SET automation_action_id = ?2, automation_owned = ?3 WHERE id = ?1",
+                params![plan_id, action_id, owns_action],
+            )
+            .map_err(err)?;
             let claimed = conn
                 .execute(
                     "UPDATE cloudflare_dns_plans SET status = 'uncertain', updated_at = unixepoch()
@@ -1023,97 +1202,189 @@ fn apply_dns_plan_blocking(app: AppHandle, plan_id: i64, api_token: Option<Strin
             if claimed != 1 {
                 return Err("cloudflare_concurrent_transition: el plan ya está siendo aplicado".into());
             }
-            (plan, zone, action_id, root_id)
-        };
-        // 2. Lookup + resolución de conflictos/ambigüedades + POST/PATCH SIN retener el lock SQLite.
-        let zid = validate_cf_segment("zone_id", &zone.zone_id)?;
-        let write_decision = lookup_write_target(&plan, &zone, token, &base);
-        let (method, url) = match write_decision {
-            Ok(pair) => pair,
-            Err(e) => {
-                // Antes de escribir nada en Cloudflare: restaurar `approved` para permitir revisión/reintento.
-                let state = app.state::<AppState>();
-                if let Ok(conn) = state.db.lock() {
-                    if owns_action { crate::automation::reconcile_action(&conn, action_id, "failed", Some("preflight rejected"))?; }
+            Ok((plan, zone, action_id, root_id))
+        })
+        .map_err(ApplyError::Failed)?;
+
+    // 2. Lookup + resolución de conflictos/ambigüedades SIN retener el lock SQLite.
+    let zid = match validate_cf_segment("zone_id", &zone.zone_id) {
+        Ok(z) => z,
+        Err(e) => {
+            abort_before_write(ctx, plan_id, action_id, owns_action, "invalid zone segment");
+            return Err(ApplyError::Failed(e));
+        }
+    };
+    let (method, url) = match lookup_write_target(&plan, &zone, token, &base) {
+        Ok(pair) => pair,
+        Err(e) => {
+            // Antes de escribir nada en Cloudflare: restaurar `approved` para permitir revisión/reintento.
+            abort_before_write(ctx, plan_id, action_id, owns_action, "preflight rejected");
+            return Err(ApplyError::Failed(e));
+        }
+    };
+    let payload = serde_json::json!({
+        "type": plan.record_type,
+        "name": plan.record_name,
+        "content": plan.after_value,
+    })
+    .to_string();
+    let pre_write_check = ctx.db(|conn| {
+        if let Some(call) = reservation {
+            call.check_reservation(conn)
+                .map_err(|e| format!("cloudflare_reservation_denied: {e}"))?;
+        }
+        validate_bound_origin_for_plan(conn, &zone, &plan)?;
+        let status = crate::automation::status(conn, Some(&zone.project))?;
+        if status.global_paused
+            || status.revocations.iter().any(|r| {
+                (r.scope_kind == "provider" && r.scope_value == "cloudflare")
+                    || (r.scope_kind == "target" && r.scope_value == format!("{}:{}", zone.zone_id, plan.record_name))
+            })
+            || !status.roots.iter().any(|r| r.root_id == root_id && r.status == "active")
+        {
+            return Err("cloudflare_revoked_before_write".into());
+        }
+        Ok(())
+    });
+    if let Err(e) = pre_write_check {
+        abort_before_write(ctx, plan_id, action_id, owns_action, "aborted before write");
+        return Err(ApplyError::Failed(e));
+    }
+
+    // 3. Escritura HTTP + lectura de confirmación del registro exacto.
+    let write_res = cf_request(method, &url, token, Some(&payload)).and_then(|(code, body)| {
+        let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+        if (200..300).contains(&code) && parsed.get("success").and_then(|v| v.as_bool()) == Some(true) {
+            let record_id = parsed
+                .get("result")
+                .and_then(|v| v.get("id"))
+                .and_then(|v| v.as_str())
+                .ok_or("cloudflare_write_missing_record_id")?;
+            let record_id = validate_cf_segment("record_id", record_id)?;
+            let (read_code, read_body) =
+                cf_request("GET", &format!("{base}/zones/{zid}/dns_records/{record_id}"), token, None)?;
+            let observed: serde_json::Value = serde_json::from_str(&read_body).unwrap_or_default();
+            let record = &observed["result"];
+            if !(200..300).contains(&read_code)
+                || observed["success"] != true
+                || record["id"].as_str() != Some(record_id.as_str())
+                || record["content"].as_str() != Some(plan.after_value.as_str())
+                || record["name"].as_str() != Some(plan.record_name.as_str())
+                || record["type"].as_str() != Some(plan.record_type.as_str())
+            {
+                return Err("cloudflare_readback_not_confirmed: concilia antes de reintentar".into());
+            }
+        }
+        Ok((code, body))
+    });
+
+    // 4. Re-adquirir lock SQLite y persistir resultado confirmado por el proveedor.
+    ctx.db(|conn| match write_res {
+        Ok((code, body)) => {
+            let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+            let confirmed = (200..300).contains(&code)
+                && parsed.get("success").and_then(|v| v.as_bool()) == Some(true);
+            if confirmed {
+                if let Some(rec_id) = parsed
+                    .get("result")
+                    .and_then(|r| r.get("id"))
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.is_empty())
+                {
                     let _ = conn.execute(
-                        "UPDATE cloudflare_dns_plans SET status = 'approved', updated_at = unixepoch()
-                         WHERE id = ?1 AND status = 'uncertain'",
-                        [plan_id],
+                        "UPDATE cloudflare_dns_plans SET provider_record_id = ?2 WHERE id = ?1",
+                        params![plan_id, rec_id],
                     );
                 }
-                return Err(e);
-            }
-        };
-        let payload = serde_json::json!({
-            "type": plan.record_type,
-            "name": plan.record_name,
-            "content": plan.after_value,
-        })
-        .to_string();
-        {
-            let state = app.state::<AppState>();
-            let conn = state.db.lock().map_err(err)?;
-            if let Some(call) = reservation { call.check_reservation(&conn).map_err(|e| format!("cloudflare_reservation_denied: {e}"))?; }
-            validate_bound_origin(&conn, &zone, &plan.record_name, &plan.record_type, &plan.after_value)?;
-            let status = crate::automation::status(&conn, Some(&zone.project))?;
-            if status.global_paused || status.revocations.iter().any(|r| {
-                (r.scope_kind == "provider" && r.scope_value == "cloudflare") ||
-                (r.scope_kind == "target" && r.scope_value == format!("{}:{}", zone.zone_id, plan.record_name))
-            }) || !status.roots.iter().any(|r| r.root_id == root_id && r.status == "active") {
-                return Err("cloudflare_revoked_before_write".into());
-            }
-        }
-        let write_res = cf_request(method, &url, token, Some(&payload)).and_then(|(code, body)| {
-            let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-            if (200..300).contains(&code) && parsed.get("success").and_then(|v| v.as_bool()) == Some(true) {
-                let record_id = parsed.get("result").and_then(|v| v.get("id")).and_then(|v| v.as_str())
-                    .ok_or("cloudflare_write_missing_record_id")?;
-                let record_id = validate_cf_segment("record_id", record_id)?;
-                let (read_code, read_body) = cf_request("GET", &format!("{base}/zones/{zid}/dns_records/{record_id}"), token, None)?;
-                let observed: serde_json::Value = serde_json::from_str(&read_body).unwrap_or_default();
-                let record = &observed["result"];
-                if !(200..300).contains(&read_code) || observed["success"] != true
-                    || record["id"].as_str() != Some(record_id.as_str())
-                    || record["content"].as_str() != Some(plan.after_value.as_str())
-                    || record["name"].as_str() != Some(plan.record_name.as_str())
-                    || record["type"].as_str() != Some(plan.record_type.as_str()) {
-                    return Err("cloudflare_readback_not_confirmed: concilia antes de reintentar".into());
+                if owns_action {
+                    crate::automation::reconcile_action(conn, action_id, "succeeded", Some("provider confirmed DNS"))?;
                 }
+                return set_plan_status_provider_confirmed(conn, plan_id, "applied");
             }
-            Ok((code, body))
-        });
-        // 3. Re-adquirir lock SQLite y persistir resultado confirmado por el proveedor.
-        let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        match write_res {
-            Ok((code, body)) => {
-                let parsed: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
-                let confirmed = (200..300).contains(&code)
-                    && parsed.get("success").and_then(|v| v.as_bool()) == Some(true);
-                if confirmed {
-                    if let Some(rec_id) = parsed
-                        .get("result")
-                        .and_then(|r| r.get("id"))
-                        .and_then(|v| v.as_str())
-                        .filter(|s| !s.is_empty())
-                    {
-                        let _ = conn.execute(
-                            "UPDATE cloudflare_dns_plans SET provider_record_id = ?2 WHERE id = ?1",
-                            params![plan_id, rec_id],
-                        );
-                    }
-                    if owns_action { crate::automation::reconcile_action(&conn, action_id, "succeeded", Some("provider confirmed DNS"))?; }
-                    return set_plan_status_provider_confirmed(&conn, plan_id, "applied");
-                }
-                if owns_action { crate::automation::reconcile_action(&conn, action_id, "uncertain", Some("write not confirmed"))?; }
-                // Keep uncertain: reconcile before any further mutation.
-                Err(format!("cloudflare_provider_rejected (HTTP {code}): respuesta del proveedor omitida"))
+            if owns_action {
+                crate::automation::reconcile_action(conn, action_id, "uncertain", Some("write not confirmed"))?;
             }
-            Err(e) => {
-                if owns_action { crate::automation::reconcile_action(&conn, action_id, "uncertain", Some("transport result unknown"))?; }
-                Err(e)
-            }
+            // Keep uncertain: reconcile before any further mutation.
+            Err(format!("cloudflare_provider_rejected (HTTP {code}): respuesta del proveedor omitida"))
         }
+        Err(e) => {
+            if owns_action {
+                crate::automation::reconcile_action(conn, action_id, "uncertain", Some("transport result unknown"))?;
+            }
+            Err(e)
+        }
+    })
+    .map_err(ApplyError::Uncertain)
+}
+
+fn reconcile_dns_plan_core(
+    ctx: &crate::integrations::Context,
+    plan_id: i64,
+    api_token: Option<String>,
+    connection_id: Option<String>,
+    api_base_url: Option<String>,
+) -> CmdResult<DnsPlan> {
+    let base = validate_cloudflare_base_url(
+        api_base_url.as_deref().unwrap_or("https://api.cloudflare.com/client/v4"),
+    )?;
+    let plan = ctx.db(|conn| {
+        let plan = read_plan(conn, plan_id)?;
+        if plan.status != "uncertain" {
+            return Err(format!("cloudflare_reconcile_only_uncertain: estado actual '{}'", plan.status));
+        }
+        Ok(plan)
+    })?;
+    let zid = validate_cf_segment("zone_id", &plan.zone_id)?;
+    let url = format!(
+        "{base}/zones/{zid}/dns_records?type={}&name={}",
+        encode_cf_query(&plan.record_type),
+        encode_cf_query(&plan.record_name)
+    );
+    let secret = connection_secret(connection_id.as_deref(), api_token.as_deref().unwrap_or(""))?;
+    let (code, body) = cf_request("GET", &url, secret.expose(), None)?;
+    let parsed: serde_json::Value = serde_json::from_str(&body).map_err(err)?;
+    let matched = (200..300).contains(&code)
+        && parsed.get("success").and_then(|v| v.as_bool()) == Some(true)
+        && parsed
+            .get("result")
+            .and_then(|r| r.as_array())
+            .is_some_and(|arr| {
+                arr.len() == 1
+                    && arr.iter().filter(|rec| record_matches_reconcile_target(rec, &plan)).count() == 1
+            });
+    if !matched {
+        return Err("cloudflare_reconcile_record_not_confirmed".into());
+    }
+    let matched_id = parsed
+        .get("result")
+        .and_then(|r| r.as_array())
+        .and_then(|arr| arr.first())
+        .and_then(|rec| rec.get("id"))
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    ctx.db(|conn| {
+        let current = read_plan(conn, plan_id)?;
+        if current.status != "uncertain" {
+            return Err(format!("cloudflare_concurrent_transition: estado actual '{}'", current.status));
+        }
+        if let Some(ref rec_id) = matched_id {
+            let _ = conn.execute(
+                "UPDATE cloudflare_dns_plans SET provider_record_id = COALESCE(provider_record_id, ?2) WHERE id = ?1",
+                params![plan_id, rec_id],
+            );
+        }
+        let action_id: Option<i64> = conn
+            .query_row("SELECT automation_action_id FROM cloudflare_dns_plans WHERE id = ?1", [plan_id], |r| r.get(0))
+            .map_err(err)?;
+        let owns_action: bool = conn
+            .query_row("SELECT automation_owned FROM cloudflare_dns_plans WHERE id = ?1", [plan_id], |r| r.get(0))
+            .map_err(err)?;
+        if let Some(id) = action_id.filter(|_| owns_action) {
+            crate::automation::reconcile_action(conn, id, "succeeded", Some("DNS reconciled"))?;
+        }
+        set_plan_status_provider_confirmed(conn, plan_id, "reconciled")
+    })
 }
 
 #[tauri::command]
@@ -1125,48 +1396,9 @@ pub async fn cloudflare_dns_plan_reconcile(
     api_base_url: Option<String>,
 ) -> CmdResult<DnsPlan> {
     tauri::async_runtime::spawn_blocking(move || {
-        let base = validate_cloudflare_base_url(
-            api_base_url.as_deref().unwrap_or("https://api.cloudflare.com/client/v4"),
-        )?;
-        let plan = {
-            let state = app.state::<AppState>();
-            let conn = state.db.lock().map_err(err)?;
-            let plan = read_plan(&conn, plan_id)?;
-            if plan.status != "uncertain" {
-                return Err(format!("cloudflare_reconcile_only_uncertain: estado actual '{}'", plan.status));
-            }
-            plan
-        };
-        let zid = validate_cf_segment("zone_id", &plan.zone_id)?;
-        let url = format!(
-            "{base}/zones/{zid}/dns_records?type={}&name={}",
-            encode_cf_query(&plan.record_type),
-            encode_cf_query(&plan.record_name)
-        );
-        let secret = connection_secret(connection_id.as_deref(), api_token.as_deref().unwrap_or(""))?;
-        let (code, body) = cf_request("GET", &url, secret.expose(), None)?;
-        let parsed: serde_json::Value = serde_json::from_str(&body).map_err(err)?;
-        let found = (200..300).contains(&code)
-            && parsed.get("success").and_then(|v| v.as_bool()) == Some(true)
-            && parsed
-                .get("result")
-                .and_then(|r| r.as_array())
-                .is_some_and(|arr| arr.len() == 1 && arr.iter().filter(|rec| record_matches_reconcile_target(rec, &plan)).count() == 1);
-        if !found {
-            return Err("cloudflare_reconcile_record_not_confirmed".into());
-        }
         let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        let current = read_plan(&conn, plan_id)?;
-        if current.status != "uncertain" {
-            return Err(format!("cloudflare_concurrent_transition: estado actual '{}'", current.status));
-        }
-        let action_id: Option<i64> = conn.query_row("SELECT automation_action_id FROM cloudflare_dns_plans WHERE id = ?1", [plan_id], |r| r.get(0)).map_err(err)?;
-        let owns_action: bool = conn.query_row("SELECT automation_owned FROM cloudflare_dns_plans WHERE id = ?1", [plan_id], |r| r.get(0)).map_err(err)?;
-        if let Some(id) = action_id.filter(|_| owns_action) {
-            crate::automation::reconcile_action(&conn, id, "succeeded", Some("DNS reconciled"))?;
-        }
-        set_plan_status_provider_confirmed(&conn, plan_id, "reconciled")
+        let ctx = crate::integrations::Context::new(&state.db, Some(&app));
+        reconcile_dns_plan_core(&ctx, plan_id, api_token, connection_id, api_base_url)
     })
     .await
     .map_err(err)?
@@ -1667,5 +1899,419 @@ mod tests {
         for bad_id in ["../evil", "z?foo=bar", "z/settings", "z#frag", ""] {
             assert!(validate_cf_segment("zone_id", bad_id).is_err(), "debe rechazar {bad_id}");
         }
+    }
+
+    fn reserve_dispatcher_action(
+        conn: &mut Connection,
+        project: &str,
+        encargo_id: i64,
+        operation: &str,
+        target: &str,
+        key: &str,
+        input: &serde_json::Value,
+    ) -> i64 {
+        let action = crate::automation::reserve_action(
+            conn,
+            crate::automation::ReserveRequest {
+                project: project.into(),
+                incident_key: format!("joint-{key}"),
+                objective: Some("Joint Dokploy->Cloudflare test".into()),
+                policy: Some("manual".into()),
+                kind: "external_mutation".into(),
+                provider: "cloudflare".into(),
+                target_key: target.into(),
+                head_sha: None,
+                intent_json: input.to_string(),
+            },
+            project,
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE automation_actions SET encargo_id = ?2, operation = ?3, idempotency_key = ?4 WHERE id = ?1",
+            params![action.id, encargo_id, operation, key],
+        )
+        .unwrap();
+        crate::automation::reconcile_action(conn, action.id, "running", None).unwrap();
+        action.id
+    }
+
+    #[test]
+    fn dokploy_to_cloudflare_full_lifecycle_verify_and_rollback() {
+        use std::io::{Read, Write};
+        use crate::integrations::{ExternalCapability, Invocation, Outcome};
+
+        let conn_id = format!("cf-joint-{}", uuid::Uuid::new_v4());
+        secrets::save("cloudflare", &conn_id, &Secret::new("synthetic-cf-token").unwrap()).unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let steps: [(&str, &str, &str); 12] = [
+                // 0: preview before apply
+                ("GET /zones/z-joint/dns_records?name=app%2Eexample%2Ecom ", "HTTP/1.1 200 OK",
+                 r#"{"success":true,"result":[{"id":"rec-100","type":"A","name":"app.example.com","content":"203.0.113.10","ttl":300,"proxied":true}]}"#),
+                // 1: pre-apply lookup
+                ("GET /zones/z-joint/dns_records?type=A&name=app%2Eexample%2Ecom ", "HTTP/1.1 200 OK",
+                 r#"{"success":true,"result":[{"id":"rec-100","type":"A","name":"app.example.com","content":"203.0.113.10","ttl":300,"proxied":true}]}"#),
+                // 2: apply PATCH -> 203.0.113.50
+                ("PATCH /zones/z-joint/dns_records/rec-100 ", "HTTP/1.1 200 OK",
+                 r#"{"success":true,"result":{"id":"rec-100","type":"A","name":"app.example.com","content":"203.0.113.50","ttl":300,"proxied":true}}"#),
+                // 3: readback GET
+                ("GET /zones/z-joint/dns_records/rec-100 ", "HTTP/1.1 200 OK",
+                 r#"{"success":true,"result":{"id":"rec-100","type":"A","name":"app.example.com","content":"203.0.113.50","ttl":300,"proxied":true}}"#),
+                // 4: verify provider records
+                ("GET /zones/z-joint/dns_records?name=app%2Eexample%2Ecom&type=A ", "HTTP/1.1 200 OK",
+                 r#"{"success":true,"result":[{"id":"rec-100","type":"A","name":"app.example.com","content":"203.0.113.50","ttl":300,"proxied":true}]}"#),
+                // 5: verify zone TLS
+                ("GET /zones/z-joint/settings/ssl ", "HTTP/1.1 200 OK",
+                 r#"{"success":true,"result":{"value":"strict"}}"#),
+                // 6: verify DoH DNS propagation
+                ("GET /dns-query?name=app%2Eexample%2Ecom&type=A ", "HTTP/1.1 200 OK",
+                 r#"{"Status":0,"Answer":[{"name":"app.example.com","type":1,"data":"203.0.113.50"}]}"#),
+                // 7: verify HTTPS availability
+                ("GET /app-health ", "HTTP/1.1 200 OK", "ok"),
+                // 8: rollback preview
+                ("GET /zones/z-joint/dns_records?name=app%2Eexample%2Ecom ", "HTTP/1.1 200 OK",
+                 r#"{"success":true,"result":[{"id":"rec-100","type":"A","name":"app.example.com","content":"203.0.113.50","ttl":300,"proxied":true}]}"#),
+                // 9: rollback lookup
+                ("GET /zones/z-joint/dns_records?type=A&name=app%2Eexample%2Ecom ", "HTTP/1.1 200 OK",
+                 r#"{"success":true,"result":[{"id":"rec-100","type":"A","name":"app.example.com","content":"203.0.113.50","ttl":300,"proxied":true}]}"#),
+                // 10: rollback PATCH -> 203.0.113.10
+                ("PATCH /zones/z-joint/dns_records/rec-100 ", "HTTP/1.1 200 OK",
+                 r#"{"success":true,"result":{"id":"rec-100","type":"A","name":"app.example.com","content":"203.0.113.10","ttl":300,"proxied":true}}"#),
+                // 11: rollback readback GET
+                ("GET /zones/z-joint/dns_records/rec-100 ", "HTTP/1.1 200 OK",
+                 r#"{"success":true,"result":{"id":"rec-100","type":"A","name":"app.example.com","content":"203.0.113.10","ttl":300,"proxied":true}}"#),
+            ];
+            for (idx, (expected_prefix, status, body)) in steps.into_iter().enumerate() {
+                let (mut sock, _) = listener.accept().unwrap();
+                sock.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                assert!(req.starts_with(expected_prefix), "step {idx}: expected `{expected_prefix}`, got `{req}`");
+                if idx == 2 {
+                    assert!(req.contains("\"content\":\"203.0.113.50\""), "apply PATCH payload: {req}");
+                    assert!(!req.contains("\"proxied\""), "PATCH must preserve proxied: {req}");
+                }
+                if idx == 10 {
+                    assert!(req.contains("\"content\":\"203.0.113.10\""), "rollback PATCH payload: {req}");
+                }
+                let resp = format!("{status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                sock.write_all(resp.as_bytes()).unwrap();
+            }
+        });
+
+        let mut conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let zone = save_zone(&conn, "/repo/joint", LinkZoneInput {
+            connection_id: Some(conn_id.clone()),
+            zone_id: "z-joint".into(),
+            project: "/repo/joint".into(),
+            zone_name: "example.com".into(),
+            dns_writer: "cloudflare_direct".into(),
+        }).unwrap();
+
+        // 1. Dokploy deployment: unverified must be rejected; verified allows binding.
+        let link = crate::dokploy::save_link(&conn, "/repo/joint", crate::dokploy::LinkDokployInput {
+            project: "/repo/joint".into(),
+            environment: "staging".into(),
+            app_id: "app-joint".into(),
+            endpoint_url: "https://panel.example.net".into(),
+            auto_deploy_detected: None,
+            instance_id: None,
+            dokploy_project_id: None,
+            service_kind: None,
+            source_repo: None,
+            source_branch: None,
+            deploy_policy: None,
+            health_url: Some("https://app.example.com/health".into()),
+            ingress_host: Some("203.0.113.50".into()),
+            supports_immutable_sha: Some(true),
+            swarm_health_rollback: None,
+        }).unwrap();
+        let dep = crate::dokploy::plan_deploy(&conn, link.id, "abcdef1234567890", None, None).unwrap();
+        assert!(link_verified_domain(&conn, "z-joint", "app.example.com", dep.id).is_err());
+
+        conn.execute(
+            "UPDATE dokploy_deployments SET status = 'verified', health_checked_at = unixepoch() WHERE id = ?1",
+            [dep.id],
+        ).unwrap();
+        let binding = link_verified_domain(&conn, "z-joint", "app.example.com", dep.id).unwrap();
+        assert_eq!(binding["origin"]["targetHost"], "203.0.113.50");
+        assert_eq!(binding["origin"]["revisionSha"], "abcdef1234567890");
+
+        // 2. DNS plan -> preview -> approve.
+        let plan = create_dns_plan(&conn, CreateDnsPlanInput {
+            zone_id: "z-joint".into(),
+            record_type: "A".into(),
+            record_name: "app.example.com".into(),
+            before_value: Some("203.0.113.10".into()),
+            after_value: "203.0.113.50".into(),
+        }).unwrap();
+        let snap = fetch_plan_snapshot_with_base(&plan, &zone, &base).unwrap();
+        conn.execute("UPDATE cloudflare_dns_plans SET before_snapshot = ?2 WHERE id = ?1", params![plan.id, snap]).unwrap();
+        let approved = transition_dns_plan(&conn, plan.id, "approved").unwrap();
+
+        // 3. Apply via ExternalCapability with verified reservation.
+        let apply_input = serde_json::json!({
+            "planId": approved.id,
+            "planHash": approved.plan_hash,
+            "connectionId": conn_id,
+            "apiBaseUrl": base,
+        });
+        let action_id = reserve_dispatcher_action(
+            &mut conn, "/repo/joint", 1, "cloudflare.apply_dns", "z-joint:app.example.com", "k-apply-1", &apply_input,
+        );
+        let db = std::sync::Mutex::new(conn);
+        let ctx = crate::integrations::Context::new(&db, None);
+        let call = Invocation {
+            action_id,
+            operation: "cloudflare.apply_dns",
+            project: "/repo/joint",
+            encargo_id: 1,
+            target: "z-joint:app.example.com",
+            head_sha: None,
+            idempotency_key: "k-apply-1",
+            input: &apply_input,
+        };
+        match CAPABILITY.execute(&ctx, &call) {
+            Outcome::Succeeded(val) => {
+                assert_eq!(val["status"], "applied");
+                assert_eq!(val["providerRecordId"], "rec-100");
+            }
+            other => panic!("expected Succeeded on apply, got {other:?}"),
+        }
+        // Dispatcher reconciles the reservation it owns before starting rollback on the same target.
+        ctx.db(|c| crate::automation::reconcile_action(c, action_id, "succeeded", Some("dispatcher confirmed"))).unwrap();
+
+        // 4. Verify DNS/TLS/HTTPS via ExternalCapability.
+        let verify_input = serde_json::json!({
+            "planId": approved.id,
+            "connectionId": conn_id,
+            "apiBaseUrl": base,
+            "dohBaseUrl": format!("{base}/dns-query"),
+            "httpsUrl": format!("{base}/app-health"),
+        });
+        let verify_call = Invocation {
+            action_id,
+            operation: "cloudflare.verify",
+            project: "/repo/joint",
+            encargo_id: 1,
+            target: "z-joint:app.example.com",
+            head_sha: None,
+            idempotency_key: "k-verify-1",
+            input: &verify_input,
+        };
+        match CAPABILITY.execute(&ctx, &verify_call) {
+            Outcome::Succeeded(val) => {
+                assert_eq!(val["providerRecordMatchesPlan"], true);
+                assert_eq!(val["zoneTls"]["strictVerified"], true);
+                assert_eq!(val["httpStatus"], 200);
+                assert_eq!(val["httpsTransportVerified"], true);
+                assert_eq!(val["deploymentRevisionVerified"], false);
+                assert_eq!(val["qaVerified"], false);
+            }
+            other => panic!("expected Succeeded on verify, got {other:?}"),
+        }
+
+        // 5. Rollback -> new unapproved plan -> preview -> approve -> apply.
+        let rollback = ctx.db(|c| create_rollback_plan(c, approved.id)).unwrap();
+        assert_eq!(rollback.status, "planned");
+        assert_eq!(rollback.before_value.as_deref(), Some("203.0.113.50"));
+        assert_eq!(rollback.after_value, "203.0.113.10");
+        assert_eq!(rollback.provider_record_id.as_deref(), Some("rec-100"));
+        let rb_snap = fetch_plan_snapshot_with_base(&rollback, &zone, &base).unwrap();
+        let rb_approved = ctx.db(|c| {
+            c.execute("UPDATE cloudflare_dns_plans SET before_snapshot = ?2 WHERE id = ?1", params![rollback.id, rb_snap]).map_err(err)?;
+            transition_dns_plan(c, rollback.id, "approved")
+        }).unwrap();
+        let rb_input = serde_json::json!({
+            "planId": rb_approved.id,
+            "planHash": rb_approved.plan_hash,
+            "connectionId": conn_id,
+            "apiBaseUrl": base,
+        });
+        let rb_action_id = ctx.db(|c| Ok(reserve_dispatcher_action(
+            c, "/repo/joint", 1, "cloudflare.apply_dns", "z-joint:app.example.com", "k-rb-1", &rb_input,
+        ))).unwrap();
+        let rb_call = Invocation {
+            action_id: rb_action_id,
+            operation: "cloudflare.apply_dns",
+            project: "/repo/joint",
+            encargo_id: 1,
+            target: "z-joint:app.example.com",
+            head_sha: None,
+            idempotency_key: "k-rb-1",
+            input: &rb_input,
+        };
+        match CAPABILITY.execute(&ctx, &rb_call) {
+            Outcome::Succeeded(val) => {
+                assert_eq!(val["status"], "applied");
+                assert_eq!(val["afterValue"], "203.0.113.10");
+            }
+            other => panic!("expected Succeeded on rollback, got {other:?}"),
+        }
+
+        server.join().unwrap();
+        let _ = secrets::delete("cloudflare", &conn_id);
+    }
+
+    #[test]
+    fn dokploy_to_cloudflare_blocks_changed_target_unverified_deploy_and_reconciles_uncertain() {
+        use std::io::{Read, Write};
+        use crate::integrations::{ExternalCapability, Invocation, Outcome};
+
+        let conn_id = format!("cf-edge-{}", uuid::Uuid::new_v4());
+        secrets::save("cloudflare", &conn_id, &Secret::new("synthetic-edge-token").unwrap()).unwrap();
+
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let server = std::thread::spawn(move || {
+            let steps: [(&str, &str, &str); 4] = [
+                // 0: changed target in Cloudflare before apply -> blocks before write
+                ("GET /zones/z-edge/dns_records?type=A&name=edge%2Eexample%2Ecom ", "HTTP/1.1 200 OK",
+                 r#"{"success":true,"result":[{"id":"rec-200","type":"A","name":"edge.example.com","content":"203.0.113.99","ttl":300,"proxied":false}]}"#),
+                // 1: matching lookup for uncertain write
+                ("GET /zones/z-edge/dns_records?type=A&name=edge%2Eexample%2Ecom ", "HTTP/1.1 200 OK",
+                 r#"{"success":true,"result":[{"id":"rec-200","type":"A","name":"edge.example.com","content":"203.0.113.10","ttl":300,"proxied":false}]}"#),
+                // 2: PATCH drops connection -> uncertain
+                ("PATCH /zones/z-edge/dns_records/rec-200 ", "DROP", ""),
+                // 3: reconcile GET confirms 203.0.113.50
+                ("GET /zones/z-edge/dns_records?type=A&name=edge%2Eexample%2Ecom ", "HTTP/1.1 200 OK",
+                 r#"{"success":true,"result":[{"id":"rec-200","type":"A","name":"edge.example.com","content":"203.0.113.50","ttl":300,"proxied":false}]}"#),
+            ];
+            for (idx, (expected_prefix, status, body)) in steps.into_iter().enumerate() {
+                let (mut sock, _) = listener.accept().unwrap();
+                sock.set_read_timeout(Some(std::time::Duration::from_secs(5))).unwrap();
+                let mut buf = [0u8; 4096];
+                let n = sock.read(&mut buf).unwrap();
+                let req = String::from_utf8_lossy(&buf[..n]);
+                assert!(req.starts_with(expected_prefix), "step {idx}: expected `{expected_prefix}`, got `{req}`");
+                if status == "DROP" {
+                    drop(sock);
+                    continue;
+                }
+                let resp = format!("{status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+                sock.write_all(resp.as_bytes()).unwrap();
+            }
+        });
+
+        let mut conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        save_zone(&conn, "/repo/edge", LinkZoneInput {
+            connection_id: Some(conn_id.clone()),
+            zone_id: "z-edge".into(),
+            project: "/repo/edge".into(),
+            zone_name: "example.com".into(),
+            dns_writer: "cloudflare_direct".into(),
+        }).unwrap();
+        let link = crate::dokploy::save_link(&conn, "/repo/edge", crate::dokploy::LinkDokployInput {
+            project: "/repo/edge".into(),
+            environment: "staging".into(),
+            app_id: "app-edge".into(),
+            endpoint_url: "https://panel.example.net".into(),
+            auto_deploy_detected: None,
+            instance_id: None,
+            dokploy_project_id: None,
+            service_kind: None,
+            source_repo: None,
+            source_branch: None,
+            deploy_policy: None,
+            health_url: None,
+            ingress_host: Some("203.0.113.50".into()),
+            supports_immutable_sha: None,
+            swarm_health_rollback: None,
+        }).unwrap();
+        let dep = crate::dokploy::plan_deploy(&conn, link.id, "1234567890abcdef", None, None).unwrap();
+        conn.execute(
+            "UPDATE dokploy_deployments SET status = 'verified', health_checked_at = unixepoch() WHERE id = ?1",
+            [dep.id],
+        ).unwrap();
+        link_verified_domain(&conn, "z-edge", "edge.example.com", dep.id).unwrap();
+
+        let plan = create_dns_plan(&conn, CreateDnsPlanInput {
+            zone_id: "z-edge".into(),
+            record_type: "A".into(),
+            record_name: "edge.example.com".into(),
+            before_value: Some("203.0.113.10".into()),
+            after_value: "203.0.113.50".into(),
+        }).unwrap();
+        let snap = serde_json::json!([record_snapshot(&serde_json::json!({
+            "id": "rec-200", "type": "A", "name": "edge.example.com", "content": "203.0.113.10", "ttl": 300, "proxied": false
+        }))]).to_string();
+        conn.execute("UPDATE cloudflare_dns_plans SET before_snapshot = ?2 WHERE id = ?1", params![plan.id, snap]).unwrap();
+        let approved = transition_dns_plan(&conn, plan.id, "approved").unwrap();
+        let input = serde_json::json!({
+            "planId": approved.id,
+            "planHash": approved.plan_hash,
+            "connectionId": conn_id,
+            "apiBaseUrl": base,
+        });
+
+        // Case A: invalid reservation -> Failed, zero HTTP calls.
+        let action_id = reserve_dispatcher_action(
+            &mut conn, "/repo/edge", 1, "cloudflare.apply_dns", "z-edge:edge.example.com", "k-edge-1", &input,
+        );
+        let db = std::sync::Mutex::new(conn);
+        let ctx = crate::integrations::Context::new(&db, None);
+        let bad_call = Invocation {
+            action_id: action_id + 999,
+            operation: "cloudflare.apply_dns",
+            project: "/repo/edge",
+            encargo_id: 1,
+            target: "z-edge:edge.example.com",
+            head_sha: None,
+            idempotency_key: "k-edge-1",
+            input: &input,
+        };
+        match CAPABILITY.execute(&ctx, &bad_call) {
+            Outcome::Failed(e) => assert!(e.starts_with("cloudflare_reservation_denied:"), "{e}"),
+            other => panic!("expected Failed on invalid reservation, got {other:?}"),
+        }
+
+        // Case B: unverified deployment after binding -> Failed, zero HTTP calls, plan remains approved.
+        ctx.db(|c| {
+            c.execute("UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1", [dep.id]).map_err(err)?;
+            Ok(())
+        }).unwrap();
+        let good_call = Invocation { action_id, ..bad_call };
+        match CAPABILITY.execute(&ctx, &good_call) {
+            Outcome::Failed(e) => assert!(e.starts_with("dokploy_deployment_not_verified:"), "{e}"),
+            other => panic!("expected Failed on unverified deploy, got {other:?}"),
+        }
+        assert_eq!(ctx.db(|c| read_plan(c, approved.id)).unwrap().status, "approved");
+
+        // Restore verified deployment.
+        ctx.db(|c| {
+            c.execute("UPDATE dokploy_deployments SET status = 'verified', health_checked_at = unixepoch() WHERE id = ?1", [dep.id]).map_err(err)?;
+            Ok(())
+        }).unwrap();
+
+        // Case C: changed target in Cloudflare -> Failed before write, plan restored to approved.
+        match CAPABILITY.execute(&ctx, &good_call) {
+            Outcome::Failed(e) => assert!(e.starts_with("cloudflare_snapshot_conflict:"), "{e}"),
+            other => panic!("expected Failed on changed target, got {other:?}"),
+        }
+        assert_eq!(ctx.db(|c| read_plan(c, approved.id)).unwrap().status, "approved");
+
+        // Case D: PATCH drops connection -> Uncertain, retry blocked, reconcile resolves to Succeeded.
+        match CAPABILITY.execute(&ctx, &good_call) {
+            Outcome::Uncertain(_) => {}
+            other => panic!("expected Uncertain on dropped PATCH, got {other:?}"),
+        }
+        assert_eq!(ctx.db(|c| read_plan(c, approved.id)).unwrap().status, "uncertain");
+        match CAPABILITY.execute(&ctx, &good_call) {
+            Outcome::Failed(e) => assert!(e.starts_with("cloudflare_plan_requires_approval:"), "{e}"),
+            other => panic!("expected Failed on retry while uncertain, got {other:?}"),
+        }
+        match CAPABILITY.reconcile(&ctx, &good_call) {
+            Outcome::Succeeded(val) => {
+                assert_eq!(val["status"], "reconciled");
+                assert_eq!(val["providerRecordId"], "rec-200");
+            }
+            other => panic!("expected Succeeded on reconcile, got {other:?}"),
+        }
+
+        server.join().unwrap();
+        let _ = secrets::delete("cloudflare", &conn_id);
     }
 }
