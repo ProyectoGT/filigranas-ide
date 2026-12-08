@@ -45,7 +45,7 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 | 4 | Cloudflare (`CF-01..04`) | H4.6 | #155 (`sesion/h4-cloudflare`) | `615ec10` | #152 + #149 Dokploy | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; prueba real pendiente de zona/token restringido) |
 | 5 | Browser QA (`QA-01..06`) | H4.3 | #156 (`sesion/h4-browser-qa`) | `0434de9` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves) |
 | 6 | Certificación y migración v8 | H4.10 | #158 (`sesion/h4-certificacion`) | `acf7c0c` | #152 (revalidará tras Studio #157) | 3/3 verde | **Integrada** (+ `drop(file)` en `db.rs` y `migrate_legacy_tokens` fuera de v8 con tests) |
-| 7 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | `6cd1182` | #152 | 3/3 verde | En cola de auditoría (esperando confirmación de H4.2) |
+| 7 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | `58004bd` | #152 | 3/3 verde | **Integrada** (2 moderados corregidos; Mac–Windows y LAN real pendientes) |
 | 8 | Docker Sandboxes (`SB-01..06`, PR 2 Claude en `sbx`) | H4.1 | #160 (`sesion/h4-sandboxes-agent`) | `577a6b9` | #154 | 3/3 verde | **Integrada** (3 hallazgos graves corregidos; turno real con modelo sin autorizar) |
 | 9 | Studio (`ST-01..03`) | H4.8 | #157 (`sesion/h4-studio`) | `9b6184a` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; comprobación nativa WebView2/WKWebView pendiente) |
 | 10 | Interfaz de control | H4.9 | #159 (`sesion/h4-control-ui`) | — | Integraciones + coordinación con PR #148 | En curso | En cola tras integraciones |
@@ -215,6 +215,13 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 - **Retención:** Filigranas nunca las borra. El usuario puede eliminarlas cuando haya comprobado en v8 sus proyectos, tareas, Brain y capturas de Studio y no necesite volver a la versión anterior. Sin la copia no se puede volver a v7.
 - **Rotación:** conviene rotar los tokens de Dokploy y Cloudflare después de migrar, y siempre si la carpeta del perfil se ha copiado a otro sitio o a la nube. Rotarlos inutiliza los que guarda la copia.
 
+### 3.13 Remote — PR #151 (`58004bd`)
+- **Auditada en `6cd1182` (0 hallazgos graves).** Revisado lo posterior: solo resuelve `Cargo.toml` con la base y actualiza la documentación.
+- **Corregido al integrar:**
+  1. **[Moderado]** `H4_SCHEMA_REV` no incluía Remote: los perfiles v8 ya abiertos se habrían quedado sin `remote_hosts` ni `client_key`. La prueba de perfiles intermedios parte ahora de la marca anterior y lo cubre (`34a2fb6`).
+  2. **[Moderado]** Si la parada global llegaba mientras el llavero respondía durante el arranque, `resume` podía abrir el servidor después. Ahora vuelve a comprobar la dirección guardada (`1d15701`; sin prueba automática, depende de `AppHandle`).
+- **Parada global: cubierto.** Cierra el servidor y las conexiones, suelta los leases, anula las órdenes en cola y borra la dirección guardada. No desempareja equipos, no cierra los terminales del host ni las conexiones salientes a otros equipos: son acciones de la persona y Jev no tiene ninguna operación remota.
+- **Verificación:** CI de la PR 3/3 verde. `pnpm build` OK; `cargo test --locked` **590 correctas, 0 fallos, 24 ignoradas**; clippy sin avisos; `pnpm test` 180 correctas, 0 fallos y 1 omitida.
 ---
 
 ## 4. Incidencia de cierre por nombre (`filigranas_lib-7b18a52e070dd859.exe`, ~00:50)
