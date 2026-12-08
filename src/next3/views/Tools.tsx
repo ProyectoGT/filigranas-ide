@@ -39,6 +39,25 @@ function StudioView(p: { app: App }) {
   const [mode, setMode] = createSignal<'canvas' | 'compare' | 'system'>('compare');
   const art = () => a.w.artifacts.find(x => x.id === a.modes.studio) ?? a.w.artifacts[0];
   let box!: HTMLDivElement;
+  // Modo real: anotar una región de la pantalla y mandar el brief al borrador de la conversación activa.
+  const VPS = ['1440×900', '960×700', '390×844'] as const;
+  const [vp, setVp] = createSignal<(typeof VPS)[number]>('1440×900');
+  const [region, setRegion] = createSignal<{ x: number; y: number; w: number; h: number } | null>(null);
+  const [brief, setBrief] = createSignal('');
+  let origin: { x: number; y: number } | null = null;
+  const at = (e: PointerEvent) => { const r = box.getBoundingClientRect(); return { x: Math.round(e.clientX - r.left), y: Math.round(e.clientY - r.top) }; };
+  const sendBrief = (e: Event) => {
+    e.preventDefault();
+    const t = brief().trim(); if (!t) return;
+    const g = region();
+    const note = g ? `[Studio ${vp()} · ${art().name} · región ${g.x},${g.y} ${g.w}×${g.h}]: ${t}` : `[Studio ${vp()} · ${art().name}]: ${t}`;
+    const sid = a.api.activeSession?.();
+    if (!sid) { a.toast({ tone: 'warn', title: 'Abre una conversación para enviar el brief' }); return; }
+    const d = appState.drafts[sid] ?? '';
+    appActions.setDraft(sid, d ? `${d}\n${note}` : note);
+    setBrief(''); setRegion(null);
+    a.toast({ tone: 'ok', title: 'Brief visual en el compositor', detail: art().name });
+  };
   return (
     <div class="tool studio">
       <header class="tool-head">
@@ -58,7 +77,16 @@ function StudioView(p: { app: App }) {
         </nav>
         <div class="art-stage">
           <Show when={mode() === 'compare'}>
-            <div class="compare" ref={box} onPointerMove={e => { if (e.buttons !== 1) return; const r = box.getBoundingClientRect(); setSplit(Math.min(95, Math.max(5, ((e.clientX - r.left) / r.width) * 100))); }}>
+            <div class="compare" ref={box} classList={{ annotating: a.real }}
+              style={a.real ? { 'max-width': vp().split('×')[0] + 'px' } : undefined}
+              onPointerDown={e => { if (!a.real) return; origin = at(e); setRegion({ ...origin, w: 0, h: 0 }); box.setPointerCapture(e.pointerId); }}
+              onPointerUp={() => { origin = null; const g = region(); if (g && g.w < 4 && g.h < 4) setRegion(null); }}
+              onPointerMove={e => {
+                if (e.buttons !== 1) return;
+                if (a.real) { if (!origin) return; const p = at(e); setRegion({ x: Math.min(origin.x, p.x), y: Math.min(origin.y, p.y), w: Math.abs(p.x - origin.x), h: Math.abs(p.y - origin.y) }); return; }
+                const r = box.getBoundingClientRect(); setSplit(Math.min(95, Math.max(5, ((e.clientX - r.left) / r.width) * 100)));
+              }}>
+              <Show when={a.real && region()}>{g => <div class="studio-region" style={{ left: g().x + 'px', top: g().y + 'px', width: g().w + 'px', height: g().h + 'px' }} />}</Show>
               <Show when={(art() as any).url} fallback={<><div class="cmp-layer"><Mock v="v2" /><span class="cmp-tag l">v2</span></div>
               <div class="cmp-layer top" style={{ 'clip-path': `inset(0 0 0 ${split()}%)` }}><Mock v="v3" /><span class="cmp-tag r">v3 · actual</span></div>
               <div class="cmp-handle" style={{ left: split() + '%' }}><span /></div></>}>
@@ -85,12 +113,24 @@ function StudioView(p: { app: App }) {
           </Show>
         </div>
         <aside class="insp">
+          <Show when={a.real}>
+            <h4>Viewport</h4>
+            <div class="seg-mini"><For each={VPS}>{v => <button classList={{ on: vp() === v }} onClick={() => setVp(v)}>{v}</button>}</For></div>
+            <h4>Brief visual</h4>
+            <p class="quiet">{region() ? `Región ${region()!.x},${region()!.y} · ${region()!.w}×${region()!.h}` : 'Arrastra sobre la pantalla para acotar una región.'}</p>
+            <form class="studio-brief" onSubmit={sendBrief}>
+              <textarea aria-label="Brief visual" placeholder="Indica el ajuste visual…" value={brief()} onInput={e => setBrief(e.currentTarget.value)} />
+              <button class="btn solid" type="submit" disabled={!brief().trim()}>Enviar al compositor</button>
+            </form>
+          </Show>
           <h4>Versiones</h4>
           <ul class="rel"><For each={[...art().versions].reverse()}>{(v, i) => <li><span class={'dot ' + (i() === 0 ? 'approved' : 'verified')} />{v}{i() === 0 ? ' · actual' : ''}</li>}</For></ul>
+          <Show when={!a.real}>
           <h4>Usado en</h4>
           <ul class="rel"><li onClick={() => a.openSession('s1')}><Icon name="chat" size={13} />Permisos persistentes</li><li onClick={() => { a.openTool('brain'); }}><Icon name="canvas" size={13} />Canvas de Brain</li></ul>
           <h4>Comentarios</h4>
           <p class="quiet">Bilal: «Sin texto explicativo en las filas.»</p>
+          </Show>
         </aside>
       </div>
     </div>

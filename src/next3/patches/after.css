@@ -68,3 +68,10 @@
 .set-row .bad{color:var(--bad,#b4482f)}
 .idea-new input{flex:1;min-width:0;border:0;background:transparent;color:inherit;font:inherit;padding:4px 0;outline:none}
 .idea-new input::placeholder{color:var(--ink-3,#8a8478)}
+/* Studio real: región anotada y brief */
+.compare.annotating{cursor:crosshair;margin:0 auto;position:relative}
+.compare.annotating .studio-frame{pointer-events:none}
+.studio-region{position:absolute;z-index:3;border:1.5px solid var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent);border-radius:4px;pointer-events:none}
+.studio-brief{display:flex;flex-direction:column;gap:8px}
+.studio-brief textarea{min-height:72px;resize:vertical;padding:8px 10px;border-radius:8px;border:1px solid var(--line,rgba(0,0,0,.12));background:transparent;color:inherit;font:inherit}
+.flow-list.spec{overflow:auto}.spec-sum{padding:10px 14px;flex-wrap:wrap}
