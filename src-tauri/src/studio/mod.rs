@@ -25,6 +25,10 @@ pub use store::{count_oversized_blobs, extract_legacy_blobs, ExtractionReport, M
 /// dentro de la transacción de esquema. La extracción de BLOBs existentes a disco se ejecuta
 /// después de `db::open` mediante `studio::extract_legacy_blobs`.
 pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
+    // Asegura de forma aditiva e idempotente que las tablas base existen también al migrar
+    // perfiles históricos (p. ej. fixtures v1 previos a `design_shots`).
+    design::migrate(conn)?;
+    artifacts::migrate(conn)?;
     crate::db::add_columns(
         conn,
         "design_shots",
