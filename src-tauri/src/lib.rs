@@ -8,6 +8,8 @@ mod approval;
 mod attachments;
 #[cfg(all(debug_assertions, feature = "p0-acceptance"))]
 mod p0_acceptance;
+#[cfg(all(debug_assertions, feature = "cert-tool"))]
+mod cert_tool;
 mod autoapprove;
 mod automation;
 mod brain;
@@ -201,6 +203,8 @@ fn lock_profile(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let mut context = tauri::generate_context!();
+    #[cfg(all(debug_assertions, feature = "cert-tool"))]
+    if cert_tool::before_run(&context) { return; }
     if runtime_daemon::started_hidden() {
         for window in &mut context.config_mut().app.windows { window.visible = false; }
     }
@@ -273,6 +277,8 @@ pub fn run() {
             runs::wake_queue(app.handle());
             runtime_daemon::setup(app.handle());
             remote_app::resume(app.handle());
+            #[cfg(all(debug_assertions, feature = "cert-tool"))]
+            cert_tool::start(app.handle());
             tools::start_auto(app.handle().clone());
             acp::start_reaper(app.handle().clone());
             if let Some(root) = root {

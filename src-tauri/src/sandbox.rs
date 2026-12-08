@@ -2263,7 +2263,26 @@ mod tests {
 
     #[test]
     #[ignore = "requires local sbx v0.55.0; zero API quota"]
-    fn real_sbx_claude_policy_and_diff_lifecycle() {
+    fn real_sbx_claude_policy_and_diff_lifecycle() { claude_lifecycle(false); }
+
+    /// Preparada, no ejecutada: el usuario no autoriza gasto. Se lanza con `ensayo.mjs turno-sbx`.
+    #[test]
+    #[ignore = "GASTA CUOTA: exige FILIGRANAS_PAID_TURN y un secreto anthropic en sbx"]
+    fn real_sbx_claude_single_paid_turn() {
+        assert_eq!(std::env::var("FILIGRANAS_PAID_TURN").as_deref(), Ok("AUTORIZO EL GASTO"), "gasto no autorizado");
+        assert!(std::env::var_os("CI").is_none(), "nunca en CI");
+        claude_lifecycle(true);
+    }
+
+    /// Borra la microVM propia aunque falle una comprobación.
+    struct RemoveOnPanic(String);
+    impl Drop for RemoveOnPanic {
+        fn drop(&mut self) {
+            if std::thread::panicking() { let _ = run_sbx("sbx", &["--no-input".into(), "rm".into(), "--force".into(), self.0.clone()]); }
+        }
+    }
+
+    fn claude_lifecycle(paid_turn: bool) {
         let root = std::env::temp_dir().join(format!("filigranas-h41-claude-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&root).unwrap();
         println!("EVIDENCE_DIRECTORY={} (synthetic worktree; real sbx claude microVM; zero API quota)", root.display());
@@ -2273,6 +2292,7 @@ mod tests {
         let host = crate::db::host_id(&conn).unwrap();
         let env = register_sandbox_for_provider(&conn, &diag, &host, &root.to_string_lossy(), "ws:1", &[], "claude").unwrap();
         println!("RESERVED_CLAUDE_RUNTIME={}", env.runtime_id);
+        let _cleanup = RemoveOnPanic(env.runtime_id.clone());
 
         let args = build_create_args_for_provider(&env.runtime_id, "", &[], "claude");
         let (code, out, error) = run_sbx_with_timeout("sbx", &args, Duration::from_secs(300)).unwrap();
@@ -2347,6 +2367,21 @@ mod tests {
         let claude_ver = String::from_utf8_lossy(&out.stdout).trim().to_string();
         assert!(claude_ver.contains("Claude Code"), "{claude_ver}");
         println!("GUEST_CLAUDE_VERSION={claude_ver}");
+
+        if paid_turn {
+            let args = ["-p", "Responde solo: OK", "--model", "haiku", "--max-turns", "1", "--max-budget-usd", "0.05", "--tools", "", "--output-format", "json"];
+            let mut cmd = claude_exec_command(&runtime, &args.map(String::from)).unwrap();
+            let mut child = cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn().unwrap();
+            let deadline = std::time::Instant::now() + Duration::from_secs(120);
+            while child.try_wait().unwrap().is_none() {
+                if std::time::Instant::now() > deadline { let _ = child.kill(); panic!("el turno no terminó en 120 s"); }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+            let result: serde_json::Value = serde_json::from_slice(&child.wait_with_output().unwrap().stdout).expect("respuesta JSON de Claude");
+            println!("PAID_TURN error={} turns={} cost_usd={}", result["is_error"], result["num_turns"], result["total_cost_usd"]);
+            assert_eq!(result["is_error"], false);
+            assert_eq!(result["num_turns"], 1);
+        }
 
         // Simular edición dentro de la microVM y exportar el diff revisable de vuelta al worktree del host.
         let (code, _, error) = run_sbx("sbx", &[

@@ -10,6 +10,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 
 [features]
 p0-acceptance = []
+# Ensayos de H4 (scripts/h4/ensayo.mjs). Sin efecto en release.
+cert-tool = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

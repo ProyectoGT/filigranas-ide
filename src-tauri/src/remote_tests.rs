@@ -55,7 +55,7 @@ fn host_process() {
     let host_id = db::host_id(&conn).unwrap();
     let port = std::env::var("PORT").unwrap_or_else(|_| "0".into());
     let discovery = std::env::var("DISCOVERY").ok().and_then(|p| p.parse().ok()).unwrap_or(0);
-    let server = remote_host::start(Host::new(db_path, identity, hooks), &format!("127.0.0.1:{port}"), discovery).unwrap();
+    let server = remote_host::start(Host::new(db_path, identity, hooks), &std::env::var("FILIGRANAS_LAN_BIND").unwrap_or_else(|_| format!("127.0.0.1:{port}")), discovery).unwrap();
     let say = |value: Value| { println!("\nHOST {value}"); std::io::stdout().flush().unwrap(); };
     say(json!({ "addr": server.addr, "pid": std::process::id(), "project": project, "other": other }));
     for line in std::io::stdin().lock().lines() {
@@ -164,6 +164,87 @@ fn device(host: &mut HostProcess) -> i64 { host.ask(json!({ "do": "devices" }))[
 fn p95(samples: &mut [Duration]) -> (Duration, Duration) {
     samples.sort_unstable();
     (samples[samples.len() / 2], samples[samples.len() * 95 / 100])
+}
+
+/// Anfitrión del ensayo entre dos equipos (`ensayo.mjs remote-host`). `FILIGRANAS_LAN_BIND`: `lan` o una dirección.
+#[test]
+#[ignore = "ensayo manual entre dos equipos"]
+fn lan_host() {
+    let fixture = Fixture::new();
+    let mut host = HostProcess::start(&fixture.0, 0, 0);
+    println!("\nPega esta invitación en el otro equipo (un uso, 5 minutos; no la guardes ni la publiques):\n{}\n", host.ask(json!({ "do": "invite" })).as_str().unwrap());
+    let wait = Duration::from_secs(300);
+    until("emparejamiento", wait, || !host.ask(json!({ "do": "devices" })).as_array().unwrap().is_empty());
+    let id = device(&mut host);
+    // El cliente comprueba cada permiso en orden: ninguno, lectura y control.
+    std::thread::sleep(Duration::from_secs(5));
+    host.ask(json!({ "do": "grant", "device": id, "role": "read" }));
+    std::thread::sleep(Duration::from_secs(5));
+    host.ask(json!({ "do": "grant", "device": id, "role": "control" }));
+    for n in 0..5 {
+        until("petición de corte", wait, || host.ask(json!({ "do": "turns", "prompt": format!("corte-{n}") })) == 1);
+        // Deja salir el acuse antes de cortar.
+        std::thread::sleep(Duration::from_millis(300));
+        host.ask(json!({ "do": "cut" }));
+    }
+    until("petición de revocación", wait, || host.ask(json!({ "do": "turns", "prompt": "revocar" })) == 1);
+    std::thread::sleep(Duration::from_millis(300));
+    host.ask(json!({ "do": "revoke", "device": id }));
+    std::thread::sleep(Duration::from_secs(3));
+    println!("LAN_HOST ok os={}", std::env::consts::OS);
+}
+
+/// Cliente del ensayo entre dos equipos (`ensayo.mjs remote-cliente`). La evidencia no lleva direcciones ni claves.
+#[test]
+#[ignore = "ensayo manual entre dos equipos"]
+fn lan_client() {
+    println!("\nPega la invitación y pulsa Intro:");
+    let mut invite = String::new();
+    std::io::stdin().read_line(&mut invite).unwrap();
+    let (invite, me, limit) = (invite.trim(), identity(), Duration::from_secs(30));
+    let loopback = InviteLink::decode(invite).unwrap().addrs.iter().all(|a| a.ip().is_loopback());
+    let record = pair(&me, invite, "Ensayo LAN").unwrap();
+    assert!(pair(&identity(), invite, "Otro").unwrap_err().starts_with("remote_invite_used"));
+    let (remote, _) = link(&me, &record, None);
+    until("conexión", limit, || remote.state() == LinkState::Connected);
+    assert_eq!(remote.call("projects", json!({})).unwrap(), json!([]), "sin permiso no hay proyectos");
+
+    let mut projects = json!([]);
+    until("permiso de lectura", limit, || { projects = remote.call("projects", json!({})).unwrap(); projects != json!([]) });
+    let project = ["path", "project"].iter().find_map(|k| projects[0][k].as_str()).or(projects[0].as_str()).expect("proyecto").to_owned();
+    assert!(remote.upload(&project, "src/lan.txt", b"no", None).unwrap_err().starts_with("remote_project_forbidden"));
+    until("permiso de control", limit, || remote.upload(&project, "src/lan.txt", b"uno", None).is_ok());
+    assert_eq!(remote.download(&project, "src/lan.txt").unwrap().0, b"uno");
+    assert!(remote.upload(&project, "src/lan.txt", b"dos", Some(&"0".repeat(64))).is_err(), "versión antigua");
+    assert!(remote.download(&project, "../secreto").is_err() && remote.download(&project, ".env").is_err());
+
+    let session = remote.call("sessions", json!({ "project": project })).unwrap()[0]["id"].to_string();
+    let send = |key: &str, text: &str| remote.call("command", json!({ "key": key, "project": project, "targetKind": "agent", "targetId": session, "action": "send", "payload": { "text": text } }));
+    let run = uuid::Uuid::new_v4();
+    let mut samples: Vec<Duration> = (0..100).map(|i| {
+        let start = Instant::now();
+        assert_eq!(send(&format!("{run}-{i}"), "medida").unwrap()["status"], "completed");
+        start.elapsed()
+    }).collect();
+    let (p50, p95) = p95(&mut samples);
+    let mut recovery = Vec::new();
+    for n in 0..5 {
+        send(&format!("{run}-corte-{n}"), &format!("corte-{n}")).unwrap();
+        until("corte", limit, || remote.state() != LinkState::Connected);
+        recovery.push(until("recuperación", limit, || remote.state() == LinkState::Connected).as_millis() as u64);
+        assert_eq!(send(&format!("{run}-corte-{n}"), &format!("corte-{n}")).unwrap()["status"], "completed", "el reenvío no repite");
+    }
+    send(&format!("{run}-revocar"), "revocar").unwrap();
+    until("revocación", limit, || remote.state() == LinkState::Revoked);
+    assert!(remote.call("projects", json!({})).unwrap_err().starts_with("remote_device_revoked"));
+
+    let ms = |d: Duration| (d.as_secs_f64() * 1e4).round() / 10.0;
+    let evidence = json!({ "red": if loopback { "loopback (no certifica LAN)" } else { "lan" }, "cliente": std::env::consts::OS, "acciones": 100,
+        "p50_ms": ms(p50), "p95_ms": ms(p95), "recuperacion_ms": recovery, "invitacion_un_uso": true, "permisos_por_rol": true, "archivos_confinados": true, "revocado": true });
+    let file = std::env::temp_dir().join(format!("filigranas-lan-{}.json", now_secs()));
+    std::fs::write(&file, serde_json::to_vec_pretty(&evidence).unwrap()).unwrap();
+    println!("LAN_CLIENT {evidence}\nEvidencia: {}", file.display());
+    assert!(p95 <= Duration::from_millis(250) && recovery.iter().all(|r| *r <= 5000), "fuera de objetivo");
 }
 
 #[test]
