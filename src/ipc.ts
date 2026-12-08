@@ -637,6 +637,7 @@ export const dokploy = {
 
 export type CloudflareZone = {
   zoneId: string;
+  connectionId: string;
   project: string;
   zoneName: string;
   dnsWriter: 'cloudflare_direct' | 'dokploy_delegated';
@@ -648,6 +649,8 @@ export type DiscoveredCloudflareZone = { zoneId: string; name: string; status: s
 export type CloudflareZoneTlsStatus = { zoneId: string; mode: string; strictVerified: boolean };
 export type CloudflareDnsPlan = {
   id: number;
+  planHash: string;
+  beforeSnapshot: string | null;
   zoneId: string;
   recordType: 'A' | 'AAAA' | 'CNAME';
   recordName: string;
@@ -659,20 +662,29 @@ export type CloudflareDnsPlan = {
   updatedAt: number;
 };
 export const cloudflare = {
-  saveZone: (input: { zoneId: string; project: string; zoneName: string; dnsWriter: 'cloudflare_direct' | 'dokploy_delegated' }) =>
+  listRecords: (zoneId: string) => invoke('cloudflare_zone_records', { zoneId }),
+  linkDomain: (zoneId: string, hostname: string, deploymentId: number) =>
+    invoke('cloudflare_domain_link', { zoneId, hostname, deploymentId }),
+  verifyDomain: (planId: number) =>
+    invoke('cloudflare_domain_verify', { planId }),
+  importConnection: (connectionId: string, apiToken: string) =>
+    invoke<void>('cloudflare_connection_import', { connectionId, apiToken }),
+  saveZone: (input: { zoneId: string; connectionId?: string; project: string; zoneName: string; dnsWriter: 'cloudflare_direct' | 'dokploy_delegated' }) =>
     invoke<CloudflareZone>('cloudflare_zone_save', { input }),
-  discoverZones: (apiToken: string, apiBaseUrl?: string) =>
-    invoke<DiscoveredCloudflareZone[]>('cloudflare_zones_discover', { apiToken, apiBaseUrl }),
-  verifyZoneTls: (apiToken: string, zoneId: string, apiBaseUrl?: string) =>
-    invoke<CloudflareZoneTlsStatus>('cloudflare_zone_verify_tls', { apiToken, zoneId, apiBaseUrl }),
+  discoverZones: (connectionId: string, apiBaseUrl?: string) =>
+    invoke<DiscoveredCloudflareZone[]>('cloudflare_zones_discover', { connectionId, apiBaseUrl }),
+  verifyZoneTls: (connectionId: string, zoneId: string, apiBaseUrl?: string) =>
+    invoke<CloudflareZoneTlsStatus>('cloudflare_zone_verify_tls', { connectionId, zoneId, apiBaseUrl }),
   createDnsPlan: (input: { zoneId: string; recordType: 'A' | 'AAAA' | 'CNAME'; recordName: string; beforeValue?: string | null; afterValue: string }) =>
     invoke<CloudflareDnsPlan>('cloudflare_dns_plan_create', { input }),
   transitionDnsPlan: (planId: number, nextStatus: CloudflareDnsPlan['status']) =>
     invoke<CloudflareDnsPlan>('cloudflare_dns_plan_transition', { planId, nextStatus }),
-  applyDnsPlan: (planId: number, apiToken: string, apiBaseUrl?: string) =>
-    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_apply', { planId, apiToken, apiBaseUrl }),
-  reconcileDnsPlan: (planId: number, apiToken: string, apiBaseUrl?: string) =>
-    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_reconcile', { planId, apiToken, apiBaseUrl }),
+  applyDnsPlan: (planId: number, connectionId: string, apiBaseUrl?: string) =>
+    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_apply', { planId, connectionId, apiBaseUrl }),
+  reconcileDnsPlan: (planId: number, connectionId: string, apiBaseUrl?: string) =>
+    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_reconcile', { planId, connectionId, apiBaseUrl }),
+  rollback: (planId: number) =>
+    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_rollback', { planId }),
 };
 
 export type SystemMetrics = {
