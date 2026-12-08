@@ -2,7 +2,7 @@
 import { Show, createEffect, onMount, type Component } from 'solid-js';
 import { appState } from '../store';
 import { Icon } from '../components/Icons';
-import { controlActions, controlState } from './controlStore';
+import { controlActions, controlState, globallyPaused, pendingAttention } from './controlStore';
 import './control.css';
 
 export const ControlTrigger: Component = () => {
@@ -14,14 +14,10 @@ export const ControlTrigger: Component = () => {
     controlActions.setProject(appState.activeProject);
   });
 
-  const isPaused = () => controlState.automationStatus?.globalPaused === true;
+  const isPaused = globallyPaused;
   const hasStopFailure = () =>
     controlState.killSwitchReport?.items.some((i) => i.state === 'failed' || i.state === 'unconfirmed') ?? false;
-  const pendingApprovalsCount = () =>
-    controlState.actions.filter((a) => a.status === 'reserved' && a.needsApproval).length;
-  const uncertainCount = () =>
-    controlState.actions.filter((a) => a.status === 'uncertain').length;
-  const attentionCount = () => pendingApprovalsCount() + uncertainCount();
+  const attentionCount = () => pendingAttention().length;
 
   const dotClass = () => {
     if (controlState.error || hasStopFailure() || isPaused()) return 'bad';

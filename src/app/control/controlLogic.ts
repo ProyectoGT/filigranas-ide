@@ -705,3 +705,8 @@ export function shortSha(sha: string | null | undefined): string {
   if (!sha) return 'sin commit';
   return sha.length > 12 ? sha.slice(0, 12) : sha;
 }
+
+/** Lo que espera a una persona: aprobaciones reservadas y efectos inciertos por reconciliar. */
+export function attentionActions<T extends Pick<ControlActionItem, 'status' | 'needsApproval'>>(actions: readonly T[]): T[] {
+  return actions.filter((a) => a.status === 'uncertain' || (a.status === 'reserved' && a.needsApproval));
+}

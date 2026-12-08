@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { test } from 'node:test';
 import {
+  attentionActions,
   APPROVAL_TTL_MS,
   buildKillSwitchReport,
   classifyEnvironment,
@@ -322,6 +323,17 @@ test('H4.9 supervisión: deriva encargos, paso actual y motivo real de bloqueo',
     { step: 'staging', operation: 'dokploy.deploy_staging', actionId: 2, status: 'reserved', headSha: 'abc', observed: null, needsApproval: true, enabled: true },
   ]);
   assert.equal(step?.step, 'staging');
+});
+
+test('H4 avisos: cuentan aprobaciones y efectos inciertos, y la pausa visible es la del backend', () => {
+  const action = (status: 'reserved' | 'uncertain' | 'running' | 'succeeded', needsApproval: boolean) => ({ status, needsApproval });
+  const waiting = [action('reserved', true), action('uncertain', false)];
+  assert.deepEqual(attentionActions([...waiting, action('reserved', false), action('running', true), action('succeeded', true)]), waiting);
+
+  // Ninguna vista vuelve a mostrar una pausa que solo exista en la interfaz.
+  for (const file of ['store.ts', 'components/BottomConsole.tsx', 'views/AjustesView.tsx', 'views/InicioView.tsx']) {
+    assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'src/app', file), 'utf8'), /autoPaused|toggleAutoPaused/i, file);
+  }
 });
 
 test('H4.9 invariantes de interfaz: gates cerrados sin control de apertura, cero !important y reduced-motion', () => {

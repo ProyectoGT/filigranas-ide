@@ -20,6 +20,7 @@ import {
 import { normalizeAppError, safeIpc, type TypedAppError } from '../ipcTyped';
 import {
   APPROVAL_TTL_MS,
+  attentionActions,
   buildKillSwitchReport,
   computeApprovalFingerprint,
   deriveEncargosFallback,
@@ -97,6 +98,9 @@ const initialState: ControlState = {
 };
 
 const [controlState, setControlState] = createStore<ControlState>(initialState);
+
+export const pendingAttention = () => attentionActions(controlState.actions);
+export const globallyPaused = () => controlState.automationStatus?.globalPaused === true;
 
 let refreshSeq = 0;
 let backendListsActions = false;
@@ -265,6 +269,7 @@ export const controlActions = {
     if (controlState.project === project) return;
     setControlState({
       project,
+      actions: [],
       selectedEncargoId: null,
       journeySteps: [],
       journeyError: null,
@@ -274,6 +279,35 @@ export const controlActions = {
     });
     if (controlState.open) {
       void controlActions.refresh(project);
+    } else {
+      refreshSeq += 1; // Descarta una carga en curso del proyecto anterior.
+      setControlState('loading', false);
+      void controlActions.refreshAttention();
+    }
+  },
+
+  /** Lectura ligera para los avisos con el panel cerrado: sin comprobar la salud de las integraciones. */
+  async refreshAttention(): Promise<void> {
+    const { project } = controlState;
+    const seq = refreshSeq;
+    const [statusRes, actRes] = await Promise.all([
+      safeIpc(() => automation.status(project)),
+      project ? safeIpc(() => integrations.actions(project)) : null,
+    ]);
+    if (seq !== refreshSeq || project !== controlState.project) return;
+    if (statusRes.ok) setControlState('automationStatus', statusRes.data);
+    if (actRes?.ok) {
+      setControlState('actions', actRes.data.map((a) => enrichActionItem(a as ControlActionItem, controlState.integrations)));
+    }
+  },
+
+  /** Botón «Pausar/Reanudar automatizaciones»: parar es inmediato; reanudar pide confirmación. */
+  togglePause(project: string | null) {
+    if (globallyPaused()) {
+      controlActions.open('killswitch', project);
+      controlActions.openResumeConfirm();
+    } else {
+      void controlActions.triggerEmergencyStop(project);
     }
   },
 

@@ -3,6 +3,7 @@ import { startCoordinatorJournal, startPermissionJournal } from '../permissionJo
 import { createVisibilityPoller } from '../ui/visibility';
 import { normalizeSessionMsg } from './domain/sessionProtocol';
 import { appActions, appState } from './store';
+import { controlActions } from './control/controlStore';
 import { hhmm } from './domain/formatters';
 import type { SessionStreamPayload } from './ipcTyped';
 
@@ -99,6 +100,7 @@ export async function startEventHub(): Promise<() => void> {
     });
     const unlistenTasks = await listen('tasks-changed', () => {
       void appActions.refreshTasks();
+      void controlActions.refreshAttention();
     });
     const unlistenSessions = await listen('sessions-changed', () => {
       void appActions.refreshSessions();
@@ -116,6 +118,7 @@ export async function startEventHub(): Promise<() => void> {
       if (paths.length) {
         void appActions.loadHome(paths, appState.activeProject);
       }
+      void controlActions.refreshAttention();
     },
     30_000,
   );
