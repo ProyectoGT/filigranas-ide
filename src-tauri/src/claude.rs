@@ -71,6 +71,15 @@ impl Drop for Proc {
     }
 }
 
+/// Un proceso vivo solo sirve si corre donde exige el encargo actual: el host (`None`) o
+/// exactamente esa microVM. Un Claude ya arrancado en el host nunca recibe un turno `sandbox`.
+fn can_reuse(current: Option<(&str, &str)>, wanted: Option<(&str, &str)>, busy: bool, same_options: bool) -> CmdResult<bool> {
+    if current != wanted {
+        return if busy { Err("sandbox_process_mismatch: la sesión tiene un turno en marcha en otro entorno; espera a que termine".into()) } else { Ok(false) };
+    }
+    Ok(busy || same_options)
+}
+
 struct PermissionRequest {
     session: i64,
     provider_id: String,
@@ -376,7 +385,9 @@ impl Claude {
         if let Some(p) = procs.get(&session.id) {
             let busy = state.tracker.get(session.id).running;
             let same_options = p.tools_version == crate::delegate::TOOLS_VERSION && p.pinned_model == pinned_model && (effort.is_none() || p.effort.as_deref() == effort);
-            if p.alive.load(Ordering::SeqCst) && (busy || same_options) {
+            let wanted = sandbox_rt.as_ref().map(|rt| (rt.runtime_id.as_str(), rt.external_id.as_str()));
+            let current = p.sandbox_runtime.as_ref().map(|(rid, external)| (rid.as_str(), external.as_str()));
+            if p.alive.load(Ordering::SeqCst) && can_reuse(current, wanted, busy, same_options)? {
                 return Ok(p.input.clone());
             }
         }
@@ -1361,6 +1372,18 @@ pub async fn session_close(app: AppHandle, id: i64) -> CmdResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn h4_live_host_process_is_never_reused_for_a_sandbox_turn() {
+        let vm = Some(("filigranas-a", "uuid-a"));
+        assert_eq!(can_reuse(None, vm, false, true), Ok(false));
+        assert!(can_reuse(None, vm, true, true).unwrap_err().starts_with("sandbox_process_mismatch"));
+        assert_eq!(can_reuse(vm, None, false, true), Ok(false));
+        assert_eq!(can_reuse(Some(("filigranas-a", "uuid-b")), vm, false, true), Ok(false));
+        assert_eq!(can_reuse(vm, vm, false, true), Ok(true));
+        assert_eq!(can_reuse(None, None, true, false), Ok(true));
+        assert_eq!(can_reuse(None, None, false, false), Ok(false));
+    }
 
     #[test]
     fn f34_direct_session_prompt_does_not_offer_delegation_it_cannot_use() {
