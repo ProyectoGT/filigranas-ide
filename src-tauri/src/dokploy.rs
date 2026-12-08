@@ -166,7 +166,6 @@ pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
             ("updated_at", "INTEGER NOT NULL DEFAULT 0"),
         ],
     )?;
-    let _ = migrate_legacy_tokens(conn);
     Ok(())
 }
 
@@ -452,8 +451,15 @@ fn collect_known_secrets_for_redaction(conn: &Connection, link_id: Option<i64>, 
 }
 
 /// Migra tokens Dokploy heredados de la tabla SQLite `settings` al llavero sin perderlos,
-/// eliminando el valor en claro de SQLite.
+/// eliminando el valor en claro de SQLite solo tras confirmar el guardado en el llavero.
 pub fn migrate_legacy_tokens(conn: &Connection) -> CmdResult<usize> {
+    migrate_legacy_tokens_with(conn, store_secret)
+}
+
+fn migrate_legacy_tokens_with<F>(conn: &Connection, mut store: F) -> CmdResult<usize>
+where
+    F: FnMut(&str, &str) -> CmdResult<()>,
+{
     let mut migrated = 0usize;
     let mut keys_to_migrate: Vec<(String, String)> = Vec::new();
     for key in LEGACY_TOKEN_SETTING_KEYS {
@@ -484,7 +490,7 @@ pub fn migrate_legacy_tokens(conn: &Connection) -> CmdResult<usize> {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("default");
         let sref = secret_ref_for_instance(inst_id);
-        store_secret(&sref, &value)?;
+        store(&sref, &value)?;
         conn.execute("DELETE FROM settings WHERE key = ?1", [&key])
             .map_err(err)?;
         migrated += 1;
@@ -5008,5 +5014,32 @@ mod tests {
         };
         let out_done = CAPABILITY.execute(&ctx, &call_done);
         assert!(matches!(out_done, Outcome::Succeeded(_)), "esperado Succeeded, obtenido: {out_done:?}");
+    }
+
+    #[test]
+    fn legacy_token_migration_is_outside_schema_tx_and_preserves_token_on_vault_failure() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        db::set_setting(&conn, "dokploy.api_token", "dk-preserve-me").unwrap();
+
+        // 1. migrate_h4 (esquema v8) no debe tocar el llavero ni borrar el token de SQLite.
+        migrate_h4(&conn).unwrap();
+        assert_eq!(db::get_setting(&conn, "dokploy.api_token").unwrap().as_deref(), Some("dk-preserve-me"));
+
+        // 2. Si el llavero falla, el token permanece intacto en SQLite (cero pérdida).
+        let fail = migrate_legacy_tokens_with(&conn, |_, _| Err("vault_locked".into()));
+        assert!(fail.is_err());
+        assert_eq!(db::get_setting(&conn, "dokploy.api_token").unwrap().as_deref(), Some("dk-preserve-me"));
+
+        // 3. Cuando el llavero acepta el guardado, se migra y se elimina de SQLite.
+        let mut saved = Vec::new();
+        let count = migrate_legacy_tokens_with(&conn, |sref, val| {
+            saved.push((sref.to_string(), val.to_string()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].1, "dk-preserve-me");
+        assert_eq!(db::get_setting(&conn, "dokploy.api_token").unwrap(), None);
     }
 }

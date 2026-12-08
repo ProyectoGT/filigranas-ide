@@ -77,6 +77,8 @@ mod work;
 mod writer_lease;
 #[cfg(test)]
 mod writer_admission_probe;
+#[cfg(test)]
+mod migracion_v8_tests;
 mod updates;
 
 use std::sync::Mutex;
@@ -226,6 +228,7 @@ pub fn run() {
             let db_path = data_dir.join("filigranas.db");
             let conn = db::open(&db_path)?;
             studio::extract_legacy_blobs(&conn, &data_dir).map_err(std::io::Error::other)?;
+            if let Err(error) = dokploy::migrate_legacy_tokens(&conn) { eprintln!("migración tokens Dokploy: {error}"); }
             if let Err(error) = browser::qa_runtime::recover(&conn) { eprintln!("recuperación Browser QA: {error}"); }
             let db_read = db::DbReadPool::new(db_path, 4);
             db::host_id(&conn)?;
