@@ -299,7 +299,9 @@ pub fn evaluate_admission(
         .optional()?
         .unwrap_or(false);
 
-    if req.kill_switch_active || policy_paused {
+    // El ajuste persistido manda: quien llama no puede declararlo inactivo.
+    let global_paused = crate::automation::is_global_paused(conn).unwrap_or(true);
+    if req.kill_switch_active || global_paused || policy_paused {
         return Ok(AdmissionDecision {
             admitted: false,
             status: "blocked_killswitch".into(),
@@ -451,6 +453,20 @@ pub fn evaluate_admission(
         }
     }
 
+    // 8. El último requisito: un runtime `sbx` propio del Encargo, no solo `sbx` instalado.
+    if isolation == "sandbox" {
+        if let Err(reason) = verified_sandbox(conn, req.encargo_id) {
+            return Ok(AdmissionDecision {
+                admitted: false,
+                status: "blocked_sandbox_runtime".into(),
+                reason: reason.into(),
+                intervention_required: false,
+                sandbox_blocked: true,
+                budget,
+            });
+        }
+    }
+
     Ok(AdmissionDecision {
         admitted: true,
         status: "admitted".into(),
@@ -463,6 +479,56 @@ pub fn evaluate_admission(
         sandbox_blocked: false,
         budget,
     })
+}
+
+/// Runtime `sbx` vinculado y verificado para el Encargo. Cerrado hasta incorporar
+/// `sandbox::verified_runtime` (H4.1): que `sbx` esté instalado no basta.
+fn verified_sandbox(_conn: &Connection, _encargo_id: i64) -> Result<(), &'static str> {
+    Err("sandbox_requerido: el encargo no tiene un runtime `sbx` vinculado y verificado")
+}
+
+/// Frontera de lanzamiento de proveedores (Claude, Codex y ACP) antes de crear el proceso.
+/// Una tarea cuyo último Encargo exige sandbox nunca se ejecuta en el host, tampoco tras
+/// cancelarlo: volver al host exige un Encargo nuevo admitido.
+pub fn check_host_launch(conn: &Connection, task_id: i64) -> CmdResult<()> {
+    let isolation: Option<String> = conn
+        .query_row("SELECT isolation_mode FROM engineering_envelopes WHERE task_id = ?1 ORDER BY id DESC LIMIT 1", [task_id], |r| r.get(0))
+        .optional()
+        .map_err(err)?;
+    if isolation.as_deref() == Some("sandbox") {
+        return Err("sandbox_requerido: este encargo solo puede ejecutarse dentro de Docker Sandboxes; no se inicia en el host".into());
+    }
+    Ok(())
+}
+
+/// Puerta común de las operaciones externas propuestas por Jev o el PM. Se evalúa al reservar
+/// y otra vez justo antes del efecto.
+pub fn admit_operation(conn: &Connection, project: &str, encargo_id: i64, provider: &str) -> CmdResult<()> {
+    if crate::automation::is_global_paused(conn)? {
+        return Err("automation_global_paused: las automatizaciones del perfil están pausadas".into());
+    }
+    if effective_jev_mode(conn, project) != "on" {
+        return Err("jev_not_active: Jev no está activo en este proyecto".into());
+    }
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT status, admission_status FROM engineering_envelopes WHERE id = ?1 AND project = ?2",
+            params![encargo_id, project],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    let (status, admitted) = row.ok_or("encargo no encontrado en este proyecto")?;
+    // Al Encargo que solo espera su sandbox se le permite crearlo, nada más.
+    let admitted = admitted == "admitted" || (admitted == "blocked_sandbox_runtime" && provider == "sandbox");
+    if !admitted || !matches!(status.as_str(), "prepared" | "dispatched") {
+        return Err(format!("encargo_not_admitted: el encargo #{encargo_id} no está admitido o ya no está activo"));
+    }
+    let budget = evaluate_budget(conn, project, Some(encargo_id), 0, None, DEFAULT_INTERVENTION_THRESHOLD_PCT).map_err(err)?;
+    if budget.budget_exceeded {
+        return Err("encargo_budget_exhausted: presupuesto aprobado agotado".into());
+    }
+    Ok(())
 }
 
 /// Aplica y persiste la decisión de admisión sobre `engineering_envelopes` y `encargo_events`.
@@ -687,6 +753,35 @@ mod tests {
     }
 
     #[test]
+    fn h4_persisted_kill_switch_blocks_admission_even_if_the_caller_denies_it() {
+        let (dir, conn) = test_db();
+        crate::automation::set_global_paused(&conn, true).unwrap();
+        let dec = evaluate_admission(&conn, &base_req(), &sandbox::evaluate_diagnostics(None, false)).unwrap();
+        assert_eq!(dec.status, "blocked_killswitch");
+        drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn h4_sandbox_encargo_never_launches_a_provider_on_the_host() {
+        let (dir, conn) = test_db();
+        conn.execute_batch("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(5,'/p','T','g','c','normal','low','ready');
+            INSERT INTO engineering_contracts(id,project,title) VALUES(1,'/p','T');
+            INSERT INTO engineering_revisions(id,contract_id,revision_no) VALUES(1,1,1);
+            INSERT INTO engineering_envelopes(id,project,revision_id,task_id,role,checkout_path,user_instruction,isolation_mode)
+              VALUES(1,'/p',1,5,'implementer','/p','x','sandbox');").unwrap();
+        for status in ["prepared", "cancelled"] {
+            conn.execute("UPDATE engineering_envelopes SET status=?1", [status]).unwrap();
+            let error = crate::tasks::validate_start(&conn, "/p", 5).unwrap_err();
+            assert!(error.starts_with("sandbox_requerido"), "{error}");
+        }
+        conn.execute("UPDATE engineering_envelopes SET isolation_mode='worktree'", []).unwrap();
+        crate::tasks::validate_start(&conn, "/p", 5).unwrap();
+        drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn h3_sandbox_isolation_is_fail_closed_even_when_docker_engine_exists() {
         let (dir, conn) = test_db();
         let mut req = base_req();
@@ -697,6 +792,10 @@ mod tests {
         assert_eq!(dec.status, "blocked_sbx");
         assert!(dec.sandbox_blocked);
         assert!(dec.reason.contains("sbx"));
+
+        // `sbx` instalado tampoco basta: falta el runtime vinculado y verificado del encargo.
+        let dec = evaluate_admission(&conn, &req, &sandbox::evaluate_diagnostics(Some("sbx 1.0".into()), false)).unwrap();
+        assert_eq!((dec.admitted, dec.status.as_str()), (false, "blocked_sandbox_runtime"));
 
         // En cambio, un encargo worktree sin sandbox sigue admitido normalmente.
         let wt_req = base_req();
