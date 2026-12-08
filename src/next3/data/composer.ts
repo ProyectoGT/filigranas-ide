@@ -83,10 +83,11 @@ export async function send(sid: string, parts: readonly InPart[], hooks: SlashHo
       appActions.appendTurn(target, { id: local, role: 'user', author: 'Tú', text: text || `[${attachments.length} adjunto(s)]`, timestamp: Date.now() });
       const num = Number(target);
       if (!Number.isFinite(num)) return { ok: true };
+      appActions.startStream(target);
       try {
         await ipcSessions.send(num, text, effort, null, attachments, appState.sessions[target]?.engine ?? 'claude', blocks.length ? blocks : null);
         return { ok: true };
-      } catch (e) { appActions.removeTurn(target, local); return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+      } catch (e) { appActions.finishStream(target); appActions.removeTurn(target, local); return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
     },
     onToast: (m) => appActions.pushToast(m, 'warn'),
   });

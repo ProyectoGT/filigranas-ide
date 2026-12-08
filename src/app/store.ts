@@ -648,10 +648,15 @@ export const appActions = {
     }
   },
 
+  startStream(sid: string) {
+    setAppState('streamingBySession', sid, true);
+    applyThemeToDocument();
+  },
+
   appendStreamDelta(sid: string, delta: string) {
     if (!delta) return;
     const existing = appState.turnsBySession[sid];
-    if (!existing || existing.length === 0 || !appState.streamingBySession[sid]) {
+    if (!existing || existing.length === 0 || !appState.streamingBySession[sid] || existing[existing.length - 1].role !== 'agent') {
       const nextTurn: StreamTurnItem = {
         id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         role: 'agent',

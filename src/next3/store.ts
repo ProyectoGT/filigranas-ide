@@ -121,7 +121,7 @@ export function createApp(api: FiligranasBackend) {
         });
         else if (e.type === 'messages') batch(() => {
           const list = e.messages, last = list[list.length - 1];
-          if (e.streaming && last?.role === 'agent') { setMsgs(e.sessionId, list.slice(0, -1)); setStreams(e.sessionId, last); }
+          if (e.streaming && last?.role === 'agent' && !last.permission) { setMsgs(e.sessionId, list.slice(0, -1)); setStreams(e.sessionId, last); }
           else { setMsgs(e.sessionId, list); setStreams(e.sessionId, undefined); }
         });
         else if (e.type === 'thread') {

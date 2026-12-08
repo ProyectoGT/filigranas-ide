@@ -227,8 +227,9 @@ export class RealBackend implements FiligranasBackend {
     appActions.appendTurn(sid, { id: `u-${Date.now()}`, role: 'user', author: 'Tú', text, timestamp: Date.now() });
     const num = Number(sid), s = appState.sessions[sid];
     if (!Number.isFinite(num) || !s) return;
+    appActions.startStream(sid);
     try { await ipcSessions.send(num, text, appState.effortBySession?.[sid] ?? 'Medio', null, [], s.engine, null); }
-    catch (err) { appActions.setSendError(sid, true); appActions.pushToast(String(err), 'error'); }
+    catch (err) { appActions.finishStream(sid); appActions.setSendError(sid, true); appActions.pushToast(String(err), 'error'); }
   }
   async respondPermission(messageId: string, allow: boolean, scope: 'once' | 'session' = 'once') {
     const [, sid, req] = messageId.split(':');
