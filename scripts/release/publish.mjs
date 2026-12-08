@@ -54,6 +54,18 @@ export function publishRelease({ info, files, notes, remote }) {
   if (digest(remote.download(channelTag, 'latest.json')) !== digest(manifest.bytes)) throw Error('Public channel download differs');
   return { tag, sha: info.sha, channel: info.channel, assets: files.length };
 }
+// Presentation stays separate from tags, signed packages and updater URLs.
+export function releasePresentation(info, pointer = false) {
+  const channel = info.channel === 'development' ? 'Development' : 'Stable';
+  return pointer ? {
+    name: `Actualizador · ${channel} (no es un instalador)`,
+    intro: '> **Uso interno del actualizador.** Esta release contiene únicamente el manifiesto del canal. Para instalar Filigranas, descarga un `.dmg` o `x64-setup.exe` desde una [release versionada](https://github.com/ProyectoGT/filigranas-ide/releases).',
+  } : {
+    name: `Filigranas ${info.version} · ${channel}`,
+    intro: (info.channel === 'development' ? '> **Versión de prueba · Development.** No es una versión estable. ' : '> **Versión estable · Stable.** ') +
+      'Descarga el `.dmg` de tu arquitectura (macOS) o `x64-setup.exe` (Windows x64) en Assets. Los archivos `.sig`, `.tar.gz` y JSON son recursos técnicos.',
+  };
+}
 export function githubRemote(info) {
   const repo = process.env.GITHUB_REPOSITORY;
   const gh = (args, options = {}) => execFileSync('gh', args, { maxBuffer: 256 * 1024 * 1024, ...options });
@@ -65,7 +77,7 @@ export function githubRemote(info) {
     guard: () => checkChannel(info, { releases: releases(), asset: jsonAsset, ancestor: (a, b) => execFileSync('git', ['merge-base', '--is-ancestor', a, b]) }),
     tag: tag => api(`git/matching-refs/tags/${tag}`).find(r => r.ref === `refs/tags/${tag}`),
     reserve: (tag, sha) => api('git/refs', { ref: `refs/tags/${tag}`, sha }),
-    create: (tag, sha, notes, draft) => api('releases', { tag_name: tag, target_commitish: sha, name: draft ? `Filigranas ${info.version}` : `Canal ${info.channel}`, body: notes, draft, prerelease: info.channel === 'development' || !draft, make_latest: 'false' }),
+    create: (tag, sha, notes, draft) => api('releases', { tag_name: tag, target_commitish: sha, name: releasePresentation(info, !draft).name, body: `${releasePresentation(info, !draft).intro}\n\n---\n\n${notes}`, draft, prerelease: info.channel === 'development' || !draft, make_latest: 'false' }),
     removeIncomplete: id => gh(['api', '--method', 'DELETE', `repos/${repo}/releases/assets/${id}`]),
     upload: (id, tag, file) => gh(['release', 'upload', tag, file.path, '--repo', repo]),
     publish: (id, channel) => gh(['api', '--method', 'PATCH', `repos/${repo}/releases/${id}`, '--input', '-'], { input: JSON.stringify({ draft: false, prerelease: channel === 'development', make_latest: channel === 'stable' ? 'true' : 'false' }) }),
