@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::time::Duration;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -17,6 +18,105 @@ use crate::{db, err, workspace::project_path, AppState, CmdResult};
 
 const MAX_IMAGES: usize = 40;
 const MAX_LOG_BYTES: usize = 64 * 1024;
+const PROCESS_OUTPUT_LIMIT: usize = 2 * 1024 * 1024;
+
+/// A process tree is a lifetime resource, including when its future is cancelled.
+/// This contains CLI children; the security boundary for agents remains the sbx microVM.
+struct ProcessTree {
+    #[cfg(unix)]
+    pid: i32,
+    #[cfg(windows)]
+    job: isize,
+}
+
+impl ProcessTree {
+    fn attach(child: &tokio::process::Child) -> std::io::Result<Self> {
+        #[cfg(unix)]
+        {
+            Ok(Self { pid: child.id().ok_or_else(|| std::io::Error::other("process exited"))? as i32 })
+        }
+        #[cfg(windows)]
+        unsafe {
+            use windows_sys::Win32::Foundation::CloseHandle;
+            use windows_sys::Win32::System::JobObjects::*;
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if job.is_null() { return Err(std::io::Error::last_os_error()); }
+            let mut limits: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let handle = child.raw_handle().ok_or_else(|| std::io::Error::other("process exited"));
+            let ok = SetInformationJobObject(job, JobObjectExtendedLimitInformation,
+                &limits as *const _ as *const _, std::mem::size_of_val(&limits) as u32) != 0
+                && handle.is_ok_and(|handle| AssignProcessToJobObject(job, handle) != 0);
+            if !ok {
+                let error = std::io::Error::last_os_error();
+                CloseHandle(job);
+                return Err(error);
+            }
+            Ok(Self { job: job as isize })
+        }
+    }
+}
+
+impl Drop for ProcessTree {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        unsafe { libc::kill(-self.pid, libc::SIGKILL); }
+        #[cfg(windows)]
+        unsafe { windows_sys::Win32::Foundation::CloseHandle(self.job as _); }
+    }
+}
+
+async fn capture(mut pipe: impl tokio::io::AsyncRead + Unpin) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let mut bytes = Vec::new();
+    let mut chunk = [0; 8192];
+    let mut overflow = false;
+    loop {
+        let count = pipe.read(&mut chunk).await?;
+        if count == 0 { break; }
+        let keep = count.min(PROCESS_OUTPUT_LIMIT.saturating_sub(bytes.len()));
+        bytes.extend_from_slice(&chunk[..keep]);
+        overflow |= keep < count;
+        // Continue draining after the cap: closing the pipe early can deadlock/kill the child.
+    }
+    if overflow { return Err(std::io::Error::other("process_output_limit")); }
+    Ok(bytes)
+}
+
+/// Bounded asynchronous subprocess shared with sbx. Timeout covers pipe EOF as well
+/// as the root process, so descendants retaining handles cannot hang the caller.
+pub(crate) async fn run_command(mut cmd: std::process::Command, timeout: Duration) -> CmdResult<std::process::Output> {
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    { use std::os::unix::process::CommandExt; cmd.process_group(0); }
+    let mut child = tokio::process::Command::from(cmd).kill_on_drop(true).spawn().map_err(err)?;
+    let tree = match ProcessTree::attach(&child) {
+        Ok(tree) => tree,
+        Err(error) => { let _ = child.kill().await; return Err(format!("process_containment_failed: {error}")); }
+    };
+    let out = child.stdout.take().ok_or("process_stdout_missing")?;
+    let stderr = child.stderr.take().ok_or("process_stderr_missing")?;
+    let out = tokio::spawn(capture(out));
+    let stderr = tokio::spawn(capture(stderr));
+    // Dropping JoinHandle detaches: retain abort handles for timeout/cancellation.
+    struct Readers(tokio::task::AbortHandle, tokio::task::AbortHandle);
+    impl Drop for Readers { fn drop(&mut self) { self.0.abort(); self.1.abort(); } }
+    let _readers = Readers(out.abort_handle(), stderr.abort_handle());
+    let result = tokio::time::timeout(timeout, async {
+        let status = child.wait().await.map_err(err)?;
+        let stdout = out.await.map_err(err)?.map_err(err)?;
+        let stderr = stderr.await.map_err(err)?.map_err(err)?;
+        Ok(std::process::Output { status, stdout, stderr })
+    }).await;
+    drop(tree);
+    match result {
+        Ok(result) => result,
+        Err(_) => {
+            let _ = child.kill().await;
+            Err(format!("process_timeout: {}ms", timeout.as_millis()))
+        }
+    }
+}
 const COMPOSE_CANDIDATES: &[&str] = &[
     "compose.yaml",
     "compose.yml",
@@ -109,11 +209,37 @@ fn detect_compose_files(project: &Path) -> Vec<String> {
         .collect()
 }
 
+/// Docker Desktop/WSL2 labels can contain the VM's drive mount instead of C:\\….
+/// Translate only documented drive layouts, never a basename or arbitrary WSL path.
+fn windows_drive_path(raw: &str) -> Option<String> {
+    let path = raw.replace('\\', "/");
+    let path = path.strip_prefix("//?/").unwrap_or(&path);
+    let drive = ["/run/desktop/mnt/host/", "/host_mnt/", "/mnt/"]
+        .iter().find_map(|prefix| path.strip_prefix(prefix));
+    let path = if let Some(tail) = drive {
+        let bytes = tail.as_bytes();
+        if bytes.len() < 2 || !bytes[0].is_ascii_alphabetic() || bytes[1] != b'/' { return None; }
+        format!("{}:/{}", &tail[..1], &tail[2..])
+    } else { path.to_string() };
+    let bytes = path.as_bytes();
+    if bytes.len() < 3 || !bytes[0].is_ascii_alphabetic() || &bytes[1..3] != b":/" { return None; }
+    if path.split('/').any(|part| matches!(part, "." | "..")) { return None; }
+    Some(path.trim_end_matches('/').to_ascii_lowercase())
+}
+
+fn compose_path_inside(raw: &str, project: &Path) -> bool {
+    if raw.is_empty() { return false; }
+    if let Some(project) = windows_drive_path(&project.to_string_lossy()) {
+        return windows_drive_path(raw).is_some_and(|path| path == project || path.starts_with(&(project + "/")));
+    }
+    canonical(Path::new(raw)).starts_with(project)
+}
+
 /// A qué corresponde un contenedor respecto al proyecto `project` (ruta
 /// canónica). `link`: proyecto al que se asoció a mano, si alguno.
 fn belongs(c: &Value, project: &Path, link: Option<&str>) -> Belongs {
     let labels = &c["Config"]["Labels"];
-    let inside = |raw: &str| !raw.is_empty() && canonical(Path::new(raw)).starts_with(project);
+    let inside = |raw: &str| compose_path_inside(raw, project);
     let working = labels["com.docker.compose.project.working_dir"].as_str();
     let files = labels["com.docker.compose.project.config_files"].as_str();
     if working.is_some() || files.is_some() {
@@ -270,22 +396,22 @@ fn failure(stderr: &str) -> (String, String) {
     }
 }
 
-fn run_docker_raw(args: &[&str]) -> Result<std::process::Output, (String, String)> {
+async fn run_docker_raw(args: &[&str]) -> Result<std::process::Output, (String, String)> {
     let mut cmd = crate::cli::command(program("docker"));
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(path) = login_path() {
         cmd.env("PATH", path);
     }
-    cmd.output().map_err(|_| {
+    run_command(cmd, Duration::from_secs(30)).await.map_err(|message| {
         (
-            "absent".to_string(),
-            "Docker no está instalado o no está en el PATH. Puedes seguir usando Servicios locales y el resto del IDE con normalidad.".to_string(),
+            if message.starts_with("process_timeout:") { "timeout" } else { "absent" }.to_string(),
+            format!("Docker no disponible: {message}. El resto del IDE sigue disponible."),
         )
     })
 }
 
-fn docker(args: &[&str]) -> Result<Vec<u8>, (String, String)> {
-    let out = run_docker_raw(args)?;
+async fn docker(args: &[&str]) -> Result<Vec<u8>, (String, String)> {
+    let out = run_docker_raw(args).await?;
     if out.status.success() {
         Ok(out.stdout)
     } else {
@@ -293,12 +419,12 @@ fn docker(args: &[&str]) -> Result<Vec<u8>, (String, String)> {
     }
 }
 
-fn detect_engine() -> Option<String> {
-    let server = docker(&["version", "--format", "{{.Server.Version}}"])
+async fn detect_engine() -> Option<String> {
+    let server = docker(&["version", "--format", "{{.Server.Version}}"]).await
         .ok()
         .map(|b| String::from_utf8_lossy(&b).trim().to_string())
         .filter(|s| !s.is_empty());
-    let compose = docker(&["compose", "version", "--short"])
+    let compose = docker(&["compose", "version", "--short"]).await
         .ok()
         .map(|b| String::from_utf8_lossy(&b).trim().trim_start_matches('v').to_string())
         .filter(|s| !s.is_empty());
@@ -309,7 +435,7 @@ fn detect_engine() -> Option<String> {
     }
 }
 
-fn list(project: &Path, links: &HashMap<String, String>) -> View {
+async fn list(project: &Path, links: &HashMap<String, String>) -> View {
     let compose_files = detect_compose_files(project);
     let fail = |(status, message): (String, String)| View {
         status,
@@ -318,7 +444,7 @@ fn list(project: &Path, links: &HashMap<String, String>) -> View {
         ..Default::default()
     };
 
-    let ids = match docker(&["ps", "-a", "-q", "--no-trunc"]) {
+    let ids = match docker(&["ps", "-a", "-q", "--no-trunc"]).await {
         Ok(out) => String::from_utf8_lossy(&out).split_whitespace().map(str::to_string).collect::<Vec<_>>(),
         Err(e) => return fail(e),
     };
@@ -328,7 +454,7 @@ fn list(project: &Path, links: &HashMap<String, String>) -> View {
     } else {
         let mut args = vec!["inspect"];
         args.extend(ids.iter().map(String::as_str));
-        match docker(&args) {
+        match docker(&args).await {
             Ok(out) => match serde_json::from_slice::<Vec<Value>>(&out) {
                 Ok(inspect) => classify(&inspect, project, links),
                 Err(e) => return fail(("error".into(), format!("salida de docker inspect no válida: {e}"))),
@@ -337,9 +463,9 @@ fn list(project: &Path, links: &HashMap<String, String>) -> View {
         }
     };
 
-    view.engine = detect_engine();
+    view.engine = detect_engine().await;
 
-    if let Ok(out) = docker(&["images", "--format", "{{json .}}"]) {
+    if let Ok(out) = docker(&["images", "--format", "{{json .}}"]).await {
         view.images = parse_images(&out);
     }
 
@@ -353,7 +479,7 @@ fn list(project: &Path, links: &HashMap<String, String>) -> View {
     if !running_ids.is_empty() {
         let mut args = vec!["stats", "--no-stream", "--format", "{{json .}}"];
         args.extend(running_ids.iter().map(String::as_str));
-        if let Ok(out) = docker(&args) {
+        if let Ok(out) = docker(&args).await {
             view.stats = parse_stats(&out);
         }
     }
@@ -362,8 +488,8 @@ fn list(project: &Path, links: &HashMap<String, String>) -> View {
 }
 
 /// Comprueba que el contenedor pertenece al proyecto (Compose o vinculado manualmente).
-fn ensure_project_owns(id: &str, project: &Path, links: &HashMap<String, String>) -> CmdResult<()> {
-    let out = docker(&["inspect", id]).map_err(|(_, msg)| msg)?;
+async fn ensure_project_owns(id: &str, project: &Path, links: &HashMap<String, String>) -> CmdResult<()> {
+    let out = docker(&["inspect", id]).await.map_err(|(_, msg)| msg)?;
     let list: Vec<Value> = serde_json::from_slice(&out).map_err(|e| format!("respuesta de Docker no válida: {e}"))?;
     let Some(first) = list.first() else {
         return Err("No se encontró el contenedor en Docker.".into());
@@ -381,16 +507,12 @@ fn ensure_project_owns(id: &str, project: &Path, links: &HashMap<String, String>
 
 #[tauri::command]
 pub async fn containers_list(app: AppHandle, project: String) -> CmdResult<View> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let (path, links) = tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
-        let path = project_path(&conn, &project)?;
-        let links = db::container_links(&conn).map_err(err)?;
-        drop(conn);
-        Ok(list(&canonical(Path::new(&path)), &links))
-    })
-    .await
-    .map_err(err)?
+        Ok::<_, String>((project_path(&conn, &project)?, db::container_links(&conn).map_err(err)?))
+    }).await.map_err(err)??;
+    Ok(list(&canonical(Path::new(&path)), &links).await)
 }
 
 /// Asocia un contenedor suelto al proyecto (decisión explícita del usuario).
@@ -424,19 +546,15 @@ pub async fn container_action(app: AppHandle, project: String, id: String, actio
         "restart" => "restart",
         _ => return Err("acción de contenedor no permitida".into()),
     };
-    tauri::async_runtime::spawn_blocking(move || {
+    let (path, links) = tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
-        let path = project_path(&conn, &project)?;
-        let links = db::container_links(&conn).map_err(err)?;
-        drop(conn);
-        let project_canon = canonical(Path::new(&path));
-        ensure_project_owns(&id, &project_canon, &links)?;
-        docker(&[verb, &id]).map_err(|(_, msg)| msg)?;
-        Ok(())
-    })
-    .await
-    .map_err(err)?
+        Ok::<_, String>((project_path(&conn, &project)?, db::container_links(&conn).map_err(err)?))
+    }).await.map_err(err)??;
+    let project_canon = canonical(Path::new(&path));
+    ensure_project_owns(&id, &project_canon, &links).await?;
+    docker(&[verb, &id]).await.map_err(|(_, msg)| msg)?;
+    Ok(())
 }
 
 /// Lee las últimas líneas de registro de un contenedor del proyecto activo.
@@ -446,35 +564,31 @@ pub async fn container_logs(app: AppHandle, project: String, id: String, tail: O
         return Err("id de contenedor no válido".into());
     }
     let lines = tail.unwrap_or(150).clamp(1, 400).to_string();
-    tauri::async_runtime::spawn_blocking(move || {
+    let (path, links) = tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
-        let path = project_path(&conn, &project)?;
-        let links = db::container_links(&conn).map_err(err)?;
-        drop(conn);
-        let project_canon = canonical(Path::new(&path));
-        ensure_project_owns(&id, &project_canon, &links)?;
-        let out = run_docker_raw(&["logs", "--tail", &lines, "--timestamps", &id]).map_err(|(_, msg)| msg)?;
-        if !out.status.success() {
-            let (_, msg) = failure(&String::from_utf8_lossy(&out.stderr));
-            return Err(msg);
+        Ok::<_, String>((project_path(&conn, &project)?, db::container_links(&conn).map_err(err)?))
+    }).await.map_err(err)??;
+    let project_canon = canonical(Path::new(&path));
+    ensure_project_owns(&id, &project_canon, &links).await?;
+    let out = run_docker_raw(&["logs", "--tail", &lines, "--timestamps", &id]).await.map_err(|(_, msg)| msg)?;
+    if !out.status.success() {
+        let (_, msg) = failure(&String::from_utf8_lossy(&out.stderr));
+        return Err(msg);
+    }
+    let mut combined = String::new();
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if !stdout.is_empty() {
+        combined.push_str(&stdout);
+    }
+    if !stderr.is_empty() {
+        if !combined.is_empty() && !combined.ends_with('\n') {
+            combined.push('\n');
         }
-        let mut combined = String::new();
-        let stdout = String::from_utf8_lossy(&out.stdout);
-        let stderr = String::from_utf8_lossy(&out.stderr);
-        if !stdout.is_empty() {
-            combined.push_str(&stdout);
-        }
-        if !stderr.is_empty() {
-            if !combined.is_empty() && !combined.ends_with('\n') {
-                combined.push('\n');
-            }
-            combined.push_str(&stderr);
-        }
-        Ok(truncate_tail_utf8(&combined, MAX_LOG_BYTES))
-    })
-    .await
-    .map_err(err)?
+        combined.push_str(&stderr);
+    }
+    Ok(truncate_tail_utf8(&combined, MAX_LOG_BYTES))
 }
 
 #[cfg(test)]
@@ -534,6 +648,54 @@ mod tests {
     }
 
     #[test]
+    fn compose_windows_and_wsl2_paths_are_scoped_to_the_same_drive_directory() {
+        let project = Path::new(r"C:\Users\Me\Repo");
+        for raw in [r"c:\users\me\repo", "/mnt/c/Users/Me/Repo/compose.yml",
+            "/run/desktop/mnt/host/c/Users/Me/Repo", "/host_mnt/c/Users/Me/Repo/infra/compose.yml"] {
+            assert!(compose_path_inside(raw, project), "{raw}");
+        }
+        for raw in ["/mnt/d/Users/Me/Repo", "/mnt/c/Users/Me/Repo2", "/home/me/Repo",
+            "/mnt/c/Users/Me/Repo/../Other", r"C:\Users\Me\Repo2"] {
+            assert!(!compose_path_inside(raw, project), "{raw}");
+        }
+    }
+
+    #[test]
+    fn async_runner_enforces_deadline_including_descendant_pipes() {
+        tauri::async_runtime::block_on(async {
+            #[cfg(windows)]
+            let mut cmd = crate::cli::command("powershell.exe");
+            #[cfg(windows)]
+            cmd.args(["-NoProfile", "-NonInteractive", "-Command", "Start-Sleep -Seconds 10"]);
+            #[cfg(unix)]
+            let mut cmd = crate::cli::command("sh");
+            #[cfg(unix)]
+            cmd.args(["-c", "sleep 10 & wait"]);
+            let start = std::time::Instant::now();
+            let error = run_command(cmd, Duration::from_millis(250)).await.unwrap_err();
+            assert!(error.starts_with("process_timeout:"), "{error}");
+            assert!(start.elapsed() < Duration::from_secs(3));
+        });
+    }
+
+    #[test]
+    fn async_runner_caps_output_without_deadlocking_the_writer() {
+        tauri::async_runtime::block_on(async {
+            #[cfg(windows)]
+            let mut cmd = crate::cli::command("powershell.exe");
+            #[cfg(windows)]
+            cmd.args(["-NoProfile", "-NonInteractive", "-Command", "[Console]::Write(('x' * 2300000))"]);
+            #[cfg(unix)]
+            let mut cmd = crate::cli::command("sh");
+            #[cfg(unix)]
+            cmd.args(["-c", "head -c 2300000 /dev/zero"]);
+            // Plazo amplio: mide el tope de salida, no lo que tarda en arrancar PowerShell.
+            let error = run_command(cmd, Duration::from_secs(60)).await.unwrap_err();
+            assert!(error.contains("process_output_limit"), "{error}");
+        });
+    }
+
+    #[test]
     fn validates_container_ids_strictly() {
         assert!(valid_id("aaaaaaaaaaaa"));
         assert!(valid_id("0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"));
@@ -579,7 +741,7 @@ invalid json line
     #[ignore]
     fn real_containers() {
         let project = canonical(Path::new(&format!("{}/repositorios/Bitacola", std::env::var("HOME").unwrap())));
-        let view = list(&project, &HashMap::new());
+        let view = tauri::async_runtime::block_on(list(&project, &HashMap::new()));
         println!("{} · compose {:?} · sueltos sin asociar {}", view.status, view.compose.iter().map(|c| format!("{} {} {:?} {:?}", c.name, c.state, c.health, c.ports)).collect::<Vec<_>>(), view.unlinked.len());
         assert_eq!(view.status, "ok");
     }

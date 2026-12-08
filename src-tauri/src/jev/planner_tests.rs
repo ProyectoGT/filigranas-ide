@@ -30,6 +30,22 @@ fn oa_t01_typo_es_directa_con_un_agente() {
     assert!(p.rechazos.is_empty() && p.limitaciones.is_empty());
 }
 
+/// H4: Jev propone el recorrido con operaciones del runtime, sin producción y cerradas por defecto.
+#[test]
+fn h4_entrega_propone_operaciones_deshabilitadas_hasta_su_puerta() {
+    let i = intencion("implementa el cambio y despliega en staging", Some("entrega"), &["src/app.ts"]);
+    let p = planificar(&i, &entorno(), &sin_t1);
+    assert_eq!((p.receta.as_str(), p.riesgo), ("entrega_integrada", Riesgo::Critical));
+    let ops: Vec<&str> = p.encargos.iter().filter_map(|x| x.operacion.as_deref()).collect();
+    assert_eq!(ops, ["sandbox.create", "browser_qa.run", "github.ci", "dokploy.deploy_staging", "cloudflare.apply_dns", "cloudflare.verify"]);
+    assert!(p.encargos.iter().filter(|x| x.operacion.is_some()).all(|x| x.perfil.proveedor.is_none() && x.obligatoria));
+    assert!(p.encargos.iter().any(|x| x.rol == "builder") && p.encargos.iter().any(|x| x.rol == "reviewer" && x.depende == ["implementar"]));
+    assert!(p.decisiones.iter().filter(|d| d.kind == "D-OPS").all(|d| d.modo == "proponer"));
+    assert_eq!(p.limitaciones.iter().filter(|l| l.contains("deshabilitada para Jev")).count(), 6);
+    let abierto = Entorno { operaciones: vec!["github.ci".into()], ..entorno() };
+    assert_eq!(planificar(&i, &abierto, &sin_t1).limitaciones.iter().filter(|l| l.contains("deshabilitada para Jev")).count(), 5);
+}
+
 /// HALL-186 / OA-08: una pregunta nunca genera plan.
 #[test]
 fn una_pregunta_no_genera_plan() {

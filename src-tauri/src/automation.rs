@@ -7,6 +7,8 @@ use crate::{db, err, workspace, AppState, CmdResult};
 
 pub const MAX_REPAIRS_PER_INCIDENT: i64 = 3;
 pub const MAX_STAGING_DEPLOYS_PER_INCIDENT: i64 = 2;
+/// Intento inicial más una repetición por cada reparación posible.
+pub const MAX_ATTEMPTS_PER_OPERATION: i64 = 1 + MAX_REPAIRS_PER_INCIDENT;
 const GLOBAL_PAUSE_KEY: &str = "automation.global-paused";
 
 const KINDS: [&str; 3] = ["repair", "staging_deploy", "external_mutation"];
@@ -52,6 +54,19 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            revoked_at    INTEGER NOT NULL DEFAULT (unixepoch()),
            PRIMARY KEY(scope_kind, scope_value)
          );",
+    )
+}
+
+/// H4 v8: vincula la acción con su Encargo y hace única cada intención por incidente.
+pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
+    db::add_columns(
+        conn,
+        "automation_actions",
+        &[("encargo_id", "INTEGER"), ("operation", "TEXT"), ("idempotency_key", "TEXT")],
+    )?;
+    conn.execute_batch(
+        "CREATE UNIQUE INDEX IF NOT EXISTS automation_actions_idempotency
+           ON automation_actions(root_id, idempotency_key) WHERE idempotency_key IS NOT NULL;",
     )
 }
 
@@ -186,15 +201,64 @@ pub fn reserve_action(conn: &mut Connection, req: ReserveRequest, resolved_proje
     if !KINDS.contains(&req.kind.as_str()) {
         return Err("tipo de acción automática no válido".into());
     }
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+    let action = reserve_in_tx(&tx, &req, resolved_project)?;
+    tx.commit().map_err(err)?;
+    Ok(action)
+}
+
+/// Operación externa de un Encargo. `intent` es el hash de todo lo que define el efecto.
+pub struct OperationRef<'a> {
+    pub encargo_id: i64,
+    pub operation: &'a str,
+    pub intent: &'a str,
+}
+
+/// Como `reserve_action`, pero idempotente: si la última acción de la operación es esta misma
+/// intención y no falló ni se canceló, la devuelve sin reservar otra.
+pub fn reserve_operation(conn: &mut Connection, req: ReserveRequest, resolved_project: &str, op: &OperationRef) -> CmdResult<AutomationAction> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+    let latest: Option<(i64, String, String)> = tx
+        .query_row(
+            "SELECT id, idempotency_key, status FROM automation_actions WHERE encargo_id = ?1 AND operation = ?2 ORDER BY id DESC LIMIT 1",
+            params![op.encargo_id, op.operation],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    if let Some((id, key, status)) = latest {
+        if key.starts_with(op.intent) && !matches!(status.as_str(), "failed" | "cancelled") {
+            return read_action(&tx, id);
+        }
+    }
+    let (total, used): (i64, i64) = tx
+        .query_row(
+            "SELECT count(*), coalesce(sum(status != 'cancelled'), 0) FROM automation_actions WHERE encargo_id = ?1 AND operation = ?2",
+            params![op.encargo_id, op.operation],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .map_err(err)?;
+    if used >= MAX_ATTEMPTS_PER_OPERATION {
+        return Err(format!("automation_budget_exhausted: máximo {MAX_ATTEMPTS_PER_OPERATION} intentos de {} por encargo", op.operation));
+    }
+    let action = reserve_in_tx(&tx, &req, resolved_project)?;
+    tx.execute(
+        "UPDATE automation_actions SET encargo_id = ?2, operation = ?3, idempotency_key = ?4 WHERE id = ?1",
+        params![action.id, op.encargo_id, op.operation, format!("{}-{}", op.intent, total + 1)],
+    )
+    .map_err(err)?;
+    tx.commit().map_err(err)?;
+    Ok(action)
+}
+
+fn reserve_in_tx(tx: &Connection, req: &ReserveRequest, resolved_project: &str) -> CmdResult<AutomationAction> {
     let incident = req.incident_key.trim();
     let provider = req.provider.trim();
     let target = req.target_key.trim();
     if incident.is_empty() || provider.is_empty() || target.is_empty() || req.intent_json.trim().is_empty() {
         return Err("incidente, proveedor, target e intención son obligatorios".into());
     }
-
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
-    if is_global_paused(&tx)? {
+    if is_global_paused(tx)? {
         return Err("automation_global_paused: las automatizaciones del perfil están pausadas".into());
     }
     let revoked: Option<String> = tx
@@ -301,10 +365,7 @@ pub fn reserve_action(conn: &mut Connection, req: ReserveRequest, resolved_proje
         return Err(err(rusqlite::Error::SqliteFailure(code, None)));
     }
     inserted.map_err(err)?;
-    let id = tx.last_insert_rowid();
-    let action = read_action(&tx, id)?;
-    tx.commit().map_err(err)?;
-    Ok(action)
+    read_action(tx, tx.last_insert_rowid())
 }
 
 pub fn reconcile_action(conn: &Connection, action_id: i64, status: &str, observed: Option<&str>) -> CmdResult<AutomationAction> {
@@ -368,7 +429,7 @@ pub fn reconcile_action(conn: &Connection, action_id: i64, status: &str, observe
     read_action(conn, action_id)
 }
 
-fn read_action(conn: &Connection, id: i64) -> CmdResult<AutomationAction> {
+pub(crate) fn read_action(conn: &Connection, id: i64) -> CmdResult<AutomationAction> {
     conn.query_row(
         "SELECT id, root_id, kind, provider, target_key, head_sha, intent_json, status, observed, created_at, updated_at
          FROM automation_actions WHERE id = ?1",
@@ -457,18 +518,61 @@ pub fn automation_status(app: AppHandle, project: Option<String>) -> CmdResult<A
     status(&conn, project.as_deref())
 }
 
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct KillSwitchReport {
+    pub paused: bool,
+    pub results: Vec<crate::integrations::operations::StopResult>,
+}
+
+/// AU-05: persiste la pausa global y devuelve el informe estructurado por integración.
 #[tauri::command]
-pub fn automation_set_global_paused(app: AppHandle, paused: bool) -> CmdResult<bool> {
-    let state = app.state::<AppState>();
-    let conn = state.db.lock().map_err(err)?;
-    set_global_paused(&conn, paused)
+pub async fn automation_kill_switch(app: AppHandle, paused: bool) -> CmdResult<KillSwitchReport> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_global_paused(&*app.state::<AppState>().db.lock().map_err(err)?, paused)?;
+        let results = if paused {
+            crate::integrations::operations::stop_all(&app, None, "kill-switch global")
+        } else {
+            Vec::new()
+        };
+        Ok(KillSwitchReport { paused, results })
+    })
+    .await
+    .map_err(err)?
+}
+
+/// AU-05: primero persiste la pausa y después detiene todas las integraciones.
+#[tauri::command]
+pub async fn automation_set_global_paused(app: AppHandle, paused: bool) -> CmdResult<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_global_paused(&*app.state::<AppState>().db.lock().map_err(err)?, paused)?;
+        if paused {
+            let pending: Vec<_> = crate::integrations::operations::stop_all(&app, None, "kill-switch global")
+                .into_iter()
+                .filter_map(|r| r.error.map(|e| format!("{}: {e}", r.id)))
+                .collect();
+            if !pending.is_empty() {
+                return Err(format!("automation_stop_unconfirmed: la pausa está activa, pero no confirmaron la parada {}", pending.join("; ")));
+            }
+        }
+        Ok(paused)
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]
-pub fn automation_revoke(app: AppHandle, scope_kind: String, scope_value: String, reason: Option<String>) -> CmdResult<()> {
-    let state = app.state::<AppState>();
-    let conn = state.db.lock().map_err(err)?;
-    revoke_scope(&conn, &scope_kind, &scope_value, reason.as_deref().unwrap_or(""))
+pub async fn automation_revoke(app: AppHandle, scope_kind: String, scope_value: String, reason: Option<String>) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let reason = reason.unwrap_or_default();
+        revoke_scope(&*app.state::<AppState>().db.lock().map_err(err)?, &scope_kind, &scope_value, &reason)?;
+        if scope_kind == "provider" {
+            crate::integrations::operations::stop_all(&app, Some(scope_value.trim()), &reason);
+        }
+        Ok(())
+    })
+    .await
+    .map_err(err)?
 }
 
 #[tauri::command]

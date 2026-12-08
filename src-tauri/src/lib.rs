@@ -8,6 +8,8 @@ mod approval;
 mod attachments;
 #[cfg(all(debug_assertions, feature = "p0-acceptance"))]
 mod p0_acceptance;
+#[cfg(all(debug_assertions, feature = "cert-tool"))]
+mod cert_tool;
 mod autoapprove;
 mod automation;
 mod brain;
@@ -29,45 +31,46 @@ mod db;
 mod diag;
 mod delegate;
 mod routing;
-mod delivery_auto;
-mod design;
-mod design_components;
+mod delivery;
+pub(crate) use delivery::{delivery_auto, github, github_login, github_pr, health, larry, post_merge, pr};
 mod dokploy;
 mod engineering;
 mod engineering_evidence;
 mod engineering_flow;
 mod files;
 mod git;
-mod github;
-mod github_login;
-mod github_pr;
 mod handoff;
 mod handoff_tx;
-mod health;
 mod contexto;
 mod huella;
 mod registro;
 mod home;
 mod inbox;
+mod integrations;
 mod isolate;
 mod jev;
-mod larry;
 mod p5_process;
 mod paths;
 mod project_identity;
-mod post_merge;
-mod pr;
 mod pty;
 mod qa_policy;
 mod quota_policy;
+mod remote_app;
+mod remote_client;
+mod remote_host;
 mod remote_pairing;
+#[cfg(test)]
+mod remote_tests;
+mod remote_tls;
+mod runtime_daemon;
 mod rpc;
 mod runs;
 mod sandbox;
 #[cfg(test)]
 mod runtime_projection;
 mod services;
-mod studio_artifacts;
+mod studio;
+pub(crate) use studio::{artifacts as studio_artifacts, design};
 mod system_curl;
 mod skills;
 mod instructions;
@@ -83,6 +86,8 @@ mod work;
 mod writer_lease;
 #[cfg(test)]
 mod writer_admission_probe;
+#[cfg(test)]
+mod migracion_v8_tests;
 mod updates;
 
 use std::sync::Mutex;
@@ -197,6 +202,12 @@ fn lock_profile(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let mut context = tauri::generate_context!();
+    #[cfg(all(debug_assertions, feature = "cert-tool"))]
+    if cert_tool::before_run(&context) { return; }
+    if runtime_daemon::started_hidden() {
+        for window in &mut context.config_mut().app.windows { window.visible = false; }
+    }
     let builder = tauri::Builder::default();
     // macOS: ⌘Q pasa por la protección de archivos sin guardar (F09).
     #[cfg(target_os = "macos")]
@@ -207,22 +218,25 @@ pub fn run() {
         .manage(updates::Updates::default())
         .manage(updates::UpdateOperation::default())
         .manage(browser::Browsers::default())
-        .manage(remote_pairing::RemoteRuntime::default())
+        .manage(remote_app::RemoteRuntime::default())
+        .manage(remote_client::RemoteLinks::default())
+        .manage(runtime_daemon::Control::default())
         .on_menu_event(close_guard::on_menu)
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
-                if window.label() == "main" && close_guard::request(window.app_handle()) {
+                if window.label() == "main" && (runtime_daemon::keep_running(window) || close_guard::request(window.app_handle())) {
                     api.prevent_close();
                 }
             }
         })
         .setup(|app| {
+            app.manage(browser::QaRuntimes::default());
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             let profile_lock = match lock_profile(&data_dir) {
                 Ok(lock) => lock,
                 Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                    eprintln!("{error}");
+                    if !runtime_daemon::signal_running(&data_dir) { eprintln!("{error}"); }
                     app.handle().exit(0);
                     return Ok(());
                 }
@@ -230,6 +244,9 @@ pub fn run() {
             };
             let db_path = data_dir.join("filigranas.db");
             let conn = db::open(&db_path)?;
+            studio::extract_legacy_blobs(&conn, &data_dir).map_err(std::io::Error::other)?;
+            if let Err(error) = integrations::legacy_credentials::protect(&conn, &db_path) { eprintln!("credenciales heredadas: {error}"); }
+            if let Err(error) = browser::qa_runtime::recover(&conn) { eprintln!("recuperación Browser QA: {error}"); }
             let db_read = db::DbReadPool::new(db_path, 4);
             db::host_id(&conn)?;
             runs::recovery(&conn)?;
@@ -258,6 +275,10 @@ pub fn run() {
                 chat_gate: Default::default(),
             });
             runs::wake_queue(app.handle());
+            runtime_daemon::setup(app.handle());
+            remote_app::resume(app.handle());
+            #[cfg(all(debug_assertions, feature = "cert-tool"))]
+            cert_tool::start(app.handle());
             tools::start_auto(app.handle().clone());
             acp::start_reaper(app.handle().clone());
             if let Some(root) = root {
@@ -345,8 +366,11 @@ pub fn run() {
             design::design_send,
             studio_artifacts::studio_artifact_publish,
             studio_artifacts::studio_artifact_list,
+            studio_artifacts::studio_artifact_preview,
+            studio_artifacts::studio_artifact_review,
             studio_artifacts::studio_artifact_comment_add,
             studio_artifacts::studio_artifact_comment_list,
+            studio_artifacts::studio_artifact_send_feedback,
             git_ops::git_fetch,
             git_ops::git_pull,
             git_ops::git_push,
@@ -389,8 +413,14 @@ pub fn run() {
             browser::browser_bookmark_remove,
             browser::browser_history_clear,
             browser::browser_qa_execute,
+            browser::qa_runtime::browser_qa_start,
+            browser::qa_runtime::browser_qa_command,
+            browser::qa_runtime::browser_qa_stop,
+            browser::qa_runtime::browser_qa_finish,
+            browser::qa_runtime::browser_qa_capabilities,
             qa_policy::qa_session_open,
             qa_policy::qa_mutation_grant,
+            qa_policy::qa_public_origin_grant,
             qa_policy::qa_session_control,
             qa_policy::qa_authorize_action,
             files::list_dir,
@@ -420,6 +450,9 @@ pub fn run() {
             sandbox::sandbox_exec,
             sandbox::sandbox_stop,
             sandbox::sandbox_remove,
+            sandbox::sandbox_reconcile,
+            sandbox::sandbox_bind,
+            sandbox::sandbox_export_diff,
             sandbox::sandbox_create,
             sandbox::sandbox_list,
             codex::coordinator_open,
@@ -467,11 +500,20 @@ pub fn run() {
             inbox::inbox_delete,
             inbox::inbox_promote_to_task,
             automation::automation_status,
+            automation::automation_kill_switch,
             automation::automation_set_global_paused,
             automation::automation_revoke,
             automation::automation_cancel_incident,
             automation::automation_reserve,
             automation::automation_reconcile,
+            integrations::operations::integrations_status,
+            integrations::operations::integrations_set_jev,
+            integrations::operations::integrations_actions,
+            integrations::operations::integrations_journey,
+            integrations::operations::integrations_review,
+            integrations::operations::integrations_approve,
+            integrations::operations::integrations_resume,
+            integrations::operations::integrations_cancel,
             context_economy::context_compact,
             context_economy::context_compactions_list,
             handoff_tx::handoff_tx_request,
@@ -480,27 +522,63 @@ pub fn run() {
             cross_review::cross_review_comment_add,
             cross_review::cross_review_invalidate_head,
             cross_review::cross_review_list,
-            remote_pairing::remote_invite_create,
-            remote_pairing::remote_invite_accept,
+            remote_app::remote_invite_create,
+            remote_app::remote_device_revoke,
+            remote_app::remote_server_start,
+            remote_app::remote_server_stop,
+            remote_app::remote_server_status,
+            remote_client::remote_host_pair,
+            remote_client::remote_host_connect,
+            remote_client::remote_host_disconnect,
+            remote_client::remote_host_forget,
+            remote_client::remote_hosts_list,
+            remote_client::remote_host_call,
+            remote_client::remote_file_download,
+            remote_client::remote_file_upload,
+            runtime_daemon::runtime_status,
+            runtime_daemon::runtime_background,
+            runtime_daemon::runtime_stop,
+            remote_pairing::remote_terminal_policy,
             remote_pairing::remote_devices_list,
-            remote_pairing::remote_device_revoke,
-            remote_pairing::remote_lease_acquire,
             remote_pairing::remote_project_grant,
             remote_pairing::remote_project_revoke,
-            remote_pairing::remote_server_start,
-            remote_pairing::remote_server_stop,
-            remote_pairing::remote_server_status,
+            integrations::legacy_credentials::legacy_credentials_status,
+            dokploy::dokploy_instance_save,
+            dokploy::dokploy_instances_list,
+            dokploy::dokploy_instance_remove,
+            dokploy::dokploy_instance_test,
+            dokploy::dokploy_services_discover,
             dokploy::dokploy_link_save,
+            dokploy::dokploy_links_list,
+            dokploy::dokploy_link_remove,
+            dokploy::dokploy_env_upsert,
+            dokploy::dokploy_env_list,
+            dokploy::dokploy_env_delete,
+            dokploy::dokploy_env_sync,
             dokploy::dokploy_approval_grant,
             dokploy::dokploy_deploy_plan,
+            dokploy::dokploy_deploy_plan_coordinated,
             dokploy::dokploy_rollback_plan,
             dokploy::dokploy_deploy_execute,
             dokploy::dokploy_deploy_verify,
+            dokploy::dokploy_deploy_reconcile,
+            dokploy::dokploy_deploy_cancel,
+            dokploy::dokploy_deployments_list,
+            dokploy::dokploy_logs_fetch,
+            dokploy::dokploy_rollbacks_list,
+            dokploy::dokploy_failure_diagnose,
+            dokploy::dokploy_health_status,
+            dokploy::dokploy_revoke_all,
             cloudflare::cloudflare_zone_save,
+            cloudflare::cloudflare_connection_import,
+            cloudflare::cloudflare_domain_link,
+            cloudflare::cloudflare_zone_records,
+            cloudflare::cloudflare_domain_verify,
             cloudflare::cloudflare_zones_discover,
             cloudflare::cloudflare_zone_verify_tls,
             cloudflare::cloudflare_dns_plan_create,
             cloudflare::cloudflare_dns_plan_transition,
+            cloudflare::cloudflare_dns_plan_rollback,
             cloudflare::cloudflare_dns_plan_apply,
             cloudflare::cloudflare_dns_plan_reconcile,
             chat::chat_pm,
@@ -601,6 +679,7 @@ pub fn run() {
             admission::h3_budget_status,
             admission::h3_plan_quota_relay,
             admission::h3_runtime_supervision_snapshot,
+            admission::h3_encargos_list,
             contexto::context_manifests_list,
             services::services_list,
             services::service_save,
@@ -645,15 +724,18 @@ pub fn run() {
             engineering_evidence::engineering_accept_candidate,
             engineering_evidence::engineering_delivery_readiness,
         ]))
-        .build(tauri::generate_context!())
+        .build(context)
         .expect("error al iniciar Filigranas")
         .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = &event { runtime_daemon::show(app); }
             if let tauri::RunEvent::ExitRequested { api, .. } = &event {
                 if close_guard::request(app) {
                     api.prevent_exit();
                 }
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                browser::qa_runtime::shutdown(app);
                 diag::info("lifecycle", "iniciando cierre ordenado de recursos", serde_json::json!({}));
                 if let Some(state) = app.try_state::<AppState>() {
                     if let Ok(mut w) = state.watcher.lock() {
@@ -669,8 +751,11 @@ pub fn run() {
                     state.claude.shutdown();
                     state.codex.shutdown();
                 }
-                if let Some(remote) = app.try_state::<remote_pairing::RemoteRuntime>() {
+                if let Some(remote) = app.try_state::<remote_app::RemoteRuntime>() {
                     remote.shutdown();
+                }
+                if let Some(links) = app.try_state::<remote_client::RemoteLinks>() {
+                    links.shutdown();
                 }
             }
         });

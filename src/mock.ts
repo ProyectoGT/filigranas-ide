@@ -373,11 +373,27 @@ mockIPC(
       case 'automation_reserve':
       case 'automation_reconcile':
         throw new Error('automation_not_persisted_in_simulation');
+      case 'integrations_status':
+      case 'integrations_actions':
+      case 'integrations_journey':
+      case 'h3_encargos_list':
+        return [];
+      case 'automation_kill_switch':
+        return { paused: Boolean((args as Record<string, unknown> | undefined)?.paused), results: [] };
+      case 'integrations_set_jev':
+      case 'integrations_review':
+      case 'integrations_approve':
+      case 'integrations_resume':
+      case 'integrations_cancel':
+        throw new Error('integrations_not_available_in_simulation');
       case 'studio_artifact_list':
       case 'studio_artifact_comment_list':
         return [];
       case 'studio_artifact_publish':
+      case 'studio_artifact_preview':
+      case 'studio_artifact_review':
       case 'studio_artifact_comment_add':
+      case 'studio_artifact_send_feedback':
         throw new Error('studio_artifacts_not_persisted_in_simulation');
       case 'quota_classify_error':
         return 'protocol_error';
@@ -496,11 +512,17 @@ mockIPC(
       case 'cross_review_comment_add':
         throw new Error('e2_state_not_persisted_in_simulation');
       case 'remote_devices_list':
+      case 'remote_hosts_list':
         return [];
+      case 'remote_terminal_policy':
+        return false;
+      case 'runtime_status':
+        return { background: false, windowVisible: true, pid: 0, active: [] };
       case 'remote_invite_create':
         return {
           id: 1,
           code: 'PAIR-DEMO-1234',
+          link: 'filigranas-remote:demo',
           hostId: 'sim-host',
           hostFingerprint: 'fp-sim-abcdef0123456789',
           expiresAt: Math.floor(Date.now() / 1000) + 300,
@@ -530,19 +552,73 @@ mockIPC(
         };
       }
       case 'remote_server_status':
-        return { running: false, addr: null };
+        return { running: false, addr: null, connected: [] };
+      case 'legacy_credentials_status':
+        return { affected: [], pending: [] };
+      case 'dokploy_instances_list':
+      case 'dokploy_links_list':
+      case 'dokploy_env_list':
+      case 'dokploy_deployments_list':
+      case 'dokploy_rollbacks_list':
+        return [];
+      case 'dokploy_health_status':
+        return {
+          provider: 'dokploy',
+          status: 'unconfigured',
+          instancesConfigured: 0,
+          instancesConnected: 0,
+          globalPaused: false,
+          providerRevoked: false,
+          capabilities: {
+            version: null,
+            supportsApplications: true,
+            supportsCompose: true,
+            supportsRollbackEndpoint: true,
+            supportsCancelDeployment: true,
+            supportsSaveEnvironment: true,
+            supportsDeploymentLogs: true,
+            supportsImmutableSha: true,
+            granularPermissionsKnown: false,
+          },
+        };
       case 'remote_server_start':
       case 'remote_server_stop':
       case 'remote_project_grant':
       case 'remote_project_revoke':
-      case 'remote_invite_accept':
       case 'remote_device_revoke':
-      case 'remote_lease_acquire':
+      case 'remote_host_pair':
+      case 'remote_host_connect':
+      case 'remote_host_disconnect':
+      case 'remote_host_forget':
+      case 'remote_host_call':
+      case 'remote_file_download':
+      case 'remote_file_upload':
+      case 'runtime_background':
+      case 'runtime_stop':
+      case 'dokploy_instance_save':
+      case 'dokploy_instance_remove':
+      case 'dokploy_instance_test':
+      case 'dokploy_services_discover':
+      case 'dokploy_link_remove':
+      case 'dokploy_env_upsert':
+      case 'dokploy_env_delete':
+      case 'dokploy_env_sync':
       case 'dokploy_approval_grant':
       case 'dokploy_deploy_plan':
+      case 'dokploy_deploy_plan_coordinated':
       case 'dokploy_rollback_plan':
       case 'dokploy_deploy_execute':
       case 'dokploy_deploy_verify':
+      case 'dokploy_deploy_reconcile':
+      case 'dokploy_deploy_cancel':
+      case 'dokploy_logs_fetch':
+      case 'dokploy_failure_diagnose':
+      case 'dokploy_revoke_all':
+      case 'cloudflare_connection_import':
+      case 'cloudflare_zone_records':
+      case 'cloudflare_domain_link':
+      case 'cloudflare_domain_verify':
+      case 'cloudflare_dns_plan_rollback':
       case 'cloudflare_zones_discover':
       case 'cloudflare_zone_verify_tls':
       case 'cloudflare_dns_plan_create':
@@ -551,7 +627,16 @@ mockIPC(
       case 'cloudflare_dns_plan_reconcile':
       case 'qa_mutation_grant':
       case 'browser_qa_execute':
+      case 'browser_qa_start':
+      case 'qa_public_origin_grant':
+      case 'browser_qa_command':
+      case 'browser_qa_finish':
+      case 'browser_qa_stop':
+      case 'browser_qa_capabilities':
       case 'sandbox_exec':
+      case 'sandbox_bind':
+      case 'sandbox_reconcile':
+      case 'sandbox_export_diff':
       case 'sandbox_stop':
       case 'sandbox_remove':
       case 'quota_wait_complete':

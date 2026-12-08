@@ -153,7 +153,6 @@ export interface AppState {
   consoleDrawer: ConsoleDrawerId;
   pulsoOpen: boolean;
   halt: boolean;
-  autoPaused: boolean;
   autoComp: boolean;
   composition: CompositionId;
   objectivePolicy: ObjectivePolicy;
@@ -284,7 +283,6 @@ function createInitialState(): AppState {
     consoleDrawer: null,
     pulsoOpen: false,
     halt: false,
-    autoPaused: false,
     autoComp: storage?.getItem('e3.auto') !== '0',
     composition: 'conversacion',
     objectivePolicy: { autonomia: 1, rigor: 1, capacidad: 2, presupuesto: 1 },
@@ -1247,10 +1245,6 @@ export const appActions = {
       this.pushToast('Efectos reanudados', 'ok');
     }
     applyThemeToDocument();
-  },
-
-  toggleAutoPaused() {
-    setAppState('autoPaused', (prev) => !prev);
   },
 
   toggleAutoComp() {

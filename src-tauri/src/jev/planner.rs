@@ -74,6 +74,8 @@ pub struct Entorno {
     pub presupuesto_tokens: Option<u64>,
     /// Umbral de coste de la política del proyecto; 0 = `UMBRAL_COSTE_TOKENS`.
     pub umbral_coste_tokens: u64,
+    /// Operaciones externas habilitadas para Jev en el proyecto (puerta superada y permiso del usuario).
+    pub operaciones: Vec<String>,
 }
 
 /// Umbral de coste por defecto por intención (tokens estimados) a partir del cual
@@ -102,6 +104,8 @@ pub struct EncargoPlan {
     pub obligatoria: bool,
     /// Instancias en paralelo permitidas por la receta (solo lectura).
     pub paralelo_max: u8,
+    /// La ejecuta el runtime por su contrato; no consume agente ni proveedor.
+    pub operacion: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -154,7 +158,7 @@ pub fn riesgo_efectivo(i: &Intencion) -> (Riesgo, Vec<String>) {
             if !i.solo_lectura { calculado = calculado.max(Riesgo::High); motivos.push(format!("{ruta}: «{p}» → high")); }
         }
     }
-    if i.tipo.as_deref() == Some("despliegue") && !i.solo_lectura { calculado = calculado.max(Riesgo::Critical); motivos.push("despliegue → critical".into()); }
+    if matches!(i.tipo.as_deref(), Some("despliegue" | "entrega")) && !i.solo_lectura { calculado = calculado.max(Riesgo::Critical); motivos.push("despliegue → critical".into()); }
     let efectivo = i.riesgo_percibido.map_or(calculado, |p| p.max(calculado));
     if i.riesgo_percibido.is_some_and(|p| p < calculado) {
         motivos.push(format!("el riesgo percibido {} no rebaja el calculado {}", i.riesgo_percibido.unwrap().as_str(), calculado.as_str()));
@@ -328,8 +332,8 @@ pub fn planificar(i: &Intencion, e: &Entorno, t1: &T1) -> Plan {
             encargos.push(EncargoPlan {
                 fase: f.id.clone(), rol, especializacion: es, perfil: Perfil { proveedor: None, nivel: Level::Medio, esfuerzo: "medium" },
                 depende, solo_lectura: f.solo_lectura || i.solo_lectura, independencia: f.independencia.clone(),
-                obligatoria: f.minimo_riesgo.is_some() || f.independencia.is_some() || f.requiere_aprobacion,
-                paralelo_max: if f.solo_lectura { f.paralelo_max.unwrap_or(1) } else { 1 },
+                obligatoria: f.minimo_riesgo.is_some() || f.independencia.is_some() || f.requiere_aprobacion || f.operacion.is_some(),
+                paralelo_max: if f.solo_lectura { f.paralelo_max.unwrap_or(1) } else { 1 }, operacion: f.operacion.clone(),
             });
         }
     }
@@ -337,14 +341,14 @@ pub fn planificar(i: &Intencion, e: &Entorno, t1: &T1) -> Plan {
     // Mínimos por riesgo (§9.3): garantías que ninguna petición elimina.
     let tiene_revisor = encargos.iter().any(|x| x.rol == "reviewer");
     if riesgo >= Riesgo::High && !tiene_revisor && !i.pregunta && !i.solo_lectura {
-        let autor = encargos.last().map(|x| x.fase.clone()).into_iter().collect();
+        let autor = encargos.iter().rfind(|x| x.operacion.is_none()).map(|x| x.fase.clone()).into_iter().collect();
         encargos.push(EncargoPlan { fase: "revisar".into(), rol: "reviewer".into(), especializacion: espec.clone(),
-            perfil: Perfil { proveedor: None, nivel: Level::Fuerte, esfuerzo: "high" }, depende: autor, solo_lectura: true, obligatoria: true, paralelo_max: 1,
+            perfil: Perfil { proveedor: None, nivel: Level::Fuerte, esfuerzo: "high" }, depende: autor, solo_lectura: true, obligatoria: true, paralelo_max: 1, operacion: None,
             independencia: Some(if riesgo == Riesgo::Critical { "goldfish" } else { "proveedor_distinto" }.into()) });
     }
     if riesgo == Riesgo::Critical && !i.pregunta {
         encargos.insert(0, EncargoPlan { fase: "planificacion_critica".into(), rol: "architect".into(), especializacion: espec.clone(),
-            perfil: Perfil { proveedor: None, nivel: Level::Maximo, esfuerzo: "high" }, depende: vec![], solo_lectura: true, independencia: None, obligatoria: true, paralelo_max: 1 });
+            perfil: Perfil { proveedor: None, nivel: Level::Maximo, esfuerzo: "high" }, depende: vec![], solo_lectura: true, independencia: None, obligatoria: true, paralelo_max: 1, operacion: None });
         if let Some(r) = encargos.iter_mut().find(|x| x.rol == "reviewer") { r.independencia = Some("goldfish".into()); }
     }
     match i.peticiones.revision_independiente {
@@ -358,9 +362,9 @@ pub fn planificar(i: &Intencion, e: &Entorno, t1: &T1) -> Plan {
             if encargos.len() < antes { deuda.push("verificación o revisión retirada a petición: el gate la cuenta como «no ejecutada»".into()); }
         }
         Some(true) if !encargos.iter().any(|x| x.rol == "reviewer") => {
-            let autor = encargos.last().map(|x| x.fase.clone()).into_iter().collect();
+            let autor = encargos.iter().rfind(|x| x.operacion.is_none()).map(|x| x.fase.clone()).into_iter().collect();
             encargos.push(EncargoPlan { fase: "revisar".into(), rol: "reviewer".into(), especializacion: espec.clone(),
-                perfil: Perfil { proveedor: None, nivel: Level::Fuerte, esfuerzo: "high" }, depende: autor, solo_lectura: true, independencia: Some("proveedor_distinto".into()), obligatoria: false, paralelo_max: 1 });
+                perfil: Perfil { proveedor: None, nivel: Level::Fuerte, esfuerzo: "high" }, depende: autor, solo_lectura: true, independencia: Some("proveedor_distinto".into()), obligatoria: false, paralelo_max: 1, operacion: None });
         }
         _ => {}
     }
@@ -368,7 +372,7 @@ pub fn planificar(i: &Intencion, e: &Entorno, t1: &T1) -> Plan {
     // Regla anti-burocracia (OA-08): por encima del umbral de coste, como máximo
     // 1 + fases obligatorias. Dentro del umbral se aplica la receta sin consultar.
     let umbral = if e.umbral_coste_tokens == 0 { UMBRAL_COSTE_TOKENS } else { e.umbral_coste_tokens };
-    let estimar = |v: &[EncargoPlan]| v.iter().map(|x| estimacion_t0(perfil_t0(&x.rol, riesgo, i.tipo.as_deref()).0)).sum::<u64>();
+    let estimar = |v: &[EncargoPlan]| v.iter().filter(|x| x.operacion.is_none()).map(|x| estimacion_t0(perfil_t0(&x.rol, riesgo, i.tipo.as_deref()).0)).sum::<u64>();
     let obligatorias = encargos.iter().filter(|x| x.obligatoria).count();
     let tope = 1 + obligatorias;
     if encargos.len() > tope && estimar(&encargos) > umbral {
@@ -385,6 +389,14 @@ pub fn planificar(i: &Intencion, e: &Entorno, t1: &T1) -> Plan {
     {
         let mut prov_autor: Option<String> = None;
         for x in encargos.iter_mut() {
+            // Jev solo propone la operación: `admission` y `automation` deciden y el runtime la ejecuta.
+            if let Some(op) = &x.operacion {
+                let lista = e.operaciones.contains(op);
+                if !lista { limitaciones.push(format!("{op}: deshabilitada para Jev hasta superar su puerta y tener permiso en el proyecto")); }
+                decisiones.push(dec("D-OPS", "proponer", json!({"fase": x.fase, "operacion": op, "habilitada": lista}), json!([]),
+                    format!("fase {} de la receta {}", x.fase, receta.id), vec!["la ejecuta el runtime tras la admisión".into()]));
+                continue;
+            }
             let (nivel, esfuerzo) = perfil_t0(&x.rol, riesgo, i.tipo.as_deref());
             let excluir = if x.independencia.as_deref() == Some("proveedor_distinto") || (x.rol == "reviewer" && riesgo >= Riesgo::High) { prov_autor.as_deref() } else { None };
             let (p, d) = proveedor(i, e, &x.rol, excluir);

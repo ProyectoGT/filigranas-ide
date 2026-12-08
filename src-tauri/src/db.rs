@@ -73,10 +73,69 @@ impl DbReadPool {
 /// v5 (H1 Inc. 1, fusionado en main @ 66ea54a): índices iniciales y tablas preliminares.
 /// v6 (H1 / G-OA1 / HALL-036): contrato completo OA §3 (`jev_decisions`, `context_manifests`, `jev_pins`,
 ///     `brain_entries.regla`, `sessions.role_v2`, `sessions.especializacion`) e índices críticos.
-pub(crate) const SCHEMA_VERSION: i64 = 7;
+/// v7 (H3): Encargo, presupuesto, resultados y señales de Jev.
+/// v8 (H4): pasos aditivos de cada integración en `integrations/migrations.rs`.
+pub(crate) const SCHEMA_VERSION: i64 = 8;
 
 fn schema_error(message: impl Into<String>) -> rusqlite::Error {
     rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA), Some(message.into()))
+}
+
+/// Crea un archivo nuevo que solo puede leer el usuario.
+pub(crate) fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)] {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let file = options.open(path)?;
+    if let Err(error) = restrict_to_user(path) {
+        crate::diag::warn("db.backup", "no se pudieron restringir los permisos", serde_json::json!({ "error": error.to_string() }));
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+pub(crate) fn restrict_to_user(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+
+/// Sin herencia: usuario actual, SYSTEM y Administradores.
+#[cfg(windows)]
+pub(crate) fn restrict_to_user(path: &Path) -> std::io::Result<()> {
+    use std::{io::Error, os::windows::ffi::OsStrExt, ptr::null_mut};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, LocalFree},
+        Security::{Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
+            GetTokenInformation, SetFileSecurityW, TokenUser, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER},
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // `buffer` (alineado) contiene el SID al que apunta TOKEN_USER; las cadenas de LocalAlloc se liberan aquí.
+    unsafe {
+        let mut token = null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 { return Err(Error::last_os_error()); }
+        let mut buffer = [0u64; 32];
+        let mut len = 0;
+        let ok = GetTokenInformation(token, TokenUser, buffer.as_mut_ptr().cast(), size_of_val(&buffer) as u32, &mut len);
+        let error = Error::last_os_error();
+        CloseHandle(token);
+        if ok == 0 { return Err(error); }
+        let mut sid = null_mut();
+        if ConvertSidToStringSidW((*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut sid) == 0 { return Err(Error::last_os_error()); }
+        let chars = (0..).take_while(|&i| *sid.add(i) != 0).count();
+        let user = String::from_utf16_lossy(std::slice::from_raw_parts(sid, chars));
+        LocalFree(sid.cast());
+        let sddl: Vec<u16> = format!("D:P(A;;FA;;;{user})(A;;FA;;;SY)(A;;FA;;;BA)").encode_utf16().chain([0]).collect();
+        let mut descriptor = null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, null_mut()) == 0 { return Err(Error::last_os_error()); }
+        let ok = SetFileSecurityW(wide.as_ptr(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor);
+        let error = Error::last_os_error();
+        LocalFree(descriptor.cast());
+        if ok == 0 { Err(error) } else { Ok(()) }
+    }
 }
 
 /// Copia SQLite coherente, incluidos datos que solo están en WAL. Nunca copia el
@@ -84,13 +143,7 @@ fn schema_error(message: impl Into<String>) -> rusqlite::Error {
 pub(crate) fn backup_database_snapshot(conn: &Connection, path: &Path, label: &str) -> rusqlite::Result<()> {
     let name = path.file_name().ok_or_else(|| schema_error("ruta de base inválida"))?;
     let backup = path.with_file_name(format!("{}.{label}-{}.sqlite3", name.to_string_lossy(), uuid::Uuid::new_v4()));
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)] {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let file = options.open(&backup).map_err(|e| schema_error(format!("no se pudo reservar copia de seguridad: {e}")))?;
+    let file = create_private(&backup).map_err(|e| schema_error(format!("no se pudo reservar copia de seguridad: {e}")))?;
     let result = (|| {
         conn.execute("VACUUM main INTO ?1", [backup.to_string_lossy().as_ref()])?;
         file.sync_all().map_err(|e| schema_error(format!("no se pudo sincronizar copia: {e}")))?;
@@ -101,6 +154,7 @@ pub(crate) fn backup_database_snapshot(conn: &Connection, path: &Path, label: &s
             .and_then(|dir| dir.sync_all()).map_err(|e| schema_error(format!("no se pudo sincronizar directorio de copia: {e}")))?;
         Ok(())
     })();
+    drop(file);
     if result.is_err() { let _ = std::fs::remove_file(&backup); }
     result
 }
@@ -109,7 +163,7 @@ fn backup_before_migration(conn: &Connection, path: &Path) -> rusqlite::Result<(
     backup_database_snapshot(conn, path, &format!("pre-v{SCHEMA_VERSION}"))
 }
 
-fn check_integrity(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn check_integrity(conn: &Connection) -> rusqlite::Result<()> {
     let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     if integrity != "ok" { return Err(schema_error("integridad SQLite inválida; no se migró la base")); }
     if conn.prepare("PRAGMA foreign_key_check")?.exists([])? {
@@ -126,13 +180,14 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     if !(0..=SCHEMA_VERSION).contains(&version) {
         return Err(schema_error(format!("versión SQLite {version} no compatible (máximo {SCHEMA_VERSION})")));
     }
-    if version < SCHEMA_VERSION {
+    let needs_h4_completion = version == SCHEMA_VERSION && crate::integrations::migrations::needs_h4_completion(&conn)?;
+    if version < SCHEMA_VERSION || needs_h4_completion {
         check_integrity(&conn)?;
         let existing: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')", [], |r| r.get(0))?;
         if existing && path != Path::new(":memory:") { backup_before_migration(&conn, path)?; }
     }
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
-    if version < SCHEMA_VERSION {
+    if version < SCHEMA_VERSION || needs_h4_completion {
         let tx = conn.unchecked_transaction()?;
         if version == 0 { migrate_schema(&tx)?; }
         if version < 2 { crate::project_identity::migrate(&tx)?; }
@@ -164,8 +219,17 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             migrate_v6_oa_orchestration_and_indexes(&tx)?;
         }
         if version < 7 {
-            crate::diag::info("db.migrate", "ejecutando migración H3 v7", serde_json::json!({ "from": version, "to": SCHEMA_VERSION }));
+            crate::diag::info("db.migrate", "ejecutando migración H3 v7", serde_json::json!({ "from": version, "to": 7 }));
             migrate_v7_h3_agentic_engineering(&tx)?;
+        }
+        if version < 8 || needs_h4_completion {
+            crate::diag::info(
+                "db.migrate",
+                "ejecutando migración H4 v8",
+                serde_json::json!({ "from": version, "to": SCHEMA_VERSION, "completion": needs_h4_completion }),
+            );
+            crate::integrations::migrations::run(&tx)?;
+            crate::integrations::migrations::mark_h4_complete(&tx)?;
         }
         if let Err(e) = check_integrity(&tx) {
             crate::diag::warn("db.migrate", "fallo de integridad tras migración; revertido", serde_json::json!({ "error": e.to_string() }));
@@ -1177,6 +1241,131 @@ mod schema_tests {
     }
 
     #[test]
+    fn h4_v7_to_v8_is_backed_up_restorable_idempotent_and_atomic() {
+        let columns = |conn: &Connection| -> i64 {
+            conn.query_row("SELECT count(*) FROM pragma_table_info('automation_actions') WHERE name IN ('encargo_id','operation','idempotency_key')", [], |r| r.get(0)).unwrap()
+        };
+        let to_v7 = |conn: &Connection| conn.execute_batch("DROP INDEX automation_actions_idempotency;
+            ALTER TABLE automation_actions DROP COLUMN encargo_id;
+            ALTER TABLE automation_actions DROP COLUMN operation;
+            ALTER TABLE automation_actions DROP COLUMN idempotency_key;
+            PRAGMA user_version=7;").unwrap();
+        let f = Fixture::new();
+        let old = open(&f.db()).unwrap();
+        set_setting(&old, "h4_sentinel", "v7").unwrap();
+        old.execute_batch("INSERT INTO automation_roots(root_id,project,incident_key) VALUES('r','/p','i');
+            INSERT INTO automation_actions(root_id,kind,provider,target_key,intent_json) VALUES('r','repair','github','t','{}');").unwrap();
+        to_v7(&old);
+        drop(old);
+
+        let conn = open(&f.db()).unwrap();
+        assert_eq!((version(&conn), columns(&conn)), (8, 3));
+        crate::integrations::migrations::run(&conn).unwrap();
+        assert_eq!(conn.query_row("SELECT count(*) FROM automation_actions WHERE provider='github'", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
+        drop(conn);
+
+        // Reversión: la copia previa sigue siendo un perfil v7 completo y vuelve a migrar.
+        let backups = f.backups();
+        assert_eq!(backups.len(), 1);
+        let restored = f.0.join("restored.db");
+        std::fs::copy(&backups[0], &restored).unwrap();
+        let copy = Connection::open(&restored).unwrap();
+        assert_eq!((version(&copy), columns(&copy)), (7, 0));
+        assert_eq!(get_setting(&copy, "h4_sentinel").unwrap().as_deref(), Some("v7"));
+        drop(copy);
+        assert_eq!(version(&open(&restored).unwrap()), 8);
+
+        // Un fallo dentro de v8 deja el perfil en v7, sin columnas a medias.
+        let broken = f.0.join("broken.db");
+        let conn = open(&broken).unwrap();
+        to_v7(&conn);
+        conn.execute_batch("CREATE TABLE automation_actions_idempotency(sentinel TEXT);").unwrap();
+        drop(conn);
+        assert!(open(&broken).is_err());
+        let check = Connection::open(&broken).unwrap();
+        assert_eq!((version(&check), columns(&check)), (7, 0));
+    }
+
+    #[test]
+    fn h4_intermediate_v8_database_is_completed_atomically_with_backup_and_passes_kill_switch() {
+        let f = Fixture::new();
+        let conn = open(&f.db()).unwrap();
+        // Simula un perfil v8 intermedio: conserva `user_version = 8`, pero sin las tablas y
+        // columnas de Sandboxes, Dokploy y Remote, y con la marca anterior a Remote.
+        conn.execute_batch(
+            "DROP TABLE sandbox_ownership;
+             ALTER TABLE dokploy_deployments DROP COLUMN terminal_detected_at;
+             DROP INDEX remote_command_client_key;
+             ALTER TABLE remote_command_queue DROP COLUMN client_key;
+             DROP TABLE remote_hosts;
+             UPDATE settings SET value = 'v8-h4:automation,sandbox-v2,browser_qa,dokploy,cloudflare,studio'
+               WHERE key = 'db.h4_schema_rev';",
+        )
+        .unwrap();
+        assert_eq!(version(&conn), 8);
+        drop(conn);
+
+        // Al reabrir: detecta v8 incompleto, crea copia previa y completa DDL atómicamente.
+        let completed = open(&f.db()).unwrap();
+        assert_eq!(f.backups().len(), 1, "debe crear copia previa antes de completar v8");
+        assert_eq!(
+            get_setting(&completed, crate::integrations::migrations::H4_SCHEMA_REV_KEY).unwrap().as_deref(),
+            Some(crate::integrations::migrations::H4_SCHEMA_REV)
+        );
+        let has_sandbox_ownership: bool = completed
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sandbox_ownership')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let has_terminal_detected_at: bool = completed
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('dokploy_deployments') WHERE name='terminal_detected_at')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        completed.prepare("SELECT host_id, (SELECT client_key FROM remote_command_queue) FROM remote_hosts").expect("el esquema de Remote debe completarse");
+        assert!(has_sandbox_ownership, "sandbox_ownership debe completarse");
+        assert!(has_terminal_detected_at, "dokploy_deployments.terminal_detected_at debe completarse");
+
+        // Todas las integraciones registradas deben confirmar revoke_and_stop sin errores de esquema.
+        let db_mutex = std::sync::Mutex::new(completed);
+        let ctx = crate::integrations::Context::new(&db_mutex, None);
+        let caps: Vec<_> = crate::integrations::registry().collect();
+        let ids: Vec<_> = caps.iter().map(|cap| cap.id()).collect();
+        assert_eq!(ids, ["sandbox", "remote", "browser_qa", "github", "dokploy", "cloudflare"], "la parada global cubre las seis");
+        for cap in caps {
+            let res = cap.revoke_and_stop(&ctx, "verificación esquema v8");
+            assert!(res.is_ok(), "revoke_and_stop falló en {}: {:?}", cap.id(), res);
+        }
+        drop(db_mutex);
+
+        // Reabrir una segunda vez es idempotente y no crea copia adicional.
+        let _reopened = open(&f.db()).unwrap();
+        assert_eq!(f.backups().len(), 1, "reabrir v8 completo no debe crear copia extra");
+    }
+
+    #[test]
+    fn backup_database_snapshot_removes_partial_file_on_failure() {
+        let f = Fixture::new();
+        let conn = open(&f.db()).unwrap();
+        // VACUUM INTO falla siempre dentro de una transacción activa: comprueba que `drop(file)`
+        // permite borrar la copia vacía en Windows y Unix sin dejar huérfanos `.sqlite3`.
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let res = backup_database_snapshot(&conn, &f.db(), "fail-clean");
+        let _ = conn.execute_batch("ROLLBACK");
+        assert!(res.is_err());
+        let orphans: Vec<_> = std::fs::read_dir(&f.0)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".fail-clean-"))
+            .collect();
+        assert!(orphans.is_empty(), "no debe quedar ninguna copia parcial huérfana: {orphans:?}");
+    }
+
+    #[test]
     fn future_version_is_rejected_without_writing_or_creating_backup() {
         let f = Fixture::new();
         let old = Connection::open(f.db()).unwrap();
@@ -1418,7 +1607,7 @@ mod host_tests {
         // 2. Reabrir: migra atómicamente v6 -> v7 preservando todos los datos y creando backup pre-v7.
         let conn = open(&file).unwrap();
         let ver: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
-        assert_eq!(ver, 7);
+        assert_eq!(ver, SCHEMA_VERSION);
         assert_eq!(get_setting(&conn, "h3_sentinel").unwrap().as_deref(), Some("valor-previo-v6"));
         assert_eq!(super::session(&conn, session.id).unwrap().unwrap().provider_session, "prov-h3");
         let body: String = conn

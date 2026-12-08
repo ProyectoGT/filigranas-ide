@@ -271,6 +271,32 @@ pub fn evaluate_budget(
     })
 }
 
+/// Cuenta filas de gasto cuyo coste no se pudo medir (coste negativo o tokens > 0 con coste 0).
+/// El coste desconocido nunca cuenta como cero para ejecuciones automáticas.
+pub fn unmeasured_cost_entries(
+    conn: &Connection,
+    project: &str,
+    encargo_id: Option<i64>,
+) -> rusqlite::Result<i64> {
+    if let Some(eid) = encargo_id {
+        conn.query_row(
+            "SELECT COUNT(*) FROM budget_ledger
+             WHERE project = ?1 AND encargo_id = ?2
+               AND (cost_cents < 0 OR ((tokens_in > 0 OR tokens_out > 0) AND cost_cents <= 0))",
+            params![project, eid],
+            |r| r.get(0),
+        )
+    } else {
+        conn.query_row(
+            "SELECT COUNT(*) FROM budget_ledger
+             WHERE project = ?1
+               AND (cost_cents < 0 OR ((tokens_in > 0 OR tokens_out > 0) AND cost_cents <= 0))",
+            params![project],
+            |r| r.get(0),
+        )
+    }
+}
+
 /// Motor determinista de admisión del runtime (H3 / OA §5.3).
 /// Comprueba: kill-switch, política pausada/revocada, no escalada de permisos, riesgo crítico,
 /// aislamiento `sbx` fail-closed (sin fallback al host ni a Docker Engine), presupuesto y writer lease.
@@ -299,7 +325,9 @@ pub fn evaluate_admission(
         .optional()?
         .unwrap_or(false);
 
-    if req.kill_switch_active || policy_paused {
+    // El ajuste persistido manda: quien llama no puede declararlo inactivo.
+    let global_paused = crate::automation::is_global_paused(conn).unwrap_or(true);
+    if req.kill_switch_active || global_paused || policy_paused {
         return Ok(AdmissionDecision {
             admitted: false,
             status: "blocked_killswitch".into(),
@@ -388,13 +416,33 @@ pub fn evaluate_admission(
         });
     }
 
-    // 5. Presupuesto máximo aprobado (invariante duro: nunca se supera).
+    // 5. Presupuesto máximo aprobado (invariante duro: sin tope fijado, tope 0 o coste desconocido se bloquea).
+    if budget.max_budget_cents.is_none() {
+        return Ok(AdmissionDecision {
+            admitted: false,
+            status: "blocked_budget".into(),
+            reason: "encargo_budget_cap_required: se requiere fijar un tope de presupuesto (max_budget_cents) para ejecución automática; no se admite gasto sin límite.".into(),
+            intervention_required: true,
+            sandbox_blocked: false,
+            budget,
+        });
+    }
+    if req.estimated_cents < 0 || unmeasured_cost_entries(conn, &req.project, Some(req.encargo_id))? > 0 {
+        return Ok(AdmissionDecision {
+            admitted: false,
+            status: "blocked_budget".into(),
+            reason: "encargo_budget_cost_unknown: existe consumo o estimación con coste no medido; no cuenta como cero y bloquea la ejecución automática.".into(),
+            intervention_required: true,
+            sandbox_blocked: false,
+            budget,
+        });
+    }
     if budget.budget_exceeded {
         return Ok(AdmissionDecision {
             admitted: false,
             status: "blocked_budget".into(),
             reason: format!(
-                "Presupuesto agotado ({}¢ de {}¢). Ningún umbral permite superar el tope aprobado.",
+                "encargo_budget_exhausted: Presupuesto agotado ({}¢ de {}¢). Ningún umbral permite superar el tope aprobado.",
                 budget.spent_cents,
                 budget.max_budget_cents.unwrap_or(0)
             ),
@@ -451,6 +499,20 @@ pub fn evaluate_admission(
         }
     }
 
+    // 8. El último requisito: un runtime `sbx` propio del Encargo, no solo `sbx` instalado.
+    if isolation == "sandbox" {
+        if let Err(reason) = verified_sandbox(conn, req.encargo_id) {
+            return Ok(AdmissionDecision {
+                admitted: false,
+                status: "blocked_sandbox_runtime".into(),
+                reason,
+                intervention_required: false,
+                sandbox_blocked: true,
+                budget,
+            });
+        }
+    }
+
     Ok(AdmissionDecision {
         admitted: true,
         status: "admitted".into(),
@@ -463,6 +525,85 @@ pub fn evaluate_admission(
         sandbox_blocked: false,
         budget,
     })
+}
+
+/// Runtime `sbx` vinculado y verificado para el Encargo (H4.1 PR #160):
+/// exige runtime de proveedor `claude`, vinculado al encargo y fresco (<=30 s).
+fn verified_sandbox(conn: &Connection, encargo_id: i64) -> Result<(), String> {
+    crate::sandbox::verified_runtime_for_encargo(conn, encargo_id).map(|_| ())
+}
+
+/// Frontera de lanzamiento de proveedores (Claude, Codex y ACP) antes de crear el proceso.
+/// Una tarea cuyo último Encargo exige sandbox nunca se ejecuta en el host, tampoco tras
+/// cancelarlo: volver al host exige un Encargo nuevo admitido.
+pub fn check_host_launch(conn: &Connection, task_id: i64) -> CmdResult<()> {
+    if crate::sandbox::task_requires_sandbox(conn, task_id)? {
+        return Err("sandbox_requerido: este encargo solo puede ejecutarse dentro de Docker Sandboxes; no se inicia en el host".into());
+    }
+    Ok(())
+}
+
+/// Frontera de lanzamiento por proveedor: un encargo `sandbox` solo permite `claude`
+/// cuando existe un `sandbox::verified_runtime` fresco (<=30 s) vinculado a esa tarea y sesión.
+/// Codex, ACP o cualquier runtime ausente/caducado/ajeno fallan cerrados con `sandbox_requerido`.
+pub fn check_provider_launch(
+    conn: &Connection,
+    project: &str,
+    task_id: i64,
+    provider: &str,
+    session_id: Option<i64>,
+) -> CmdResult<()> {
+    if !crate::sandbox::task_requires_sandbox(conn, task_id)? {
+        return Ok(());
+    }
+    if provider != "claude" {
+        return Err("sandbox_requerido: este encargo exige Docker Sandboxes y solo claude tiene transporte sbx verificado; no se inicia en el host".into());
+    }
+    let Some(sid) = session_id else {
+        return Err("sandbox_requerido: falta sesión vinculada a un runtime sbx verificado".into());
+    };
+    let rt = crate::sandbox::verified_runtime(conn, project, task_id, sid)
+        .map_err(|e| format!("sandbox_requerido: {e}"))?;
+    if rt.provider != "claude" {
+        return Err("sandbox_requerido: el runtime sbx vinculado no corresponde al kit claude".into());
+    }
+    Ok(())
+}
+
+/// Puerta común de las operaciones externas propuestas por Jev o el PM. Se evalúa al reservar
+/// y otra vez justo antes del efecto.
+pub fn admit_operation(conn: &Connection, project: &str, encargo_id: i64, provider: &str) -> CmdResult<()> {
+    if crate::automation::is_global_paused(conn)? {
+        return Err("automation_global_paused: las automatizaciones del perfil están pausadas".into());
+    }
+    if effective_jev_mode(conn, project) != "on" {
+        return Err("jev_not_active: Jev no está activo en este proyecto".into());
+    }
+    let row: Option<(String, String)> = conn
+        .query_row(
+            "SELECT status, admission_status FROM engineering_envelopes WHERE id = ?1 AND project = ?2",
+            params![encargo_id, project],
+            |r| Ok((r.get(0)?, r.get(1)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    let (status, admitted) = row.ok_or("encargo no encontrado en este proyecto")?;
+    // Al Encargo que solo espera su sandbox se le permite crearlo, nada más.
+    let admitted = admitted == "admitted" || (admitted == "blocked_sandbox_runtime" && provider == "sandbox");
+    if !admitted || !matches!(status.as_str(), "prepared" | "dispatched") {
+        return Err(format!("encargo_not_admitted: el encargo #{encargo_id} no está admitido o ya no está activo"));
+    }
+    let budget = evaluate_budget(conn, project, Some(encargo_id), 0, None, DEFAULT_INTERVENTION_THRESHOLD_PCT).map_err(err)?;
+    if budget.max_budget_cents.is_none() {
+        return Err("encargo_budget_cap_required: se requiere fijar un tope de presupuesto (max_budget_cents) para ejecución automática".into());
+    }
+    if unmeasured_cost_entries(conn, project, Some(encargo_id)).map_err(err)? > 0 {
+        return Err("encargo_budget_cost_unknown: existe consumo con coste no medido; no cuenta como cero".into());
+    }
+    if budget.budget_exceeded {
+        return Err("encargo_budget_exhausted: presupuesto aprobado agotado".into());
+    }
+    Ok(())
 }
 
 /// Aplica y persiste la decisión de admisión sobre `engineering_envelopes` y `encargo_events`.
@@ -656,6 +797,59 @@ pub fn h3_runtime_supervision_snapshot(
     build_supervision_snapshot(&conn, &canon, diag).map_err(|e| err(e.to_string()))
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncargoListItem {
+    pub id: i64,
+    pub task_id: Option<i64>,
+    pub role: String,
+    pub recipe: String,
+    pub status: String,
+    pub admission_status: String,
+    pub admission_reason: String,
+    pub risk_profile: String,
+    pub isolation_mode: String,
+    pub user_instruction: String,
+    pub base_sha: Option<String>,
+    pub created_at: i64,
+}
+
+pub fn list_encargos(conn: &Connection, project: &str, limit: i64) -> rusqlite::Result<Vec<EncargoListItem>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, task_id, role, recipe, status, admission_status, admission_reason,
+                risk_profile, isolation_mode, user_instruction, base_sha, created_at
+         FROM engineering_envelopes
+         WHERE project = ?1
+         ORDER BY id DESC
+         LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![project, limit.clamp(1, 200)], |r| {
+        Ok(EncargoListItem {
+            id: r.get(0)?,
+            task_id: r.get(1)?,
+            role: r.get(2)?,
+            recipe: r.get(3)?,
+            status: r.get(4)?,
+            admission_status: r.get(5)?,
+            admission_reason: r.get(6)?,
+            risk_profile: r.get(7)?,
+            isolation_mode: r.get(8)?,
+            user_instruction: r.get(9)?,
+            base_sha: r.get(10)?,
+            created_at: r.get(11)?,
+        })
+    })?;
+    rows.collect()
+}
+
+#[tauri::command]
+pub fn h3_encargos_list(app: AppHandle, project: String, limit: Option<i64>) -> CmdResult<Vec<EncargoListItem>> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(|e| err(e.to_string()))?;
+    let canon = workspace::project_path(&conn, &project)?;
+    list_encargos(&conn, &canon, limit.unwrap_or(50)).map_err(|e| err(e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -687,6 +881,145 @@ mod tests {
     }
 
     #[test]
+    fn h4_persisted_kill_switch_blocks_admission_even_if_the_caller_denies_it() {
+        let (dir, conn) = test_db();
+        crate::automation::set_global_paused(&conn, true).unwrap();
+        let dec = evaluate_admission(&conn, &base_req(), &sandbox::evaluate_diagnostics(None, false)).unwrap();
+        assert_eq!(dec.status, "blocked_killswitch");
+        drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn h4_budget_requires_explicit_cap_rejects_zero_and_unknown_cost() {
+        let (dir, conn) = test_db();
+        let diag = sandbox::evaluate_diagnostics(None, false);
+
+        // 1. Sin tope fijado (`max_budget_cents: None` y sin política): bloqueado fail-closed.
+        let mut no_cap = base_req();
+        no_cap.max_budget_cents = None;
+        let dec_no_cap = evaluate_admission(&conn, &no_cap, &diag).unwrap();
+        assert!(!dec_no_cap.admitted);
+        assert_eq!(dec_no_cap.status, "blocked_budget");
+        assert!(dec_no_cap.reason.contains("encargo_budget_cap_required"), "{}", dec_no_cap.reason);
+
+        // 2. Tope 0: bloqueado (no permite gastar automáticamente).
+        let mut zero_cap = base_req();
+        zero_cap.max_budget_cents = Some(0);
+        zero_cap.estimated_cents = 0;
+        let dec_zero = evaluate_admission(&conn, &zero_cap, &diag).unwrap();
+        assert!(!dec_zero.admitted);
+        assert_eq!(dec_zero.status, "blocked_budget");
+        assert!(dec_zero.reason.contains("encargo_budget_exhausted"), "{}", dec_zero.reason);
+
+        // 3. Coste desconocido (tokens > 0 con cost_cents = 0): no cuenta como cero y bloquea.
+        record_budget_usage(
+            &conn,
+            &BudgetUsageEntry {
+                project: "/proj/demo".into(),
+                encargo_id: Some(1),
+                run_id: None,
+                provider: "claude".into(),
+                tokens_in: 1200,
+                tokens_cached: 0,
+                tokens_out: 400,
+                cost_cents: 0,
+                estimated_cents: 50,
+            },
+        )
+        .unwrap();
+        let dec_unknown = evaluate_admission(&conn, &base_req(), &diag).unwrap();
+        assert!(!dec_unknown.admitted);
+        assert_eq!(dec_unknown.status, "blocked_budget");
+        assert!(dec_unknown.reason.contains("encargo_budget_cost_unknown"), "{}", dec_unknown.reason);
+
+        drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn h4_sandbox_encargo_never_launches_a_provider_on_the_host() {
+        let (dir, conn) = test_db();
+        conn.execute_batch("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(5,'/p','T','g','c','normal','low','ready');
+            INSERT INTO engineering_contracts(id,project,title) VALUES(1,'/p','T');
+            INSERT INTO engineering_revisions(id,contract_id,revision_no) VALUES(1,1,1);
+            INSERT INTO engineering_envelopes(id,project,revision_id,task_id,role,checkout_path,user_instruction,isolation_mode)
+              VALUES(1,'/p',1,5,'implementer','/p','x','sandbox');").unwrap();
+        for status in ["prepared", "cancelled"] {
+            conn.execute("UPDATE engineering_envelopes SET status=?1", [status]).unwrap();
+            let error = crate::tasks::validate_start(&conn, "/p", 5).unwrap_err();
+            assert!(error.starts_with("sandbox_requerido"), "{error}");
+        }
+        conn.execute("UPDATE engineering_envelopes SET isolation_mode='worktree'", []).unwrap();
+        crate::tasks::validate_start(&conn, "/p", 5).unwrap();
+        drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn h4_sandbox_admission_and_provider_launch_require_fresh_claude_sbx_runtime_without_host_fallback() {
+        let (dir, conn) = test_db();
+        let host = db::host_id(&conn).unwrap();
+        let sha = "a".repeat(40);
+        conn.execute_batch(&format!(
+            "INSERT INTO projects(path) VALUES('/p');
+             INSERT INTO tasks(id, project, title, goal, criteria, priority, risk, status)
+               VALUES(5, '/p', 't', 'g', 'c', 'normal', 'low', 'ready');
+             INSERT INTO sessions(id, project, engine, name, provider_session)
+               VALUES(10, '/p', 'claude', 's10', 'ps10');
+             INSERT INTO sessions(id, project, engine, name, provider_session)
+               VALUES(11, '/p', 'claude', 's11', 'ps11');
+             INSERT INTO task_sessions(session_id, task_id) VALUES(10, 5), (11, 5);
+             INSERT INTO work_sessions(id, project, objective, branch, base_commit) VALUES(1, '/p', 'o', 'b', '{sha}');
+             INSERT INTO work_agents(session_id, work_id) VALUES(10, 1), (11, 1);
+             INSERT INTO engineering_contracts(id, project, title) VALUES(1, '/p', 'c');
+             INSERT INTO engineering_revisions(id, contract_id, revision_no, status) VALUES(1, 1, 1, 'approved');
+             INSERT INTO engineering_envelopes(id, project, revision_id, task_id, role, checkout_path, user_instruction, isolation_mode, status)
+               VALUES(1, '/p', 1, 5, 'implementer', '/p', 'i', 'sandbox', 'prepared');
+             INSERT INTO sandbox_environments(runtime_id, host_id, project, workspace_id, backend, status)
+               VALUES('sbx-claude-1', '{host}', '/p', 'ws:1', 'sbx', 'running');
+             INSERT INTO sandbox_ownership(runtime_id, host_id, project, workspace_id, guest_checkout, base_sha, guest_base_sha, external_id, task_id, session_id, provider, policy_verified, checked_at, retired, revoked, uncertain)
+               VALUES('sbx-claude-1', '{host}', '/p', 'ws:1', '/home/agent/ws', '{sha}', '{sha}', '42996df5-5b4c-4a33-a31c-c0d0c5769804', 5, 10, 'claude', 1, unixepoch(), 0, 0, 0);"
+        ))
+        .unwrap();
+
+        let mut req = base_req();
+        req.project = "/p".into();
+        req.checkout_path = "/p".into();
+        req.isolation_mode = "sandbox".into();
+        let diag = sandbox::evaluate_diagnostics(Some("v0.55.0".into()), false);
+
+        // 1. Con runtime claude fresco (<=30 s), evaluate_admission admite y check_provider_launch permite solo claude+sesión 10.
+        let ok_dec = evaluate_admission(&conn, &req, &diag).unwrap();
+        assert!(ok_dec.admitted, "{ok_dec:?}");
+        check_provider_launch(&conn, "/p", 5, "claude", Some(10)).unwrap();
+
+        // 2. Codex, ACP, host genérico y sesión ajena (11) SIEMPRE fallan cerrados con sandbox_requerido.
+        assert!(check_provider_launch(&conn, "/p", 5, "codex", Some(10)).unwrap_err().starts_with("sandbox_requerido"));
+        assert!(check_provider_launch(&conn, "/p", 5, "acp", Some(10)).unwrap_err().starts_with("sandbox_requerido"));
+        assert!(check_provider_launch(&conn, "/p", 5, "claude", Some(11)).unwrap_err().starts_with("sandbox_requerido"));
+        assert!(check_provider_launch(&conn, "/p", 5, "claude", None).unwrap_err().starts_with("sandbox_requerido"));
+        assert!(check_host_launch(&conn, 5).unwrap_err().starts_with("sandbox_requerido"));
+
+        // 3. Runtime caducado (>30 s): bloquea tanto admisión como lanzamiento de claude (sin fallback al host).
+        conn.execute("UPDATE sandbox_ownership SET checked_at = unixepoch() - 60 WHERE runtime_id = 'sbx-claude-1'", []).unwrap();
+        let stale_dec = evaluate_admission(&conn, &req, &diag).unwrap();
+        assert!(!stale_dec.admitted);
+        assert_eq!(stale_dec.status, "blocked_sandbox_runtime");
+        assert!(check_provider_launch(&conn, "/p", 5, "claude", Some(10)).unwrap_err().starts_with("sandbox_requerido"));
+
+        // 4. Runtime de kit `shell` (no `claude`): bloqueado.
+        conn.execute("UPDATE sandbox_ownership SET checked_at = unixepoch(), provider = 'shell' WHERE runtime_id = 'sbx-claude-1'", []).unwrap();
+        let shell_dec = evaluate_admission(&conn, &req, &diag).unwrap();
+        assert!(!shell_dec.admitted);
+        assert_eq!(shell_dec.status, "blocked_sandbox_runtime");
+        assert!(check_provider_launch(&conn, "/p", 5, "claude", Some(10)).unwrap_err().starts_with("sandbox_requerido"));
+
+        drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn h3_sandbox_isolation_is_fail_closed_even_when_docker_engine_exists() {
         let (dir, conn) = test_db();
         let mut req = base_req();
@@ -697,6 +1030,10 @@ mod tests {
         assert_eq!(dec.status, "blocked_sbx");
         assert!(dec.sandbox_blocked);
         assert!(dec.reason.contains("sbx"));
+
+        // `sbx` instalado tampoco basta: falta el runtime vinculado y verificado del encargo.
+        let dec = evaluate_admission(&conn, &req, &sandbox::evaluate_diagnostics(Some("sbx 1.0".into()), false)).unwrap();
+        assert_eq!((dec.admitted, dec.status.as_str()), (false, "blocked_sandbox_runtime"));
 
         // En cambio, un encargo worktree sin sandbox sigue admitido normalmente.
         let wt_req = base_req();

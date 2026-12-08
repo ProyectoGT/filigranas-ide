@@ -50,6 +50,23 @@ jobs:
           restore-keys: ci-v2-${{ matrix.os }}-rust-1.100.0-${{ hashFiles('src-tauri/Cargo.lock') }}-
       - name: Rust and Tauri tests
         run: cargo +1.100.0 test --locked --manifest-path src-tauri/Cargo.toml
+      # H4: WKWebView y llavero reales, en un llavero temporal y sin secretos.
+      - name: Native macOS probes
+        if: runner.os == 'macOS'
+        timeout-minutes: 15
+        env:
+          RUSTUP_TOOLCHAIN: 1.100.0
+        run: |
+          keychain="$RUNNER_TEMP/h4.keychain-db"
+          security create-keychain -p "" "$keychain"
+          trap 'security default-keychain -d user -s login.keychain-db; security list-keychains -d user -s login.keychain-db; security delete-keychain "$keychain"' EXIT
+          security unlock-keychain -p "" "$keychain"
+          security set-keychain-settings "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security default-keychain -d user -s "$keychain"
+          cargo test --locked --manifest-path src-tauri/Cargo.toml --lib real_os_vault_roundtrip -- --ignored --nocapture
+          node scripts/h4/ensayo.mjs sonda
+          node scripts/h4/ensayo.mjs probar-tokens
       - name: Clippy
         run: cargo +1.100.0 clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 

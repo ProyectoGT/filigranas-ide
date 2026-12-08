@@ -4,6 +4,7 @@
 // 03 QUÉ PODEMOS HACER AHORA (intención con modalidad sugerida + proyecto + Empezar + Crear proyecto)
 import { For, Show, createMemo, createSignal, type Component } from 'solid-js';
 import { appActions, appState } from '../store';
+import { controlActions, globallyPaused, pendingAttention } from '../control/controlStore';
 import { hace, hhmm } from '../domain/formatters';
 import { Icon } from '../components/Icons';
 
@@ -68,7 +69,7 @@ export const InicioView: Component = () => {
   const primaryRecent = createMemo(() => appState.recentSessions[0] ?? null);
   const otherRecents = createMemo(() => appState.recentSessions.slice(1, 4));
   const pendingPerms = createMemo(() => Object.values(appState.permissionsBySession).flat());
-  const totalAttention = createMemo(() => pendingPerms().length + appState.brainInferences.length);
+  const totalAttention = createMemo(() => pendingPerms().length + pendingAttention().length + appState.brainInferences.length);
   const proposedMode = createMemo(() => suggestMode(intent()));
 
   const openSession = (projectPath: string, sessionId: number | null) => {
@@ -245,11 +246,29 @@ export const InicioView: Component = () => {
               when={totalAttention() > 0}
               fallback={
                 <p style={{ margin: '0 0 8px', 'font-size': '12.5px', color: 'var(--amp-sub)' }}>
-                  Nada te espera. Los agentes pueden seguir solos.
+                  Nada te espera. {globallyPaused() ? 'Las automatizaciones están en pausa.' : 'Los agentes pueden seguir solos.'}
                 </p>
               }
             >
               <div class="stack-sm">
+                <For each={pendingAttention().slice(0, 4)}>
+                  {(action) => (
+                    <div class="attn-row">
+                      <span class="led dec" />
+                      <div class="attn-text">
+                        <strong>{action.status === 'uncertain' ? 'Reconciliar' : 'Aprobar'}: {action.effectLabel}</strong>
+                        <span class="muted">{action.targetKey}</span>
+                      </div>
+                      <button
+                        type="button"
+                        class="btn primary"
+                        onClick={() => controlActions.open(action.status === 'uncertain' ? 'killswitch' : 'aprobaciones', appState.activeProject)}
+                      >
+                        Revisar
+                      </button>
+                    </div>
+                  )}
+                </For>
                 <For each={pendingPerms().slice(0, 4)}>
                   {(perm) => (
                     <div class="attn-row">

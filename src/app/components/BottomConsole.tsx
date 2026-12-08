@@ -11,6 +11,7 @@ import { ImperativeHost } from '../../ui/components/StreamTurnList';
 import { ConsoleEquipoZone } from '../../ui/components/ConsoleEquipoZone';
 import { buildConsoleEquipoZone } from '../../ui/jevContracts';
 import { appActions, appState, type ObjectivePolicy } from '../store';
+import { controlActions, globallyPaused, pendingAttention } from '../control/controlStore';
 import { Icon, ProviderLogo } from './Icons';
 
 const POL_SPEC: Record<
@@ -148,6 +149,8 @@ export const BottomConsole: Component = () => {
       list.map((perm) => ({ sid, perm })),
     ),
   );
+
+  const waiting = () => pendingPermissions().length + pendingAttention().length;
 
   const problems = createMemo(() => {
     const out: { severity: 'warn' | 'error'; source: string; message: string }[] = [];
@@ -423,15 +426,15 @@ export const BottomConsole: Component = () => {
               <button
                 type="button"
                 class="btn sm"
-                onClick={() => appActions.toggleAutoPaused()}
+                onClick={() => controlActions.togglePause(appState.activeProject)}
               >
-                {appState.autoPaused ? 'Reanudar automatizaciones' : 'Pausar automatizaciones'}
+                {globallyPaused() ? 'Reanudar automatizaciones' : 'Pausar automatizaciones'}
               </button>
               <p class="muted" style={{ 'margin-top': '8px', 'font-size': '11px' }}>
                 {appState.halt
                   ? 'En pausa porque Detener está activo.'
-                  : appState.autoPaused
-                    ? 'Automatizaciones pausadas para este proyecto.'
+                  : globallyPaused()
+                    ? 'Pausa global activa en todos los proyectos.'
                     : 'Revisiones programadas y sincronización activas.'}
               </p>
             </section>
@@ -624,8 +627,8 @@ export const BottomConsole: Component = () => {
           </header>
           <div class="pz-lcd mono">
             <span>
-              {pendingPermissions().length > 0
-                ? `${pendingPermissions().length} TE ${pendingPermissions().length === 1 ? 'NECESITA' : 'NECESITAN'}`
+              {waiting() > 0
+                ? `${waiting()} TE ${waiting() === 1 ? 'NECESITA' : 'NECESITAN'}`
                 : 'NADA TE ESPERA'}
             </span>
             <span>
@@ -634,13 +637,34 @@ export const BottomConsole: Component = () => {
             </span>
           </div>
           <Show
-            when={pendingPermissions().length > 0}
+            when={waiting() > 0}
             fallback={
               <p class="muted" style={{ margin: '6px 0 10px', 'font-size': '12px' }}>
-                Nada necesita tu intervención. Los agentes pueden seguir solos.
+                Nada necesita tu intervención. {globallyPaused() ? 'Las automatizaciones están en pausa.' : 'Los agentes pueden seguir solos.'}
               </p>
             }
           >
+            <For each={pendingAttention()}>
+              {(action) => (
+                <div class="iv">
+                  <div style={{ flex: 1 }}>
+                    <span class="iv-k">{action.status === 'uncertain' ? 'RECONCILIA' : 'APRUEBA'} · {action.provider.toUpperCase()}</span>
+                    <b>{action.effectLabel}</b>
+                    <small>{action.targetKey}</small>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn-primary sm"
+                    onClick={() => {
+                      appActions.setPulsoOpen(false);
+                      controlActions.open(action.status === 'uncertain' ? 'killswitch' : 'aprobaciones', appState.activeProject);
+                    }}
+                  >
+                    Revisar
+                  </button>
+                </div>
+              )}
+            </For>
             <For each={pendingPermissions()}>
               {({ sid, perm }) => (
                 <div class="iv">
@@ -694,7 +718,7 @@ export const BottomConsole: Component = () => {
                 class={`ct-seg ${appState.consoleDrawer === 'proyecto' ? 'on' : ''}`}
                 onClick={() => appActions.toggleConsoleDrawer('proyecto')}
               >
-                {activeProjectName().toUpperCase()} · AUTO {appState.autoPaused ? 'PAUSA' : 'ACTIVAS'}
+                {activeProjectName().toUpperCase()} · AUTO {globallyPaused() ? 'PAUSA' : 'ACTIVAS'}
               </button>
               <span aria-hidden="true">▪</span>
               <button
@@ -713,14 +737,14 @@ export const BottomConsole: Component = () => {
             </Show>
             <button
               type="button"
-              class={`cn-attn ${pendingPermissions().length > 0 ? 'on' : ''}`}
+              class={`cn-attn ${waiting() > 0 ? 'on' : ''}`}
               onClick={() => appActions.togglePulso()}
               title="Pulso · ⌘."
             >
               <span class="lamp" aria-hidden="true" />
               <span>
-                {pendingPermissions().length > 0
-                  ? `${pendingPermissions().length} intervención${pendingPermissions().length > 1 ? 'es' : ''}`
+                {waiting() > 0
+                  ? `${waiting()} ${waiting() > 1 ? 'intervenciones' : 'intervención'}`
                   : 'Nada te espera'}
               </span>
             </button>
@@ -788,7 +812,7 @@ export const BottomConsole: Component = () => {
                 <i style={{ '--d': '0.95s', '--h': '0.95' }} />
               </span>
             </span>
-            <span class={`cz-auto ${appState.autoPaused ? 'off' : ''}`}>AUTO</span>
+            <span class={`cz-auto ${globallyPaused() ? 'off' : ''}`}>AUTO</span>
           </button>
 
           <button
@@ -835,7 +859,7 @@ export const BottomConsole: Component = () => {
           {/* ZONA DERECHA: PULSO (⌘.) */}
           <button
             type="button"
-            class={`cn-attn ${pendingPermissions().length > 0 ? 'on' : ''} ${problems().length > 0 ? 'alert' : ''}`}
+            class={`cn-attn ${waiting() > 0 ? 'on' : ''} ${problems().length > 0 ? 'alert' : ''}`}
             aria-haspopup="dialog"
             aria-expanded={appState.pulsoOpen}
             onClick={() => appActions.togglePulso()}
@@ -843,8 +867,8 @@ export const BottomConsole: Component = () => {
           >
             <span class="lamp" aria-hidden="true" />
             <span>
-              {pendingPermissions().length > 0
-                ? `${pendingPermissions().length} intervención${pendingPermissions().length > 1 ? 'es' : ''}`
+              {waiting() > 0
+                ? `${waiting()} ${waiting() > 1 ? 'intervenciones' : 'intervención'}`
                 : 'Nada te espera'}
             </span>
           </button>

@@ -40,7 +40,7 @@ pub fn evaluate(key: &str, timeout: u32, body: &Value) -> Result<Value, Failure>
     request(&format!("{ORIGIN}/v1/systemone"), true, key, timeout, Some(body))
 }
 
-fn ensure_tls_provider() {
+pub(crate) fn ensure_tls_provider() {
     static INIT: std::sync::Once = std::sync::Once::new();
     INIT.call_once(|| {
         let _ = rustls::crypto::ring::default_provider().install_default();

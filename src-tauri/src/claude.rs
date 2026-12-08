@@ -43,6 +43,7 @@ struct Proc {
     pinned_model: Option<String>,
     tools_version: i64,
     alive: Arc<AtomicBool>,
+    sandbox_runtime: Option<(String, String)>,
 }
 
 #[derive(Clone, Serialize)]
@@ -64,7 +65,19 @@ impl Drop for Proc {
         self.alive.store(false, Ordering::SeqCst);
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if let Some((rid, external_id)) = self.sandbox_runtime.take() {
+            let _ = crate::sandbox::terminate_sandbox_agent(&rid, &external_id);
+        }
     }
+}
+
+/// Un proceso vivo solo sirve si corre donde exige el encargo actual: el host (`None`) o
+/// exactamente esa microVM. Un Claude ya arrancado en el host nunca recibe un turno `sandbox`.
+fn can_reuse(current: Option<(&str, &str)>, wanted: Option<(&str, &str)>, busy: bool, same_options: bool) -> CmdResult<bool> {
+    if current != wanted {
+        return if busy { Err("sandbox_process_mismatch: la sesión tiene un turno en marcha en otro entorno; espera a que termine".into()) } else { Ok(false) };
+    }
+    Ok(busy || same_options)
 }
 
 struct PermissionRequest {
@@ -334,17 +347,47 @@ impl Claude {
     /// se reinicia reanudando la misma conversación.
     fn proc(&self, app: &AppHandle, session: &db::Session, effort: Option<&str>) -> CmdResult<Input> {
         let state = app.state::<AppState>();
-        let (pinned_model, is_pm, isolate) = {
+        let (pinned_model, is_pm, isolate, sandbox_rt, has_prior_sandbox_run) = {
             let conn = state.db.lock().map_err(err)?;
-            (claude_model(&conn, session.id)?, crate::chat::is_pm(&conn, session.id).map_err(err)?,
-                crate::capabilities::personal_config(&conn) != "all")
+            let pinned_model = claude_model(&conn, session.id)?;
+            let is_pm = crate::chat::is_pm(&conn, session.id).map_err(err)?;
+            let isolate = crate::capabilities::personal_config(&conn) != "all";
+            let linked_task = if is_pm { None } else { tasks::linked(&conn, session.id).map_err(err)? };
+            let requires_sandbox = linked_task
+                .map(|t| crate::sandbox::task_requires_sandbox(&conn, t))
+                .transpose()?
+                .unwrap_or(false);
+            let (sandbox_rt, has_prior_sandbox_run) = if requires_sandbox {
+                let task_id = linked_task.ok_or("sandbox_task_required")?;
+                let rt = crate::sandbox::verified_runtime(&conn, &session.project, task_id, session.id)?;
+                if rt.provider != "claude" {
+                    return Err("sandbox_provider_unsupported: solo el kit claude está certificado dentro de sbx".into());
+                }
+                let prior: bool = conn
+                    .query_row(
+                        "SELECT EXISTS(SELECT 1 FROM task_runs WHERE session_id = ?1 AND provider = 'claude' AND ended_ms IS NOT NULL)",
+                        [session.id],
+                        |r| r.get(0),
+                    )
+                    .map_err(err)?;
+                (Some(rt), prior)
+            } else {
+                (None, false)
+            };
+            (pinned_model, is_pm, isolate, sandbox_rt, has_prior_sandbox_run)
         };
+        if let Some(rt) = &sandbox_rt {
+            // Verificación viva fuera del mutex SQLite: sin fallback al host si `sbx` o la política derivaron.
+            crate::sandbox::probe_runtime(rt)?;
+        }
         let readonly = state.permissions.get(session.id) == crate::autoapprove::Mode::ReadOnly;
         let mut procs = self.procs.lock().map_err(err)?;
         if let Some(p) = procs.get(&session.id) {
             let busy = state.tracker.get(session.id).running;
             let same_options = p.tools_version == crate::delegate::TOOLS_VERSION && p.pinned_model == pinned_model && (effort.is_none() || p.effort.as_deref() == effort);
-            if p.alive.load(Ordering::SeqCst) && (busy || same_options) {
+            let wanted = sandbox_rt.as_ref().map(|rt| (rt.runtime_id.as_str(), rt.external_id.as_str()));
+            let current = p.sandbox_runtime.as_ref().map(|(rid, external)| (rid.as_str(), external.as_str()));
+            if p.alive.load(Ordering::SeqCst) && can_reuse(current, wanted, busy, same_options)? {
                 return Ok(p.input.clone());
             }
         }
@@ -357,52 +400,73 @@ impl Claude {
         } else {
             system_prompt(&session.name, is_subsession)
         };
-        let mut cmd = crate::cli::command(crate::cli::program("claude"));
-        cmd.args(["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--include-partial-messages"])
-            .args(["--permission-prompt-tool", "stdio", "--permission-mode", "default"])
-            .args(["--settings", r#"{"permissions":{"ask":["Bash","Edit","Write","MultiEdit","NotebookEdit"]}}"#])
-            .args([
-                "--disallowedTools",
-                if is_pm {
-                    "Bash,Edit,Write,MultiEdit,NotebookEdit,Read,Glob,Grep,LS,WebFetch,WebSearch,Agent,Task,TodoWrite"
-                } else if readonly {
-                    "Agent,Task,Bash,Edit,Write,MultiEdit,NotebookEdit"
-                } else {
-                    "Agent,Task"
-                },
-            ])
-            .args(["--append-system-prompt", &prompt]);
+        let mut claude_args: Vec<String> = vec![
+            "-p".into(), "--input-format".into(), "stream-json".into(), "--output-format".into(), "stream-json".into(),
+            "--verbose".into(), "--include-partial-messages".into(),
+            "--permission-prompt-tool".into(), "stdio".into(), "--permission-mode".into(), "default".into(),
+            "--settings".into(), r#"{"permissions":{"ask":["Bash","Edit","Write","MultiEdit","NotebookEdit"]}}"#.into(),
+            "--disallowedTools".into(),
+            if is_pm {
+                "Bash,Edit,Write,MultiEdit,NotebookEdit,Read,Glob,Grep,LS,WebFetch,WebSearch,Agent,Task,TodoWrite"
+            } else if readonly {
+                "Agent,Task,Bash,Edit,Write,MultiEdit,NotebookEdit"
+            } else {
+                "Agent,Task"
+            }.into(),
+            "--append-system-prompt".into(), prompt,
+        ];
         // H1 / S-OA5: cuando `personal_config != "all"` (valor por defecto), ninguna sesión
         // (tampoco el chat directo) hereda servidores MCP ni hooks personales de `~/.claude`,
         // ya que sus herramientas y hooks escaparían de la política `ask` de Filigranas.
-        if is_pm { cmd.args(["--tools", "", "--strict-mcp-config"]); }
-        else if readonly || isolate { cmd.arg("--strict-mcp-config"); }
-        if can_delegate {
-            cmd.args(["--mcp-config", r#"{"mcpServers":{"filigranas":{"type":"sdk","name":"filigranas"}}}"#]);
+        if is_pm {
+            claude_args.extend(["--tools".into(), "".into(), "--strict-mcp-config".into()]);
+        } else if readonly || isolate || sandbox_rt.is_some() {
+            claude_args.push("--strict-mcp-config".into());
         }
-        if isolate {
-            cmd.args(["--setting-sources", "project,local"]);
+        if can_delegate {
+            claude_args.extend(["--mcp-config".into(), r#"{"mcpServers":{"filigranas":{"type":"sdk","name":"filigranas"}}}"#.into()]);
+        }
+        if isolate || sandbox_rt.is_some() {
+            claude_args.extend(["--setting-sources".into(), "project,local".into()]);
             if is_pm || is_subsession {
-                cmd.arg("--disable-slash-commands");
+                claude_args.push("--disable-slash-commands".into());
             }
         }
-        if transcript(&session.provider_session).is_some() {
-            cmd.args(["--resume", &session.provider_session]);
+        let should_resume = if sandbox_rt.is_some() {
+            has_prior_sandbox_run
         } else {
-            cmd.args(["--session-id", &session.provider_session]);
+            transcript(&session.provider_session).is_some()
+        };
+        if should_resume {
+            claude_args.extend(["--resume".into(), session.provider_session.clone()]);
+        } else {
+            claude_args.extend(["--session-id".into(), session.provider_session.clone()]);
         }
         // «auto»: sin --effort, Claude Code usa su nivel por defecto.
         if let Some(e) = effort.filter(|e| *e != "auto") {
-            cmd.args(["--effort", e]);
+            claude_args.extend(["--effort".into(), e.into()]);
         }
         if let Some(model) = &pinned_model {
-            cmd.args(["--model", model]);
+            claude_args.extend(["--model".into(), model.clone()]);
         }
-        cmd.current_dir(session.cwd()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
-        if let Some(path) = login_path() {
-            cmd.env("PATH", path);
-        }
-        let mut child = cmd.spawn().map_err(|e| format!("no se pudo arrancar claude ({e}); comprueba que Claude Code está instalado"))?;
+        let mut cmd = if let Some(rt) = &sandbox_rt {
+            crate::sandbox::claude_exec_command(rt, &claude_args)?
+        } else {
+            let mut host_cmd = crate::cli::command(crate::cli::program("claude"));
+            host_cmd.args(&claude_args).current_dir(session.cwd());
+            if let Some(path) = login_path() {
+                host_cmd.env("PATH", path);
+            }
+            host_cmd
+        };
+        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let mut child = cmd.spawn().map_err(|e| {
+            if sandbox_rt.is_some() {
+                format!("no se pudo arrancar claude dentro del sandbox sbx ({e}); sin fallback al host")
+            } else {
+                format!("no se pudo arrancar claude ({e}); comprueba que Claude Code está instalado")
+            }
+        })?;
         let stdout = child.stdout.take().ok_or("sin salida de claude")?;
         let stdin = Arc::new(Mutex::new(child.stdin.take().ok_or("sin entrada de claude")?));
         let alive = Arc::new(AtomicBool::new(true));
@@ -411,7 +475,12 @@ impl Claude {
         let active_run = run.clone();
         let catalog = self.models.clone();
         let (id, handle, pending, flag, input) = (session.id, app.clone(), self.pending.clone(), alive.clone(), stdin.clone());
-        let cwd = PathBuf::from(session.cwd());
+        let cwd = sandbox_rt
+            .as_ref()
+            .map(|rt| PathBuf::from(&rt.guest_checkout))
+            .unwrap_or_else(|| PathBuf::from(session.cwd()));
+        let sandbox_runtime = sandbox_rt.as_ref().map(|rt| (rt.runtime_id.clone(), rt.external_id.clone()));
+        let sandbox_rid = sandbox_rt.map(|rt| rt.runtime_id);
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
                 let Ok(line) = line else { break };
@@ -445,6 +514,22 @@ impl Claude {
                             } else if msg["subtype"] == "success" { "completed" } else { "cancelled" };
                             if let Ok(mut active) = active_run.lock() {
                                 *active = None;
+                            }
+                            if let Some(rid) = sandbox_rid.as_deref() {
+                                match crate::sandbox::export_diff_to_worktree(&handle, rid, false) {
+                                    Ok(export) => {
+                                        let _ = handle.emit("session", Event {
+                                            id,
+                                            msg: json!({ "type": "sandbox_diff_exported", "export": export }),
+                                        });
+                                    }
+                                    Err(error) => {
+                                        let _ = handle.emit("session", Event {
+                                            id,
+                                            msg: json!({ "type": "sandbox_diff_error", "runtimeId": rid, "error": error }),
+                                        });
+                                    }
+                                }
                             }
                             runs::record(&handle, |conn| {
                                 runs::result(conn,run,msg["result"].as_str(),(outcome!="completed").then(||msg.to_string()).as_deref()).map_err(err)?;
@@ -568,7 +653,7 @@ impl Claude {
         };
         write_line(&stdin, &json!({ "type": "control_request", "request_id": uuid::Uuid::new_v4().to_string(), "request": init_request }))?;
         let input = Input { stdin, run };
-        procs.insert(session.id, Proc { child, input: input.clone(), effort: effort.map(str::to_string), pinned_model, tools_version: crate::delegate::TOOLS_VERSION, alive });
+        procs.insert(session.id, Proc { child, input: input.clone(), effort: effort.map(str::to_string), pinned_model, tools_version: crate::delegate::TOOLS_VERSION, alive, sandbox_runtime });
         Ok(input)
     }
 }
@@ -1287,6 +1372,18 @@ pub async fn session_close(app: AppHandle, id: i64) -> CmdResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn h4_live_host_process_is_never_reused_for_a_sandbox_turn() {
+        let vm = Some(("filigranas-a", "uuid-a"));
+        assert_eq!(can_reuse(None, vm, false, true), Ok(false));
+        assert!(can_reuse(None, vm, true, true).unwrap_err().starts_with("sandbox_process_mismatch"));
+        assert_eq!(can_reuse(vm, None, false, true), Ok(false));
+        assert_eq!(can_reuse(Some(("filigranas-a", "uuid-b")), vm, false, true), Ok(false));
+        assert_eq!(can_reuse(vm, vm, false, true), Ok(true));
+        assert_eq!(can_reuse(None, None, true, false), Ok(true));
+        assert_eq!(can_reuse(None, None, false, false), Ok(false));
+    }
 
     #[test]
     fn f34_direct_session_prompt_does_not_offer_delegation_it_cannot_use() {

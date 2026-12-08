@@ -11,13 +11,13 @@ import {
 } from '../src/orderedComposer.ts';
 import { groupChatByTurns } from '../src/chatTurnCards.ts';
 
-test('QA-03: cursor guante SVG mantiene tamaño 24-32px, hotspot, overlay no intrusivo y respeta Calma/reduced-motion', () => {
-  assert.ok(QA_CURSOR_SIZE_PX >= 24 && QA_CURSOR_SIZE_PX <= 32);
+test('QA-03: cursor guante SVG mantiene tamaño 56px, puño marcado, hotspot, overlay no intrusivo y respeta Calma/reduced-motion', () => {
+  assert.ok(QA_CURSOR_SIZE_PX >= 48 && QA_CURSOR_SIZE_PX <= 64);
   const active = resolveQaCursorSpec('moving');
   assert.equal(active.visible, true);
   assert.equal(active.animated, true);
   assert.equal(active.pointerEvents, 'none');
-  assert.ok(active.svg.includes('<svg') && active.svg.includes('#1F2328'));
+  assert.ok(active.svg.includes('<svg') && active.svg.includes('#1F2328') && active.svg.includes('#303734'));
 
   // Calma y reduced-motion desactivan animación sin ocultar el cursor.
   assert.equal(resolveQaCursorSpec('moving', { calmMode: true }).animated, false);

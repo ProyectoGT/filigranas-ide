@@ -137,6 +137,12 @@ export type StudioArtifact = {
   workId: number | null;
   sessionId: number | null;
   runId: number | null;
+  originKind: string | null;
+  originRef: string | null;
+  parentArtifactId: number | null;
+  status: string;
+  reviewState: string;
+  approvedAt: number | null;
   previewCsp: string;
   iframeSandbox: string;
   createdAt: number;
@@ -146,7 +152,38 @@ export type StudioArtifactComment = {
   artifactId: number;
   regionJson: string | null;
   body: string;
+  author: string;
+  originSessionId: number | null;
+  captureSha256: string | null;
   createdAt: number;
+};
+export type StudioPreparedPreview = {
+  renderMode: 'html_interactive' | 'html_static' | 'svg' | 'image' | 'pdf' | 'markdown' | 'text' | 'diff' | 'code' | 'unsupported';
+  csp: string;
+  iframeSandbox: string;
+  htmlDocument: string | null;
+  contentUtf8: string | null;
+  contentBase64: string | null;
+  blockedThreats: string[];
+  implicitExecutionBlocked: boolean;
+};
+export type StudioArtifactPreview = {
+  artifact: StudioArtifact;
+  preview: StudioPreparedPreview;
+  verifiedSha256: boolean;
+};
+export type StudioReviewDispatch = {
+  comment: StudioArtifactComment;
+  artifactId: number;
+  logicalKey: string;
+  version: number;
+  sha256: string;
+  stableRef: string;
+  workId: number | null;
+  sessionId: number | null;
+  runId: number | null;
+  originKind: string | null;
+  originRef: string | null;
 };
 export const studioArtifacts = {
   publish: (input: {
@@ -154,17 +191,34 @@ export const studioArtifacts = {
     logicalKey: string;
     title: string;
     mime: string;
-    contentUtf8: string;
+    contentUtf8?: string;
+    contentBase64?: string | null;
     workId?: number | null;
     sessionId?: number | null;
     runId?: number | null;
+    originKind?: string | null;
+    originRef?: string | null;
+    parentArtifactId?: number | null;
   }) => invoke<StudioArtifact>('studio_artifact_publish', { input }),
   list: (project: string, logicalKey: string | null = null) =>
     invoke<StudioArtifact[]>('studio_artifact_list', { project, logicalKey }),
+  preview: (project: string, artifactId: number, interactive = false) =>
+    invoke<StudioArtifactPreview>('studio_artifact_preview', { project, artifactId, interactive }),
+  review: (project: string, artifactId: number, reviewState: 'draft' | 'approved' | 'changes_requested' | 'discarded', note: string | null = null) =>
+    invoke<StudioArtifact>('studio_artifact_review', { project, artifactId, reviewState, note }),
   addComment: (artifactId: number, body: string, regionJson: string | null = null) =>
     invoke<StudioArtifactComment>('studio_artifact_comment_add', { artifactId, regionJson, body }),
   listComments: (artifactId: number) =>
     invoke<StudioArtifactComment[]>('studio_artifact_comment_list', { artifactId }),
+  sendFeedback: (input: {
+    project: string;
+    artifactId: number;
+    regionJson?: string | null;
+    comment: string;
+    author?: string | null;
+    originSessionId?: number | null;
+    capturePngBase64?: string | null;
+  }) => invoke<StudioReviewDispatch>('studio_artifact_send_feedback', { input }),
 };
 
 export type QuotaReason =
@@ -223,16 +277,24 @@ export type SandboxEnvironment = {
   status: 'created' | 'running' | 'stopped' | 'removed' | 'failed';
   createdAt: number;
   updatedAt: number;
+  operation: string | null;
+  requiresReconciliation: boolean;
+  executionVerified: boolean;
+  provider: string;
 };
 export type SandboxExecOutput = { runtimeId: string; exitCode: number; stdout: string; stderr: string };
+export type SandboxDiffExport = { runtimeId: string; filesChanged: string[]; patchBytes: number; applied: boolean };
 export const sandboxes = {
   diagnostics: () => invoke<SandboxDiagnostics>('sandbox_diagnostics'),
-  create: (input: { project: string; workspaceId: string; mounts?: string[] | null }) =>
+  create: (input: { project: string; workspaceId: string; mounts?: string[] | null; provider?: 'shell' | 'claude' | null }) =>
     invoke<SandboxEnvironment>('sandbox_create', { input }),
   exec: (runtimeId: string, command: string[]) =>
     invoke<SandboxExecOutput>('sandbox_exec', { runtimeId, command }),
   stop: (runtimeId: string) => invoke<void>('sandbox_stop', { runtimeId }),
-  remove: (runtimeId: string) => invoke<void>('sandbox_remove', { runtimeId }),
+  remove: (runtimeId: string, discardUnexported = false) => invoke<void>('sandbox_remove', { runtimeId, discardUnexported }),
+  reconcile: (runtimeId: string) => invoke<{ runtimeId: string; present: boolean; executionBlocked: boolean; reason: string }>('sandbox_reconcile', { runtimeId }),
+  bind: (runtimeId: string, project: string, taskId: number, sessionId: number) => invoke<void>('sandbox_bind', { runtimeId, project, taskId, sessionId }),
+  exportDiff: (runtimeId: string) => invoke<SandboxDiffExport>('sandbox_export_diff', { runtimeId }),
   list: (project: string | null = null) => invoke<SandboxEnvironment[]>('sandbox_list', { project }),
 };
 
@@ -385,26 +447,94 @@ export const crossReview = {
 
 export type RemoteInvite = { id: number; code: string; hostId: string; hostFingerprint: string; expiresAt: number };
 export type RemoteDevice = { id: number; deviceName: string; hostId: string; createdAt: number; lastSeenAt: number; revoked: boolean };
-export type PairedDeviceReceipt = { device: RemoteDevice; deviceToken: string };
-export type RemoteLease = { hostId: string; resourceKey: string; deviceId: number; generation: number };
-export type RemoteServerStatus = { running: boolean; addr: string | null };
+export type RemoteServerStatus = { running: boolean; addr: string | null; connected: number[] };
+/** Lado anfitrión: qué equipos entran en este y a qué proyectos. */
 export const remotePairing = {
-  createInvite: () => invoke<RemoteInvite>('remote_invite_create'),
-  acceptInvite: (code: string, expectedFingerprint: string, deviceName: string) =>
-    invoke<PairedDeviceReceipt>('remote_invite_accept', { code, expectedFingerprint, deviceName }),
+  /** `link` es lo que se pega en el otro equipo; caduca a los 5 minutos y sirve una vez. */
+  createInvite: () => invoke<RemoteInvite & { link: string }>('remote_invite_create'),
   listDevices: () => invoke<RemoteDevice[]>('remote_devices_list'),
   revokeDevice: (deviceId: number) => invoke<void>('remote_device_revoke', { deviceId }),
-  acquireLease: (deviceToken: string, resourceKey: string) =>
-    invoke<RemoteLease>('remote_lease_acquire', { deviceToken, resourceKey }),
+  /** Consulta (sin argumento) o cambia si los equipos con control pueden usar terminales. */
+  terminalPolicy: (enabled?: boolean) => invoke<boolean>('remote_terminal_policy', { enabled }),
   grantProject: (deviceId: number, project: string, role: 'read' | 'control' = 'control') =>
     invoke<void>('remote_project_grant', { deviceId, project, role }),
   revokeProject: (deviceId: number, project: string) =>
     invoke<void>('remote_project_revoke', { deviceId, project }),
+  /** Sin dirección solo escucha en loopback; `lan` abre el acceso a la red privada. */
   serverStart: (bindAddr?: string) => invoke<RemoteServerStatus>('remote_server_start', { bindAddr }),
   serverStop: () => invoke<RemoteServerStatus>('remote_server_stop'),
   serverStatus: () => invoke<RemoteServerStatus>('remote_server_status'),
 };
 
+export type RemoteLinkState = 'connected' | 'reconnecting' | 'offline' | 'incompatible' | 'revoked' | 'disconnected';
+export type RemoteHost = { hostId: string; name: string; fingerprint: string; addrs: string[]; state: RemoteLinkState };
+export type RemoteCommandStatus = { commandId?: number; status: 'queued' | 'running' | 'completed' | 'failed' | 'uncertain' | 'unknown'; result?: unknown };
+/**
+ * Lado cliente: trabajar con otro equipo. El evento `remote-host` trae
+ * `{ hostId, kind: 'state' | 'events', value }`; con `resync` hay que pedir otra instantánea.
+ */
+export const remoteHosts = {
+  pair: (link: string, deviceName?: string) => invoke<RemoteHost>('remote_host_pair', { link, deviceName }),
+  list: () => invoke<RemoteHost[]>('remote_hosts_list'),
+  connect: (hostId: string) => invoke<RemoteHost>('remote_host_connect', { hostId }),
+  disconnect: (hostId: string) => invoke<void>('remote_host_disconnect', { hostId }),
+  forget: (hostId: string) => invoke<void>('remote_host_forget', { hostId }),
+  call: <T>(hostId: string, method: string, params: Record<string, unknown> = {}) =>
+    invoke<T>('remote_host_call', { hostId, method, params }),
+  /** Guarda la clave `key` para consultar `command.status` si se pierde la conexión. */
+  command: (hostId: string, command: { key: string; project: string; targetKind: 'agent' | 'terminal'; targetId: string; action: string; payload?: unknown }) =>
+    invoke<RemoteCommandStatus>('remote_host_call', { hostId, method: 'command', params: command }),
+  download: (hostId: string, project: string, path: string, destination: string) =>
+    invoke<string>('remote_file_download', { hostId, project, path, destination }),
+  upload: (hostId: string, project: string, path: string, source: string, expectedSha256: string | null) =>
+    invoke<string>('remote_file_upload', { hostId, project, path, source, expectedSha256 }),
+};
+
+export type RuntimeStatus = { background: boolean; windowVisible: boolean; pid: number; active: string[] };
+/** Con el segundo plano activado, cerrar la ventana no detiene los trabajos. */
+export const hostRuntime = {
+  status: () => invoke<RuntimeStatus>('runtime_status'),
+  setBackground: (enabled: boolean) => invoke<RuntimeStatus>('runtime_background', { enabled }),
+  stop: () => invoke<void>('runtime_stop'),
+};
+
+export type DokployCapabilities = {
+  version: string | null;
+  supportsApplications: boolean;
+  supportsCompose: boolean;
+  supportsRollbackEndpoint: boolean;
+  supportsCancelDeployment: boolean;
+  supportsSaveEnvironment: boolean;
+  supportsDeploymentLogs: boolean;
+  supportsImmutableSha: boolean;
+  granularPermissionsKnown: boolean;
+};
+export type DokployInstance = {
+  instanceId: string;
+  name: string;
+  endpointUrl: string;
+  dokployVersion: string | null;
+  capabilities: DokployCapabilities;
+  secretRef: string;
+  status: 'configured' | 'connected' | 'degraded' | 'revoked';
+  lastHealthAt: number | null;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+export type DiscoveredDokployService = {
+  projectId: string;
+  projectName: string;
+  environmentName: string;
+  serviceId: string;
+  serviceName: string;
+  serviceKind: 'application' | 'compose';
+  status: string;
+  autoDeploy: boolean;
+  repository: string | null;
+  branch: string | null;
+  domains: string[];
+};
 export type DokployLink = {
   id: number;
   project: string;
@@ -413,6 +543,16 @@ export type DokployLink = {
   endpointUrl: string;
   autoDeployDetected: boolean;
   createdAt: number;
+  instanceId?: string;
+  dokployProjectId?: string;
+  serviceKind?: 'application' | 'compose';
+  sourceRepo?: string;
+  sourceBranch?: string;
+  deployPolicy?: 'manual' | 'assisted' | 'auto_staging';
+  healthUrl?: string | null;
+  ingressHost?: string | null;
+  supportsImmutableSha?: boolean;
+  swarmHealthRollback?: boolean;
 };
 export type DokployDeployment = {
   id: number;
@@ -420,8 +560,18 @@ export type DokployDeployment = {
   revisionSha: string;
   imageDigest: string | null;
   action: 'deploy' | 'rollback';
-  status: 'planned' | 'running' | 'verified' | 'failed' | 'uncertain';
+  status: 'planned' | 'running' | 'verified' | 'failed' | 'uncertain' | 'cancelled';
   productionGateApproved: boolean;
+  providerDeploymentId?: string | null;
+  rollbackId?: string | null;
+  automationActionId?: number | null;
+  encargoId?: number | null;
+  healthCheckedAt?: number | null;
+  observedIngressHost?: string | null;
+  terminalDetectedAt?: number | null;
+  detectionLatencyMs?: number | null;
+  failureCategory?: string | null;
+  failureSummary?: string | null;
   createdAt: number;
 };
 export type DokployApprovalGrant = {
@@ -431,9 +581,91 @@ export type DokployApprovalGrant = {
   revisionSha: string;
   expiresAt: number;
 };
+export type DokployEnvRef = {
+  id: number;
+  linkId: number;
+  varName: string;
+  scope: 'runtime' | 'build_arg' | 'build_secret';
+  isSecret: boolean;
+  plainValue: string | null;
+  secretRef: string | null;
+  updatedAt: number;
+};
+export type DokployLogSnapshot = {
+  linkId: number;
+  serviceStatus: string;
+  deploymentStatus: string;
+  providerDeploymentId: string | null;
+  truncated: boolean;
+  sanitizedLogs: string;
+  fetchedAt: number;
+};
+export type DokployRollbackCandidate = {
+  rollbackId: string;
+  providerDeploymentId: string | null;
+  revisionSha: string | null;
+  imageDigest: string | null;
+  createdAt: string | null;
+  status: string;
+  swarmHealthRollback: boolean;
+};
+export type DokployFailureDiagnosis = {
+  deploymentId: number;
+  category: string;
+  canAutofixCode: boolean;
+  blockerReason: string | null;
+  summary: string;
+  safeAgentContext: string;
+};
+export type DokployCapabilityHealth = {
+  provider: string;
+  status: string;
+  instancesConfigured: number;
+  instancesConnected: number;
+  globalPaused: boolean;
+  providerRevoked: boolean;
+  capabilities: DokployCapabilities;
+};
+/** Tokens que estuvieron en claro y conviene rotar. Nunca incluye valores. */
+export type LegacyCredentialsStatus = {
+  affected: { integration: string; connection: string; storedAs: string; current: boolean; foundIn: string[] }[];
+  pending: string[];
+};
+export const legacyCredentials = {
+  status: () => invoke<LegacyCredentialsStatus>('legacy_credentials_status'),
+};
 export const dokploy = {
-  saveLink: (input: { project: string; environment: 'staging' | 'production'; appId: string; endpointUrl: string; autoDeployDetected?: boolean }) =>
-    invoke<DokployLink>('dokploy_link_save', { input }),
+  saveInstance: (input: { instanceId?: string; name: string; endpointUrl: string; apiToken: string }) =>
+    invoke<DokployInstance>('dokploy_instance_save', { input }),
+  listInstances: () => invoke<DokployInstance[]>('dokploy_instances_list'),
+  removeInstance: (instanceId: string) => invoke<boolean>('dokploy_instance_remove', { instanceId }),
+  testInstance: (instanceId: string) => invoke<DokployInstance>('dokploy_instance_test', { instanceId }),
+  discoverServices: (instanceId: string) => invoke<DiscoveredDokployService[]>('dokploy_services_discover', { instanceId }),
+  saveLink: (input: {
+    project: string;
+    environment: 'staging' | 'production';
+    appId: string;
+    endpointUrl: string;
+    autoDeployDetected?: boolean;
+    instanceId?: string;
+    dokployProjectId?: string;
+    serviceKind?: 'application' | 'compose';
+    sourceRepo?: string;
+    sourceBranch?: string;
+    deployPolicy?: 'manual' | 'assisted' | 'auto_staging';
+    healthUrl?: string;
+    ingressHost?: string;
+    supportsImmutableSha?: boolean;
+    swarmHealthRollback?: boolean;
+  }) => invoke<DokployLink>('dokploy_link_save', { input }),
+  listLinks: (project: string) => invoke<DokployLink[]>('dokploy_links_list', { project }),
+  removeLink: (linkId: number) => invoke<boolean>('dokploy_link_remove', { linkId }),
+  upsertEnv: (input: { linkId: number; varName: string; scope?: 'runtime' | 'build_arg' | 'build_secret'; isSecret: boolean; value: string }) =>
+    invoke<DokployEnvRef>('dokploy_env_upsert', { input }),
+  listEnv: (linkId: number) => invoke<DokployEnvRef[]>('dokploy_env_list', { linkId }),
+  deleteEnv: (linkId: number, varName: string, scope: 'runtime' | 'build_arg' | 'build_secret') =>
+    invoke<boolean>('dokploy_env_delete', { linkId, varName, scope }),
+  syncEnv: (linkId: number, createEnvFile = true) => invoke<number>('dokploy_env_sync', { linkId, createEnvFile }),
   grantApproval: (linkId: number, action: 'deploy' | 'rollback', revisionSha: string, ttlSecs?: number) =>
     invoke<DokployApprovalGrant>('dokploy_approval_grant', { linkId, action, revisionSha, ttlSecs }),
   planDeploy: (
@@ -444,22 +676,64 @@ export const dokploy = {
     approvalToken: string | null = null,
   ) =>
     invoke<DokployDeployment>('dokploy_deploy_plan', { linkId, revisionSha, imageDigest, productionGateApproved, approvalToken }),
+  planCoordinatedDeploy: (
+    linkId: number,
+    revisionSha: string,
+    coordination: {
+      ciGreen: boolean;
+      ciSha: string;
+      qaSmokeStatus?: 'passed' | 'failed' | 'pending' | 'not_applicable';
+      qaJustification?: string;
+      incidentKey?: string;
+      encargoId?: number;
+      automated: boolean;
+      allowWithAutoDeploy?: boolean;
+    },
+    imageDigest: string | null = null,
+    approvalToken: string | null = null,
+  ) =>
+    invoke<DokployDeployment>('dokploy_deploy_plan_coordinated', {
+      linkId,
+      revisionSha,
+      imageDigest,
+      approvalToken,
+      coordination,
+    }),
   planRollback: (
     linkId: number,
     targetRevisionSha: string,
     rollbackAuthorized: boolean,
     restoreDbOrVolumes = false,
     approvalToken: string | null = null,
+    rollbackId: string | null = null,
   ) =>
-    invoke<DokployDeployment>('dokploy_rollback_plan', { linkId, targetRevisionSha, rollbackAuthorized, restoreDbOrVolumes, approvalToken }),
-  executeDeployment: (deploymentId: number, apiToken: string) =>
+    invoke<DokployDeployment>('dokploy_rollback_plan', {
+      linkId,
+      targetRevisionSha,
+      rollbackAuthorized,
+      restoreDbOrVolumes,
+      approvalToken,
+      rollbackId,
+    }),
+  executeDeployment: (deploymentId: number, apiToken?: string) =>
     invoke<DokployDeployment>('dokploy_deploy_execute', { deploymentId, apiToken }),
-  verifyDeployment: (deploymentId: number, apiToken: string, healthUrl?: string) =>
+  verifyDeployment: (deploymentId: number, apiToken?: string, healthUrl?: string) =>
     invoke<DokployDeployment>('dokploy_deploy_verify', { deploymentId, apiToken, healthUrl }),
+  reconcileDeployment: (deploymentId: number, healthUrl?: string) =>
+    invoke<DokployDeployment>('dokploy_deploy_reconcile', { deploymentId, healthUrl }),
+  cancelDeployment: (deploymentId: number) => invoke<DokployDeployment>('dokploy_deploy_cancel', { deploymentId }),
+  listDeployments: (linkId: number, limit = 20) => invoke<DokployDeployment[]>('dokploy_deployments_list', { linkId, limit }),
+  fetchLogs: (linkId: number) => invoke<DokployLogSnapshot>('dokploy_logs_fetch', { linkId }),
+  listRollbacks: (linkId: number) => invoke<DokployRollbackCandidate[]>('dokploy_rollbacks_list', { linkId }),
+  diagnoseFailure: (deploymentId: number, rawLogs: string) =>
+    invoke<DokployFailureDiagnosis>('dokploy_failure_diagnose', { deploymentId, rawLogs }),
+  healthStatus: () => invoke<DokployCapabilityHealth>('dokploy_health_status'),
+  revokeAll: (reason?: string) => invoke<number>('dokploy_revoke_all', { reason }),
 };
 
 export type CloudflareZone = {
   zoneId: string;
+  connectionId: string;
   project: string;
   zoneName: string;
   dnsWriter: 'cloudflare_direct' | 'dokploy_delegated';
@@ -471,6 +745,8 @@ export type DiscoveredCloudflareZone = { zoneId: string; name: string; status: s
 export type CloudflareZoneTlsStatus = { zoneId: string; mode: string; strictVerified: boolean };
 export type CloudflareDnsPlan = {
   id: number;
+  planHash: string;
+  beforeSnapshot: string | null;
   zoneId: string;
   recordType: 'A' | 'AAAA' | 'CNAME';
   recordName: string;
@@ -482,20 +758,29 @@ export type CloudflareDnsPlan = {
   updatedAt: number;
 };
 export const cloudflare = {
-  saveZone: (input: { zoneId: string; project: string; zoneName: string; dnsWriter: 'cloudflare_direct' | 'dokploy_delegated' }) =>
+  listRecords: (zoneId: string) => invoke('cloudflare_zone_records', { zoneId }),
+  linkDomain: (zoneId: string, hostname: string, deploymentId: number) =>
+    invoke('cloudflare_domain_link', { zoneId, hostname, deploymentId }),
+  verifyDomain: (planId: number) =>
+    invoke('cloudflare_domain_verify', { planId }),
+  importConnection: (connectionId: string, apiToken: string) =>
+    invoke<void>('cloudflare_connection_import', { connectionId, apiToken }),
+  saveZone: (input: { zoneId: string; connectionId?: string; project: string; zoneName: string; dnsWriter: 'cloudflare_direct' | 'dokploy_delegated' }) =>
     invoke<CloudflareZone>('cloudflare_zone_save', { input }),
-  discoverZones: (apiToken: string, apiBaseUrl?: string) =>
-    invoke<DiscoveredCloudflareZone[]>('cloudflare_zones_discover', { apiToken, apiBaseUrl }),
-  verifyZoneTls: (apiToken: string, zoneId: string, apiBaseUrl?: string) =>
-    invoke<CloudflareZoneTlsStatus>('cloudflare_zone_verify_tls', { apiToken, zoneId, apiBaseUrl }),
+  discoverZones: (connectionId: string, apiBaseUrl?: string) =>
+    invoke<DiscoveredCloudflareZone[]>('cloudflare_zones_discover', { connectionId, apiBaseUrl }),
+  verifyZoneTls: (connectionId: string, zoneId: string, apiBaseUrl?: string) =>
+    invoke<CloudflareZoneTlsStatus>('cloudflare_zone_verify_tls', { connectionId, zoneId, apiBaseUrl }),
   createDnsPlan: (input: { zoneId: string; recordType: 'A' | 'AAAA' | 'CNAME'; recordName: string; beforeValue?: string | null; afterValue: string }) =>
     invoke<CloudflareDnsPlan>('cloudflare_dns_plan_create', { input }),
   transitionDnsPlan: (planId: number, nextStatus: CloudflareDnsPlan['status']) =>
     invoke<CloudflareDnsPlan>('cloudflare_dns_plan_transition', { planId, nextStatus }),
-  applyDnsPlan: (planId: number, apiToken: string, apiBaseUrl?: string) =>
-    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_apply', { planId, apiToken, apiBaseUrl }),
-  reconcileDnsPlan: (planId: number, apiToken: string, apiBaseUrl?: string) =>
-    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_reconcile', { planId, apiToken, apiBaseUrl }),
+  applyDnsPlan: (planId: number, connectionId: string, apiBaseUrl?: string) =>
+    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_apply', { planId, connectionId, apiBaseUrl }),
+  reconcileDnsPlan: (planId: number, connectionId: string, apiBaseUrl?: string) =>
+    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_reconcile', { planId, connectionId, apiBaseUrl }),
+  rollback: (planId: number) =>
+    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_rollback', { planId }),
 };
 
 export type SystemMetrics = {
@@ -615,6 +900,29 @@ export const browser = {
     targetY: number;
     approvalToken?: string | null;
   }) => invoke<BrowserQaActionEvent>('browser_qa_execute', input),
+};
+
+// Isolated QA contracts. No UI or simulated evidence is attached to these calls.
+export type QaRuntimeCommand =
+  | { kind: 'navigate'; url: string }
+  | { kind: 'click' | 'inspect'; selector: string }
+  | { kind: 'fill' | 'select'; selector: string; value: string }
+  | { kind: 'assertText' | 'waitText'; selector: string; expected: string }
+  | { kind: 'drag'; selector: string; to: string }
+  | { kind: 'scroll'; x: number; y: number }
+  | { kind: 'key'; key: string }
+  | { kind: 'capture'; includeCursor?: boolean }
+  | { kind: 'assertVisual'; expectedSha256: string }
+  | { kind: 'dom' | 'logs' | 'back' | 'forward' };
+export const browserQa = {
+  grantPublicOrigin: (sessionId: number, actorId: string) => invoke<void>('qa_public_origin_grant', { sessionId, actorId }),
+  start: (sessionId: number, actorId: string, incidentKey: string) =>
+    invoke<{ runId: string; headSha: string; sequence: number }>('browser_qa_start', { sessionId, actorId, incidentKey }),
+  command: (runId: string, actorId: string, sequence: number, action: QaRuntimeCommand, approvalToken?: string) =>
+    invoke<{ runId: string; headSha: string; sequence: number; result: Record<string, unknown> }>('browser_qa_command', { runId, actorId, sequence, action, approvalToken }),
+  finish: (runId: string, actorId: string) => invoke<Record<string, unknown>>('browser_qa_finish', { runId, actorId }),
+  stop: (runId: string) => invoke<void>('browser_qa_stop', { runId }),
+  capabilities: () => invoke<{ engine: string; protocol: string; nativeWebviewAutomation: boolean; supportedTargets: string[]; limitations: string[] }>('browser_qa_capabilities'),
 };
 
 // Git (solo lectura). `project` es la ruta del proyecto; `path`, relativa a él.
@@ -1490,7 +1798,7 @@ export type CapabilityUsage = {
   state: 'selected' | 'blocked' | 'skipped' | 'failed' | 'loaded' | 'evidenced' | 'checked' | 'verified' | 'rejected'; reason: string | null;
   kind: string | null; role: SkillRole | null; tokens: number | null; evidence: string[]; tools: string[]; verification: string | null; stale: boolean;
 };
-export const TASK_KINDS = ['implementacion', 'correccion', 'refactorizacion', 'revision', 'threat_model', 'arquitectura', 'planificacion', 'revision_independiente', 'diseno', 'frontend', 'auditoria_visual', 'logo', 'efectos', 'investigacion', 'config_repo', 'estadistica', 'verificacion'] as const;
+export const TASK_KINDS = ['implementacion', 'correccion', 'refactorizacion', 'revision', 'threat_model', 'arquitectura', 'planificacion', 'revision_independiente', 'diseno', 'frontend', 'auditoria_visual', 'logo', 'efectos', 'investigacion', 'config_repo', 'estadistica', 'verificacion', 'entrega'] as const;
 export const extensions = {
   list: () => invoke<Extension[]>('extensions_list'),
   install: (id: string) => invoke<void>('extensions_install', { id }),
@@ -2272,4 +2580,76 @@ export const jevMando = {
     invoke<void>('jev_aprendizaje_congelar', { project, congelar }),
   previsualizarPlan: (project: string, objetivo: string, tipo?: string | null) =>
     invoke<Record<string, unknown>>('jev_plan_previsualizar', { project, objetivo, tipo: tipo ?? null }),
+};
+
+// ═══ H4 · Integraciones: estado, recorrido del Encargo y aprobación del usuario ═══
+export type IntegrationView = {
+  id: string;
+  health: { state: 'ready' | 'not_configured' | 'unavailable'; detail: string };
+  operations: { id: string; effect: 'read' | 'mutation'; needsApproval: boolean }[];
+  jevGate: string | null;
+  jevEnabled: boolean;
+};
+export type IntegrationStep = {
+  step: string;
+  operation: string | null;
+  actionId: number | null;
+  status: 'pending' | 'completed' | AutomationAction['status'];
+  headSha: string | null;
+  observed: string | null;
+  needsApproval: boolean;
+  enabled: boolean;
+};
+export type IntegrationActionView = {
+  id: number;
+  rootId: string;
+  encargoId: number | null;
+  operation: string | null;
+  kind: string;
+  provider: string;
+  targetKey: string;
+  headSha: string | null;
+  intentJson: string;
+  status: AutomationAction['status'];
+  observed: string | null;
+  needsApproval: boolean;
+  createdAt: number;
+  updatedAt: number;
+};
+export type KillSwitchStopResult = {
+  id: string;
+  report: { stopped: number; uncertain: number } | null;
+  error: string | null;
+};
+export type KillSwitchReport = {
+  paused: boolean;
+  results: KillSwitchStopResult[];
+};
+export type EncargoListItem = {
+  id: number;
+  taskId: number | null;
+  role: string;
+  recipe: string;
+  status: string;
+  admissionStatus: string;
+  admissionReason: string;
+  riskProfile: string;
+  isolationMode: string;
+  userInstruction: string;
+  baseSha: string | null;
+  createdAt: number;
+};
+export const integrations = {
+  status: (project: string) => invoke<IntegrationView[]>('integrations_status', { project }),
+  setJev: (project: string, id: string, enabled: boolean) => invoke<void>('integrations_set_jev', { project, id, enabled }),
+  actions: (project: string, limit?: number) => invoke<IntegrationActionView[]>('integrations_actions', { project, limit }),
+  journey: (project: string, encargoId: number) => invoke<IntegrationStep[]>('integrations_journey', { project, encargoId }),
+  review: (project: string, actionId: number) =>
+    invoke<{ id: string; message: string; code: string }>('integrations_review', { project, actionId }),
+  approve: (project: string, actionId: number, proof: { id: string; typed: string }) =>
+    invoke<AutomationAction>('integrations_approve', { project, actionId, proof }),
+  resume: (project: string, actionId: number) => invoke<AutomationAction>('integrations_resume', { project, actionId }),
+  cancel: (project: string, encargoId: number) => invoke<void>('integrations_cancel', { project, encargoId }),
+  killSwitch: (paused: boolean) => invoke<KillSwitchReport>('automation_kill_switch', { paused }),
+  encargos: (project: string, limit?: number) => invoke<EncargoListItem[]>('h3_encargos_list', { project, limit }),
 };

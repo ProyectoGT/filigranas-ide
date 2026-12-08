@@ -7,6 +7,7 @@ import { jevMando, type JevOrchestrationState, type JevPinRecord } from '../../i
 import type { ThemeId } from '../../ui/store';
 import { safeIpc } from '../ipcTyped';
 import { appActions, appState, type FocusShortcut, type SettingsCatId, type TempoPref } from '../store';
+import { controlActions, globallyPaused } from '../control/controlStore';
 import { Icon, ProviderLogo, type IconName } from '../components/Icons';
 
 type ScopeId = 'tu' | 'agentes' | 'proyecto' | 'conexiones' | 'sistema';
@@ -164,8 +165,8 @@ export const AjustesView: Component = () => {
       icon: 'shield',
       scope: 'proyecto',
       status: () => ({
-        text: `Automatizaciones ${appState.autoPaused ? 'en pausa' : 'activas'}`,
-        led: appState.autoPaused ? 'dec' : 'ok',
+        text: `Automatizaciones ${globallyPaused() ? 'en pausa' : 'activas'}`,
+        led: globallyPaused() ? 'dec' : 'ok',
       }),
     },
     {
@@ -426,9 +427,9 @@ export const AjustesView: Component = () => {
                             <button
                               type="button"
                               class="btn sm"
-                              onClick={() => appActions.toggleAutoPaused()}
+                              onClick={() => controlActions.togglePause(appState.activeProject)}
                             >
-                              {appState.autoPaused ? 'Reanudar automatizaciones' : 'Pausar automatizaciones'}
+                              {globallyPaused() ? 'Reanudar automatizaciones' : 'Pausar automatizaciones'}
                             </button>
                           </div>
                         </Show>
@@ -755,13 +756,13 @@ export const AjustesView: Component = () => {
               <div class="card">
                 <div style={{ display: 'flex', 'justify-content': 'space-between', 'align-items': 'center' }}>
                   <div>
-                    <strong>Automatizaciones del proyecto</strong>
+                    <strong>Automatizaciones</strong>
                     <p class="muted" style={{ margin: '2px 0 0', 'font-size': '12px' }}>
-                      Revisiones programadas y sincronización automática en {activeProjectName()}.
+                      La pausa es global: detiene las integraciones de todos los proyectos.
                     </p>
                   </div>
-                  <button type="button" class="btn" onClick={() => appActions.toggleAutoPaused()}>
-                    {appState.autoPaused ? 'Reanudar' : 'Pausar'}
+                  <button type="button" class="btn" onClick={() => controlActions.togglePause(appState.activeProject)}>
+                    {globallyPaused() ? 'Reanudar' : 'Pausar'}
                   </button>
                 </div>
               </div>

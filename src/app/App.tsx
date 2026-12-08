@@ -12,6 +12,8 @@ import { WorkbenchView } from './views/WorkbenchView';
 import { ActividadView } from './views/ActividadView';
 import { BrainView } from './views/BrainView';
 import { AjustesView } from './views/AjustesView';
+import { ControlSurface } from './control/ControlSurface';
+import { controlActions } from './control/controlStore';
 import { appActions, appState, applyThemeToDocument } from './store';
 
 export const App: Component = () => {
@@ -46,6 +48,11 @@ export const App: Component = () => {
       if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote')) {
         e.preventDefault();
         appActions.toggleConsoleDrawer(appState.consoleDrawer ?? 'equipo');
+        return;
+      }
+      if (mod && e.shiftKey && e.key.toLowerCase() === 'x') {
+        e.preventDefault();
+        controlActions.toggle(appState.activeProject);
         return;
       }
       if (mod && e.key.toLowerCase() === 'k') {
@@ -130,6 +137,7 @@ export const App: Component = () => {
       </div>
 
       <CommandPalette />
+      <ControlSurface />
 
       <div class="toast-region" role="status" aria-live="polite" aria-atomic="true">
         <Show when={appState.toasts.length > 0}>

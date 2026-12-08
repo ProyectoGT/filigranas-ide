@@ -318,7 +318,7 @@ pub fn protected_operation_reason(cmd: &str) -> Option<&'static str> {
 
 /// Archivos que controlan Git, los agentes o la ejecución de herramientas.
 /// Editarlos cambia lo que harán después órdenes ya aprobadas.
-fn guards_execution(cwd: &Path, path: &str, strict: bool) -> bool {
+pub(crate) fn guards_execution(cwd: &Path, path: &str, strict: bool) -> bool {
     // Se comprueban la ruta escrita y su destino real: un alias o enlace dentro del
     // proyecto no debe cambiar la decisión sobre el mismo archivo protegido (F02).
     let textual = guards_parts(Path::new(path).strip_prefix(cwd).unwrap_or(Path::new(path)), strict);

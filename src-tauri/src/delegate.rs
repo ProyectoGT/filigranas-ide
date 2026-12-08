@@ -13,7 +13,7 @@ use crate::{claude, db, err, AppState, CmdResult};
 
 /// Sube al cambiar las herramientas: los hilos creados con otra versión se
 /// sustituyen, porque Codex solo las acepta al crear el hilo.
-pub const TOOLS_VERSION: i64 = 8;
+pub const TOOLS_VERSION: i64 = 9;
 
 const ENGINES: [(&str, &str); 3] = [
     ("claude", "claude code"),
@@ -37,12 +37,15 @@ fn wait_session(state: &AppState, id: i64, timeout: Duration) -> CmdResult<bool>
     }
 }
 
-const FLOW_TOOLS: &[&str]=&["flow_plan_create","flow_plans","flow_plan","flow_task_create","flow_tasks","flow_task","flow_task_edit","flow_assign","flow_continue","flow_reassign","flow_review","flow_block","flow_cancel","flow_retry","flow_delivery"];
+const FLOW_TOOLS: &[&str]=&["flow_plan_create","flow_plans","flow_plan","flow_task_create","flow_tasks","flow_task","flow_task_edit","flow_assign","flow_continue","flow_reassign","flow_review","flow_block","flow_cancel","flow_retry","flow_delivery","flow_integration"];
 
 pub fn specs() -> Value {
     let mut tools=legacy_specs().as_array().unwrap().clone();
     for name in FLOW_TOOLS {
-        tools.push(json!({"type":"function","name":name,"description":format!("Capacidad PM {name}. IDs estables. input contiene edición completa para crear/editar; nunca autoriza publicación ni cierre done."),
+        let description=if *name=="flow_integration" {
+            "Operaciones externas de un encargo admitido. input.action: status|prepare|cancel (encargoId), run (encargoId, operation, target, headSha, input) o resume (actionId). El runtime admite, ordena y limita; el usuario aprueba aparte. Ante un resultado incierto usa resume, no repitas.".to_owned()
+        } else { format!("Capacidad PM {name}. IDs estables. input contiene edición completa para crear/editar; nunca autoriza publicación ni cierre done.") };
+        tools.push(json!({"type":"function","name":name,"description":description,
             "inputSchema":{"type":"object","properties":{"task":{"type":"integer"},"plan":{"type":"integer"},"session":{"type":"integer"},"run":{"type":"integer"},"prompt":{"type":"string"},"input":{"type":"object"}},"additionalProperties":false}}));
     }
     Value::Array(tools)
@@ -85,6 +88,7 @@ fn flow_tool(app: &AppHandle, project: &str, tool: &str, args: &Value) -> CmdRes
             json!({"run":crate::runs::enqueue_session(app,session,prompt,None)?,"session":session})
         },
         "flow_cancel"=>{crate::runs::flow_cancel_run(app.clone(),project.into(),id("run")?)?;json!({"run":id("run")?,"cancellationRequested":true})},
+        "flow_integration"=>crate::integrations::operations::pm_tool(app,project,&args["input"])?,
         _=>return Err("capacidad desconocida".into())
     };
     crate::tasks::changed(app);crate::runs::wake_queue(app);
@@ -107,7 +111,7 @@ La tarea debe ser autocontenida: objetivo, contexto, archivos relevantes, restri
                     "rol": { "type": "string", "enum": ["researcher", "architect", "designer", "graphic", "senior", "junior", "security", "auditor", "auditor2", "verifier", "data"], "description": "Rol del ejecutor. Por defecto senior." },
                     "nivel": { "type": "string", "enum": ["barato", "medio", "fuerte", "maximo"], "description": "Dificultad de esta tarea: buscar/resumir, implementación acotada, auditoría/diagnóstico difícil, arquitectura/seguridad. Si se omite se infiere del rol y tipo. No es una tarifa ni una garantía de cuota." },
                     "modelo": { "type": "string", "description": "Opcional: ID exacto ofrecido por el catálogo del proveedor. Requiere agente explícito y se valida contra el catálogo real antes de enviar el encargo." },
-                    "tipo": { "type": "string", "enum": ["implementacion", "correccion", "refactorizacion", "revision", "threat_model", "arquitectura", "planificacion", "revision_independiente", "diseno", "frontend", "auditoria_visual", "logo", "efectos", "investigacion", "config_repo", "estadistica", "verificacion"], "description": "Tipo de trabajo. Filigranas lo usa para resolver las capacidades obligatorias y automáticas." },
+                    "tipo": { "type": "string", "enum": ["implementacion", "correccion", "refactorizacion", "revision", "threat_model", "arquitectura", "planificacion", "revision_independiente", "diseno", "frontend", "auditoria_visual", "logo", "efectos", "investigacion", "config_repo", "estadistica", "verificacion", "entrega"], "description": "Tipo de trabajo. Filigranas lo usa para resolver las capacidades obligatorias y automáticas." },
                     "capacidades": { "type": "array", "items": { "type": "string" }, "description": "Opcional. Identificadores de extensiones pedidas expresamente (p. ej. agent-reach, statspai, pixelfx)." },
                     "archivos": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Opcional. Rutas relativas asignadas si existe una sesión de trabajo compartida activa." },
                     "objetivo": { "type": "string", "description": "Objetivo separado del prompt literal." },
