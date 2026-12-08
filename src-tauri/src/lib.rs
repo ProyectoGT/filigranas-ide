@@ -84,6 +84,8 @@ mod work;
 mod writer_lease;
 #[cfg(test)]
 mod writer_admission_probe;
+#[cfg(test)]
+mod migracion_v8_tests;
 mod updates;
 
 use std::sync::Mutex;
