@@ -17,6 +17,7 @@ pub fn run(conn: &Connection) -> rusqlite::Result<()> {
     // H4.4 github
 
     // H4.5 dokploy
+    crate::dokploy::migrate_h4(conn)?;
 
     // H4.6 cloudflare
 

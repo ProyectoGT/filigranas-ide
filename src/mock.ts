@@ -546,6 +546,32 @@ mockIPC(
       }
       case 'remote_server_status':
         return { running: false, addr: null, connected: [] };
+      case 'dokploy_instances_list':
+      case 'dokploy_links_list':
+      case 'dokploy_env_list':
+      case 'dokploy_deployments_list':
+      case 'dokploy_rollbacks_list':
+        return [];
+      case 'dokploy_health_status':
+        return {
+          provider: 'dokploy',
+          status: 'unconfigured',
+          instancesConfigured: 0,
+          instancesConnected: 0,
+          globalPaused: false,
+          providerRevoked: false,
+          capabilities: {
+            version: null,
+            supportsApplications: true,
+            supportsCompose: true,
+            supportsRollbackEndpoint: true,
+            supportsCancelDeployment: true,
+            supportsSaveEnvironment: true,
+            supportsDeploymentLogs: true,
+            supportsImmutableSha: true,
+            granularPermissionsKnown: false,
+          },
+        };
       case 'remote_server_start':
       case 'remote_server_stop':
       case 'remote_project_grant':
@@ -560,11 +586,25 @@ mockIPC(
       case 'remote_file_upload':
       case 'runtime_background':
       case 'runtime_stop':
+      case 'dokploy_instance_save':
+      case 'dokploy_instance_remove':
+      case 'dokploy_instance_test':
+      case 'dokploy_services_discover':
+      case 'dokploy_link_remove':
+      case 'dokploy_env_upsert':
+      case 'dokploy_env_delete':
+      case 'dokploy_env_sync':
       case 'dokploy_approval_grant':
       case 'dokploy_deploy_plan':
+      case 'dokploy_deploy_plan_coordinated':
       case 'dokploy_rollback_plan':
       case 'dokploy_deploy_execute':
       case 'dokploy_deploy_verify':
+      case 'dokploy_deploy_reconcile':
+      case 'dokploy_deploy_cancel':
+      case 'dokploy_logs_fetch':
+      case 'dokploy_failure_diagnose':
+      case 'dokploy_revoke_all':
       case 'cloudflare_zones_discover':
       case 'cloudflare_zone_verify_tls':
       case 'cloudflare_dns_plan_create':
