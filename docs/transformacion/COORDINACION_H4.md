@@ -16,6 +16,23 @@ Base: `origin/main @ a83bb8a`. Integración: `sesion/transformacion-h4`. Para H4
 
 Las rutas Rust son relativas a `src-tauri/src/`. Contraluz VI (PR #148) conserva `src/app/**` y `src/styles/**`: H4 no los toca hasta que esa PR termine.
 
+## Consolidación (decisión del usuario, 2026-12-08)
+
+El usuario encarga la consolidación integral de H4 e incorpora Studio y la interfaz de control. Este apartado prevalece sobre la tabla anterior.
+
+| Sesión | Rama | Archivos propios |
+|---|---|---|
+| H4.7 Auditoría e integración | `sesion/transformacion-h4` (única que escribe en ella) | Los de H4.0: `integrations/*`, `db.rs`, `admission.rs`, `automation.rs`, `capabilities.rs`, `jev/*`; `H4_DOCUMENTO_MAESTRO.md` y matriz |
+| H4.8 Studio | `sesion/h4-studio` | `design.rs`, `design_components.rs`, `studio_artifacts.rs`, `designCanvasModel.ts` |
+| H4.9 Interfaz de control | `sesion/h4-control-ui` | Archivos nuevos en `src/app/control/`; montaje mínimo en `App.tsx`, `Rail.tsx` o `Titlebar.tsx` |
+| H4.10 Certificación y migración v8 | `sesion/h4-certificacion` | `docs/transformacion/h4/CERTIFICACION_REAL.md`, `docs/transformacion/h4/migracion-v8.md`, pruebas nuevas de migración |
+
+- H4.0 queda como consulta y deja de escribir. H4.1 a H4.6 conservan sus archivos.
+- Los demás archivos de `src/app/**` y `src/styles/**` siguen reservados a Contraluz (PR #148).
+- H4.7 puede integrar en `sesion/transformacion-h4` cada PR auditada y con CI verde. Nadie fusiona en `main`.
+- Orden previsto, que H4.7 ajusta según dependencias: #149 Dokploy, #150 GitHub, #151 Remote, Cloudflare (después de Dokploy), Sandboxes, Browser QA, Studio, Interfaz, Certificación.
+- Los procesos se cierran por PID propio, nunca por nombre: los binarios de prueba se llaman igual en todos los worktrees.
+
 ## Archivos compartidos
 
 - `integrations/`: H4.0 publica primero en la rama de integración el contrato `ExternalCapability` (`health_check`, `capabilities`, `revoke_and_stop`), el cliente HTTP (reqwest + rustls, anti-SSRF con DNS fijado, sin redirecciones, respuesta acotada) y los secretos en el llavero del sistema. Las demás sesiones lo incorporan con `git merge origin/sesion/transformacion-h4`; no crean otro.
@@ -44,10 +61,6 @@ El código está en la PR #149, probado solo contra un servidor simulado. Sin es
 - [ ] Generar una API key para esa instancia y guardarla desde Filigranas en el llavero. No va en Git, en PR ni en chats.
 - [ ] Ejecutar `T67`–`T74`: despliegue, health check, logs, variables de entorno y rollback.
 - [ ] Anotar los resultados en `docs/transformacion/h4/dokploy.md`.
-
-## Fuera del encargo
-
-Studio (`HALL-143`, `HALL-158`) figura en `G-H4` del Plan Maestro, pero no entre las seis integraciones encargadas. Queda pendiente y `G-H4` no puede declararse superado sin él.
 
 ## Acuerdos y peticiones
 
