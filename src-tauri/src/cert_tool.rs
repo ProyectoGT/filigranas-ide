@@ -239,7 +239,7 @@ mod tests {
 
     /// Teclea `secret` en un pseudoterminal real y devuelve lo que se ve en pantalla.
     fn type_secret(args: &[&str], secret: &str) -> String {
-        let bin = std::env::current_exe().unwrap().ancestors().nth(2).unwrap().join(if cfg!(windows) { "filigranas.exe" } else { "filigranas" });
+        let bin = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("target/debug").join(if cfg!(windows) { "filigranas.exe" } else { "filigranas" });
         let pty = portable_pty::native_pty_system().openpty(portable_pty::PtySize { rows: 30, cols: 200, ..Default::default() }).unwrap();
         let mut cmd = portable_pty::CommandBuilder::new(bin);
         cmd.args(args);
