@@ -363,6 +363,7 @@ pub async fn browser_qa_start(
         if attempts >= 2 {
             return Err("qa_attempt_limit: maximum two verification runs per incident".into());
         }
+        let host_id=crate::db::host_id(&conn).map_err(err)?;
         let reservation = automation::reserve_action(
             &mut conn,
             automation::ReserveRequest {
@@ -374,7 +375,10 @@ pub async fn browser_qa_start(
                 provider: "browser_qa".into(),
                 target_key: format!("qa:{session_id}"),
                 head_sha: Some(sha.clone()),
-                intent_json: json!({"runId":run_id,"purpose":"bounded correction verification"})
+                intent_json: json!({"runId":run_id,"purpose":"bounded correction verification",
+                    "actor":actor_id,"workspaceId":session.workspace_id,"pageId":session.page_key,
+                    "hostId":host_id,"headSha":sha,"origins":session.allowlist,
+                    "planVersion":1,"profile":"ephemeral-chromium","target":https_target})
                     .to_string(),
             },
             &session.project,
@@ -460,13 +464,13 @@ pub async fn browser_qa_start(
         .nth(1)
         .and_then(|s| s.split('`').next())
         .unwrap_or("")
-        .replace("${QA_CURSOR_SIZE_PX}", "28");
+        .replace("${QA_CURSOR_SIZE_PX}", "56");
     let rt_open = rt.clone();
     let origins = session.allowlist;
     let ready = tauri::async_runtime::spawn_blocking(move || {
         rt_open.exchange(&json!({"kind":"open","config":{
-        "origins":origins,"httpsTarget":https_target,"glove":glove,"evidenceDir":rt_open.evidence_dir,
-        "profileDir":rt_open.evidence_dir.join("profile"),"headless":false }}))
+        "origins":origins,"httpsTarget":https_target,"glove":glove,"gloveSize":56,"gloveHotspot":{"x":12,"y":4},
+        "evidenceDir":rt_open.evidence_dir,"profileDir":rt_open.evidence_dir.join("profile"),"headless":false }}))
     })
     .await
     .map_err(err)?;
@@ -620,7 +624,7 @@ pub async fn browser_qa_command(
         .await
         .map_err(err)??;
     let payload = serde_json::to_value(&action).map_err(err)?;
-    if payload.to_string().len() > 32768 || sequence < 1 || sequence > 200 {
+    if payload.to_string().len() > 32768 || !(1..=200).contains(&sequence) {
         return Err("qa_budget_exhausted".into());
     }
     if let QaCommand::Scroll { x, y } = &action {
@@ -846,84 +850,6 @@ pub fn shutdown(app: &AppHandle) {
 pub struct BrowserQaCapability;
 pub static CAPABILITY: BrowserQaCapability = BrowserQaCapability;
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::integrations::ExternalCapability;
-
-    #[test]
-    fn missing_node_is_an_explicit_unavailable_dependency() {
-        let e = probe_dependencies_using("filigranas-node-not-installed-test").unwrap_err();
-        assert!(e.starts_with("qa_node_unavailable:"), "{e}");
-    }
-
-    #[test]
-    fn revocation_invalidates_public_grants_and_leases_without_enabling_jev() {
-        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
-        let session = qa_policy::open_session(
-            &conn,
-            "/repo",
-            "ws",
-            "page",
-            &["https://example.com".into()],
-        )
-        .unwrap();
-        qa_policy::grant_public_origin(&conn, session.id, "actor").unwrap();
-        let db = Mutex::new(conn);
-        let ctx = crate::integrations::Context::new(&db, None);
-        assert_eq!(CAPABILITY.id(), "browser_qa");
-        assert_eq!(CAPABILITY.jev_gate(), None);
-        assert_eq!(CAPABILITY.revoke_and_stop(&ctx, "test").unwrap().stopped, 1);
-        assert_eq!(
-            CAPABILITY.revoke_and_stop(&ctx, "again").unwrap().stopped,
-            0
-        );
-        let conn = db.lock().unwrap();
-        let stopped = qa_policy::read_session(&conn, session.id).unwrap();
-        assert_eq!(stopped.status, "stopped");
-        assert!(qa_policy::runtime_origins(&conn, &stopped).is_err());
-    }
-
-    #[test]
-    #[ignore = "requires installed Node/Chromium and real public HTTPS connectivity"]
-    fn real_public_https_browser() {
-        probe_dependencies().unwrap();
-        let origin = "https://example.com";
-        let addresses = crate::integrations::http::pinned_addresses(
-            origin,
-            &crate::integrations::http::Policy::public(&[]),
-        )
-        .unwrap();
-        let ip = addresses
-            .iter()
-            .find(|a| a.is_ipv4())
-            .unwrap_or(&addresses[0])
-            .ip();
-        let root =
-            std::env::temp_dir().join(format!("filigranas-qa-public-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir(&root).unwrap();
-        std::fs::write(root.join("runtime.mjs"), include_str!("runtime.mjs")).unwrap();
-        std::fs::write(root.join("smoke.mjs"), include_str!("public_smoke.mjs")).unwrap();
-        let sha = crate::cli::command("git")
-            .args(["rev-parse", "HEAD"])
-            .output()
-            .unwrap();
-        let config = json!({"origins":[origin],"httpsTarget":{"origin":origin,"ip":ip.to_string()},"headless":true,
-            "evidenceDir":root,"headSha":String::from_utf8_lossy(&sha.stdout).trim()});
-        let output = crate::cli::command("node")
-            .arg(root.join("smoke.mjs"))
-            .arg(config.to_string())
-            .output()
-            .unwrap();
-        println!("{}", String::from_utf8_lossy(&output.stdout));
-        assert!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-}
-
 impl crate::integrations::ExternalCapability for BrowserQaCapability {
     fn id(&self) -> &'static str {
         "browser_qa"
@@ -1011,6 +937,9 @@ impl crate::integrations::ExternalCapability for BrowserQaCapability {
         if call.operation != "browser_qa.run" {
             return Outcome::Failed("qa_operation_unsupported".into());
         }
+        if let Err(e) = ctx.db(|conn| call.check_reservation(conn)) {
+            return Outcome::Failed(e);
+        }
         self.reconcile(ctx, call)
     }
     fn reconcile(
@@ -1038,5 +967,113 @@ impl crate::integrations::ExternalCapability for BrowserQaCapability {
             }
             _ => Outcome::Uncertain("QA revision or run could not be reconciled".into()),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::integrations::ExternalCapability;
+
+    #[test]
+    fn missing_node_is_an_explicit_unavailable_dependency() {
+        let e = probe_dependencies_using("filigranas-node-not-installed-test").unwrap_err();
+        assert!(e.starts_with("qa_node_unavailable:"), "{e}");
+    }
+
+    #[test]
+    fn revocation_invalidates_public_grants_and_leases_without_enabling_jev() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let session = qa_policy::open_session(
+            &conn,
+            "/repo",
+            "ws",
+            "page",
+            &["https://example.com".into()],
+        )
+        .unwrap();
+        qa_policy::grant_public_origin(&conn, session.id, "actor").unwrap();
+        let db = Mutex::new(conn);
+        let ctx = crate::integrations::Context::new(&db, None);
+        assert_eq!(CAPABILITY.id(), "browser_qa");
+        assert_eq!(CAPABILITY.jev_gate(), None);
+        assert_eq!(CAPABILITY.revoke_and_stop(&ctx, "test").unwrap().stopped, 1);
+        assert_eq!(
+            CAPABILITY.revoke_and_stop(&ctx, "again").unwrap().stopped,
+            0
+        );
+        let conn = db.lock().unwrap();
+        let stopped = qa_policy::read_session(&conn, session.id).unwrap();
+        assert_eq!(stopped.status, "stopped");
+        assert!(qa_policy::runtime_origins(&conn, &stopped).is_err());
+    }
+
+    #[test]
+    fn execute_checks_reservation_without_creating_another_action() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let db = Mutex::new(conn);
+        let ctx = crate::integrations::Context::new(&db, None);
+        let input = json!({"runId": "00000000-0000-0000-0000-000000000000"});
+        let call = crate::integrations::Invocation {
+            action_id: 999,
+            operation: "browser_qa.run",
+            project: "/repo",
+            encargo_id: 1,
+            target: "qa:1",
+            head_sha: Some("deadbeef"),
+            idempotency_key: "idem-1",
+            input: &input,
+        };
+        match CAPABILITY.execute(&ctx, &call) {
+            crate::integrations::Outcome::Failed(msg) => {
+                assert!(msg.contains("integration_reservation_invalid"), "{msg}");
+            }
+            other => panic!("expected Failed on missing reservation, got {other:?}"),
+        }
+        let actions: i64 = db
+            .lock()
+            .unwrap()
+            .query_row("SELECT count(*) FROM automation_actions", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(actions, 0);
+    }
+
+    #[test]
+    #[ignore = "requires installed Node/Chromium and real public HTTPS connectivity"]
+    fn real_public_https_browser() {
+        probe_dependencies().unwrap();
+        let origin = "https://example.com";
+        let addresses = crate::integrations::http::pinned_addresses(
+            origin,
+            &crate::integrations::http::Policy::public(&[]),
+        )
+        .unwrap();
+        let ip = addresses
+            .iter()
+            .find(|a| a.is_ipv4())
+            .unwrap_or(&addresses[0])
+            .ip();
+        let root = std::env::var_os("FILIGRANAS_QA_EVIDENCE_DIR").map(PathBuf::from).map(|p|p.join("public"))
+            .unwrap_or_else(||std::env::temp_dir().join(format!("filigranas-qa-public-{}", uuid::Uuid::new_v4())));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("runtime.mjs"), include_str!("runtime.mjs")).unwrap();
+        std::fs::write(root.join("smoke.mjs"), include_str!("public_smoke.mjs")).unwrap();
+        let sha = crate::cli::command("git")
+            .args(["rev-parse", "HEAD"])
+            .output()
+            .unwrap();
+        let config = json!({"origins":[origin],"httpsTarget":{"origin":origin,"ip":ip.to_string()},"headless":true,
+            "evidenceDir":root,"headSha":String::from_utf8_lossy(&sha.stdout).trim()});
+        let output = crate::cli::command("node")
+            .arg(root.join("smoke.mjs"))
+            .arg(config.to_string())
+            .output()
+            .unwrap();
+        println!("{}", String::from_utf8_lossy(&output.stdout));
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
     }
 }

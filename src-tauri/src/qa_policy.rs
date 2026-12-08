@@ -350,7 +350,8 @@ pub fn open_session(
         "INSERT INTO qa_sessions(project, workspace_id, page_key, lease_holder, status, allowlist)
          VALUES(?1, ?2, ?3, 'agent', 'running', ?4)
          ON CONFLICT(project, workspace_id, page_key) DO UPDATE
-           SET allowlist = excluded.allowlist, updated_at = unixepoch()",
+           SET lease_generation = CASE WHEN qa_sessions.allowlist != excluded.allowlist THEN qa_sessions.lease_generation + 1 ELSE qa_sessions.lease_generation END,
+               allowlist = excluded.allowlist, updated_at = unixepoch()",
         params![project, ws, page, json_allow],
     )
     .map_err(err)?;
@@ -535,6 +536,16 @@ pub fn qa_authorize_action(app: AppHandle, check: QaActionCheck) -> CmdResult<St
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_the_target_invalidates_an_existing_runtime_generation() {
+        let conn=crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let original=open_session(&conn,"/repo/a","ws","page",&["http://127.0.0.1:19873".into()]).unwrap();
+        let same=open_session(&conn,"/repo/a","ws","page",&["http://127.0.0.1:19873".into()]).unwrap();
+        assert_eq!(same.lease_generation,original.lease_generation);
+        let changed=open_session(&conn,"/repo/a","ws","page",&["http://127.0.0.1:19874".into()]).unwrap();
+        assert_eq!(changed.id,original.id);assert_eq!(changed.lease_generation,original.lease_generation+1);
+    }
 
     #[test]
     fn public_https_requires_an_actor_bound_grant_and_new_generation_invalidates_it() {
