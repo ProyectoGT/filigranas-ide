@@ -1,7 +1,8 @@
 /**
  * Cursor vectorial propio de Filigranas para Browser QA (QA-03):
- * guante blanco de dibujo animado con contorno grafito, hotspot preciso en (6, 2)
- * sobre 28x28 px, overlay no intrusivo que respeta Calma y reduced-motion.
+ * guante ilustrado con puño marcado, halo dual para contraste en fondos claros
+ * y oscuros, hotspot exacto en la punta del índice (12, 4) sobre 56x56 px,
+ * overlay no intrusivo que respeta Calma y reduced-motion.
  */
 
 export type QaCursorState = 'hidden' | 'idle' | 'moving' | 'clicking' | 'user_control';
@@ -16,12 +17,20 @@ export type QaCursorSpec = {
   svg: string;
 };
 
-export const QA_CURSOR_SIZE_PX = 28;
-export const QA_CURSOR_HOTSPOT = { x: 6, y: 2 } as const;
+export const QA_CURSOR_SIZE_PX = 56;
+export const QA_CURSOR_HOTSPOT = { x: 12, y: 4 } as const;
 
-export const QA_GLOVE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="${QA_CURSOR_SIZE_PX}" height="${QA_CURSOR_SIZE_PX}" viewBox="0 0 28 28" fill="none" aria-hidden="true">
-  <path d="M7 2.5C8.2 2.5 9.2 3.5 9.2 4.7V11.2C9.8 10.6 10.6 10.3 11.4 10.5C12.3 10.7 12.9 11.4 13.1 12.2C13.7 11.7 14.5 11.5 15.3 11.7C16.2 12 16.8 12.7 17 13.5C17.6 13.1 18.4 13 19.1 13.3C20.1 13.7 20.7 14.7 20.7 15.8V19.6C20.7 22.9 18.1 25.5 14.8 25.5H11.6C9.1 25.5 7 24 6 21.8L3.4 16.3C2.9 15.2 3.4 13.9 4.5 13.4C5.4 13 6.5 13.3 7 14.1V4.7C7 3.5 5.8 2.5 7 2.5Z" fill="#FFFFFF" stroke="#1F2328" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"/>
-  <path d="M10.5 17.5V21M13.5 17.5V21M16.5 17.5V21" stroke="#1F2328" stroke-width="1.2" stroke-linecap="round"/>
+export const QA_GLOVE_SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="${QA_CURSOR_SIZE_PX}" height="${QA_CURSOR_SIZE_PX}" viewBox="0 0 56 56" fill="none" aria-hidden="true">
+  <g stroke="#FCFBF7" stroke-width="6.5" stroke-linejoin="round" stroke-linecap="round" opacity="0.92">
+    <path d="M12 4C14.1 4 15.8 5.7 15.8 7.8V19.2C17.1 17.5 19.3 16.9 21.3 17.6C22.7 18.1 23.7 19.3 24 20.7C25.3 19.4 27.4 19 29.2 19.7C30.6 20.2 31.6 21.4 31.9 22.8C33.3 21.9 35.1 21.8 36.6 22.6C38.4 23.5 39.4 25.4 39.4 27.4V32.4C39.4 35.4 37.8 37.9 35.4 39.2H14.4C11.3 37.6 8.5 34.8 6.4 31.4L4.2 27.8C3.1 26 3.7 23.6 5.5 22.6C7 21.7 8.9 22.1 10 23.4L8.2 20.2V7.8C8.2 5.7 9.9 4 12 4Z"/>
+    <path d="M12.6 39.2H37.2L39.6 49.4C39.8 50.3 39.2 51.2 38.3 51.4C29.4 53.2 20.4 53.2 11.5 51.4C10.6 51.2 10 50.3 10.2 49.4L12.6 39.2Z"/>
+  </g>
+  <path d="M12 4C14.1 4 15.8 5.7 15.8 7.8V19.2C17.1 17.5 19.3 16.9 21.3 17.6C22.7 18.1 23.7 19.3 24 20.7C25.3 19.4 27.4 19 29.2 19.7C30.6 20.2 31.6 21.4 31.9 22.8C33.3 21.9 35.1 21.8 36.6 22.6C38.4 23.5 39.4 25.4 39.4 27.4V32.4C39.4 35.4 37.8 37.9 35.4 39.2H14.4C11.3 37.6 8.5 34.8 6.4 31.4L4.2 27.8C3.1 26 3.7 23.6 5.5 22.6C7 21.7 8.9 22.1 10 23.4L8.2 20.2V7.8C8.2 5.7 9.9 4 12 4Z" fill="#FCFBF7" stroke="#1F2328" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/>
+  <path d="M15.8 19.2V24M24 20.7V25M31.9 22.8V26.4" stroke="#1F2328" stroke-width="1.8" stroke-linecap="round"/>
+  <path d="M16.8 27.5L18 35M23 27.2L23.5 35.2M29.2 28L28.8 35" stroke="#1F2328" stroke-width="1.7" stroke-linecap="round"/>
+  <path d="M12.6 39.2H37.2L39.6 49.4C39.8 50.3 39.2 51.2 38.3 51.4C29.4 53.2 20.4 53.2 11.5 51.4C10.6 51.2 10 50.3 10.2 49.4L12.6 39.2Z" fill="#303734" stroke="#1F2328" stroke-width="2.2" stroke-linejoin="round"/>
+  <path d="M14.2 42.6H35.6" stroke="#FCFBF7" stroke-width="1.4" stroke-linecap="round" opacity="0.45"/>
+  <circle cx="32.2" cy="46.4" r="2.3" fill="#D4AF6A" stroke="#1F2328" stroke-width="1.3"/>
 </svg>`;
 
 export function resolveQaCursorSpec(
