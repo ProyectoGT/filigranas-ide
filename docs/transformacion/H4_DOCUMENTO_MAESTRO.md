@@ -170,6 +170,15 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
   - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
 - **Pendiente tras Studio (#157):** avisar a H4.10 para repetir validación v7 → v8 + extracción de BLOBs y restauración.
 
+### 3.8 Endurecimiento backend (presupuesto y aprobaciones) + comandos IPC para H4.9
+- **Hallazgos graves corregidos en backend (`admission.rs`, `integrations/operations.rs`) con pruebas de regresión:**
+  1. **[GRAVE — Presupuesto fail-closed (`admission.rs`)]**: `evaluate_admission` y `admit_operation` permitían ejecución automática sin límite cuando `max_budget_cents` era `NULL`, y trataban el consumo con coste no medido (`tokens > 0` con `cost_cents = 0`) como cero. Corregido: sin tope (`encargo_budget_cap_required`), tope `<= 0` (`encargo_budget_exhausted`) y coste desconocido (`encargo_budget_cost_unknown`) bloquean toda ejecución automática sin inventar topes por defecto; cancelar, parar, revocar y reconciliar siguen siempre operativos. Cubierto por `h4_budget_requires_explicit_cap_rejects_zero_and_unknown_cost` y `missing_zero_or_unknown_budget_blocks_automatic_ops_but_allows_cancel_and_reconcile`.
+  2. **[GRAVE — Aprobaciones y planes incompletos (`integrations/operations.rs`)]**: `review`, `approve` y `dispatch` no rechazaban `intent_json` vacío, destino genérico (`default`/`*`/etc.) ni entorno sin clasificar. Corregido con `validate_action_plan` en las tres puertas y `approval_intent` ligado exactamente a `(id, key, target_key, head_sha, intent_json)` (errores `integration_plan_incomplete` e `integration_environment_unclassified`). Cubierto por `review_approve_and_dispatch_reject_incomplete_unclassified_or_mutated_plans`.
+- **Comandos IPC publicados para H4.9** (reutilizando la autoridad existente, registrados en `lib.rs`, tipados en `src/ipc.ts` y simulados en `src/mock.ts`):
+  - `automation_kill_switch(paused: bool) -> { paused, results: StopResult[] }`
+  - `integrations_actions(project: string, limit?: number) -> IntegrationActionView[]`
+  - `h3_encargos_list(project: string, limit?: number) -> EncargoListItem[]`
+
 ---
 
 ## 4. Incidencia de cierre por nombre (`filigranas_lib-7b18a52e070dd859.exe`, ~00:50)
