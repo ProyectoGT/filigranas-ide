@@ -16,6 +16,7 @@ mod brain;
 mod capabilities;
 mod brain_graph;
 mod brain_links;
+mod brain_canvas;
 mod browser;
 mod chat;
 mod claude;
@@ -319,6 +320,8 @@ pub fn run() {
             brain_links::brain_links,
             brain_links::brain_memory_links,
             brain_links::brain_link_save,
+            brain_canvas::brain_canvas_get,
+            brain_canvas::brain_canvas_save,
             brain_links::brain_link_remove,
             instructions::instructions_list,
             instructions::instructions_read,

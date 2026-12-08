@@ -535,6 +535,7 @@ fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
     crate::chat::migrate(conn)?;
     crate::brain::migrate(conn)?;
     crate::brain_links::migrate(conn)?;
+    crate::brain_canvas::migrate(conn)?;
     crate::jev::migrate(conn)?;
     crate::health::migrate(conn)?;
     crate::autoapprove::migrate(conn)?;
