@@ -16,19 +16,19 @@ Base común: `origin/main @ a83bb8a`. PR de integración (en borrador): **#152**
 
 | Hallazgo | Severidad | Requisitos | Ámbito | Sesión responsable | Estado en `sesion/transformacion-h4` |
 |---|---|---|---|---|---|
-| `HALL-083` | Media | `SB-01..06`, `SEC-01` | Aislamiento OS multiplataforma complementando `sbx` | H4.1 Sandboxes | Pendiente de PR |
-| `HALL-093` | Media | `QA-01..06`, `AU-04..05` | Grants `qa_policy` + `automation` + kill-switch en UI | H4.3 Browser QA + H4.9 UI | Pendiente de PR |
-| `HALL-139` | Alta | `GH-01`, `CI-01..03` | Unificar `pr.rs` y `github_pr.rs` en `delivery`, rate-limit y reconciliación | H4.4 GitHub y CI | PR #150 en cola de auditoría |
-| `HALL-141` | Media | `SB-01..06`, `NF-01` | Subprocesos Docker asíncronos con timeout + Compose en Windows/WSL2 | H4.1 Sandboxes | Pendiente de PR |
-| `HALL-143` | Media | `ST-01..03`, `NF-01` | Unificar Studio y sacar PNGs > 64 KiB de SQLite a disco (ADR-T06) | H4.8 Studio | Pendiente de PR |
-| `HALL-144` | Baja | `CI-01`, `AR-03` | Conectar `health.rs` (SARIF) con gates de entrega y retención SQLite | H4.4 GitHub y CI | PR #150 en cola de auditoría |
-| `HALL-146` | Alta | `SB-01..06`, `QA-01..06`, `SEC-01` | Cerrar asimetrías macOS/Windows en aislamiento OS y Browser QA | H4.1 + H4.3 | Pendiente de PR |
-| `HALL-158` | Media | `ST-01..03` | Fusionar los 4 subsistemas fragmentados de Studio | H4.8 Studio | Pendiente de PR |
-| `HALL-162` | Crítica | `RM-01..06` | Desacoplar runtime Remote (`RM-04`), mTLS y recorrido Mac–Windows (`RM-06`) | H4.2 Remote | PR #151 (autora investigando fallo Windows) |
-| `HALL-163` | Alta | `QA-01..06` | Sustituir `on_document_title_changed` por runtime real Browser QA | H4.3 Browser QA | Pendiente de PR |
-| `HALL-170` | Media | `GH-01`, `CI-01..03` | Consolidar 8 módulos GitHub/PR/Entrega en `delivery` | H4.4 GitHub y CI | PR #150 en cola de auditoría |
-| `HALL-183` | Media | `SEC-01`, `GH-01` | Eliminar `system_curl` y acoplamiento frágil a `gh` CLI (ADR-T05) | H4.0 + H4.4 + H4.5 + H4.6 | Parcial (base en #152; pendiente integrar #149, #150, Cloudflare) |
-| `HALL-187` | Media | `RM-04`, `WS-04`, `WS-05` | Daemon/supervisor local independiente de la ventana | H4.2 Remote | PR #151 (autora investigando fallo Windows) |
+| `HALL-083` | Media | `SB-01..06`, `SEC-01` | Aislamiento OS multiplataforma complementando `sbx` | H4.1 Sandboxes | Integrado (#154, #160). Falta macOS |
+| `HALL-093` | Media | `QA-01..06`, `AU-04..05` | Grants `qa_policy` + `automation` + kill-switch en UI | H4.3 Browser QA + H4.9 UI | Integrado (#156, #159) |
+| `HALL-139` | Alta | `GH-01`, `CI-01..03` | Unificar `pr.rs` y `github_pr.rs` en `delivery`, rate-limit y reconciliación | H4.4 GitHub y CI | Integrado (#150) |
+| `HALL-141` | Media | `SB-01..06`, `NF-01` | Subprocesos Docker asíncronos con timeout + Compose en Windows/WSL2 | H4.1 Sandboxes | Integrado (#154) |
+| `HALL-143` | Media | `ST-01..03`, `NF-01` | Unificar Studio y sacar PNGs > 64 KiB de SQLite a disco (ADR-T06) | H4.8 Studio | Integrado (#157) |
+| `HALL-144` | Baja | `CI-01`, `AR-03` | Conectar `health.rs` (SARIF) con gates de entrega y retención SQLite | H4.4 GitHub y CI | Integrado (#150) |
+| `HALL-146` | Alta | `SB-01..06`, `QA-01..06`, `SEC-01` | Cerrar asimetrías macOS/Windows en aislamiento OS y Browser QA | H4.1 + H4.3 | Integrado en Windows (#154, #156). Falta macOS |
+| `HALL-158` | Media | `ST-01..03` | Fusionar los 4 subsistemas fragmentados de Studio | H4.8 Studio | Integrado (#157). Faltan pantallas |
+| `HALL-162` | Crítica | `RM-01..06` | Desacoplar runtime Remote (`RM-04`), mTLS y recorrido Mac–Windows (`RM-06`) | H4.2 Remote | Integrado (#151). Faltan LAN y Mac–Windows |
+| `HALL-163` | Alta | `QA-01..06` | Sustituir `on_document_title_changed` por runtime real Browser QA | H4.3 Browser QA | Integrado (#156) |
+| `HALL-170` | Media | `GH-01`, `CI-01..03` | Consolidar 8 módulos GitHub/PR/Entrega en `delivery` | H4.4 GitHub y CI | Integrado (#150) |
+| `HALL-183` | Media | `SEC-01`, `GH-01` | Eliminar `system_curl` y acoplamiento frágil a `gh` CLI (ADR-T05) | H4.0 + H4.4 + H4.5 + H4.6 | Integrado (#149, #150, #155) |
+| `HALL-187` | Media | `RM-04`, `WS-04`, `WS-05` | Daemon/supervisor local independiente de la ventana | H4.2 Remote | Integrado (#151) |
 
 Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-056`/`HALL-138`/`HALL-160`), `CF-01..04` (Cloudflare, `HALL-138`/`HALL-161`), `AU-04`/`AU-05` (kill-switch y reservas), `ADR-T05` y `ADR-T06`.
 
@@ -225,6 +225,27 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 ### 3.14 Interfaz de control — PR #159 (`b7064c0`)
 - **Auditada en `df87cb4` (0 hallazgos graves).** Lo posterior es solo la fusión de la base, sin cambios propios. Los defectos iniciales (aprobar sin destino ni plan, y parada en verde sin integraciones) están corregidos en la interfaz y en el backend (3.8).
 - **Verificación:** CI de la PR 3/3 verde. `pnpm build` OK; `cargo test --locked` **590 correctas, 0 fallos, 24 ignoradas**; clippy sin avisos; `pnpm test` 188 correctas, 0 fallos y 1 omitida.
+### 3.15 Recorrido conjunto y app nativa integrada (8 de diciembre de 2026, Windows 11)
+App nativa de desarrollo con perfil nuevo `com.filigranas.ide.h4final`, puerto 1461 y la autoactualización de CLI apagada antes del primer arranque. Sin `mock.ts` ni datos reales. Perfil, credencial y microVM de ensayo borrados al terminar.
+
+| Comprobación | Tipo | Resultado |
+|---|---|---|
+| Receta completa: aislar → implementar → QA → CI → staging → DNS con aprobación → verificar | **Simulado** (SQLite real, destinos falsos) | Correcta; un commit nuevo invalida lo anterior |
+| Llavero de Windows, GitHub en solo lectura, Browser QA contra `example.com` | **Real** | Correctas |
+| microVM `sbx` aislada y microVM Claude (red, `claude --version`, diff de vuelta) | **Real, sin modelo** | Correctas |
+| Estado de las seis integraciones por IPC | **Real** | `sandbox` y `github` listas; `remote`, `browser_qa`, `dokploy` y `cloudflare` sin configurar; todos los gates cerrados |
+| «Parar todo» desde la interfaz con una microVM Claude en marcha (con `sleep` como trabajo, no un agente) y Remote escuchando en loopback | **Real, sin modelo** | 6 de 6 confirmadas; microVM detenida, proceso interior terminado (143) y puerto cerrado. Repetida por IPC: 619 ms |
+| Recuperar el trabajo tras la parada | **Real, sin modelo** | Fallaba; corregido y repetido (abajo) |
+| Diseño PNG de 211 KB en Studio | **Real** | Guardado y leído por IPC. La interfaz lista la pantalla, pero **no muestra la imagen ni la vista previa** |
+| Vista previa HTML hostil en WebView2 | **Real** (iframe montado por guion con la política de Studio) | Red, almacenamiento, ventana principal e IPC bloqueados |
+| Copia `.pre-v8-*` creada en ese arranque | **Real** | ACL solo para el usuario, `SYSTEM` y Administradores |
+
+- **[Moderado, corregido] Trabajo atrapado tras una parada global:** la revocación es permanente y la exportación rechazaba siempre, así que los cambios del agente quedaban en la microVM. Ahora la persona puede exportarlos cuando levanta la pausa y confirma la parada con `sandbox_stop`. La exportación automática y la ejecución siguen bloqueadas. Regresión: `work_left_in_a_stopped_sandbox_is_exportable_only_by_a_person_after_the_pause`.
+- **[Riesgo residual] El puente de Tauri existe dentro de la vista previa:** Tauri lo inyecta en todos los marcos y la guardia de Studio no puede retirarlo. Un documento hostil llega a leer la clave de invocación, pero en WebView2 no consigue ejecutar nada: se rechaza el origen opaco y el canal nativo no acepta mensajes del iframe. El mismo mensaje enviado desde la ventana principal sí se ejecuta (control positivo). **Hay que repetir esta sonda en WKWebView antes de montar la vista previa en la interfaz**: allí el canal nativo funciona de otra forma.
+- **Detalles de interfaz para Contraluz VI (#148):** Inicio dice «Los agentes pueden seguir solos» con la pausa activa, y la fila de Remote muestra 0 trabajos aunque cierre el servidor.
+- **Verificación final:** `pnpm build` OK; `cargo test --locked` **591 correctas, 0 fallos, 24 ignoradas**; clippy sin avisos; `pnpm test` 188 correctas, 0 fallos y 1 omitida.
+- **Capturas (fuera de Git):** `h4-final-parada-nativa.png` y `h4-final-studio-nativo.png` en `%LOCALAPPDATA%/Filigranas-H4-evidence`.
+
 ---
 
 ## 4. Incidencia de cierre por nombre (`filigranas_lib-7b18a52e070dd859.exe`, ~00:50)
@@ -267,11 +288,14 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
 - Llavero de Windows (H4.0): prueba `real_os_vault_roundtrip` con elemento desechable de 1280 caracteres.
 - GitHub API solo lectura (H4.4): `api.github.com/rate_limit` vía `integrations::http` y diagnóstico real de PR #147 (`MERGED`) y PR #148 (`OPEN`) en `bilalgates/filigranas-ide`.
 - Browser QA real (H4.3): `real_public_https_browser` contra `https://example.com` con IP fijada (`104.20.23.154`, TLS 1.3 `secure`, mutación bloqueada `qa_public_https_read_only`) y `browserQaRuntime.test.ts` (3/3 real).
+- Docker Sandboxes, parada global con trabajo activo y vista previa en WebView2: ver 3.15.
+- Remote (H4.2): dos Filigranas reales por loopback en Windows, p95 de 16 ms y revocación en 128 ms.
 - **Pendiente para `G-H4` (bloqueantes reales):**
-  - Dokploy staging real (`T67`–`T74`, asignado a Bilal en `COORDINACION_H4.md` e **issue #153**).
-  - Cloudflare staging real (`T93`–`T99`).
-  - Docker Sandboxes: ejecución de un agente real dentro de `sbx` (PR 2 pendiente; PR 1 #154 auditada con certificación `real_sbx_isolation_lifecycle` en `sbx` v0.55.0).
-  - Browser QA real (`T84`–`T92`).
-  - Remote daemon + mTLS real (`T56`–`T63`, y Mac–Windows `RM-06` en H5).
-  - Studio unificado + preview sandboxed real (`ST-01..03`).
-  - Recorrido conjunto de extremo a extremo.
+  - Dokploy en staging real (`T67`–`T74`): Bilal, **issue #153**.
+  - Cloudflare en una zona de ensayo con token restringido (`T93`–`T99`).
+  - Turno real con modelo dentro de `sbx`, y su parada en marcha: sin autorizar.
+  - Remote en LAN real y Mac–Windows (`RM-06`): hace falta un Mac y autorización para abrir el puerto.
+  - Browser QA contra la app desplegada en staging (`T84`–`T92`): depende de Dokploy.
+  - macOS: sonda de la vista previa en WKWebView y `sbx`.
+  - Pantallas de Studio (imagen y vista previa) y de Remote: pertenecen a Contraluz VI (#148).
+  - Recorrido de extremo a extremo con destinos reales: depende de los anteriores.
