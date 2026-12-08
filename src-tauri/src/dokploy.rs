@@ -3109,11 +3109,23 @@ impl ExternalCapability for DokployCapability {
             Err(e) => return Outcome::Failed(e),
         };
         if !should_dispatch {
-            return Outcome::Running(serde_json::json!({
-                "deploymentId": dep.id,
-                "providerDeploymentId": dep.provider_deployment_id,
-                "revisionSha": dep.revision_sha,
-            }));
+            return match dep.status.as_str() {
+                "verified" => Outcome::Succeeded(serde_json::json!({
+                    "deploymentId": dep.id,
+                    "providerDeploymentId": dep.provider_deployment_id,
+                    "revisionSha": dep.revision_sha,
+                    "healthCheckedAt": dep.health_checked_at,
+                })),
+                "uncertain" => Outcome::Uncertain(format!(
+                    "dokploy_uncertain_reconciliation_required: despliegue #{} en estado incierto",
+                    dep.id
+                )),
+                _ => Outcome::Running(serde_json::json!({
+                    "deploymentId": dep.id,
+                    "providerDeploymentId": dep.provider_deployment_id,
+                    "revisionSha": dep.revision_sha,
+                })),
+            };
         }
 
         let (endpoint, payload) = build_deploy_request(&link, &dep);
@@ -3683,6 +3695,17 @@ pub async fn dokploy_deploy_execute(
                 }
                 record_dep_event(&conn, deployment_id, "accepted", &format!("Dokploy aceptó HTTP {code}"));
                 read_deployment(&conn, deployment_id)
+            }
+            Ok((code, body)) if code == 408 || code >= 500 => {
+                let msg = classify_http_auth_error(code, &body, &secrets);
+                let _ = conn.execute(
+                    "UPDATE dokploy_deployments
+                     SET status = 'uncertain', failure_category = 'platform', failure_summary = ?2, updated_at = unixepoch()
+                     WHERE id = ?1 AND status = 'running'",
+                    params![deployment_id, msg],
+                );
+                reconcile_linked_automation(&conn, &dep_snap, "uncertain", &msg);
+                Err(msg)
             }
             Ok((code, body)) => {
                 let msg = classify_http_auth_error(code, &body, &secrets);
