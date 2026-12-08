@@ -689,7 +689,8 @@ mod tests {
             let mut cmd = crate::cli::command("sh");
             #[cfg(unix)]
             cmd.args(["-c", "head -c 2300000 /dev/zero"]);
-            let error = run_command(cmd, Duration::from_secs(10)).await.unwrap_err();
+            // Plazo amplio: mide el tope de salida, no lo que tarda en arrancar PowerShell.
+            let error = run_command(cmd, Duration::from_secs(60)).await.unwrap_err();
             assert!(error.contains("process_output_limit"), "{error}");
         });
     }
