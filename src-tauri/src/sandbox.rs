@@ -980,7 +980,6 @@ impl crate::integrations::ExternalCapability for SandboxCapability {
 
     fn execute(&self, ctx: &crate::integrations::Context, call: &crate::integrations::Invocation) -> crate::integrations::Outcome {
         use crate::integrations::Outcome;
-        let Some(app) = ctx.app else { return Outcome::Failed("sandbox_host_context_required".into()); };
         let scope = ctx.db(|conn| {
             let valid: bool = if call.operation == "sandbox.create" {
                 conn.query_row("SELECT EXISTS(SELECT 1 FROM engineering_envelopes e JOIN tasks t ON t.id=e.task_id
@@ -997,15 +996,22 @@ impl crate::integrations::ExternalCapability for SandboxCapability {
             Ok(())
         });
         if let Err(error) = scope { return Outcome::Failed(error); }
+        if call.operation == "sandbox.reconcile" {
+            return self.reconcile(ctx, call);
+        }
         if call.operation == "sandbox.create" {
             // target is the work-session ID (ws:N). A persisted reservation is never replayed.
-            let existing = ctx.db(|conn| Ok(list_sandboxes(conn, Some(call.project))?.into_iter()
-                .find(|env| env.workspace_id == call.target && env.status != "removed")));
+            let existing = ctx.db(|conn| {
+                call.check_reservation(conn)?;
+                Ok(list_sandboxes(conn, Some(call.project))?.into_iter()
+                    .find(|env| env.workspace_id == call.target && env.status != "removed"))
+            });
             match existing {
                 Ok(Some(env)) => return Outcome::Running(serde_json::json!({"runtimeId":env.runtime_id,"reconciliationRequired":true})),
                 Err(error) => return Outcome::Failed(error),
                 Ok(None) => {}
             }
+            let Some(app) = ctx.app else { return Outcome::Failed("sandbox_host_context_required".into()); };
             let input = CreateSandboxInput { project: call.project.into(), workspace_id: call.target.into(), mounts: None };
             return match tauri::async_runtime::block_on(sandbox_create(app.clone(), input)) {
                 Ok(env) => Outcome::Succeeded(serde_json::json!(env)),
@@ -1013,12 +1019,14 @@ impl crate::integrations::ExternalCapability for SandboxCapability {
             };
         }
         let owned_target = ctx.db(|conn| {
+            call.check_reservation(conn)?;
             owned(conn, call.target)?;
             let project: String = conn.query_row("SELECT project FROM sandbox_ownership WHERE runtime_id=?1", [call.target], |r| r.get(0)).map_err(err)?;
             if project != call.project { return Err("sandbox_project_mismatch".into()); }
             Ok(())
         });
         if let Err(error) = owned_target { return Outcome::Failed(error); }
+        let Some(app) = ctx.app else { return Outcome::Failed("sandbox_host_context_required".into()); };
         let result = match call.operation {
             "sandbox.exec" => {
                 let command: Vec<String> = match serde_json::from_value(call.input["command"].clone()) {
@@ -1028,7 +1036,6 @@ impl crate::integrations::ExternalCapability for SandboxCapability {
             }
             "sandbox.stop" => tauri::async_runtime::block_on(sandbox_stop(app.clone(), call.target.into())).map(|()| serde_json::json!({"stopped":true})),
             "sandbox.remove" => tauri::async_runtime::block_on(sandbox_remove(app.clone(), call.target.into(), call.input["discardUnexported"].as_bool())).map(|()| serde_json::json!({"removed":true})),
-            "sandbox.reconcile" => return self.reconcile(ctx, call),
             _ => return Outcome::Failed("sandbox_operation_unknown".into()),
         };
         match result { Ok(value) => Outcome::Succeeded(value), Err(_) => Outcome::Uncertain("sandbox_operation_unconfirmed".into()) }
@@ -1427,6 +1434,45 @@ mod tests {
             let nested = link.join("future-child.conf");
             assert!(validate_sandbox_mount(&nested.to_string_lossy()).is_err());
             let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn capability_execute_verifies_reservation_before_external_effects() {
+        use crate::integrations::{Context, ExternalCapability, Invocation, Outcome};
+        let conn = crate::db::open(Path::new(":memory:")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(5,'/repo/test','T','g','c','normal','low','ready');
+             INSERT INTO sessions(id,project,engine,name,provider_session) VALUES(7,'/repo/test','claude','S','');
+             INSERT INTO task_sessions(task_id,session_id) VALUES(5,7);
+             INSERT INTO work_sessions(id,project,objective,branch,base_commit) VALUES(3,'/repo/test','W','test','0000000000000000000000000000000000000000');
+             INSERT INTO work_agents(session_id,work_id) VALUES(7,3);
+             INSERT INTO engineering_contracts(id,project,title) VALUES(1,'/repo/test','T');
+             INSERT INTO engineering_revisions(id,contract_id,revision_no) VALUES(1,1,1);
+             INSERT INTO engineering_envelopes(id,project,revision_id,task_id,role,checkout_path,user_instruction,isolation_mode)
+               VALUES(11,'/repo/test',1,5,'implementer','/repo/test','x','sandbox');",
+        ).unwrap();
+        let db = std::sync::Mutex::new(conn);
+        let ctx = Context::new(&db, None);
+        let input = serde_json::json!({});
+        let call = Invocation {
+            action_id: 99,
+            operation: "sandbox.create",
+            project: "/repo/test",
+            encargo_id: 11,
+            target: "ws:3",
+            head_sha: None,
+            idempotency_key: "idem-sbx-1",
+            input: &input,
+        };
+        match CAPABILITY.execute(&ctx, &call) {
+            Outcome::Failed(err) => assert!(err.starts_with("integration_reservation_invalid"), "{err}"),
+            other => panic!("esperaba rechazo sin reserva activa, obtuvo {other:?}"),
+        }
+        crate::automation::set_global_paused(&db.lock().unwrap(), true).unwrap();
+        match CAPABILITY.execute(&ctx, &call) {
+            Outcome::Failed(err) => assert!(err.starts_with("automation_global_paused"), "{err}"),
+            other => panic!("esperaba rechazo por pausa global, obtuvo {other:?}"),
         }
     }
 }
