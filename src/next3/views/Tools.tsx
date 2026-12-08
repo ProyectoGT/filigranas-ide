@@ -2,9 +2,12 @@
 import { For, Show, createSignal } from 'solid-js';
 import type { App } from '../store';
 import { appActions, appState } from '../../app/store';
+import { PROVIDERS, quota } from '../data/quota';
 import { githubLogin } from '../../ipc';
 import { controlActions } from '../../app/control/controlStore';
 import { Icon } from '../ui/Icon';
+import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
+import { QA_VIEWPORT, QaConsole, QaDom, QaGlove, QaPanel, createQa } from './BrowserQa';
 import type { JSX } from 'solid-js';
 function Segmented<T extends string>(p: { value: T; onChange: (v: T) => void; options: [T, string, string][] }): JSX.Element {
   return <div class="seg-mini">{p.options.map(([v, l]) => <button classList={{ on: p.value === v }} onClick={() => p.onChange(v)}>{l}</button>)}</div>;
@@ -97,7 +100,9 @@ function StudioView(p: { app: App }) {
 /* ── Entrega ─────────────────────────────────── */
 export function Entrega(p: { app: App }) {
   const a = p.app;
-  const stages = (): [string, string, string][] => [['cambios', 'Cambios', a.w.changes.length ? 'warn' : 'ok'], ['commits', 'Commits', a.w.commits.some(c => c.state === 'local') ? 'warn' : 'ok'], ['pr', 'Pull requests', a.w.prs.some(p => p.state === 'draft' || p.state === 'open') ? 'warn' : 'idle'], ['checks', 'Auditoría y pruebas', a.w.prs.some(p => p.checks.some(c => c[1] === 'bad')) ? 'bad' : 'ok'], ['release', 'Release', 'idle'], ['deploy', 'Despliegue', 'idle']];
+  type Dep = { id: number; env: string; app: string; url: string; policy: string; status: string; sha: string; at: number; failure: string | null };
+  const deploys = (): Dep[] => ((a.w as any).deploys ?? []) as Dep[];
+  const stages = (): [string, string, string][] => [['cambios', 'Cambios', a.w.changes.length ? 'warn' : 'ok'], ['commits', 'Commits', a.w.commits.some(c => c.state === 'local') ? 'warn' : 'ok'], ['pr', 'Pull requests', a.w.prs.some(p => p.state === 'draft' || p.state === 'open') ? 'warn' : 'idle'], ['checks', 'Auditoría y pruebas', a.w.prs.some(p => p.checks.some(c => c[1] === 'bad')) ? 'bad' : 'ok'], ['release', 'Release', a.w.releases.some(r => r.state === 'local') ? 'warn' : a.w.releases.length ? 'ok' : 'idle'], ['deploy', 'Despliegue', deploys().some(d => d.status === 'failed' || d.status === 'uncertain') ? 'bad' : deploys().some(d => d.status === 'running' || d.status === 'planned') ? 'warn' : deploys().some(d => d.status === 'verified') ? 'ok' : 'idle']];
   const st = () => a.modes.entrega;
   const [pushAsk, setPushAsk] = createSignal(false);
   return (
@@ -106,7 +111,7 @@ export function Entrega(p: { app: App }) {
         <For each={stages()}>{([id, l, s], i) => (
           <li classList={{ on: st() === id }} class={s} onClick={() => a.setModes('entrega', id)}>
             <span class="pip">{i() + 1}</span><b>{l}</b>
-            <span>{id === 'cambios' ? `${a.w.changes.length} archivos` : id === 'commits' ? `${a.w.commits.filter(c => c.state === 'local').length} locales` : id === 'pr' ? (a.w.prs[0] ? `#${a.w.prs[0].n} ${a.w.prs[0].state === 'draft' ? 'borrador' : a.w.prs[0].state}` : 'ninguna') : id === 'checks' ? `${a.w.prs.filter(p => p.checks.some(c => c[1] === 'bad')).length} con fallos` : id === 'release' ? (a.w.releases[0]?.v ?? '—') : (a.w.git?.branch ?? '—')}</span>
+            <span>{id === 'cambios' ? `${a.w.changes.length} archivos` : id === 'commits' ? `${a.w.commits.filter(c => c.state === 'local').length} locales` : id === 'pr' ? (a.w.prs[0] ? `#${a.w.prs[0].n} ${a.w.prs[0].state === 'draft' ? 'borrador' : a.w.prs[0].state}` : 'ninguna') : id === 'checks' ? `${a.w.prs.filter(p => p.checks.some(c => c[1] === 'bad')).length} con fallos` : id === 'release' ? (a.w.releases[0]?.v ?? '—') : a.real ? (deploys().length ? `${deploys().length} entorno${deploys().length > 1 ? 's' : ''}` : (a.w.git?.branch ?? '—')) : (a.w.git?.branch ?? '—')}</span>
           </li>
         )}</For>
       </ol>
@@ -141,7 +146,24 @@ export function Entrega(p: { app: App }) {
             )}</For>
           </div>
         </Show>
-        <Show when={st() === 'release' || st() === 'deploy'}>
+        <Show when={a.real && (st() === 'release' || st() === 'deploy')}>
+          <div class="releases">
+            <Show when={st() === 'release'}>
+              <For each={a.w.releases} fallback={<p class="quiet">Sin releases: ninguna etiqueta en el historial de {a.w.git?.branch || 'la rama'}.</p>}>{r => <div class="release"><b class="serif">{r.v}</b><span>{r.notes}</span><em>{r.state} · {(r as any).sha} · {ago(r.at)}</em></div>}</For>
+            </Show>
+            <div class="envs">
+              <For each={[['Local', 'ok', a.w.git?.head ?? ''], ['Remoto', a.w.git?.ahead ? 'idle' : 'ok', a.w.git?.upstream ?? '']] as [string, string, string][]}>{([n, s2, v]) => <div class={'env ' + s2}><span class={'mark mark-' + (s2 === 'ok' ? 'done' : 'idle')} /><b>{n}</b><code>{v}</code></div>}</For>
+              <For each={deploys()}>{d => { const tone = d.status === 'verified' ? 'ok' : d.status === 'failed' || d.status === 'uncertain' ? 'bad' : d.status === 'running' || d.status === 'planned' ? 'warn' : 'idle'; return (
+                <div class={'env ' + tone} title={d.url}><span class={'mark mark-' + (tone === 'ok' ? 'done' : tone === 'bad' ? 'error' : tone === 'warn' ? 'running' : 'idle')} /><b>{d.env === 'production' ? 'Producción' : 'Staging'}</b><code>{d.sha || d.status}</code></div>); }}</For>
+            </div>
+            <Show when={st() === 'deploy'}>
+              <For each={deploys()} fallback={<p class="quiet">Sin entornos de despliegue enlazados. Enlaza Dokploy en Control H4.</p>}>{d => (
+                <div class="set-row"><div><b>{d.env === 'production' ? 'Producción' : 'Staging'} · {d.app}</b><span>{d.status}{d.sha ? ' · ' + d.sha : ''}{d.at ? ' · ' + ago(d.at) : ''} · política {d.policy}</span><Show when={d.failure}><span class="bad">{d.failure}</span></Show></div><span class="grow" /><em class="mono">{d.url}</em></div>)}</For>
+            </Show>
+            <div class="row"><span class="quiet">Desplegar a producción exige la release firmada y tu aprobación.</span><span class="grow" /><button class="btn solid" onClick={() => controlActions.open('aprobaciones', appState.activeProject)}>Desplegar…</button></div>
+          </div>
+        </Show>
+        <Show when={!a.real && (st() === 'release' || st() === 'deploy')}>
           <div class="releases">
             <For each={a.w.releases} fallback={<p class="quiet">Sin releases registradas.</p>}>{r => <div class="release"><b class="serif">{r.v}</b><span>{r.notes}</span><em>{r.state} · {ago(r.at)}</em></div>}</For>
             <div class="envs">
@@ -164,10 +186,13 @@ export function Browser(p: { app: App }) {
 function RealBrowser(p: { app: App }) {
   const a = p.app;
   const svc = () => (a.w as any).services as { id: string; name: string; state: string; port: number | null }[] ?? [];
-  const first = () => { const s = svc().find(x => x.state === 'running' && x.port); return s ? `http://localhost:${s.port}/` : ''; };
+  const first = () => { const s = svc().find(x => x.state === 'running' && x.port); return s ? `http://127.0.0.1:${s.port}/` : ''; };
   const [url, setUrl] = createSignal('');
   const [device, setDevice] = createSignal<'desk' | 'phone'>('desk');
   const cur = () => url() || first();
+  const [tab, setTab] = createSignal<'svc' | 'qa' | 'console' | 'dom'>('svc');
+  let vp: HTMLDivElement | undefined;
+  const qa = createQa(a, () => { try { return new URL(cur()).origin; } catch { return ''; } });
   return (
     <div class="tool browser">
       <header class="tool-head">
@@ -177,16 +202,22 @@ function RealBrowser(p: { app: App }) {
         <div class="seg-mini"><button classList={{ on: device() === 'desk' }} onClick={() => setDevice('desk')}><Icon name="side" size={14} /></button><button classList={{ on: device() === 'phone' }} onClick={() => setDevice('phone')}><Icon name="device" size={14} /></button></div>
       </header>
       <div class="browser-body">
-        <div class="viewport-wrap"><div class="viewport" classList={{ phone: device() === 'phone' }}>
+        <div class="viewport-wrap"><div class="viewport" classList={{ phone: device() === 'phone' }} ref={vp}>
           <Show when={cur()} fallback={<div class="empty-state center"><p>Nada que mostrar</p><span>Arranca un servicio local del proyecto o escribe una URL arriba.</span></div>}>
             <iframe class="browser-frame" src={cur()} title="Vista del navegador" sandbox="allow-scripts allow-same-origin allow-forms" />
           </Show>
+          <QaGlove qa={qa} scale={() => (vp?.clientWidth ?? QA_VIEWPORT.w) / QA_VIEWPORT.w} />
         </div></div>
         <aside class="devtools">
-          <div class="tabs-mini"><button class="on">Servicios</button></div>
-          <For each={svc()} fallback={<p class="quiet">Sin servicios locales configurados.</p>}>{s => (
-            <button class="hrow" onClick={() => s.port && setUrl(`http://localhost:${s.port}/`)}><span class={'mark mark-' + (s.state === 'running' ? 'running' : s.state === 'failed' ? 'error' : 'idle')} /><b>{s.name}</b><em>{s.port ? ':' + s.port : ''} · {s.state}</em></button>
-          )}</For>
+          <div class="tabs-mini"><For each={[['svc', 'Servicios'], ['qa', 'QA'], ['console', 'Consola'], ['dom', 'Elementos']] as const}>{([id, l]) => <button classList={{ on: tab() === id }} onClick={() => setTab(id)}>{l}<Show when={id === 'console' && qa.logs().some(x => x.kind === 'exception' || x.level === 'error')}><span class="cnt warn">{qa.logs().filter(x => x.kind === 'exception' || x.level === 'error').length}</span></Show></button>}</For></div>
+          <Show when={tab() === 'svc'}>
+            <For each={svc()} fallback={<p class="quiet">Sin servicios locales configurados.</p>}>{s => (
+              <button class="hrow" onClick={() => s.port && setUrl(`http://127.0.0.1:${s.port}/`)}><span class={'mark mark-' + (s.state === 'running' ? 'running' : s.state === 'failed' ? 'error' : 'idle')} /><b>{s.name}</b><em>{s.port ? ':' + s.port : ''} · {s.state}</em></button>
+            )}</For>
+          </Show>
+          <Show when={tab() === 'qa'}><QaPanel qa={qa} /></Show>
+          <Show when={tab() === 'console'}><QaConsole qa={qa} /></Show>
+          <Show when={tab() === 'dom'}><QaDom qa={qa} /></Show>
         </aside>
       </div>
     </div>
@@ -281,7 +312,7 @@ export function Contenedores(p: { app: App }) {
 /* ── Ajustes ─────────────────────────────────── */
 export function Ajustes(p: { app: App }) {
   const a = p.app;
-  const secs: [string, string][] = [['modelos', 'Modelos'], ['agentes', 'Agentes'], ['permisos', 'Permisos'], ['integraciones', 'Integraciones'], ['preferencias', 'Preferencias']];
+  const secs: [string, string][] = [['modelos', 'Modelos'], ['agentes', 'Agentes'], ['permisos', 'Permisos'], ['integraciones', 'Integraciones'], ...(a.real ? [['seguridad', 'Seguridad']] as [string, string][] : []), ['preferencias', 'Preferencias']];
   const s = () => a.modes.settings;
   return (
     <div class="tool ajustes">
@@ -295,6 +326,13 @@ export function Ajustes(p: { app: App }) {
             )}</For>
           </div>
         }>
+            <div class="set-rows quota"><For each={PROVIDERS}>{k => { const q = () => quota(k); return (
+              <div class="set-row"><div><b style={{ 'text-transform': 'capitalize' }}>{k} · cuota</b>
+                <span>{q().status === 'disconnected' ? 'Sin conexión' : q().usedPercent === null ? (q().reason || 'Sin datos de cuota todavía') : `${Math.round(q().usedPercent!)} % usado · ${q().period}${q().resetsAt ? ' · se renueva ' + new Date(q().resetsAt! * 1000).toLocaleString('es', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : ''}${q().stale ? ' · dato antiguo' : ''}`}</span>
+                <Show when={q().modelExhausted}>{m => <span class="bad">{m().message}</span>}</Show>
+                <Show when={q().lastError}><span>{q().lastError}</span></Show>
+                <For each={[...q().windows, ...q().accountWindows]}>{w => <span class="mono">{w.label}{w.modelScope ? ' · ' + w.modelScope : ''}: {Math.round(w.usedPercent)} %</span>}</For></div>
+                <span class="grow" /><Show when={q().usedPercent !== null}><div class="hair q-bar"><i style={{ width: Math.min(100, q().usedPercent!) + '%' }} /></div></Show></div>); }}</For></div>
             <div class="set-rows"><For each={appState.providersHealth} fallback={<p class="quiet">Sin proveedores detectados.</p>}>{h => (
               <div class="set-row"><div><b class="mono">{h.id}</b><span>{h.message || (h.quotaModel ?? '')}</span></div><span class="grow" />
                 <span class={'tag ' + (h.connected ? 'ok' : h.connected === false ? 'bad' : '')}>{h.connected ? 'conectado' : h.connected === false ? 'sin conexión' : 'sin comprobar'}</span>
@@ -334,7 +372,12 @@ export function Ajustes(p: { app: App }) {
               <div class="set-row"><div><b>Brain</b><span>{appState.brainEntries.length} recuerdos del proyecto</span></div></div>
               <div class="set-row"><div><b>Conexiones y despliegues</b><span>Dokploy, Cloudflare y aprobaciones H4</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
             </div>
+            <RealConexiones />
           </Show>
+        </Show>
+        <Show when={a.real && s() === 'seguridad'}>
+          <h2 class="serif">Seguridad</h2>
+          <RealSeguridad />
         </Show>
         <Show when={s() === 'preferencias'}>
           <h2 class="serif">Preferencias</h2>
@@ -347,6 +390,7 @@ export function Ajustes(p: { app: App }) {
             <div class="set-row"><div><b>AmbientField</b><span>Luz ambiental tras el escritorio</span></div><span class="grow" /><label class="toggle"><input type="checkbox" checked onChange={e => document.documentElement.classList.toggle('no-ambient', !e.currentTarget.checked)} /><i /></label></div>
             <div class="set-row"><div><b>Movimiento reducido</b><span>Desactiva transiciones</span></div><span class="grow" /><label class="toggle"><input type="checkbox" onChange={e => document.documentElement.classList.toggle('calm', e.currentTarget.checked)} /><i /></label></div>
           </div>
+          <Show when={a.real}><RealPreferencias /></Show>
         </Show>
       </div>
     </div>

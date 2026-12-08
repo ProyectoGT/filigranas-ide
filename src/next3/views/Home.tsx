@@ -1,5 +1,6 @@
 // Inicio: portada sobria de todo lo que pasa. Sin métricas: proyectos, decisiones, actividad y sesiones.
-import { For, Show } from 'solid-js';
+import { For, Show, createSignal } from 'solid-js';
+import { appActions, appState } from '../../app/store';
 import type { App } from '../store';
 import { Glyph } from '../ui/Glyph';
 import { CIcon } from '../ui/Icon';
@@ -14,6 +15,7 @@ export function Home(p: { app: App }) {
   const live = () => a.w.agents.filter(g => g.state === 'running');
   const recent = () => [...a.w.sessions].sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 7);
   const proj = (id?: string) => a.w.projects.find(x => x.id === id);
+  const [idea, setIdea] = createSignal('');
   const open = (x: any) => { if (x.kind === 'proposal') { a.setProject(x.projectId); a.openTool('brain'); } else a.openSession(x.sessionId); };
   return (
     <div class="home">
@@ -34,6 +36,15 @@ export function Home(p: { app: App }) {
           <For each={a.attention()} fallback={<p class="quiet">Todo en orden.</p>}>{x => (
             <button class="hrow" onClick={() => open(x)}><span class={'dot ' + x.kind} /><b>{x.title}</b><em>{x.detail}</em></button>
           )}</For>
+          <Show when={a.real}>
+            <h3>Ideas</h3>
+            <form class="hrow idea-new" onSubmit={e => { e.preventDefault(); const t = idea().trim(); if (t) { void appActions.createInboxIdea(t); setIdea(''); } }}>
+              <input aria-label="Nueva idea" placeholder="Anota una idea para este proyecto…" value={idea()} onInput={e => setIdea(e.currentTarget.value)} />
+            </form>
+            <For each={appState.inboxItems.filter(i => i.status === 'open' && !i.taskId).slice(0, 6)}>{i => (
+              <div class="hrow"><span class="dot idea" /><b>{i.title}</b><button class="btn quiet" onClick={() => void appActions.promoteInboxIdea(i.id)}>Convertir en tarea</button></div>
+            )}</For>
+          </Show>
           <h3>Ahora</h3>
           <For each={live()} fallback={<p class="quiet">Nadie trabajando.</p>}>{g => <div class="hrow"><Mark state="running" /><b>{g.name}</b><em>{g.task ?? g.role}</em></div>}</For>
         </section>

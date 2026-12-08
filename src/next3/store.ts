@@ -58,12 +58,20 @@ export function createApp(api: FiligranasBackend) {
         if (s.state === 'error') out.push({ id: s.id, sessionId: s.id, projectId: s.projectId, kind: 'error', title: s.title, detail: `${s.agent} · CI fallido` });
         if (s.state === 'waiting' && s.parentId) out.push({ id: s.id, sessionId: s.id, projectId: s.projectId, kind: 'decision', title: s.title, detail: `${s.agent} espera una decisión` });
       }
+      for (const x of api.externalAttention?.() ?? []) out.push({ id: x.id, sessionId: '', projectId: projectId(), kind: 'decision', title: x.title, detail: x.detail, open: x.open } as any);
       for (const n of w.notes ?? []) if (n.status === 'proposal') out.push({ id: n.id, sessionId: n.source?.sessionId ?? '', projectId: n.projectId, kind: 'proposal', title: n.title, detail: `Propuesta a Brain · ${n.source?.author ?? ''}` });
       return out;
     });
 
-    const loadCanvas = (pid: string) => { try { const v = localStorage.getItem('fil.canvas.' + pid); return v ? JSON.parse(v) as World['canvas'][string] : null; } catch { return null; } };
-    if (real) createRoot(() => createEffect(() => { const pid = projectId(), cv = w.canvas?.[pid]; if (!cv) return; const snap = JSON.stringify(cv); try { localStorage.setItem('fil.canvas.' + pid, snap); } catch { /* sin almacenamiento */ } }));
+    // Lienzo de Brain (modo real): la disposición se guarda en el núcleo (brain_canvas) y las
+    // relaciones entre notas en brain_links. Guardado diferido para no escribir en cada arrastre.
+    let canvasTimer: ReturnType<typeof setTimeout> | undefined;
+    if (real) createRoot(() => createEffect(() => {
+      const pid = projectId(), cv = w.canvas?.[pid]; if (!cv) return;
+      const snap = JSON.stringify(cv);
+      clearTimeout(canvasTimer);
+      canvasTimer = setTimeout(() => void api.saveCanvas?.(pid, JSON.parse(snap)), 700);
+    }));
     function toast(t: Omit<Toast, 'id'>, ms = 5200) {
       const id = crypto.randomUUID();
       setToasts(toasts.length, { ...t, id });
@@ -93,7 +101,7 @@ export function createApp(api: FiligranasBackend) {
           // y sólo se añaden o retiran las tarjetas de notas que cambian en el núcleo.
           const incoming = e.world.canvas ?? {};
           for (const pid of Object.keys(incoming)) {
-            const prev = w.canvas?.[pid] ?? loadCanvas(pid);
+            const prev = (e.world as any).canvasFresh === pid ? undefined : w.canvas?.[pid];
             if (!prev) continue;
             const notes = new Set(incoming[pid].cards.map(c => c.noteId));
             const kept = prev.cards.filter(c => !c.noteId || notes.has(c.noteId));
@@ -177,8 +185,8 @@ export function createApp(api: FiligranasBackend) {
       setW('sessions', s => s.id === sid, 'state', 'running');
       await api.send(sid, parts, agent ?? session()?.agent);
     }
-    async function respond(messageId: string, allow: boolean) {
-      await api.respondPermission(messageId, allow);
+    async function respond(messageId: string, allow: boolean, scope: 'once' | 'session' = 'once') {
+      await api.respondPermission(messageId, allow, scope);
       for (const sid of Object.keys(msgs)) setMsgs(sid, m => m.id === messageId, 'permission', 'status', allow ? 'allowed' : 'denied');
       if (real) { toast({ tone: allow ? 'ok' : 'warn', title: allow ? 'Permiso concedido' : 'Permiso denegado' }); return; }
       if (allow) batch(() => {
@@ -189,6 +197,10 @@ export function createApp(api: FiligranasBackend) {
       toast({ tone: allow ? 'ok' : 'warn', title: allow ? 'Permiso concedido' : 'Permiso denegado', detail: 'Ejecutar migración 0042 · sólo filigranas-ide',
         action: { label: 'Deshacer', run: () => { for (const sid of Object.keys(msgs)) setMsgs(sid, m => m.id === messageId, 'permission', 'status', 'pending'); setW('tasks', t => t.id === 'T-15', 'state', 'blocked'); } } });
     }
+    // Modelo y esfuerzo de sesión: en modo real los fija el núcleo (sesión .setOption).
+    const EFFORT: Record<string, string> = { bajo: 'Bajo', medio: 'Medio', alto: 'Alto', max: 'Máximo' };
+    const pickModel = real ? (sid: string, m: string) => { setW('sessions', s => s.id === sid, 'model', m); api.setSessionModel?.(sid, m); } : undefined;
+    const pickEffort = real ? (sid: string, e: string) => { setW('sessions', s => s.id === sid, 'effort' as any, e); api.setSessionEffort?.(sid, EFFORT[e] ?? 'Medio'); } : undefined;
     function setNote(id: string, patch: Partial<Note>) { setW('notes', n => n.id === id, patch); }
     function addNote(n: Note) { if (real) { void api.saveNote?.(n.title, n.body, n.kind); return; } setW('notes', l => [n, ...l]); }
 
@@ -198,7 +210,7 @@ export function createApp(api: FiligranasBackend) {
 
     return { w, setW, ready, msgs, streams, ui, projectId, project, tool, sessionId, session, parent, children, messages, attention, now,
       home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
-      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, send, respond, setNote, addNote };
+      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, send, respond, setNote, addNote, pickModel, pickEffort };
   });
 }
 export type App = ReturnType<typeof createApp>;

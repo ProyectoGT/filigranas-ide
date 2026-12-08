@@ -7,7 +7,7 @@ export type Busy = 'idle' | 'running' | 'waiting' | 'error' | 'done';
 export interface Project { id: string; name: string; path: string; branch: string; seed: number; hue: number; status: string; next: string; progress: number; }
 export interface Session { id: string; projectId: string; title: string; agent: string; state: Busy; updatedAt: number; parentId?: string; unread?: number; model?: string; context?: string[] }
 
-export type Part = { kind: 'text'; text: string } | { kind: 'file'; name: string; type: 'image' | 'doc' | 'code'; size: string; preview?: string };
+export type Part = { kind: 'text'; text: string } | { kind: 'file'; name: string; type: 'image' | 'doc' | 'code'; size: string; preview?: string; /** Sólo modo real: adjunto leído y validado por el núcleo. */ ready?: import('../composerAttachments').ArchivoAdjunto };
 
 export interface ToolCall { id: string; kind: 'read' | 'edit' | 'run' | 'search' | 'browse'; label: string; detail?: string; status: 'ok' | 'running' | 'failed'; diff?: { add: number; del: number } }
 export interface Permission { id: string; action: string; target: string; risk: 'low' | 'medium' | 'high'; status: 'pending' | 'allowed' | 'denied' }
@@ -28,7 +28,7 @@ export interface Note {
   tags: string[]; at: number; body: string; links: string[];
   source?: { sessionId: string; messageId: string; author: string };
 }
-export interface CanvasCard { id: string; noteId?: string; x: number; y: number; w: number; text?: string; title?: string; tone?: 'text' | 'image' | 'reference' | 'question'; proposed?: boolean; at?: number }
+export interface CanvasCard { id: string; noteId?: string; x: number; y: number; w: number; text?: string; title?: string; tone?: 'text' | 'image' | 'reference' | 'question'; proposed?: boolean; at?: number; kind?: string }
 export interface CanvasEdge { from: string; to: string; label?: string; proposed?: boolean }
 export interface CanvasGroup { id: string; label: string; x: number; y: number; w: number; h: number }
 export interface Task { id: string; title: string; lane: string; start: number; end?: number; state: 'done' | 'running' | 'waiting' | 'blocked' | 'error' | 'idle'; deps: string[]; sessionId?: string; model: string; evidence: { label: string; state: 'ok' | 'bad' | 'idle'; detail: string }[]; instructions: string; tools: string[]; result?: string }

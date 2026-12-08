@@ -1,8 +1,16 @@
 // Backend real: proyecta el estado del núcleo (store de src/app sobre IPC Tauri) al contrato
 // del Artifact definitivo. La presentación del Artifact no cambia; sólo cambia la fuente de datos.
 import { createEffect, createRoot, on } from 'solid-js';
-import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, type LogRow, type PullSummary, type DockerView, sessions as ipcSessions, type BrainEntry, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
+import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, type LogRow, type PullSummary, type DockerView, sessions as ipcSessions, type BrainEntry, type BrainLink, dokploy as ipcDokploy, type DokployLink, type DokployDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
 import { appActions, appState } from '../../app/store';
+import { controlActions, pendingAttention } from '../../app/control/controlStore';
+import { startQuota } from './quota';
+import { queuedRefresh } from '../../queuedRefresh';
+import { registerSwitchGuard, switchBlockers } from '../../continuity';
+import { pendingFiles } from '../../drafts';
+import { persistDrafts } from '../ui/editor';
+
+registerSwitchGuard(() => { const n = pendingFiles().length; return n ? `${n} archivo${n > 1 ? 's' : ''} sin guardar` : null; });
 import { chatPanes } from '../../chatPanels';
 import { unifiedDiff } from '../../unifiedDiff';
 import type { World, LiveEvent, FiligranasBackend } from './backend';
@@ -32,7 +40,9 @@ function phase(p: CoreTask['phase']): Task['state'] {
 }
 
 // Datos de Git, GitHub y Docker que el núcleo no guarda en su store: se consultan aquí.
-const ext: { log: LogRow[]; pulls: PullSummary[]; docker: DockerView | null; project: string } = { log: [], pulls: [], docker: null, project: '' };
+const ext: { log: LogRow[]; pulls: PullSummary[]; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; deploys: { link: DokployLink; last: DokployDeployment | null }[] } = { log: [], pulls: [], docker: null, project: '', links: [], layout: null, deploys: [] };
+let freshCanvas = "";
+import { linkPlan, noteOf } from './pure';
 
 function buildWorld(): World {
   const ap = appState.activeProject ?? '';
@@ -48,7 +58,7 @@ function buildWorld(): World {
     const sid = String(s.id);
     return {
       id: sid, projectId: ap, title: s.title || s.name || `Sesión #${s.id}`,
-      agent: s.engine, model: appState.modelBySession?.[sid] ?? s.engine, state: state(sid, s),
+      agent: s.engine, model: appState.modelBySession?.[sid] ?? s.engine, effort: ({ Bajo: 'bajo', Medio: 'medio', Alto: 'alto', 'Máximo': 'max' } as Record<string, string>)[appState.effortBySession?.[sid] ?? 'Medio'], state: state(sid, s),
       updatedAt: now, parentId: s.parentSession && ids.has(String(s.parentSession)) ? String(s.parentSession) : undefined,
       context: [s.branch, s.task].filter(Boolean) as string[],
     };
@@ -65,7 +75,15 @@ function buildWorld(): World {
   }));
   for (const inf of appState.brainInferences) notes.push({ id: 'inf-' + inf.id, projectId: ap, title: inf.draft.title, kind: NOTE_KIND[inf.draft.kind] ?? 'idea', status: 'proposal', tags: [], at: now, body: inf.draft.body, links: [] });
   const cols = 3;
-  const canvas: World['canvas'] = { [ap]: { groups: [], edges: [], cards: notes.map((n, i) => ({ id: 'c' + n.id, noteId: n.id, x: 40 + (i % cols) * 300, y: 40 + Math.floor(i / cols) * 200, w: 260, proposed: n.status === 'proposal' })) } } as any;
+  // Disposición guardada en el núcleo + tarjetas de notas nuevas en rejilla + relaciones reales.
+  const lay = ext.project === ap ? ext.layout : null;
+  const noteIds = new Set(notes.map(n => n.id));
+  const kept = ((lay?.cards ?? []) as any[]).filter(c => !c.noteId || noteIds.has(c.noteId)).map(c => ({ ...c, proposed: c.noteId ? notes.find(n => n.id === c.noteId)?.status === 'proposal' : c.proposed }));
+  const placed = new Set(kept.map(c => c.noteId).filter(Boolean));
+  const fresh = notes.filter(n => !placed.has(n.id)).map((n, i) => { const k = kept.length + i; return { id: 'c' + n.id, noteId: n.id, x: 40 + (k % cols) * 300, y: 40 + Math.floor(k / cols) * 200, w: 260, proposed: n.status === 'proposal' }; });
+  const linkEdges = (ext.project === ap ? ext.links : []).map(l => ({ from: 'c' + l.from, to: 'c' + l.to, label: l.kind }));
+  const ownEdges = ((lay?.edges ?? []) as any[]).filter(e => noteOf(e.from) === null || noteOf(e.to) === null || e.proposed);
+  const canvas: World['canvas'] = { [ap]: { groups: lay?.groups ?? [], edges: [...ownEdges, ...linkEdges], cards: [...kept, ...fresh] } } as any;
   const t0 = Math.min(...appState.tasks.map(t => t.createdAt), now);
   const toMin = (ms: number) => Math.round((ms - now) / 6e4);
   const tasks: Task[] = appState.tasks.map(t => ({
@@ -86,10 +104,15 @@ function buildWorld(): World {
   const containers = (ext.docker as any)?.containers?.map((c: any) => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped',
     cpu: [], mem: 0, memMax: 0, ports: c.ports ?? [], uptime: c.health ?? c.state })) ?? appState.dockerContainers.map(c => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped', cpu: [], mem: 0, memMax: 0, ports: c.ports, uptime: c.health ?? c.state }));
   const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision ? Array.from({ length: d.revision }, (_, k) => 'r' + (k + 1)) : ['r1'], updated: now, by: '', url: d.url }));
+  // Releases: etiquetas del historial (git log). Despliegues: enlaces Dokploy del proyecto y su último despliegue.
+  const releases = ext.log.flatMap(l => (l.refs.match(/tag: ([^,)]+)/g) ?? []).map(t => ({ v: t.slice(5).trim(), notes: l.subject, state: ext.log.indexOf(l) < ahead ? 'local' : 'publicada', at: Date.parse(l.date) || now, sha: l.hash.slice(0, 7) })));
+  const deploys = ext.deploys.map(d => ({ id: d.link.id, env: d.link.environment, app: d.link.appId, url: d.link.ingressHost || d.link.endpointUrl, policy: d.link.deployPolicy ?? 'manual',
+    status: d.last?.status ?? 'sin despliegues', sha: d.last?.revisionSha?.slice(0, 7) ?? '', at: d.last ? d.last.createdAt * (d.last.createdAt < 1e12 ? 1000 : 1) : 0, failure: d.last?.failureSummary ?? null }));
   const git = { branch: appState.gitStatus?.branch ?? '', head: (appState.gitStatus?.headSha ?? appState.gitStatus?.head ?? '').slice(0, 7), upstream: appState.gitStatus?.upstream ?? '', ahead, behind: appState.gitStatus?.behind ?? 0 };
+  const canvasFresh = freshCanvas === ap ? ap : undefined; if (canvasFresh) freshCanvas = "";
   return {
-    git, review, projects, sessions, agents, notes, canvas, tasks, flows: [], runs: [],
-    commits, changes, prs, releases: [], artifacts, containers, logs: [], qa: [], diff: appState.activeDiffTexts ? unifiedDiff(appState.activeDiffTexts.old, appState.activeDiffTexts.new).rows.map(r => (r.type === 'added' ? '+' : r.type === 'removed' ? '-' : ' ') + r.text).join('\n') : '', away: [],
+    canvasFresh, git, review, projects, sessions, agents, notes, canvas, tasks, flows: [], runs: [],
+    commits, changes, prs, releases, deploys, artifacts, containers, logs: [], qa: [], diff: appState.activeDiffTexts ? unifiedDiff(appState.activeDiffTexts.old, appState.activeDiffTexts.new).rows.map(r => (r.type === 'added' ? '+' : r.type === 'removed' ? '-' : ' ') + r.text).join('\n') : '', away: [],
     files: appState.workspaceFiles, openFile: appState.openFile,
     services: appState.localServices.map(x => ({ id: x.id, name: x.name, state: x.state, port: x.port })),
   } as unknown as World;
@@ -112,9 +135,10 @@ export class RealBackend implements FiligranasBackend {
   private subs = new Set<(e: LiveEvent) => void>();
   private emit = (e: LiveEvent) => this.subs.forEach(f => f(e));
   constructor() {
+    startQuota();
     createRoot(() => {
       createEffect(on(() => [appState.projects, appState.activeProject, appState.sessions, appState.permissionsBySession, appState.sendErrBySession,
-        appState.streamingBySession, appState.brainEntries, appState.brainInferences, appState.tasks, appState.jevDecisions, appState.studioScreens, appState.dockerContainers, appState.workspaceFiles, appState.openFile, appState.localServices, appState.activeDiffTexts, appState.activeDiffFile, appState.larryPlan, JSON.stringify(appState.gitStatus), appState.gitStatus?.branch,
+        appState.streamingBySession, appState.modelBySession, appState.effortBySession, appState.queuedBySession, appState.brainEntries, appState.brainInferences, appState.tasks, appState.jevDecisions, appState.studioScreens, appState.dockerContainers, appState.workspaceFiles, appState.openFile, appState.localServices, appState.activeDiffTexts, appState.activeDiffFile, appState.larryPlan, JSON.stringify(appState.gitStatus), appState.gitStatus?.branch,
         JSON.stringify(Object.values(appState.sessions).map(s => [s.id, s.status, s.title]))], () => this.emit({ type: 'world', world: buildWorld(), active: appState.activeProject ?? '' }), { defer: true }));
       createEffect(() => {
         for (const sid of Object.keys(appState.turnsBySession)) {
@@ -128,9 +152,17 @@ export class RealBackend implements FiligranasBackend {
       setInterval(() => { if (appState.activeProject) void this.refreshExternal(appState.activeProject); }, 60_000);
     });
   }
-  private async refreshExternal(project: string) {
-    const [log, pulls, docker] = await Promise.allSettled([ipcGit.log(project), githubPr.listRepo(project), ipcDocker.list(project)]);
+  // Una consulta a la vez; los avisos que llegan durante ella se agrupan en una repetición.
+  private ext = queuedRefresh(() => this.loadExternal(appState.activeProject ?? ''), () => {}, () => {});
+  private refreshExternal(_project: string) { return this.ext.refresh(); }
+  private async loadExternal(project: string) {
+    if (!project) return;
+    const deploys = ipcDokploy.listLinks(project).then(ls => Promise.all(ls.map(async link => ({ link, last: (await ipcDokploy.listDeployments(link.id, 1).catch(() => []))[0] ?? null }))));
+    const [log, pulls, docker, links, layout, dep] = await Promise.allSettled([ipcGit.log(project), githubPr.listRepo(project), ipcDocker.list(project), ipcBrain.links(project), ipcBrain.canvas(project), deploys]);
     if (project !== appState.activeProject) return;
+    ext.links = links.status === 'fulfilled' ? links.value : [];
+    ext.deploys = dep.status === 'fulfilled' ? dep.value : [];
+    if (ext.project !== project) { try { ext.layout = layout.status === 'fulfilled' && layout.value ? JSON.parse(layout.value) : null; } catch { ext.layout = null; } freshCanvas = project; }
     ext.project = project;
     ext.log = log.status === 'fulfilled' ? log.value : [];
     ext.pulls = pulls.status === 'fulfilled' ? pulls.value.pulls : [];
@@ -145,7 +177,34 @@ export class RealBackend implements FiligranasBackend {
       await appActions.searchBrain(appState.brainQuery ?? '');
     } catch (e) { appActions.pushToast(String(e), 'error'); }
   }
-  async decideProposal(noteId: string, approve: boolean) { if (noteId.startsWith('inf-')) await appActions.decideBrainInference(Number(noteId.slice(4)), approve, false); }
+  async saveCanvas(pid: string, cv: World['canvas'][string]) {
+    // Hasta haber leído la disposición guardada no se escribe nada: no se pisa lo que ya había.
+    if (!pid || pid !== appState.activeProject || ext.project !== pid) return;
+    ext.layout = cv;
+    try { await ipcBrain.saveCanvas(pid, JSON.stringify(cv)); } catch (e) { appActions.pushToast(`No se pudo guardar el lienzo: ${e}`, 'error'); }
+    // Relaciones entre notas confirmadas: las que el usuario dibuja se crean en Brain; las que quita, se borran.
+    const plan = linkPlan(cv.edges, ext.links);
+    let changed = false;
+    for (const [f, t] of plan.create) { try { await ipcBrain.link(pid, { id: null, from: f, to: t, kind: 'relacionado', note: '' }, true); changed = true; } catch (e) { appActions.pushToast(String(e), 'error'); } }
+    for (const id of plan.remove) { try { await ipcBrain.unlink(pid, id); changed = true; } catch (e) { appActions.pushToast(String(e), 'error'); } }
+    if (changed) { try { ext.links = await ipcBrain.links(pid); } catch { /* se recarga en el siguiente refresco */ } }
+  }
+  async decideProposal(noteId: string, approve: boolean, share = false) { if (noteId.startsWith('inf-')) await appActions.decideBrainInference(Number(noteId.slice(4)), approve, share); }
+  /** Archiva (olvida) un recuerdo con control de versión: si otro lo cambió, el núcleo lo rechaza. */
+  async archiveNote(noteId: string) {
+    const e = appState.brainEntries.find(b => String(b.id) === noteId);
+    if (!e || e.id === null || !appState.activeProject) return;
+    try { await ipcBrain.forget(appState.activeProject, e.id, e.version ?? 0); await appActions.searchBrain(appState.brainQuery ?? ''); appActions.pushToast('Recuerdo archivado', 'ok'); }
+    catch (err) { appActions.pushToast(String(err), 'error'); }
+  }
+  /** Inserta `@BRAIN-id` en el borrador de la sesión activa. */
+  referenceNote(noteId: string) {
+    const sid = this.activeSession();
+    if (!sid) { appActions.pushToast('Abre una conversación para referenciar el recuerdo', 'warn'); return; }
+    const d = appState.drafts[sid] ?? '';
+    appActions.setDraft(sid, `${d}${d && !d.endsWith(' ') ? ' ' : ''}@BRAIN-${noteId} `);
+    appActions.pushToast(`@BRAIN-${noteId} añadido al borrador`, 'info');
+  }
   async openDiff(path: string) { await appActions.openFileDiff(path); }
   async openFile(path: string) { await appActions.openFileInEditor(path); }
   async larryPropose() { await appActions.proposeLarryCommits(); }
@@ -164,15 +223,26 @@ export class RealBackend implements FiligranasBackend {
     try { await ipcSessions.send(num, text, appState.effortBySession?.[sid] ?? 'Medio', null, [], s.engine, null); }
     catch (err) { appActions.setSendError(sid, true); appActions.pushToast(String(err), 'error'); }
   }
-  async respondPermission(messageId: string, allow: boolean) {
+  async respondPermission(messageId: string, allow: boolean, scope: 'once' | 'session' = 'once') {
     const [, sid, req] = messageId.split(':');
-    if (sid && req) await appActions.respondPermission(sid, req, allow, 'once');
+    if (sid && req) await appActions.respondPermission(sid, req, allow, scope);
   }
-  async selectProject(id: string) { await appActions.selectProject(id); }
+  async selectProject(id: string) {
+    // Lo que no se ha guardado no se pierde al cambiar de proyecto: se conserva como borrador y se avisa.
+    const blockers = switchBlockers();
+    if (blockers.length) { persistDrafts(); appActions.pushToast(`Borradores conservados: ${blockers.join(' · ')}`, 'info'); }
+    await appActions.selectProject(id);
+  }
   async openSession(sid: string) { appActions.openSessionInWorkbench(sid); }
   async createSession(_project: string, title: string) { await appActions.createSession('claude'); const sid = this.activeSession(); if (sid && title) await appActions.renameSession(sid, title); }
   async createThread(parentId: string, engine: string) { await appActions.createSubsession(parentId, engine); }
   async createProject(name: string) { await appActions.createProject(name); }
+  externalAttention() {
+    return pendingAttention().map(x => ({ id: 'h4-' + x.id, title: (x.status === 'uncertain' ? 'Reconcilia · ' : 'Aprueba · ') + x.effectLabel, detail: `${x.provider} · ${x.targetKey}`,
+      open: () => controlActions.open(x.status === 'uncertain' ? 'killswitch' : 'aprobaciones', appState.activeProject) }));
+  }
+  setSessionModel(sid: string, m: string) { appActions.setSessionModel(sid, m); }
+  setSessionEffort(sid: string, e: string) { appActions.setSessionEffort(sid, e); }
   setTheme(t: 'claro' | 'noche') { appActions.setTheme(t === 'claro' ? 'light' : 'dark'); }
   subscribe(fn: (e: LiveEvent) => void) { this.subs.add(fn); return () => { this.subs.delete(fn); }; }
 }

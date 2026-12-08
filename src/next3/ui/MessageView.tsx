@@ -43,7 +43,7 @@ function Tools(p: { m: Message }) {
   );
 }
 
-export function MessageView(p: { m: Message; onPermission: (allow: boolean) => void; onBrain?: (id: string) => void; streaming?: boolean; thread?: Session; onThread?: (id: string) => void }) {
+export function MessageView(p: { m: Message; onPermission: (allow: boolean, scope?: 'once' | 'session') => void; sessionScope?: boolean; onBrain?: (id: string) => void; streaming?: boolean; thread?: Session; onThread?: (id: string) => void }) {
   const m = () => p.m;
   return (
     <article class="msg" classList={{ me: m().role === 'user', streaming: p.streaming }} id={'msg-' + m().id} data-id={m().id}>
@@ -78,6 +78,7 @@ export function MessageView(p: { m: Message; onPermission: (allow: boolean) => v
           <Show when={perm().status === 'pending'} fallback={<span class={'tag ' + (perm().status === 'allowed' ? 'ok' : 'bad')}>{perm().status === 'allowed' ? 'Permitido' : 'Denegado'}</span>}>
             <div class="perm-actions">
               <button class="btn quiet" onClick={() => p.onPermission(false)}>Denegar</button>
+              <Show when={p.sessionScope}><button class="btn quiet" onClick={() => p.onPermission(true, 'session')}>Para la sesión</button></Show>
               <button class="btn solid" onClick={() => p.onPermission(true)}>Permitir</button>
             </div>
           </Show>

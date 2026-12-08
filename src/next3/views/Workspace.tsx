@@ -8,6 +8,8 @@ import { MessageView } from '../ui/MessageView';
 import { Navigator } from '../ui/Navigator';
 import { CIcon } from '../ui/Icon';
 import { Mark } from './Sidebar';
+import { PERMISSION_KEYS } from '../../permissionKeys';
+import { foreignDialogOwnsKeys } from '../../shortcutScope';
 
 export { Mark };
 
@@ -66,6 +68,13 @@ export function Workspace(p: { app: App; compact: boolean }) {
   })));
   onMount(() => {
     const key = (e: KeyboardEvent) => {
+      // ⌘Y permite y ⌘N deniega el permiso pendiente de esta conversación (F34),
+      // salvo que el teclado pertenezca a un diálogo ajeno (F42).
+      if ((e.metaKey || e.ctrlKey) && (e.code === PERMISSION_KEYS.allow.code || e.code === PERMISSION_KEYS.decline.code)) {
+        const pend = [...a.messages()].reverse().find(m => m.permission?.status === 'pending');
+        if (!pend || foreignDialogOwnsKeys(e.target, scroller)) return;
+        e.preventDefault(); void a.respond(pend.id, e.code === PERMISSION_KEYS.allow.code); return;
+      }
       if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
       e.preventDefault();
       const marks = a.messages().map((m, i) => ({ m, i })).filter(x => x.m.role === 'user' || x.m.milestone || x.m.error);
@@ -125,7 +134,7 @@ export function Workspace(p: { app: App; compact: boolean }) {
               <Show when={a.session() && !a.messages().length && !a.streams[a.sessionId()!]}>
                 <div class="empty-state"><p class="serif">Conversación en blanco</p><span>Escribe, suelta archivos o llama a un agente con @.</span></div>
               </Show>
-              <For each={a.messages()}>{m => <MessageView m={m} onPermission={x => a.respond(m.id, x)} onBrain={brain} thread={m.thread ? a.w.sessions.find(t => t.id === m.thread!.id) : undefined} onThread={id => a.openSession(id)} />}</For>
+              <For each={a.messages()}>{m => <MessageView m={m} onPermission={(x, sc) => a.respond(m.id, x, sc)} sessionScope={a.real} onBrain={brain} thread={m.thread ? a.w.sessions.find(t => t.id === m.thread!.id) : undefined} onThread={id => a.openSession(id)} />}</For>
               <Show when={a.streams[a.sessionId()!]}>{s => <MessageView m={s()} streaming onPermission={() => {}} />}</Show>
             </div>
           </div>

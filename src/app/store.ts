@@ -1,5 +1,7 @@
 // Único propietario reactivo del estado de Filigranas 2.0 (SolidJS createStore).
 // Sustituye el estado global no tipado `S: any` y las capas de parches de `src/puente/*`.
+import { isTerminalResponseError } from '../permissionResponse';
+import { withoutMessage } from '../localMessages';
 import { batch } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
 import {
@@ -723,8 +725,19 @@ export const appActions = {
       applyThemeToDocument();
       this.pushToast(allow ? 'Permiso concedido' : 'Permiso denegado', allow ? 'ok' : 'warn');
     } else {
+      // El núcleo ya retiró la petición: reintentar no puede funcionar, se quita la tarjeta (F41).
+      if (isTerminalResponseError(res.error.message)) {
+        permissionJournal.resolved(requestId);
+        setAppState('permissionsBySession', sid, (prev) => (prev ?? []).filter((p) => p.requestId !== requestId));
+        applyThemeToDocument();
+      }
       this.pushToast(res.error.message, 'error');
     }
+  },
+
+  /** Retira un turno pintado de forma optimista cuyo envío falló (F12). */
+  removeTurn(sid: string, id: string) {
+    setAppState('turnsBySession', sid, (prev) => withoutMessage(prev ?? [], id));
   },
 
   setSessionModel(sid: string, model: string) {

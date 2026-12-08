@@ -1,4 +1,6 @@
 import { For, Show, createMemo, createSignal, onMount } from 'solid-js';
+import { appActions, appState } from '../../app/store';
+import { controlActions, globallyPaused } from '../../app/control/controlStore';
 import type { App } from '../store';
 import type { ToolId } from '../types';
 import { Icon } from '../ui/Icon';
@@ -21,6 +23,12 @@ export function Palette(p: { app: App }) {
     ...a.w.projects.map(pr => ({ group: 'Proyectos', label: pr.name, hint: pr.branch, icon: 'workspace', run: () => a.setProject(pr.id) })),
     { group: 'Vista', label: a.focus() ? 'Salir de Focus' : 'Entrar en Focus', hint: '⌘.', icon: 'focus', run: () => a.setFocus(!a.focus()) },
     { group: 'Vista', label: a.theme() === 'claro' ? 'Tema Noche' : 'Tema Claro', icon: 'theme', run: () => a.setTheme(a.theme() === 'claro' ? 'noche' : 'claro') },
+    ...(a.real ? [
+      { group: 'Vista', label: appState.theme === 'amoled' ? 'Desactivar tema Codex' : 'Tema Codex (AMOLED)', icon: 'theme', run: () => appActions.setTheme(appState.theme === 'amoled' ? 'dark' : 'amoled') },
+      { group: 'Control', label: 'Abrir Control H4', icon: 'shield', run: () => controlActions.open(undefined, appState.activeProject) },
+      { group: 'Control', label: 'Aprobaciones pendientes', icon: 'shield', run: () => controlActions.open('aprobaciones', appState.activeProject) },
+      { group: 'Control', label: globallyPaused() ? 'Reanudar automatizaciones' : 'Pausar automatizaciones', icon: 'shield', run: () => controlActions.togglePause(appState.activeProject) },
+    ] as Cmd[] : []),
   ]);
   const list = createMemo(() => { const s = q().toLowerCase().trim(); return s ? all().filter(c => (c.label + ' ' + (c.hint ?? '')).toLowerCase().includes(s)) : all().filter(c => c.group !== 'Brain'); });
   const go = (c?: Cmd) => { if (!c) return; a.setPalette(false); c.run(); };

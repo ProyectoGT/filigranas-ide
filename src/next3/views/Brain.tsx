@@ -87,7 +87,7 @@ export function Brain(p: { app: App }) {
     }
     const ed = editing() && card(editing()!);
     if (a.real && ed && !ed.noteId && (ed.title || ed.text)) {
-      void a.api.saveNote?.(ed.title || (ed.text ?? '').split('\n')[0].slice(0, 120), ed.title ? ed.text ?? '' : '', ed.tone === 'question' ? 'learning' : 'decision');
+      void a.api.saveNote?.(ed.title || (ed.text ?? '').split('\n')[0].slice(0, 120), ed.title ? ed.text ?? '' : '', ed.kind ?? (ed.tone === 'question' ? 'learning' : 'decision'));
       setCards((l: CanvasCard[]) => l.filter(x => x.id !== ed.id));
     }
     setSel(''); setEditing(undefined);
@@ -207,6 +207,16 @@ export function Brain(p: { app: App }) {
                   <button class="prov" onClick={() => a.openSession(n()!.source!.sessionId)}><CIcon name="thread" size={12} />{a.w.sessions.find(s => s.id === n()!.source!.sessionId)?.title} · {n()!.source!.author}</button>
                 </Show>
                 <Show when={n()!.status === 'hypothesis'}><button onClick={() => a.setNote(n()!.id, { status: 'verified' })}>Verificar</button></Show>
+                <Show when={a.real && n()!.status === 'proposal'}><button onClick={() => { void a.api.decideProposal?.(n()!.id, true, true); setCards((x: CanvasCard) => x.id === cd().id, 'proposed', false); }}>Aprobar y compartir</button></Show>
+                <Show when={a.real && n()!.status !== 'proposal'}>
+                  <button onClick={() => a.api.referenceNote?.(n()!.id)}>@Referenciar</button>
+                  <button onClick={() => void a.api.archiveNote?.(n()!.id)}>Archivar</button>
+                </Show>
+              </Show>
+              <Show when={a.real && !cd().noteId}>
+                <select aria-label="Tipo de recuerdo" value={cd().kind ?? (cd().tone === 'question' ? 'learning' : 'decision')} onChange={e => setCards((x: CanvasCard) => x.id === cd().id, 'kind', e.currentTarget.value)}>
+                  <option value="decision">Decisión</option><option value="requirement">Preferencia</option><option value="constraint">Restricción</option><option value="learning">Hecho</option><option value="reference">Evidencia</option>
+                </select>
               </Show>
               <span class="sep" />
               <button onClick={() => setLink(cd().id)}>Conectar</button>
