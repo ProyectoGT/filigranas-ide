@@ -22,9 +22,10 @@
 | `CERT-GH-01` (`ProyectoGT/filigranas-h4-ensayo-ci`) | **PASS** | Repo público desechable creado, protección de rama `main` (`ci-check`), PR #1 fallo reproducible con `FAIL_CI` (`FAIL` 10 s) y recuperación retirándolo (`PASS` 4 s, run `48129519164`) |
 | `migracion_v8_tests` + `legacy_credentials` | **PASS** | 7/7 PASS + inspección solo lectura de `filigranas.db` y copias `pre-v2/v3/v6` (`chmod 600`, 0 filas en tablas `dokploy_*`/`cloudflare_*`) |
 
-## 2. Bloqueos reales documentados (no simulados)
+## 2. Infraestructura local preparada y bloqueos reales documentados
 
-1. **Dokploy en VM Lima local (`dokploy-staging`):** bloqueado por espacio en disco del host (**2,8 GiB libres** en `/`; la conversión de la imagen Ubuntu LTS de Lima falló con `no space left on device` al superar el espacio disponible; VM y caché de Lima eliminadas para recuperar el espacio). Además, `CERT-E2E-01` requiere HTTPS público válido.
-2. **Cloudflare (`T93`–`T99`) y `CERT-E2E-01`:** requieren dominio existente en plan Free y token *Zone-scoped*.
-3. **Remote Mac + Windows (`T56`–`T66`):** requiere ThinkPad Windows 11 en la misma LAN privada.
-4. **H3 Operativo (`G-OA3`):** listo para acumular ≥ 50 encargos genuinos en 2 proyectos siguiendo `docs/transformacion/H3_GUIA_OPERATIVA_SOMBRA.md` (Jev sigue en `off` por defecto).
+1. **Almacenamiento recuperado:** eliminados 4 worktrees obsoletos ya fusionados en `origin/main` (`contraluz6-recovery`, `filigranas-next-final`, `h4-dokploy-staging`, `orquestacion-h3`), pasando de 2,8 GiB a **20 GiB libres** en `/`.
+2. **Dokploy staging local (`dokploy-staging` vía Lima):** instalado **Dokploy v0.31.8** + **Traefik v3.8.0** + **Docker 28.5.0** en VM Linux aislada (`ADVERTISE_ADDR=127.0.0.1`, accesible solo en `http://127.0.0.1:3000`). Verificado rechazo `401 Unauthorized` sin token (`T67`) y registro inicial de administrador local. Pendiente: generar API key en `http://127.0.0.1:3000/dashboard/settings/profile` e introducirla vía `node scripts/h4/ensayo.mjs dokploy cert-staging http://127.0.0.1:3000` para completar `T67`–`T74` locales (nota: `CERT-E2E-01` sigue requiriendo HTTPS público).
+3. **Cloudflare (`proyectogt.com`):** verificado en solo lectura que delega en Cloudflare (`sandy.ns.cloudflare.com`, `tate.ns.cloudflare.com`) y que **`filigranas-staging.proyectogt.com` está libre** (sin registros A/AAAA/CNAME). Pendiente: introducir token *Zone-scoped* vía `node scripts/h4/ensayo.mjs cloudflare cert-zona`.
+4. **Remote Mac + Windows (`T56`–`T66`):** requiere ThinkPad Windows 11 en la misma LAN privada.
+5. **H3 Operativo (`G-OA3`):** `filigranas.db` actual en el host sigue en v6 (intacta). Listo para acumular ≥ 50 encargos genuinos en 2 proyectos siguiendo `docs/transformacion/H3_GUIA_OPERATIVA_SOMBRA.md` (Jev sigue en `off` por defecto).
