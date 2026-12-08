@@ -14,7 +14,7 @@ HALL-083, HALL-141 y aislamiento de HALL-146; SB-01..06. Backend Rust e IPC, sin
 - Diario SQLite aditivo `sandbox_ownership`: host, proyecto, workspace, revisión, checkout privado, UUID externo, vínculo tarea/sesión, operación y resultado incierto. Máximo dos entornos no retirados por host. Una reserva incierta no se repite automáticamente ni libera capacidad mediante borrado.
 - Vínculo exacto a `tasks.id`, `sessions.id` y `work_sessions`; no vincula una sesión con un run activo. `verified_runtime` consulta solo SQLite y exige comprobación reciente (30 s); `probe_runtime` comprueba el destino fuera del mutex. Se verifican el UUID real, digest/versión, recursos, montajes, MCP estático vacío, catálogo de secretos vacío, ausencia de puertos y deny-all TCP/UDP del sandbox concreto.
 - Parada conservadora y borrado con confirmación explícita de pérdida de datos. Una fila legacy o un nombre parecido nunca autorizan borrar. Se coteja el UUID externo antes de stop/rm; `rm` no se considera finalizado hasta confirmar ausencia en un catálogo correcto. No hay `prune`, `reset`, `--all` ni borrado de redes/volúmenes ajenos.
-- `ExternalCapability` registrada y migración H4 conectada. `sandbox.create` toma `target=ws:N`; exec/stop/remove/reconcile toman el runtime registrado. El adaptador comprueba el Encargo y el proyecto; las reservas/admisión siguen siendo de H4.0. Kill-switch revoca evidencia local antes de detener únicamente identidades propias; conserva datos e incertidumbre. `jev_gate()` sigue en `None`.
+- `ExternalCapability` registrada y migración H4 conectada. `sandbox.create` toma `target=ws:N`; exec/stop/remove/reconcile toman el runtime registrado. El adaptador comprueba el Encargo, el proyecto y `call.check_reservation(conn)` en el último préstamo de SQLite antes de cada efecto externo; las reservas/admisión siguen siendo de H4.0/H4.7. Kill-switch revoca evidencia local antes de detener únicamente identidades propias; conserva datos e incertidumbre. `jev_gate()` sigue en `None`.
 - IPC `sandbox_bind` y `sandbox_reconcile`, tipos de seguridad y confirmación de descarte en `sandbox_remove`, con paridad en simulación. La simulación no devuelve un sandbox ficticio operativo.
 
 ## Pruebas automáticas
@@ -22,11 +22,10 @@ HALL-083, HALL-141 y aislamiento de HALL-146; SB-01..06. Backend Rust e IPC, sin
 - `pnpm install --frozen-lockfile`: correcto.
 - `pnpm build` y paridad IPC: correctos en la revisión de desarrollo.
 - 8 pruebas de contenedores: timeout real, límite de salida sin bloqueo, clasificación, pertenencia y Windows/WSL2.
-- 12 pruebas herméticas de sandbox: ausencia de backend sin fallback, H0, contrato CLI, ownership, reservas/capacidad/reapertura, vínculos y frescura, drift efectivo de montajes/MCP/kit/recursos y regla de red exacta, exportación desde commit sin secretos ni cambios locales.
+- 13 pruebas herméticas de sandbox: ausencia de backend sin fallback, H0, contrato CLI, ownership, reservas/capacidad/reapertura, vínculos y frescura, drift efectivo de montajes/MCP/kit/recursos y regla de red exacta, exportación desde commit sin secretos ni cambios locales, y validación de `check_reservation` antes de efectos externos.
 - Certificación reproducible: `cargo test --locked --manifest-path src-tauri/Cargo.toml real_sbx_isolation_lifecycle --lib -- --ignored --nocapture`. Usa SQLite y fuente sintéticas en `%TEMP%`, pero CLI, microVM, importación, hashes y Docker privados reales. Conserva el diario de propiedad y `inspect.json` fuera de Git para investigar un fallo; no hace cleanup global.
 - Todas las invocaciones Cargo usan `CARGO_PROFILE_DEV_DEBUG=0`, `CARGO_PROFILE_TEST_DEBUG=0`, `CARGO_INCREMENTAL=0`, `CARGO_BUILD_JOBS=2`.
-
-Los resultados finales de la suite completa, Clippy, certificación y CI se añaden al cerrar la PR.
+- Suite completa tras incorporar `origin/sesion/transformacion-h4` (`e2eccef` y `303c5bf`): `cargo test --locked --manifest-path src-tauri/Cargo.toml` 514 pasadas, 0 fallos, 19 ignoradas; `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` sin avisos; `pnpm build` correcto.
 
 Verificación ampliada local: Clippy con `--all-targets -- -D warnings` correcto; 176/176 pruebas TypeScript correctas. El primer intento de TypeScript encontró el alias de Microsoft Store `python3`, sin intérprete. Se repitió con un hardlink temporal al Python 3.13 ya instalado y `PYTHONHOME` limitado a ese proceso, sin cambiar tests ni instalar software.
 
