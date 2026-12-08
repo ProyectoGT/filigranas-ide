@@ -1,0 +1,354 @@
+// Studio, Entrega, Browser, Contenedores y Ajustes: herramientas de trabajo completas.
+import { For, Show, createSignal } from 'solid-js';
+import type { App } from '../store';
+import { appActions, appState } from '../../app/store';
+import { githubLogin } from '../../ipc';
+import { controlActions } from '../../app/control/controlStore';
+import { Icon } from '../ui/Icon';
+import type { JSX } from 'solid-js';
+function Segmented<T extends string>(p: { value: T; onChange: (v: T) => void; options: [T, string, string][] }): JSX.Element {
+  return <div class="seg-mini">{p.options.map(([v, l]) => <button classList={{ on: p.value === v }} onClick={() => p.onChange(v)}>{l}</button>)}</div>;
+}
+
+const ago = (t: number) => { const m = Math.round((Date.now() - t) / 6e4); return m < 0 ? 'en ' + Math.round(-m / 1440) + ' d' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d'; };
+
+/* ── Studio ──────────────────────────────────── */
+function Mock(p: { v: string }) {
+  const v3 = p.v === 'v3';
+  return (
+    <div class="mock" classList={{ v3 }}>
+      <div class="mock-dlg">
+        <div class="mock-ico"><Icon name="shield" size={18} /></div>
+        <b>{v3 ? 'Ejecutar migración 0042' : '¿Permitir que Rahul ejecute una migración?'}</b>
+        <span class="mono">~/.filigranas/permisos.db</span>
+        <Show when={!v3}><p>Esta acción modificará tu base de datos local. Puedes revocar el permiso en Ajustes en cualquier momento.</p></Show>
+        <div class="mock-row"><Show when={v3}><span class="mock-scope">Sólo filigranas-ide</span></Show><span class="grow" /><i>Denegar</i><em>Permitir</em></div>
+      </div>
+    </div>
+  );
+}
+export function Studio(p: { app: App }) {
+  return <Show when={p.app.w.artifacts.length} fallback={<div class="empty-state center"><p>Sin pantallas en Studio</p><span>Cuando un agente registre una pantalla del proyecto, aparecerá aquí para revisarla.</span></div>}><StudioView app={p.app} /></Show>;
+}
+function StudioView(p: { app: App }) {
+  const a = p.app;
+  const [split, setSplit] = createSignal(50);
+  const [mode, setMode] = createSignal<'canvas' | 'compare' | 'system'>('compare');
+  const art = () => a.w.artifacts.find(x => x.id === a.modes.studio) ?? a.w.artifacts[0];
+  let box!: HTMLDivElement;
+  return (
+    <div class="tool studio">
+      <header class="tool-head">
+        <Segmented value={mode()} onChange={setMode} options={[['canvas', 'Lienzo', 'canvas'], ['compare', 'Comparar', 'expand'], ['system', 'Sistema', 'studio']]} />
+        <span class="flow-name">{art().name} <em>{art().kind} · {art().by} · hace {ago(art().updated)}</em></span>
+        <span class="grow" />
+        <Show when={!a.real}><button class="btn quiet" onClick={() => a.toast({ tone: 'info', title: 'Steve prepara dos variantes', detail: art().name })}><Icon name="sparkle" size={14} />Variantes</button>
+        <button class="btn solid" onClick={() => a.toast({ tone: 'ok', title: 'Artifact publicado', detail: art().name + ' · enlace privado' })}>Publicar</button></Show>
+      </header>
+      <div class="studio-body">
+        <nav class="art-list">
+          <For each={a.w.artifacts}>{x => (
+            <button classList={{ on: x.id === art().id }} onClick={() => a.setModes('studio', x.id)}>
+              <span class="thumb"><i /><i /><i /></span><b>{x.name}</b><span>{x.kind} · {x.versions.length} versiones</span>
+            </button>
+          )}</For>
+        </nav>
+        <div class="art-stage">
+          <Show when={mode() === 'compare'}>
+            <div class="compare" ref={box} onPointerMove={e => { if (e.buttons !== 1) return; const r = box.getBoundingClientRect(); setSplit(Math.min(95, Math.max(5, ((e.clientX - r.left) / r.width) * 100))); }}>
+              <Show when={(art() as any).url} fallback={<><div class="cmp-layer"><Mock v="v2" /><span class="cmp-tag l">v2</span></div>
+              <div class="cmp-layer top" style={{ 'clip-path': `inset(0 0 0 ${split()}%)` }}><Mock v="v3" /><span class="cmp-tag r">v3 · actual</span></div>
+              <div class="cmp-handle" style={{ left: split() + '%' }}><span /></div></>}>
+                <iframe class="studio-frame" src={(art() as any).url} title={art().name} sandbox="allow-scripts allow-same-origin" />
+              </Show>
+            </div>
+            <Show when={!a.real}><p class="cmp-note">v3 quita el párrafo explicativo y muestra el alcance del permiso. Arrastra para comparar.</p></Show>
+          </Show>
+          <Show when={mode() === 'canvas'}>
+            <div class="artboards">
+              <For each={['Escritorio', 'Compacto', 'Oscuro']}>{(n, i) => <figure class={'artboard ab' + i()}><figcaption>{n}</figcaption><Mock v="v3" /></figure>}</For>
+            </div>
+          </Show>
+          <Show when={mode() === 'system'}>
+            <div class="system">
+              <section><h3>Tipografía</h3>
+                <p class="ds-serif">Instrument Serif · títulos</p><p class="ds-sans">Geist · texto de 15/1.68</p><p class="ds-mono">Geist Mono · rutas y código</p></section>
+              <section><h3>Color</h3><div class="swatches">
+                <For each={['--bg', '--raise', '--ink', '--ink2', '--acc', '--warn', '--bad', '--ok']}>{c => <span style={{ background: `var(${c})` }}><em>{c.slice(2)}</em></span>}</For></div></section>
+              <section><h3>Movimiento</h3>
+                <ul class="rows"><li><span>Rápido · hover, pulsación</span><em>140 ms · ease-out</em></li><li><span>Panel · cajones, hojas</span><em>320 ms · cubic-bezier(.2,.8,.2,1)</em></li><li><span>Vista · cambio de herramienta</span><em>View Transitions · 280 ms</em></li><li><span>Reduced motion</span><em>todo a 0 ms</em></li></ul></section>
+              <section><h3>Materiales</h3><div class="materials"><div class="glass mat">Liquid Glass<span>dock, barra, hojas flotantes</span></div><div class="mat paper">Papel<span>lectura y conversación</span></div></div></section>
+            </div>
+          </Show>
+        </div>
+        <aside class="insp">
+          <h4>Versiones</h4>
+          <ul class="rel"><For each={[...art().versions].reverse()}>{(v, i) => <li><span class={'dot ' + (i() === 0 ? 'approved' : 'verified')} />{v}{i() === 0 ? ' · actual' : ''}</li>}</For></ul>
+          <h4>Usado en</h4>
+          <ul class="rel"><li onClick={() => a.openSession('s1')}><Icon name="chat" size={13} />Permisos persistentes</li><li onClick={() => { a.openTool('brain'); }}><Icon name="canvas" size={13} />Canvas de Brain</li></ul>
+          <h4>Comentarios</h4>
+          <p class="quiet">Bilal: «Sin texto explicativo en las filas.»</p>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+/* ── Entrega ─────────────────────────────────── */
+export function Entrega(p: { app: App }) {
+  const a = p.app;
+  const stages = (): [string, string, string][] => [['cambios', 'Cambios', a.w.changes.length ? 'warn' : 'ok'], ['commits', 'Commits', a.w.commits.some(c => c.state === 'local') ? 'warn' : 'ok'], ['pr', 'Pull requests', a.w.prs.some(p => p.state === 'draft' || p.state === 'open') ? 'warn' : 'idle'], ['checks', 'Auditoría y pruebas', a.w.prs.some(p => p.checks.some(c => c[1] === 'bad')) ? 'bad' : 'ok'], ['release', 'Release', 'idle'], ['deploy', 'Despliegue', 'idle']];
+  const st = () => a.modes.entrega;
+  const [pushAsk, setPushAsk] = createSignal(false);
+  return (
+    <div class="tool entrega">
+      <ol class="pipeline">
+        <For each={stages()}>{([id, l, s], i) => (
+          <li classList={{ on: st() === id }} class={s} onClick={() => a.setModes('entrega', id)}>
+            <span class="pip">{i() + 1}</span><b>{l}</b>
+            <span>{id === 'cambios' ? `${a.w.changes.length} archivos` : id === 'commits' ? `${a.w.commits.filter(c => c.state === 'local').length} locales` : id === 'pr' ? (a.w.prs[0] ? `#${a.w.prs[0].n} ${a.w.prs[0].state === 'draft' ? 'borrador' : a.w.prs[0].state}` : 'ninguna') : id === 'checks' ? `${a.w.prs.filter(p => p.checks.some(c => c[1] === 'bad')).length} con fallos` : id === 'release' ? (a.w.releases[0]?.v ?? '—') : (a.w.git?.branch ?? '—')}</span>
+          </li>
+        )}</For>
+      </ol>
+      <div class="entrega-body">
+        <Show when={st() === 'cambios'}>
+          <div class="split">
+            <ul class="files"><For each={a.w.changes} fallback={<li class="quiet">Sin cambios en el árbol de trabajo.</li>}>{c => <li classList={{ on: c.path === (a.w as any).diffPath }} onClick={() => { (a.w as any).diffPath = c.path; void a.api.openDiff?.(c.path); }}><span class={'st ' + c.st}>{c.st}</span><span class="path">{c.path}</span><span class="diff"><b>+{c.add}</b> <i>−{c.del}</i></span></li>}</For></ul>
+            <pre class="diffview">{(a.w.diff || 'Elige un archivo para ver su diff.').split('\n').map(l => <span class={l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : l.startsWith('@@') ? 'hunk' : ''}>{l + '\n'}</span>)}</pre>
+          </div>
+        </Show>
+        <Show when={st() === 'commits'}>
+          <div class="commits">
+            <For each={a.w.commits} fallback={<p class="quiet">Sin commits.</p>}>{c => <div class="commit" classList={{ local: c.state === 'local' }}><code>{c.sha}</code><b>{c.msg}</b><Show when={a.real} fallback={<><span>{c.files} archivos</span><span class="diff"><b>+{c.add}</b> <i>−{c.del}</i></span></>}><span>{(c as any).author}</span></Show><em>{c.state === 'local' ? 'local' : 'publicado'}</em></div>}</For>
+            <Show when={!pushAsk()} fallback={
+              <div class="callout perm"><Icon name="shield" size={16} /><div><strong>Publicar {a.w.commits.filter(c => c.state === 'local').length} commits en {a.w.git?.branch}</strong><span>Publicar requiere tu autorización expresa.</span></div>
+                <div class="perm-actions"><button class="btn quiet" onClick={() => setPushAsk(false)}>Cancelar</button><button class="btn solid" onClick={() => { setPushAsk(false); a.toast({ tone: 'warn', title: 'Publica desde la terminal', detail: `git push · ${a.w.git?.branch}` }); }}>Entendido</button></div></div>}>
+              <div class="row"><button class="btn quiet" onClick={() => void a.api.larryPropose?.()}>Pedir a Larry que agrupe</button><Show when={a.real}><button class="btn quiet" onClick={() => void a.api.larryApply?.()}>Aplicar propuesta de Larry</button></Show><button class="btn solid" onClick={() => setPushAsk(true)}>Publicar…</button></div>
+            </Show>
+          </div>
+        </Show>
+        <Show when={st() === 'pr' || st() === 'checks'}>
+          <div class="prs">
+            <For each={a.w.prs} fallback={<p class="quiet">No hay pull requests en este repositorio (o GitHub no está conectado).</p>}>{pr => (
+              <article class="pr" classList={{ bad: pr.checks.some(c => c[1] === 'bad') }}>
+                <header><span class={'prstate ' + pr.state}>{pr.state === 'draft' ? 'Borrador' : pr.state === 'open' ? 'Abierta' : 'Fusionada'}</span><b>#{pr.n} {pr.title}</b><code>{pr.branch}</code></header>
+                <div class="checks-row"><For each={pr.checks}>{([n, s]) => <span class={'chk ' + s}><i />{n}</span>}</For></div>
+                <Show when={!a.real && pr.checks.some(c => c[1] === 'bad')}>
+                  <div class="callout bad"><Icon name="alert" size={16} /><div><strong>audit · cargo deny</strong><span>Licencia no permitida en crate «ring-compat 0.3». Hipótesis en Brain: sustituir por ring 0.17.</span></div>
+                    <button class="btn quiet" onClick={() => a.openSession('s3')}>Abrir con Dani</button></div>
+                </Show>
+              </article>
+            )}</For>
+          </div>
+        </Show>
+        <Show when={st() === 'release' || st() === 'deploy'}>
+          <div class="releases">
+            <For each={a.w.releases} fallback={<p class="quiet">Sin releases registradas.</p>}>{r => <div class="release"><b class="serif">{r.v}</b><span>{r.notes}</span><em>{r.state} · {ago(r.at)}</em></div>}</For>
+            <div class="envs">
+              <For each={a.real ? [['Local', 'ok', a.w.git?.head ?? ''], ['Remoto', a.w.git?.ahead ? 'idle' : 'ok', a.w.git?.upstream ?? '']] : [['Local', 'ok', 'a41c9e2'], ['Staging', 'ok', 'f78e7fc'], ['Producción', 'idle', '0.9.0-beta.3']]}>{([n, s, v]) => <div class={'env ' + s}><span class={'mark mark-' + (s === 'ok' ? 'done' : 'idle')} /><b>{n}</b><code>{v}</code></div>}</For>
+            </div>
+            <p class="quiet">Desplegar a producción exige la release firmada y tu aprobación.</p>
+          </div>
+        </Show>
+      </div>
+    </div>
+  );
+}
+
+/* ── Browser ─────────────────────────────────── */
+export function Browser(p: { app: App }) {
+  if (p.app.real) return <RealBrowser app={p.app} />;
+  return <DemoBrowser app={p.app} />;
+}
+/** Navegador real: servicios locales del proyecto en una vista aislada, con URL editable y vista de móvil. */
+function RealBrowser(p: { app: App }) {
+  const a = p.app;
+  const svc = () => (a.w as any).services as { id: string; name: string; state: string; port: number | null }[] ?? [];
+  const first = () => { const s = svc().find(x => x.state === 'running' && x.port); return s ? `http://localhost:${s.port}/` : ''; };
+  const [url, setUrl] = createSignal('');
+  const [device, setDevice] = createSignal<'desk' | 'phone'>('desk');
+  const cur = () => url() || first();
+  return (
+    <div class="tool browser">
+      <header class="tool-head">
+        <form class="urlbar" onSubmit={e => { e.preventDefault(); const v = (e.currentTarget.elements.namedItem('u') as HTMLInputElement).value.trim(); setUrl(v && !/^https?:/.test(v) ? 'http://' + v : v); }}>
+          <Icon name="browse" size={14} /><input name="u" id="browser-url" value={cur()} placeholder="localhost:1420" spellcheck={false} />
+        </form>
+        <div class="seg-mini"><button classList={{ on: device() === 'desk' }} onClick={() => setDevice('desk')}><Icon name="side" size={14} /></button><button classList={{ on: device() === 'phone' }} onClick={() => setDevice('phone')}><Icon name="device" size={14} /></button></div>
+      </header>
+      <div class="browser-body">
+        <div class="viewport-wrap"><div class="viewport" classList={{ phone: device() === 'phone' }}>
+          <Show when={cur()} fallback={<div class="empty-state center"><p>Nada que mostrar</p><span>Arranca un servicio local del proyecto o escribe una URL arriba.</span></div>}>
+            <iframe class="browser-frame" src={cur()} title="Vista del navegador" sandbox="allow-scripts allow-same-origin allow-forms" />
+          </Show>
+        </div></div>
+        <aside class="devtools">
+          <div class="tabs-mini"><button class="on">Servicios</button></div>
+          <For each={svc()} fallback={<p class="quiet">Sin servicios locales configurados.</p>}>{s => (
+            <button class="hrow" onClick={() => s.port && setUrl(`http://localhost:${s.port}/`)}><span class={'mark mark-' + (s.state === 'running' ? 'running' : s.state === 'failed' ? 'error' : 'idle')} /><b>{s.name}</b><em>{s.port ? ':' + s.port : ''} · {s.state}</em></button>
+          )}</For>
+        </aside>
+      </div>
+    </div>
+  );
+}
+function DemoBrowser(p: { app: App }) {
+  const a = p.app;
+  const [device, setDevice] = createSignal<'desk' | 'phone'>('desk');
+  const [tab, setTab] = createSignal<'qa' | 'console' | 'dom'>('qa');
+  const [revoked, setRevoked] = createSignal<string[]>([]);
+  const grants = [['Bash · cargo', 'filigranas-ide', 'hoy'], ['Edit · src-tauri/**', 'filigranas-ide', 'ayer'], ['Contenedor · node 24', 'filigranas-ide', '3 dic']];
+  return (
+    <div class="tool browser">
+      <header class="tool-head">
+        <div class="urlbar"><Icon name="browse" size={14} /><span>localhost:1420/<b>ajustes/permisos</b></span><span class="grow" /><span class="qa-badge"><span class="mark mark-running" />QA · Steve</span></div>
+        <div class="seg-mini"><button classList={{ on: device() === 'desk' }} onClick={() => setDevice('desk')}><Icon name="side" size={14} /></button><button classList={{ on: device() === 'phone' }} onClick={() => setDevice('phone')}><Icon name="device" size={14} /></button></div>
+      </header>
+      <div class="browser-body">
+        <div class="viewport-wrap"><div class="viewport" classList={{ phone: device() === 'phone' }}>
+          <div class="site">
+            <h2 class="serif">Permisos</h2>
+            <For each={grants.filter(g => !revoked().includes(g[0]))}>{g => <div class="grant"><b>{g[0]}</b><span>{g[1]}</span><span>{g[2]}</span><button onClick={() => { setRevoked(r => [...r, g[0]]); a.toast({ tone: 'warn', title: 'Permiso revocado', detail: g[0], action: { label: 'Deshacer', run: () => setRevoked(r => r.filter(x => x !== g[0])) } }, 10000); }}>Revocar</button></div>}</For>
+            <Show when={revoked().length === grants.length}><p class="quiet">No hay permisos concedidos en este proyecto.</p></Show>
+          </div>
+        </div></div>
+        <aside class="devtools">
+          <div class="tabs-mini"><For each={[['qa', 'QA'], ['console', 'Consola'], ['dom', 'Elementos']] as const}>{([id, l]) => <button classList={{ on: tab() === id }} onClick={() => setTab(id)}>{l}<Show when={id === 'console'}><span class="cnt warn">1</span></Show></button>}</For></div>
+          <Show when={tab() === 'qa'}>
+            <ol class="qa"><For each={a.w.qa}>{s => <li class={s.state}><span class="qa-dot" /><div><b>{s.label}</b><Show when={(s as any).detail}><span>{(s as any).detail}</span></Show></div></li>}</For></ol>
+            <div class="visual-diff"><div class="vd a">referencia</div><div class="vd b">actual<i /></div></div>
+          </Show>
+          <Show when={tab() === 'console'}><pre class="console"><span class="warn">⚠ [permisos] concesión heredada sin fecha: Bash · cargo</span>{'\n'}<span>ℹ HMR conectado</span></pre></Show>
+          <Show when={tab() === 'dom'}><pre class="console">{'<section class="permisos">\n  <h2>Permisos</h2>\n  <div class="grant" role="row">…</div>\n</section>'}</pre></Show>
+        </aside>
+      </div>
+    </div>
+  );
+}
+
+/* ── Contenedores ────────────────────────────── */
+export function Contenedores(p: { app: App }) {
+  const a = p.app;
+  const list = () => a.w.containers.filter(c => c.projectId === a.projectId());
+  const cur = () => a.w.containers.find(c => c.id === a.modes.container && c.projectId === a.projectId()) ?? list()[0];
+  const [cmd, setCmd] = createSignal('');
+  const [confirm, setConfirm] = createSignal(false);
+  const spark = (v: number[]) => { if (!v.length) return ''; const m = Math.max(...v, 1); return v.map((x, i) => `${(i / (v.length - 1)) * 100},${30 - (x / m) * 28}`).join(' '); };
+  const set = (state: string) => { const id = cur()?.id; if (!id) return; if (a.real) void a.api.containerAction?.(id, state === 'running' ? 'start' : state === 'stopped' ? 'stop' : 'restart'); else a.setW('containers', c => c.id === id, 'state', state); };
+  return (
+    <div class="tool cont">
+      <Show when={list().length} fallback={<div class="empty-state center"><p class="serif">Sin entornos en {a.project()?.name}</p><span>Crea un sandbox desde una imagen o desde el devcontainer del repositorio.</span><button class="btn solid" onClick={() => a.toast({ tone: 'info', title: 'Preparando sandbox', detail: 'node:24-bookworm' })}>Crear sandbox</button></div>}>
+        <div class="cont-body">
+          <nav class="cont-list">
+            <For each={list()}>{c => (
+              <button classList={{ on: c.id === cur()?.id }} onClick={() => a.setModes('container', c.id)}>
+                <span class={'mark mark-' + (c.state === 'running' ? 'running' : c.state === 'error' ? 'error' : 'idle')} />
+                <div><b>{c.name}</b><span>{c.image}</span></div>
+                <svg viewBox="0 0 100 30" class="spark"><polyline points={spark(c.cpu)} /></svg>
+              </button>
+            )}</For>
+          </nav>
+          <Show when={cur()}>{c => (
+            <div class="cont-main">
+              <header class="cont-head">
+                <div><h2 class="serif">{c().name}</h2><span>{c().image} · {c().ports.join(' · ') || 'sin puertos'} · {c().uptime}</span></div>
+                <span class="grow" />
+                <Show when={c().state === 'running'} fallback={<button class="btn solid" onClick={() => { set('running'); a.toast({ tone: 'ok', title: c().name + ' arrancado' }); }}>Arrancar</button>}>
+                  <Show when={confirm()} fallback={<button class="btn quiet" onClick={() => setConfirm(true)}>Detener</button>}>
+                    <span class="confirm">¿Detener? Rahul lo está usando. <button class="btn quiet" onClick={() => setConfirm(false)}>No</button><button class="btn danger" onClick={() => { set('stopped'); setConfirm(false); }}>Detener</button></span>
+                  </Show>
+                </Show>
+              </header>
+              <Show when={c().state === 'error'}><div class="callout bad"><Icon name="alert" size={16} /><div><strong>Salió con código 137</strong><span>Memoria agotada (2 048 MB). Sube el límite o revisa la fuga en el watcher de Vite.</span></div></div></Show>
+              <div class="res">
+                <div><span>CPU</span><svg viewBox="0 0 100 30" preserveAspectRatio="none"><polyline points={spark(c().cpu)} /></svg><b>{c().cpu.at(-1) ?? 0} %</b></div>
+                <div><span>Memoria</span><div class="hair"><i style={{ width: (c().mem / c().memMax) * 100 + '%' }} /></div><b>{c().mem} / {c().memMax} MB</b></div>
+              </div>
+              <div class="term">
+                <pre>{a.w.logs.join('\n')}</pre>
+                <form onSubmit={e => { e.preventDefault(); if (!cmd()) return; a.setW('logs', l => [...l, '$ ' + cmd(), 'ejecutado en ' + c().name]); setCmd(''); }}>
+                  <span>$</span><input id="term-in" value={cmd()} onInput={e => setCmd(e.currentTarget.value)} placeholder="comando en el contenedor" />
+                </form>
+              </div>
+            </div>
+          )}</Show>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
+/* ── Ajustes ─────────────────────────────────── */
+export function Ajustes(p: { app: App }) {
+  const a = p.app;
+  const secs: [string, string][] = [['modelos', 'Modelos'], ['agentes', 'Agentes'], ['permisos', 'Permisos'], ['integraciones', 'Integraciones'], ['preferencias', 'Preferencias']];
+  const s = () => a.modes.settings;
+  return (
+    <div class="tool ajustes">
+      <nav class="set-nav"><For each={secs}>{([id, l]) => <button classList={{ on: s() === id }} onClick={() => a.setModes('settings', id)}>{l}</button>}</For></nav>
+      <div class="set-body">
+        <Show when={s() === 'modelos'}>
+          <h2 class="serif">Modelos</h2>
+          <Show when={a.real} fallback={          <div class="set-rows">
+            <For each={[['claude-opus-5-5', 'Diseño, revisión adversarial', 'Steve, Jev'], ['claude-sonnet-5-5', 'Construcción y planificación', 'Rahul, Pep'], ['claude-haiku-5-5', 'Verificación, git, exploración', 'Dani, Larry, Luisito'], ['claude-fable-5-2', 'Sin asignar', '—']]}>{([m, d, w]) => (
+              <div class="set-row"><div><b class="mono">{m}</b><span>{d}</span></div><em>{w}</em><label class="toggle"><input type="checkbox" checked={w !== '—'} /><i /></label></div>
+            )}</For>
+          </div>
+        }>
+            <div class="set-rows"><For each={appState.providersHealth} fallback={<p class="quiet">Sin proveedores detectados.</p>}>{h => (
+              <div class="set-row"><div><b class="mono">{h.id}</b><span>{h.message || (h.quotaModel ?? '')}</span></div><span class="grow" />
+                <span class={'tag ' + (h.connected ? 'ok' : h.connected === false ? 'bad' : '')}>{h.connected ? 'conectado' : h.connected === false ? 'sin conexión' : 'sin comprobar'}</span>
+                <button class="btn quiet" onClick={() => void appActions.probeProvider(h.id)}>Comprobar</button></div>
+            )}</For></div>
+          </Show>
+        </Show>
+        <Show when={s() === 'agentes'}>
+          <h2 class="serif">Agentes</h2>
+          <div class="set-rows"><For each={a.w.agents}>{g => <div class="set-row"><div><b>{g.name}</b><span>{g.role}</span></div><em class="mono">{g.model}</em><button class="btn quiet" onClick={() => { a.openTool('flow'); }}>Ver en Flow</button></div>}</For></div>
+        </Show>
+        <Show when={s() === 'permisos'}>
+          <h2 class="serif">Permisos</h2>
+          <p class="quiet">Por proyecto. Nunca globales.</p>
+          <Show when={a.real} fallback={<div class="set-rows">
+            <For each={[['Bash · cargo', 'filigranas-ide', 'Rahul'], ['Edit · src-tauri/**', 'filigranas-ide', 'Rahul'], ['Contenedor · node 24', 'filigranas-ide', 'Dani'], ['Read · **', 'Bitacola', 'Luisito']]}>{([t, pj, by]) => (
+              <div class="set-row"><div><b>{t}</b><span>{pj}</span></div><em>{by}</em><button class="btn quiet" onClick={() => a.toast({ tone: 'warn', title: 'Revocado', detail: t, action: { label: 'Deshacer', run: () => {} } }, 10000)}>Revocar</button></div>
+            )}</For>
+          </div>}>
+            <div class="set-rows"><For each={a.w.sessions} fallback={<p class="quiet">Sin sesiones en este proyecto.</p>}>{x => (
+              <div class="set-row"><div><b>{x.title}</b><span>{x.agent}</span></div><span class="grow" />
+                <div class="seg-mini"><For each={[['readonly', 'Lectura'], ['ask', 'Preguntar'], ['auto', 'Auto'], ['full', 'Total']] as const}>{([m, l]) => (
+                  <button classList={{ on: (appState.permModeBySession[x.id] ?? 'ask') === m }} onClick={() => void appActions.setSessionPermissionMode(x.id, m)}>{l}</button>)}</For></div></div>
+            )}</For></div>
+          </Show>
+        </Show>
+        <Show when={s() === 'integraciones'}>
+          <h2 class="serif">Integraciones</h2>
+          <Show when={a.real} fallback={<div class="set-rows">
+            <For each={[['GitHub', 'ProyectoGT · conectado', true], ['Docker', 'Desktop 5.2 · conectado', true], ['Brain', 'filigranas-memory · conectado', true], ['Figma', 'Requiere autorizar', false]] as const}>{([n, d, on]) => (
+              <div class="set-row"><div><b>{n}</b><span>{d}</span></div><span class="grow" /><Show when={on} fallback={<button class="btn solid">Conectar</button>}><span class="tag ok">activo</span></Show></div>
+            )}</For>
+          </div>}>
+            <div class="set-rows">
+              <div class="set-row"><div><b>GitHub</b><span>{a.w.prs.length ? `${a.w.prs.length} pull requests visibles` : 'Sin sesión o sin repositorio remoto'}</span></div><span class="grow" /><button class="btn quiet" onClick={() => void githubLogin.start().then(() => githubLogin.open()).catch(e => a.toast({ tone: 'bad', title: 'GitHub', detail: String(e) }))}>Conectar</button></div>
+              <div class="set-row"><div><b>Docker</b><span>{a.w.containers.length} contenedores en el proyecto</span></div></div>
+              <div class="set-row"><div><b>Brain</b><span>{appState.brainEntries.length} recuerdos del proyecto</span></div></div>
+              <div class="set-row"><div><b>Conexiones y despliegues</b><span>Dokploy, Cloudflare y aprobaciones H4</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
+            </div>
+          </Show>
+        </Show>
+        <Show when={s() === 'preferencias'}>
+          <h2 class="serif">Preferencias</h2>
+          <div class="themes">
+            <For each={[['claro', 'Claro', 'Papel a la luz de la ventana'], ['noche', 'Noche', 'Grafito con lámpara cálida']] as const}>{([id, l, d]) => (
+              <button class={'theme-card t-' + id} classList={{ on: a.theme() === id }} onClick={() => a.setTheme(id)}><span class="tc-prev"><i /><i /><i /></span><b>{l}</b><span>{d}</span></button>
+            )}</For>
+          </div>
+          <div class="set-rows">
+            <div class="set-row"><div><b>AmbientField</b><span>Luz ambiental tras el escritorio</span></div><span class="grow" /><label class="toggle"><input type="checkbox" checked onChange={e => document.documentElement.classList.toggle('no-ambient', !e.currentTarget.checked)} /><i /></label></div>
+            <div class="set-row"><div><b>Movimiento reducido</b><span>Desactiva transiciones</span></div><span class="grow" /><label class="toggle"><input type="checkbox" onChange={e => document.documentElement.classList.toggle('calm', e.currentTarget.checked)} /><i /></label></div>
+          </div>
+        </Show>
+      </div>
+    </div>
+  );
+}

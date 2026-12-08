@@ -1,0 +1,204 @@
+// Estado global. Única puerta al backend. Conserva por proyecto la sesión y la herramienta abiertas.
+import { batch, createEffect, createMemo, createRoot, createSignal } from 'solid-js';
+import { createStore, produce, reconcile } from 'solid-js/store';
+import type { FiligranasBackend, World } from './data/backend';
+import type { Message, Note, Part, Session, ThemeId, Toast, ToolId } from './types';
+
+const pref = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem('fn3.' + k); return v ? JSON.parse(v) : d; } catch { return d; } };
+const keep = (k: string, v: unknown) => { try { localStorage.setItem('fn3.' + k, JSON.stringify(v)); } catch {} };
+
+/** Transición de vista nativa cuando existe (WebKit 18+, Chromium); si no, cambio directo. */
+export function vt(fn: () => void) {
+  const d = document as any;
+  if (d.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches && !document.documentElement.classList.contains('calm')) d.startViewTransition(fn);
+  else fn();
+}
+
+type ProjectUI = { tool: ToolId | null; session: string };
+
+export function createApp(api: FiligranasBackend) {
+  return createRoot(() => {
+    const [w, setW] = createStore<World>({} as World);
+    const [ready, setReady] = createSignal(false);
+    const [msgs, setMsgs] = createStore<Record<string, Message[]>>({});
+    const [streams, setStreams] = createStore<Record<string, Message | undefined>>({});
+    const [ui, setUi] = createStore<Record<string, ProjectUI>>({
+      fil: { tool: null, session: 's1' }, bit: { tool: null, session: 's6' }, cal: { tool: null, session: 's7' },
+    });
+    const real = !!api.activeProject;
+    const [projectId, setProjectIdRaw] = createSignal(real ? api.activeProject!() : 'fil');
+    const ensureUi = (pid: string) => { if (!ui[pid]) setUi(pid, { tool: null, session: w.sessions?.find(s => s.projectId === pid && !s.parentId)?.id ?? '' }); };
+    const setProjectId = (pid: string) => { ensureUi(pid); setProjectIdRaw(pid); };
+    const [home, setHome] = createSignal(true);
+    const [expanded, setExpanded] = createSignal(false);
+    const [focus, setFocus] = createSignal(false);
+    const [theme, setThemeRaw] = createSignal<ThemeId>(api.theme?.() ?? pref('theme', 'claro'));
+    const [sideW, setSideWRaw] = createSignal<number>(pref('sideW', 264));
+    const [sideOpen, setSideOpenRaw] = createSignal<boolean>(pref('sideOpen', true));
+    const [palette, setPalette] = createSignal(false);
+    const [toasts, setToasts] = createStore<Toast[]>([]);
+    const [now, setNow] = createSignal(0);
+    const [modes, setModes] = createStore({ task: 'T-15', flowView: 'flujo' as 'flujo' | 'lista', settings: 'modelos', studio: 'a1', entrega: 'cambios', container: 'k1', card: '' });
+
+    const project = createMemo(() => w.projects?.find(p => p.id === projectId()));
+    const tool = () => ui[projectId()]?.tool ?? null;
+    const sessionId = () => ui[projectId()]?.session;
+    const session = createMemo(() => w.sessions?.find(s => s.id === sessionId()));
+    const parent = createMemo(() => w.sessions?.find(s => s.id === session()?.parentId));
+    const messages = () => msgs[sessionId()!] ?? [];
+    const children = (id: string) => (w.sessions ?? []).filter(s => s.parentId === id);
+
+    const attention = createMemo(() => {
+      const out: { id: string; sessionId: string; projectId: string; kind: 'permission' | 'error' | 'decision' | 'proposal'; title: string; detail: string }[] = [];
+      for (const [sid, list] of Object.entries(msgs)) for (const m of list) if (m.permission?.status === 'pending') {
+        const s = w.sessions.find(x => x.id === sid)!;
+        out.push({ id: m.id, sessionId: sid, projectId: s.projectId, kind: 'permission', title: m.permission.action, detail: `${m.author} · ${s.title}` });
+      }
+      for (const s of w.sessions ?? []) {
+        if (s.state === 'error') out.push({ id: s.id, sessionId: s.id, projectId: s.projectId, kind: 'error', title: s.title, detail: `${s.agent} · CI fallido` });
+        if (s.state === 'waiting' && s.parentId) out.push({ id: s.id, sessionId: s.id, projectId: s.projectId, kind: 'decision', title: s.title, detail: `${s.agent} espera una decisión` });
+      }
+      for (const n of w.notes ?? []) if (n.status === 'proposal') out.push({ id: n.id, sessionId: n.source?.sessionId ?? '', projectId: n.projectId, kind: 'proposal', title: n.title, detail: `Propuesta a Brain · ${n.source?.author ?? ''}` });
+      return out;
+    });
+
+    const loadCanvas = (pid: string) => { try { const v = localStorage.getItem('fil.canvas.' + pid); return v ? JSON.parse(v) as World['canvas'][string] : null; } catch { return null; } };
+    if (real) createRoot(() => createEffect(() => { const pid = projectId(), cv = w.canvas?.[pid]; if (!cv) return; const snap = JSON.stringify(cv); try { localStorage.setItem('fil.canvas.' + pid, snap); } catch { /* sin almacenamiento */ } }));
+    function toast(t: Omit<Toast, 'id'>, ms = 5200) {
+      const id = crypto.randomUUID();
+      setToasts(toasts.length, { ...t, id });
+      setTimeout(() => setToasts(l => l.filter(x => x.id !== id)), ms);
+    }
+    async function load(sid: string) { if (sid && !msgs[sid]) setMsgs(sid, await api.messages(sid)); }
+
+    async function boot() {
+      setW(await api.world());
+      ensureUi(projectId());
+      await Promise.all(w.sessions.map(s => load(s.id)));
+      setReady(true);
+      api.subscribe(e => {
+        if (e.type === 'stream') {
+          const sid = e.message.sessionId;
+          if (e.done) batch(() => {
+            setMsgs(sid, l => [...l, e.message]); setStreams(sid, undefined);
+            setW('sessions', s => s.id === sid, produce(s => { s.state = 'idle'; if (sid !== sessionId()) s.unread = (s.unread ?? 0) + 1; }));
+            if (sid !== sessionId() || home()) toast({ tone: 'ok', title: `${e.message.author} respondió`, detail: w.sessions.find(s => s.id === sid)?.title, action: { label: 'Ver', run: () => openSession(sid) } });
+          });
+          else setStreams(sid, e.message);
+        } else if (e.type === 'agent') setW('agents', a => a.id === e.id, 'progress', e.progress);
+        else if (e.type === 'log') setW('logs', l => [...l.slice(-60), e.line]);
+        else if (e.type === 'tick') setNow(n => n + 1);
+        else if (e.type === 'world') batch(() => {
+          // El lienzo es de quien lo ordena: se conservan posiciones, grupos y tarjetas propias,
+          // y sólo se añaden o retiran las tarjetas de notas que cambian en el núcleo.
+          const incoming = e.world.canvas ?? {};
+          for (const pid of Object.keys(incoming)) {
+            const prev = w.canvas?.[pid] ?? loadCanvas(pid);
+            if (!prev) continue;
+            const notes = new Set(incoming[pid].cards.map(c => c.noteId));
+            const kept = prev.cards.filter(c => !c.noteId || notes.has(c.noteId));
+            const have = new Set(kept.map(c => c.noteId).filter(Boolean));
+            incoming[pid] = { ...prev, cards: [...kept, ...incoming[pid].cards.filter(c => !have.has(c.noteId))] };
+          }
+          setW(reconcile({ ...e.world, canvas: incoming }, { key: 'id', merge: true }));
+          if (e.active && e.active !== projectId()) setProjectId(e.active);
+          ensureUi(projectId());
+          const cur = ui[projectId()]?.session;
+          const act = api.activeSession?.();
+          if (act && w.sessions.some(s => s.id === act)) setUi(projectId(), 'session', act);
+          else if (!cur || !w.sessions.some(s => s.id === cur)) setUi(projectId(), 'session', w.sessions.find(s => !s.parentId)?.id ?? '');
+        });
+        else if (e.type === 'messages') batch(() => {
+          const list = e.messages, last = list[list.length - 1];
+          if (e.streaming && last?.role === 'agent') { setMsgs(e.sessionId, list.slice(0, -1)); setStreams(e.sessionId, last); }
+          else { setMsgs(e.sessionId, list); setStreams(e.sessionId, undefined); }
+        });
+        else if (e.type === 'thread') {
+          const s = w.sessions.find(x => x.id === e.id)!;
+          setMsgs(e.id, l => [...(l ?? []), { id: crypto.randomUUID(), sessionId: e.id, role: 'agent', author: s.agent, at: Date.now(), text: e.text }]);
+          if (e.id !== sessionId()) setW('sessions', x => x.id === e.id, 'unread', u => (u ?? 0) + 1);
+        } else toast(e);
+      });
+    }
+
+    function goHome() { vt(() => { setHome(true); setFocus(false); }); }
+    function setProject(id: string) { if (real && id !== projectId()) void api.selectProject!(id); vt(() => batch(() => { setProjectId(id); setHome(false); })); }
+    function openSession(sid: string) {
+      if (real) void api.openSession!(sid);
+      const s = w.sessions.find(x => x.id === sid); if (!s) return;
+      load(sid);
+      vt(() => batch(() => {
+        setProjectId(s.projectId);
+        setUi(s.projectId, 'session', sid);
+        setW('sessions', x => x.id === sid, 'unread', 0);
+        setHome(false);
+      }));
+    }
+    function openTool(t: ToolId | null) {
+      vt(() => batch(() => {
+        if (t && tool() === t) t = null;
+        setUi(projectId(), 'tool', t);
+        if (t) setHome(false);
+        if (!t) setExpanded(false);
+        setFocus(false);
+      }));
+    }
+    const conversation = () => vt(() => batch(() => { setExpanded(false); setHome(false); }));
+
+    /** Crea un hilo (subsesión) bajo la sesión actual y le pasa la instrucción a su agente. */
+    function createThread(title: string, agent: string, parts?: Part[]) {
+      if (real) {
+        const root = session()?.parentId ?? sessionId()!;
+        void api.createThread!(root, w.agents.find(a => a.name === agent)?.id ?? session()?.agent ?? 'claude', title).then(() => {
+          const sid = api.activeSession?.();
+          if (sid && sid !== root) api.send(sid, parts?.length ? parts : [{ kind: 'text', text: title }], agent);
+        });
+        return '';
+      }
+      const root = session()?.parentId ?? sessionId()!;
+      const rs = w.sessions.find(s => s.id === root)!;
+      const id = 't' + Date.now().toString(36);
+      const ag = w.agents.find(a => a.name === agent);
+      const th: Session = { id, projectId: rs.projectId, parentId: root, title, agent, model: ag?.model, state: 'running', updatedAt: Date.now(), context: [rs.title] };
+      batch(() => {
+        setW('sessions', l => { const i = l.findIndex(s => s.id === root); const after = i + 1 + l.slice(i + 1).filter(s => s.parentId === root).length; return [...l.slice(0, after), th, ...l.slice(after)]; });
+        setMsgs(id, parts ? [{ id: crypto.randomUUID(), sessionId: id, role: 'user', author: 'Bilal', at: Date.now(), text: parts.map(p => p.kind === 'text' ? p.text : '').join(' '), parts: parts.some(p => p.kind === 'file') ? parts : undefined }] : []);
+        setMsgs(root, l => [...(l ?? []), { id: crypto.randomUUID(), sessionId: root, role: 'agent', author: 'Pep', at: Date.now(), text: `Delego «${title}» en un hilo.`, thread: { id, title, agent } }]);
+      });
+      api.send(id, parts ?? [{ kind: 'text', text: title }], agent);
+      toast({ tone: 'info', title: 'Hilo creado', detail: `${title} · ${agent}`, action: { label: 'Abrir', run: () => openSession(id) } });
+      return id;
+    }
+
+    async function send(parts: Part[], agent?: string) {
+      const sid = sessionId()!;
+      const text = parts.filter(p => p.kind === 'text').map(p => (p as any).text).join(' ');
+      setMsgs(sid, l => [...(l ?? []), { id: crypto.randomUUID(), sessionId: sid, role: 'user', author: 'Bilal', at: Date.now(), text, parts: parts.some(p => p.kind === 'file') ? parts : undefined }]);
+      setW('sessions', s => s.id === sid, 'state', 'running');
+      await api.send(sid, parts, agent ?? session()?.agent);
+    }
+    async function respond(messageId: string, allow: boolean) {
+      await api.respondPermission(messageId, allow);
+      for (const sid of Object.keys(msgs)) setMsgs(sid, m => m.id === messageId, 'permission', 'status', allow ? 'allowed' : 'denied');
+      if (real) { toast({ tone: allow ? 'ok' : 'warn', title: allow ? 'Permiso concedido' : 'Permiso denegado' }); return; }
+      if (allow) batch(() => {
+        setW('sessions', s => s.id === 's1', 'state', 'running');
+        setW('agents', a => a.id === 'rahul', produce(a => { a.state = 'running'; a.task = 'Ejecuta migración 0042'; }));
+        setW('tasks', t => t.id === 'T-15', 'state', 'running');
+      });
+      toast({ tone: allow ? 'ok' : 'warn', title: allow ? 'Permiso concedido' : 'Permiso denegado', detail: 'Ejecutar migración 0042 · sólo filigranas-ide',
+        action: { label: 'Deshacer', run: () => { for (const sid of Object.keys(msgs)) setMsgs(sid, m => m.id === messageId, 'permission', 'status', 'pending'); setW('tasks', t => t.id === 'T-15', 'state', 'blocked'); } } });
+    }
+    function setNote(id: string, patch: Partial<Note>) { setW('notes', n => n.id === id, patch); }
+    function addNote(n: Note) { if (real) { void api.saveNote?.(n.title, n.body, n.kind); return; } setW('notes', l => [n, ...l]); }
+
+    const setTheme = (t: ThemeId) => { vt(() => setThemeRaw(t)); keep('theme', t); api.setTheme?.(t); };
+    const setSideW = (v: number) => { setSideWRaw(v); keep('sideW', v); };
+    const setSideOpen = (v: boolean) => { vt(() => setSideOpenRaw(v)); keep('sideOpen', v); };
+
+    return { w, setW, ready, msgs, streams, ui, projectId, project, tool, sessionId, session, parent, children, messages, attention, now,
+      home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
+      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, send, respond, setNote, addNote };
+  });
+}
+export type App = ReturnType<typeof createApp>;

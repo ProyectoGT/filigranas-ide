@@ -1,0 +1,140 @@
+// Columna izquierda: Inicio, proyectos, sesiones e hilos, buscador y Ajustes.
+// Redimensionable (arrastrando el borde) y plegable (⌘\).
+import { For, Show, createMemo, createSignal } from 'solid-js';
+import type { App } from '../store';
+import type { Session } from '../types';
+import { Glyph } from '../ui/Glyph';
+import { CIcon } from '../ui/Icon';
+
+const ago = (t: number) => { const m = Math.round((Date.now() - t) / 6e4); return m < 1 ? 'ahora' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d'; };
+
+/** Marca de estado: punto que respira (activo), anillo ámbar (espera), rojo (error), check fino (hecho). */
+export function Mark(p: { state: string }) { return <span class={'mark mark-' + p.state} aria-label={p.state} />; }
+
+export function Sidebar(p: { app: App }) {
+  const a = p.app;
+  const [q, setQ] = createSignal('');
+  const [openP, setOpenP] = createSignal<Record<string, boolean>>({ fil: true });
+  const [openS, setOpenS] = createSignal<Record<string, boolean>>({ h4: true, s1: false, s6: true });
+  const [menu, setMenu] = createSignal(false);
+  const [newIn, setNewIn] = createSignal<string | null>(null);
+  let dir!: HTMLInputElement;
+
+  const roots = (pid: string) => a.w.sessions.filter(s => s.projectId === pid && !s.parentId);
+  const matches = createMemo(() => { const s = q().trim().toLowerCase(); return s ? a.w.sessions.filter(x => x.title.toLowerCase().includes(s) || x.agent.toLowerCase().includes(s)) : null; });
+  const live = (pid: string) => a.w.sessions.filter(s => s.projectId === pid && (s.state === 'running')).length;
+  const alert = (pid: string) => a.w.sessions.some(s => s.projectId === pid && (s.state === 'error' || s.state === 'waiting'));
+  const treeState = (s: Session) => { const kids = a.children(s.id); return kids.some(k => k.state === 'error') ? 'error' : kids.some(k => k.state === 'waiting') ? 'waiting' : s.state; };
+
+  function addProject(name: string) {
+    if (a.real) { void a.api.createProject!(name); return; }
+    const id = 'p' + Date.now();
+    a.setW('projects', l => [...l, { id, name, path: '~/repositorios/' + name.toLowerCase().replace(/\W+/g, '-'), branch: 'main', seed: Math.floor(Math.random() * 999), hue: Math.floor(Math.random() * 360), status: 'Recién creado', next: '', progress: 0 }]);
+    a.setW('canvas', id, { cards: [], edges: [], groups: [] });
+    a.toast({ tone: 'ok', title: 'Proyecto registrado', detail: name });
+    setOpenP(o => ({ ...o, [id]: true }));
+  }
+  function addSession(pid: string, title: string) {
+    if (a.real) { void a.api.createSession!(pid, title); return; }
+    const id = 's' + Date.now().toString(36);
+    a.setW('sessions', l => [...l, { id, projectId: pid, title, agent: 'Pep', model: 'claude-sonnet-5-5', state: 'idle', updatedAt: Date.now() }]);
+    a.openSession(id);
+  }
+
+  const Row = (r: { s: Session; depth: number; last?: boolean }) => {
+    const kids = () => a.children(r.s.id);
+    const open = () => openS()[r.s.id] ?? false;
+    return (
+      <>
+        <div class="srow" classList={{ on: a.sessionId() === r.s.id && !a.home() && a.projectId() === r.s.projectId, child: r.depth > 0, last: r.last }} style={{ '--d': r.depth } as any}>
+          <Show when={kids().length} fallback={<span class="twisty" />}>
+            <button class="twisty" aria-label={open() ? 'Plegar hilos' : 'Desplegar hilos'} aria-expanded={open()} onClick={() => setOpenS(o => ({ ...o, [r.s.id]: !open() }))}><CIcon name="caret" size={12} class={open() ? 'rot' : ''} /></button>
+          </Show>
+          <button class="srow-main" onClick={() => a.openSession(r.s.id)}>
+            <Mark state={open() || !kids().length ? r.s.state : treeState(r.s)} />
+            <span class="stitle">{r.s.title}</span>
+            <Show when={r.s.unread} fallback={<span class="smeta">{r.depth ? r.s.agent : r.s.state === 'idle' ? ago(r.s.updatedAt) : ''}</span>}>
+              <span class="unread">{r.s.unread}</span>
+            </Show>
+          </button>
+        </div>
+        <Show when={open()}>
+          <For each={kids()}>{(k, i) => <Row s={k} depth={r.depth + 1} last={i() === kids().length - 1} />}</For>
+        </Show>
+      </>
+    );
+  };
+
+  return (
+    <aside class="side" style={{ width: a.sideW() + 'px' }} aria-label="Proyectos y sesiones">
+      <div class="side-top" data-tauri-drag-region />
+      <label class="side-search"><CIcon name="search" size={14} /><input id="side-q" placeholder="Buscar" value={q()} onInput={e => setQ(e.currentTarget.value)} /><kbd>⌘K</kbd></label>
+      <button class="nav-item" classList={{ on: a.home() }} onClick={() => a.goHome()}><CIcon name="home" size={15} /><span>Inicio</span>
+        <Show when={a.attention().length}><span class="count warn">{a.attention().length}</span></Show></button>
+
+      <div class="side-scroll">
+        <Show when={matches()} fallback={<>
+          <div class="side-h"><span>Proyectos</span>
+            <div class="h-actions">
+              <button class="mini" aria-label="Nuevo o importar proyecto" onClick={() => setMenu(!menu())}><CIcon name="plus" size={13} /></button>
+              <Show when={menu()}>
+                <div class="dropdown" onMouseLeave={() => setMenu(false)}>
+                  <button onClick={() => { setMenu(false); setNewIn('__project'); }}>Nuevo proyecto</button>
+                  <button onClick={() => { setMenu(false); dir.click(); }}>Importar carpeta…</button>
+                </div>
+              </Show>
+              <input ref={dir} id="side-import" type="file" hidden {...{ webkitdirectory: true } as any} onChange={e => { const f = e.currentTarget.files?.[0]; if (f) addProject((f as any).webkitRelativePath.split('/')[0] || f.name); }} />
+            </div>
+          </div>
+          <Show when={newIn() === '__project'}>
+            <form class="inline-new" onSubmit={e => { e.preventDefault(); const v = (e.currentTarget.elements.namedItem('np') as HTMLInputElement).value.trim(); if (v) addProject(v); setNewIn(null); }}>
+              <input name="np" id="side-np" placeholder="Nombre del proyecto" autofocus onBlur={() => setNewIn(null)} />
+            </form>
+          </Show>
+          <For each={a.w.projects}>{pr => {
+            const open = () => openP()[pr.id] ?? false;
+            return (
+              <section class="proj">
+                <div class="prow" classList={{ cur: a.projectId() === pr.id && !a.home() }}>
+                  <button class="twisty" aria-expanded={open()} onClick={() => setOpenP(o => ({ ...o, [pr.id]: !open() }))}><CIcon name="caret" size={12} class={open() ? 'rot' : ''} /></button>
+                  <button class="prow-main" onClick={() => { setOpenP(o => ({ ...o, [pr.id]: true })); a.setProject(pr.id); }}>
+                    <Glyph seed={pr.seed} hue={pr.hue} rings={6} class="pglyph" />
+                    <span class="pname">{pr.name}</span>
+                    <Show when={!open() && live(pr.id)}><span class="smeta">{live(pr.id)} en marcha</span></Show>
+                    <Show when={!open() && alert(pr.id)}><span class="mark mark-waiting" /></Show>
+                  </button>
+                  <button class="mini hover-only" aria-label={'Nueva sesión en ' + pr.name} onClick={() => { setOpenP(o => ({ ...o, [pr.id]: true })); setNewIn(pr.id); }}><CIcon name="plus" size={13} /></button>
+                </div>
+                <Show when={open()}>
+                  <Show when={newIn() === pr.id}>
+                    <form class="inline-new sub" onSubmit={e => { e.preventDefault(); const v = (e.currentTarget.elements.namedItem('ns') as HTMLInputElement).value.trim(); if (v) addSession(pr.id, v); setNewIn(null); }}>
+                      <input name="ns" id={'side-ns-' + pr.id} placeholder="Nueva sesión" autofocus onBlur={() => setNewIn(null)} />
+                    </form>
+                  </Show>
+                  <For each={roots(pr.id)} fallback={<p class="side-empty">Sin sesiones</p>}>{s => <Row s={s} depth={0} />}</For>
+                </Show>
+              </section>
+            );
+          }}</For>
+        </>}>
+          <div class="side-h"><span>Resultados</span></div>
+          <For each={matches()} fallback={<p class="side-empty">Nada coincide</p>}>{s => (
+            <div class="srow"><span class="twisty" /><button class="srow-main" onClick={() => { a.openSession(s.id); setQ(''); }}>
+              <Mark state={s.state} /><span class="stitle">{s.title}</span><span class="smeta">{a.w.projects.find(x => x.id === s.projectId)?.name}</span></button></div>
+          )}</For>
+        </Show>
+      </div>
+
+      <div class="side-foot">
+        <button class="nav-item" classList={{ on: a.tool() === 'ajustes' && !a.home() }} onClick={() => a.openTool('ajustes')}><CIcon name="ajustes" size={15} /><span>Ajustes</span></button>
+        <button class="mini" title={a.theme() === 'claro' ? 'Tema oscuro' : 'Tema claro'} onClick={() => a.setTheme(a.theme() === 'claro' ? 'noche' : 'claro')}><span class="theme-dot" /></button>
+      </div>
+      <div class="side-grip" onPointerDown={e => {
+        const x0 = e.clientX, w0 = a.sideW(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+        const move = (ev: PointerEvent) => a.setSideW(Math.min(420, Math.max(200, w0 + ev.clientX - x0)));
+        const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); };
+        addEventListener('pointermove', move); addEventListener('pointerup', up);
+      }} onDblClick={() => a.setSideW(264)} />
+    </aside>
+  );
+}

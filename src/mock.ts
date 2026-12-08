@@ -1883,8 +1883,13 @@ mockIPC(
       case 'pr_review_create_for_branch':
       case 'pr_review_merge_number':
         return { token: 'mock-review-token', expiresAt: Math.floor(Date.now() / 1000) + 300, summary: 'Revisión simulada' };
-      case 'session_create_subsession':
-        return { id: 9001, project: a.project ?? '/Users/demo/repositorios/calaix', engine: a.engine ?? 'claude', name: a.title ?? 'Subsesión', providerSession: 'mock-sub-1', status: 'idle' };
+      case 'session_create_subsession': {
+        const parent = mockSessions.find((x) => x.id === a.parentId);
+        const id = nextSession++;
+        const sub = { ...(parent ?? {}), id, project: parent?.project ?? a.project ?? '/Users/demo/repositorios/calaix', engine: a.engine ?? 'claude', name: a.title ?? `hilo ${id}`, title: a.title ?? null, providerSession: `mock-sub-${id}`, parentSession: a.parentId, status: 'trabajando' };
+        mockSessions.push(sub as (typeof mockSessions)[number]);
+        return sub;
+      }
       case 'session_acp_partial_projection':
         return { status: 'unavailable', scope: a.scope ?? { hostId: 'mock', project: '', sessionId: '' }, reason: 'mock' };
       case 'session_result':

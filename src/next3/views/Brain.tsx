@@ -1,0 +1,235 @@
+// Brain: un único lienzo infinito. Tarjetas, grupos y conexiones; los agentes proponen,
+// el usuario acepta. Cada tarjeta conserva su procedencia.
+import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import type { App } from '../store';
+import type { CanvasCard, NoteKind, NoteStatus } from '../types';
+import { CIcon, Icon } from '../ui/Icon';
+
+export const KIND: Record<NoteKind, string> = { decision: 'Decisión', requirement: 'Requisito', constraint: 'Restricción', learning: 'Aprendizaje', doc: 'Documento', idea: 'Idea', reference: 'Referencia' };
+export const STATUS: Record<NoteStatus, string> = { verified: 'Verificado', approved: 'Aprobado', hypothesis: 'Hipótesis', proposal: 'Propuesta' };
+const TONE: Record<string, string> = { text: 'Nota', image: 'Imagen', reference: 'Referencia', question: 'Pregunta' };
+const fmt = (t?: number) => (t ? new Date(t).toLocaleDateString('es', { day: 'numeric', month: 'short' }) : '');
+
+export function Brain(p: { app: App }) {
+  const a = p.app;
+  const pid = () => a.projectId();
+  const c = () => a.w.canvas[pid()] ?? { cards: [], edges: [], groups: [] };
+  const [view, setView] = createSignal({ x: 40, y: 30, k: 0.9 });
+  const [q, setQ] = createSignal('');
+  const [link, setLink] = createSignal<string>();
+  const [editing, setEditing] = createSignal<string>();
+  const [thinking, setThinking] = createSignal(false);
+  const sel = () => a.modes.card;
+  const setSel = (id: string) => a.setModes('card', id);
+  let stage!: HTMLDivElement;
+
+  const note = (id?: string) => a.w.notes.find(n => n.id === id);
+  const card = (id: string) => c().cards.find(x => x.id === id);
+  const label = (cd: CanvasCard) => note(cd.noteId)?.title ?? (cd.title || cd.text || '');
+  const hits = createMemo(() => { const s = q().trim().toLowerCase(); return s ? c().cards.filter(cd => (label(cd) + ' ' + (note(cd.noteId)?.body ?? cd.text ?? '') + ' ' + (note(cd.noteId)?.tags.join(' ') ?? '')).toLowerCase().includes(s)) : []; });
+  const setCards = (...args: any[]) => (a.setW as any)('canvas', pid(), 'cards', ...args);
+
+  const center = (cd: CanvasCard) => { const r = stage.getBoundingClientRect(), k = view().k; setView({ k, x: r.width / 2 - (cd.x + cd.w / 2) * k, y: r.height / 2 - (cd.y + 60) * k }); };
+  const toWorld = (cx: number, cy: number) => { const r = stage.getBoundingClientRect(), v = view(); return { x: (cx - r.left - v.x) / v.k, y: (cy - r.top - v.y) / v.k }; };
+  const edgePath = (f: string, t: string) => {
+    const A = card(f), B = card(t); if (!A || !B) return '';
+    const ax = A.x + A.w / 2, bx = B.x + B.w / 2, ay = A.y + 50, by = B.y + 50;
+    if (Math.abs(bx - ax) > Math.abs(by - ay)) { const x1 = ax < bx ? A.x + A.w : A.x, x2 = ax < bx ? B.x : B.x + B.w, m = (x1 + x2) / 2; return `M${x1} ${ay} C${m} ${ay} ${m} ${by} ${x2} ${by}`; }
+    const y1 = ay < by ? A.y + 110 : A.y, y2 = ay < by ? B.y : B.y + 110, m = (y1 + y2) / 2; return `M${ax} ${y1} C${ax} ${m} ${bx} ${m} ${bx} ${y2}`;
+  };
+
+  function addCard(x: number, y: number, tone: CanvasCard['tone'] = 'text') {
+    const id = 'c' + Date.now();
+    setCards((l: CanvasCard[]) => [...l, { id, x: x - 110, y: y - 30, w: 220, tone, title: '', text: '', at: Date.now() }]);
+    setSel(id); setEditing(id);
+  }
+  function ask() {
+    setThinking(true);
+    setTimeout(() => {
+      const id = 'n' + Date.now(), cid = 'c' + Date.now();
+      a.addNote({ id, projectId: pid(), title: 'Mostrar el origen de cada permiso en Ajustes', kind: 'idea', status: 'proposal', tags: ['permisos', 'ui'], at: Date.now(), links: ['n1'],
+        body: 'Enlazar cada concesión con la conversación donde se concedió, usando la procedencia que ya guarda Brain.', source: { sessionId: 's1', messageId: 'm14', author: 'Steve' } });
+      const anchor = card('c3') ?? c().cards[0];
+      setCards((l: CanvasCard[]) => [...l, { id: cid, noteId: id, x: (anchor?.x ?? 200) + 300, y: (anchor?.y ?? 200) + 20, w: 240, proposed: true }]);
+      if (anchor) a.setW('canvas', pid(), 'edges', l => [...l, { from: anchor.id, to: cid, label: 'responde', proposed: true }]);
+      setThinking(false); setSel(cid);
+      a.toast({ tone: 'info', title: 'Steve propone una tarjeta', detail: 'Acéptala o descártala en el lienzo' });
+    }, 1400);
+  }
+  function accept(cd: CanvasCard) {
+    setCards((x: CanvasCard) => x.id === cd.id, 'proposed', false);
+    if (cd.noteId) { a.setNote(cd.noteId, { status: 'approved' }); if (a.real) void a.api.decideProposal?.(cd.noteId, true); }
+    a.setW('canvas', pid(), 'edges', e => e.to === cd.id || e.from === cd.id, 'proposed', false);
+    a.toast({ tone: 'ok', title: 'Incorporado a Brain', detail: label(cd) });
+  }
+  function acceptEdge(i: number, ok: boolean) {
+    if (ok) a.setW('canvas', pid(), 'edges', i, 'proposed', false);
+    else a.setW('canvas', pid(), 'edges', l => l.filter((_, j) => j !== i));
+  }
+  function remove(cd: CanvasCard) {
+    setCards((l: CanvasCard[]) => l.filter(x => x.id !== cd.id));
+    a.setW('canvas', pid(), 'edges', l => l.filter(e => e.from !== cd.id && e.to !== cd.id));
+    if (cd.noteId && note(cd.noteId)?.status === 'proposal') { if (a.real) void a.api.decideProposal?.(cd.noteId, false); a.setW('notes', l => l.filter(n => n.id !== cd.noteId)); }
+    setSel('');
+  }
+
+  let drag: { kind: 'pan' | 'card' | 'group'; id?: string; sx: number; sy: number; ox: number; oy: number; kids?: { id: string; x: number; y: number }[] } | null = null;
+  const onDown = (e: PointerEvent) => {
+    const t = e.target as HTMLElement;
+    if (t.closest('.cv-ui,[contenteditable=true],input,button')) return;
+    const cardEl = t.closest('.cv-card') as HTMLElement | null;
+    const groupEl = t.closest('.cv-group-label') as HTMLElement | null;
+    if (cardEl) { const cd = card(cardEl.dataset.id!)!; drag = { kind: 'card', id: cd.id, sx: e.clientX, sy: e.clientY, ox: cd.x, oy: cd.y }; stage.setPointerCapture(e.pointerId); return; }
+    if (groupEl) {
+      const g = c().groups.find(x => x.id === groupEl.dataset.id)!;
+      const kids = c().cards.filter(cd => cd.x >= g.x && cd.y >= g.y && cd.x < g.x + g.w && cd.y < g.y + g.h).map(cd => ({ id: cd.id, x: cd.x, y: cd.y }));
+      drag = { kind: 'group', id: g.id, sx: e.clientX, sy: e.clientY, ox: g.x, oy: g.y, kids }; stage.setPointerCapture(e.pointerId); return;
+    }
+    const ed = editing() && card(editing()!);
+    if (a.real && ed && !ed.noteId && (ed.title || ed.text)) {
+      void a.api.saveNote?.(ed.title || (ed.text ?? '').split('\n')[0].slice(0, 120), ed.title ? ed.text ?? '' : '', ed.tone === 'question' ? 'learning' : 'decision');
+      setCards((l: CanvasCard[]) => l.filter(x => x.id !== ed.id));
+    }
+    setSel(''); setEditing(undefined);
+    drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, ox: view().x, oy: view().y }; stage.setPointerCapture(e.pointerId);
+  };
+  const onMove = (e: PointerEvent) => {
+    if (!drag) return; const k = view().k, dx = e.clientX - drag.sx, dy = e.clientY - drag.sy;
+    if (drag.kind === 'pan') setView(v => ({ ...v, x: drag!.ox + dx, y: drag!.oy + dy }));
+    else if (drag.kind === 'card') setCards((x: CanvasCard) => x.id === drag!.id, { x: drag.ox + dx / k, y: drag.oy + dy / k });
+    else {
+      a.setW('canvas', pid(), 'groups', g => g.id === drag!.id, { x: drag.ox + dx / k, y: drag.oy + dy / k });
+      for (const kd of drag.kids!) setCards((x: CanvasCard) => x.id === kd.id, { x: kd.x + dx / k, y: kd.y + dy / k });
+    }
+  };
+  const zoomAt = (f: number, mx: number, my: number) => { const v = view(), k = Math.min(2.2, Math.max(0.25, v.k * f)); setView({ k, x: mx - (mx - v.x) * (k / v.k), y: my - (my - v.y) * (k / v.k) }); };
+  const zoom = (f: number) => { const r = stage.getBoundingClientRect(); zoomAt(f, r.width / 2, r.height / 2); };
+  const fit = () => {
+    const cs = c().cards; if (!cs.length || !stage) return; const r = stage.getBoundingClientRect(); if (!r.width) return;
+    const x0 = Math.min(...cs.map(x => x.x)), y0 = Math.min(...cs.map(x => x.y)), x1 = Math.max(...cs.map(x => x.x + x.w)), y1 = Math.max(...cs.map(x => x.y + 170));
+    const k = Math.min(1.1, (r.width - 80) / (x1 - x0), (r.height - 140) / (y1 - y0)); setView({ k, x: (r.width - (x1 - x0) * k) / 2 - x0 * k, y: (r.height - 40 - (y1 - y0) * k) / 2 - y0 * k + 20 });
+  };
+  onMount(() => {
+    const wheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const r = stage.getBoundingClientRect();
+      if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.01), e.clientX - r.left, e.clientY - r.top);
+      else setView(v => ({ ...v, x: v.x - e.deltaX, y: v.y - e.deltaY }));
+    };
+    stage.addEventListener('wheel', wheel, { passive: false });
+    const ro = new ResizeObserver(() => { if (!fitted && stage.clientWidth) { fitted = true; const s = card(sel()); s ? center(s) : fit(); } });
+    let fitted = false; ro.observe(stage);
+    onCleanup(() => { stage.removeEventListener('wheel', wheel); ro.disconnect(); });
+  });
+  const selCard = () => card(sel());
+
+  return (
+    <div class="tool brain">
+      <div class="cv" ref={stage} onPointerDown={onDown} onPointerMove={onMove} onPointerUp={() => (drag = null)}
+        onDblClick={e => { if ((e.target as HTMLElement).closest('.cv-card,.cv-ui')) return; const w = toWorld(e.clientX, e.clientY); addCard(w.x, w.y); }}
+        style={{ '--gx': view().x + 'px', '--gy': view().y + 'px', '--gs': 22 * view().k + 'px' } as any}>
+        <div class="cv-world" style={{ transform: `translate(${view().x}px, ${view().y}px) scale(${view().k})` }}>
+          <For each={c().groups}>{g => (
+            <div class="cv-group" style={{ left: g.x + 'px', top: g.y + 'px', width: g.w + 'px', height: g.h + 'px' }}>
+              <span class="cv-group-label" data-id={g.id} onDblClick={e => { e.stopPropagation(); const v = prompt; void v; (e.currentTarget as HTMLElement).contentEditable = 'true'; (e.currentTarget as HTMLElement).focus(); }}
+                onBlur={e => { (e.currentTarget as HTMLElement).contentEditable = 'false'; a.setW('canvas', pid(), 'groups', x => x.id === g.id, 'label', e.currentTarget.textContent ?? ''); }}>{g.label}</span>
+            </div>
+          )}</For>
+          <svg class="cv-edges">
+            <For each={c().edges}>{e => <path classList={{ proposed: e.proposed, hot: sel() === e.from || sel() === e.to }} d={edgePath(e.from, e.to)} />}</For>
+          </svg>
+          <For each={c().edges}>{(e, i) => (
+            <Show when={e.proposed && card(e.from) && card(e.to) && !card(e.to)?.proposed}>
+              <div class="cv-edge-prop" style={{ left: ((card(e.from)!.x + card(e.from)!.w / 2 + card(e.to)!.x + card(e.to)!.w / 2) / 2) + 'px', top: ((card(e.from)!.y + card(e.to)!.y) / 2 + 120) + 'px' }}>
+                <span>{e.label ?? 'Relación propuesta'}</span><button onClick={() => acceptEdge(i(), true)}>Aceptar</button><button onClick={() => acceptEdge(i(), false)}>No</button>
+              </div>
+            </Show>
+          )}</For>
+          <For each={c().cards}>{cd => {
+            const n = () => note(cd.noteId);
+            const hit = () => !!q() && hits().some(h => h.id === cd.id);
+            return (
+              <article class={'cv-card ' + (n()?.status ?? cd.tone ?? 'text')} data-id={cd.id}
+                classList={{ sel: sel() === cd.id, proposed: cd.proposed, linking: link() === cd.id, dim: !!q() && !hit(), hit: hit() }}
+                style={{ left: cd.x + 'px', top: cd.y + 'px', width: cd.w + 'px' }}
+                onClick={e => {
+                  e.stopPropagation();
+                  const l = link();
+                  if (e.shiftKey || l) { if (l && l !== cd.id) { a.setW('canvas', pid(), 'edges', x => [...x, { from: l, to: cd.id }]); setLink(); } else setLink(cd.id); return; }
+                  setSel(cd.id);
+                }}
+                onDblClick={e => { e.stopPropagation(); if (!cd.noteId) setEditing(cd.id); }}>
+                <header class="cv-meta">
+                  <Show when={n()} fallback={<span>{TONE[cd.tone ?? 'text']}</span>}><span class={'dot ' + n()!.status} />{KIND[n()!.kind]}</Show>
+                  <time>{fmt(n()?.at ?? cd.at)}</time>
+                </header>
+                <Show when={cd.tone === 'image'}><div class="cv-img"><Icon name="image" size={20} /></div></Show>
+                <Show when={editing() === cd.id} fallback={<>
+                  <h4>{label(cd) || 'Sin título'}</h4>
+                  <Show when={n()?.body ?? (cd.title ? cd.text : '')}><p>{n()?.body ?? cd.text}</p></Show>
+                </>}>
+                  <h4 contentEditable ref={el => queueMicrotask(() => el.focus())} data-ph="Título" onBlur={e => setCards((x: CanvasCard) => x.id === cd.id, 'title', e.currentTarget.textContent ?? '')}>{cd.title}</h4>
+                  <p contentEditable data-ph="Escribe…" onBlur={e => setCards((x: CanvasCard) => x.id === cd.id, 'text', e.currentTarget.textContent ?? '')}>{cd.text}</p>
+                </Show>
+                <Show when={n()?.tags.length}><footer class="cv-tags"><For each={n()!.tags}>{t => <span>#{t}</span>}</For></footer></Show>
+                <Show when={cd.proposed}>
+                  <div class="cv-propose"><span>{n()?.source?.author ?? 'Agente'} propone</span>
+                    <button onClick={e => { e.stopPropagation(); accept(cd); }}>Aceptar</button><button onClick={e => { e.stopPropagation(); remove(cd); }}>Descartar</button></div>
+                </Show>
+              </article>
+            );
+          }}</For>
+        </div>
+
+        <Show when={!c().cards.length}>
+          <div class="empty-state center cv-empty"><p>Un lienzo vacío</p><span>Doble clic para escribir. Los agentes también pueden proponer aquí.</span></div>
+        </Show>
+
+        <div class="cv-ui cv-search glass">
+          <CIcon name="search" size={14} />
+          <input id="brain-q" placeholder="Buscar en Brain" value={q()} onInput={e => setQ(e.currentTarget.value)}
+            onKeyDown={e => { if (e.key === 'Enter' && hits()[0]) { setSel(hits()[0].id); center(hits()[0]); } if (e.key === 'Escape') setQ(''); }} />
+          <Show when={q()}><span class="cv-hits">{hits().length}</span></Show>
+        </div>
+        <Show when={q() && hits().length}>
+          <ul class="cv-ui cv-results glass">
+            <For each={hits().slice(0, 6)}>{h => <li onClick={() => { setSel(h.id); center(h); }}><span class={'dot ' + (note(h.noteId)?.status ?? 'none')} />{label(h)}</li>}</For>
+          </ul>
+        </Show>
+
+        <Show when={selCard()}>{cd => {
+          const n = () => note(cd().noteId);
+          return (
+            <div class="cv-ui cv-inspect glass">
+              <Show when={n()} fallback={<span class="quiet">{TONE[cd().tone ?? 'text']} · tuya</span>}>
+                <span class={'status ' + n()!.status}>{STATUS[n()!.status]}</span>
+                <Show when={n()!.source} fallback={<span class="quiet">Sin conversación de origen</span>}>
+                  <button class="prov" onClick={() => a.openSession(n()!.source!.sessionId)}><CIcon name="thread" size={12} />{a.w.sessions.find(s => s.id === n()!.source!.sessionId)?.title} · {n()!.source!.author}</button>
+                </Show>
+                <Show when={n()!.status === 'hypothesis'}><button onClick={() => a.setNote(n()!.id, { status: 'verified' })}>Verificar</button></Show>
+              </Show>
+              <span class="sep" />
+              <button onClick={() => setLink(cd().id)}>Conectar</button>
+              <Show when={!cd().noteId}><button onClick={() => setEditing(cd().id)}>Editar</button></Show>
+              <button class="danger" onClick={() => remove(cd())}>Quitar</button>
+            </div>
+          );
+        }}</Show>
+        <Show when={link()}><div class="cv-ui cv-hint glass">Elige la tarjeta de destino · <button onClick={() => setLink()}>Cancelar</button></div></Show>
+
+        <div class="cv-ui cv-tools glass">
+          <button onClick={() => { const r = stage.getBoundingClientRect(); const w = toWorld(r.left + r.width / 2, r.top + r.height / 2); addCard(w.x, w.y, 'text'); }}><CIcon name="plus" size={13} />Nota</button>
+          <button onClick={() => { const r = stage.getBoundingClientRect(); const w = toWorld(r.left + r.width / 2 + 40, r.top + r.height / 2 + 40); addCard(w.x, w.y, 'question'); }}>Pregunta</button>
+          <button onClick={() => { const r = stage.getBoundingClientRect(); const w = toWorld(r.left + 80, r.top + 80); a.setW('canvas', pid(), 'groups', l => [...l, { id: 'g' + Date.now(), label: 'Grupo', x: w.x, y: w.y, w: 420, h: 300 }]); }}>Grupo</button>
+          <span class="sep" />
+          <button onClick={ask} disabled={thinking()} hidden={a.real}><Icon name="sparkle" size={13} />{thinking() ? 'Steve piensa…' : 'Pedir a un agente'}</button>
+          <span class="sep" />
+          <button onClick={() => zoom(1 / 1.2)} aria-label="Alejar">−</button>
+          <span class="zoomv">{Math.round(view().k * 100)} %</span>
+          <button onClick={() => zoom(1.2)} aria-label="Acercar">+</button>
+          <button onClick={fit}>Encajar</button>
+        </div>
+      </div>
+    </div>
+  );
+}

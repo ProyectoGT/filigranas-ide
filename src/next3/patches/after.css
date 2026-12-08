@@ -1,0 +1,14 @@
+/* Parches finales del Artifact definitivo, después de styles.css. */
+.ws-head .ghost-txt{display:none!important}.hcol-head [data-h=close]{display:none!important}.hilos-btn .ico,.hilos-btn svg{width:17px;height:17px}
+.side-search{display:none!important}.top .search-orig{display:none!important}.mini-search{display:inline-flex;align-items:center;gap:7px;height:28px;width:180px;padding:0 6px 0 10px;margin-left:8px;margin-right:2px;border-radius:7px;background:color-mix(in srgb,var(--ink) 5%,transparent);color:var(--ink3);font-size:12.5px;transition:background .15s,width .2s}.mini-search:hover{background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink2)}.mini-search span{flex:1;text-align:left}.mini-search kbd{font-size:10.5px;padding:0 4px;border-radius:4px;background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.lbx{position:fixed;inset:0;z-index:90;display:grid;place-items:center;background:color-mix(in srgb,var(--bg) 70%,#000 30%);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);animation:fade .18s;cursor:zoom-out}.lbx figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:10px;max-width:90vw;max-height:88vh}.lbx img{max-width:90vw;max-height:80vh;border-radius:10px;box-shadow:0 24px 60px -20px #0008}.lbx .ph{width:min(560px,80vw);aspect-ratio:4/3;border-radius:12px;display:grid;place-items:center;color:var(--ink3);background:repeating-linear-gradient(135deg,var(--tint) 0 10px,var(--paper) 10px 20px);box-shadow:0 24px 60px -20px #0008}.lbx figcaption{color:var(--ink);font:13px Geist,sans-serif}.lbx figcaption em{color:var(--ink3);font-style:normal;margin-left:8px}.file.img,.chip-f.img{cursor:zoom-in}
+/* Terminal real (xterm + PTY) dentro de los paneles del Artifact. */
+.tt-pane.real{position:relative;min-height:0}
+.tt-pane.real .tt-x,.tt-pane.real .tt-xterm{position:absolute;inset:6px 8px}
+.tt-xterm .xterm,.tt-xterm .xterm-viewport{background:transparent!important}
+/* Archivos y Browser reales. */
+.files .code-wrap{flex:1;display:flex;flex-direction:column;min-width:0}
+.files .code-head{display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--ink3)}
+.files textarea.code{flex:1;border:0;outline:0;resize:none;background:transparent;color:var(--ink)}
+.browser .urlbar input{flex:1;border:0;background:none;outline:0;font:12.5px 'Geist Mono',monospace;color:var(--ink)}
+.browser-frame,.studio-frame{width:100%;height:100%;border:0;background:#fff;border-radius:6px}
