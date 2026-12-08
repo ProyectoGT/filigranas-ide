@@ -91,7 +91,7 @@ export function Workspace(p: { app: App; compact: boolean }) {
     onCleanup(() => { removeEventListener('keydown', key); ro.disconnect(); });
   });
 
-  (window as any).__fil = a;
+  if (import.meta.env.DEV) (window as any).__fil = a;
   const brain = (id: string) => { const c = a.w.canvas[a.projectId()]?.cards.find(x => x.noteId === id); a.setModes('card', c?.id ?? ''); a.openTool('brain'); };
 
   return (
