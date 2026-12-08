@@ -8,7 +8,7 @@ use rusqlite::{Connection, OptionalExtension};
 /// Permite detectar y completar automáticamente perfiles v8 intermedios creados antes de
 /// integrar todas las capacidades de H4, con copia previa e integridad atómica.
 pub const H4_SCHEMA_REV_KEY: &str = "db.h4_schema_rev";
-pub const H4_SCHEMA_REV: &str = "v8-h4:automation,sandbox,browser_qa,dokploy,cloudflare,studio";
+pub const H4_SCHEMA_REV: &str = "v8-h4:automation,sandbox-v2,browser_qa,dokploy,cloudflare,studio";
 
 pub fn needs_h4_completion(conn: &Connection) -> rusqlite::Result<bool> {
     let has_settings: bool = conn.query_row(

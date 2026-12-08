@@ -385,14 +385,30 @@ pub fn unqueueable(status: &str) -> Option<&'static str> {
     }
 }
 
-pub fn validate_start(conn: &Connection, project: &str, id: i64) -> CmdResult<()> {
+fn startable(conn: &Connection, project: &str, id: i64) -> CmdResult<()> {
     task_in(conn, project, id)?;
     if !waiting_for(conn, id).map_err(err)?.is_empty() {
         return Err("completa primero las dependencias de la tarea".into());
     }
     let status: String = conn.query_row("SELECT status FROM tasks WHERE id=?1", [id], |r| r.get(0)).map_err(err)?;
     if let Some(reason) = unqueueable(&status) { return Err(reason.into()); }
+    Ok(())
+}
+
+pub fn validate_start(conn: &Connection, project: &str, id: i64) -> CmdResult<()> {
+    startable(conn, project, id)?;
     crate::admission::check_host_launch(conn, id)
+}
+
+pub fn validate_start_for_provider(
+    conn: &Connection,
+    project: &str,
+    id: i64,
+    provider: &str,
+    session_id: Option<i64>,
+) -> CmdResult<()> {
+    startable(conn, project, id)?;
+    crate::admission::check_provider_launch(conn, project, id, provider, session_id)
 }
 
 pub fn context(conn: &Connection, id: i64, text: &str) -> CmdResult<String> {

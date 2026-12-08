@@ -555,7 +555,6 @@ pub fn verified_runtime(conn: &Connection, project: &str, task_id: i64, session_
 }
 
 /// Contrato H4.7 ↔ H4.1: exige un runtime `sbx` de proveedor `claude`, vinculado al encargo y fresco (<=30 s).
-#[allow(dead_code)] // Consumido por `admission::verified_sandbox` al conectar H4.7.
 pub fn verified_runtime_for_encargo(conn: &Connection, encargo_id: i64) -> CmdResult<VerifiedSandboxRuntime> {
     if crate::automation::is_global_paused(conn)? { return Err("automation_global_paused".into()); }
     let host = crate::db::host_id(conn).map_err(err)?;

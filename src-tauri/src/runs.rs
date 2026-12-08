@@ -127,7 +127,7 @@ pub fn begin_prepared(tx: &rusqlite::Transaction<'_>, project: &str, scope: &str
     let concurrent = provider_active(tx,provider,prepared).map_err(err)?;
     if !coordinator && concurrent >= crate::providers::concurrency_limit(tx,provider) { return Err("se alcanzó el límite de ejecuciones de este proveedor".into()); }
     if let Some(id) = task.filter(|_|!coordinator) {
-        tasks::validate_start(tx, project, id)?;
+        tasks::validate_start_for_provider(tx, project, id, provider, session)?;
     }
     if !coordinator && technical_active(tx,project).map_err(err)? >= tasks::parallel_limit(tx,project).map_err(err)? {
         return Err("se alcanzó el límite de ejecuciones técnicas en paralelo".into());

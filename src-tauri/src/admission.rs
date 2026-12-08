@@ -505,7 +505,7 @@ pub fn evaluate_admission(
             return Ok(AdmissionDecision {
                 admitted: false,
                 status: "blocked_sandbox_runtime".into(),
-                reason: reason.into(),
+                reason,
                 intervention_required: false,
                 sandbox_blocked: true,
                 budget,
@@ -527,22 +527,45 @@ pub fn evaluate_admission(
     })
 }
 
-/// Runtime `sbx` vinculado y verificado para el Encargo. Cerrado hasta incorporar
-/// `sandbox::verified_runtime` (H4.1): que `sbx` esté instalado no basta.
-fn verified_sandbox(_conn: &Connection, _encargo_id: i64) -> Result<(), &'static str> {
-    Err("sandbox_requerido: el encargo no tiene un runtime `sbx` vinculado y verificado")
+/// Runtime `sbx` vinculado y verificado para el Encargo (H4.1 PR #160):
+/// exige runtime de proveedor `claude`, vinculado al encargo y fresco (<=30 s).
+fn verified_sandbox(conn: &Connection, encargo_id: i64) -> Result<(), String> {
+    crate::sandbox::verified_runtime_for_encargo(conn, encargo_id).map(|_| ())
 }
 
 /// Frontera de lanzamiento de proveedores (Claude, Codex y ACP) antes de crear el proceso.
 /// Una tarea cuyo último Encargo exige sandbox nunca se ejecuta en el host, tampoco tras
 /// cancelarlo: volver al host exige un Encargo nuevo admitido.
 pub fn check_host_launch(conn: &Connection, task_id: i64) -> CmdResult<()> {
-    let isolation: Option<String> = conn
-        .query_row("SELECT isolation_mode FROM engineering_envelopes WHERE task_id = ?1 ORDER BY id DESC LIMIT 1", [task_id], |r| r.get(0))
-        .optional()
-        .map_err(err)?;
-    if isolation.as_deref() == Some("sandbox") {
+    if crate::sandbox::task_requires_sandbox(conn, task_id)? {
         return Err("sandbox_requerido: este encargo solo puede ejecutarse dentro de Docker Sandboxes; no se inicia en el host".into());
+    }
+    Ok(())
+}
+
+/// Frontera de lanzamiento por proveedor: un encargo `sandbox` solo permite `claude`
+/// cuando existe un `sandbox::verified_runtime` fresco (<=30 s) vinculado a esa tarea y sesión.
+/// Codex, ACP o cualquier runtime ausente/caducado/ajeno fallan cerrados con `sandbox_requerido`.
+pub fn check_provider_launch(
+    conn: &Connection,
+    project: &str,
+    task_id: i64,
+    provider: &str,
+    session_id: Option<i64>,
+) -> CmdResult<()> {
+    if !crate::sandbox::task_requires_sandbox(conn, task_id)? {
+        return Ok(());
+    }
+    if provider != "claude" {
+        return Err("sandbox_requerido: este encargo exige Docker Sandboxes y solo claude tiene transporte sbx verificado; no se inicia en el host".into());
+    }
+    let Some(sid) = session_id else {
+        return Err("sandbox_requerido: falta sesión vinculada a un runtime sbx verificado".into());
+    };
+    let rt = crate::sandbox::verified_runtime(conn, project, task_id, sid)
+        .map_err(|e| format!("sandbox_requerido: {e}"))?;
+    if rt.provider != "claude" {
+        return Err("sandbox_requerido: el runtime sbx vinculado no corresponde al kit claude".into());
     }
     Ok(())
 }
@@ -929,6 +952,69 @@ mod tests {
         }
         conn.execute("UPDATE engineering_envelopes SET isolation_mode='worktree'", []).unwrap();
         crate::tasks::validate_start(&conn, "/p", 5).unwrap();
+        drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn h4_sandbox_admission_and_provider_launch_require_fresh_claude_sbx_runtime_without_host_fallback() {
+        let (dir, conn) = test_db();
+        let host = db::host_id(&conn).unwrap();
+        let sha = "a".repeat(40);
+        conn.execute_batch(&format!(
+            "INSERT INTO projects(path) VALUES('/p');
+             INSERT INTO tasks(id, project, title, goal, criteria, priority, risk, status)
+               VALUES(5, '/p', 't', 'g', 'c', 'normal', 'low', 'ready');
+             INSERT INTO sessions(id, project, engine, name, provider_session)
+               VALUES(10, '/p', 'claude', 's10', 'ps10');
+             INSERT INTO sessions(id, project, engine, name, provider_session)
+               VALUES(11, '/p', 'claude', 's11', 'ps11');
+             INSERT INTO task_sessions(session_id, task_id) VALUES(10, 5), (11, 5);
+             INSERT INTO work_sessions(id, project, objective, branch, base_commit) VALUES(1, '/p', 'o', 'b', '{sha}');
+             INSERT INTO work_agents(session_id, work_id) VALUES(10, 1), (11, 1);
+             INSERT INTO engineering_contracts(id, project, title) VALUES(1, '/p', 'c');
+             INSERT INTO engineering_revisions(id, contract_id, revision_no, status) VALUES(1, 1, 1, 'approved');
+             INSERT INTO engineering_envelopes(id, project, revision_id, task_id, role, checkout_path, user_instruction, isolation_mode, status)
+               VALUES(1, '/p', 1, 5, 'implementer', '/p', 'i', 'sandbox', 'prepared');
+             INSERT INTO sandbox_environments(runtime_id, host_id, project, workspace_id, backend, status)
+               VALUES('sbx-claude-1', '{host}', '/p', 'ws:1', 'sbx', 'running');
+             INSERT INTO sandbox_ownership(runtime_id, host_id, project, workspace_id, guest_checkout, base_sha, guest_base_sha, external_id, task_id, session_id, provider, policy_verified, checked_at, retired, revoked, uncertain)
+               VALUES('sbx-claude-1', '{host}', '/p', 'ws:1', '/home/agent/ws', '{sha}', '{sha}', '42996df5-5b4c-4a33-a31c-c0d0c5769804', 5, 10, 'claude', 1, unixepoch(), 0, 0, 0);"
+        ))
+        .unwrap();
+
+        let mut req = base_req();
+        req.project = "/p".into();
+        req.checkout_path = "/p".into();
+        req.isolation_mode = "sandbox".into();
+        let diag = sandbox::evaluate_diagnostics(Some("v0.55.0".into()), false);
+
+        // 1. Con runtime claude fresco (<=30 s), evaluate_admission admite y check_provider_launch permite solo claude+sesión 10.
+        let ok_dec = evaluate_admission(&conn, &req, &diag).unwrap();
+        assert!(ok_dec.admitted, "{ok_dec:?}");
+        check_provider_launch(&conn, "/p", 5, "claude", Some(10)).unwrap();
+
+        // 2. Codex, ACP, host genérico y sesión ajena (11) SIEMPRE fallan cerrados con sandbox_requerido.
+        assert!(check_provider_launch(&conn, "/p", 5, "codex", Some(10)).unwrap_err().starts_with("sandbox_requerido"));
+        assert!(check_provider_launch(&conn, "/p", 5, "acp", Some(10)).unwrap_err().starts_with("sandbox_requerido"));
+        assert!(check_provider_launch(&conn, "/p", 5, "claude", Some(11)).unwrap_err().starts_with("sandbox_requerido"));
+        assert!(check_provider_launch(&conn, "/p", 5, "claude", None).unwrap_err().starts_with("sandbox_requerido"));
+        assert!(check_host_launch(&conn, 5).unwrap_err().starts_with("sandbox_requerido"));
+
+        // 3. Runtime caducado (>30 s): bloquea tanto admisión como lanzamiento de claude (sin fallback al host).
+        conn.execute("UPDATE sandbox_ownership SET checked_at = unixepoch() - 60 WHERE runtime_id = 'sbx-claude-1'", []).unwrap();
+        let stale_dec = evaluate_admission(&conn, &req, &diag).unwrap();
+        assert!(!stale_dec.admitted);
+        assert_eq!(stale_dec.status, "blocked_sandbox_runtime");
+        assert!(check_provider_launch(&conn, "/p", 5, "claude", Some(10)).unwrap_err().starts_with("sandbox_requerido"));
+
+        // 4. Runtime de kit `shell` (no `claude`): bloqueado.
+        conn.execute("UPDATE sandbox_ownership SET checked_at = unixepoch(), provider = 'shell' WHERE runtime_id = 'sbx-claude-1'", []).unwrap();
+        let shell_dec = evaluate_admission(&conn, &req, &diag).unwrap();
+        assert!(!shell_dec.admitted);
+        assert_eq!(shell_dec.status, "blocked_sandbox_runtime");
+        assert!(check_provider_launch(&conn, "/p", 5, "claude", Some(10)).unwrap_err().starts_with("sandbox_requerido"));
+
         drop(conn);
         let _ = std::fs::remove_dir_all(dir);
     }
