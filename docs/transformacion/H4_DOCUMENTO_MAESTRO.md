@@ -49,6 +49,7 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 | 8 | Docker Sandboxes (`SB-01..06`, PR 2 Claude en `sbx`) | H4.1 | #160 (`sesion/h4-sandboxes-agent`) | `577a6b9` | #154 | 3/3 verde | **Integrada** (3 hallazgos graves corregidos; turno real con modelo sin autorizar) |
 | 9 | Studio (`ST-01..03`) | H4.8 | #157 (`sesion/h4-studio`) | `9b6184a` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; comprobación nativa WebView2/WKWebView pendiente) |
 | 10 | Interfaz de control | H4.9 | #159 (`sesion/h4-control-ui`) | — | Integraciones + coordinación con PR #148 | En curso | En cola tras integraciones |
+| 11 | Revalidación v7 → v8 con Studio | H4.10 | #161 (`sesion/h4-certificacion`) | `c5ca4c9` | #157, #158 | 3/3 verde | **Integrada** (0 hallazgos) |
 
 ---
 
@@ -202,6 +203,17 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 - **Causa confirmada:** `db::open` solo ejecutaba `integrations::migrations::run` cuando `version < SCHEMA_VERSION` (8). Cualquier perfil ya en `user_version = 8` quedaba a medias en silencio al integrar módulos H4 posteriores.
 - **Corrección:** añadida marca `db.h4_schema_rev` (`H4_SCHEMA_REV`) en `integrations/migrations.rs` y detección `needs_h4_completion` en `db::open`. Si un perfil tiene `user_version == 8` sin la marca actual, `db::open` realiza copia previa `.pre-v8-*.sqlite3`, ejecuta `integrations::migrations::run(&tx)` + `mark_h4_complete(&tx)` + `check_integrity(&tx)` en una única transacción atómica y no crea copias adicionales al reabrir.
 - **Prueba de regresión:** `db::schema_tests::h4_intermediate_v8_database_is_completed_atomically_with_backup_and_passes_kill_switch` verifica la copia previa, la creación de `sandbox_ownership` y `dokploy_deployments.terminal_detected_at`, `revoke_and_stop` exitoso en todas las integraciones registradas e idempotencia al reabrir (10/10 `schema_tests`, 5/5 `migracion_v8_tests`, `clippy -D warnings` 0 avisos).
+
+### 3.11 Revalidación v7 → v8 con Studio — PR #161 (`c5ca4c9`)
+- **Auditada entera:** solo cambia `migracion_v8_tests.rs` y su documentación. Todas las pruebas usan perfiles temporales. Es compatible con `db.h4_schema_rev`: la marca se excluye de la huella de ajustes porque solo existe en v8. 0 hallazgos.
+- **Verificación:** CI de la PR 3/3 verde. `pnpm build` OK; `cargo test --locked` **577 correctas, 0 fallos, 23 ignoradas**; clippy sin avisos; `pnpm test` 180 correctas, 0 fallos y 1 omitida. Desde aquí, `python3` está disponible y desaparece el fallo ambiental anterior.
+
+### 3.12 Copias `.pre-v8-*.sqlite3`: permisos y retención
+- **Contenido:** copia completa del perfil anterior. Incluye los tokens heredados de Dokploy y Cloudflare **en texto plano**.
+- **macOS y Linux:** `0o600`, comprobado por prueba.
+- **Windows:** `0o600` no se aplica; la copia hereda la ACL de `%APPDATA%/com.filigranas.ide`. Leída en este equipo en las copias `pre-v2` y `pre-v3` existentes (misma función y carpeta): control total solo para el usuario, `SYSTEM` y Administradores, sin acceso para otros usuarios. No protege frente a un administrador ni frente a otro programa del mismo usuario.
+- **Retención:** Filigranas nunca las borra. El usuario puede eliminarlas cuando haya comprobado en v8 sus proyectos, tareas, Brain y capturas de Studio y no necesite volver a la versión anterior. Sin la copia no se puede volver a v7.
+- **Rotación:** conviene rotar los tokens de Dokploy y Cloudflare después de migrar, y siempre si la carpeta del perfil se ha copiado a otro sitio o a la nube. Rotarlos inutiliza los que guarda la copia.
 
 ---
 
