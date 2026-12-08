@@ -38,16 +38,17 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 
 | Orden | Integración / Bloque | Sesión | PR / Rama | SHA auditado | Dependencias | CI de la PR | Estado de auditoría / integración |
 |---:|---|---|---|---|---|---|---|
-| 0 | Base común, Jev y esquema v8 | H4.0 | #152 (`sesion/transformacion-h4`, borrador) | `90ace13` | `origin/main @ a83bb8a` | `Dependency security` verde; `macos-15` y `windows-2025` en curso | **Auditada (0 hallazgos graves)** |
-| 1 | Dokploy (`DP-01..05`) | H4.5 | #149 (`sesion/h4-dokploy`) | `ff5bcb5` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (con 2 ajustes menores de auditoría) |
-| 2 | GitHub y CI (`GH-01`, `CI-01..03`) | H4.4 | #150 (`sesion/h4-github-ci`) | `e473470` | #152 | `windows-2025` y `Dependency security` verde; `macos-15` en curso | En cola tras #149 |
-| 3 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | `577b2a4` | #152 | 3/3 en curso (autora investigando fallo previo en `windows-2025`) | **En espera** (autora pidió no integrar aún) |
-| 4 | Cloudflare (`CF-01..04`) | H4.6 | `sesion/h4-cloudflare` (sin PR aún) | — | #152 + #149 Dokploy | — | Esperando PR |
-| 5 | Docker Sandboxes (`SB-01..06`) | H4.1 | `sesion/h4-sandboxes` (sin PR aún) | — | #152 | — | Esperando PR |
-| 6 | Browser QA (`QA-01..06`) | H4.3 | `sesion/h4-browser-qa` (sin PR aún) | — | #152 | — | Esperando PR |
-| 7 | Studio (`ST-01..03`) | H4.8 | `sesion/h4-studio` (sin PR aún) | — | #152 | — | Esperando PR |
-| 8 | Interfaz de control | H4.9 | `sesion/h4-control-ui` (sin PR aún) | — | Integraciones + coordinación con PR #148 | — | Esperando PR |
-| 9 | Certificación y migración v8 | H4.10 | `sesion/h4-certificacion` (sin PR aún) | — | Todas las anteriores | — | Esperando PR |
+| 0 | Base común, Jev y esquema v8 | H4.0 | #152 (`sesion/transformacion-h4`, borrador) | `b8bf902` | `origin/main @ a83bb8a` | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Auditada (0 hallazgos graves)** |
+| 1 | Dokploy (`DP-01..05`) | H4.5 | #149 (`sesion/h4-dokploy`) | `ff5bcb5` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (1 hallazgo grave + 1 menor corregidos con regresión; certificación real pendiente: Bilal, issue #153) |
+| 2 | GitHub y CI (`GH-01`, `CI-01..03`) | H4.4 | #150 (`sesion/h4-github-ci`) | `e473470` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves) |
+| 3 | Docker Sandboxes (`SB-01..06`, PR 1) | H4.1 | #154 (`sesion/h4-sandboxes`) | `ed638df` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; agente dentro de `sbx` pendiente en PR 2) |
+| 4 | Cloudflare (`CF-01..04`) | H4.6 | #155 (`sesion/h4-cloudflare`) | `615ec10` | #152 + #149 Dokploy | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; prueba real pendiente de zona/token restringido) |
+| 5 | Browser QA (`QA-01..06`) | H4.3 | #156 (`sesion/h4-browser-qa`) | `0434de9` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves) |
+| 6 | Certificación y migración v8 | H4.10 | #158 (`sesion/h4-certificacion`) | `acf7c0c` | #152 (revalidará tras Studio #157) | 3/3 verde | **Integrada** (+ `drop(file)` en `db.rs` y `migrate_legacy_tokens` fuera de v8 con tests) |
+| 7 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | `6cd1182` | #152 | 3/3 verde | En cola de auditoría (esperando confirmación de H4.2) |
+| 8 | Docker Sandboxes (`SB-01..06`, PR 2 Claude en `sbx`) | H4.1 | #160 (`sesion/h4-sandboxes-agent`) | `130d797` | #154 | En curso | **Bloqueada (2 hallazgos graves devueltos a H4.1)** |
+| 9 | Studio (`ST-01..03`) | H4.8 | #157 (`sesion/h4-studio`) | — | #152 | Roja (en corrección por su sesión) | **En espera** (esperando CI verde) |
+| 10 | Interfaz de control | H4.9 | #159 (`sesion/h4-control-ui`) | — | Integraciones + coordinación con PR #148 | En curso | En cola tras integraciones |
 
 ---
 
@@ -72,14 +73,111 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
   - `DokployCapability::execute` valida la reserva previa del dispatcher con `call.check_reservation(conn)` sin doble reserva.
   - Los 26 comandos `dokploy_*` registrados en `lib.rs`, tipados en `src/ipc.ts` y cubiertos en `src/mock.ts`.
   - 13/13 pruebas unitarias de `dokploy::tests` cubren puertas de producción, prohibición de restaurar DB, despliegue HTTP loopback + SHA, inmutabilidad de destino, SSRF, migración de tokens heredados, secretos, bloqueo `uncertain` + reconciliación, contrato Cloudflare, coordinación CI/QA/kill-switch, rollback, descubrimiento y cancelación confirmada.
-- **Hallazgos menores corregidos al integrar (comunicados a H4.5):**
-  1. `dokploy_deploy_execute`: respuestas HTTP `408` y `5xx` (`Verdict::Uncertain`) marcaban el despliegue como `failed` en vez de `uncertain`; corregido a `uncertain` para impedir reintentos sin reconciliar tras un 502/504.
-  2. `DokployCapability::execute`: si `plan_deploy` devolvía un despliegue ya `verified` o `uncertain`, devolvía `Outcome::Running`; corregido a `Outcome::Succeeded` / `Outcome::Uncertain`.
-- **Verificación tras integrar en `sesion/transformacion-h4`:**
+- **Hallazgos corregidos al integrar (comunicados a H4.5) con pruebas de regresión:**
+  1. **[GRAVE]** `dokploy_deploy_execute`: respuestas HTTP `408` y `5xx` (`Verdict::Uncertain`) marcaban el despliegue y la acción de `automation` como `failed` en vez de `uncertain`, lo que permitía repetir un despliegue de resultado incierto sin reconciliar tras un 502/504. Corregido en `2b275a9` y cubierto con prueba de regresión (`execute_marks_http_408_and_5xx_as_uncertain_and_capability_reflects_already_resolved_state`).
+  2. **[Menor]** `DokployCapability::execute`: si `plan_deploy` devolvía un despliegue ya `verified` o `uncertain`, devolvía `Outcome::Running`; corregido a `Outcome::Succeeded` / `Outcome::Uncertain` y cubierto en la misma prueba de regresión.
+- **Verificación tras integrar en `sesion/transformacion-h4` (`b8bf902`):**
   - `pnpm build` (`tsc --noEmit && vite build`): **OK**.
   - `pnpm test`: **175/176 OK** (1 fallo ambiental del host Windows: `tests/publishing.test.ts:133` requiere `python3`, ausente en este host; cubierto en CI).
   - `cargo test --locked`: **512 passed, 0 failed, 18 ignored** (`filigranas_lib`) + 1 ignored (`updater_download`).
   - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
+  - CI remota de `b8bf902` en PR #152: **3/3 verde** (`Desktop (macos-15)`, `Desktop (windows-2025)`, `Dependency security`).
+- **Bloqueante real abierto:** certificación real de Dokploy en staging pendiente (Bilal, **issue #153**).
+
+### 3.2 GitHub y CI — PR #150 (`e473470`)
+- **Archivos revisados:** `src-tauri/src/delivery/{mod,api,capability,ci,delivery_auto,github_pr,health,pr}.rs`, `src-tauri/src/integrations/mod.rs`, `src-tauri/src/lib.rs`, `docs/transformacion/h4/github-ci.md`.
+- **Comprobaciones de seguridad y contrato:**
+  - Cliente API REST sobre `integrations::http` (`Policy::public(&["api.github.com"])`) y secretos vía `integrations::secrets` (o `gh auth token` fuera de test sin imprimir en claro).
+  - Patrón `408`/`5xx`/`3xx`/`429` verificado: `delivery/api.rs` clasifica todos ellos con `is_definitive_rejection() == false` (`is_uncertain() == true`), y `pr.rs` / `github_pr.rs` solo limpian `pending` o devuelven fallo definitivo ante rechazos 4xx confirmados.
+  - `GithubCapability::execute` valida `call.check_reservation(conn)` antes de cualquier efecto, sin doble reserva; `revoke_and_stop` es idempotente y revoca `provider = 'github'`, cancela autofix pendientes y contabiliza publicaciones `pending_create` como inciertas.
+  - Puerta SARIF (`health::gate_summary`) ligada al `head_sha` y conectada a `pr_draft`, `pr_review_merge`, `pr_review_merge_number`, `pr_merge_number`; política de retención en SQLite verificada.
+  - Compatibilidad IPC 100 % preservada vía `pub(crate) use delivery::{...};` en `lib.rs` (0 comandos renombrados o sin registrar).
+- **Hallazgos:** 0 graves, 0 moderados.
+- **Verificación tras integrar en `sesion/transformacion-h4`:**
+  - CI de la PR #150 (`e473470`): **3/3 verde** (`Desktop (macos-15)`, `Desktop (windows-2025)`, `Dependency security`).
+  - `pnpm build`: **OK**.
+  - `pnpm test`: **175/176 OK** (mismo fallo ambiental de `python3` en `tests/publishing.test.ts:133`).
+  - `cargo test --locked`: **523 passed, 0 failed, 19 ignored** (`filigranas_lib`) + 1 ignored (`updater_download`).
+  - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
+
+### 3.3 Docker Sandboxes (PR 1) — PR #154 (`ed638df`)
+- **Archivos revisados:** `src-tauri/src/sandbox.rs`, `src-tauri/src/containers.rs`, `src-tauri/src/integrations/{mod,migrations}.rs`, `src-tauri/src/lib.rs`, `src-tauri/Cargo.toml`, `src/ipc.ts`, `src/mock.ts`, `docs/transformacion/h4/sandboxes.md`.
+- **Comprobaciones de seguridad y contrato:**
+  - Eliminación solo de microVM propias (`owned` + `discard_unexported` + `verify_external_identity` por UUID externo antes de `sbx rm` + `reconcile_absence` sobre catálogo real `sbx ls --quiet`).
+  - Cero montajes de host (`validate_inspection` exige `mcp_servers`, `runtime_mounts`, `host_mounts` vacíos, 2 CPU / 2 GiB, `SHELL_KIT` fijado por digest, `v0.55.0`).
+  - Exportación/importación segura desde commit Git (`stage_revision`): rechaza symlinks, submódulos, secretos, componentes ocultos no permitidos, `\`/`:` y traversal; verificación `sha256sum -c .filigranas-manifest` en la VM; `chmod --` sin inyección de argumentos.
+  - Política de red efectiva `deny-all` TCP y UDP (`validate_network_policy`), 0 puertos y 0 secretos.
+  - Bloqueo de host preservado (`admission.rs` intacto: `sandbox_requerido` sigue cerrado).
+  - `containers.rs`: subprocesos Tokio asíncronos (30 s, 2 MiB sin deadlock, Job Object Windows / grupo Unix, rutas Compose WSL2/Windows estrictas).
+- **Hallazgos:** 0 graves, 0 moderados.
+- **Verificación tras integrar en `sesion/transformacion-h4`:**
+  - CI de la PR #154 (`ed638df`): **3/3 verde** (`Desktop (macos-15)`, `Desktop (windows-2025)`, `Dependency security`).
+  - `pnpm build`: **OK**.
+  - `pnpm test`: **175/176 OK** (fallo ambiental de `python3` en `tests/publishing.test.ts:133`).
+  - `cargo test --locked`: **535 passed, 0 failed, 20 ignored** (`filigranas_lib`) + 1 ignored (`updater_download`).
+  - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
+- **Bloqueante abierto:** ejecución real de un agente dentro de `sbx` (transporte, eventos, cancelación, reanudación, diff de vuelta al worktree y red acotada al proveedor) llegará en PR 2 separada.
+
+### 3.4 Cloudflare — PR #155 (`615ec10`)
+- **Archivos revisados:** `src-tauri/src/cloudflare.rs`, `src-tauri/src/integrations/{mod,migrations}.rs`, `src-tauri/src/lib.rs`, `src/ipc.ts`, `src/mock.ts`, `docs/transformacion/h4/cloudflare.md`.
+- **Comprobaciones de seguridad y contrato:**
+  - Cero `system_curl` y cero `Command::new`; tráfico HTTP sobre `integrations::http` (`Policy::public(&["api.cloudflare.com"])`, `cloudflare-dns.com` y `Policy::public(&[])` para HTTPS; `self_hosted()` solo bajo `#[cfg(test)]`).
+  - Secretos por `connection_id` en `integrations::secrets` sin sobrescribir secretos existentes al migrar tokens heredados.
+  - Patrón `408`/`5xx`/incierto verificado: `apply_dns_plan_core` revalida `check_reservation`, origen verificado en Dokploy (`read_verified_deployment_for_domain`) y kill-switch antes de escribir; tras escribir realiza lectura `GET` de confirmación; cualquier fallo o escritura sin confirmar mantiene el plan y la acción en `uncertain` hasta reconciliación `GET`.
+  - Protección de registros críticos (apex, wildcards, MX/TXT/NS/DMARC/DKIM bloqueados), escritor único (`cloudflare_direct`), rollback como nuevo plan sin aprobar y `revoke_and_stop` idempotente que conserva planes `uncertain`.
+  - Integración limpia sin modificar `dokploy.rs` (preservando `2b275a9` y `121a7fb`).
+- **Hallazgos:** 0 graves, 0 moderados.
+- **Verificación tras integrar en `sesion/transformacion-h4`:**
+  - CI de la PR #155 (`615ec10`): **3/3 verde** (`Desktop (macos-15)`, `Desktop (windows-2025)`, `Dependency security`).
+  - `pnpm build`: **OK**.
+  - `pnpm test`: **175/176 OK** (fallo ambiental `python3` en `tests/publishing.test.ts:133`).
+  - `cargo test --locked`: **544 passed, 0 failed, 20 ignored** (`filigranas_lib`) + 1 ignored (`updater_download`).
+  - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
+- **Bloqueante real abierto:** prueba en zona Cloudflare de ensayo real con token restringido.
+
+### 3.5 Browser QA — PR #156 (`0434de9`)
+- **Archivos revisados:** `src-tauri/src/browser/qa_runtime.rs`, `src-tauri/src/browser/runtime.mjs`, `src-tauri/src/qa_policy.rs`, `src-tauri/src/integrations/{mod,migrations}.rs`, `src-tauri/src/lib.rs`, `src/ipc.ts`, `src/mock.ts`, `src/qaCursor.ts`, `docs/transformacion/h4/browser-qa.md`.
+- **Comprobaciones de seguridad y contrato:**
+  - Anti-SSRF y DNS pinning: Rust resuelve y valida con `integrations::http::pinned_addresses(url, &Policy::public(&[]))`; Chromium arranca con `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, `--disable-features=DnsOverHttps,UseDnsHttpsSvcb`, `--proxy-server` local sin bypass, `RTCPeerConnection` deshabilitado, `upgrade` (WebSocket) rechazado 403 y túnel `CONNECT` exclusivamente a `httpsTarget.ip:443` con verificación TLS extremo a extremo.
+  - Perfil efímero aislado sobre descriptores heredados; retirado `on_document_title_changed`; 0 BLOBs PNG en SQLite (evidencias en disco bajo `qa-evidence/<runId>` ligadas al SHA limpio).
+  - `ExternalCapability`: `browser_qa.run` valida `call.check_reservation(conn)` sin doble reserva; `revoke_and_stop` idempotente (revoca proveedor, incrementa `lease_generation`, expira aprobaciones, apaga procesos y marca acciones `running` como `uncertain`); `jev_gate()` en `None`.
+  - `src/app/**` y `src/styles/**` intactos (reservados a Contraluz VI PR #148).
+- **Hallazgos:** 0 graves, 0 moderados.
+- **Verificación tras integrar en `sesion/transformacion-h4`:**
+  - CI de la PR #156 (`0434de9`): **3/3 verde** (`Desktop (macos-15)`, `Desktop (windows-2025)`, `Dependency security`).
+  - `pnpm build`: **OK**.
+  - `pnpm test`: **177/179 OK** (1 omitida real browser sin `FILIGRANAS_REAL_BROWSER_QA=1`, 1 fallo ambiental `python3` en `tests/publishing.test.ts:133`).
+  - `cargo test --locked`: **550 passed, 0 failed, 21 ignored** (`filigranas_lib`) + 1 ignored (`updater_download`).
+  - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
+
+### 3.6 Docker Sandboxes (PR 2: Claude en `sbx`) — PR #160 (`130d797`, BLOQUEADA)
+- **Hallazgos graves devueltos a H4.1 (bloquean integración):**
+  1. **[GRAVE]** `src-tauri/src/claude.rs` (`Proc::drop`): solo mata el proceso cliente `sbx exec -i` del host, sin matar el proceso `claude` dentro de la microVM.
+  2. **[GRAVE]** `src-tauri/src/sandbox.rs` (`export_diff_from_runtime` / `apply_validated_patch`): solo valida `git status --porcelain -z` dentro de la microVM, sin validar en el host las rutas ni el modo `160000` (submódulos) del propio patch antes de `git apply` ni desactivar `core.hooksPath`/`core.fsmonitor` en los comandos `git` dentro de la VM.
+
+### 3.7 Certificación y migración v8 — PR #158 (`acf7c0c`)
+- **Archivos revisados:** `src-tauri/src/migracion_v8_tests.rs`, `src-tauri/src/lib.rs`, `docs/transformacion/h4/migracion-v8.md`, `docs/transformacion/h4/CERTIFICACION_REAL.md`.
+- **Comprobaciones de seguridad y contrato:**
+  - Todas las pruebas operan en directorios temporales aislados (`temp_dir`), sin tocar nunca la base real del usuario ni crear copias sin autorización.
+  - Aplicados los dos hallazgos reportados por H4.10 con pruebas unitarias propias:
+    1. `src-tauri/src/db.rs` (`backup_database_snapshot`): añadido `drop(file)` antes de `remove_file(&backup)` para evitar archivos `.sqlite3` huérfanos en Windows si falla `VACUUM INTO`; cubierto por `backup_database_snapshot_removes_partial_file_on_failure`.
+    2. `src-tauri/src/dokploy.rs` + `src-tauri/src/lib.rs`: sacado `dokploy::migrate_legacy_tokens` de `dokploy::migrate_h4` al arranque tras `db::open`; cubierto por `legacy_token_migration_is_outside_schema_tx_and_preserves_token_on_vault_failure` (si el llavero falla, el token permanece intacto en SQLite).
+- **Verificación tras integrar en `sesion/transformacion-h4`:**
+  - CI de la PR #158 (`acf7c0c`): **3/3 verde**.
+  - `pnpm build`: **OK**.
+  - `pnpm test`: **177/179 OK** (1 omitida real browser, 1 fallo ambiental `python3` en `tests/publishing.test.ts:133`).
+  - `cargo test --locked`: **557 passed, 0 failed, 22 ignored** (`filigranas_lib`) + 1 ignored (`updater_download`).
+  - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
+- **Pendiente tras Studio (#157):** avisar a H4.10 para repetir validación v7 → v8 + extracción de BLOBs y restauración.
+
+### 3.8 Endurecimiento backend (presupuesto y aprobaciones) + comandos IPC para H4.9
+- **Hallazgos graves corregidos en backend (`admission.rs`, `integrations/operations.rs`) con pruebas de regresión:**
+  1. **[GRAVE — Presupuesto fail-closed (`admission.rs`)]**: `evaluate_admission` y `admit_operation` permitían ejecución automática sin límite cuando `max_budget_cents` era `NULL`, y trataban el consumo con coste no medido (`tokens > 0` con `cost_cents = 0`) como cero. Corregido: sin tope (`encargo_budget_cap_required`), tope `<= 0` (`encargo_budget_exhausted`) y coste desconocido (`encargo_budget_cost_unknown`) bloquean toda ejecución automática sin inventar topes por defecto; cancelar, parar, revocar y reconciliar siguen siempre operativos. Cubierto por `h4_budget_requires_explicit_cap_rejects_zero_and_unknown_cost` y `missing_zero_or_unknown_budget_blocks_automatic_ops_but_allows_cancel_and_reconcile`.
+  2. **[GRAVE — Aprobaciones y planes incompletos (`integrations/operations.rs`)]**: `review`, `approve` y `dispatch` no rechazaban `intent_json` vacío, destino genérico (`default`/`*`/etc.) ni entorno sin clasificar. Corregido con `validate_action_plan` en las tres puertas y `approval_intent` ligado exactamente a `(id, key, target_key, head_sha, intent_json)` (errores `integration_plan_incomplete` e `integration_environment_unclassified`). Cubierto por `review_approve_and_dispatch_reject_incomplete_unclassified_or_mutated_plans`.
+- **Comandos IPC publicados para H4.9** (reutilizando la autoridad existente, registrados en `lib.rs`, tipados en `src/ipc.ts` y simulados en `src/mock.ts`):
+  - `automation_kill_switch(paused: bool) -> { paused, results: StopResult[] }`
+  - `integrations_actions(project: string, limit?: number) -> IntegrationActionView[]`
+  - `h3_encargos_list(project: string, limit?: number) -> EncargoListItem[]`
 
 ---
 
@@ -89,9 +187,9 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
 
 | Sesión | Respuesta | Pruebas a repetir por H4.7 |
 |---|---|---|
-| H4.1 Sandboxes | Pendiente de respuesta | Se ejecutará suite completa al integrar |
+| H4.1 Sandboxes | Cortó una ejecución de `cargo test --locked` a las 00:50, pero repitió la suite completa dos veces desde cero (PR #154 514/514 y PR #160 520/520 + `real_sbx_claude_policy_and_diff_lifecycle`). | Ya repetida entera al integrar #154 (535/535) y se repetirá al integrar #160 |
 | H4.2 Remote | No le cortó ninguna prueba (suite 501/501 y luego 515/515 terminaron con código 0). | Ninguna por esta incidencia (suite completa al integrar) |
-| H4.3 Browser QA | Pendiente de respuesta | Se ejecutará suite completa al integrar |
+| H4.3 Browser QA | No queda ninguna prueba cortada (repitió toda la suite desde cero: 509/509 + `real_public_https_browser` + 3/3 `browserQaRuntime.test.ts`). | Ninguna por esta incidencia (suite completa al integrar) |
 | H4.4 GitHub y CI | No le cortó ninguna prueba (`delivery::` 47/47 y `--lib` 500/500 terminaron con código 0). | Ninguna por esta incidencia (suite completa al integrar) |
 | H4.5 Dokploy | No le cortó ninguna prueba (estaba ejecutando `cargo clippy`; después `dokploy::tests` 13/13 e `integrations::` 17/17 en verde). | Ninguna por esta incidencia (suite completa al integrar) |
 | H4.6 Cloudflare | A las 00:50 estaba editando `cloudflare.rs` y se cortó por cuota; repetirá toda su suite desde cero antes de abrir PR. | Suite completa al integrar |
@@ -103,17 +201,27 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
 ### Implementado en `sesion/transformacion-h4`
 - Base común `integrations/` (`ExternalCapability`, `http`, `secrets`, `migrations`, `operations`), receta `entrega_integrada`, kill-switch global sobre integraciones, bloqueo `sandbox_requerido` en host, comandos IPC `integrations_*`.
 - **Dokploy (`DP-01..05`):** cliente HTTP común sin `system_curl`, llavero OS + migración de tokens heredados, gestión de instancias/descubrimiento/variables secretas, despliegue idempotente con reconciliación `uncertain`, rollback oficial, contrato de ingress para Cloudflare y `DokployCapability` registrada en `integrations::registry`.
+- **GitHub y CI (`GH-01`, `CI-01..03`, `HALL-139`, `HALL-144`, `HALL-170`, `HALL-183`):** subsistema consolidado `delivery/`, cliente API con rate-limit/cooldown, reconciliación en creación/merge de PR, clasificación determinista de CI, retención y puerta SARIF ligada al SHA, `GithubCapability` registrada en `integrations::registry`.
+- **Docker Sandboxes (`SB-01..06`, `HALL-083`, `HALL-141`, `HALL-146`):** `containers.rs` asíncrono con timeout 30 s, 2 MiB y Job Object/grupo de procesos; `sandbox.rs` sobre `sbx` v0.55.0 sin montajes ni fallback, diario `sandbox_ownership`, exportación/importación Git con SHA-256, política `deny-all` TCP/UDP y `SandboxCapability` registrada.
+- **Cloudflare (`CF-01..04`, `HALL-138`, `HALL-161`, `HALL-183`):** cliente HTTP común sin `system_curl`, llavero OS por `connection_id`, planes DNS A/AAAA/CNAME con escritor único, protección de registros críticos, lectura posterior de confirmación, coordinación Dokploy → Cloudflare y `CloudflareCapability` registrada.
+- **Browser QA (`QA-01..06`, `HALL-093`, `HALL-146`, `HALL-163`):** motor aislado en proceso/perfil efímero sobre pipe heredado (sin `on_document_title_changed`), proxy anti-SSRF con `pinned_addresses` y TLS extremo a extremo, evidencias en disco ligadas al SHA, cursor guante 56 px con contraste dual y `BrowserQaCapability` registrada.
 
 ### Probado con mocks, loopback o SQLite local
 - Base común #152: pruebas unitarias de `http` (loopback), `secrets` (en memoria), `operations` (SQLite real + destinos simulados), migración v7 → v8.
-- Dokploy #149: 13 pruebas unitarias con SQLite real y servidor HTTP loopback (suite completa `cargo test --locked`: 512 passed, 0 failed).
+- Dokploy #149: 14 pruebas unitarias (incluye regresión 408/5xx → `uncertain` y estado ya resuelto en `execute`) con SQLite real y servidor HTTP loopback.
+- GitHub y CI #150: 47 pruebas unitarias en `delivery::`.
+- Docker Sandboxes #154: 13 pruebas herméticas de `sandbox::tests` + 8 de `containers::tests`.
+- Cloudflare #155: 14 pruebas unitarias (incluye recorrido conjunto Dokploy → Cloudflare → verificación DoH/HTTPS → rollback y reconciliación `uncertain`).
+- Browser QA #156: pruebas unitarias de `qa_policy` y `qa_runtime` + `qaCursor` (suite completa `cargo test --locked`: 550 passed, 0 failed, 21 ignored).
 
 ### Comprobado en infraestructura real
 - Llavero de Windows (H4.0): prueba `real_os_vault_roundtrip` con elemento desechable de 1280 caracteres.
+- GitHub API solo lectura (H4.4): `api.github.com/rate_limit` vía `integrations::http` y diagnóstico real de PR #147 (`MERGED`) y PR #148 (`OPEN`) en `bilalgates/filigranas-ide`.
+- Browser QA real (H4.3): `real_public_https_browser` contra `https://example.com` con IP fijada (`104.20.23.154`, TLS 1.3 `secure`, mutación bloqueada `qa_public_https_read_only`) y `browserQaRuntime.test.ts` (3/3 real).
 - **Pendiente para `G-H4` (bloqueantes reales):**
-  - Dokploy staging real (`T67`–`T74`, asignado a Bilal en `COORDINACION_H4.md`).
+  - Dokploy staging real (`T67`–`T74`, asignado a Bilal en `COORDINACION_H4.md` e **issue #153**).
   - Cloudflare staging real (`T93`–`T99`).
-  - Docker Sandboxes `sbx` real (`T75`–`T83`; `sbx` no instalado y Docker Desktop parado en el host Windows).
+  - Docker Sandboxes: ejecución de un agente real dentro de `sbx` (PR 2 pendiente; PR 1 #154 auditada con certificación `real_sbx_isolation_lifecycle` en `sbx` v0.55.0).
   - Browser QA real (`T84`–`T92`).
   - Remote daemon + mTLS real (`T56`–`T63`, y Mac–Windows `RM-06` en H5).
   - Studio unificado + preview sandboxed real (`ST-01..03`).

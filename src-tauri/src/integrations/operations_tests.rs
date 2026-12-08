@@ -79,7 +79,8 @@ impl World {
              INSERT INTO engineering_contracts(id, project, title) VALUES(1, '{P}', 'H4');
              INSERT INTO engineering_revisions(id, contract_id, revision_no, status) VALUES(1, 1, 1, 'approved');
              INSERT INTO engineering_envelopes(id, project, revision_id, task_id, role, checkout_path, user_instruction, status, admission_status)
-               VALUES(7, '{P}', 1, 1, 'implementer', '{P}', 'entrega', 'dispatched', 'admitted');"
+               VALUES(7, '{P}', 1, 1, 'implementer', '{P}', 'entrega', 'dispatched', 'admitted');
+             INSERT INTO engineering_autonomy_policies(project, max_budget_cents) VALUES('{P}', 1000);"
         )).unwrap();
         crate::jev::orquestacion::fijar_modo(&conn, P, "on").unwrap();
         let mut fakes = BTreeMap::new();
@@ -97,8 +98,27 @@ impl World {
     fn ctx(&self) -> Context<'_> { Context::new(&self.db, None) }
     fn sql(&self, sql: &str) { self.db.lock().unwrap().execute_batch(sql).unwrap(); }
     fn run(&self, operation: &str, head: Option<&str>) -> CmdResult<AutomationAction> {
+        let (target, input) = match operation {
+            "dokploy.deploy_staging" => (
+                "dokploy:staging:app-h4".into(),
+                json!({ "environment": "staging", "appId": "app-h4" }),
+            ),
+            "cloudflare.apply_dns" => (
+                "cloudflare:staging:app.example.test".into(),
+                json!({
+                    "environment": "staging",
+                    "zoneId": "zone-h4",
+                    "recordName": "app.example.test",
+                    "recordType": "A",
+                    "beforeValue": "203.0.113.1",
+                    "afterValue": "203.0.113.2",
+                    "planId": 42
+                }),
+            ),
+            _ => (format!("t-{operation}"), json!({})),
+        };
         request(&self.ctx(), &self.caps, P, Proposal {
-            encargo_id: self.encargo, operation: operation.into(), target: format!("t-{operation}"), head_sha: head.map(Into::into), input: json!({}),
+            encargo_id: self.encargo, operation: operation.into(), target, head_sha: head.map(Into::into), input,
         })
     }
     fn resume(&self, id: i64) -> CmdResult<AutomationAction> { resume(&self.ctx(), &self.caps, P, id) }
@@ -292,7 +312,7 @@ fn every_authority_can_block_an_operation() {
     blocked("INSERT INTO settings VALUES('automation.global-paused','1')", "automation_global_paused");
     blocked(&format!("UPDATE settings SET value='sombra' WHERE key='orquestacion.v2:{P}'"), "jev_not_active");
     blocked("INSERT INTO settings VALUES('jev_autonomy_mode','disabled')", "jev_not_active");
-    blocked(&format!("INSERT INTO engineering_autonomy_policies(project, paused) VALUES('{P}', 1)"), "jev_not_active");
+    blocked(&format!("UPDATE engineering_autonomy_policies SET paused = 1 WHERE project = '{P}'"), "jev_not_active");
     blocked("UPDATE engineering_envelopes SET admission_status='blocked_policy'", "encargo_not_admitted");
     let waiting = World::new();
     waiting.sql("UPDATE engineering_envelopes SET admission_status='blocked_sandbox_runtime'");
@@ -303,7 +323,7 @@ fn every_authority_can_block_an_operation() {
     blocked("INSERT INTO automation_revocations(scope_kind, scope_value) VALUES('provider','sandbox')", "automation_revoked");
     blocked(&format!("UPDATE settings SET value='off' WHERE key='integrations.jev:sandbox:{P}'"), "integration_disabled");
     blocked(
-        &format!("INSERT INTO engineering_autonomy_policies(project, max_budget_cents) VALUES('{P}', 100);
+        &format!("UPDATE engineering_autonomy_policies SET max_budget_cents = 100 WHERE project = '{P}';
             INSERT INTO budget_ledger(project, encargo_id, cost_cents) VALUES('{P}', 7, 100)"),
         "encargo_budget_exhausted",
     );
@@ -340,4 +360,98 @@ fn kill_switch_stops_every_capability_even_if_one_fails_panics_or_hangs() {
     assert!(fakes.iter().all(|f| f.count("stop") == 1));
     let ok: Vec<_> = results.iter().filter(|r| r.error.is_none()).map(|r| r.id).collect();
     assert_eq!(ok, ["sandbox", "dokploy", "cloudflare"]);
+}
+
+#[test]
+fn review_approve_and_dispatch_reject_incomplete_unclassified_or_mutated_plans() {
+    let w = World::new();
+    w.until_staging(HEAD);
+    assert_eq!(w.run("dokploy.deploy_staging", Some(HEAD)).unwrap().status, "succeeded");
+
+    // 1. Plan DNS vacío (`intent_json = {}`) -> review y approve rechazados.
+    let empty_dns = request(&w.ctx(), &w.caps, P, Proposal {
+        encargo_id: w.encargo,
+        operation: "cloudflare.apply_dns".into(),
+        target: "cloudflare:staging:empty.example.test".into(),
+        head_sha: Some(HEAD.into()),
+        input: json!({}),
+    }).unwrap();
+    let err_empty = review(&w.ctx(), &w.approvals, &w.caps, P, empty_dns.id).err().unwrap();
+    assert!(err_empty.starts_with("integration_plan_incomplete"), "{err_empty}");
+
+    // 2. Destino genérico -> rechazado.
+    let generic_dns = request(&w.ctx(), &w.caps, P, Proposal {
+        encargo_id: w.encargo,
+        operation: "cloudflare.apply_dns".into(),
+        target: "default".into(),
+        head_sha: Some(HEAD.into()),
+        input: json!({
+            "environment": "staging",
+            "zoneId": "z1",
+            "recordName": "app.example.test",
+            "recordType": "A",
+            "afterValue": "203.0.113.2",
+            "planId": 99
+        }),
+    }).unwrap();
+    let err_gen = review(&w.ctx(), &w.approvals, &w.caps, P, generic_dns.id).err().unwrap();
+    assert!(err_gen.starts_with("integration_plan_incomplete"), "{err_gen}");
+
+    // 3. Entorno sin clasificar -> rechazado.
+    let unclassified_dns = request(&w.ctx(), &w.caps, P, Proposal {
+        encargo_id: w.encargo,
+        operation: "cloudflare.apply_dns".into(),
+        target: "app.example.test".into(),
+        head_sha: Some(HEAD.into()),
+        input: json!({
+            "zoneId": "z1",
+            "recordName": "app.example.test",
+            "recordType": "A",
+            "afterValue": "203.0.113.2",
+            "planId": 100
+        }),
+    }).unwrap();
+    let err_env = review(&w.ctx(), &w.approvals, &w.caps, P, unclassified_dns.id).err().unwrap();
+    assert!(err_env.starts_with("integration_environment_unclassified"), "{err_env}");
+
+    // 4. Plan completo revisado y luego mutado antes de aprobar -> rechazado.
+    let valid_dns = w.run("cloudflare.apply_dns", Some(HEAD)).unwrap();
+    let rev = serde_json::to_value(review(&w.ctx(), &w.approvals, &w.caps, P, valid_dns.id).unwrap()).unwrap();
+    assert!(rev["message"].as_str().unwrap().contains("entorno: staging"));
+    w.sql(&format!(
+        "UPDATE automation_actions SET intent_json = '{{\"environment\":\"staging\",\"zoneId\":\"zone-h4\",\"recordName\":\"app.example.test\",\"recordType\":\"A\",\"afterValue\":\"198.51.100.9\",\"planId\":42}}' WHERE id = {}",
+        valid_dns.id
+    ));
+    let proof = serde_json::from_value(json!({ "id": rev["id"], "typed": rev["code"] })).unwrap();
+    assert!(approve(&w.ctx(), &w.approvals, &w.caps, P, valid_dns.id, &proof).is_err());
+    assert_eq!(w.fakes["cloudflare"].count("execute"), 0);
+}
+
+#[test]
+fn missing_zero_or_unknown_budget_blocks_automatic_ops_but_allows_cancel_and_reconcile() {
+    // 1. Sin tope fijado (`max_budget_cents IS NULL`): bloqueado fail-closed.
+    let w = World::new();
+    w.sql(&format!("UPDATE engineering_autonomy_policies SET max_budget_cents = NULL WHERE project = '{P}'"));
+    fails(w.run("sandbox.create", None), "encargo_budget_cap_required");
+
+    // 2. Tope 0: bloqueado.
+    w.sql(&format!("UPDATE engineering_autonomy_policies SET max_budget_cents = 0 WHERE project = '{P}'"));
+    fails(w.run("sandbox.create", None), "encargo_budget_exhausted");
+
+    // 3. Coste desconocido (tokens > 0 con cost_cents = 0): no cuenta como cero.
+    w.sql(&format!(
+        "UPDATE engineering_autonomy_policies SET max_budget_cents = 1000 WHERE project = '{P}';
+         INSERT INTO budget_ledger(project, encargo_id, tokens_in, tokens_out, cost_cents) VALUES('{P}', 7, 500, 100, 0)"
+    ));
+    fails(w.run("sandbox.create", None), "encargo_budget_cost_unknown");
+
+    // 4. Reconciliar una acción incierta y cancelar nunca quedan bloqueados por presupuesto.
+    let w2 = World::new();
+    w2.fakes["sandbox"].execute.lock().unwrap().push_back(Outcome::Uncertain("corte".into()));
+    let unc = w2.run("sandbox.create", None).unwrap();
+    assert_eq!(unc.status, "uncertain");
+    w2.sql(&format!("UPDATE engineering_autonomy_policies SET max_budget_cents = NULL WHERE project = '{P}'"));
+    w2.fakes["sandbox"].reconcile.lock().unwrap().push_back(Outcome::Succeeded(json!({ "ok": true })));
+    assert_eq!(w2.resume(unc.id).unwrap().status, "succeeded");
+    cancel(&w2.ctx(), P, w2.encargo).unwrap();
 }

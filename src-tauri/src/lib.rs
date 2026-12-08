@@ -29,7 +29,8 @@ mod db;
 mod diag;
 mod delegate;
 mod routing;
-mod delivery_auto;
+mod delivery;
+pub(crate) use delivery::{delivery_auto, github, github_login, github_pr, health, larry, post_merge, pr};
 mod design;
 mod design_components;
 mod dokploy;
@@ -38,12 +39,8 @@ mod engineering_evidence;
 mod engineering_flow;
 mod files;
 mod git;
-mod github;
-mod github_login;
-mod github_pr;
 mod handoff;
 mod handoff_tx;
-mod health;
 mod contexto;
 mod huella;
 mod registro;
@@ -52,12 +49,9 @@ mod inbox;
 mod integrations;
 mod isolate;
 mod jev;
-mod larry;
 mod p5_process;
 mod paths;
 mod project_identity;
-mod post_merge;
-mod pr;
 mod pty;
 mod qa_policy;
 mod quota_policy;
@@ -91,6 +85,8 @@ mod work;
 mod writer_lease;
 #[cfg(test)]
 mod writer_admission_probe;
+#[cfg(test)]
+mod migracion_v8_tests;
 mod updates;
 
 use std::sync::Mutex;
@@ -231,6 +227,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            app.manage(browser::QaRuntimes::default());
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             let profile_lock = match lock_profile(&data_dir) {
@@ -244,6 +241,8 @@ pub fn run() {
             };
             let db_path = data_dir.join("filigranas.db");
             let conn = db::open(&db_path)?;
+            if let Err(error) = dokploy::migrate_legacy_tokens(&conn) { eprintln!("migración tokens Dokploy: {error}"); }
+            if let Err(error) = browser::qa_runtime::recover(&conn) { eprintln!("recuperación Browser QA: {error}"); }
             let db_read = db::DbReadPool::new(db_path, 4);
             db::host_id(&conn)?;
             runs::recovery(&conn)?;
@@ -405,8 +404,14 @@ pub fn run() {
             browser::browser_bookmark_remove,
             browser::browser_history_clear,
             browser::browser_qa_execute,
+            browser::qa_runtime::browser_qa_start,
+            browser::qa_runtime::browser_qa_command,
+            browser::qa_runtime::browser_qa_stop,
+            browser::qa_runtime::browser_qa_finish,
+            browser::qa_runtime::browser_qa_capabilities,
             qa_policy::qa_session_open,
             qa_policy::qa_mutation_grant,
+            qa_policy::qa_public_origin_grant,
             qa_policy::qa_session_control,
             qa_policy::qa_authorize_action,
             files::list_dir,
@@ -436,6 +441,8 @@ pub fn run() {
             sandbox::sandbox_exec,
             sandbox::sandbox_stop,
             sandbox::sandbox_remove,
+            sandbox::sandbox_reconcile,
+            sandbox::sandbox_bind,
             sandbox::sandbox_create,
             sandbox::sandbox_list,
             codex::coordinator_open,
@@ -483,6 +490,7 @@ pub fn run() {
             inbox::inbox_delete,
             inbox::inbox_promote_to_task,
             automation::automation_status,
+            automation::automation_kill_switch,
             automation::automation_set_global_paused,
             automation::automation_revoke,
             automation::automation_cancel_incident,
@@ -490,6 +498,7 @@ pub fn run() {
             automation::automation_reconcile,
             integrations::operations::integrations_status,
             integrations::operations::integrations_set_jev,
+            integrations::operations::integrations_actions,
             integrations::operations::integrations_journey,
             integrations::operations::integrations_review,
             integrations::operations::integrations_approve,
@@ -550,10 +559,15 @@ pub fn run() {
             dokploy::dokploy_health_status,
             dokploy::dokploy_revoke_all,
             cloudflare::cloudflare_zone_save,
+            cloudflare::cloudflare_connection_import,
+            cloudflare::cloudflare_domain_link,
+            cloudflare::cloudflare_zone_records,
+            cloudflare::cloudflare_domain_verify,
             cloudflare::cloudflare_zones_discover,
             cloudflare::cloudflare_zone_verify_tls,
             cloudflare::cloudflare_dns_plan_create,
             cloudflare::cloudflare_dns_plan_transition,
+            cloudflare::cloudflare_dns_plan_rollback,
             cloudflare::cloudflare_dns_plan_apply,
             cloudflare::cloudflare_dns_plan_reconcile,
             chat::chat_pm,
@@ -654,6 +668,7 @@ pub fn run() {
             admission::h3_budget_status,
             admission::h3_plan_quota_relay,
             admission::h3_runtime_supervision_snapshot,
+            admission::h3_encargos_list,
             contexto::context_manifests_list,
             services::services_list,
             services::service_save,
@@ -709,6 +724,7 @@ pub fn run() {
                 }
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                browser::qa_runtime::shutdown(app);
                 diag::info("lifecycle", "iniciando cierre ordenado de recursos", serde_json::json!({}));
                 if let Some(state) = app.try_state::<AppState>() {
                     if let Ok(mut w) = state.watcher.lock() {

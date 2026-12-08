@@ -374,8 +374,12 @@ mockIPC(
       case 'automation_reconcile':
         throw new Error('automation_not_persisted_in_simulation');
       case 'integrations_status':
+      case 'integrations_actions':
       case 'integrations_journey':
+      case 'h3_encargos_list':
         return [];
+      case 'automation_kill_switch':
+        return { paused: Boolean((args as Record<string, unknown> | undefined)?.paused), results: [] };
       case 'integrations_set_jev':
       case 'integrations_review':
       case 'integrations_approve':
@@ -605,6 +609,11 @@ mockIPC(
       case 'dokploy_logs_fetch':
       case 'dokploy_failure_diagnose':
       case 'dokploy_revoke_all':
+      case 'cloudflare_connection_import':
+      case 'cloudflare_zone_records':
+      case 'cloudflare_domain_link':
+      case 'cloudflare_domain_verify':
+      case 'cloudflare_dns_plan_rollback':
       case 'cloudflare_zones_discover':
       case 'cloudflare_zone_verify_tls':
       case 'cloudflare_dns_plan_create':
@@ -613,7 +622,15 @@ mockIPC(
       case 'cloudflare_dns_plan_reconcile':
       case 'qa_mutation_grant':
       case 'browser_qa_execute':
+      case 'browser_qa_start':
+      case 'qa_public_origin_grant':
+      case 'browser_qa_command':
+      case 'browser_qa_finish':
+      case 'browser_qa_stop':
+      case 'browser_qa_capabilities':
       case 'sandbox_exec':
+      case 'sandbox_bind':
+      case 'sandbox_reconcile':
       case 'sandbox_stop':
       case 'sandbox_remove':
       case 'quota_wait_complete':

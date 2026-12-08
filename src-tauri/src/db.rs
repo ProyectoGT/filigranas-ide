@@ -103,6 +103,7 @@ pub(crate) fn backup_database_snapshot(conn: &Connection, path: &Path, label: &s
             .and_then(|dir| dir.sync_all()).map_err(|e| schema_error(format!("no se pudo sincronizar directorio de copia: {e}")))?;
         Ok(())
     })();
+    drop(file);
     if result.is_err() { let _ = std::fs::remove_file(&backup); }
     result
 }
@@ -1226,6 +1227,24 @@ mod schema_tests {
         assert!(open(&broken).is_err());
         let check = Connection::open(&broken).unwrap();
         assert_eq!((version(&check), columns(&check)), (7, 0));
+    }
+
+    #[test]
+    fn backup_database_snapshot_removes_partial_file_on_failure() {
+        let f = Fixture::new();
+        let conn = open(&f.db()).unwrap();
+        // VACUUM INTO falla siempre dentro de una transacción activa: comprueba que `drop(file)`
+        // permite borrar la copia vacía en Windows y Unix sin dejar huérfanos `.sqlite3`.
+        conn.execute_batch("BEGIN IMMEDIATE").unwrap();
+        let res = backup_database_snapshot(&conn, &f.db(), "fail-clean");
+        let _ = conn.execute_batch("ROLLBACK");
+        assert!(res.is_err());
+        let orphans: Vec<_> = std::fs::read_dir(&f.0)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".fail-clean-"))
+            .collect();
+        assert!(orphans.is_empty(), "no debe quedar ninguna copia parcial huérfana: {orphans:?}");
     }
 
     #[test]

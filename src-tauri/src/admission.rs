@@ -271,6 +271,32 @@ pub fn evaluate_budget(
     })
 }
 
+/// Cuenta filas de gasto cuyo coste no se pudo medir (coste negativo o tokens > 0 con coste 0).
+/// El coste desconocido nunca cuenta como cero para ejecuciones automáticas.
+pub fn unmeasured_cost_entries(
+    conn: &Connection,
+    project: &str,
+    encargo_id: Option<i64>,
+) -> rusqlite::Result<i64> {
+    if let Some(eid) = encargo_id {
+        conn.query_row(
+            "SELECT COUNT(*) FROM budget_ledger
+             WHERE project = ?1 AND encargo_id = ?2
+               AND (cost_cents < 0 OR ((tokens_in > 0 OR tokens_out > 0) AND cost_cents <= 0))",
+            params![project, eid],
+            |r| r.get(0),
+        )
+    } else {
+        conn.query_row(
+            "SELECT COUNT(*) FROM budget_ledger
+             WHERE project = ?1
+               AND (cost_cents < 0 OR ((tokens_in > 0 OR tokens_out > 0) AND cost_cents <= 0))",
+            params![project],
+            |r| r.get(0),
+        )
+    }
+}
+
 /// Motor determinista de admisión del runtime (H3 / OA §5.3).
 /// Comprueba: kill-switch, política pausada/revocada, no escalada de permisos, riesgo crítico,
 /// aislamiento `sbx` fail-closed (sin fallback al host ni a Docker Engine), presupuesto y writer lease.
@@ -390,13 +416,33 @@ pub fn evaluate_admission(
         });
     }
 
-    // 5. Presupuesto máximo aprobado (invariante duro: nunca se supera).
+    // 5. Presupuesto máximo aprobado (invariante duro: sin tope fijado, tope 0 o coste desconocido se bloquea).
+    if budget.max_budget_cents.is_none() {
+        return Ok(AdmissionDecision {
+            admitted: false,
+            status: "blocked_budget".into(),
+            reason: "encargo_budget_cap_required: se requiere fijar un tope de presupuesto (max_budget_cents) para ejecución automática; no se admite gasto sin límite.".into(),
+            intervention_required: true,
+            sandbox_blocked: false,
+            budget,
+        });
+    }
+    if req.estimated_cents < 0 || unmeasured_cost_entries(conn, &req.project, Some(req.encargo_id))? > 0 {
+        return Ok(AdmissionDecision {
+            admitted: false,
+            status: "blocked_budget".into(),
+            reason: "encargo_budget_cost_unknown: existe consumo o estimación con coste no medido; no cuenta como cero y bloquea la ejecución automática.".into(),
+            intervention_required: true,
+            sandbox_blocked: false,
+            budget,
+        });
+    }
     if budget.budget_exceeded {
         return Ok(AdmissionDecision {
             admitted: false,
             status: "blocked_budget".into(),
             reason: format!(
-                "Presupuesto agotado ({}¢ de {}¢). Ningún umbral permite superar el tope aprobado.",
+                "encargo_budget_exhausted: Presupuesto agotado ({}¢ de {}¢). Ningún umbral permite superar el tope aprobado.",
                 budget.spent_cents,
                 budget.max_budget_cents.unwrap_or(0)
             ),
@@ -525,6 +571,12 @@ pub fn admit_operation(conn: &Connection, project: &str, encargo_id: i64, provid
         return Err(format!("encargo_not_admitted: el encargo #{encargo_id} no está admitido o ya no está activo"));
     }
     let budget = evaluate_budget(conn, project, Some(encargo_id), 0, None, DEFAULT_INTERVENTION_THRESHOLD_PCT).map_err(err)?;
+    if budget.max_budget_cents.is_none() {
+        return Err("encargo_budget_cap_required: se requiere fijar un tope de presupuesto (max_budget_cents) para ejecución automática".into());
+    }
+    if unmeasured_cost_entries(conn, project, Some(encargo_id)).map_err(err)? > 0 {
+        return Err("encargo_budget_cost_unknown: existe consumo con coste no medido; no cuenta como cero".into());
+    }
     if budget.budget_exceeded {
         return Err("encargo_budget_exhausted: presupuesto aprobado agotado".into());
     }
@@ -722,6 +774,59 @@ pub fn h3_runtime_supervision_snapshot(
     build_supervision_snapshot(&conn, &canon, diag).map_err(|e| err(e.to_string()))
 }
 
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EncargoListItem {
+    pub id: i64,
+    pub task_id: Option<i64>,
+    pub role: String,
+    pub recipe: String,
+    pub status: String,
+    pub admission_status: String,
+    pub admission_reason: String,
+    pub risk_profile: String,
+    pub isolation_mode: String,
+    pub user_instruction: String,
+    pub base_sha: Option<String>,
+    pub created_at: i64,
+}
+
+pub fn list_encargos(conn: &Connection, project: &str, limit: i64) -> rusqlite::Result<Vec<EncargoListItem>> {
+    let mut stmt = conn.prepare(
+        "SELECT id, task_id, role, recipe, status, admission_status, admission_reason,
+                risk_profile, isolation_mode, user_instruction, base_sha, created_at
+         FROM engineering_envelopes
+         WHERE project = ?1
+         ORDER BY id DESC
+         LIMIT ?2",
+    )?;
+    let rows = stmt.query_map(params![project, limit.clamp(1, 200)], |r| {
+        Ok(EncargoListItem {
+            id: r.get(0)?,
+            task_id: r.get(1)?,
+            role: r.get(2)?,
+            recipe: r.get(3)?,
+            status: r.get(4)?,
+            admission_status: r.get(5)?,
+            admission_reason: r.get(6)?,
+            risk_profile: r.get(7)?,
+            isolation_mode: r.get(8)?,
+            user_instruction: r.get(9)?,
+            base_sha: r.get(10)?,
+            created_at: r.get(11)?,
+        })
+    })?;
+    rows.collect()
+}
+
+#[tauri::command]
+pub fn h3_encargos_list(app: AppHandle, project: String, limit: Option<i64>) -> CmdResult<Vec<EncargoListItem>> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(|e| err(e.to_string()))?;
+    let canon = workspace::project_path(&conn, &project)?;
+    list_encargos(&conn, &canon, limit.unwrap_or(50)).map_err(|e| err(e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -758,6 +863,53 @@ mod tests {
         crate::automation::set_global_paused(&conn, true).unwrap();
         let dec = evaluate_admission(&conn, &base_req(), &sandbox::evaluate_diagnostics(None, false)).unwrap();
         assert_eq!(dec.status, "blocked_killswitch");
+        drop(conn);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn h4_budget_requires_explicit_cap_rejects_zero_and_unknown_cost() {
+        let (dir, conn) = test_db();
+        let diag = sandbox::evaluate_diagnostics(None, false);
+
+        // 1. Sin tope fijado (`max_budget_cents: None` y sin política): bloqueado fail-closed.
+        let mut no_cap = base_req();
+        no_cap.max_budget_cents = None;
+        let dec_no_cap = evaluate_admission(&conn, &no_cap, &diag).unwrap();
+        assert!(!dec_no_cap.admitted);
+        assert_eq!(dec_no_cap.status, "blocked_budget");
+        assert!(dec_no_cap.reason.contains("encargo_budget_cap_required"), "{}", dec_no_cap.reason);
+
+        // 2. Tope 0: bloqueado (no permite gastar automáticamente).
+        let mut zero_cap = base_req();
+        zero_cap.max_budget_cents = Some(0);
+        zero_cap.estimated_cents = 0;
+        let dec_zero = evaluate_admission(&conn, &zero_cap, &diag).unwrap();
+        assert!(!dec_zero.admitted);
+        assert_eq!(dec_zero.status, "blocked_budget");
+        assert!(dec_zero.reason.contains("encargo_budget_exhausted"), "{}", dec_zero.reason);
+
+        // 3. Coste desconocido (tokens > 0 con cost_cents = 0): no cuenta como cero y bloquea.
+        record_budget_usage(
+            &conn,
+            &BudgetUsageEntry {
+                project: "/proj/demo".into(),
+                encargo_id: Some(1),
+                run_id: None,
+                provider: "claude".into(),
+                tokens_in: 1200,
+                tokens_cached: 0,
+                tokens_out: 400,
+                cost_cents: 0,
+                estimated_cents: 50,
+            },
+        )
+        .unwrap();
+        let dec_unknown = evaluate_admission(&conn, &base_req(), &diag).unwrap();
+        assert!(!dec_unknown.admitted);
+        assert_eq!(dec_unknown.status, "blocked_budget");
+        assert!(dec_unknown.reason.contains("encargo_budget_cost_unknown"), "{}", dec_unknown.reason);
+
         drop(conn);
         let _ = std::fs::remove_dir_all(dir);
     }

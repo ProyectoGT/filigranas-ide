@@ -518,6 +518,29 @@ pub fn automation_status(app: AppHandle, project: Option<String>) -> CmdResult<A
     status(&conn, project.as_deref())
 }
 
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct KillSwitchReport {
+    pub paused: bool,
+    pub results: Vec<crate::integrations::operations::StopResult>,
+}
+
+/// AU-05: persiste la pausa global y devuelve el informe estructurado por integración.
+#[tauri::command]
+pub async fn automation_kill_switch(app: AppHandle, paused: bool) -> CmdResult<KillSwitchReport> {
+    tauri::async_runtime::spawn_blocking(move || {
+        set_global_paused(&*app.state::<AppState>().db.lock().map_err(err)?, paused)?;
+        let results = if paused {
+            crate::integrations::operations::stop_all(&app, None, "kill-switch global")
+        } else {
+            Vec::new()
+        };
+        Ok(KillSwitchReport { paused, results })
+    })
+    .await
+    .map_err(err)?
+}
+
 /// AU-05: primero persiste la pausa y después detiene todas las integraciones.
 #[tauri::command]
 pub async fn automation_set_global_paused(app: AppHandle, paused: bool) -> CmdResult<bool> {

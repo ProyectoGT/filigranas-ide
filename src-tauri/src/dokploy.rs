@@ -166,7 +166,6 @@ pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
             ("updated_at", "INTEGER NOT NULL DEFAULT 0"),
         ],
     )?;
-    let _ = migrate_legacy_tokens(conn);
     Ok(())
 }
 
@@ -452,8 +451,15 @@ fn collect_known_secrets_for_redaction(conn: &Connection, link_id: Option<i64>, 
 }
 
 /// Migra tokens Dokploy heredados de la tabla SQLite `settings` al llavero sin perderlos,
-/// eliminando el valor en claro de SQLite.
+/// eliminando el valor en claro de SQLite solo tras confirmar el guardado en el llavero.
 pub fn migrate_legacy_tokens(conn: &Connection) -> CmdResult<usize> {
+    migrate_legacy_tokens_with(conn, store_secret)
+}
+
+fn migrate_legacy_tokens_with<F>(conn: &Connection, mut store: F) -> CmdResult<usize>
+where
+    F: FnMut(&str, &str) -> CmdResult<()>,
+{
     let mut migrated = 0usize;
     let mut keys_to_migrate: Vec<(String, String)> = Vec::new();
     for key in LEGACY_TOKEN_SETTING_KEYS {
@@ -484,7 +490,7 @@ pub fn migrate_legacy_tokens(conn: &Connection) -> CmdResult<usize> {
             .filter(|s| !s.trim().is_empty())
             .unwrap_or("default");
         let sref = secret_ref_for_instance(inst_id);
-        store_secret(&sref, &value)?;
+        store(&sref, &value)?;
         conn.execute("DELETE FROM settings WHERE key = ?1", [&key])
             .map_err(err)?;
         migrated += 1;
@@ -3091,6 +3097,20 @@ impl ExternalCapability for DokployCapability {
             let token = resolve_api_token(conn, &link, None)?;
             let secret = Secret::new(&token)?;
             let image_digest = call.input.get("imageDigest").and_then(|v| v.as_str());
+            let idem_key = deployment_idempotency_key(link.id, "deploy", sha, image_digest);
+            if let Some(verified_id) = conn
+                .query_row(
+                    "SELECT id FROM dokploy_deployments
+                     WHERE link_id = ?1 AND idempotency_key = ?2 AND status = 'verified'
+                     ORDER BY id DESC LIMIT 1",
+                    params![link.id, idem_key],
+                    |r| r.get::<_, i64>(0),
+                )
+                .optional()
+                .map_err(err)?
+            {
+                return Ok((read_deployment(conn, verified_id)?, link, secret, false));
+            }
             let dep = plan_deploy(conn, link.id, sha, image_digest, None)?;
             if dep.status == "running" {
                 return Ok((dep, link, secret, false));
@@ -3644,6 +3664,62 @@ pub fn dokploy_approval_grant(
     grant_dokploy_approval(&conn, link_id, &action, &revision_sha, ttl_secs.unwrap_or(120))
 }
 
+fn settle_execute_http_response(
+    conn: &Connection,
+    deployment_id: i64,
+    dep_snap: &DokployDeployment,
+    secrets: &[String],
+    http_res: Result<(u16, String), String>,
+) -> CmdResult<DokployDeployment> {
+    match http_res {
+        Ok((code, body)) if (200..300).contains(&code) => {
+            if let Some(pid) = extract_provider_deployment_id(&body) {
+                let _ = conn.execute(
+                    "UPDATE dokploy_deployments SET provider_deployment_id = ?2, updated_at = unixepoch() WHERE id = ?1 AND status = 'running'",
+                    params![deployment_id, pid],
+                );
+            }
+            record_dep_event(conn, deployment_id, "accepted", &format!("Dokploy aceptó HTTP {code}"));
+            read_deployment(conn, deployment_id)
+        }
+        Ok((code, body)) if code == 408 || code >= 500 => {
+            let msg = classify_http_auth_error(code, &body, secrets);
+            let _ = conn.execute(
+                "UPDATE dokploy_deployments
+                 SET status = 'uncertain', failure_category = 'platform', failure_summary = ?2, updated_at = unixepoch()
+                 WHERE id = ?1 AND status = 'running'",
+                params![deployment_id, msg],
+            );
+            reconcile_linked_automation(conn, dep_snap, "uncertain", &msg);
+            Err(msg)
+        }
+        Ok((code, body)) => {
+            let msg = classify_http_auth_error(code, &body, secrets);
+            let cat = if matches!(code, 401 | 403) { "credentials" } else { "platform" };
+            let _ = conn.execute(
+                "UPDATE dokploy_deployments
+                 SET status = 'failed', failure_category = ?2, failure_summary = ?3,
+                     terminal_detected_at = unixepoch(), updated_at = unixepoch()
+                 WHERE id = ?1 AND status = 'running'",
+                params![deployment_id, cat, msg],
+            );
+            reconcile_linked_automation(conn, dep_snap, "failed", &msg);
+            Err(msg)
+        }
+        Err(e) => {
+            let (safe_e, _) = sanitize_dokploy_text(&e, secrets, 512);
+            let _ = conn.execute(
+                "UPDATE dokploy_deployments
+                 SET status = 'uncertain', failure_category = 'network', failure_summary = ?2, updated_at = unixepoch()
+                 WHERE id = ?1 AND status = 'running'",
+                params![deployment_id, safe_e],
+            );
+            reconcile_linked_automation(conn, dep_snap, "uncertain", &safe_e);
+            Err(safe_e)
+        }
+    }
+}
+
 #[tauri::command]
 pub async fn dokploy_deploy_execute(
     app: AppHandle,
@@ -3685,53 +3761,7 @@ pub async fn dokploy_deploy_execute(
         // 3. Re-adquirir lock SQLite, revalidar estado y persistir resultado.
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
-        match http_res {
-            Ok((code, body)) if (200..300).contains(&code) => {
-                if let Some(pid) = extract_provider_deployment_id(&body) {
-                    let _ = conn.execute(
-                        "UPDATE dokploy_deployments SET provider_deployment_id = ?2, updated_at = unixepoch() WHERE id = ?1 AND status = 'running'",
-                        params![deployment_id, pid],
-                    );
-                }
-                record_dep_event(&conn, deployment_id, "accepted", &format!("Dokploy aceptó HTTP {code}"));
-                read_deployment(&conn, deployment_id)
-            }
-            Ok((code, body)) if code == 408 || code >= 500 => {
-                let msg = classify_http_auth_error(code, &body, &secrets);
-                let _ = conn.execute(
-                    "UPDATE dokploy_deployments
-                     SET status = 'uncertain', failure_category = 'platform', failure_summary = ?2, updated_at = unixepoch()
-                     WHERE id = ?1 AND status = 'running'",
-                    params![deployment_id, msg],
-                );
-                reconcile_linked_automation(&conn, &dep_snap, "uncertain", &msg);
-                Err(msg)
-            }
-            Ok((code, body)) => {
-                let msg = classify_http_auth_error(code, &body, &secrets);
-                let cat = if matches!(code, 401 | 403) { "credentials" } else { "platform" };
-                let _ = conn.execute(
-                    "UPDATE dokploy_deployments
-                     SET status = 'failed', failure_category = ?2, failure_summary = ?3,
-                         terminal_detected_at = unixepoch(), updated_at = unixepoch()
-                     WHERE id = ?1 AND status = 'running'",
-                    params![deployment_id, cat, msg],
-                );
-                reconcile_linked_automation(&conn, &dep_snap, "failed", &msg);
-                Err(msg)
-            }
-            Err(e) => {
-                let (safe_e, _) = sanitize_dokploy_text(&e, &secrets, 512);
-                let _ = conn.execute(
-                    "UPDATE dokploy_deployments
-                     SET status = 'uncertain', failure_category = 'network', failure_summary = ?2, updated_at = unixepoch()
-                     WHERE id = ?1 AND status = 'running'",
-                    params![deployment_id, safe_e],
-                );
-                reconcile_linked_automation(&conn, &dep_snap, "uncertain", &safe_e);
-                Err(safe_e)
-            }
-        }
+        settle_execute_http_response(&conn, deployment_id, &dep_snap, &secrets, http_res)
     })
     .await
     .map_err(err)?
@@ -4864,5 +4894,152 @@ mod tests {
         assert_eq!(cancelled.status, "cancelled");
 
         server.join().unwrap();
+    }
+
+    #[test]
+    fn execute_marks_http_408_and_5xx_as_uncertain_and_capability_reflects_already_resolved_state() {
+        let mut conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let inst = save_instance(
+            &conn,
+            SaveInstanceInput {
+                instance_id: Some("reg-inst-1".into()),
+                name: "Reg Staging".into(),
+                endpoint_url: "http://127.0.0.1:9".into(),
+                api_token: "dk-reg-secret".into(),
+            },
+        )
+        .unwrap();
+        let mut lin = sample_link_input("/repo/reg", "staging", "app-reg-1", "http://127.0.0.1:9");
+        lin.instance_id = Some(inst.instance_id);
+        let link = save_link(&conn, "/repo/reg", lin).unwrap();
+
+        // 1. HTTP 408 y 502/504 deben marcar `uncertain` (no `failed`) y bloquear reintentos sin reconciliar.
+        for (idx, code) in [(0, 408u16), (1, 502u16), (2, 504u16)] {
+            let sha = format!("a000000{idx}");
+            let act = automation::reserve_action(
+                &mut conn,
+                automation::ReserveRequest {
+                    project: "/repo/reg".into(),
+                    incident_key: format!("reg-inc-{idx}"),
+                    objective: Some("Deploy staging".into()),
+                    policy: Some("auto_staging".into()),
+                    kind: "staging_deploy".into(),
+                    provider: "dokploy".into(),
+                    target_key: "dokploy:staging:app-reg-1".into(),
+                    head_sha: Some(sha.clone()),
+                    intent_json: "{}".into(),
+                },
+                "/repo/reg",
+            )
+            .unwrap();
+            automation::reconcile_action(&conn, act.id, "running", Some("enviado")).unwrap();
+
+            let dep = plan_deploy(&conn, link.id, &sha, None, None).unwrap();
+            conn.execute(
+                "UPDATE dokploy_deployments SET status = 'running', automation_action_id = ?2 WHERE id = ?1",
+                params![dep.id, act.id],
+            )
+            .unwrap();
+            let dep_snap = read_deployment(&conn, dep.id).unwrap();
+
+            let res = settle_execute_http_response(&conn, dep.id, &dep_snap, &[], Ok((code, "gateway timeout".into())));
+            assert!(res.is_err(), "HTTP {code} debe devolver error");
+            assert_eq!(read_deployment(&conn, dep.id).unwrap().status, "uncertain", "HTTP {code} debe quedar en uncertain");
+            let auto_status: String = conn
+                .query_row("SELECT status FROM automation_actions WHERE id = ?1", [act.id], |r| r.get(0))
+                .unwrap();
+            assert_eq!(auto_status, "uncertain", "la acción de automation debe quedar en uncertain ante HTTP {code}");
+
+            // Mientras exista un despliegue `uncertain`, plan_deploy debe bloquear cualquier nuevo intento.
+            let retry = plan_deploy(&conn, link.id, &format!("b000000{idx}"), None, None);
+            assert!(
+                matches!(retry, Err(ref m) if m.contains("dokploy_uncertain_reconciliation_required")),
+                "esperado bloqueo uncertain, obtenido: {retry:?}"
+            );
+
+            // Limpia para la siguiente iteración del bucle (reconcilia tanto el despliegue como automation).
+            automation::reconcile_action(&conn, act.id, "failed", Some("reconciliado en test")).unwrap();
+            conn.execute("UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1", [dep.id]).unwrap();
+        }
+
+        // 2. HTTP 400 (rechazo definitivo) sí marca `failed`.
+        let dep_400 = plan_deploy(&conn, link.id, "c0000001", None, None).unwrap();
+        conn.execute("UPDATE dokploy_deployments SET status = 'running' WHERE id = ?1", [dep_400.id]).unwrap();
+        let dep_400_snap = read_deployment(&conn, dep_400.id).unwrap();
+        assert!(settle_execute_http_response(&conn, dep_400.id, &dep_400_snap, &[], Ok((400, "bad request".into()))).is_err());
+        assert_eq!(read_deployment(&conn, dep_400.id).unwrap().status, "failed");
+
+        // 3. DokployCapability::execute con despliegue ya `verified` devuelve Succeeded sin tocar red.
+        let sha_done = "d0000001";
+        let dep_done = plan_deploy(&conn, link.id, sha_done, None, None).unwrap();
+        conn.execute(
+            "UPDATE dokploy_deployments SET status = 'verified', health_checked_at = 1700000000 WHERE id = ?1",
+            [dep_done.id],
+        )
+        .unwrap();
+        let input_json = serde_json::json!({});
+        let act_done = automation::reserve_action(
+            &mut conn,
+            automation::ReserveRequest {
+                project: "/repo/reg".into(),
+                incident_key: "reg-cap-done".into(),
+                objective: Some("Deploy staging".into()),
+                policy: Some("auto_staging".into()),
+                kind: "staging_deploy".into(),
+                provider: "dokploy".into(),
+                target_key: "dokploy:staging:app-reg-1".into(),
+                head_sha: Some(sha_done.into()),
+                intent_json: input_json.to_string(),
+            },
+            "/repo/reg",
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE automation_actions SET status = 'running', encargo_id = 9, operation = 'dokploy.deploy_staging', idempotency_key = 'idem-done' WHERE id = ?1",
+            [act_done.id],
+        )
+        .unwrap();
+
+        let db_mutex = std::sync::Mutex::new(conn);
+        let ctx = Context::new(&db_mutex, None);
+        let call_done = Invocation {
+            action_id: act_done.id,
+            operation: "dokploy.deploy_staging",
+            project: "/repo/reg",
+            encargo_id: 9,
+            target: "dokploy:staging:app-reg-1",
+            head_sha: Some(sha_done),
+            idempotency_key: "idem-done",
+            input: &input_json,
+        };
+        let out_done = CAPABILITY.execute(&ctx, &call_done);
+        assert!(matches!(out_done, Outcome::Succeeded(_)), "esperado Succeeded, obtenido: {out_done:?}");
+    }
+
+    #[test]
+    fn legacy_token_migration_is_outside_schema_tx_and_preserves_token_on_vault_failure() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        db::set_setting(&conn, "dokploy.api_token", "dk-preserve-me").unwrap();
+
+        // 1. migrate_h4 (esquema v8) no debe tocar el llavero ni borrar el token de SQLite.
+        migrate_h4(&conn).unwrap();
+        assert_eq!(db::get_setting(&conn, "dokploy.api_token").unwrap().as_deref(), Some("dk-preserve-me"));
+
+        // 2. Si el llavero falla, el token permanece intacto en SQLite (cero pérdida).
+        let fail = migrate_legacy_tokens_with(&conn, |_, _| Err("vault_locked".into()));
+        assert!(fail.is_err());
+        assert_eq!(db::get_setting(&conn, "dokploy.api_token").unwrap().as_deref(), Some("dk-preserve-me"));
+
+        // 3. Cuando el llavero acepta el guardado, se migra y se elimina de SQLite.
+        let mut saved = Vec::new();
+        let count = migrate_legacy_tokens_with(&conn, |sref, val| {
+            saved.push((sref.to_string(), val.to_string()));
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(count, 1);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].1, "dk-preserve-me");
+        assert_eq!(db::get_setting(&conn, "dokploy.api_token").unwrap(), None);
     }
 }

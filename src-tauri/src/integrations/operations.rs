@@ -295,6 +295,114 @@ fn call(project: &str, s: &Stored, f: impl FnOnce(&Invocation) -> Outcome) -> Ou
         .unwrap_or_else(|_| Outcome::Uncertain("integration_panic: fallo interno durante la operación".into()))
 }
 
+fn is_generic_target(target: &str) -> bool {
+    let t = target.trim().to_ascii_lowercase();
+    t.is_empty()
+        || matches!(
+            t.as_str(),
+            "*" | "default" | "unknown" | "none" | "any" | "all" | "todo" | "tbd" | "n/a" | "-"
+        )
+}
+
+fn non_empty_str<'a>(obj: &'a serde_json::Map<String, Value>, keys: &[&str]) -> Option<&'a str> {
+    keys.iter()
+        .find_map(|k| obj.get(*k).and_then(|v| v.as_str()))
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+}
+
+fn classified_environment(target: &str, obj: &serde_json::Map<String, Value>) -> Option<String> {
+    if let Some(env) = non_empty_str(obj, &["environment", "env"]) {
+        let low = env.to_ascii_lowercase();
+        if matches!(low.as_str(), "staging" | "production" | "local" | "repository") {
+            return Some(low);
+        }
+        return None;
+    }
+    let parts: Vec<&str> = target.trim().split(':').collect();
+    if parts.len() >= 3 && matches!(parts[1], "staging" | "production") {
+        return Some(parts[1].to_string());
+    }
+    None
+}
+
+/// Valida que una acción tenga destino exacto, entorno clasificado y plan completo antes
+/// de emitir revisión, aprobar o ejecutar. Rechaza `intent_json` vacío y destinos genéricos.
+pub fn validate_action_plan(
+    operation: &str,
+    target: &str,
+    head_sha: Option<&str>,
+    input: &Value,
+    needs_approval: bool,
+) -> CmdResult<()> {
+    if is_generic_target(target) {
+        return Err("integration_plan_incomplete: destino exacto obligatorio (no se admite destino vacío ni genérico)".into());
+    }
+    let requires_structured_plan = needs_approval
+        || matches!(
+            operation,
+            "cloudflare.apply_dns"
+                | "dokploy.deploy_staging"
+                | "dokploy.deploy_production"
+                | "dokploy.rollback"
+                | "github.pr.create"
+                | "github.pr.merge"
+                | "sandbox.remove"
+        );
+    if !requires_structured_plan {
+        return Ok(());
+    }
+    let Some(obj) = input.as_object().filter(|m| !m.is_empty()) else {
+        return Err("integration_plan_incomplete: el plan de la operación (intent_json) está vacío".into());
+    };
+    let env = classified_environment(target, obj);
+    match operation {
+        "cloudflare.apply_dns" => {
+            if !matches!(env.as_deref(), Some("staging" | "production")) {
+                return Err("integration_environment_unclassified: cloudflare.apply_dns exige entorno clasificado (staging o production)".into());
+            }
+            if non_empty_str(obj, &["zoneId", "zone"]).is_none() {
+                return Err("integration_plan_incomplete: cloudflare.apply_dns exige zoneId".into());
+            }
+            if non_empty_str(obj, &["recordName", "hostname"]).is_none() {
+                return Err("integration_plan_incomplete: cloudflare.apply_dns exige recordName".into());
+            }
+            let rtype = non_empty_str(obj, &["recordType", "type"]).unwrap_or("");
+            if !matches!(rtype, "A" | "AAAA" | "CNAME") {
+                return Err("integration_plan_incomplete: cloudflare.apply_dns exige recordType A, AAAA o CNAME".into());
+            }
+            if non_empty_str(obj, &["afterValue", "after", "content"]).is_none() {
+                return Err("integration_plan_incomplete: cloudflare.apply_dns exige afterValue".into());
+            }
+            let has_plan_ref = obj.get("planId").and_then(|v| v.as_i64()).is_some()
+                || non_empty_str(obj, &["planHash"]).is_some();
+            if !has_plan_ref {
+                return Err("integration_plan_incomplete: cloudflare.apply_dns exige planId o planHash".into());
+            }
+        }
+        "dokploy.deploy_staging" | "dokploy.deploy_production" | "dokploy.rollback" => {
+            if !matches!(env.as_deref(), Some("staging" | "production")) {
+                return Err("integration_environment_unclassified: despliegue Dokploy exige entorno clasificado (staging o production)".into());
+            }
+            let has_service = non_empty_str(obj, &["appId", "serviceId", "linkId"]).is_some()
+                || obj.get("linkId").and_then(|v| v.as_i64()).is_some()
+                || target.split(':').nth(2).is_some_and(|s| !s.trim().is_empty());
+            if !has_service {
+                return Err("integration_plan_incomplete: despliegue Dokploy exige identificador de servicio (appId/linkId)".into());
+            }
+            if !head_sha.is_some_and(|h| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit())) {
+                return Err("integration_plan_incomplete: despliegue Dokploy exige head_sha completo de 40 caracteres".into());
+            }
+        }
+        _ => {
+            if needs_approval && env.is_none() {
+                return Err("integration_environment_unclassified: las operaciones con aprobación exigen entorno clasificado".into());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Privada: quien llama ya comprobó la aprobación.
 fn dispatch(ctx: &Context, caps: &Capabilities, project: &str, id: i64) -> CmdResult<AutomationAction> {
     let Some(_flight) = Flight::start(ctx, id) else {
@@ -303,6 +411,9 @@ fn dispatch(ctx: &Context, caps: &Capabilities, project: &str, id: i64) -> CmdRe
     let (cap, op, stored) = ctx.db(|conn| {
         let stored = load(conn, project, id)?;
         let (cap, op) = find(caps, &stored.operation)?;
+        let approval = awaits_approval(conn, project, &op, stored.encargo_id)?;
+        let input: Value = serde_json::from_str(&stored.action.intent_json).unwrap_or(Value::Null);
+        validate_action_plan(op.id, &stored.action.target_key, stored.action.head_sha.as_deref(), &input, approval)?;
         admit(conn, project, stored.encargo_id, cap, op.id, stored.action.head_sha.as_deref())?;
         // Marca persistente antes del efecto; también aplica kill-switch, incidente y revocaciones.
         automation::reconcile_action(conn, id, "running", None)?;
@@ -380,25 +491,55 @@ pub fn cancel(ctx: &Context, project: &str, encargo_id: i64) -> CmdResult<()> {
 // ------------------------------------------------------------------ aprobación del usuario
 
 fn review(ctx: &Context, approvals: &approval::Approvals, caps: &Capabilities, project: &str, id: i64) -> CmdResult<approval::Review> {
-    let s = ctx.db(|conn| load(conn, project, id))?;
+    let (s, op, needs_approval) = ctx.db(|conn| {
+        let s = load(conn, project, id)?;
+        let (_, op) = find(caps, &s.operation)?;
+        let needs_approval = awaits_approval(conn, project, &op, s.encargo_id)?;
+        Ok((s, op, needs_approval))
+    })?;
     if s.action.status != "reserved" {
         return Err("la operación ya no espera aprobación".into());
     }
-    let (_, op) = find(caps, &s.operation)?;
+    let input: Value = serde_json::from_str(&s.action.intent_json).unwrap_or(Value::Null);
+    validate_action_plan(op.id, &s.action.target_key, s.action.head_sha.as_deref(), &input, needs_approval)?;
+    let env_label = input
+        .as_object()
+        .and_then(|o| classified_environment(&s.action.target_key, o))
+        .unwrap_or_else(|| "sin clasificar".into());
     let message = format!(
-        "{} sobre {}\nEncargo #{} · commit {}\nDatos: {}",
-        op.id, s.action.target_key, s.encargo_id, s.action.head_sha.as_deref().unwrap_or("sin commit"), s.action.intent_json
+        "{} sobre {} [entorno: {}]\nEncargo #{} · commit {}\nDatos: {}",
+        op.id,
+        s.action.target_key,
+        env_label,
+        s.encargo_id,
+        s.action.head_sha.as_deref().unwrap_or("sin commit"),
+        s.action.intent_json
     );
     approvals.prepare(approval_intent(&s), message, &s.key)
 }
 
-/// `key` es el hash de encargo, operación, destino, commit y datos, más el intento.
+/// `approval_intent` liga la aprobación exactamente a lo revisado por la persona:
+/// id, clave idempotente, destino, commit e `intent_json`.
 fn approval_intent(s: &Stored) -> Value {
-    json!(["integration", s.action.id, s.key])
+    json!([
+        "integration",
+        s.action.id,
+        s.key,
+        s.action.target_key,
+        s.action.head_sha,
+        s.action.intent_json
+    ])
 }
 
 fn approve(ctx: &Context, approvals: &approval::Approvals, caps: &Capabilities, project: &str, id: i64, proof: &approval::Proof) -> CmdResult<AutomationAction> {
-    let s = ctx.db(|conn| load(conn, project, id))?;
+    let (s, op, needs_approval) = ctx.db(|conn| {
+        let s = load(conn, project, id)?;
+        let (_, op) = find(caps, &s.operation)?;
+        let needs_approval = awaits_approval(conn, project, &op, s.encargo_id)?;
+        Ok((s, op, needs_approval))
+    })?;
+    let input: Value = serde_json::from_str(&s.action.intent_json).unwrap_or(Value::Null);
+    validate_action_plan(op.id, &s.action.target_key, s.action.head_sha.as_deref(), &input, needs_approval)?;
     approvals.consume(approval_intent(&s), proof)?;
     dispatch(ctx, caps, project, id)
 }
@@ -547,6 +688,86 @@ pub async fn integrations_set_jev(app: AppHandle, project: String, id: String, e
     blocking(app, project, move |ctx, _, caps, project| {
         let cap = caps.iter().find(|c| c.id() == id).ok_or("integración desconocida")?;
         ctx.db(|conn| set_enabled_for_jev(conn, project, *cap, enabled))
+    })
+    .await
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct IntegrationActionView {
+    pub id: i64,
+    pub root_id: String,
+    pub encargo_id: Option<i64>,
+    pub operation: Option<String>,
+    pub kind: String,
+    pub provider: String,
+    pub target_key: String,
+    pub head_sha: Option<String>,
+    pub intent_json: String,
+    pub status: String,
+    pub observed: Option<String>,
+    pub needs_approval: bool,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+pub fn list_actions(conn: &Connection, caps: &Capabilities, project: &str, limit: i64) -> CmdResult<Vec<IntegrationActionView>> {
+    let mut stmt = conn
+        .prepare(
+            "SELECT a.id, a.root_id, a.encargo_id, a.operation, a.kind, a.provider,
+                    a.target_key, a.head_sha, a.intent_json, a.status, a.observed,
+                    a.created_at, a.updated_at
+             FROM automation_actions a
+             JOIN automation_roots r ON r.root_id = a.root_id
+             WHERE r.project = ?1
+             ORDER BY a.id DESC
+             LIMIT ?2",
+        )
+        .map_err(err)?;
+    let rows = stmt
+        .query_map(params![project, limit.clamp(1, 200)], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, Option<i64>>(2)?,
+                r.get::<_, Option<String>>(3)?,
+                r.get::<_, String>(4)?,
+                r.get::<_, String>(5)?,
+                r.get::<_, String>(6)?,
+                r.get::<_, Option<String>>(7)?,
+                r.get::<_, String>(8)?,
+                r.get::<_, String>(9)?,
+                r.get::<_, Option<String>>(10)?,
+                r.get::<_, i64>(11)?,
+                r.get::<_, i64>(12)?,
+            ))
+        })
+        .map_err(err)?
+        .collect::<rusqlite::Result<Vec<_>>>()
+        .map_err(err)?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for (id, root_id, encargo_id, operation, kind, provider, target_key, head_sha, intent_json, status, observed, created_at, updated_at) in rows {
+        let needs_approval = match (operation.as_deref(), encargo_id) {
+            (Some(op_id), Some(eid)) => find(caps, op_id)
+                .ok()
+                .and_then(|(_, op)| awaits_approval(conn, project, &op, eid).ok())
+                .unwrap_or(false),
+            (Some(op_id), None) => find(caps, op_id).ok().is_some_and(|(_, op)| op.needs_approval),
+            _ => false,
+        };
+        out.push(IntegrationActionView {
+            id, root_id, encargo_id, operation, kind, provider, target_key,
+            head_sha, intent_json, status, observed, needs_approval, created_at, updated_at,
+        });
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub async fn integrations_actions(app: AppHandle, project: String, limit: Option<i64>) -> CmdResult<Vec<IntegrationActionView>> {
+    blocking(app, project, move |ctx, _, caps, project| {
+        ctx.db(|conn| list_actions(conn, caps, project, limit.unwrap_or(100)))
     })
     .await
 }

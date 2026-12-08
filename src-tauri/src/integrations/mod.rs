@@ -173,17 +173,17 @@ pub trait ExternalCapability: Sync {
 pub fn registry() -> impl Iterator<Item = &'static dyn ExternalCapability> {
     let slots: [Option<&'static dyn ExternalCapability>; 6] = [
         // H4.1 sandbox
-        None,
+        Some(&crate::sandbox::CAPABILITY),
         // H4.2 remote
         Some(&crate::remote_app::CAPABILITY),
         // H4.3 browser_qa
-        None,
+        Some(&crate::browser::qa_runtime::CAPABILITY),
         // H4.4 github
-        None,
+        Some(&crate::delivery::CAPABILITY),
         // H4.5 dokploy
         Some(&crate::dokploy::CAPABILITY),
         // H4.6 cloudflare
-        None,
+        Some(&crate::cloudflare::CAPABILITY),
     ];
     slots.into_iter().flatten()
 }
