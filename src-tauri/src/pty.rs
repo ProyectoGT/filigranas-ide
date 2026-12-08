@@ -327,11 +327,11 @@ impl Ptys {
                     break;
                 }
                 let mut text = decode(&mut pending, &buf[..n]);
-                if text.contains("[6n") {
+                if text.contains("\x1b[6n") {
                     if let Some(writer) = greet.take() {
-                        text = text.replacen("[6n", "", 1);
+                        text = text.replacen("\x1b[6n", "", 1);
                         if let Ok(mut w) = writer.lock() {
-                            let _ = w.write_all(b"[1;1R").and_then(|_| w.flush());
+                            let _ = w.write_all(b"\x1b[1;1R").and_then(|_| w.flush());
                         }
                     }
                 }
