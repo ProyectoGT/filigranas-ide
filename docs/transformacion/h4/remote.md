@@ -28,6 +28,8 @@ La ventana y el runtime comparten proceso. Un fallo del proceso, instalar una ac
 
 Fallos previos corregidos: los turnos remotos se guardaban sin tarea y la cola nunca los despachaba; cancelar o dirigir una sesión de Codex buscaba el ámbito equivocado; cancelar cerraba el turno y soltaba su lease antes de que parase el agente; una orden pendiente de antes de un reinicio podía ejecutarse en otro terminal con el mismo número.
 
+En Windows, un terminal cuyo shell había terminado seguía figurando como abierto, porque ConPTY no cierra la salida. Ahora se retira en unos 250 ms. Lo destapó la CI: un Ctrl+C en los primeros milisegundos puede terminar `cmd.exe` mientras arranca.
+
 ## Probado automáticamente
 
 `cargo test --lib remote` arranca el host en otro proceso, con su perfil y su clave, y lo usa desde el proceso de pruebas por loopback.
