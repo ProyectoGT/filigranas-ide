@@ -15,6 +15,8 @@
 
 ## 1. Matriz de pruebas ejecutadas y resultados reales (sobre `cfe5ac8`)
 
+> **Cambio posterior:** los ensayos de abajo son anteriores a `legacy_credentials`, que sustituye a `dokploy::migrate_legacy_tokens`. Desde entonces las copias no conservan los tokens.
+
 ### 1.1 Ensayo cruzado real `origin/main @ a83bb8a` (v7) → `cfe5ac8` (v8 + extracción de BLOBs Studio + tokens Dokploy) → restauración en `origin/main @ a83bb8a`
 
 Se compiló y ejecutó el código real de `origin/main @ a83bb8a` en un worktree temporal aislado (eliminado al concluir) para crear una base v7 auténtica con:
@@ -59,7 +61,7 @@ La transacción SQLite de `db::open` es atómica solo sobre SQLite. En H4 existe
 
 | Dato externalizado | Qué ocurre en v8 (`cfe5ac8`) | Qué ocurre al restaurar `.pre-v8-*.sqlite3` y volver a `main` (v7) | Limpieza recomendada al volver a v7 |
 |---|---|---|---|
-| **Tokens heredados** (`settings`: `dokploy.api_token`, `dokploy.token.*`, `cloudflare.api_token`) | `dokploy::migrate_h4` es DDL puro; `dokploy::migrate_legacy_tokens` corre **fuera** de la transacción tras `db::open`, traslada al llavero OS (`Filigranas IDE/<integración>/<nombre>`) y borra de `settings` | La copia `.pre-v8-*.sqlite3` se tomó **antes** de migrar, por lo que **conserva los valores originales en `settings`** y `main` (v7) vuelve a leerlos sin pérdida. Las entradas ya escritas en el llavero OS quedan como credenciales huérfanas | Opcionalmente borrar las entradas `Filigranas IDE/dokploy/*` o `cloudflare/*` en Credential Manager (Windows) / Acceso a Llaveros (macOS) si no se volverá a v8 |
+| **Tokens heredados** (`settings`: `dokploy.api_token`, `dokploy.token.*`, `cloudflare.api_token`) | `legacy_credentials::protect` corre tras `db::open`: los pasa al llavero, los verifica y limpia la base viva y las copias | La copia ya **no contiene los tokens**; el resto de los datos vuelve íntegro | Introducir el token de nuevo si la versión antigua lo necesita. Detalle en `ENSAYOS.md` |
 | **Capturas Studio > 64 KiB** (`design_shots.png`, `design_references.bytes` — PR #157) | `studio::migrate_h4` es DDL puro; `studio::extract_legacy_blobs` corre **fuera** de la transacción por fila (temp + `sync_all` + rename + verificación SHA-256 antes de `X''`), dejando **0 BLOBs > 64 KiB** en `filigranas.db` | La copia `.pre-v8-*.sqlite3` **conserva los BLOBs PNG y referencias íntegros** en SQLite; `main` (v7) los lee sin pérdida. Los ficheros ya extraídos en `<perfil>/artifacts/<sha256>` quedan como huérfanos inocuos en disco | Borrar `<perfil>/artifacts/` solo si se abandona definitivamente v8 y se confirma que la base restaurada v7 funciona |
 | **Dispositivos Remote heredados** (`remote_devices` no-mTLS en PR #151) | `remote_pairing::migrate_h4` marca `revoked_at` en tokens no `spki:` y limpia sus `remote_leases` | La copia `.pre-v8-*.sqlite3` conserva los registros y leases v7 intactos | Ninguna adicional |
 

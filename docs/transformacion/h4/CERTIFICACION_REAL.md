@@ -47,7 +47,7 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 - **Windows:** Credential Manager (`CredWriteW` / `CredReadW`, límite 1280 caracteres ASCII visibles = 2560 bytes UTF-16).
 - **macOS:** Keychain del usuario (`security` / `Security.framework`).
 
-> **Estado a 8 de diciembre de 2026:** las pantallas de conexión de Dokploy, Cloudflare, GitHub y Remote citadas abajo **todavía no existen**; solo están los comandos. No introduzcas tokens por consola ni por guion: esas pruebas esperan a la pantalla. GitHub puede usar `gh auth login`.
+> **Estado a 8 de diciembre de 2026:** las pantallas de conexión de Dokploy, Cloudflare, GitHub y Remote citadas abajo **todavía no existen**; solo están los comandos. Mientras tanto, usa solo la entrada oculta de `scripts/h4/ensayo.mjs` (guía en `ENSAYOS.md`); nunca argumentos, variables de entorno ni tuberías. GitHub puede usar `gh auth login`.
 
 | Integración | Dónde se introduce en Filigranas | Comando IPC / Mecanismo real | Clave en llavero OS |
 |---|---|---|---|
@@ -375,6 +375,7 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 ### CERT-E2E-01 · Cadena completa sobre un mismo `head_sha` (sin producción)
 
 - **ID:** `CERT-E2E-01` (`AU-04`, `AU-05`, `DP-02`, `CF-03`, `QA-05`, `CI-01`)
+- **Estado:** la receta no puede ejecutarse con destinos reales mientras las puertas de Jev estén cerradas. `ensayo.mjs recorrido` encadena los comandos equivalentes lanzados por una persona, pero **no certifica la receta**.
 - **Precondición:** Todas las pruebas individuales anteriores en verde en infraestructura real (`CERT-VAULT-01`, `CERT-KS-01`, `T67`–`T74`, `CERT-CF-01`–`02`, `CERT-QA-01`–`02`, `CERT-GH-01`; `CERT-SBX-01` si el paso `aislar` usa `sbx`). Proyecto de ensayo con Encargo admitido y política de staging activa. **Nunca apunta a producción.**
 - **Pasos:**
   1. Consultar estado inicial de integraciones con `integrations_status(project)` y del recorrido con `integrations_journey(project, encargoId)`.

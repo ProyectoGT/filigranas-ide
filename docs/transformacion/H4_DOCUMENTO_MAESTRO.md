@@ -209,11 +209,10 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 - **Verificación:** CI de la PR 3/3 verde. `pnpm build` OK; `cargo test --locked` **577 correctas, 0 fallos, 23 ignoradas**; clippy sin avisos; `pnpm test` 180 correctas, 0 fallos y 1 omitida. Desde aquí, `python3` está disponible y desaparece el fallo ambiental anterior.
 
 ### 3.12 Copias `.pre-v8-*.sqlite3`: permisos y retención
-- **Contenido:** copia completa del perfil anterior. Incluye los tokens heredados de Dokploy y Cloudflare **en texto plano**.
-- **macOS y Linux:** `0o600`, comprobado por prueba.
-- **Windows:** `0o600` no se aplica; la copia hereda la ACL de `%APPDATA%/com.filigranas.ide`. Leída en este equipo en las copias `pre-v2` y `pre-v3` existentes (misma función y carpeta): control total solo para el usuario, `SYSTEM` y Administradores, sin acceso para otros usuarios. No protege frente a un administrador ni frente a otro programa del mismo usuario.
+- **Contenido:** copia completa del perfil anterior, **sin tokens** de Dokploy ni Cloudflare. Al arrancar pasan al llavero y la copia se limpia; si algo falla, queda intacta y se reintenta.
+- **Permisos:** solo el usuario en macOS y Linux; usuario, `SYSTEM` y Administradores en Windows, sin herencia.
 - **Retención:** Filigranas nunca las borra. El usuario puede eliminarlas cuando haya comprobado en v8 sus proyectos, tareas, Brain y capturas de Studio y no necesite volver a la versión anterior. Sin la copia no se puede volver a v7.
-- **Rotación:** conviene rotar los tokens de Dokploy y Cloudflare después de migrar, y siempre si la carpeta del perfil se ha copiado a otro sitio o a la nube. Rotarlos inutiliza los que guarda la copia.
+- **Rotación y restauración:** pasos en `h4/ENSAYOS.md`.
 
 ### 3.13 Remote — PR #151 (`58004bd`)
 - **Auditada en `6cd1182` (0 hallazgos graves).** Revisado lo posterior: solo resuelve `Cargo.toml` con la base y actualiza la documentación.
@@ -263,13 +262,22 @@ Merge normal de `fe9a2a8` (#148) en `85eee80`, sin conflictos ni rebase.
 
 Perfil, credencial y microVM borrados. Capturas fuera de Git, en `%LOCALAPPDATA%/Filigranas-H4-evidence`: `h4-main-parada-nativa.png` y `h4-main-studio-nativo.png`.
 
-**Interfaz pendiente de H4, sin responsable y sin empezar.** El backend existe, pero ninguna pantalla lo usa:
+**Interfaz pendiente de H4, asignada al agente de interfaz** (contratos en `h4/CONTRATOS_UI.md`). El backend existe, pero ninguna pantalla lo usa:
 - **Studio:** solo lista nombres y URL. Faltan importar y ver imágenes, revisiones y artefactos. La vista previa HTML no se monta hasta pasar la sonda de macOS.
 - **Remote:** Ajustes solo muestra si el servidor está activo. Faltan arrancar y parar, invitar, emparejar, ver dispositivos, dar permisos por proyecto y revocar.
-- **Dokploy y Cloudflare:** no hay dónde introducir la conexión ni el token. **Bloquea su certificación** con entrada segura de secretos.
+- **Dokploy y Cloudflare:** no hay dónde introducir la conexión ni el token. Mientras tanto, los ensayos usan la utilidad de 3.17.
 - **Sandboxes:** solo «Comprobar entorno». Faltan crear, detener, exportar los cambios y eliminar; tras una parada, recuperar el trabajo solo es posible por IPC.
 - **Barra inferior:** los avisos cubren solo el proyecto activo.
 - **Informe de parada:** Remote muestra 0 trabajos aunque cierre el servidor.
+
+### 3.17 Cierre autónomo: credenciales, macOS y ensayos preparados (8 de diciembre de 2026)
+- **Credenciales en copias (`integrations/legacy_credentials.rs`):** comprobado con datos sintéticos, sin restos de tokens en ningún archivo del perfil. La copia limpia se abrió de nuevo con el código de `main` v7 y los datos intactos. Ninguna versión publicada guardó esos tokens en SQLite. El perfil real no se ha tocado.
+- **Utilidad de ensayo (`scripts/h4/ensayo.mjs`):** tokens ocultos directos al llavero, perfil aislado y borrado. Probada en Windows con tokens sintéticos.
+- **Remote:** guion para dos equipos, probado en Windows por loopback (p95 de 2 ms, recuperación de 109 a 115 ms). **No certifica LAN.**
+- **Preparados sin ejecutar:** recorrido completo y turno real en `sbx`.
+- **[Hallazgo] La receta `entrega_integrada` no puede ejecutarse hoy con destinos reales:** exige las puertas de Jev abiertas y un turno de agente completado. El guion usa los comandos que lanzaría una persona; la receta sigue probada solo con destinos simulados.
+- **CI de `a3a5176`:** macOS y dependencias en verde; Windows falló porque PowerShell tardó más de 10 s en una prueba de `containers.rs`. Ese plazo pasa a 60 s.
+- **macOS (runner `macos-15` de GitHub, no un Mac de usuario ni una LAN):** pendiente de la CI de este commit.
 
 ---
 
@@ -316,11 +324,16 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
 - Docker Sandboxes, parada global con trabajo activo y vista previa en WebView2: ver 3.15.
 - Remote (H4.2): dos Filigranas reales por loopback en Windows, p95 de 16 ms y revocación en 128 ms.
 - **Turno real con modelo dentro de `sbx`, y su parada en marcha: no ejecutado por decisión del usuario (sin gasto).** Ni superado ni pendiente de autorización. El gate que dependa de él sigue sin declararse. Costes y alternativas gratuitas: `h4/CERTIFICACION_REAL.md`, sección 1.
-- **Pendiente para `G-H4` (bloqueantes reales):**
-  - Dokploy en staging real (`T67`–`T74`): Bilal, **issue #153**. Solo con un servidor que ya exista.
-  - Cloudflare en una zona de ensayo con token restringido (`T93`–`T99`). Solo con un dominio que ya exista y no se use.
-  - Remote en LAN real y Mac–Windows (`RM-06`): hace falta un Mac y autorización para abrir el puerto.
-  - Browser QA contra la app desplegada en staging (`T84`–`T92`): depende de Dokploy.
-  - macOS: sonda de la vista previa en WKWebView y `sbx`.
-  - Pantallas de Studio, Remote, Dokploy, Cloudflare y sandboxes: pendientes de H4, sin responsable asignado (lista en 3.16). #148 ya está en `main` y no las incluye.
-  - Recorrido de extremo a extremo con destinos reales: depende de los anteriores.
+- **Pendiente para `G-H4`: accesos y autorizaciones (lista única).** Nada de pago y nada en producción.
+
+| Qué falta | Quién | Para qué |
+|---|---|---|
+| Servidor Dokploy de staging que ya exista y token restringido | Bilal (#153) | `T67`–`T74` y Browser QA sobre staging (`T84`–`T92`) |
+| Dominio existente sin uso y token de Cloudflare limitado a esa zona | Usuario | `T93`–`T99`, después de #153 |
+| Un Mac en la misma red que el Windows y permiso para abrir el puerto 47615 | Usuario | Remote en LAN (`T56`–`T66`) |
+| Un Mac con `sbx` ya instalado, o permiso para instalarlo | Usuario | Sandboxes en macOS |
+| Repositorio de ensayo con CI y una PR abierta | Usuario o Bilal | Recorrido completo, después de Dokploy y Cloudflare |
+| Pantallas de Dokploy, Cloudflare, Remote, sandboxes y Studio | Agente de interfaz | Uso normal sin terminal y pruebas manuales de Remote |
+| Decidir cómo se certifica la receta `entrega_integrada` | Usuario | Exige abrir las puertas de Jev y un turno de agente |
+
+El turno real en `sbx` no está en la lista: el usuario decidió no gastar.
