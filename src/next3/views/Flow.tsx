@@ -6,6 +6,7 @@ import type { App } from '../store';
 import type { Task } from '../types';
 import { CIcon } from '../ui/Icon';
 import { Mark } from './Sidebar';
+import { SpecView } from './Spec';
 
 const LANES: [string, string][] = [['pep', 'Pep'], ['steve', 'Steve'], ['luisito', 'Luisito'], ['rahul', 'Rahul'], ['dani', 'Dani'], ['jev', 'Jev'], ['larry', 'Larry']];
 const T_MIN = -160, T_MAX = 40, LANE_H = 44, LABEL_W = 150, TOP = 34;
@@ -46,9 +47,11 @@ export function Flow(p: { app: App }) {
           <span class="bad"><b>{count(['error'])}</b> con error</span>
           <span><b>{count(['done'])}</b> cerradas</span>
         </div>
-        <div class="seg-mini"><button classList={{ on: a.modes.flowView === 'flujo' }} onClick={() => a.setModes('flowView', 'flujo')}>Flujo</button><button classList={{ on: a.modes.flowView === 'lista' }} onClick={() => a.setModes('flowView', 'lista')}>Lista</button></div>
+        <div class="seg-mini"><button classList={{ on: a.modes.flowView === 'flujo' }} onClick={() => a.setModes('flowView', 'flujo')}>Flujo</button><button classList={{ on: a.modes.flowView === 'lista' }} onClick={() => a.setModes('flowView', 'lista')}>Lista</button><Show when={a.real}><button classList={{ on: a.modes.flowView === 'spec' }} onClick={() => a.setModes('flowView', 'spec')}>Especificación</button></Show></div>
       </header>
 
+      <Show when={a.real && a.modes.flowView === 'spec'}><SpecView /></Show>
+      <Show when={!(a.real && a.modes.flowView === 'spec')}>
       <Show when={tasks().length} fallback={<div class="empty-state center"><p>Sin plan en {a.project()?.name}</p><span>Pide a Pep un plan desde la conversación; aparecerá aquí con cada agente en su carril.</span></div>}>
         <div class="flow-body">
           <div class="flow-main">
@@ -176,6 +179,7 @@ export function Flow(p: { app: App }) {
             );
           }}</Show>
         </div>
+      </Show>
       </Show>
     </div>
   );
