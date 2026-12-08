@@ -103,7 +103,9 @@ jobs:
     if: ${{ always() && !cancelled() && needs.prepare.result == 'success' && (needs.build.result == 'success' || (inputs.recovery_run != '' && needs.build.result == 'skipped')) }}
     needs: [prepare, build]
     runs-on: ubuntu-24.04
-    environment: release-publishing
+    environment:
+      name: release-publishing
+      deployment: false
     timeout-minutes: 15
     concurrency:
       group: filigranas-releases

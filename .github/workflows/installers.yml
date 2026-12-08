@@ -15,7 +15,9 @@ permissions:
   contents: read
 jobs:
   build:
-    environment: release-signing
+    environment:
+      name: release-signing
+      deployment: false
     strategy:
       fail-fast: false
       matrix:

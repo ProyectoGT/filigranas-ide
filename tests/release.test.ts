@@ -213,3 +213,18 @@ test('verifica la versión PE aunque la clave aparezca antes en el código compi
     assert.throws(() => verify('0.2.74-dev.0'));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test('la presentación distingue instaladores estables, pruebas y manifiestos técnicos', async () => {
+  const { releasePresentation } = await import('../scripts/release/publish.mjs');
+  const dev = { version: '0.2.78-dev.0', channel: 'development' };
+  const stable = { version: '0.2.78', channel: 'stable' };
+  assert.equal(releasePresentation(dev).name, 'Filigranas 0.2.78-dev.0 · Development');
+  assert.match(releasePresentation(dev).intro, /No es una versión estable/);
+  assert.match(releasePresentation(stable).intro, /Versión estable/);
+  for (const info of [dev, stable]) {
+    const pointer = releasePresentation(info, true);
+    assert.match(pointer.name, /^Actualizador · .*no es un instalador/);
+    assert.match(pointer.intro, /Uso interno del actualizador/);
+    assert.match(releasePresentation(info).intro, /x64-setup\.exe/);
+  }
+});
