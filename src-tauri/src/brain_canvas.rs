@@ -96,6 +96,21 @@ mod tests {
     }
 
     #[test]
+    fn aparece_en_perfiles_ya_migrados_sin_la_tabla() {
+        // Un perfil existente (cualquier versión) que nunca tuvo el lienzo.
+        let (conn, path) = open();
+        conn.execute_batch("DROP TABLE brain_canvas").unwrap();
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        drop(conn);
+        let conn = crate::db::open(&path).unwrap();
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), version, "no cambia la versión del esquema");
+        save(&conn, "/a", r#"{"cards":[]}"#).unwrap();
+        assert!(get(&conn, "/a").unwrap().is_some());
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn rechaza_contenido_invalido_o_desmesurado() {
         let (conn, path) = open();
         assert!(save(&conn, "", r#"{"cards":[]}"#).is_err());
@@ -107,5 +122,21 @@ mod tests {
         assert!(get(&conn, "/a").unwrap().is_none());
         drop(conn);
         let _ = std::fs::remove_file(path);
+    }
+
+    /// Ensayo sobre una copia de una base real: `FILIGRANAS_CANVAS_DB=<copia> cargo test --lib brain_canvas -- --ignored`.
+    #[test]
+    #[ignore = "requiere FILIGRANAS_CANVAS_DB apuntando a una copia de una base real"]
+    fn migra_una_copia_real_sin_perder_recuerdos() {
+        let path = std::path::PathBuf::from(std::env::var("FILIGRANAS_CANVAS_DB").expect("FILIGRANAS_CANVAS_DB"));
+        let count = |c: &Connection| -> (i64, i64) { (c.query_row("SELECT count(*) FROM brain_entries", [], |r| r.get(0)).unwrap(), c.query_row("SELECT count(*) FROM brain_links", [], |r| r.get(0)).unwrap_or(0)) };
+        let before = { let c = Connection::open(&path).unwrap(); count(&c) };
+        let conn = crate::db::open(&path).unwrap();
+        assert_eq!(count(&conn), before, "los recuerdos y relaciones no cambian");
+        save(&conn, "/ensayo", r#"{"cards":[]}"#).unwrap();
+        assert_eq!(get(&conn, "/ensayo").unwrap().as_deref(), Some(r#"{"cards":[]}"#));
+        let ok: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0)).unwrap();
+        assert_eq!(ok, "ok");
+        eprintln!("recuerdos y relaciones intactos: {before:?}");
     }
 }
