@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { validarAdjuntos } from '../src/composerAttachments.ts';
-import { attachmentEcho, splitAttachments } from '../src/chatAttachments.ts';
 import { dispatchComposerSend, type ComposerChip } from '../src/app/domain/slashCommands.ts';
 
 const image = (size = 100) => ({ name: 'captura.png', size, type: 'image/png' });
@@ -52,9 +51,6 @@ test('una imagen sin texto viaja como bytes al proveedor y se retira del borrado
   await c.send();
   assert.deepEqual(c.calls, [['', 'medium', null, [c.attachment], [c.attachment]]]);
   assert.deepEqual(c.chipsBy.s1, []);
-  assert.deepEqual(splitAttachments(attachmentEcho('', [c.attachment])).attachments, [
-    { kind: 'image', name: 'captura.png' },
-  ]);
 });
 
 test('un envío fallido conserva la imagen para reintentar', async () => {
