@@ -46,6 +46,11 @@ pub fn read(integration: &str, name: &str) -> Option<Secret> {
     vault::read_service(&service(integration, name).ok()?).and_then(|v| Secret::new(&v).ok())
 }
 
+/// Distingue «no existe» (`None`) de «no se pudo leer» (error).
+pub fn try_read(integration: &str, name: &str) -> CmdResult<Option<Secret>> {
+    vault::try_read_service(&service(integration, name)?)?.map(|v| Secret::new(&v)).transpose()
+}
+
 pub fn save(integration: &str, name: &str, secret: &Secret) -> CmdResult<()> {
     vault::change_service(&service(integration, name)?, Some(secret.expose()))
 }
@@ -68,6 +73,8 @@ mod vault {
     pub fn read_service(service: &str) -> Option<String> {
         ITEMS.lock().unwrap().get(service).cloned()
     }
+
+    pub fn try_read_service(service: &str) -> Result<Option<String>, String> { Ok(read_service(service)) }
 
     pub fn change_service(service: &str, value: Option<&str>) -> Result<(), String> {
         let mut items = ITEMS.lock().unwrap();

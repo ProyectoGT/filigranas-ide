@@ -626,6 +626,14 @@ export type DokployCapabilityHealth = {
   providerRevoked: boolean;
   capabilities: DokployCapabilities;
 };
+/** Tokens que estuvieron en claro y conviene rotar. Nunca incluye valores. */
+export type LegacyCredentialsStatus = {
+  affected: { integration: string; connection: string; storedAs: string; current: boolean; foundIn: string[] }[];
+  pending: string[];
+};
+export const legacyCredentials = {
+  status: () => invoke<LegacyCredentialsStatus>('legacy_credentials_status'),
+};
 export const dokploy = {
   saveInstance: (input: { instanceId?: string; name: string; endpointUrl: string; apiToken: string }) =>
     invoke<DokployInstance>('dokploy_instance_save', { input }),

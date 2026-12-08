@@ -81,18 +81,69 @@ fn schema_error(message: impl Into<String>) -> rusqlite::Error {
     rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA), Some(message.into()))
 }
 
-/// Copia SQLite coherente, incluidos datos que solo están en WAL. Nunca copia el
-/// archivo principal a pelo ni reemplaza una copia anterior. Contiene datos privados.
-pub(crate) fn backup_database_snapshot(conn: &Connection, path: &Path, label: &str) -> rusqlite::Result<()> {
-    let name = path.file_name().ok_or_else(|| schema_error("ruta de base inválida"))?;
-    let backup = path.with_file_name(format!("{}.{label}-{}.sqlite3", name.to_string_lossy(), uuid::Uuid::new_v4()));
+/// Crea un archivo nuevo que solo puede leer el usuario.
+pub(crate) fn create_private(path: &Path) -> std::io::Result<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create_new(true);
     #[cfg(unix)] {
         use std::os::unix::fs::OpenOptionsExt;
         options.mode(0o600);
     }
-    let file = options.open(&backup).map_err(|e| schema_error(format!("no se pudo reservar copia de seguridad: {e}")))?;
+    let file = options.open(path)?;
+    if let Err(error) = restrict_to_user(path) {
+        crate::diag::warn("db.backup", "no se pudieron restringir los permisos", serde_json::json!({ "error": error.to_string() }));
+    }
+    Ok(file)
+}
+
+#[cfg(unix)]
+pub(crate) fn restrict_to_user(path: &Path) -> std::io::Result<()> {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+}
+
+/// Sin herencia: usuario actual, SYSTEM y Administradores.
+#[cfg(windows)]
+pub(crate) fn restrict_to_user(path: &Path) -> std::io::Result<()> {
+    use std::{io::Error, os::windows::ffi::OsStrExt, ptr::null_mut};
+    use windows_sys::Win32::{
+        Foundation::{CloseHandle, LocalFree},
+        Security::{Authorization::{ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
+            GetTokenInformation, SetFileSecurityW, TokenUser, DACL_SECURITY_INFORMATION, PROTECTED_DACL_SECURITY_INFORMATION, TOKEN_QUERY, TOKEN_USER},
+        System::Threading::{GetCurrentProcess, OpenProcessToken},
+    };
+    let wide: Vec<u16> = path.as_os_str().encode_wide().chain([0]).collect();
+    // `buffer` (alineado) contiene el SID al que apunta TOKEN_USER; las cadenas de LocalAlloc se liberan aquí.
+    unsafe {
+        let mut token = null_mut();
+        if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 { return Err(Error::last_os_error()); }
+        let mut buffer = [0u64; 32];
+        let mut len = 0;
+        let ok = GetTokenInformation(token, TokenUser, buffer.as_mut_ptr().cast(), size_of_val(&buffer) as u32, &mut len);
+        let error = Error::last_os_error();
+        CloseHandle(token);
+        if ok == 0 { return Err(error); }
+        let mut sid = null_mut();
+        if ConvertSidToStringSidW((*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid, &mut sid) == 0 { return Err(Error::last_os_error()); }
+        let chars = (0..).take_while(|&i| *sid.add(i) != 0).count();
+        let user = String::from_utf16_lossy(std::slice::from_raw_parts(sid, chars));
+        LocalFree(sid.cast());
+        let sddl: Vec<u16> = format!("D:P(A;;FA;;;{user})(A;;FA;;;SY)(A;;FA;;;BA)").encode_utf16().chain([0]).collect();
+        let mut descriptor = null_mut();
+        if ConvertStringSecurityDescriptorToSecurityDescriptorW(sddl.as_ptr(), SDDL_REVISION_1, &mut descriptor, null_mut()) == 0 { return Err(Error::last_os_error()); }
+        let ok = SetFileSecurityW(wide.as_ptr(), DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION, descriptor);
+        let error = Error::last_os_error();
+        LocalFree(descriptor.cast());
+        if ok == 0 { Err(error) } else { Ok(()) }
+    }
+}
+
+/// Copia SQLite coherente, incluidos datos que solo están en WAL. Nunca copia el
+/// archivo principal a pelo ni reemplaza una copia anterior. Contiene datos privados.
+pub(crate) fn backup_database_snapshot(conn: &Connection, path: &Path, label: &str) -> rusqlite::Result<()> {
+    let name = path.file_name().ok_or_else(|| schema_error("ruta de base inválida"))?;
+    let backup = path.with_file_name(format!("{}.{label}-{}.sqlite3", name.to_string_lossy(), uuid::Uuid::new_v4()));
+    let file = create_private(&backup).map_err(|e| schema_error(format!("no se pudo reservar copia de seguridad: {e}")))?;
     let result = (|| {
         conn.execute("VACUUM main INTO ?1", [backup.to_string_lossy().as_ref()])?;
         file.sync_all().map_err(|e| schema_error(format!("no se pudo sincronizar copia: {e}")))?;
@@ -112,7 +163,7 @@ fn backup_before_migration(conn: &Connection, path: &Path) -> rusqlite::Result<(
     backup_database_snapshot(conn, path, &format!("pre-v{SCHEMA_VERSION}"))
 }
 
-fn check_integrity(conn: &Connection) -> rusqlite::Result<()> {
+pub(crate) fn check_integrity(conn: &Connection) -> rusqlite::Result<()> {
     let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
     if integrity != "ok" { return Err(schema_error("integridad SQLite inválida; no se migró la base")); }
     if conn.prepare("PRAGMA foreign_key_check")?.exists([])? {

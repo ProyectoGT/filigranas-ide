@@ -69,9 +69,10 @@ mod macos_interaction {
     }
 }
 
+/// `Ok(None)` solo si el elemento no existe; un llavero bloqueado o ilegible es un error.
 #[cfg(target_os = "macos")]
-fn read_macos(service_name: &str) -> Option<String> {
-    let _interaction = macos_interaction::SilentAccess::acquire().ok()?;
+fn read_macos(service_name: &str) -> Result<Option<String>, String> {
+    let _interaction = macos_interaction::SilentAccess::acquire()?;
     use std::{ffi::c_void, ptr, slice};
     type Cf = *const c_void;
 
@@ -119,8 +120,11 @@ fn read_macos(service_name: &str) -> Option<String> {
         for cf in [query, service, account].into_iter().filter(|cf| !cf.is_null()) {
             CFRelease(cf);
         }
+        if status == -25300 {
+            return Ok(None);
+        }
         if status != 0 || data.is_null() {
-            return None;
+            return Err(format!("Keychain no pudo leer la credencial (OSStatus {status})"));
         }
         let len = CFDataGetLength(data);
         let key = if (1..=2048).contains(&len) {
@@ -129,12 +133,12 @@ fn read_macos(service_name: &str) -> Option<String> {
             None
         };
         CFRelease(data);
-        key
+        key.map(Some).ok_or_else(|| "Keychain devolvió una credencial ilegible".into())
     }
 }
 
 #[cfg(windows)]
-fn read_windows(service_name: &str) -> Option<String> {
+fn read_windows(service_name: &str) -> Result<Option<String>, String> {
     use std::{ffi::c_void, ptr, slice};
 
     // wincred.h CREDENTIALW, including FILETIME (two DWORDs).
@@ -165,7 +169,8 @@ fn read_windows(service_name: &str) -> Option<String> {
     // The OS vault UI stores its generic password as UTF-16LE bytes.
     unsafe {
         if CredReadW(target.as_ptr(), 1, 0, &mut credential) == 0 || credential.is_null() {
-            return None;
+            let error = std::io::Error::last_os_error().raw_os_error();
+            return if error == Some(1168) { Ok(None) } else { Err(format!("El Administrador de credenciales no respondió ({error:?})")) };
         }
         let entry = &*credential;
         let secret = if (2..=4096).contains(&entry.size) && !entry.blob.is_null() {
@@ -181,19 +186,21 @@ fn read_windows(service_name: &str) -> Option<String> {
             None
         };
         CredFree(credential.cast());
-        secret
+        secret.map(Some).ok_or_else(|| "El Administrador de credenciales devolvió una credencial ilegible".into())
     }
 }
 
 pub fn read() -> Option<String> { read_service(SERVICE) }
 
-pub(crate) fn read_service(service: &str) -> Option<String> {
+pub(crate) fn read_service(service: &str) -> Option<String> { try_read_service(service).ok().flatten() }
+
+pub(crate) fn try_read_service(service: &str) -> Result<Option<String>, String> {
     #[cfg(target_os = "macos")]
     { read_macos(service) }
     #[cfg(windows)]
     { read_windows(service) }
     #[cfg(not(any(target_os = "macos", windows)))]
-    { let _ = service; None }
+    { let _ = service; Err("Almacén seguro no disponible en esta plataforma".into()) }
 }
 
 /// No shell, environment variable, argument vector or database receives the key.
@@ -309,13 +316,13 @@ mod tests {
     #[ignore = "writes only a unique disposable Keychain item; never the personal credential"]
     fn real_keychain_roundtrip() {
         let service = format!("Filigranas P0 fixture {}",uuid::Uuid::new_v4());
-        assert!(read_macos(&service).is_none());
+        assert!(read_service(&service).is_none());
         write_macos::change(&service,Some("fixture-key-first")).unwrap();
-        let first = read_macos(&service);
+        let first = read_service(&service);
         write_macos::change(&service,Some("fixture-key-replaced")).unwrap();
-        let replaced = read_macos(&service);
+        let replaced = read_service(&service);
         write_macos::change(&service,None).unwrap();
-        let deleted = read_macos(&service);
+        let deleted = read_service(&service);
         assert!(first.as_deref()==Some("fixture-key-first"));
         assert!(replaced.as_deref()==Some("fixture-key-replaced"));
         assert!(deleted.is_none());

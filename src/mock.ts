@@ -553,6 +553,8 @@ mockIPC(
       }
       case 'remote_server_status':
         return { running: false, addr: null, connected: [] };
+      case 'legacy_credentials_status':
+        return { affected: [], pending: [] };
       case 'dokploy_instances_list':
       case 'dokploy_links_list':
       case 'dokploy_env_list':

@@ -19,8 +19,7 @@ use rusqlite::{params, Connection, OpenFlags};
 use sha2::{Digest, Sha256};
 
 use crate::db::{self, SCHEMA_VERSION};
-use crate::dokploy;
-use crate::integrations::{migrations, secrets};
+use crate::integrations::{legacy_credentials, migrations, secrets};
 use crate::studio;
 
 struct TestProfile(PathBuf);
@@ -176,7 +175,7 @@ fn capture_snapshot(conn: &Connection) -> ProfileSnapshot {
 
     let settings_hash = hash_query(
         "SELECT key || '=' || value FROM settings
-         WHERE key NOT IN ('dokploy.api_token', 'dokploy_api_token', 'dokploy.token', 'db.h4_schema_rev')
+         WHERE key NOT IN ('dokploy.api_token', 'dokploy_api_token', 'dokploy.token', 'cloudflare.api_token', 'db.h4_schema_rev')
            AND key NOT LIKE 'dokploy.token.%'
          ORDER BY key",
     );
@@ -674,11 +673,10 @@ fn v7_to_v8_studio_blob_extraction_dokploy_tokens_and_restore_to_v7() {
     assert_eq!(report_2.skipped_already_migrated, 3);
 
     // 3. Migración real de tokens heredados de Dokploy fuera de la transacción
-    let moved = dokploy::migrate_legacy_tokens(&conn).expect("migrar tokens heredados Dokploy");
-    assert_eq!(moved, 2);
+    let status = legacy_credentials::protect(&conn, &db_path).expect("proteger credenciales heredadas");
+    assert!(status.pending.is_empty(), "{:?}", status.pending);
     assert_eq!(db::get_setting(&conn, "dokploy.api_token").unwrap(), None);
     assert_eq!(db::get_setting(&conn, "dokploy.token.staging-eu").unwrap(), None);
-    assert_eq!(dokploy::migrate_legacy_tokens(&conn).unwrap(), 0, "migrate_legacy_tokens debe ser idempotente");
     assert_sqlite_healthy(&conn);
     drop(conn);
 
@@ -692,10 +690,7 @@ fn v7_to_v8_studio_blob_extraction_dokploy_tokens_and_restore_to_v7() {
     assert_eq!(user_version(&v7), 7);
     assert_sqlite_healthy(&v7);
     assert_eq!(capture_snapshot(&v7), before);
-    assert_eq!(
-        db::get_setting(&v7, "dokploy.api_token").unwrap().as_deref(),
-        Some("dk-synthetic-legacy-v7-default")
-    );
+    assert_eq!(db::get_setting(&v7, "dokploy.api_token").unwrap(), None, "la copia ya no guarda credenciales");
     let restored_png_1: Vec<u8> = v7
         .query_row("SELECT png FROM design_shots WHERE id = 1", [], |r| r.get(0))
         .unwrap();
@@ -731,7 +726,7 @@ fn migrate_external_v7_db_and_prepare_restore() {
     // 3. Extracción real de BLOBs de Studio y tokens heredados de Dokploy fuera de la transacción
     let extraction = studio::extract_legacy_blobs(&conn, &dir).expect("extraer BLOBs Studio en ensayo cruzado");
     assert_eq!(studio::count_oversized_blobs(&conn).unwrap(), 0);
-    let tokens_moved = dokploy::migrate_legacy_tokens(&conn).expect("migrar tokens Dokploy en ensayo cruzado");
+    let tokens_moved = legacy_credentials::protect(&conn, &db_path).expect("proteger credenciales en ensayo cruzado").affected.len();
     assert_sqlite_healthy(&conn);
     drop(conn);
 

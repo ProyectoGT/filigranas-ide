@@ -7,6 +7,7 @@
 #![allow(dead_code)]
 
 pub mod http;
+pub mod legacy_credentials;
 pub mod migrations;
 pub mod operations;
 pub mod secrets;
