@@ -263,7 +263,7 @@ Merge normal de `fe9a2a8` (#148) en `85eee80`, sin conflictos ni rebase.
 Perfil, credencial y microVM borrados. Capturas fuera de Git, en `%LOCALAPPDATA%/Filigranas-H4-evidence`: `h4-main-parada-nativa.png` y `h4-main-studio-nativo.png`.
 
 **Interfaz pendiente de H4, asignada al agente de interfaz** (contratos en `h4/CONTRATOS_UI.md`). El backend existe, pero ninguna pantalla lo usa:
-- **Studio:** solo lista nombres y URL. Faltan importar y ver imágenes, revisiones y artefactos. La vista previa HTML no se monta hasta pasar la sonda de macOS.
+- **Studio:** solo lista nombres y URL. Faltan importar y ver imágenes, revisiones y artefactos. La sonda de macOS ya pasó (3.17): la vista previa HTML puede montarse.
 - **Remote:** Ajustes solo muestra si el servidor está activo. Faltan arrancar y parar, invitar, emparejar, ver dispositivos, dar permisos por proyecto y revocar.
 - **Dokploy y Cloudflare:** no hay dónde introducir la conexión ni el token. Mientras tanto, los ensayos usan la utilidad de 3.17.
 - **Sandboxes:** solo «Comprobar entorno». Faltan crear, detener, exportar los cambios y eliminar; tras una parada, recuperar el trabajo solo es posible por IPC.
@@ -276,8 +276,9 @@ Perfil, credencial y microVM borrados. Capturas fuera de Git, en `%LOCALAPPDATA%
 - **Remote:** guion para dos equipos, probado en Windows por loopback (p95 de 2 ms, recuperación de 109 a 115 ms). **No certifica LAN.**
 - **Preparados sin ejecutar:** recorrido completo y turno real en `sbx`.
 - **[Hallazgo] La receta `entrega_integrada` no puede ejecutarse hoy con destinos reales:** exige las puertas de Jev abiertas y un turno de agente completado. El guion usa los comandos que lanzaría una persona; la receta sigue probada solo con destinos simulados.
+- **Suite de este lote (Windows 11):** `pnpm build` OK; `cargo test --locked` **590 correctas, 0 fallos, 27 ignoradas**; clippy sin avisos, también con `cert-tool`; `pnpm test` 189 correctas, 0 fallos y 1 omitida.
 - **CI de `a3a5176`:** macOS y dependencias en verde; Windows falló porque PowerShell tardó más de 10 s en una prueba de `containers.rs`. Ese plazo pasa a 60 s.
-- **macOS (runner `macos-15` de GitHub, no un Mac de usuario ni una LAN):** pendiente de la CI de este commit.
+- **macOS (runner `macos-15` de GitHub, no un Mac de usuario ni una LAN):** superados en `22f5236` la sonda de Studio en WKWebView (aislada, con control positivo y sin ejecutar IPC), el llavero en uno temporal, Remote por loopback, los permisos de archivo y la migración. La entrada oculta de tokens se comprueba en el mismo paso de la CI.
 
 ---
 

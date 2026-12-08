@@ -12,7 +12,7 @@ Usa siempre el perfil aislado `com.filigranas.ide.cert`; rechaza cualquier otro.
 | `abrir` | Abre la app con ese perfil | — |
 | `borrar` | Borra las credenciales y el perfil de ensayo | Probada en Windows |
 | `probar-tokens` | Autoprueba con tokens sintéticos; borra el perfil de ensayo al acabar | Probada en Windows |
-| `sonda` | Aislamiento de la vista previa de Studio | Superada en WebView2; macOS, en CI |
+| `sonda` | Aislamiento de la vista previa de Studio | Superada en WebView2 y en WKWebView (runner `macos-15`) |
 | `remote-host`, `remote-cliente` | Remote entre dos equipos | Superada en loopback |
 | `recorrido <config.json>` | Recorrido completo hasta DNS y vuelta atrás | Sin ejecutar: faltan staging y zona |
 | `turno-sbx` | Un turno real con Claude | **No ejecutar: gasto no autorizado** |

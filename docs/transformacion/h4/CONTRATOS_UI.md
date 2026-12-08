@@ -49,7 +49,7 @@ Sacado del código de `sesion/transformacion-h4`. Los envoltorios y tipos comple
 
 - **Pantallas y capturas** (`design`): `list`, `save`, `shots`, `import` (PNG en base64, hasta 4 MB), `image` (devuelve base64), `review`, `send`. Referencias: 2 MB cada una, 6 por pantalla y 4 por envío.
 - **Artefactos** (`studioArtifacts`): hasta 10 MB. Revisión: `draft`, `approved`, `changes_requested`, `discarded`.
-- **Vista previa HTML:** no la montes hasta que la sonda pase en macOS (estado en 3.17 del documento maestro). Cuando pase, usa el resultado sin cambios: `srcdoc = preview.htmlDocument`, `sandbox = preview.iframeSandbox` y `referrerpolicy="no-referrer"`. Nunca añadas `allow-same-origin`.
+- **Vista previa HTML:** la sonda de aislamiento pasa en WebView2 y WKWebView. Usa el resultado sin cambios: `srcdoc = preview.htmlDocument`, `sandbox = preview.iframeSandbox` y `referrerpolicy="no-referrer"`. Nunca añadas `allow-same-origin`.
 
 ## Parada y aprobaciones
 
