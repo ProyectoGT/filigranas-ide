@@ -11,6 +11,21 @@ use crate::{err, workspace, AppState, CmdResult};
 
 const SHELL_DIGEST: &str = "sha256:bb486f6e1e1b382d1b9c9a2175fed4df5c391c0d81695528a43e9a4ed7309f94";
 const SHELL_KIT: &str = "docker.io/sbx/shell@sha256:bb486f6e1e1b382d1b9c9a2175fed4df5c391c0d81695528a43e9a4ed7309f94";
+const CLAUDE_DIGEST: &str = "sha256:04dfe240128ef4c44b2daf3f77934c4f6b11f466adaae5c31649a85a921a3e73";
+const CLAUDE_KIT: &str = "docker.io/sbx/claude@sha256:04dfe240128ef4c44b2daf3f77934c4f6b11f466adaae5c31649a85a921a3e73";
+const CLAUDE_ALLOWED_HOST: &str = "api.anthropic.com:443";
+/// Hosts extra aprovisionados por el kit oficial `claude` que se bloquean para dejar solo la API de Anthropic.
+const CLAUDE_DENIED_KIT_HOSTS: [&str; 7] = [
+    "platform.claude.com:443",
+    "downloads.claude.ai:443",
+    "claude.com:443",
+    "mcp-proxy.anthropic.com:443",
+    "bridge.claudeusercontent.com:443",
+    "deb.debian.org:80",
+    "dhi.io:80",
+];
+const MAX_DIFF_FILES: usize = 500;
+const MAX_DIFF_BYTES: usize = 8 * 1024 * 1024;
 
 /// Patrones prohibidos en la exportación/montaje al sandbox (SB-02..03).
 const FORBIDDEN_MOUNT_SUBSTRINGS: [&str; 6] = [
@@ -62,6 +77,14 @@ pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
            ON sandbox_ownership(host_id, project, workspace_id) WHERE retired = 0;
          CREATE UNIQUE INDEX IF NOT EXISTS sandbox_owned_session
            ON sandbox_ownership(session_id) WHERE retired = 0 AND session_id IS NOT NULL;",
+    )?;
+    crate::db::add_columns(
+        conn,
+        "sandbox_ownership",
+        &[
+            ("provider", "TEXT NOT NULL DEFAULT 'shell'"),
+            ("guest_base_sha", "TEXT NOT NULL DEFAULT ''"),
+        ],
     )
 }
 
@@ -91,6 +114,7 @@ pub struct SandboxEnvironment {
     pub operation: Option<String>,
     pub requires_reconciliation: bool,
     pub execution_verified: bool,
+    pub provider: String,
 }
 
 #[derive(Deserialize, Debug)]
@@ -99,6 +123,8 @@ pub struct CreateSandboxInput {
     pub project: String,
     pub workspace_id: String,
     pub mounts: Option<Vec<String>>,
+    #[serde(default)]
+    pub provider: Option<String>,
 }
 
 struct StagedRevision(std::path::PathBuf, Vec<(String, bool)>);
@@ -349,7 +375,16 @@ pub fn validate_sandbox_mount(raw_path: &str) -> CmdResult<()> {
     Ok(())
 }
 
+fn normalize_provider(raw: Option<&str>) -> CmdResult<&'static str> {
+    match raw.map(str::trim).filter(|s| !s.is_empty()) {
+        None | Some("shell") => Ok("shell"),
+        Some("claude") => Ok("claude"),
+        Some(other) => Err(format!("sandbox_provider_unsupported: proveedor '{other}' no certificado dentro de sbx")),
+    }
+}
+
 /// Registra un entorno de sandbox únicamente si el backend `sbx` está disponible y verificado (SB-01).
+#[cfg(test)]
 pub fn register_sandbox(
     conn: &Connection,
     diag: &SandboxDiagnostics,
@@ -358,6 +393,19 @@ pub fn register_sandbox(
     workspace_id: &str,
     mounts: &[String],
 ) -> CmdResult<SandboxEnvironment> {
+    register_sandbox_for_provider(conn, diag, host_id, project, workspace_id, mounts, "shell")
+}
+
+pub fn register_sandbox_for_provider(
+    conn: &Connection,
+    diag: &SandboxDiagnostics,
+    host_id: &str,
+    project: &str,
+    workspace_id: &str,
+    mounts: &[String],
+    provider: &str,
+) -> CmdResult<SandboxEnvironment> {
+    let provider = normalize_provider(Some(provider))?;
     if crate::automation::is_global_paused(conn)? { return Err("automation_global_paused".into()); }
     if !diag.available || diag.backend != Some("sbx") {
         return Err(format!(
@@ -383,14 +431,15 @@ pub fn register_sandbox(
         params![runtime_id, host_id, project, ws],
     )
     .map_err(err)?;
-    tx.execute("INSERT INTO sandbox_ownership(runtime_id, host_id, project, workspace_id, operation)
-        VALUES(?1, ?2, ?3, ?4, 'create')", params![runtime_id, host_id, project, ws]).map_err(err)?;
+    tx.execute("INSERT INTO sandbox_ownership(runtime_id, host_id, project, workspace_id, operation, provider)
+        VALUES(?1, ?2, ?3, ?4, 'create', ?5)", params![runtime_id, host_id, project, ws, provider]).map_err(err)?;
     tx.commit().map_err(err)?;
     conn.query_row(
         "SELECT runtime_id, host_id, project, workspace_id, backend, status, created_at, updated_at,
          (SELECT operation FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),
          COALESCE((SELECT uncertain FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),1),
-         COALESCE((SELECT policy_verified FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),0)
+         COALESCE((SELECT policy_verified FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),0),
+         COALESCE((SELECT provider FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),'shell')
          FROM sandbox_environments e WHERE runtime_id = ?1",
         [&runtime_id],
         |r| {
@@ -406,6 +455,7 @@ pub fn register_sandbox(
                 operation: r.get(8)?,
                 requires_reconciliation: r.get(9)?,
                 execution_verified: r.get(10)?,
+                provider: r.get(11)?,
             })
         },
     )
@@ -418,7 +468,8 @@ pub fn list_sandboxes(conn: &Connection, project: Option<&str>) -> CmdResult<Vec
             "SELECT runtime_id, host_id, project, workspace_id, backend, status, created_at, updated_at,
              (SELECT operation FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),
              COALESCE((SELECT uncertain FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),1),
-             COALESCE((SELECT policy_verified FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),0)
+             COALESCE((SELECT policy_verified FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),0),
+             COALESCE((SELECT provider FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),'shell')
              FROM sandbox_environments e
              WHERE (?1 IS NULL OR project = ?1)
              ORDER BY updated_at DESC",
@@ -438,6 +489,7 @@ pub fn list_sandboxes(conn: &Connection, project: Option<&str>) -> CmdResult<Vec
                 operation: r.get(8)?,
                 requires_reconciliation: r.get(9)?,
                 execution_verified: r.get(10)?,
+                provider: r.get(11)?,
             })
         })
         .map_err(err)?
@@ -453,7 +505,9 @@ pub struct VerifiedSandboxRuntime {
     pub workspace_id: String,
     pub guest_checkout: String,
     pub base_sha: String,
+    pub guest_base_sha: String,
     pub external_id: String,
+    pub provider: String,
 }
 
 /// Bind only an existing task/session relationship, in the same project and workspace.
@@ -482,7 +536,7 @@ pub fn bind_runtime(conn: &Connection, runtime_id: &str, project: &str, task_id:
 pub fn verified_runtime(conn: &Connection, project: &str, task_id: i64, session_id: i64) -> CmdResult<VerifiedSandboxRuntime> {
     if crate::automation::is_global_paused(conn)? { return Err("automation_global_paused".into()); }
     let host = crate::db::host_id(conn).map_err(err)?;
-    conn.query_row("SELECT o.runtime_id, o.workspace_id, o.guest_checkout, o.base_sha, o.external_id
+    conn.query_row("SELECT o.runtime_id, o.workspace_id, o.guest_checkout, o.base_sha, o.guest_base_sha, o.external_id, o.provider
         FROM sandbox_ownership o JOIN sandbox_environments e USING(runtime_id)
         JOIN tasks t ON t.id=o.task_id JOIN task_sessions ts ON ts.task_id=t.id AND ts.session_id=o.session_id
         JOIN sessions s ON s.id=o.session_id
@@ -495,27 +549,68 @@ pub fn verified_runtime(conn: &Connection, project: &str, task_id: i64, session_
         AND o.retired=0 AND e.status IN ('created','running','stopped') AND e.backend='sbx'
         AND length(o.base_sha)=40 AND o.checked_at BETWEEN unixepoch()-30 AND unixepoch()",
         params![project, task_id, session_id, host], |r| Ok(VerifiedSandboxRuntime {
-            runtime_id: r.get(0)?, workspace_id: r.get(1)?, guest_checkout: r.get(2)?, base_sha: r.get(3)?, external_id: r.get(4)?,
+            runtime_id: r.get(0)?, workspace_id: r.get(1)?, guest_checkout: r.get(2)?, base_sha: r.get(3)?,
+            guest_base_sha: r.get(4)?, external_id: r.get(5)?, provider: r.get(6)?,
         })).optional().map_err(err)?.ok_or_else(|| "sandbox_runtime_unverified: verificar politica, revision, vinculo y estado vivo".into())
+}
+
+/// Contrato H4.7 ↔ H4.1: exige un runtime `sbx` de proveedor `claude`, vinculado al encargo y fresco (<=30 s).
+#[allow(dead_code)] // Consumido por `admission::verified_sandbox` al conectar H4.7.
+pub fn verified_runtime_for_encargo(conn: &Connection, encargo_id: i64) -> CmdResult<VerifiedSandboxRuntime> {
+    if crate::automation::is_global_paused(conn)? { return Err("automation_global_paused".into()); }
+    let host = crate::db::host_id(conn).map_err(err)?;
+    let row: Option<(String, i64, i64)> = conn
+        .query_row(
+            "SELECT e.project, e.task_id, o.session_id
+             FROM engineering_envelopes e
+             JOIN sandbox_ownership o ON o.project = e.project AND o.task_id = e.task_id
+             WHERE e.id = ?1 AND e.isolation_mode = 'sandbox'
+               AND o.host_id = ?2 AND o.retired = 0 AND o.revoked = 0
+               AND o.session_id IS NOT NULL AND o.provider = 'claude'
+             ORDER BY o.checked_at DESC LIMIT 1",
+            params![encargo_id, host],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(err)?;
+    let Some((project, task_id, session_id)) = row else {
+        return Err("sandbox_requerido: el encargo no tiene un runtime `sbx` (claude) vinculado y verificado".into());
+    };
+    let rt = verified_runtime(conn, &project, task_id, session_id)?;
+    if rt.provider != "claude" {
+        return Err("sandbox_provider_unsupported: solo se admite proveedor claude dentro de sbx".into());
+    }
+    Ok(rt)
+}
+
+/// Indica si el último Encargo de la tarea exige aislamiento `sandbox`.
+pub fn task_requires_sandbox(conn: &Connection, task_id: i64) -> CmdResult<bool> {
+    let isolation: Option<String> = conn
+        .query_row(
+            "SELECT isolation_mode FROM engineering_envelopes WHERE task_id = ?1 ORDER BY id DESC LIMIT 1",
+            [task_id],
+            |r| r.get(0),
+        )
+        .optional()
+        .map_err(err)?;
+    Ok(isolation.as_deref() == Some("sandbox"))
 }
 
 /// No Connection: never hold SQLite during an external capability check.
 pub fn probe_runtime(runtime: &VerifiedSandboxRuntime) -> CmdResult<()> {
     validate_runtime_id(&runtime.runtime_id)?;
+    let provider = normalize_provider(Some(&runtime.provider))?;
     let diag = detect_host_sandbox();
     if !diag.available { return Err(format!("sandbox_backend_unavailable: {}", diag.reason)); }
     let inspected = sbx_json(&["inspect", &runtime.runtime_id, "--json"])?;
-    let external = validate_inspection(&runtime.runtime_id, &inspected)?;
+    let external = validate_inspection_for_provider(&runtime.runtime_id, &inspected, provider)?;
     if external != runtime.external_id { return Err("sandbox_identity_changed".into()); }
     let policy = sbx_json(&["policy", "ls", &runtime.runtime_id, "--json"])?;
-    validate_network_policy(&runtime.runtime_id, &policy)?;
+    validate_network_policy_for_provider(&runtime.runtime_id, &policy, provider)?;
     let ports = sbx_json(&["port", "ls", &runtime.runtime_id, "--json"])?;
     if !ports.as_array().is_some_and(Vec::is_empty) { return Err("sandbox_published_ports_forbidden".into()); }
     let secrets = sbx_json(&["secret", "ls", "--json"])?;
-    if !["secrets", "custom_secrets", "shadowed_services"].iter().all(|key| secrets[*key].as_array().is_some_and(Vec::is_empty))
-        || secrets["env_only_count"].as_u64() != Some(0) {
-        return Err("sandbox_automatic_credentials_forbidden".into());
-    }
+    validate_secrets_for_provider(&runtime.runtime_id, &secrets, provider)?;
     Ok(())
 }
 
@@ -526,14 +621,24 @@ fn sbx_json(args: &[&str]) -> CmdResult<serde_json::Value> {
     serde_json::from_str(&raw).map_err(|_| "sandbox_unknown_json_schema".into())
 }
 
+#[cfg(test)]
+fn validate_inspection(name: &str, value: &serde_json::Value) -> CmdResult<String> {
+    validate_inspection_for_provider(name, value, "shell")
+}
+
 /// Schema observed on the real signed sbx v0.55.0 Windows runtime. Unknown versions
 /// or missing isolation fields fail closed instead of silently adopting new defaults.
-fn validate_inspection(name: &str, value: &serde_json::Value) -> CmdResult<String> {
+fn validate_inspection_for_provider(name: &str, value: &serde_json::Value, provider: &str) -> CmdResult<String> {
+    let (expected_agent, expected_digest, expected_kit) = match provider {
+        "shell" => ("shell", SHELL_DIGEST, SHELL_KIT),
+        "claude" => ("claude", CLAUDE_DIGEST, CLAUDE_KIT),
+        _ => return Err("sandbox_provider_unsupported".into()),
+    };
     let empty = |key| value[key].as_array().is_some_and(Vec::is_empty);
     if value["name"].as_str() != Some(name)
         || value["created_version"].as_str() != Some("v0.55.0") || value["daemon_version"].as_str() != Some("v0.55.0")
-        || value["agent"].as_str() != Some("shell") || value["image_digest"].as_str() != Some(SHELL_DIGEST)
-        || value["kits"].as_array().is_none_or(|kits| kits.len()!=1 || kits[0].as_str()!=Some(SHELL_KIT))
+        || value["agent"].as_str() != Some(expected_agent) || value["image_digest"].as_str() != Some(expected_digest)
+        || value["kits"].as_array().is_none_or(|kits| kits.len()!=1 || kits[0].as_str()!=Some(expected_kit))
         || value["cpus"].as_u64() != Some(2) || value["memory"].as_str() != Some("2g")
         || value["network"].as_str() != Some(name) || value["mcp_mode"].as_str() != Some("static")
         || !["mcp_servers", "runtime_mounts", "host_mounts"].iter().all(|key| empty(*key))
@@ -545,15 +650,128 @@ fn validate_inspection(name: &str, value: &serde_json::Value) -> CmdResult<Strin
     Ok(id.into())
 }
 
+#[cfg(test)]
 fn validate_network_policy(name: &str, value: &serde_json::Value) -> CmdResult<()> {
+    validate_network_policy_for_provider(name, value, "shell")
+}
+
+fn validate_network_policy_for_provider(name: &str, value: &serde_json::Value, provider: &str) -> CmdResult<()> {
     let rules = value["rules"].as_array().ok_or("sandbox_network_schema_unknown")?;
-    let denied = rules.iter().any(|rule| rule["scope"].as_str() == Some(&format!("sandbox:{name}"))
-        && rule["sandbox_id"].as_str() == Some(name) && rule["resource_type"].as_str() == Some("network")
-        && rule["decision"].as_str() == Some("deny") && rule["status"].as_str() == Some("active")
-        && rule["resources"].as_array().is_some_and(|resources| resources.iter().any(|resource| resource == "**"))
-        && rule["actions"].as_array().is_some_and(|actions| ["net:connect:tcp", "net:connect:udp"].iter()
-                .all(|action| actions.iter().any(|value| value.as_str() == Some(*action)))));
-    if !denied { return Err("sandbox_network_not_deny_all".into()); }
+    let scope_name = format!("sandbox:{name}");
+    if provider == "shell" {
+        let denied = rules.iter().any(|rule| rule["scope"].as_str() == Some(scope_name.as_str())
+            && rule["sandbox_id"].as_str() == Some(name) && rule["resource_type"].as_str() == Some("network")
+            && rule["decision"].as_str() == Some("deny") && rule["status"].as_str() == Some("active")
+            && rule["resources"].as_array().is_some_and(|resources| resources.iter().any(|resource| resource == "**"))
+            && rule["actions"].as_array().is_some_and(|actions| ["net:connect:tcp", "net:connect:udp"].iter()
+                    .all(|action| actions.iter().any(|value| value.as_str() == Some(*action)))));
+        if !denied { return Err("sandbox_network_not_deny_all".into()); }
+        return Ok(());
+    }
+    if provider != "claude" {
+        return Err("sandbox_provider_unsupported".into());
+    }
+    // Para `claude`: politica global deny-all sin allow globales, todos los hosts extra del kit denegados
+    // en el ambito del sandbox, y ningun allow fuera de `api.anthropic.com:443` (solo TCP).
+    let global_deny = rules.iter().any(|rule| {
+        rule["scope"].as_str() == Some("global")
+            && rule["resource_type"].as_str() == Some("network")
+            && rule["decision"].as_str() == Some("deny")
+            && rule["status"].as_str() == Some("active")
+            && rule["resources"].as_array().is_some_and(|r| r.iter().any(|v| v == "**"))
+            && rule["actions"].as_array().is_some_and(|a| {
+                ["net:connect:tcp", "net:connect:udp"].iter().all(|act| a.iter().any(|v| v.as_str() == Some(*act)))
+            })
+    });
+    if !global_deny {
+        return Err("sandbox_network_global_not_deny_all".into());
+    }
+    let has_global_allow = rules.iter().any(|rule| {
+        rule["scope"].as_str() == Some("global")
+            && rule["resource_type"].as_str() == Some("network")
+            && rule["decision"].as_str() == Some("allow")
+            && rule["status"].as_str() == Some("active")
+    });
+    if has_global_allow {
+        return Err("sandbox_network_global_allow_forbidden".into());
+    }
+    for extra_host in CLAUDE_DENIED_KIT_HOSTS {
+        let host_denied = rules.iter().any(|rule| {
+            rule["scope"].as_str() == Some(scope_name.as_str())
+                && rule["sandbox_id"].as_str() == Some(name)
+                && rule["resource_type"].as_str() == Some("network")
+                && rule["decision"].as_str() == Some("deny")
+                && rule["status"].as_str() == Some("active")
+                && rule["resources"].as_array().is_some_and(|r| r.iter().any(|v| v.as_str() == Some(extra_host)))
+                && rule["actions"].as_array().is_some_and(|a| a.iter().any(|v| v.as_str() == Some("net:connect:tcp")))
+        });
+        if !host_denied {
+            return Err(format!("sandbox_network_kit_host_not_denied: {extra_host}"));
+        }
+    }
+    let mut anthropic_allowed = false;
+    for rule in rules {
+        if rule["resource_type"].as_str() != Some("network")
+            || rule["decision"].as_str() != Some("allow")
+            || rule["status"].as_str() != Some("active")
+        {
+            continue;
+        }
+        if rule["scope"].as_str() != Some(scope_name.as_str()) || rule["sandbox_id"].as_str() != Some(name) {
+            return Err("sandbox_network_unexpected_allow_scope".into());
+        }
+        let actions = rule["actions"].as_array().ok_or("sandbox_network_schema_unknown")?;
+        if actions.iter().any(|a| a.as_str() != Some("net:connect:tcp")) {
+            return Err("sandbox_network_udp_allow_forbidden".into());
+        }
+        let resources = rule["resources"].as_array().ok_or("sandbox_network_schema_unknown")?;
+        let is_kit_rule = rule["name"].as_str() == Some(&format!("kit:{name}"))
+            && rule["editable"].as_bool() == Some(false);
+        for res in resources {
+            let Some(host) = res.as_str() else { return Err("sandbox_network_schema_unknown".into()); };
+            if host == CLAUDE_ALLOWED_HOST {
+                anthropic_allowed = true;
+            } else if !(is_kit_rule && CLAUDE_DENIED_KIT_HOSTS.contains(&host)) {
+                return Err(format!("sandbox_network_host_not_allowed: {host}"));
+            }
+        }
+    }
+    if !anthropic_allowed {
+        return Err("sandbox_network_provider_host_missing".into());
+    }
+    Ok(())
+}
+
+fn validate_secrets_for_provider(name: &str, secrets: &serde_json::Value, provider: &str) -> CmdResult<()> {
+    if secrets["env_only_count"].as_u64() != Some(0)
+        || !secrets["custom_secrets"].as_array().is_some_and(Vec::is_empty)
+        || !secrets["shadowed_services"].as_array().is_some_and(Vec::is_empty)
+    {
+        return Err("sandbox_automatic_credentials_forbidden".into());
+    }
+    let list = secrets["secrets"].as_array().ok_or("sandbox_secrets_schema_unknown")?;
+    if provider == "shell" {
+        if !list.is_empty() {
+            return Err("sandbox_automatic_credentials_forbidden".into());
+        }
+        return Ok(());
+    }
+    if provider != "claude" {
+        return Err("sandbox_provider_unsupported".into());
+    }
+    // Solo se admiten secretos proxy del servicio `anthropic` (nunca github, openai u otros),
+    // y si estan acotados por sandbox deben pertenecer a este runtime o al ambito global del proxy.
+    for entry in list {
+        let service = entry["service"].as_str().or_else(|| entry["name"].as_str()).unwrap_or("");
+        if service != "anthropic" {
+            return Err(format!("sandbox_unexpected_secret_service: {service}"));
+        }
+        if let Some(sbx) = entry["sandbox"].as_str().filter(|s| !s.is_empty()) {
+            if sbx != name {
+                continue;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -650,10 +868,84 @@ fn run_sbx(sbx_bin: &str, args: &[String]) -> CmdResult<(i32, String, String)> {
 
 /// Official CLI contract: create is mountless unless paths are explicitly passed.
 /// Host exports require a separate sanitized transfer; readonly is not confidentiality.
-fn build_create_args(runtime_id: &str, _project: &str, _mounts: &[String]) -> Vec<String> {
-    ["--no-input", "create", "--no-progress", "--name", runtime_id,
+#[cfg(test)]
+fn build_create_args(runtime_id: &str, project: &str, mounts: &[String]) -> Vec<String> {
+    build_create_args_for_provider(runtime_id, project, mounts, "shell")
+}
+
+fn build_create_args_for_provider(runtime_id: &str, _project: &str, _mounts: &[String], provider: &str) -> Vec<String> {
+    let mut args: Vec<String> = [
+        "--no-input", "create", "--no-progress", "--name", runtime_id,
         "--cpus", "2", "--memory", "2g", "--skills", "off", "--static-mcp", "none",
-        "--deny-network", "**", SHELL_KIT].into_iter().map(str::to_string).collect()
+    ]
+    .into_iter()
+    .map(str::to_string)
+    .collect();
+    if provider == "claude" {
+        for host in CLAUDE_DENIED_KIT_HOSTS {
+            args.push("--deny-network".into());
+            args.push(host.into());
+        }
+        args.push(CLAUDE_KIT.into());
+    } else {
+        args.push("--deny-network".into());
+        args.push("**".into());
+        args.push(SHELL_KIT.into());
+    }
+    args
+}
+
+/// Construye el comando `sbx exec -i` para ejecutar Claude Code dentro de la microVM vinculada.
+/// Nunca hereda credenciales del host; usa exclusivamente el proxy de secretos de `sbx`.
+pub fn claude_exec_command(runtime: &VerifiedSandboxRuntime, claude_args: &[String]) -> CmdResult<std::process::Command> {
+    if runtime.provider != "claude" {
+        return Err("sandbox_provider_unsupported: el runtime no corresponde al kit claude".into());
+    }
+    validate_runtime_id(&runtime.runtime_id)?;
+    let guest = runtime.guest_checkout.trim();
+    if !guest.starts_with("/home/agent/") || guest.contains("..") || guest.bytes().any(|b| b < 0x20 || b == 0x7f) {
+        return Err("sandbox_guest_checkout_invalid".into());
+    }
+    let mut cmd = crate::cli::command(crate::cli::resolve("sbx"));
+    cmd.args(["--no-input", "exec", "-i", "--workdir", guest, "--", &runtime.runtime_id, "claude"]);
+    cmd.args(claude_args);
+    if let Some(path) = crate::cli::login_path() {
+        cmd.env("PATH", path);
+    }
+    for key in [
+        "DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH",
+        "SSH_AUTH_SOCK", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN",
+        "CLAUDE_CONFIG_DIR",
+    ] {
+        cmd.env_remove(key);
+    }
+    Ok(cmd)
+}
+
+/// Termina el agente dentro de la microVM y detiene la microVM propia tras verificar su UUID externo.
+/// Garantiza que cerrar o cancelar una sesión nunca deje un proceso consumiendo red o cuota en la VM.
+pub fn terminate_sandbox_agent(runtime_id: &str, external_id: &str) -> CmdResult<()> {
+    let rid = validate_runtime_id(runtime_id)?;
+    uuid::Uuid::parse_str(external_id).map_err(|_| "sandbox_external_id_invalid".to_string())?;
+    verify_external_identity(&rid, external_id)?;
+    let _ = run_sbx_with_timeout(
+        "sbx",
+        &[
+            "--no-input".into(), "exec".into(), "--".into(), rid.clone(),
+            "sh".into(), "-c".into(),
+            "pkill -TERM -x claude 2>/dev/null || true; sleep 0.2; pkill -KILL -x claude 2>/dev/null || true".into(),
+        ],
+        Duration::from_secs(10),
+    );
+    let (code, _, _) = run_sbx_with_timeout(
+        "sbx",
+        &["--no-input".into(), "stop".into(), rid],
+        Duration::from_secs(30),
+    )?;
+    if code != 0 {
+        return Err("sbx_stop_failed: reconciliacion requerida".into());
+    }
+    Ok(())
 }
 
 fn execution_binding(conn: &Connection, runtime_id: &str) -> CmdResult<VerifiedSandboxRuntime> {
@@ -733,13 +1025,17 @@ fn authorize_removal(conn: &Connection, rid: &str, discard_unexported: bool) -> 
 pub async fn sandbox_remove(app: AppHandle, runtime_id: String, discard_unexported: Option<bool>) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let rid = validate_runtime_id(&runtime_id)?;
-        let external_id = {
+        let (external_id, provider) = {
             let state = app.state::<AppState>();
             let conn = state.db.lock().map_err(err)?;
             authorize_removal(&conn, &rid, discard_unexported.unwrap_or(false))?;
-            owned_external_id(&conn, &rid)?
+            let provider: String = conn.query_row("SELECT provider FROM sandbox_ownership WHERE runtime_id=?1", [&rid], |r| r.get(0)).map_err(err)?;
+            (owned_external_id(&conn, &rid)?, provider)
         };
         verify_external_identity(&rid, &external_id)?;
+        if provider == "claude" {
+            let _ = run_sbx("sbx", &["--no-input".into(), "secret".into(), "rm".into(), "anthropic".into(), "--sandbox".into(), rid.clone()]);
+        }
         let (code, _, _) = run_sbx("sbx", &["--no-input".into(), "rm".into(), "--force".into(), rid.clone()])?;
         if code != 0 { return Err("sbx_rm_failed: reconciliacion requerida".into()); }
         // rm may return success while deletion is still in progress. Never infer absence.
@@ -769,10 +1065,11 @@ pub async fn sandbox_bind(app: AppHandle, runtime_id: String, project: String, t
             let conn = state.db.lock().map_err(err)?;
             owned(&conn, &runtime_id)?;
             let project = workspace::project_path(&conn, &project)?;
-            let candidate = conn.query_row("SELECT runtime_id, workspace_id, guest_checkout, base_sha, external_id FROM sandbox_ownership
+            let candidate = conn.query_row("SELECT runtime_id, workspace_id, guest_checkout, base_sha, guest_base_sha, external_id, provider FROM sandbox_ownership
                 WHERE runtime_id=?1 AND project=?2 AND retired=0 AND uncertain=0 AND operation IS NULL AND revoked=0",
                 params![runtime_id, project], |r| Ok(VerifiedSandboxRuntime {
-                    runtime_id: r.get(0)?, workspace_id: r.get(1)?, guest_checkout: r.get(2)?, base_sha: r.get(3)?, external_id: r.get(4)?,
+                    runtime_id: r.get(0)?, workspace_id: r.get(1)?, guest_checkout: r.get(2)?, base_sha: r.get(3)?,
+                    guest_base_sha: r.get(4)?, external_id: r.get(5)?, provider: r.get(6)?,
                 })).map_err(err)?;
             (project, candidate)
         };
@@ -804,10 +1101,11 @@ pub async fn sandbox_reconcile(app: AppHandle, runtime_id: String) -> CmdResult<
             if reconcile_absence(&conn, &rid, &names)? {
                 return Ok(SandboxReconciliation { runtime_id:rid, present:false, execution_blocked:true, reason:"sandbox_removed".into() });
             }
-            conn.query_row("SELECT runtime_id, workspace_id, guest_checkout, base_sha, external_id
+            conn.query_row("SELECT runtime_id, workspace_id, guest_checkout, base_sha, guest_base_sha, external_id, provider
                 FROM sandbox_ownership WHERE runtime_id=?1 AND retired=0 AND revoked=0
                 AND uncertain=0 AND operation IS NULL AND length(base_sha)=40", [&rid], |r| Ok(VerifiedSandboxRuntime {
-                    runtime_id:r.get(0)?,workspace_id:r.get(1)?,guest_checkout:r.get(2)?,base_sha:r.get(3)?,external_id:r.get(4)?,
+                    runtime_id:r.get(0)?,workspace_id:r.get(1)?,guest_checkout:r.get(2)?,base_sha:r.get(3)?,
+                    guest_base_sha:r.get(4)?,external_id:r.get(5)?,provider:r.get(6)?,
                 })).optional().map_err(err)?
         };
         let verified = candidate.as_ref().is_some_and(|candidate| probe_runtime(candidate).is_ok());
@@ -859,6 +1157,7 @@ pub fn resolve_workspace_checkout(conn: &Connection, project: &str, workspace_id
 #[tauri::command]
 pub async fn sandbox_create(app: AppHandle, input: CreateSandboxInput) -> CmdResult<SandboxEnvironment> {
     tauri::async_runtime::spawn_blocking(move || {
+        let provider = normalize_provider(input.provider.as_deref())?;
         let diag = detect_host_sandbox();
         let mounts = input.mounts.unwrap_or_default();
         // 1. Reserva breve en SQLite resolviendo el checkout real del workspace; el lock se libera ANTES de lanzar `sbx`.
@@ -872,7 +1171,7 @@ pub async fn sandbox_create(app: AppHandle, input: CreateSandboxInput) -> CmdRes
             let base_sha: String = conn.query_row("SELECT base_commit FROM work_sessions WHERE id=?1 AND project=?2 AND state!='finished'",
                 params![ws_id, project], |r| r.get(0)).map_err(err)?;
             let host_id = crate::db::host_id(&conn).map_err(err)?;
-            let env = register_sandbox(&conn, &diag, &host_id, &project, &format!("ws:{ws_id}"), &mounts)?;
+            let env = register_sandbox_for_provider(&conn, &diag, &host_id, &project, &format!("ws:{ws_id}"), &mounts, provider)?;
             (env, checkout, base_sha)
         };
         let staged = match stage_revision(Path::new(&checkout), &base_sha) {
@@ -886,20 +1185,20 @@ pub async fn sandbox_create(app: AppHandle, input: CreateSandboxInput) -> CmdRes
             }
         };
         // 2. Ejecución externa con timeout acotado sobre el checkout real del workspace SIN retener el lock SQLite.
-        let args = build_create_args(&env.runtime_id, &checkout, &mounts);
+        let args = build_create_args_for_provider(&env.runtime_id, &checkout, &mounts, provider);
         let outcome = run_sbx_with_timeout("sbx", &args, Duration::from_secs(300));
         if matches!(outcome, Ok((0, _, _))) {
             ensure_preparation_allowed(&app, &env.runtime_id)?;
             let guest = format!("/home/agent/{}", staged.0.file_name().ok_or("sandbox_export_name")?.to_string_lossy());
             let inspected = sbx_json(&["inspect", &env.runtime_id, "--json"])?;
-            let external_id = validate_inspection(&env.runtime_id, &inspected)?;
+            let external_id = validate_inspection_for_provider(&env.runtime_id, &inspected, provider)?;
             {
                 let state = app.state::<AppState>();
                 let conn = state.db.lock().map_err(err)?;
                 conn.execute("UPDATE sandbox_ownership SET external_id=?2 WHERE runtime_id=?1", params![env.runtime_id, external_id]).map_err(err)?;
             }
             probe_runtime(&VerifiedSandboxRuntime { runtime_id: env.runtime_id.clone(), workspace_id: env.workspace_id.clone(),
-                guest_checkout: guest.clone(), base_sha: base_sha.clone(), external_id })?;
+                guest_checkout: guest.clone(), base_sha: base_sha.clone(), guest_base_sha: String::new(), external_id, provider: provider.into() })?;
             ensure_preparation_allowed(&app, &env.runtime_id)?;
             let (code, _, _) = run_sbx("sbx", &["--no-input".into(), "cp".into(), staged.0.to_string_lossy().into_owned(), format!("{}:{guest}", env.runtime_id)])?;
             if code != 0 { return Err("sandbox_import_failed: conservar entorno y reconciliar".into()); }
@@ -909,10 +1208,16 @@ pub async fn sandbox_create(app: AppHandle, input: CreateSandboxInput) -> CmdRes
             let (code, _, _) = run_sbx("sbx", &["--no-input".into(), "exec".into(), "--workdir".into(), guest.clone(),
                 "--".into(), env.runtime_id.clone(), "sha256sum".into(), "-c".into(), ".filigranas-manifest".into()])?;
             if code != 0 { return Err("sandbox_import_hash_mismatch".into()); }
+            let guest_base_sha = if provider == "claude" {
+                ensure_preparation_allowed(&app, &env.runtime_id)?;
+                init_guest_git_baseline(&env.runtime_id, &guest)?
+            } else {
+                String::new()
+            };
             let state = app.state::<AppState>();
             let conn = state.db.lock().map_err(err)?;
-            conn.execute("UPDATE sandbox_ownership SET base_sha=?2, guest_checkout=?3 WHERE runtime_id=?1",
-                params![env.runtime_id, base_sha, guest]).map_err(err)?;
+            conn.execute("UPDATE sandbox_ownership SET base_sha=?2, guest_checkout=?3, guest_base_sha=?4 WHERE runtime_id=?1",
+                params![env.runtime_id, base_sha, guest, guest_base_sha]).map_err(err)?;
         }
         // 3. Actualización breve del estado resultante en SQLite.
         let state = app.state::<AppState>();
@@ -941,6 +1246,283 @@ pub async fn sandbox_create(app: AppHandle, input: CreateSandboxInput) -> CmdRes
     })
     .await
     .map_err(err)?
+}
+
+/// Crea un repositorio Git efímero con un único commit sintético (sin historial ni remotos del host)
+/// y devuelve su SHA inmutable para poder extraer un diff completo incluso si el agente crea commits.
+fn init_guest_git_baseline(rid: &str, guest: &str) -> CmdResult<String> {
+    let script = "rm -f .filigranas-manifest \
+        && git -c core.hooksPath= -c core.fsmonitor=false init -q \
+        && git -c core.hooksPath= -c core.fsmonitor=false config user.name Filigranas \
+        && git -c core.hooksPath= -c core.fsmonitor=false config user.email filigranas@local \
+        && git -c core.hooksPath= -c core.fsmonitor=false add -A \
+        && git -c core.hooksPath= -c core.fsmonitor=false commit -q --allow-empty -m baseline \
+        && git -c core.hooksPath= -c core.fsmonitor=false rev-parse HEAD";
+    let (code, out, _) = run_sbx("sbx", &[
+        "--no-input".into(), "exec".into(), "--workdir".into(), guest.into(),
+        "--".into(), rid.into(), "sh".into(), "-c".into(), script.into(),
+    ])?;
+    if code != 0 {
+        return Err("sandbox_baseline_init_failed".into());
+    }
+    let sha = out.trim().to_string();
+    if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("sandbox_baseline_sha_invalid".into());
+    }
+    Ok(sha)
+}
+
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxDiffExport {
+    pub runtime_id: String,
+    pub files_changed: Vec<String>,
+    pub patch_bytes: usize,
+    pub applied: bool,
+}
+
+fn validate_patch_rel_path(p: &str) -> CmdResult<()> {
+    let trimmed = p.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('-')
+        || trimmed.contains('\\')
+        || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return Err(format!("sandbox_diff_path_forbidden: {p}"));
+    }
+    for comp in Path::new(trimmed).components() {
+        match comp {
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => {
+                return Err(format!("sandbox_diff_path_forbidden: {p}"));
+            }
+            std::path::Component::Normal(seg) => {
+                let s = seg.to_string_lossy();
+                if s == ".git" || s == ".filigranas-manifest" {
+                    return Err(format!("sandbox_diff_path_forbidden: {p}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    check_mount_path_str(trimmed)?;
+    Ok(())
+}
+
+/// Valida cada ruta modificada/añadida/eliminada devuelta por `git status --porcelain -z -uall`.
+#[cfg(test)]
+fn validate_diff_paths(porcelain_z: &str) -> CmdResult<Vec<String>> {
+    let mut paths = Vec::new();
+    let mut entries = porcelain_z.split('\0').filter(|s| !s.is_empty());
+    while let Some(entry) = entries.next() {
+        if entry.len() < 4 {
+            return Err("sandbox_diff_status_invalid".into());
+        }
+        let xy = &entry[..2];
+        let path = &entry[3..];
+        validate_patch_rel_path(path)?;
+        paths.push(path.to_string());
+        if xy.starts_with('R') || xy.starts_with('C') {
+            if let Some(orig) = entries.next() {
+                validate_patch_rel_path(orig)?;
+            }
+        }
+        if paths.len() > MAX_DIFF_FILES {
+            return Err("sandbox_diff_too_many_files".into());
+        }
+    }
+    Ok(paths)
+}
+
+/// Parsea `git apply --numstat -z` en el host y devuelve todas las rutas tocadas por el parche
+/// (incluyendo origen y destino en renombrados/copias).
+fn parse_numstat_z_paths(numstat_z: &[u8]) -> CmdResult<Vec<String>> {
+    let mut paths = Vec::new();
+    let mut parts = numstat_z.split(|&b| b == 0);
+    while let Some(part) = parts.next() {
+        if part.is_empty() {
+            continue;
+        }
+        let text = std::str::from_utf8(part).map_err(|_| "sandbox_diff_path_non_utf8".to_string())?;
+        let mut cols = text.splitn(3, '\t');
+        let _added = cols.next().ok_or("sandbox_diff_numstat_invalid")?;
+        let _deleted = cols.next().ok_or("sandbox_diff_numstat_invalid")?;
+        let path = cols.next().ok_or("sandbox_diff_numstat_invalid")?;
+        if path.is_empty() {
+            // Formato `-z` para rename/copy: `<added>\t<deleted>\t\0<old>\0<new>\0`.
+            let old_p = parts.next().ok_or("sandbox_diff_numstat_invalid")?;
+            let new_p = parts.next().ok_or("sandbox_diff_numstat_invalid")?;
+            let old_s = std::str::from_utf8(old_p).map_err(|_| "sandbox_diff_path_non_utf8".to_string())?;
+            let new_s = std::str::from_utf8(new_p).map_err(|_| "sandbox_diff_path_non_utf8".to_string())?;
+            paths.push(old_s.to_string());
+            paths.push(new_s.to_string());
+        } else {
+            paths.push(path.to_string());
+        }
+        if paths.len() > MAX_DIFF_FILES {
+            return Err("sandbox_diff_too_many_files".into());
+        }
+    }
+    Ok(paths)
+}
+
+/// Comprueba en el host que el worktree destino está en `base_sha` y limpio, valida que el parche
+/// no contenga symlinks (`120000`) ni submódulos (`160000`), valida TODAS las rutas reales del
+/// parche mediante `git apply --numstat -z`, y lo aplica con `git apply --check` + `git apply`.
+fn apply_validated_patch(worktree: &Path, base_sha: &str, patch: &[u8]) -> CmdResult<(bool, Vec<String>)> {
+    if patch.len() > MAX_DIFF_BYTES {
+        return Err("sandbox_diff_too_large".into());
+    }
+    let head = String::from_utf8(git_output(worktree, &["rev-parse", "HEAD"])?)
+        .map_err(|_| "sandbox_host_head_invalid")?;
+    if head.trim() != base_sha {
+        return Err("sandbox_host_worktree_diverged: el worktree ya no está en el base_sha del sandbox".into());
+    }
+    let dirty = git_output(worktree, &["status", "--porcelain"])?;
+    if !dirty.is_empty() {
+        return Err("sandbox_host_worktree_dirty: el worktree del host tiene cambios sin guardar".into());
+    }
+    if patch.is_empty() {
+        return Ok((false, Vec::new()));
+    }
+    let patch_text = String::from_utf8_lossy(patch);
+    for line in patch_text.lines() {
+        if matches!(
+            line.trim_end_matches('\r'),
+            "new file mode 120000" | "old mode 120000" | "new mode 120000" | "deleted file mode 120000"
+        ) {
+            return Err("sandbox_diff_symlink_forbidden".into());
+        }
+        if matches!(
+            line.trim_end_matches('\r'),
+            "new file mode 160000" | "old mode 160000" | "new mode 160000" | "deleted file mode 160000"
+        ) || line.starts_with("+Subproject commit ")
+            || line.starts_with("-Subproject commit ")
+        {
+            return Err("sandbox_diff_submodule_forbidden".into());
+        }
+    }
+    let patch_file = std::env::temp_dir().join(format!("filigranas-sbx-patch-{}.diff", uuid::Uuid::new_v4()));
+    std::fs::write(&patch_file, patch).map_err(err)?;
+    let patch_arg = patch_file.to_string_lossy().into_owned();
+    let result = (|| -> CmdResult<(bool, Vec<String>)> {
+        let numstat = git_output(worktree, &["apply", "--numstat", "-z", &patch_arg])
+            .map_err(|e| format!("sandbox_diff_numstat_failed: {e}"))?;
+        let files = parse_numstat_z_paths(&numstat)?;
+        for rel in &files {
+            validate_patch_rel_path(rel)?;
+            let target = worktree.join(rel);
+            validate_sandbox_mount(&target.to_string_lossy())?;
+        }
+        git_output(worktree, &["apply", "--check", "--whitespace=nowarn", &patch_arg])
+            .map_err(|e| format!("sandbox_diff_apply_check_failed: {e}"))?;
+        git_output(worktree, &["apply", "--whitespace=nowarn", &patch_arg])
+            .map_err(|e| format!("sandbox_diff_apply_failed: {e}"))?;
+        Ok((true, files))
+    })();
+    let _ = std::fs::remove_file(&patch_file);
+    result
+}
+
+/// Extrae el diff completo desde el commit base inmutable (`guest_base_sha`, incluyendo cambios
+/// commiteados o sin commitear dentro de la microVM) y lo valida y aplica en el host.
+fn export_diff_from_runtime(runtime: &VerifiedSandboxRuntime, worktree: &Path) -> CmdResult<SandboxDiffExport> {
+    let base = runtime.guest_base_sha.trim();
+    if base.len() != 40 || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("sandbox_guest_baseline_missing".into());
+    }
+    let guest_git = |extra: &[&str]| -> Vec<String> {
+        let mut args = vec![
+            "--no-input".into(), "exec".into(), "--workdir".into(), runtime.guest_checkout.clone(),
+            "--".into(), runtime.runtime_id.clone(),
+            "git".into(), "-c".into(), "core.hooksPath=".into(), "-c".into(), "core.fsmonitor=false".into(),
+        ];
+        args.extend(extra.iter().map(|s| (*s).to_string()));
+        args
+    };
+    let (code, kind, _) = run_sbx("sbx", &guest_git(&["cat-file", "-t", base]))?;
+    if code != 0 || kind.trim() != "commit" {
+        return Err("sandbox_guest_baseline_tampered".into());
+    }
+    let (code, untracked_z, _) = run_sbx("sbx", &guest_git(&["ls-files", "--others", "--exclude-standard", "-z"]))?;
+    if code != 0 {
+        return Err("sandbox_diff_status_failed".into());
+    }
+    let mut untracked: Vec<String> = Vec::new();
+    for p in untracked_z.split('\0').filter(|s| !s.is_empty()) {
+        validate_patch_rel_path(p)?;
+        untracked.push(p.to_string());
+        if untracked.len() > MAX_DIFF_FILES {
+            return Err("sandbox_diff_too_many_files".into());
+        }
+    }
+    if !untracked.is_empty() {
+        let mut add_args = guest_git(&["add", "-N", "--"]);
+        add_args.extend(untracked);
+        let (code, _, _) = run_sbx("sbx", &add_args)?;
+        if code != 0 {
+            return Err("sandbox_diff_stage_failed".into());
+        }
+    }
+    let (code, diff_out, _) = run_sbx("sbx", &guest_git(&["diff", "--binary", base]))?;
+    if code != 0 {
+        return Err("sandbox_diff_extract_failed".into());
+    }
+    let patch_bytes = diff_out.len();
+    let (applied, files_changed) = apply_validated_patch(worktree, &runtime.base_sha, diff_out.as_bytes())?;
+    Ok(SandboxDiffExport {
+        runtime_id: runtime.runtime_id.clone(),
+        files_changed,
+        patch_bytes,
+        applied,
+    })
+}
+
+/// Exporta los cambios realizados dentro del sandbox al worktree del host como diff revisable.
+pub fn export_diff_to_worktree(app: &AppHandle, runtime_id: &str) -> CmdResult<SandboxDiffExport> {
+    let rid = validate_runtime_id(runtime_id)?;
+    let (runtime, worktree) = {
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        owned(&conn, &rid)?;
+        let (project, workspace_id, guest_checkout, base_sha, guest_base_sha, external_id, provider): (String, String, String, String, String, Option<String>, String) = conn
+            .query_row(
+                "SELECT project, workspace_id, guest_checkout, base_sha, guest_base_sha, external_id, provider
+                 FROM sandbox_ownership WHERE runtime_id=?1 AND retired=0 AND revoked=0",
+                [&rid],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
+            )
+            .map_err(err)?;
+        let external_id = external_id.ok_or("sandbox_external_identity_unconfirmed")?;
+        let checkout = resolve_workspace_checkout(&conn, &project, &workspace_id)?;
+        (
+            VerifiedSandboxRuntime {
+                runtime_id: rid.clone(),
+                workspace_id,
+                guest_checkout,
+                base_sha,
+                guest_base_sha,
+                external_id,
+                provider,
+            },
+            checkout,
+        )
+    };
+    probe_runtime(&runtime)?;
+    let export = export_diff_from_runtime(&runtime, Path::new(&worktree))?;
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    conn.execute("UPDATE sandbox_ownership SET unexported=0 WHERE runtime_id=?1", [&rid]).map_err(err)?;
+    Ok(export)
+}
+
+#[tauri::command]
+pub async fn sandbox_export_diff(app: AppHandle, runtime_id: String) -> CmdResult<SandboxDiffExport> {
+    tauri::async_runtime::spawn_blocking(move || export_diff_to_worktree(&app, &runtime_id))
+        .await
+        .map_err(err)?
 }
 
 fn ensure_preparation_allowed(app: &AppHandle, rid: &str) -> CmdResult<()> {
@@ -1012,7 +1594,8 @@ impl crate::integrations::ExternalCapability for SandboxCapability {
                 Ok(None) => {}
             }
             let Some(app) = ctx.app else { return Outcome::Failed("sandbox_host_context_required".into()); };
-            let input = CreateSandboxInput { project: call.project.into(), workspace_id: call.target.into(), mounts: None };
+            let provider = call.input["provider"].as_str().map(str::to_string);
+            let input = CreateSandboxInput { project: call.project.into(), workspace_id: call.target.into(), mounts: None, provider };
             return match tauri::async_runtime::block_on(sandbox_create(app.clone(), input)) {
                 Ok(env) => Outcome::Succeeded(serde_json::json!(env)),
                 Err(_) => Outcome::Uncertain("sandbox_preparation_failed: consultar reserva y destino".into()),
@@ -1197,7 +1780,7 @@ mod tests {
         std::fs::write(root.join("inspect.json"), serde_json::to_vec_pretty(&inspected).unwrap()).unwrap();
         conn.execute("UPDATE sandbox_ownership SET external_id=?2 WHERE runtime_id=?1", params![env.runtime_id, external_id]).unwrap();
         let runtime = VerifiedSandboxRuntime { runtime_id: env.runtime_id.clone(), workspace_id: env.workspace_id.clone(),
-            guest_checkout:"/home/agent/workspace".into(),base_sha:"0".repeat(40),external_id };
+            guest_checkout:"/home/agent/workspace".into(),base_sha:"0".repeat(40),guest_base_sha:String::new(),external_id,provider:"shell".into() };
         probe_runtime(&runtime).unwrap(); println!("ISOLATION_POLICY=verified");
         git_output(&root, &["init", "-b", "main"]).unwrap();
         std::fs::write(root.join("marker.txt"), "SYNTHETIC-H41\n").unwrap();
@@ -1474,5 +2057,292 @@ mod tests {
             Outcome::Failed(err) => assert!(err.starts_with("automation_global_paused"), "{err}"),
             other => panic!("esperaba rechazo por pausa global, obtuvo {other:?}"),
         }
+    }
+
+    #[test]
+    fn claude_kit_create_args_narrow_network_and_reject_unsupported_provider() {
+        let args = build_create_args_for_provider("filigranas-claude-1", "/repo/a", &[], "claude");
+        assert!(args.iter().any(|a| a == CLAUDE_KIT));
+        assert!(!args.iter().any(|a| a == SHELL_KIT));
+        for host in CLAUDE_DENIED_KIT_HOSTS {
+            assert!(
+                args.windows(2).any(|w| w[0] == "--deny-network" && w[1] == host),
+                "debe denegar host extra del kit: {host}"
+            );
+        }
+        assert!(normalize_provider(Some("claude")).is_ok());
+        assert!(normalize_provider(Some("shell")).is_ok());
+        assert!(normalize_provider(Some("codex")).unwrap_err().starts_with("sandbox_provider_unsupported"));
+    }
+
+    #[test]
+    fn claude_network_policy_requires_global_deny_and_denies_extra_kit_hosts() {
+        let name = "filigranas-claude-net";
+        let scope = format!("sandbox:{name}");
+        let mut rules = vec![
+            serde_json::json!({
+                "scope": "global", "resource_type": "network", "decision": "deny", "status": "active",
+                "resources": ["**"], "actions": ["net:connect:tcp", "net:connect:udp"]
+            }),
+            serde_json::json!({
+                "name": format!("kit:{name}"), "scope": scope, "sandbox_id": name,
+                "resource_type": "network", "decision": "allow", "status": "active", "editable": false,
+                "resources": [
+                    "api.anthropic.com:443", "platform.claude.com:443", "downloads.claude.ai:443",
+                    "claude.com:443", "mcp-proxy.anthropic.com:443", "bridge.claudeusercontent.com:443",
+                    "deb.debian.org:80", "dhi.io:80"
+                ],
+                "actions": ["net:connect:tcp"]
+            }),
+        ];
+        for host in CLAUDE_DENIED_KIT_HOSTS {
+            rules.push(serde_json::json!({
+                "scope": scope, "sandbox_id": name, "resource_type": "network", "decision": "deny",
+                "status": "active", "resources": [host], "actions": ["net:connect:tcp", "net:connect:udp"]
+            }));
+        }
+        assert!(validate_network_policy_for_provider(name, &serde_json::json!({"rules": rules}), "claude").is_ok());
+
+        // Quitar uno de los deny de hosts extra del kit debe fallar cerrado.
+        let mut missing_deny = rules.clone();
+        missing_deny.pop();
+        assert!(validate_network_policy_for_provider(name, &serde_json::json!({"rules": missing_deny}), "claude").is_err());
+
+        // Añadir un allow global o un host ajeno debe fallar cerrado.
+        let mut with_extra_allow = rules.clone();
+        with_extra_allow.push(serde_json::json!({
+            "scope": scope, "sandbox_id": name, "resource_type": "network", "decision": "allow",
+            "status": "active", "editable": true, "resources": ["example.com:443"], "actions": ["net:connect:tcp"]
+        }));
+        assert!(validate_network_policy_for_provider(name, &serde_json::json!({"rules": with_extra_allow}), "claude").is_err());
+    }
+
+    #[test]
+    fn claude_secrets_attestation_allows_only_anthropic_proxy_secret() {
+        let ok = serde_json::json!({
+            "secrets": [{"service": "anthropic", "sandbox": "filigranas-c1"}],
+            "custom_secrets": [], "shadowed_services": [], "env_only_count": 0
+        });
+        assert!(validate_secrets_for_provider("filigranas-c1", &ok, "claude").is_ok());
+        assert!(validate_secrets_for_provider("filigranas-c1", &ok, "shell").is_err());
+
+        let foreign = serde_json::json!({
+            "secrets": [{"service": "github", "sandbox": "filigranas-c1"}],
+            "custom_secrets": [], "shadowed_services": [], "env_only_count": 0
+        });
+        assert!(validate_secrets_for_provider("filigranas-c1", &foreign, "claude").is_err());
+    }
+
+    #[test]
+    fn verified_runtime_for_encargo_requires_fresh_claude_runtime() {
+        let conn = crate::db::open(Path::new(":memory:")).unwrap();
+        let host = crate::db::host_id(&conn).unwrap();
+        let diag = evaluate_diagnostics(Some("sbx v0.55.0".into()), false);
+        let env = register_sandbox_for_provider(&conn, &diag, &host, "/repo/test", "ws:1", &[], "claude").unwrap();
+        conn.execute_batch(
+            "INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(1,'/repo/test','t','','','normal','low','ready');
+             INSERT INTO sessions(id,project,engine,name,provider_session) VALUES(1,'/repo/test','claude','test','');
+             INSERT INTO task_sessions VALUES(1,1);
+             INSERT INTO work_sessions(id,project,objective,branch,base_commit) VALUES(1,'/repo/test','t','test','0000000000000000000000000000000000000000');
+             INSERT INTO work_agents(session_id,work_id) VALUES(1,1);
+             INSERT INTO engineering_contracts(id,project,title) VALUES(1,'/repo/test','T');
+             INSERT INTO engineering_revisions(id,contract_id,revision_no) VALUES(1,1,1);
+             INSERT INTO engineering_envelopes(id,project,revision_id,task_id,role,checkout_path,user_instruction,isolation_mode)
+               VALUES(9,'/repo/test',1,1,'implementer','/repo/test','x','sandbox');",
+        ).unwrap();
+        settle_operation(&conn, &env.runtime_id, "created", false).unwrap();
+        bind_runtime(&conn, &env.runtime_id, "/repo/test", 1, 1).unwrap();
+        assert!(verified_runtime_for_encargo(&conn, 9).is_err());
+        conn.execute(
+            "UPDATE sandbox_ownership SET policy_verified=1, checked_at=unixepoch(),
+             external_id='42996df5-5b4c-4a33-a31c-c0d0c5769804', base_sha='0000000000000000000000000000000000000000'",
+            [],
+        ).unwrap();
+        let rt = verified_runtime_for_encargo(&conn, 9).unwrap();
+        assert_eq!(rt.provider, "claude");
+        assert_eq!(rt.runtime_id, env.runtime_id);
+        // Un runtime shell nunca satisface el contrato de agente claude.
+        conn.execute("UPDATE sandbox_ownership SET provider='shell'", []).unwrap();
+        assert!(verified_runtime_for_encargo(&conn, 9).is_err());
+    }
+
+    #[test]
+    fn claude_exec_command_rejects_shell_runtime_and_builds_sbx_exec_stdin() {
+        let mut rt = VerifiedSandboxRuntime {
+            runtime_id: "filigranas-test".into(),
+            workspace_id: "ws:1".into(),
+            guest_checkout: "/home/agent/work".into(),
+            base_sha: "0".repeat(40),
+            guest_base_sha: "a".repeat(40),
+            external_id: "42996df5-5b4c-4a33-a31c-c0d0c5769804".into(),
+            provider: "shell".into(),
+        };
+        assert!(claude_exec_command(&rt, &["-p".into()]).is_err());
+        rt.provider = "claude".into();
+        let cmd = claude_exec_command(&rt, &["-p".into(), "--verbose".into()]).unwrap();
+        let args: Vec<String> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(
+            args,
+            vec!["--no-input", "exec", "-i", "--workdir", "/home/agent/work", "--", "filigranas-test", "claude", "-p", "--verbose"]
+        );
+        rt.guest_checkout = "/etc/passwd".into();
+        assert!(claude_exec_command(&rt, &["-p".into()]).is_err());
+        // terminate_sandbox_agent rechaza IDs inválidos o UUID malformado sin invocar sbx.
+        assert!(terminate_sandbox_agent("--all", "42996df5-5b4c-4a33-a31c-c0d0c5769804").is_err());
+        assert!(terminate_sandbox_agent("filigranas-test", "not-a-uuid").is_err());
+    }
+
+    #[test]
+    fn diff_export_validation_and_patch_application_reject_secrets_symlinks_and_dirty_worktree() {
+        assert_eq!(validate_diff_paths(" M src/lib.rs\0?? notes.txt\0").unwrap(), vec!["src/lib.rs", "notes.txt"]);
+        for bad in ["?? .env\0", "?? .ssh/id_rsa\0", " M ../escape.txt\0", "?? .git/config\0", " M /etc/hosts\0"] {
+            assert!(validate_diff_paths(bad).is_err(), "debe rechazar {bad}");
+        }
+        let dir = std::env::temp_dir().join(format!("filigranas-diff-test-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        git_output(&dir, &["init", "-b", "main"]).unwrap();
+        std::fs::write(dir.join("hello.txt"), "before\n").unwrap();
+        git_output(&dir, &["add", "hello.txt"]).unwrap();
+        git_output(&dir, &["-c", "user.name=Test", "-c", "user.email=t@e.invalid", "commit", "-m", "base"]).unwrap();
+        let base_sha = String::from_utf8(git_output(&dir, &["rev-parse", "HEAD"]).unwrap()).unwrap();
+        let base_sha = base_sha.trim();
+
+        let symlink_patch = b"diff --git a/l b/l\nnew file mode 120000\nindex 0000000..1111111\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+/etc/passwd\n";
+        assert!(apply_validated_patch(&dir, base_sha, symlink_patch).unwrap_err().starts_with("sandbox_diff_symlink_forbidden"));
+
+        let submodule_patch = b"diff --git a/sub b/sub\nnew file mode 160000\nindex 0000000..1111111\n--- /dev/null\n+++ b/sub\n@@ -0,0 +1 @@\n+Subproject commit 1111111111111111111111111111111111111111\n";
+        assert!(apply_validated_patch(&dir, base_sha, submodule_patch).unwrap_err().starts_with("sandbox_diff_submodule_forbidden"));
+
+        // Validación en el host vía `git apply --numstat -z`: rechaza rutas sensibles o .git aunque vengan en un patch crudo.
+        let env_patch = b"diff --git a/.env b/.env\nnew file mode 100644\n--- /dev/null\n+++ b/.env\n@@ -0,0 +1 @@\n+SECRET=1\n";
+        assert!(apply_validated_patch(&dir, base_sha, env_patch).is_err());
+        let git_patch = b"diff --git a/.git/config b/.git/config\nnew file mode 100644\n--- /dev/null\n+++ b/.git/config\n@@ -0,0 +1 @@\n+x\n";
+        assert!(apply_validated_patch(&dir, base_sha, git_patch).is_err());
+
+        let valid_patch = b"diff --git a/hello.txt b/hello.txt\n--- a/hello.txt\n+++ b/hello.txt\n@@ -1 +1 @@\n-before\n+after\n";
+        let (applied, files) = apply_validated_patch(&dir, base_sha, valid_patch).unwrap();
+        assert!(applied);
+        assert_eq!(files, vec!["hello.txt"]);
+        assert_eq!(std::fs::read_to_string(dir.join("hello.txt")).unwrap(), "after\n");
+        // Segundo intento sobre worktree sucio debe fallar cerrado.
+        assert!(apply_validated_patch(&dir, base_sha, valid_patch).unwrap_err().starts_with("sandbox_host_worktree_dirty"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    #[ignore = "requires local sbx v0.55.0; zero API quota"]
+    fn real_sbx_claude_policy_and_diff_lifecycle() {
+        let root = std::env::temp_dir().join(format!("filigranas-h41-claude-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        println!("EVIDENCE_DIRECTORY={} (synthetic worktree; real sbx claude microVM; zero API quota)", root.display());
+        let conn = crate::db::open(&root.join("ownership.db")).unwrap();
+        let diag = detect_host_sandbox();
+        assert!(diag.available, "{}", diag.reason);
+        let host = crate::db::host_id(&conn).unwrap();
+        let env = register_sandbox_for_provider(&conn, &diag, &host, &root.to_string_lossy(), "ws:1", &[], "claude").unwrap();
+        println!("RESERVED_CLAUDE_RUNTIME={}", env.runtime_id);
+
+        let args = build_create_args_for_provider(&env.runtime_id, "", &[], "claude");
+        let (code, out, error) = run_sbx_with_timeout("sbx", &args, Duration::from_secs(300)).unwrap();
+        assert_eq!(code, 0, "{error}");
+        println!("CREATE={}", out.trim());
+
+        let inspected = sbx_json(&["inspect", &env.runtime_id, "--json"]).unwrap();
+        let external_id = validate_inspection_for_provider(&env.runtime_id, &inspected, "claude").unwrap();
+        conn.execute("UPDATE sandbox_ownership SET external_id=?2 WHERE runtime_id=?1", params![env.runtime_id, external_id]).unwrap();
+
+        let repo = root.join("worktree");
+        std::fs::create_dir(&repo).unwrap();
+        git_output(&repo, &["init", "-b", "main"]).unwrap();
+        std::fs::write(repo.join("app.txt"), "line1\n").unwrap();
+        git_output(&repo, &["add", "app.txt"]).unwrap();
+        git_output(&repo, &["-c", "user.name=Test", "-c", "user.email=t@e.invalid", "commit", "-m", "base"]).unwrap();
+        let sha = String::from_utf8(git_output(&repo, &["rev-parse", "HEAD"]).unwrap()).unwrap();
+        let sha = sha.trim().to_string();
+
+        let staged = stage_revision(&repo, &sha).unwrap();
+        let guest = format!("/home/agent/{}", staged.0.file_name().unwrap().to_string_lossy());
+        let mut runtime = VerifiedSandboxRuntime {
+            runtime_id: env.runtime_id.clone(),
+            workspace_id: env.workspace_id.clone(),
+            guest_checkout: guest.clone(),
+            base_sha: sha.clone(),
+            guest_base_sha: String::new(),
+            external_id,
+            provider: "claude".into(),
+        };
+        probe_runtime(&runtime).unwrap();
+        println!("CLAUDE_ISOLATION_POLICY=verified");
+
+        // Verificar política efectiva en el daemon real: solo api.anthropic.com:443 TCP permitido.
+        let (c_allow, raw_allow, _) = run_sbx("sbx", &[
+            "--no-input".into(), "policy".into(), "check".into(), "network".into(),
+            "--sandbox".into(), env.runtime_id.clone(), "--protocol".into(), "tcp".into(), "--json".into(), "api.anthropic.com:443".into(),
+        ]).unwrap();
+        let v_allow: serde_json::Value = serde_json::from_str(&raw_allow).unwrap();
+        assert_eq!(c_allow, 0);
+        assert_eq!(v_allow["allowed"], true);
+        println!("POLICY_CHECK_ANTHROPIC_TCP=allowed");
+
+        for (proto, host_port) in [
+            ("tcp", "example.com:443"),
+            ("tcp", "deb.debian.org:80"),
+            ("tcp", "downloads.claude.ai:443"),
+            ("udp", "api.anthropic.com:443"),
+        ] {
+            let (c_deny, raw_deny, _) = run_sbx("sbx", &[
+                "--no-input".into(), "policy".into(), "check".into(), "network".into(),
+                "--sandbox".into(), env.runtime_id.clone(), "--protocol".into(), proto.into(), "--json".into(), host_port.into(),
+            ]).unwrap();
+            let v_deny: serde_json::Value = serde_json::from_str(&raw_deny).unwrap();
+            assert_eq!(c_deny, 1, "debe denegar {proto} {host_port}");
+            assert_eq!(v_deny["allowed"], false, "debe denegar {proto} {host_port}");
+            println!("POLICY_CHECK_{}_{}=denied", proto.to_uppercase(), host_port);
+        }
+
+        // Importar revisión exacta + baseline Git efímero dentro de la microVM.
+        let (code, _, error) = run_sbx("sbx", &["--no-input".into(), "cp".into(), staged.0.to_string_lossy().into_owned(), format!("{}:{guest}", env.runtime_id)]).unwrap();
+        assert_eq!(code, 0, "{error}");
+        import_permissions(&env.runtime_id, &guest, &staged).unwrap();
+        let (code, _, error) = run_sbx("sbx", &["--no-input".into(), "exec".into(), "--workdir".into(), guest.clone(), "--".into(), env.runtime_id.clone(), "sha256sum".into(), "-c".into(), ".filigranas-manifest".into()]).unwrap();
+        assert_eq!(code, 0, "{error}");
+        runtime.guest_base_sha = init_guest_git_baseline(&env.runtime_id, &guest).unwrap();
+
+        // Ejecutar `claude --version` mediante el constructor real `claude_exec_command`.
+        let mut cmd = claude_exec_command(&runtime, &["--version".into()]).unwrap();
+        let out = cmd.output().unwrap();
+        assert!(out.status.success(), "claude --version fallo: {}", String::from_utf8_lossy(&out.stderr));
+        let claude_ver = String::from_utf8_lossy(&out.stdout).trim().to_string();
+        assert!(claude_ver.contains("Claude Code"), "{claude_ver}");
+        println!("GUEST_CLAUDE_VERSION={claude_ver}");
+
+        // Simular edición dentro de la microVM y exportar el diff revisable de vuelta al worktree del host.
+        let (code, _, error) = run_sbx("sbx", &[
+            "--no-input".into(), "exec".into(), "--workdir".into(), guest.clone(), "--".into(), env.runtime_id.clone(),
+            "sh".into(), "-c".into(), "printf 'line1\\nline2-from-microvm\\n' > app.txt && printf 'new-file\\n' > added.txt".into(),
+        ]).unwrap();
+        assert_eq!(code, 0, "{error}");
+        let export = export_diff_from_runtime(&runtime, &repo).unwrap();
+        assert!(export.applied);
+        assert_eq!(export.files_changed.len(), 2);
+        assert_eq!(std::fs::read_to_string(repo.join("app.txt")).unwrap(), "line1\nline2-from-microvm\n");
+        assert_eq!(std::fs::read_to_string(repo.join("added.txt")).unwrap(), "new-file\n");
+        let host_diff = String::from_utf8(git_output(&repo, &["diff"]).unwrap()).unwrap();
+        assert!(host_diff.contains("+line2-from-microvm"));
+        println!("EXPORTED_DIFF_FILES={:?} PATCH_BYTES={}", export.files_changed, export.patch_bytes);
+
+        // Limpieza exclusiva de la identidad propia.
+        settle_operation(&conn, &env.runtime_id, "created", false).unwrap();
+        begin_stop(&conn, &env.runtime_id).unwrap();
+        let (code, _, _) = run_sbx("sbx", &["--no-input".into(), "stop".into(), env.runtime_id.clone()]).unwrap();
+        assert_eq!(code, 0);
+        settle_operation(&conn, &env.runtime_id, "stopped", false).unwrap();
+        authorize_removal(&conn, &env.runtime_id, true).unwrap();
+        let (code, _, _) = run_sbx("sbx", &["--no-input".into(), "rm".into(), "--force".into(), env.runtime_id.clone()]).unwrap();
+        assert_eq!(code, 0);
+        let (code, names, _) = run_sbx("sbx", &["--no-input".into(), "ls".into(), "--quiet".into()]).unwrap();
+        assert_eq!(code, 0);
+        assert!(reconcile_absence(&conn, &env.runtime_id, &names).unwrap());
+        println!("REMOVED_AND_VERIFIED=absent");
     }
 }

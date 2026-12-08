@@ -280,11 +280,13 @@ export type SandboxEnvironment = {
   operation: string | null;
   requiresReconciliation: boolean;
   executionVerified: boolean;
+  provider: string;
 };
 export type SandboxExecOutput = { runtimeId: string; exitCode: number; stdout: string; stderr: string };
+export type SandboxDiffExport = { runtimeId: string; filesChanged: string[]; patchBytes: number; applied: boolean };
 export const sandboxes = {
   diagnostics: () => invoke<SandboxDiagnostics>('sandbox_diagnostics'),
-  create: (input: { project: string; workspaceId: string; mounts?: string[] | null }) =>
+  create: (input: { project: string; workspaceId: string; mounts?: string[] | null; provider?: 'shell' | 'claude' | null }) =>
     invoke<SandboxEnvironment>('sandbox_create', { input }),
   exec: (runtimeId: string, command: string[]) =>
     invoke<SandboxExecOutput>('sandbox_exec', { runtimeId, command }),
@@ -292,6 +294,7 @@ export const sandboxes = {
   remove: (runtimeId: string, discardUnexported = false) => invoke<void>('sandbox_remove', { runtimeId, discardUnexported }),
   reconcile: (runtimeId: string) => invoke<{ runtimeId: string; present: boolean; executionBlocked: boolean; reason: string }>('sandbox_reconcile', { runtimeId }),
   bind: (runtimeId: string, project: string, taskId: number, sessionId: number) => invoke<void>('sandbox_bind', { runtimeId, project, taskId, sessionId }),
+  exportDiff: (runtimeId: string) => invoke<SandboxDiffExport>('sandbox_export_diff', { runtimeId }),
   list: (project: string | null = null) => invoke<SandboxEnvironment[]>('sandbox_list', { project }),
 };
 

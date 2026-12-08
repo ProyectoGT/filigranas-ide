@@ -431,6 +431,7 @@ pub fn run() {
             sandbox::sandbox_remove,
             sandbox::sandbox_reconcile,
             sandbox::sandbox_bind,
+            sandbox::sandbox_export_diff,
             sandbox::sandbox_create,
             sandbox::sandbox_list,
             codex::coordinator_open,
