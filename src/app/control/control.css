@@ -133,6 +133,10 @@
   transition: transform var(--mv-fast) var(--ease), opacity var(--mv-fast) var(--ease);
 }
 
+.ctrl-drawer:focus {
+  outline: none;
+}
+
 .ctrl-head {
   display: flex;
   align-items: center;
@@ -148,6 +152,12 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
+  flex: 1 1 auto;
+}
+
+.ctrl-head-title > div {
+  min-width: 0;
+  overflow: hidden;
 }
 
 .ctrl-head-title h2 {
@@ -374,6 +384,7 @@
 .ctrl-body {
   flex: 1 1 auto;
   overflow-y: auto;
+  overflow-x: hidden;
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -585,6 +596,8 @@
   font-size: 13px;
   font-weight: 600;
   color: var(--t1);
+  overflow-wrap: anywhere;
+  word-break: break-word;
 }
 
 .ctrl-steps {
