@@ -242,9 +242,34 @@ App nativa de desarrollo con perfil nuevo `com.filigranas.ide.h4final`, puerto 1
 
 - **[Moderado, corregido] Trabajo atrapado tras una parada global:** la revocación es permanente y la exportación rechazaba siempre, así que los cambios del agente quedaban en la microVM. Ahora la persona puede exportarlos cuando levanta la pausa y confirma la parada con `sandbox_stop`. La exportación automática y la ejecución siguen bloqueadas. Regresión: `work_left_in_a_stopped_sandbox_is_exportable_only_by_a_person_after_the_pause`.
 - **[Riesgo residual] El puente de Tauri existe dentro de la vista previa:** Tauri lo inyecta en todos los marcos y la guardia de Studio no puede retirarlo. Un documento hostil llega a leer la clave de invocación, pero en WebView2 no consigue ejecutar nada: se rechaza el origen opaco y el canal nativo no acepta mensajes del iframe. El mismo mensaje enviado desde la ventana principal sí se ejecuta (control positivo). **Hay que repetir esta sonda en WKWebView antes de montar la vista previa en la interfaz**: allí el canal nativo funciona de otra forma.
-- **Detalles de interfaz para Contraluz VI (#148):** Inicio dice «Los agentes pueden seguir solos» con la pausa activa, y la fila de Remote muestra 0 trabajos aunque cierre el servidor.
+- **Detalles de interfaz:** ver 3.16.
 - **Verificación final:** `pnpm build` OK; `cargo test --locked` **591 correctas, 0 fallos, 24 ignoradas**; clippy sin avisos; `pnpm test` 188 correctas, 0 fallos y 1 omitida.
 - **Capturas (fuera de Git):** `h4-final-parada-nativa.png` y `h4-final-studio-nativo.png` en `%LOCALAPPDATA%/Filigranas-H4-evidence`.
+
+### 3.16 Incorporación de `main` con Contraluz VI (8 de diciembre de 2026, Windows 11)
+Merge normal de `fe9a2a8` (#148) en `85eee80`, sin conflictos ni rebase.
+
+- **[Grave, corregido] «Pausar automatizaciones» no pausaba nada:** el botón de la consola y los dos de Ajustes solo cambiaban una variable de la interfaz. Ahora usan la parada global real; reanudar pide confirmación en el panel.
+- **[Moderado, corregido] «Nada te espera» con una aprobación pendiente:** Inicio, la barra inferior y Pulso cuentan ahora las aprobaciones y los efectos inciertos del proyecto activo, con un botón «Revisar». Regresión en `tests/controlUi.test.ts`.
+- **Suite en `4512e2b`** (después solo hay documentación): `pnpm build` OK; `cargo test --locked` **591 correctas, 0 fallos, 24 ignoradas**; clippy sin avisos; `pnpm test` 189 correctas, 0 fallos y 1 omitida.
+
+| App nativa, perfil nuevo y aislado | Resultado |
+|---|---|
+| Inicio sin nada pendiente | «Nada te espera» |
+| Aprobación DNS pendiente (**fila de ensayo insertada en la base aislada**) | «1 intervención» e Inicio la muestra; «Revisar» abre Aprobaciones y bloquea el plan incompleto |
+| «Pausar automatizaciones» en Ajustes | `globalPaused` pasa a verdadero en el backend |
+| «Parar todo» con una microVM Claude creada (sin modelo) y Remote en loopback | 6 de 6 confirmadas; microVM detenida y servidor cerrado |
+| Studio, Actividad y Ajustes | Abren correctamente |
+
+Perfil, credencial y microVM borrados. Capturas fuera de Git, en `%LOCALAPPDATA%/Filigranas-H4-evidence`: `h4-main-parada-nativa.png` y `h4-main-studio-nativo.png`.
+
+**Interfaz pendiente de H4, sin responsable y sin empezar.** El backend existe, pero ninguna pantalla lo usa:
+- **Studio:** solo lista nombres y URL. Faltan importar y ver imágenes, revisiones y artefactos. La vista previa HTML no se monta hasta pasar la sonda de macOS.
+- **Remote:** Ajustes solo muestra si el servidor está activo. Faltan arrancar y parar, invitar, emparejar, ver dispositivos, dar permisos por proyecto y revocar.
+- **Dokploy y Cloudflare:** no hay dónde introducir la conexión ni el token. **Bloquea su certificación** con entrada segura de secretos.
+- **Sandboxes:** solo «Comprobar entorno». Faltan crear, detener, exportar los cambios y eliminar; tras una parada, recuperar el trabajo solo es posible por IPC.
+- **Barra inferior:** los avisos cubren solo el proyecto activo.
+- **Informe de parada:** Remote muestra 0 trabajos aunque cierre el servidor.
 
 ---
 
@@ -297,5 +322,5 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
   - Remote en LAN real y Mac–Windows (`RM-06`): hace falta un Mac y autorización para abrir el puerto.
   - Browser QA contra la app desplegada en staging (`T84`–`T92`): depende de Dokploy.
   - macOS: sonda de la vista previa en WKWebView y `sbx`.
-  - Pantallas de Studio (imagen y vista previa) y de Remote: pertenecen a Contraluz VI (#148).
+  - Pantallas de Studio, Remote, Dokploy, Cloudflare y sandboxes: pendientes de H4, sin responsable asignado (lista en 3.16). #148 ya está en `main` y no las incluye.
   - Recorrido de extremo a extremo con destinos reales: depende de los anteriores.

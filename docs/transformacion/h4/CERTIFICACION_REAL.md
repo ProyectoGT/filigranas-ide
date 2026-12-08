@@ -47,6 +47,8 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 - **Windows:** Credential Manager (`CredWriteW` / `CredReadW`, límite 1280 caracteres ASCII visibles = 2560 bytes UTF-16).
 - **macOS:** Keychain del usuario (`security` / `Security.framework`).
 
+> **Estado a 8 de diciembre de 2026:** las pantallas de conexión de Dokploy, Cloudflare, GitHub y Remote citadas abajo **todavía no existen**; solo están los comandos. No introduzcas tokens por consola ni por guion: esas pruebas esperan a la pantalla. GitHub puede usar `gh auth login`.
+
 | Integración | Dónde se introduce en Filigranas | Comando IPC / Mecanismo real | Clave en llavero OS |
 |---|---|---|---|
 | **Dokploy** | Pantalla **Ajustes → Conexiones → Dokploy** (o panel de control H4.9 en `src/app/control/`) | `dokploy_instance_save` (`apiToken`) y `dokploy_env_upsert` (`isSecret: true`, `secretValue`) | `Filigranas IDE/dokploy/instance_<id>` y `Filigranas IDE/dokploy/env_<link>_<scope>_<var>` |
