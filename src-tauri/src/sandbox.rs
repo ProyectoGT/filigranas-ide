@@ -254,12 +254,21 @@ fn probe(program: &str, args: &[&str]) -> Option<String> {
     (!text.is_empty()).then_some(text)
 }
 
+fn is_certified_sbx_tag(tag: &str) -> bool {
+    tag.strip_prefix("v0.55.")
+        .is_some_and(|patch| !patch.is_empty() && patch.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn is_certified_sbx_version(version: &str) -> bool {
+    version.split_whitespace().nth(2).is_some_and(is_certified_sbx_tag)
+}
+
 pub fn detect_host_sandbox() -> SandboxDiagnostics {
     let version = probe("sbx", &["version"]);
     let docker = probe("docker", &["version", "--format", "{{.Server.Version}}"] ).is_some();
     let mut diag = evaluate_diagnostics(version, docker);
     if !diag.available { return diag; }
-    if !diag.version.as_deref().is_some_and(|version| version.split_whitespace().nth(2) == Some("v0.55.0")) {
+    if !diag.version.as_deref().is_some_and(is_certified_sbx_version) {
         diag.available = false;
         diag.reason = "sbx_version_not_certified".into();
         return diag;
@@ -635,7 +644,8 @@ fn validate_inspection_for_provider(name: &str, value: &serde_json::Value, provi
     };
     let empty = |key| value[key].as_array().is_some_and(Vec::is_empty);
     if value["name"].as_str() != Some(name)
-        || value["created_version"].as_str() != Some("v0.55.0") || value["daemon_version"].as_str() != Some("v0.55.0")
+        || !value["created_version"].as_str().is_some_and(is_certified_sbx_tag)
+        || !value["daemon_version"].as_str().is_some_and(is_certified_sbx_tag)
         || value["agent"].as_str() != Some(expected_agent) || value["image_digest"].as_str() != Some(expected_digest)
         || value["kits"].as_array().is_none_or(|kits| kits.len()!=1 || kits[0].as_str()!=Some(expected_kit))
         || value["cpus"].as_u64() != Some(2) || value["memory"].as_str() != Some("2g")
@@ -2411,5 +2421,21 @@ mod tests {
         assert_eq!(code, 0);
         assert!(reconcile_absence(&conn, &env.runtime_id, &names).unwrap());
         println!("REMOVED_AND_VERIFIED=absent");
+    }
+
+    #[test]
+    fn certified_sbx_version_accepts_v055_patches_and_fails_closed_otherwise() {
+        assert!(is_certified_sbx_tag("v0.55.0"));
+        assert!(is_certified_sbx_tag("v0.55.2"));
+        assert!(is_certified_sbx_tag("v0.55.12"));
+        assert!(is_certified_sbx_version("sbx version v0.55.2 08e84cf2 (build 1)"));
+
+        assert!(!is_certified_sbx_tag(""));
+        assert!(!is_certified_sbx_tag("v0.55."));
+        assert!(!is_certified_sbx_tag("v0.54.9"));
+        assert!(!is_certified_sbx_tag("v0.56.0"));
+        assert!(!is_certified_sbx_tag("v0.55.2-dirty"));
+        assert!(!is_certified_sbx_tag("0.55.2"));
+        assert!(!is_certified_sbx_version("sbx version v0.56.0 abcdef"));
     }
 }
