@@ -41,13 +41,13 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 | 0 | Base común, Jev y esquema v8 | H4.0 | #152 (`sesion/transformacion-h4`, borrador) | `b8bf902` | `origin/main @ a83bb8a` | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Auditada (0 hallazgos graves)** |
 | 1 | Dokploy (`DP-01..05`) | H4.5 | #149 (`sesion/h4-dokploy`) | `ff5bcb5` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (1 hallazgo grave + 1 menor corregidos con regresión; certificación real pendiente: Bilal, issue #153) |
 | 2 | GitHub y CI (`GH-01`, `CI-01..03`) | H4.4 | #150 (`sesion/h4-github-ci`) | `e473470` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves) |
-| 3 | Docker Sandboxes (`SB-01..06`, PR 1) | H4.1 | #154 (`sesion/h4-sandboxes`) | `ed638df` | #152 | En curso (3/3 pendientes) | **Auditada (0 hallazgos graves)**; esperando CI verde para integrar |
-| 4 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | `577b2a4` | #152 | En curso (autora investigando fallo previo en `windows-2025`) | **En espera** (autora pidió no integrar aún) |
-| 5 | Cloudflare (`CF-01..04`) | H4.6 | `sesion/h4-cloudflare` (sin PR aún) | — | #152 + #149 Dokploy | — | Esperando PR |
-| 6 | Browser QA (`QA-01..06`) | H4.3 | `sesion/h4-browser-qa` (sin PR aún) | — | #152 | — | Esperando PR |
-| 7 | Studio (`ST-01..03`) | H4.8 | `sesion/h4-studio` (sin PR aún) | — | #152 | — | Esperando PR |
+| 3 | Docker Sandboxes (`SB-01..06`, PR 1) | H4.1 | #154 (`sesion/h4-sandboxes`) | `ed638df` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; agente dentro de `sbx` pendiente en PR 2) |
+| 4 | Cloudflare (`CF-01..04`) | H4.6 | #155 (`sesion/h4-cloudflare`) | `615ec10` | #152 + #149 Dokploy | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Auditada (0 hallazgos graves)**; siguiente en integrar |
+| 5 | Browser QA (`QA-01..06`) | H4.3 | #156 (`sesion/h4-browser-qa`) | `0434de9` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Auditada (0 hallazgos graves)**; en cola tras #155 |
+| 6 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | `577b2a4` | #152 | Roja (sonda temporal Remote) | **En espera** (autora corrigiendo fallo) |
+| 7 | Studio (`ST-01..03`) | H4.8 | #157 (`sesion/h4-studio`) | — | #152 | Roja (en corrección por su sesión) | **En espera** (esperando CI verde) |
 | 8 | Interfaz de control | H4.9 | `sesion/h4-control-ui` (sin PR aún) | — | Integraciones + coordinación con PR #148 | — | Esperando PR |
-| 9 | Certificación y migración v8 | H4.10 | `sesion/h4-certificacion` (sin PR aún) | — | Todas las anteriores | — | Esperando PR |
+| 9 | Certificación y migración v8 | H4.10 | `sesion/h4-certificacion` (`acf7c0c`) | `acf7c0c` | Todas las anteriores (revalidará tras Studio) | — | Esperando integración previa |
 
 ---
 
@@ -99,7 +99,7 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
   - `cargo test --locked`: **523 passed, 0 failed, 19 ignored** (`filigranas_lib`) + 1 ignored (`updater_download`).
   - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
 
-### 3.3 Docker Sandboxes (PR 1) — PR #154 (`ed638df`, auditada, esperando CI verde)
+### 3.3 Docker Sandboxes (PR 1) — PR #154 (`ed638df`)
 - **Archivos revisados:** `src-tauri/src/sandbox.rs`, `src-tauri/src/containers.rs`, `src-tauri/src/integrations/{mod,migrations}.rs`, `src-tauri/src/lib.rs`, `src-tauri/Cargo.toml`, `src/ipc.ts`, `src/mock.ts`, `docs/transformacion/h4/sandboxes.md`.
 - **Comprobaciones de seguridad y contrato:**
   - Eliminación solo de microVM propias (`owned` + `discard_unexported` + `verify_external_identity` por UUID externo antes de `sbx rm` + `reconcile_absence` sobre catálogo real `sbx ls --quiet`).
@@ -109,7 +109,13 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
   - Bloqueo de host preservado (`admission.rs` intacto: `sandbox_requerido` sigue cerrado).
   - `containers.rs`: subprocesos Tokio asíncronos (30 s, 2 MiB sin deadlock, Job Object Windows / grupo Unix, rutas Compose WSL2/Windows estrictas).
 - **Hallazgos:** 0 graves, 0 moderados.
-- **Bloqueante abierto:** ejecución real de un agente dentro de `sbx` (transporte, eventos, cancelación, reanudación, diff de vuelta al worktree y red acotada al proveedor) llegará en PR separada.
+- **Verificación tras integrar en `sesion/transformacion-h4`:**
+  - CI de la PR #154 (`ed638df`): **3/3 verde** (`Desktop (macos-15)`, `Desktop (windows-2025)`, `Dependency security`).
+  - `pnpm build`: **OK**.
+  - `pnpm test`: **175/176 OK** (fallo ambiental de `python3` en `tests/publishing.test.ts:133`).
+  - `cargo test --locked`: **535 passed, 0 failed, 20 ignored** (`filigranas_lib`) + 1 ignored (`updater_download`).
+  - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
+- **Bloqueante abierto:** ejecución real de un agente dentro de `sbx` (transporte, eventos, cancelación, reanudación, diff de vuelta al worktree y red acotada al proveedor) llegará en PR 2 separada.
 
 ---
 
@@ -134,11 +140,13 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
 - Base común `integrations/` (`ExternalCapability`, `http`, `secrets`, `migrations`, `operations`), receta `entrega_integrada`, kill-switch global sobre integraciones, bloqueo `sandbox_requerido` en host, comandos IPC `integrations_*`.
 - **Dokploy (`DP-01..05`):** cliente HTTP común sin `system_curl`, llavero OS + migración de tokens heredados, gestión de instancias/descubrimiento/variables secretas, despliegue idempotente con reconciliación `uncertain`, rollback oficial, contrato de ingress para Cloudflare y `DokployCapability` registrada en `integrations::registry`.
 - **GitHub y CI (`GH-01`, `CI-01..03`, `HALL-139`, `HALL-144`, `HALL-170`, `HALL-183`):** subsistema consolidado `delivery/`, cliente API con rate-limit/cooldown, reconciliación en creación/merge de PR, clasificación determinista de CI, retención y puerta SARIF ligada al SHA, `GithubCapability` registrada en `integrations::registry`.
+- **Docker Sandboxes (`SB-01..06`, `HALL-083`, `HALL-141`, `HALL-146`):** `containers.rs` asíncrono con timeout 30 s, 2 MiB y Job Object/grupo de procesos; `sandbox.rs` sobre `sbx` v0.55.0 sin montajes ni fallback, diario `sandbox_ownership`, exportación/importación Git con SHA-256, política `deny-all` TCP/UDP y `SandboxCapability` registrada.
 
 ### Probado con mocks, loopback o SQLite local
 - Base común #152: pruebas unitarias de `http` (loopback), `secrets` (en memoria), `operations` (SQLite real + destinos simulados), migración v7 → v8.
 - Dokploy #149: 14 pruebas unitarias (incluye regresión 408/5xx → `uncertain` y estado ya resuelto en `execute`) con SQLite real y servidor HTTP loopback.
-- GitHub y CI #150: 47 pruebas unitarias en `delivery::` (suite completa `cargo test --locked`: 523 passed, 0 failed).
+- GitHub y CI #150: 47 pruebas unitarias en `delivery::`.
+- Docker Sandboxes #154: 13 pruebas herméticas de `sandbox::tests` + 8 de `containers::tests` (suite completa `cargo test --locked`: 535 passed, 0 failed, 20 ignored).
 
 ### Comprobado en infraestructura real
 - Llavero de Windows (H4.0): prueba `real_os_vault_roundtrip` con elemento desechable de 1280 caracteres.
