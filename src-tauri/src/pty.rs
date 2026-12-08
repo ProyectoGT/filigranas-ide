@@ -633,3 +633,37 @@ mod tests {
         assert!(ptys.list_scopes().unwrap().is_empty());
     }
 }
+
+#[cfg(all(test, windows))]
+mod tmp_probe {
+    use super::*;
+    #[test]
+    fn probe_ctrl_c() {
+        let ptys = Ptys::default();
+        let cwd = crate::paths::to_string(&std::env::temp_dir());
+        let (mut bad, mut slowest) = (Vec::new(), 0);
+        for round in 0..200u64 {
+            let scope = PtyScope { id: 0, host_id: None, project_id: None, cwd: cwd.clone(), session_id: None, runtime: "host" };
+            let id = ptys.spawn(CommandBuilder::new_default_prog(), cwd.clone(), scope, 100, 30, None).unwrap();
+            let delay = (round / 2 % 25) * 3;
+            std::thread::sleep(std::time::Duration::from_millis(delay));
+            let ctrl_c = round % 2 == 0;
+            let mut writes = String::new();
+            for data in ["abc", if ctrl_c { "\u{3}" } else { "" }, "echo hola-x\r"] {
+                if let Err(e) = ptys.write_in_project(id, &cwd, data) { writes += &e; }
+            }
+            let t = Instant::now();
+            let mut out;
+            loop {
+                out = ptys.read_in_project(id, &cwd, 0).map(|o| o.data).unwrap_or("TERMINADO".into());
+                if out.contains("hola-x") || out == "TERMINADO" || t.elapsed().as_secs() >= 12 { break; }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            slowest = slowest.max(t.elapsed().as_millis());
+            if !out.contains("hola-x") { bad.push(format!("ctrl_c={ctrl_c} delay={delay} {writes} {out:?}")); }
+            let _ = ptys.close_in_project(id, &cwd);
+            if bad.len() > 7 { break; }
+        }
+        panic!("SONDA slowest={slowest}ms bad={bad:#?}");
+    }
+}
