@@ -9,8 +9,8 @@ const keep = (k: string, v: unknown) => { try { localStorage.setItem('fn3.' + k,
 
 /** Transición de vista nativa cuando existe (WebKit 18+, Chromium); si no, cambio directo. */
 export function vt(fn: () => void) {
-  const d = document as any;
-  if (d.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches && !document.documentElement.classList.contains('calm')) d.startViewTransition(fn);
+  const d = typeof document !== 'undefined' ? (document as any) : null;
+  if (d?.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches && !d.documentElement.classList.contains('calm')) d.startViewTransition(fn);
   else fn();
 }
 
