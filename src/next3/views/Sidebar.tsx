@@ -5,6 +5,7 @@ import type { App } from '../store';
 import type { Session } from '../types';
 import { Glyph } from '../ui/Glyph';
 import { CIcon } from '../ui/Icon';
+import { restaurarSesion } from '../data/triage';
 
 const ago = (t: number) => { const m = Math.round((Date.now() - t) / 6e4); return m < 1 ? 'ahora' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d'; };
 
@@ -20,7 +21,14 @@ export function Sidebar(p: { app: App }) {
   const [newIn, setNewIn] = createSignal<string | null>(null);
   let dir!: HTMLInputElement;
 
-  const roots = (pid: string) => a.w.sessions.filter(s => s.projectId === pid && !s.parentId);
+  // Modo real: triaje de sesiones. Lo que te espera primero; lo ya entregado, plegado en «Archivadas».
+  const ORDER = { atencion: 0, trabajando: 1, reposo: 2, archivo: 3 } as const;
+  const roots = (pid: string) => {
+    const l = a.w.sessions.filter(s => s.projectId === pid && !s.parentId && !(a.real && s.group === 'archivo'));
+    return a.real ? [...l].sort((x, y) => ORDER[x.group ?? 'reposo'] - ORDER[y.group ?? 'reposo']) : l;
+  };
+  const archived = (pid: string) => a.real ? a.w.sessions.filter(s => s.projectId === pid && !s.parentId && s.group === 'archivo') : [];
+  const [showArch, setShowArch] = createSignal<Record<string, boolean>>({});
   const matches = createMemo(() => { const s = q().trim().toLowerCase(); return s ? a.w.sessions.filter(x => x.title.toLowerCase().includes(s) || x.agent.toLowerCase().includes(s)) : null; });
   const live = (pid: string) => a.w.sessions.filter(s => s.projectId === pid && (s.state === 'running')).length;
   const alert = (pid: string) => a.w.sessions.some(s => s.projectId === pid && (s.state === 'error' || s.state === 'waiting'));
@@ -52,7 +60,7 @@ export function Sidebar(p: { app: App }) {
           </Show>
           <button class="srow-main" onClick={() => a.openSession(r.s.id)}>
             <Mark state={open() || !kids().length ? r.s.state : treeState(r.s)} />
-            <span class="stitle">{r.s.title}</span>
+            <span class="stitle" title={r.s.pending ?? undefined}>{r.s.title}</span>
             <Show when={r.s.unread} fallback={<span class="smeta">{r.depth ? r.s.agent : r.s.state === 'idle' ? ago(r.s.updatedAt) : ''}</span>}>
               <span class="unread">{r.s.unread}</span>
             </Show>
@@ -112,6 +120,18 @@ export function Sidebar(p: { app: App }) {
                     </form>
                   </Show>
                   <For each={roots(pr.id)} fallback={<p class="side-empty">Sin sesiones</p>}>{s => <Row s={s} depth={0} />}</For>
+                  <Show when={archived(pr.id).length}>
+                    <div class="srow"><span class="twisty" /><button class="srow-main" aria-expanded={!!showArch()[pr.id]} onClick={() => setShowArch(o => ({ ...o, [pr.id]: !o[pr.id] }))}>
+                      <span class="stitle side-empty">Archivadas · {archived(pr.id).length}</span></button></div>
+                    <Show when={showArch()[pr.id]}>
+                      <For each={archived(pr.id)}>{s => (
+                        <div class="srow child" title={s.archived ?? ''}><span class="twisty" />
+                          <button class="srow-main" onClick={() => a.openSession(s.id)}><Mark state={s.state} /><span class="stitle">{s.title}</span><span class="smeta">{s.archived}</span></button>
+                          <button class="mini" title="Devolver a la lista" aria-label="Restaurar sesión" onClick={() => restaurarSesion(s.id)}><CIcon name="caret" size={12} /></button>
+                        </div>
+                      )}</For>
+                    </Show>
+                  </Show>
                 </Show>
               </section>
             );

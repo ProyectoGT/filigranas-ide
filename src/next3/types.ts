@@ -5,7 +5,7 @@ export type ToolId = 'flow' | 'brain' | 'entrega' | 'studio' | 'browser' | 'cont
 export type Busy = 'idle' | 'running' | 'waiting' | 'error' | 'done';
 
 export interface Project { id: string; name: string; path: string; branch: string; seed: number; hue: number; status: string; next: string; progress: number; }
-export interface Session { id: string; projectId: string; title: string; agent: string; state: Busy; updatedAt: number; parentId?: string; unread?: number; model?: string; context?: string[] }
+export interface Session { id: string; projectId: string; title: string; agent: string; state: Busy; updatedAt: number; parentId?: string; unread?: number; model?: string; context?: string[]; group?: 'atencion' | 'trabajando' | 'reposo' | 'archivo'; pending?: string | null; archived?: string | null }
 
 export type Part = { kind: 'text'; text: string } | { kind: 'file'; name: string; type: 'image' | 'doc' | 'code'; size: string; preview?: string; /** Sólo modo real: adjunto leído y validado por el núcleo. */ ready?: import('../composerAttachments').ArchivoAdjunto };
 

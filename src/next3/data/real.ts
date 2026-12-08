@@ -43,6 +43,7 @@ function phase(p: CoreTask['phase']): Task['state'] {
 const ext: { log: LogRow[]; pulls: PullSummary[]; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; deploys: { link: DokployLink; last: DokployDeployment | null }[] } = { log: [], pulls: [], docker: null, project: '', links: [], layout: null, deploys: [] };
 let freshCanvas = "";
 import { linkPlan, noteOf } from './pure';
+import { estadoDe, triageVersion, triar } from './triage';
 
 function buildWorld(): World {
   const ap = appState.activeProject ?? '';
@@ -52,11 +53,16 @@ function buildWorld(): World {
     branch: p.path === appState.activeProject ? appState.gitStatus?.branch ?? '' : '',
     seed: hash(p.path) % 997, hue: hash(p.name) % 360, status: '', next: '', progress: 0,
   }));
+  triageVersion();
+  const active = (() => { const p = chatPanes(appState.chatLayout.root); return (p.find(x => x.key === appState.chatLayout.active) ?? p[0])?.session ?? null; })();
   const core = Object.values(appState.sessions);
   const ids = new Set(core.map(s => String(s.id)));
   const sessions: Session[] = core.map(s => {
     const sid = String(s.id);
+    const busy = state(sid, s);
+    const tri = triar(sid, estadoDe(busy, (appState.permissionsBySession[sid]?.length ?? 0) > 0), { branch: s.branch ?? null, baseCommit: s.baseCommit ?? null, integrated: s.integrated ?? null, error: !!appState.sendErrBySession[sid], visible: sid === active, pulls: ext.pulls, principal: null });
     return {
+      group: tri.grupo, pending: tri.pendiente, archived: tri.archivada,
       id: sid, projectId: ap, title: s.title || s.name || `Sesión #${s.id}`,
       agent: s.engine, model: appState.modelBySession?.[sid] ?? s.engine, effort: ({ Bajo: 'bajo', Medio: 'medio', Alto: 'alto', 'Máximo': 'max' } as Record<string, string>)[appState.effortBySession?.[sid] ?? 'Medio'], state: state(sid, s),
       updatedAt: now, parentId: s.parentSession && ids.has(String(s.parentSession)) ? String(s.parentSession) : undefined,
@@ -139,7 +145,7 @@ export class RealBackend implements FiligranasBackend {
     createRoot(() => {
       createEffect(on(() => [appState.projects, appState.activeProject, appState.sessions, appState.permissionsBySession, appState.sendErrBySession,
         appState.streamingBySession, appState.modelBySession, appState.effortBySession, appState.queuedBySession, appState.brainEntries, appState.brainInferences, appState.tasks, appState.jevDecisions, appState.studioScreens, appState.dockerContainers, appState.workspaceFiles, appState.openFile, appState.localServices, appState.activeDiffTexts, appState.activeDiffFile, appState.larryPlan, JSON.stringify(appState.gitStatus), appState.gitStatus?.branch,
-        JSON.stringify(Object.values(appState.sessions).map(s => [s.id, s.status, s.title]))], () => this.emit({ type: 'world', world: buildWorld(), active: appState.activeProject ?? '' }), { defer: true }));
+        JSON.stringify(Object.values(appState.sessions).map(s => [s.id, s.status, s.title, s.branch, s.integrated])), triageVersion(), appState.chatLayout.active], () => this.emit({ type: 'world', world: buildWorld(), active: appState.activeProject ?? '' }), { defer: true }));
       createEffect(() => {
         for (const sid of Object.keys(appState.turnsBySession)) {
           const list = appState.turnsBySession[sid];
