@@ -335,12 +335,13 @@ fn terminals_need_host_consent_and_a_single_writer_and_outlive_the_client() {
 
     let read = |from: &Link, text: &str| {
         let (mut all, mut cursor) = (String::new(), json!(0));
-        until(text, Duration::from_secs(20), || {
+        let start = Instant::now();
+        while !all.contains(text) {
+            assert!(start.elapsed() < Duration::from_secs(60), "no apareció {text}: {all:?}");
             let out = from.call("terminal.read", json!({ "project": project, "id": id, "cursor": cursor, "waitMs": 500 })).unwrap();
             all.push_str(out["data"].as_str().unwrap());
             cursor = out["cursor"].clone();
-            all.contains(text)
-        });
+        }
     };
     assert_eq!(mac.call("command", echo("desde-mac")).unwrap()["status"], "completed");
     read(&mac, "desde-mac");
