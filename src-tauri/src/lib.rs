@@ -29,19 +29,16 @@ mod db;
 mod diag;
 mod delegate;
 mod routing;
-mod delivery_auto;
+mod delivery;
+pub(crate) use delivery::{delivery_auto, github, github_login, github_pr, health, larry, post_merge, pr};
 mod dokploy;
 mod engineering;
 mod engineering_evidence;
 mod engineering_flow;
 mod files;
 mod git;
-mod github;
-mod github_login;
-mod github_pr;
 mod handoff;
 mod handoff_tx;
-mod health;
 mod contexto;
 mod huella;
 mod registro;
@@ -50,12 +47,9 @@ mod inbox;
 mod integrations;
 mod isolate;
 mod jev;
-mod larry;
 mod p5_process;
 mod paths;
 mod project_identity;
-mod post_merge;
-mod pr;
 mod pty;
 mod qa_policy;
 mod quota_policy;
@@ -501,12 +495,32 @@ pub fn run() {
             remote_pairing::remote_server_start,
             remote_pairing::remote_server_stop,
             remote_pairing::remote_server_status,
+            dokploy::dokploy_instance_save,
+            dokploy::dokploy_instances_list,
+            dokploy::dokploy_instance_remove,
+            dokploy::dokploy_instance_test,
+            dokploy::dokploy_services_discover,
             dokploy::dokploy_link_save,
+            dokploy::dokploy_links_list,
+            dokploy::dokploy_link_remove,
+            dokploy::dokploy_env_upsert,
+            dokploy::dokploy_env_list,
+            dokploy::dokploy_env_delete,
+            dokploy::dokploy_env_sync,
             dokploy::dokploy_approval_grant,
             dokploy::dokploy_deploy_plan,
+            dokploy::dokploy_deploy_plan_coordinated,
             dokploy::dokploy_rollback_plan,
             dokploy::dokploy_deploy_execute,
             dokploy::dokploy_deploy_verify,
+            dokploy::dokploy_deploy_reconcile,
+            dokploy::dokploy_deploy_cancel,
+            dokploy::dokploy_deployments_list,
+            dokploy::dokploy_logs_fetch,
+            dokploy::dokploy_rollbacks_list,
+            dokploy::dokploy_failure_diagnose,
+            dokploy::dokploy_health_status,
+            dokploy::dokploy_revoke_all,
             cloudflare::cloudflare_zone_save,
             cloudflare::cloudflare_zones_discover,
             cloudflare::cloudflare_zone_verify_tls,

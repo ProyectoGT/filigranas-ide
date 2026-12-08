@@ -479,54 +479,91 @@ pub async fn delivery_request_autofix(
             (dir, policy, next_attempt, sig, pm_claude_id, reserved.id)
         };
 
-        // Recoge información real de la PR para validar SHA fresco y sanitizar evidencias.
+        // Recoge información real de la PR para validar estado OPEN, SHA fresco, clasificación CI y sanitizar evidencias.
         let repo_path = std::path::Path::new(&dir);
-        let (branch, base, live_head, evidence_blocks) = match crate::github_pr::repo_slug(repo_path) {
-            Ok(slug) => {
-                let num_s = pr_number.to_string();
-                match crate::pr::run(
-                    repo_path,
-                    "gh",
-                    &["pr", "view", &num_s, "--repo", &slug, "--json", "headRefName,baseRefName,headRefOid,statusCheckRollup,reviews"],
-                ) {
-                    Ok(raw) => {
-                        let v: serde_json::Value = serde_json::from_str(&raw).unwrap_or_default();
-                        let live_head = v["headRefOid"].as_str().unwrap_or(&head_sha).to_string();
-                        if !head_sha.is_empty() && !live_head.is_empty() && live_head != head_sha {
-                            if let Ok(conn) = state.db.lock() {
-                                let _ = crate::automation::reconcile_action(&conn, auto_action_id, "cancelled", Some("head_sha_changed"));
-                            }
-                            return Err(format!(
-                                "el SHA de la PR #{pr_number} cambió ({} → {}): recarga antes de delegar para evitar corregir sobre un estado obsoleto",
-                                &head_sha[..head_sha.len().min(7)],
-                                &live_head[..live_head.len().min(7)]
-                            ));
-                        }
-                        let branch = v["headRefName"].as_str().unwrap_or("rama").to_string();
-                        let base = v["baseRefName"].as_str().unwrap_or("main").to_string();
-                        let mut blocks = Vec::new();
-                        let (checks, _, _, _, _) = crate::github_pr::parse_checks(&v["statusCheckRollup"]);
-                        for c in checks.iter().filter(|c| matches!(c.conclusion.as_deref(), Some("FAILURE" | "ERROR" | "TIMED_OUT" | "STARTUP_FAILURE"))).take(2) {
-                            if let Some(jid) = c.job_id {
-                                if let Ok(log) = crate::pr::run(repo_path, "gh", &["api", &format!("repos/{slug}/actions/jobs/{jid}/logs")]) {
-                                    blocks.push(sanitize_untrusted_evidence(&format!("check:{}", c.name), &log, 4000));
-                                }
-                            }
-                        }
-                        for r in v["reviews"].as_array().into_iter().flatten().rev().take(3) {
-                            if r["state"].as_str() == Some("CHANGES_REQUESTED") {
-                                if let Some(body) = r["body"].as_str().filter(|b| !b.trim().is_empty()) {
-                                    blocks.push(sanitize_untrusted_evidence("review:changes_requested", body, 2000));
-                                }
-                            }
-                        }
-                        (branch, base, live_head, blocks)
-                    }
-                    Err(_) => ("rama".into(), "main".into(), head_sha.clone(), Vec::new()),
+        let cancel_reservation = |reason: &str| {
+            if let Ok(conn) = state.db.lock() {
+                let _ = crate::automation::reconcile_action(&conn, auto_action_id, "cancelled", Some(reason));
+            }
+        };
+        let slug = match crate::github_pr::repo_slug(repo_path) {
+            Ok(s) => s,
+            Err(e) => {
+                cancel_reservation("repo_slug_invalid");
+                return Err(e);
+            }
+        };
+        let num_s = pr_number.to_string();
+        let raw = match super::api::gh_checked(
+            repo_path,
+            &[
+                "pr",
+                "view",
+                &num_s,
+                "--repo",
+                &slug,
+                "--json",
+                "state,headRefName,baseRefName,headRefOid,statusCheckRollup,reviews",
+            ],
+        ) {
+            Ok(raw) => raw,
+            Err(api_err) => {
+                // CI-01: nunca confundir un error al consultar la API con un fallo de CI.
+                cancel_reservation("github_api_error");
+                return Err(api_err.user_message());
+            }
+        };
+        let v: serde_json::Value = match serde_json::from_str(&raw) {
+            Ok(v) => v,
+            Err(_) => {
+                cancel_reservation("github_invalid_json");
+                return Err("GitHub devolvió una respuesta no válida al inspeccionar la PR".into());
+            }
+        };
+        let pr_state = v["state"].as_str().unwrap_or("UNKNOWN");
+        if pr_state != "OPEN" {
+            cancel_reservation("pr_not_open");
+            return Err(format!("la PR #{pr_number} está en estado {pr_state}; no se inicia reparación automática"));
+        }
+        let live_head = v["headRefOid"].as_str().unwrap_or(&head_sha).to_string();
+        if let Ok(conn) = state.db.lock() {
+            let _ = super::ci::mark_stale_attempts(&conn, &dir, pr_number, &live_head);
+        }
+        if !head_sha.is_empty() && !live_head.is_empty() && live_head != head_sha {
+            cancel_reservation("head_sha_changed");
+            return Err(format!(
+                "el SHA de la PR #{pr_number} cambió ({} → {}): recarga antes de delegar para evitar corregir sobre un estado obsoleto",
+                &head_sha[..head_sha.len().min(7)],
+                &live_head[..live_head.len().min(7)]
+            ));
+        }
+        let branch = v["headRefName"].as_str().unwrap_or("rama").to_string();
+        let base = v["baseRefName"].as_str().unwrap_or("main").to_string();
+        let mut blocks = Vec::new();
+        let mut logs_by_job = std::collections::HashMap::new();
+        let (checks, _, _, _, _) = crate::github_pr::parse_checks(&v["statusCheckRollup"]);
+        for c in checks.iter().filter(|c| matches!(c.conclusion.as_deref(), Some("FAILURE" | "ERROR" | "TIMED_OUT" | "STARTUP_FAILURE"))).take(2) {
+            if let Some(jid) = c.job_id {
+                if let Ok(log) = super::api::gh_checked(repo_path, &["api", &format!("repos/{slug}/actions/jobs/{jid}/logs")]) {
+                    blocks.push(sanitize_untrusted_evidence(&format!("check:{}", c.name), &log, 4000));
+                    logs_by_job.insert(jid, log);
                 }
             }
-            Err(_) => ("rama".into(), "main".into(), head_sha.clone(), Vec::new()),
-        };
+        }
+        let diagnosis = super::ci::diagnose_pr_snapshot(&slug, pr_number, &v, &logs_by_job)?;
+        let has_review_changes = review_state.as_deref() == Some("CHANGES_REQUESTED");
+        if !diagnosis.autofix_eligible && !(has_review_changes && !matches!(diagnosis.overall_state.as_str(), "failed_security" | "failed_config")) {
+            cancel_reservation(&diagnosis.overall_state);
+            return Err(format!("auto-fix bloqueado ({}): {}", diagnosis.overall_state, diagnosis.reason));
+        }
+        for r in v["reviews"].as_array().into_iter().flatten().rev().take(3) {
+            if r["state"].as_str() == Some("CHANGES_REQUESTED") {
+                if let Some(body) = r["body"].as_str().filter(|b| !b.trim().is_empty()) {
+                    blocks.push(sanitize_untrusted_evidence("review:changes_requested", body, 2000));
+                }
+            }
+        }
+        let evidence_blocks = blocks;
 
         let attempt_id = {
             let conn = state.db.lock().map_err(err)?;
