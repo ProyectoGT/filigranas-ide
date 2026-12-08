@@ -32,7 +32,7 @@ Fallos previos corregidos: los turnos remotos se guardaban sin tarea y la cola n
 
 `cargo test --lib remote` arranca el host en otro proceso, con su perfil y su clave, y lo usa desde el proceso de pruebas por loopback.
 
-- Suite completa de Rust en Windows: 501 correctas, 0 fallos y 19 ignoradas (una es el proceso anfitrión auxiliar). Clippy sin avisos.
+- Suite completa de Rust en Windows, con la base `17c1418`: 515 correctas, 0 fallos y 19 ignoradas (una es el proceso anfitrión auxiliar). Clippy sin avisos.
 - JavaScript: 175 de 176. Falla la extracción ZIP de `publishing.test.ts` porque este equipo no tiene `python3`; no toca Remote.
 - 200 acciones entre procesos por loopback: p50 2,6 ms y p95 3,5 ms. Recuperación tras un corte, 118 ms; tras reiniciar el host, 79 ms (objetivo: 5 s). Revocación, 126 ms.
 - Cubierto: invitación de un uso, desconocidos que bloquean la conexión, cambio de dirección del host, clave idempotente, lease único, terminal que sobrevive al cliente, rutas confinadas y conflicto de versión.
