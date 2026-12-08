@@ -22,6 +22,7 @@ const POLICY: [keyof typeof appState.objectivePolicy, string, string[]][] = [
 export function ObservarReal(p: { app: App }) {
   const a = p.app;
   const [sec, setSec] = createSignal('pulso');
+  const [armed, setArmed] = createSignal(false);
   const [orq, setOrq] = createSignal<JevOrchestrationState | null>(null);
   const [pins, setPins] = createSignal<JevPinRecord[]>([]);
 
@@ -98,7 +99,12 @@ export function ObservarReal(p: { app: App }) {
           <div class="set-row"><div><b>Aprendizaje T1</b><span>{orq()?.t1_congelado ? 'Congelado' : 'Activo'}{orq()?.exploracion_autorizada ? ' · exploración autorizada' : ''}</span></div><span class="grow" />
             <button class="btn quiet" onClick={() => void run(() => jevMando.congelarAprendizaje(appState.activeProject!, !(orq()?.t1_congelado ?? false)), orq()?.t1_congelado ? 'T1 descongelado' : 'Aprendizaje T1 congelado')}>{orq()?.t1_congelado ? 'Descongelar' : 'Congelar'}</button></div>
           <div class="set-row"><div><b>Olvidar aprendizaje del proyecto</b><span>Borra lo aprendido por Jev en este proyecto</span></div><span class="grow" />
-            <button class="btn quiet" onClick={() => void run(async () => { const n = await jevMando.olvidarAprendizaje({ alcance: 'proyecto', project: appState.activeProject! }); a.toast({ tone: 'info', title: `Olvidados ${n} registros del proyecto` }); })}>Olvidar</button></div>
+            <button class="btn quiet" classList={{ danger: armed() }} onClick={() => {
+              // Irreversible: primer clic arma, el segundo (en 4 s) borra.
+              if (!armed()) { setArmed(true); setTimeout(() => setArmed(false), 4000); return; }
+              setArmed(false);
+              void run(async () => { const n = await jevMando.olvidarAprendizaje({ alcance: 'proyecto', project: appState.activeProject! }); a.toast({ tone: 'info', title: `Olvidados ${n} registros del proyecto` }); });
+            }}>{armed() ? 'Confirmar olvido' : 'Olvidar'}</button></div>
           <div class="set-row"><div><b>Control H4</b><span>Aprobaciones, conexiones y parada de emergencia</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
         </div>
         <h3 class="hsec">Fijaciones activas · {pins().length}</h3>
