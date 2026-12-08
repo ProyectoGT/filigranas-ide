@@ -552,6 +552,8 @@ mockIPC(
       case 'qa_mutation_grant':
       case 'browser_qa_execute':
       case 'sandbox_exec':
+      case 'sandbox_bind':
+      case 'sandbox_reconcile':
       case 'sandbox_stop':
       case 'sandbox_remove':
       case 'quota_wait_complete':

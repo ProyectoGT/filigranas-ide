@@ -141,7 +141,7 @@ pub trait ExternalCapability: Sync {
 pub fn registry() -> impl Iterator<Item = &'static dyn ExternalCapability> {
     let slots: [Option<&'static dyn ExternalCapability>; 6] = [
         // H4.1 sandbox
-        None,
+        Some(&crate::sandbox::CAPABILITY),
         // H4.2 remote
         None,
         // H4.3 browser_qa
