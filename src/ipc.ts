@@ -223,6 +223,9 @@ export type SandboxEnvironment = {
   status: 'created' | 'running' | 'stopped' | 'removed' | 'failed';
   createdAt: number;
   updatedAt: number;
+  operation: string | null;
+  requiresReconciliation: boolean;
+  executionVerified: boolean;
 };
 export type SandboxExecOutput = { runtimeId: string; exitCode: number; stdout: string; stderr: string };
 export const sandboxes = {
@@ -232,7 +235,9 @@ export const sandboxes = {
   exec: (runtimeId: string, command: string[]) =>
     invoke<SandboxExecOutput>('sandbox_exec', { runtimeId, command }),
   stop: (runtimeId: string) => invoke<void>('sandbox_stop', { runtimeId }),
-  remove: (runtimeId: string) => invoke<void>('sandbox_remove', { runtimeId }),
+  remove: (runtimeId: string, discardUnexported = false) => invoke<void>('sandbox_remove', { runtimeId, discardUnexported }),
+  reconcile: (runtimeId: string) => invoke<{ runtimeId: string; present: boolean; executionBlocked: boolean; reason: string }>('sandbox_reconcile', { runtimeId }),
+  bind: (runtimeId: string, project: string, taskId: number, sessionId: number) => invoke<void>('sandbox_bind', { runtimeId, project, taskId, sessionId }),
   list: (project: string | null = null) => invoke<SandboxEnvironment[]>('sandbox_list', { project }),
 };
 

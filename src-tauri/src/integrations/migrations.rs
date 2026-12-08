@@ -9,7 +9,7 @@ pub fn run(conn: &Connection) -> rusqlite::Result<()> {
     // H4.0 automation
     crate::automation::migrate_h4(conn)?;
     // H4.1 sandbox
-
+    crate::sandbox::migrate_h4(conn)?;
     // H4.2 remote
 
     // H4.3 browser_qa
