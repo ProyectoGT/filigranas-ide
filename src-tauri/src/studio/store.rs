@@ -284,6 +284,7 @@ pub fn extract_legacy_blobs(conn: &Connection, data_root: &Path) -> CmdResult<Ex
 }
 
 /// Cuenta cuántos BLOBs binarios de Studio superan el límite de 64 KiB en SQLite (ADR-T06).
+#[allow(dead_code)]
 pub fn count_oversized_blobs(conn: &Connection) -> CmdResult<usize> {
     let limit = MAX_INLINE_BLOB_BYTES as i64;
     let shots: i64 = conn

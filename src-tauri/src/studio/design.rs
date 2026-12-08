@@ -327,6 +327,7 @@ fn dimensions(bytes: &[u8]) -> CmdResult<(u32, u32)> {
     Ok(size)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn save_image(conn: &Connection, data_root: Option<&Path>, screen: i64, image: &[u8], size: (u32,u32), source: &str, url: Option<&str>, note: &str) -> CmdResult<i64> {
     if note.len() > 1000 { return Err("la nota de la captura supera 1000 bytes".into()); }
     if let Some(root) = data_root {
