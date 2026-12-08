@@ -2,6 +2,7 @@
 import { For, Show, type Component } from 'solid-js';
 import { appActions, appState } from '../store';
 import { Icon } from './Icons';
+import { ControlTrigger } from '../control/ControlTrigger';
 
 const DEST_LABELS: Record<string, string> = {
   inicio: 'Inicio',
@@ -129,6 +130,8 @@ export const Titlebar: Component = () => {
             <span>Salir de Focus</span>
           </button>
         </Show>
+
+        <ControlTrigger />
       </div>
     </header>
   );
