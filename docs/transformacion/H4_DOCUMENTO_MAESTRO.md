@@ -194,6 +194,12 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
   - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
 - **Bloqueante real abierto:** la captura aportada por H4.8 es de navegador con `mock.ts` (no cuenta como prueba nativa); queda abierta la comprobación de preview en WebView2/WKWebView nativo. Avisada H4.10 para repetir v7 → v8 + extracción de BLOBs y restauración.
 
+### 3.10 Completado atómico de perfiles v8 intermedios (`db.rs`, `integrations/migrations.rs`)
+- **Hallazgo grave detectado en captura nativa de H4.9 (`killswitch-dark.png`):** al parar el kill-switch global sobre un perfil creado previamente en una revisión temprana de H4 (`90ace13`, con `user_version = 8`), `sandbox` y `dokploy` fallaron con `no such table: sandbox_ownership` y `no such column: terminal_detected_at`.
+- **Causa confirmada:** `db::open` solo ejecutaba `integrations::migrations::run` cuando `version < SCHEMA_VERSION` (8). Cualquier perfil ya en `user_version = 8` quedaba a medias en silencio al integrar módulos H4 posteriores.
+- **Corrección:** añadida marca `db.h4_schema_rev` (`H4_SCHEMA_REV`) en `integrations/migrations.rs` y detección `needs_h4_completion` en `db::open`. Si un perfil tiene `user_version == 8` sin la marca actual, `db::open` realiza copia previa `.pre-v8-*.sqlite3`, ejecuta `integrations::migrations::run(&tx)` + `mark_h4_complete(&tx)` + `check_integrity(&tx)` en una única transacción atómica y no crea copias adicionales al reabrir.
+- **Prueba de regresión:** `db::schema_tests::h4_intermediate_v8_database_is_completed_atomically_with_backup_and_passes_kill_switch` verifica la copia previa, la creación de `sandbox_ownership` y `dokploy_deployments.terminal_detected_at`, `revoke_and_stop` exitoso en todas las integraciones registradas e idempotencia al reabrir (10/10 `schema_tests`, 5/5 `migracion_v8_tests`, `clippy -D warnings` 0 avisos).
+
 ---
 
 ## 4. Incidencia de cierre por nombre (`filigranas_lib-7b18a52e070dd859.exe`, ~00:50)
