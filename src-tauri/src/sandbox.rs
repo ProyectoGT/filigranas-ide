@@ -1480,16 +1480,31 @@ fn export_diff_from_runtime(runtime: &VerifiedSandboxRuntime, worktree: &Path) -
 }
 
 /// Exporta los cambios realizados dentro del sandbox al worktree del host como diff revisable.
-pub fn export_diff_to_worktree(app: &AppHandle, runtime_id: &str) -> CmdResult<SandboxDiffExport> {
+/// Tras una parada global el runtime queda revocado para siempre, pero su trabajo no se pierde:
+/// la persona puede exportarlo a mano si la pausa terminó y la parada está confirmada
+/// (`sandbox_stop`). La exportación automática al acabar un turno sigue bloqueada.
+fn ensure_exportable(conn: &Connection, rid: &str, by_person: bool) -> CmdResult<()> {
+    owned(conn, rid)?;
+    let (revoked, settled): (bool, bool) = conn.query_row(
+        "SELECT revoked, uncertain=0 AND operation IS NULL FROM sandbox_ownership WHERE runtime_id=?1", [rid],
+        |r| Ok((r.get(0)?, r.get(1)?))).map_err(err)?;
+    if !revoked { return Ok(()); }
+    if !by_person { return Err("sandbox_revoked: exporta los cambios manualmente".into()); }
+    if crate::automation::is_global_paused(conn)? { return Err("automation_global_paused".into()); }
+    if !settled { return Err("sandbox_reconciliation_required: confirma antes la parada del entorno".into()); }
+    Ok(())
+}
+
+pub fn export_diff_to_worktree(app: &AppHandle, runtime_id: &str, by_person: bool) -> CmdResult<SandboxDiffExport> {
     let rid = validate_runtime_id(runtime_id)?;
     let (runtime, worktree) = {
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
-        owned(&conn, &rid)?;
+        ensure_exportable(&conn, &rid, by_person)?;
         let (project, workspace_id, guest_checkout, base_sha, guest_base_sha, external_id, provider): (String, String, String, String, String, Option<String>, String) = conn
             .query_row(
                 "SELECT project, workspace_id, guest_checkout, base_sha, guest_base_sha, external_id, provider
-                 FROM sandbox_ownership WHERE runtime_id=?1 AND retired=0 AND revoked=0",
+                 FROM sandbox_ownership WHERE runtime_id=?1 AND retired=0",
                 [&rid],
                 |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
             )
@@ -1519,7 +1534,7 @@ pub fn export_diff_to_worktree(app: &AppHandle, runtime_id: &str) -> CmdResult<S
 
 #[tauri::command]
 pub async fn sandbox_export_diff(app: AppHandle, runtime_id: String) -> CmdResult<SandboxDiffExport> {
-    tauri::async_runtime::spawn_blocking(move || export_diff_to_worktree(&app, &runtime_id))
+    tauri::async_runtime::spawn_blocking(move || export_diff_to_worktree(&app, &runtime_id, true))
         .await
         .map_err(err)?
 }
@@ -2130,6 +2145,24 @@ mod tests {
             "custom_secrets": [], "shadowed_services": [], "env_only_count": 0
         });
         assert!(validate_secrets_for_provider("filigranas-c1", &foreign, "claude").is_err());
+    }
+
+    #[test]
+    fn work_left_in_a_stopped_sandbox_is_exportable_only_by_a_person_after_the_pause() {
+        let conn = crate::db::open(Path::new(":memory:")).unwrap();
+        let rid = reserve(&conn, "ws:1").runtime_id;
+        settle_operation(&conn, &rid, "created", false).unwrap();
+        ensure_exportable(&conn, &rid, false).unwrap();
+        // Parada global: revocado y sin confirmar.
+        crate::automation::set_global_paused(&conn, true).unwrap();
+        conn.execute("UPDATE sandbox_ownership SET revoked=1, uncertain=1", []).unwrap();
+        assert!(ensure_exportable(&conn, &rid, true).unwrap_err().starts_with("automation_global_paused"));
+        crate::automation::set_global_paused(&conn, false).unwrap();
+        assert!(ensure_exportable(&conn, &rid, true).unwrap_err().starts_with("sandbox_reconciliation_required"));
+        settle_operation(&conn, &rid, "stopped", false).unwrap();
+        ensure_exportable(&conn, &rid, true).unwrap();
+        assert!(ensure_exportable(&conn, &rid, false).unwrap_err().starts_with("sandbox_revoked"));
+        assert!(claim_operation(&conn, &rid, "exec").is_err(), "sigue sin poder ejecutar");
     }
 
     #[test]

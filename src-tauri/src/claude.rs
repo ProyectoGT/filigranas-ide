@@ -516,7 +516,7 @@ impl Claude {
                                 *active = None;
                             }
                             if let Some(rid) = sandbox_rid.as_deref() {
-                                match crate::sandbox::export_diff_to_worktree(&handle, rid) {
+                                match crate::sandbox::export_diff_to_worktree(&handle, rid, false) {
                                     Ok(export) => {
                                         let _ = handle.emit("session", Event {
                                             id,
