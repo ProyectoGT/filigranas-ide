@@ -6,16 +6,16 @@ Sacado del código de `sesion/transformacion-h4`. Los envoltorios y tipos comple
 
 | Pantalla | Envoltorio | Desbloquea |
 |---|---|---|
-| Conectar Dokploy | `dokploy` | Uso normal y #153 sin utilidad de terminal |
+| Conectar Coolify | `coolify` | Uso normal y #153 sin utilidad de terminal |
 | Conectar Cloudflare | `cloudflare` | Uso normal y certificación DNS |
 | Remote: servidor, invitar, emparejar, permisos, revocar | `remotePairing`, `remoteHosts` | Uso entre equipos |
 | Sandboxes: crear, detener, exportar, eliminar | `sandboxes` | Recuperar el trabajo tras una parada |
 
 ## Conexiones
 
-**Dokploy.** `saveInstance({ instanceId?, name, endpointUrl, apiToken })` guarda el token en el llavero; nunca se vuelve a leer desde la interfaz. Después: `testInstance` → `discoverServices` → `saveLink`.
+**Coolify.** `saveInstance({ instanceId?, name, endpointUrl, apiToken })` guarda el token en el llavero; nunca se vuelve a leer desde la interfaz. Después: `testInstance` → `discoverServices` → `saveLink`.
 - Estados de instancia: `configured`, `connected`, `degraded`, `revoked`.
-- `endpointUrl` exige `https://`, salvo loopback. Errores: `dokploy_invalid_url`, `dokploy_tls_required`, `dokploy_ssrf_blocked`, `dokploy_auth_unauthorized`, `dokploy_api_token_missing`.
+- `endpointUrl` exige `https://`, salvo loopback. Errores: `coolify_invalid_url`, `coolify_tls_required`, `coolify_ssrf_blocked`, `coolify_auth_unauthorized`, `coolify_api_token_missing`.
 - Un despliegue `uncertain` no se repite: `reconcileDeployment`.
 
 **Cloudflare.** `importConnection(connectionId, apiToken)` → `discoverZones` → `saveZone`.

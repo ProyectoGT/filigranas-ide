@@ -197,7 +197,7 @@ export function Entrega(p: { app: App }) {
                 <div class={'env ' + tone} title={d.url}><span class={'mark mark-' + (tone === 'ok' ? 'done' : tone === 'bad' ? 'error' : tone === 'warn' ? 'running' : 'idle')} /><b>{d.env === 'production' ? 'Producción' : 'Staging'}</b><code>{d.sha || d.status}</code></div>); }}</For>
             </div>
             <Show when={st() === 'deploy'}>
-              <For each={deploys()} fallback={<p class="quiet">Sin entornos de despliegue enlazados. Enlaza Dokploy en Control H4.</p>}>{d => (
+              <For each={deploys()} fallback={<p class="quiet">Sin entornos de despliegue enlazados. Enlaza Coolify en Control H4.</p>}>{d => (
                 <div class="set-row"><div><b>{d.env === 'production' ? 'Producción' : 'Staging'} · {d.app}</b><span>{d.status}{d.sha ? ' · ' + d.sha : ''}{d.at ? ' · ' + ago(d.at) : ''} · política {d.policy}</span><Show when={d.failure}><span class="bad">{d.failure}</span></Show></div><span class="grow" /><em class="mono">{d.url}</em></div>)}</For>
             </Show>
             <div class="row"><span class="quiet">Desplegar a producción exige la release firmada y tu aprobación.</span><span class="grow" /><button class="btn solid" onClick={() => controlActions.open('aprobaciones', appState.activeProject)}>Desplegar…</button></div>
@@ -410,7 +410,7 @@ export function Ajustes(p: { app: App }) {
               <div class="set-row"><div><b>GitHub</b><span>{a.w.prs.length ? `${a.w.prs.length} pull requests visibles` : 'Sin sesión o sin repositorio remoto'}</span></div><span class="grow" /><button class="btn quiet" onClick={() => void githubLogin.start().then(() => githubLogin.open()).catch(e => a.toast({ tone: 'bad', title: 'GitHub', detail: String(e) }))}>Conectar</button></div>
               <div class="set-row"><div><b>Docker</b><span>{a.w.containers.length} contenedores en el proyecto</span></div></div>
               <div class="set-row"><div><b>Brain</b><span>{appState.brainEntries.length} recuerdos del proyecto</span></div></div>
-              <div class="set-row"><div><b>Conexiones y despliegues</b><span>Dokploy, Cloudflare y aprobaciones H4</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
+              <div class="set-row"><div><b>Conexiones y despliegues</b><span>Coolify, Cloudflare y aprobaciones H4</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
             </div>
             <RealConexiones />
           </Show>

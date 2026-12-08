@@ -60,7 +60,7 @@ export interface DnsPlanDetails {
   afterValue: string | null;
 }
 
-export interface DokployPlanDetails {
+export interface CoolifyPlanDetails {
   service: string | null;
   environment: EnvironmentKind;
   sha: string | null;
@@ -74,7 +74,7 @@ export interface ControlActionItem extends AutomationAction {
   effectLabel: string;
   planSummary: string;
   dnsDetails: DnsPlanDetails | null;
-  dokployDetails: DokployPlanDetails | null;
+  coolifyDetails: CoolifyPlanDetails | null;
   /** True si faltan destino exacto, entorno o datos obligatorios del plan (bloquea aprobación a ciegas). */
   approvalBlocked: boolean;
   approvalBlockReasons: string[];
@@ -393,11 +393,11 @@ export function extractDnsDetails(obj: Record<string, unknown> | null): DnsPlanD
   };
 }
 
-export function extractDokployDetails(
+export function extractCoolifyDetails(
   obj: Record<string, unknown> | null,
   environment: EnvironmentKind,
   headSha: string | null,
-): DokployPlanDetails {
+): CoolifyPlanDetails {
   const service = pickString(obj, ['service', 'serviceName', 'appName', 'appId', 'app_id']);
   const sha =
     (headSha && headSha.trim().length > 0 ? headSha.trim() : null) ??
@@ -458,7 +458,7 @@ export function evaluateApprovalCompleteness(params: {
   blocked: boolean;
   reasons: string[];
   dnsDetails: DnsPlanDetails | null;
-  dokployDetails: DokployPlanDetails | null;
+  coolifyDetails: CoolifyPlanDetails | null;
 } {
   const reasons: string[] = [];
   const obj = parseJsonObject(params.intentJson);
@@ -474,10 +474,10 @@ export function evaluateApprovalCompleteness(params: {
 
   const op = (params.operation ?? '').toLowerCase();
   const isDns = params.provider === 'cloudflare' || op.includes('dns');
-  const isDokploy = params.provider === 'dokploy' || op.startsWith('dokploy.');
+  const isCoolify = params.provider === 'coolify' || op.startsWith('coolify.');
 
   let dnsDetails: DnsPlanDetails | null = null;
-  let dokployDetails: DokployPlanDetails | null = null;
+  let coolifyDetails: CoolifyPlanDetails | null = null;
 
   if (isDns) {
     dnsDetails = extractDnsDetails(obj);
@@ -485,10 +485,10 @@ export function evaluateApprovalCompleteness(params: {
     if (!dnsDetails.record) reasons.push('Falta el registro DNS (tipo y nombre).');
     if (!dnsDetails.hasBeforeValue) reasons.push('Falta el valor actual del registro DNS.');
     if (!dnsDetails.afterValue) reasons.push('Falta el valor nuevo del registro DNS.');
-  } else if (isDokploy) {
-    dokployDetails = extractDokployDetails(obj, params.environment, params.headSha);
-    if (!dokployDetails.service) reasons.push('Falta el servicio o appId de Dokploy.');
-    if (!dokployDetails.sha || !/^[0-9a-f]{7,40}$/i.test(dokployDetails.sha)) {
+  } else if (isCoolify) {
+    coolifyDetails = extractCoolifyDetails(obj, params.environment, params.headSha);
+    if (!coolifyDetails.service) reasons.push('Falta el servicio o appId de Coolify.');
+    if (!coolifyDetails.sha || !/^[0-9a-f]{7,40}$/i.test(coolifyDetails.sha)) {
       reasons.push('Falta el SHA exacto del commit a desplegar.');
     }
   } else if (!obj) {
@@ -499,7 +499,7 @@ export function evaluateApprovalCompleteness(params: {
     blocked: reasons.length > 0,
     reasons,
     dnsDetails,
-    dokployDetails,
+    coolifyDetails,
   };
 }
 
@@ -540,7 +540,7 @@ export function enrichActionItem(
     effectLabel,
     planSummary,
     dnsDetails: completeness.dnsDetails,
-    dokployDetails: completeness.dokployDetails,
+    coolifyDetails: completeness.coolifyDetails,
     approvalBlocked: completeness.blocked,
     approvalBlockReasons: completeness.reasons,
   };

@@ -37,7 +37,7 @@ const prueba = (nombre, extra = {}) => run('cargo', ['test', '--locked', '--mani
 
 const ordenes = {
   preparar: () => app('preparar'),
-  dokploy: () => herramienta('dokploy', ...args),
+  coolify: () => herramienta('coolify', ...args),
   cloudflare: () => herramienta('cloudflare', ...args),
   borrar: () => herramienta('borrar'),
   abrir: () => app(),
@@ -63,7 +63,7 @@ const ordenes = {
   recorrido: () => {
     if (!args[0]) salir('Falta config.json (plantilla en ENSAYOS.md).');
     const c = JSON.parse(fs.readFileSync(args[0], 'utf8'));
-    const claves = ['root', 'project', 'workspaceId', 'repo', 'pr', 'headSha', 'previousSha', 'rollbackId', 'dokployLinkId', 'connectionId', 'zoneId', 'recordType', 'recordName', 'beforeValue', 'afterValue'];
+    const claves = ['root', 'project', 'workspaceId', 'repo', 'pr', 'headSha', 'previousSha', 'rollbackId', 'coolifyLinkId', 'connectionId', 'zoneId', 'recordType', 'recordName', 'beforeValue', 'afterValue'];
     const faltan = claves.filter((k) => !c[k]);
     if (faltan.length) salir(`Falta en la configuración: ${faltan.join(', ')}`);
     if (c.repo.toLowerCase().endsWith('/filigranas-ide')) salir('Usa un repositorio de ensayo, no el de Filigranas.');

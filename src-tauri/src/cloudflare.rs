@@ -15,7 +15,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            zone_id     TEXT PRIMARY KEY,
            project     TEXT NOT NULL,
            zone_name   TEXT NOT NULL,
-           dns_writer  TEXT NOT NULL CHECK(dns_writer IN ('cloudflare_direct','dokploy_delegated')),
+           dns_writer  TEXT NOT NULL CHECK(dns_writer IN ('cloudflare_direct','coolify_delegated')),
            tls_mode    TEXT NOT NULL DEFAULT 'full_strict' CHECK(tls_mode IN ('full_strict','full')),
            created_at  INTEGER NOT NULL DEFAULT (unixepoch())
          );
@@ -292,8 +292,8 @@ pub fn save_zone(conn: &Connection, resolved_project: &str, input: LinkZoneInput
     if zid.is_empty() || zname.is_empty() {
         return Err("zoneId y zoneName son obligatorios".into());
     }
-    if !matches!(input.dns_writer.as_str(), "cloudflare_direct" | "dokploy_delegated") {
-        return Err("dnsWriter no válido (usa cloudflare_direct o dokploy_delegated)".into());
+    if !matches!(input.dns_writer.as_str(), "cloudflare_direct" | "coolify_delegated") {
+        return Err("dnsWriter no válido (usa cloudflare_direct o coolify_delegated)".into());
     }
     let busy: bool = conn.query_row(
         "SELECT EXISTS(SELECT 1 FROM cloudflare_dns_plans WHERE zone_id = ?1 AND status IN ('planned','approved','uncertain'))",
@@ -350,7 +350,7 @@ fn validate_dns_target(record_type: &str, value: &str) -> CmdResult<String> {
 pub fn create_dns_plan(conn: &Connection, input: CreateDnsPlanInput) -> CmdResult<DnsPlan> {
     let zone = read_zone(conn, input.zone_id.trim())?;
     if zone.dns_writer != "cloudflare_direct" {
-        return Err("cloudflare_writer_delegated: el escritor DNS único de esta zona es Dokploy; no escribir directamente".into());
+        return Err("cloudflare_writer_delegated: el escritor DNS único de esta zona es Coolify; no escribir directamente".into());
     }
     let rtype = input.record_type.trim().to_ascii_uppercase();
     if !ALLOWED_DNS_TYPES.contains(&rtype.as_str()) {
@@ -381,7 +381,7 @@ fn validate_bound_origin(conn: &Connection, zone: &CloudflareZone, hostname: &st
     let deployment: Option<i64> = conn.query_row("SELECT deployment_id FROM cloudflare_domain_bindings WHERE zone_id = ?1 AND hostname = ?2",
         params![zone.zone_id, hostname], |r| r.get(0)).optional().map_err(err)?;
     if let Some(id) = deployment {
-        let origin = crate::dokploy::read_verified_deployment_for_domain(conn, &zone.project, id)?;
+        let origin = crate::coolify::read_verified_deployment_for_domain(conn, &zone.project, id)?;
         let expected = validate_dns_target(record_type, &origin.target_host)?;
         if target != expected { return Err("cloudflare_verified_origin_target_mismatch".into()); }
     }
@@ -435,7 +435,7 @@ fn fetch_plan_snapshot(plan: &DnsPlan, zone: &CloudflareZone) -> CmdResult<Strin
     fetch_plan_snapshot_with_base(plan, zone, "https://api.cloudflare.com/client/v4")
 }
 
-/// Local association only: it neither mutates Dokploy nor creates DNS.
+/// Local association only: it neither mutates Coolify nor creates DNS.
 /// A verified deployment is read from the owner module on every association.
 fn link_verified_domain(conn: &Connection, zone_id: &str, hostname: &str, deployment_id: i64) -> CmdResult<serde_json::Value> {
     let zone = read_zone(conn, zone_id)?;
@@ -444,7 +444,7 @@ fn link_verified_domain(conn: &Connection, zone_id: &str, hostname: &str, deploy
     if hostname == zone_name || !hostname.ends_with(&format!(".{zone_name}")) {
         return Err("cloudflare_protected_or_out_of_zone".into());
     }
-    let origin = crate::dokploy::read_verified_deployment_for_domain(conn, &zone.project, deployment_id)?;
+    let origin = crate::coolify::read_verified_deployment_for_domain(conn, &zone.project, deployment_id)?;
     let evidence = serde_json::to_value(&origin).map_err(err)?;
     conn.execute("INSERT INTO cloudflare_domain_bindings(zone_id, hostname, project, deployment_id, revision_sha, origin_json)
         VALUES(?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(zone_id, hostname) DO UPDATE SET
@@ -464,7 +464,7 @@ pub fn create_rollback_plan(conn: &Connection, plan_id: i64) -> CmdResult<DnsPla
     let before = previous.before_value.ok_or("cloudflare_rollback_delete_requires_explicit_review")?;
     let zone = read_zone(conn, &previous.zone_id)?;
     if zone.dns_writer != "cloudflare_direct" {
-        return Err("cloudflare_writer_delegated: el escritor DNS único de esta zona es Dokploy; no escribir directamente".into());
+        return Err("cloudflare_writer_delegated: el escritor DNS único de esta zona es Coolify; no escribir directamente".into());
     }
     let after = validate_dns_target(&previous.record_type, before.trim())?;
     conn.execute(
@@ -1491,22 +1491,22 @@ mod tests {
             connection_id: None, zone_id: "z".into(), project: "/repo/cf".into(),
             zone_name: "example.com".into(), dns_writer: "cloudflare_direct".into(),
         }).unwrap();
-        let link = crate::dokploy::save_link(&conn, "/repo/cf", crate::dokploy::LinkDokployInput {
+        let link = crate::coolify::save_link(&conn, "/repo/cf", crate::coolify::LinkCoolifyInput {
             project: "/repo/cf".into(), environment: "staging".into(), app_id: "app-cf".into(),
             endpoint_url: "https://panel.example.net".into(), auto_deploy_detected: None,
-            instance_id: None, dokploy_project_id: None, service_kind: None, source_repo: None,
+            instance_id: None, coolify_project_id: None, service_kind: None, source_repo: None,
             source_branch: None, deploy_policy: None, health_url: None,
             ingress_host: Some("203.0.113.8".into()), supports_immutable_sha: None, swarm_health_rollback: None,
         }).unwrap();
-        let deployment = crate::dokploy::plan_deploy(&conn, link.id, "abcdef123", None, None).unwrap();
+        let deployment = crate::coolify::plan_deploy(&conn, link.id, "abcdef123", None, None).unwrap();
         assert!(link_verified_domain(&conn, "z", "app.example.com", deployment.id).is_err());
-        conn.execute("UPDATE dokploy_deployments SET status = 'verified', health_checked_at = unixepoch() WHERE id = ?1", [deployment.id]).unwrap();
+        conn.execute("UPDATE coolify_deployments SET status = 'verified', health_checked_at = unixepoch() WHERE id = ?1", [deployment.id]).unwrap();
         let binding = link_verified_domain(&conn, "z", "app.example.com", deployment.id).unwrap();
         assert_eq!(binding["origin"]["revisionSha"], "abcdef123");
         let zone = read_zone(&conn, "z").unwrap();
         assert!(validate_bound_origin(&conn, &zone, "app.example.com", "A", "203.0.113.9").is_err());
         validate_bound_origin(&conn, &zone, "app.example.com", "A", "203.0.113.8").unwrap();
-        conn.execute("UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1", [deployment.id]).unwrap();
+        conn.execute("UPDATE coolify_deployments SET status = 'failed' WHERE id = ?1", [deployment.id]).unwrap();
         assert!(validate_bound_origin(&conn, &zone, "app.example.com", "A", "203.0.113.8").is_err());
     }
 
@@ -1649,7 +1649,7 @@ mod tests {
                 zone_id: "z-delegated".into(),
                 project: "/repo/a".into(),
                 zone_name: "app.example.com".into(),
-                dns_writer: "dokploy_delegated".into(),
+                dns_writer: "coolify_delegated".into(),
             },
         )
         .unwrap();
@@ -1915,7 +1915,7 @@ mod tests {
             crate::automation::ReserveRequest {
                 project: project.into(),
                 incident_key: format!("joint-{key}"),
-                objective: Some("Joint Dokploy->Cloudflare test".into()),
+                objective: Some("Joint Coolify->Cloudflare test".into()),
                 policy: Some("manual".into()),
                 kind: "external_mutation".into(),
                 provider: "cloudflare".into(),
@@ -1936,7 +1936,7 @@ mod tests {
     }
 
     #[test]
-    fn dokploy_to_cloudflare_full_lifecycle_verify_and_rollback() {
+    fn coolify_to_cloudflare_full_lifecycle_verify_and_rollback() {
         use std::io::{Read, Write};
         use crate::integrations::{ExternalCapability, Invocation, Outcome};
 
@@ -2011,15 +2011,15 @@ mod tests {
             dns_writer: "cloudflare_direct".into(),
         }).unwrap();
 
-        // 1. Dokploy deployment: unverified must be rejected; verified allows binding.
-        let link = crate::dokploy::save_link(&conn, "/repo/joint", crate::dokploy::LinkDokployInput {
+        // 1. Coolify deployment: unverified must be rejected; verified allows binding.
+        let link = crate::coolify::save_link(&conn, "/repo/joint", crate::coolify::LinkCoolifyInput {
             project: "/repo/joint".into(),
             environment: "staging".into(),
             app_id: "app-joint".into(),
             endpoint_url: "https://panel.example.net".into(),
             auto_deploy_detected: None,
             instance_id: None,
-            dokploy_project_id: None,
+            coolify_project_id: None,
             service_kind: None,
             source_repo: None,
             source_branch: None,
@@ -2029,11 +2029,11 @@ mod tests {
             supports_immutable_sha: Some(true),
             swarm_health_rollback: None,
         }).unwrap();
-        let dep = crate::dokploy::plan_deploy(&conn, link.id, "abcdef1234567890", None, None).unwrap();
+        let dep = crate::coolify::plan_deploy(&conn, link.id, "abcdef1234567890", None, None).unwrap();
         assert!(link_verified_domain(&conn, "z-joint", "app.example.com", dep.id).is_err());
 
         conn.execute(
-            "UPDATE dokploy_deployments SET status = 'verified', health_checked_at = unixepoch() WHERE id = ?1",
+            "UPDATE coolify_deployments SET status = 'verified', health_checked_at = unixepoch() WHERE id = ?1",
             [dep.id],
         ).unwrap();
         let binding = link_verified_domain(&conn, "z-joint", "app.example.com", dep.id).unwrap();
@@ -2157,7 +2157,7 @@ mod tests {
     }
 
     #[test]
-    fn dokploy_to_cloudflare_blocks_changed_target_unverified_deploy_and_reconciles_uncertain() {
+    fn coolify_to_cloudflare_blocks_changed_target_unverified_deploy_and_reconciles_uncertain() {
         use std::io::{Read, Write};
         use crate::integrations::{ExternalCapability, Invocation, Outcome};
 
@@ -2204,14 +2204,14 @@ mod tests {
             zone_name: "example.com".into(),
             dns_writer: "cloudflare_direct".into(),
         }).unwrap();
-        let link = crate::dokploy::save_link(&conn, "/repo/edge", crate::dokploy::LinkDokployInput {
+        let link = crate::coolify::save_link(&conn, "/repo/edge", crate::coolify::LinkCoolifyInput {
             project: "/repo/edge".into(),
             environment: "staging".into(),
             app_id: "app-edge".into(),
             endpoint_url: "https://panel.example.net".into(),
             auto_deploy_detected: None,
             instance_id: None,
-            dokploy_project_id: None,
+            coolify_project_id: None,
             service_kind: None,
             source_repo: None,
             source_branch: None,
@@ -2221,9 +2221,9 @@ mod tests {
             supports_immutable_sha: None,
             swarm_health_rollback: None,
         }).unwrap();
-        let dep = crate::dokploy::plan_deploy(&conn, link.id, "1234567890abcdef", None, None).unwrap();
+        let dep = crate::coolify::plan_deploy(&conn, link.id, "1234567890abcdef", None, None).unwrap();
         conn.execute(
-            "UPDATE dokploy_deployments SET status = 'verified', health_checked_at = unixepoch() WHERE id = ?1",
+            "UPDATE coolify_deployments SET status = 'verified', health_checked_at = unixepoch() WHERE id = ?1",
             [dep.id],
         ).unwrap();
         link_verified_domain(&conn, "z-edge", "edge.example.com", dep.id).unwrap();
@@ -2270,19 +2270,19 @@ mod tests {
 
         // Case B: unverified deployment after binding -> Failed, zero HTTP calls, plan remains approved.
         ctx.db(|c| {
-            c.execute("UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1", [dep.id]).map_err(err)?;
+            c.execute("UPDATE coolify_deployments SET status = 'failed' WHERE id = ?1", [dep.id]).map_err(err)?;
             Ok(())
         }).unwrap();
         let good_call = Invocation { action_id, ..bad_call };
         match CAPABILITY.execute(&ctx, &good_call) {
-            Outcome::Failed(e) => assert!(e.starts_with("dokploy_deployment_not_verified:"), "{e}"),
+            Outcome::Failed(e) => assert!(e.starts_with("coolify_deployment_not_verified:"), "{e}"),
             other => panic!("expected Failed on unverified deploy, got {other:?}"),
         }
         assert_eq!(ctx.db(|c| read_plan(c, approved.id)).unwrap().status, "approved");
 
         // Restore verified deployment.
         ctx.db(|c| {
-            c.execute("UPDATE dokploy_deployments SET status = 'verified', health_checked_at = unixepoch() WHERE id = ?1", [dep.id]).map_err(err)?;
+            c.execute("UPDATE coolify_deployments SET status = 'verified', health_checked_at = unixepoch() WHERE id = ?1", [dep.id]).map_err(err)?;
             Ok(())
         }).unwrap();
 

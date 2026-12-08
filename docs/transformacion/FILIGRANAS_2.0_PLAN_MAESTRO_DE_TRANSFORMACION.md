@@ -30,7 +30,7 @@ Ante cualquier contradicción entre recomendaciones de poda de la auditoría y e
 3. **Rust y Tauri 2 como base tecnológica:** el núcleo local nativo en Rust + Tauri 2 se consolida, modulariza y endurece; no se migra a Electron ni a runtimes dependientes de la nube.
 4. **Capacidades troncales obligatorias:** se conservan y llevan a nivel de producción **Brain**, **Jev**, **Larry**, **Studio**, **Flow** y **Project Manager (PM)**.
 5. **Ingeniería agéntica como elemento diferencial:** Engineering Mode (`AE-01..36`) deja de ser una capa desconectada para integrarse como disciplina viva y proporcional al riesgo en el núcleo del Workspace.
-6. **Capacidades estratégicas de ejecución, movilidad, QA y entrega:** se conservan obligatoriamente **Remote (`remote_pairing`)**, **Docker Sandboxes (`sandbox`)**, **Browser QA (`browser` / `qa_policy`)**, **Dokploy (`dokploy`)** y **Cloudflare (`cloudflare`)**.
+6. **Capacidades estratégicas de ejecución, movilidad, QA y entrega:** se conservan obligatoriamente **Remote (`remote_pairing`)**, **Docker Sandboxes (`sandbox`)**, **Browser QA (`browser` / `qa_policy`)**, **Coolify (`coolify`)** y **Cloudflare (`cloudflare`)**.
 7. **Prohibición de podas cosméticas:** **NO** se eliminan funcionalidades del producto simplemente para reducir líneas de código (LOC), número de tablas SQLite o número de comandos IPC. Solo se elimina código muerto verificado, fixtures de prueba incrustados en `src-tauri/src/`, documentación obsoleta y recursos ajenos embebidos sin permiso (como los 2,1 MB de guías de Apple Xcode en el bundle base).
 8. **Prohibición de rebajar garantías de aislamiento:** **NO** se sustituyen **Docker Sandboxes (`sbx`)** por worktrees Git ni se rebajan las garantías de aislamiento. Un worktree Git separa ramas/checkouts entre agentes escritores; un Docker Sandbox (`sbx`) proporciona aislamiento de microVM para ejecución de contenedores y servicios de desarrollo/QA. Ambas capas son complementarias y nunca intercambiables.
 
@@ -41,7 +41,7 @@ La auditoría de diciembre de 2026 aportó un diagnóstico forense de enorme pre
 | Propuesta de la auditoría | Hallazgos origen | Motivo de descarte por Mandato | Resolución adoptada en Filigranas 2.0 |
 | :--- | :--- | :--- | :--- |
 | **Eliminar `cloudflare.rs` del producto / del core** | `HALL-055`, `HALL-138`, `HALL-161` | Cloudflare (DNS/TLS con escritor único y tokens scoped) es capacidad estratégica no negociable (`CF-01..04`). | **Conservar y blindar:** en **H0** se cierran SSRF/`file://`/flag injection y tokens en claro; en **H4** se modulariza bajo contrato seguro y se verifica contra zona de ensayo real. |
-| **Eliminar `dokploy.rs` del producto / del core** | `HALL-056`, `HALL-138`, `HALL-160` | Dokploy (despliegue verificado, logs, rollback, autofix) es capacidad estratégica no negociable (`DP-01..05`). | **Conservar y blindar:** en **H0** se exige HTTPS verificable, anti-SSRF y tokens en llavero OS; en **H4** se modulariza bajo contrato seguro y se certifica contra instancia de ensayo real. |
+| **Eliminar `coolify.rs` del producto / del core** | `HALL-056`, `HALL-138`, `HALL-160` | Coolify (despliegue verificado, logs, rollback, autofix) es capacidad estratégica no negociable (`DP-01..05`). | **Conservar y blindar:** en **H0** se exige HTTPS verificable, anti-SSRF y tokens en llavero OS; en **H4** se modulariza bajo contrato seguro y se certifica contra instancia de ensayo real. |
 | **Eliminar o relegar `remote_pairing.rs` fuera del producto** | `HALL-162`, `HALL-175` | Remote (`RM-01..06`, continuidad Mac–Windows) es capacidad estratégica no negociable. | **Conservar y reconstruir:** hardening criptográfico y de `terminal:write` en **H0**; extracción a runtime/daemon desacoplado con mTLS (`RM-04`) y certificación Mac–ThinkPad (`RM-06`) en **H4–H5**. |
 | **Sustituir Docker Sandboxes (`sbx`) por worktrees + OS sandbox** | `HALL-180` (interpretación reductora), Cap. 1 §1.5 | Un worktree no es un sandbox de contenedores (`SB-01..06`). Rebajar el aislamiento de microVM viola el Mandato y v1.3 §1.2. | **Doble capa complementaria:** worktrees por objetivo para evitar colisiones Git entre agentes (**H3**) + **Docker Sandboxes (`sbx`)** obligatorios para entornos/contenedores nuevos (**H0** hardening de montajes + **H4** flujo E2E nativo). |
 | **Podar Jev, Studio o Browser QA para reducir LOC/tablas/IPC** | `HALL-158`, `HALL-163`, `HALL-164`, `HALL-175` | Jev, Studio y Browser QA son capacidades estratégicas y troncales obligatorias. | **Consolidar / Reconstruir:** Jev se simplifica sin `curl` (**H1**); Studio unifica sus 4 submódulos y saca PNGs de SQLite (**H4**); Browser QA reemplaza el hack `on_document_title_changed` por runtime real aislado (**H4**). |
@@ -153,23 +153,23 @@ flowchart LR
 - **Dependencias:** Ninguna (arranca sobre HEAD `39f37c20` en worktree aislado).
 - **Requisitos vinculados:** `SEC-01`, `AR-02`, `AR-03`, `AE-31`, `WS-02`, `WS-05`, `Q-01`, `MD-01`, `MD-02`, `TK-01`, `CF-01..04`, `DP-01..05`, `SB-01..06`, `RM-02..03`, `RM-05`, `GH-01`, `BR-01`, `CH-03`, `ED-01`, `AU-04`, `AR-05`, `Contraluz VI`.
 - **Pruebas exigidas:**
-  - Batería adversa de seguridad en Rust: intentos de SSRF, `file://`, flag injection (`-K`, `--output`) en `cloudflare.rs` y `dokploy.rs`; escape de `cwd` hacia `~/.ssh`, `~/.aws`, `filigranas.db` y `gh auth token` en `Mode::ReadOnly`; escape de symlink en `sandbox.rs` y `paths.rs`; `terminal:write` sin lease en `remote_pairing.rs`; URLs maliciosas y `BilalGates` en `updates.rs`.
+  - Batería adversa de seguridad en Rust: intentos de SSRF, `file://`, flag injection (`-K`, `--output`) en `cloudflare.rs` y `coolify.rs`; escape de `cwd` hacia `~/.ssh`, `~/.aws`, `filigranas.db` y `gh auth token` en `Mode::ReadOnly`; escape de symlink en `sandbox.rs` y `paths.rs`; `terminal:write` sin lease en `remote_pairing.rs`; URLs maliciosas y `BilalGates` en `updates.rs`.
   - Test de migración SQLite atómica v3 → v4 con simulación de fallo intermedio y rollback + verificación de backup WAL `0o600`.
   - Test de integración de `RunEvent::Exit` (0 procesos huérfanos `ptys`/`codex`/`claude`/`RemoteRuntime`).
   - Tests de regresión para los 4 bugs de `S: any`, fuga de `setInterval` en `terminales.ts`, deadlock ACP, `routing.rs`, `decide_inference` en Brain y captura visual de Ajustes tema Grafito (`.th-dark`).
   - `cargo test --lib`, `cargo clippy -- -D warnings`, `pnpm test`, `pnpm build`.
 - **Presupuestos:**
-  - **Seguridad:** 0 vulnerabilidades abiertas con CVSS ≥ 7,0; 0 tokens de Cloudflare/Dokploy expuestos al WebView; `filigranas.db` con permisos `0o600`; default `Mode::Ask` en host.
+  - **Seguridad:** 0 vulnerabilidades abiertas con CVSS ≥ 7,0; 0 tokens de Cloudflare/Coolify expuestos al WebView; `filigranas.db` con permisos `0o600`; default `Mode::Ask` en host.
   - **Latencia:** `isolate::session_integrate` mantiene `Mutex<Connection>` ≤ 5 ms (0 ms durante subprocesos Git); `busy_timeout = 5000 ms`.
   - **Memoria/Estabilidad:** 0 líneas RPC > límite configurado (`MAX_LINE_BYTES`); 0 fugas de `setInterval` al abrir/cerrar 20 terminales.
 - **Riesgos y mitigaciones:**
   - *Fricción UX al cambiar default de `Mode::Full` a `Mode::Ask`:* mostrar banner claro en primera sesión permitiendo elegir explícitamente modo por sesión o ejecutar en Docker Sandbox (`sbx`).
-  - *Migración de tokens existentes de Cloudflare/Dokploy:* migración silenciosa al llavero del SO en el primer arranque con limpieza segura del campo antiguo en SQLite.
+  - *Migración de tokens existentes de Cloudflare/Coolify:* migración silenciosa al llavero del SO en el primer arranque con limpieza segura del campo antiguo en SQLite.
 - **Plan de migraciones:**
   - Incrementar `SCHEMA_VERSION` a `4` en `db.rs`. Antes de migrar: crear copia de seguridad en modo WAL (`VACUUM INTO` o `backup` API de SQLite) con permisos `0o600`. Encapsular en una única transacción `IMMEDIATE` las tablas v1.3 y las 3 familias `engineering*` (`engineering`, `engineering_flow`, `engineering_evidence`), eliminando su ejecución repetida fuera de versión. Todos los datos existentes del usuario se preservan intactos.
 - **Estrategia de Rollback:**
   - Si falla la migración v3 → v4, SQLite revierte la transacción y la app restaura automáticamente el backup pre-migración `filigranas.db.bak-v3`.
-  - Cada parche de endurecimiento (`cloudflare`, `dokploy`, `autoapprove`, `updates`, `isolate`) se entrega en commits atómicos por unidad funcional para revertir de forma aislada sin afectar al resto de H0.
+  - Cada parche de endurecimiento (`cloudflare`, `coolify`, `autoapprove`, `updates`, `isolate`) se entrega en commits atómicos por unidad funcional para revertir de forma aislada sin afectar al resto de H0.
 - **Gate de Aceptación independiente (`G-H0`):**
   - Verificación independiente ejecutando los tests adversos de seguridad, la suite completa Rust/TS, comprobación de `0o600` en disco, prueba real de cierre sin procesos zombi y captura visual limpia de Ajustes (Grafito). Ninguna entrega posterior se libera a producción sin `G-H0` en verde.
 
@@ -284,7 +284,7 @@ La especificación completa [FILIGRANAS_2.0_ESPECIFICACION_ORQUESTACION_AGENTICA
 
 ### H4 — Integraciones modulares
 
-- **Propósito:** Llevar a madurez de producción y verificación real todas las capacidades estratégicas de ejecución aislada, movilidad, QA, diseño y entrega (**Remote**, **Docker Sandboxes**, **Browser QA**, **Studio**, **GitHub/CI**, **Dokploy** y **Cloudflare**) bajo contratos modulares seguros, verificables y con degradación limpia (`AR-05`).
+- **Propósito:** Llevar a madurez de producción y verificación real todas las capacidades estratégicas de ejecución aislada, movilidad, QA, diseño y entrega (**Remote**, **Docker Sandboxes**, **Browser QA**, **Studio**, **GitHub/CI**, **Coolify** y **Cloudflare**) bajo contratos modulares seguros, verificables y con degradación limpia (`AR-05`).
 - **Alcance (13 hallazgos):** `HALL-083`, `HALL-093`, `HALL-139`, `HALL-141`, `HALL-143`, `HALL-144`, `HALL-146`, `HALL-158`, `HALL-162`, `HALL-163`, `HALL-170`, `HALL-183`, `HALL-187`.
 - **Dependencias:** `G-H2`, `G-H3` aprobados y **ADR-T05** resuelto.
 - **Requisitos vinculados:** `RM-01`–`RM-05`, `SB-01`–`SB-06`, `QA-01`–`QA-06`, `DP-01`–`DP-05`, `CF-01`–`CF-04` (`CF-05` P2 condicional), `ST-01`–`ST-03`, `GH-01`, `CI-01`–`CI-03`, `AU-04`, `AU-05`, `AR-04`, `AR-05`, `SEC-01`.
@@ -292,10 +292,10 @@ La especificación completa [FILIGRANAS_2.0_ESPECIFICACION_ORQUESTACION_AGENTICA
   - **Docker Sandboxes (`SB-01..06`):** recorrido completo desde UI nativa vía IPC creando microVM `sbx`, ejecutando agente dentro de `sbx`, comprobando bloqueo sin fallback a Docker Engine ordinario y limpieza de recursos (`T75`–`T83`).
   - **Browser QA (`QA-01..06`):** automatización sobre perfil aislado real (sin hack `on_document_title_changed`), captura de consola/red, lease activo, cursor guante y grants desde UI (`T84`–`T92`).
   - **Remote (`RM-01..05`):** desacoplamiento de runtime/daemon local (`RM-04`: cerrar ventana sin matar trabajos), emparejamiento cifrado mTLS, reconexión tras corte de red y control de leases concurrentes (`T56`–`T63`).
-  - **Dokploy (`DP-01..05`) y Cloudflare (`CF-01..04`):** pruebas en destinos de ensayo reales (no solo `TcpListener` sintético) verificando deploy, healthcheck, logs, rollback, escritor único DNS, protección de registros críticos y TLS verificado (`T67`–`T74`, `T93`–`T99`).
+  - **Coolify (`DP-01..05`) y Cloudflare (`CF-01..04`):** pruebas en destinos de ensayo reales (no solo `TcpListener` sintético) verificando deploy, healthcheck, logs, rollback, escritor único DNS, protección de registros críticos y TLS verificado (`T67`–`T74`, `T93`–`T99`).
   - **Studio (`ST-01..03`) y GitHub/CI (`GH-01`, `CI-01..03`):** modelo unificado de artefactos con capturas en disco (0 PNGs de 4 MiB en SQLite), preview sandboxed probada en WKWebView/WebView2 y ciclo CI→reparación acotada→PR.
 - **Presupuestos:**
-  - **Latencia:** acción Remote LAN privada `p95 ≤ 250 ms` y recuperación `≤ 5 s`; detección estado terminal Dokploy `p95 ≤ 30 s`; 0 subprocesos Docker síncronos.
+  - **Latencia:** acción Remote LAN privada `p95 ≤ 250 ms` y recuperación `≤ 5 s`; detección estado terminal Coolify `p95 ≤ 30 s`; 0 subprocesos Docker síncronos.
   - **Almacenamiento:** 0 BLOBs binarios > 64 KiB en `filigranas.db` (capturas/artefactos pesados en almacenamiento en disco direccionado por SHA-256).
   - **Seguridad:** 0 llamadas a `system_curl` para APIs estructuradas; 100 % tokens en llavero OS; mTLS en Remote; `automationRootId` y kill-switch global aplicados a toda cadena CI→QA→Deploy.
 - **Riesgos y mitigaciones:**
@@ -304,9 +304,9 @@ La especificación completa [FILIGRANAS_2.0_ESPECIFICACION_ORQUESTACION_AGENTICA
 - **Plan de migraciones:**
   - Migración `SCHEMA_VERSION` 6 → 7 con backup WAL: extraer BLOBs PNG existentes de `design*` a carpeta de artefactos en disco (guardando ruta + SHA-256 en SQLite), unificar tablas de Studio y migrar registros de emparejamiento Remote al esquema mTLS.
 - **Estrategia de Rollback:**
-  - Cada integración modular (Remote daemon, Browser QA engine, Dokploy, Cloudflare, Studio) se aísla detrás de su frontera de módulo/adaptador (ADR-T05) con degradación limpia (`AR-05`): si una integración falla su verificación, se deshabilita con diagnóstico explícito sin afectar al Workspace local.
+  - Cada integración modular (Remote daemon, Browser QA engine, Coolify, Cloudflare, Studio) se aísla detrás de su frontera de módulo/adaptador (ADR-T05) con degradación limpia (`AR-05`): si una integración falla su verificación, se deshabilita con diagnóstico explícito sin afectar al Workspace local.
 - **Gate de Aceptación independiente (`G-H4`):**
-  - Evidencia real (no simulada) de las 5 capacidades estratégicas (Remote daemon, `sbx` vía UI, Browser QA real, Dokploy staging, Cloudflare staging) + Studio unificado + `delivery` consolidado, con kill-switch global verificado de extremo a extremo.
+  - Evidencia real (no simulada) de las 5 capacidades estratégicas (Remote daemon, `sbx` vía UI, Browser QA real, Coolify staging, Cloudflare staging) + Studio unificado + `delivery` consolidado, con kill-switch global verificado de extremo a extremo.
 
 ---
 
@@ -402,7 +402,7 @@ Todas las decisiones estructurales se gobiernan por criterios medibles y ensayos
      - `filigranas-brain` (memoria local, FTS5 + vectorial, importador Obsidian, servidor MCP)
      - `filigranas-engineering` (contratos, requisitos, ADRs, evidencias, gates, `cross_review`)
      - `filigranas-delivery` (Larry en Rust puro, GitHub/PR, CI autofix, `health` SARIF)
-     - `filigranas-integrations` (módulos detrás de traits/contratos: `sandbox`, `browser_qa`, `remote`, `dokploy`, `cloudflare`, `studio`, `jev`)
+     - `filigranas-integrations` (módulos detrás de traits/contratos: `sandbox`, `browser_qa`, `remote`, `coolify`, `cloudflare`, `studio`, `jev`)
      - `src-tauri` (shell delgado Tauri 2: ventana/semáforo macOS, capacidades, comandos IPC, eventos y composición)
   2. **Módulos planos en `src-tauri/src/` (Rechazada):** no impone fronteras de compilación, no evita dependencias circulares ni acelera la compilación incremental.
 - **Criterios medibles:** 0 dependencias circulares (garantizado por Cargo), pruebas unitarias de `core`/`db`/`brain`/`engineering` ejecutables sin enlazar WebKit/Tauri, y reducción ≥ 35 % en tiempo de recompilación incremental al editar un dominio.
@@ -412,13 +412,13 @@ Todas las decisiones estructurales se gobiernan por criterios medibles y ensayos
 ### ADR-T05 · Frontera de Integraciones Estratégicas (Contratos Modulares In-Process/Sidecar vs Externalización MCP Selectiva)
 
 - **Estado:** Aceptada (Arquitectura híbrida modular: contratos nativos + sidecar/daemon donde el aislamiento lo exige + exposición/consumo MCP).
-- **Contexto:** El Mandato establece que **Remote**, **Docker Sandboxes**, **Browser QA**, **Dokploy** y **Cloudflare** son capacidades estratégicas de Filigranas y **NO** se eliminan. Sin embargo, acoplarlas de forma monolítica en el proceso UI (con `curl` ad-hoc, parser HTTP manual y 1 `Mutex<Connection>`) introdujo vulnerabilidades críticas y alta fragilidad.
+- **Contexto:** El Mandato establece que **Remote**, **Docker Sandboxes**, **Browser QA**, **Coolify** y **Cloudflare** son capacidades estratégicas de Filigranas y **NO** se eliminan. Sin embargo, acoplarlas de forma monolítica en el proceso UI (con `curl` ad-hoc, parser HTTP manual y 1 `Mutex<Connection>`) introdujo vulnerabilidades críticas y alta fragilidad.
 - **Opciones evaluadas:**
   1. **Contratos modulares internos + sidecar/daemon selectivo + interoperabilidad MCP (Elegida):**
      - **Remote (`remote_pairing`):** se extrae a un **proceso/daemon local (`filigranas-daemon`)** gestionado por la app, comunicándose con la UI local por IPC/socket autenticado y con clientes remotos por mTLS. Esto resuelve `RM-04` (continuidad sin ventana abierta) y aísla la superficie de red del WebView.
      - **Docker Sandboxes (`sandbox`):** adaptador modular en Rust con validación estricta de montajes y contrato `sbx` sin fallback a Docker Engine.
      - **Browser QA (`browser`/`qa_policy`):** motor aislado en proceso/perfil dedicado con protocolo estructurado (reemplazando `on_document_title_changed`) gobernado por `qa_policy` y `automation`.
-     - **Dokploy (`dokploy`) y Cloudflare (`cloudflare`):** módulos independientes bajo trait común `ExternalCapability` con cliente HTTP Rust (`reqwest` + rustls, TLS estricto, anti-SSRF, tokens exclusivos en llavero OS), activables bajo degradación limpia (`AR-05`) y opcionalmente consumibles como herramientas MCP por agentes autorizados.
+     - **Coolify (`coolify`) y Cloudflare (`cloudflare`):** módulos independientes bajo trait común `ExternalCapability` con cliente HTTP Rust (`reqwest` + rustls, TLS estricto, anti-SSRF, tokens exclusivos en llavero OS), activables bajo degradación limpia (`AR-05`) y opcionalmente consumibles como herramientas MCP por agentes autorizados.
      - **Brain (`brain`):** embebido en el núcleo y **expuesto como servidor MCP local** para interoperar con Claude Code, Codex y agentes externos.
   2. **Sacar las 5 capacidades del producto a servidores MCP externos de terceros (Rechazada):** rompe la integración de UX en Contraluz (Entrega, Studio, Workspace, kill-switch global `AU-05`, aprobaciones SHA-bound) y contradice el Mandato.
   3. **Mantener todo monolítico in-process con `curl` (Rechazada):** perpetúa SSRF, acoplamiento y violación de `RM-04`.
@@ -473,7 +473,7 @@ flowchart LR
 Un hallazgo o requisito **NO** puede marcarse como «Terminado» salvo que cumpla simultáneamente las 8 condiciones siguientes:
 
 1. **Trazabilidad completa:** `MATRIZ_TRAZABILIDAD_189.md` actualizada con el SHA del commit y el enlace a la evidencia.
-2. **Cero regresiones de Mandato:** intactos Workspace, Contraluz (3 temas, AmbientField, Liquid Glass, Focus, consola inferior, semáforo macOS 48 pt), Brain, Jev, Larry, Studio, Flow, PM, Ingeniería Agéntica, Remote, Docker Sandboxes (`sbx`), Browser QA, Dokploy y Cloudflare.
+2. **Cero regresiones de Mandato:** intactos Workspace, Contraluz (3 temas, AmbientField, Liquid Glass, Focus, consola inferior, semáforo macOS 48 pt), Brain, Jev, Larry, Studio, Flow, PM, Ingeniería Agéntica, Remote, Docker Sandboxes (`sbx`), Browser QA, Coolify y Cloudflare.
 3. **Contratos y tipos limpios:** `cargo clippy -- -D warnings`, `cargo test --lib`, `pnpm build` y `pnpm test` en verde; 0 nuevos `any` ni `innerHTML` sin sanitizar.
 4. **Seguridad verificada:** todo cambio en rutas, red, permisos, credenciales o IPC cuenta con prueba negativa/adversa automatizada.
 5. **Presupuesto respetado:** no empeora latencia, RAM ni tamaño de bundle más allá del presupuesto de la entrega.

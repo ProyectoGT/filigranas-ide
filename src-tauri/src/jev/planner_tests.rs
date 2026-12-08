@@ -37,7 +37,7 @@ fn h4_entrega_propone_operaciones_deshabilitadas_hasta_su_puerta() {
     let p = planificar(&i, &entorno(), &sin_t1);
     assert_eq!((p.receta.as_str(), p.riesgo), ("entrega_integrada", Riesgo::Critical));
     let ops: Vec<&str> = p.encargos.iter().filter_map(|x| x.operacion.as_deref()).collect();
-    assert_eq!(ops, ["sandbox.create", "browser_qa.run", "github.ci", "dokploy.deploy_staging", "cloudflare.apply_dns", "cloudflare.verify"]);
+    assert_eq!(ops, ["sandbox.create", "browser_qa.run", "github.ci", "coolify.deploy_staging", "cloudflare.apply_dns", "cloudflare.verify"]);
     assert!(p.encargos.iter().filter(|x| x.operacion.is_some()).all(|x| x.perfil.proveedor.is_none() && x.obligatoria));
     assert!(p.encargos.iter().any(|x| x.rol == "builder") && p.encargos.iter().any(|x| x.rol == "reviewer" && x.depende == ["implementar"]));
     assert!(p.decisiones.iter().filter(|d| d.kind == "D-OPS").all(|d| d.modo == "proponer"));

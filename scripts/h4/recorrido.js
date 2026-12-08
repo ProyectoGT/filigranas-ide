@@ -1,4 +1,4 @@
-// Sandbox → PR y CI → Dokploy staging → DNS → TLS → verificación → vuelta atrás.
+// Sandbox → PR y CI → Coolify staging → DNS → TLS → verificación → vuelta atrás.
 // Usa los comandos que lanza una persona: la receta `entrega_integrada` exige abrir las puertas de Jev.
 const c = config, hechos = [];
 const paso = async (nombre, f) => {
@@ -21,11 +21,11 @@ const link = await paso('requisitos', async () => {
   await inv('set_root', { path: c.root });
   exige(!(await inv('automation_status', { project: null })).globalPaused, 'pausa global desactivada');
   const estado = Object.fromEntries((await inv('integrations_status', { project: c.project })).map(s => [s.id, s.health?.state]));
-  for (const id of ['sandbox', 'github', 'dokploy', 'cloudflare']) exige(estado[id] === 'ready', `${id} operativo (${estado[id]})`);
-  const l = (await inv('dokploy_links_list', { project: c.project })).find(x => x.id === c.dokployLinkId);
-  exige(l?.environment === 'staging', 'vínculo Dokploy de staging');
+  for (const id of ['sandbox', 'github', 'coolify', 'cloudflare']) exige(estado[id] === 'ready', `${id} operativo (${estado[id]})`);
+  const l = (await inv('coolify_links_list', { project: c.project })).find(x => x.id === c.coolifyLinkId);
+  exige(l?.environment === 'staging', 'vínculo Coolify de staging');
   exige(c.ciSha === c.headSha, 'CI en verde para el commit exacto');
-  exige((await inv('dokploy_rollbacks_list', { linkId: l.id })).some(r => r.rollbackId === c.rollbackId), 'versión anterior disponible para volver atrás');
+  exige((await inv('coolify_rollbacks_list', { linkId: l.id })).some(r => r.rollbackId === c.rollbackId), 'versión anterior disponible para volver atrás');
   exige((await inv('cloudflare_zone_verify_tls', { connectionId: c.connectionId, zoneId: c.zoneId })).strictVerified, 'TLS Full (Strict) en la zona');
   return l;
 });
@@ -41,9 +41,9 @@ await paso('sandbox', async () => {
 
 // Nunca repite un despliegue: si queda incierto, se detiene para reconciliarlo.
 const desplegar = async plan => {
-  await inv('dokploy_deploy_execute', { deploymentId: plan.id });
+  await inv('coolify_deploy_execute', { deploymentId: plan.id });
   for (let i = 0; i < 60; i++) {
-    const d = await inv('dokploy_deploy_verify', { deploymentId: plan.id });
+    const d = await inv('coolify_deploy_verify', { deploymentId: plan.id });
     if (d.status === 'verified') return d;
     if (['failed', 'cancelled', 'uncertain'].includes(d.status)) throw Error(`despliegue ${d.status}; no se repite`);
     await sleep(10000);
@@ -60,7 +60,7 @@ const aplicar = async (titulo, plan) => {
 
 const despliegue = await paso('staging', async () => {
   await aprobar('Desplegar en staging', { servicio: link.appId, commit: c.headSha });
-  return desplegar(await inv('dokploy_deploy_plan_coordinated', {
+  return desplegar(await inv('coolify_deploy_plan_coordinated', {
     linkId: link.id, revisionSha: c.headSha, imageDigest: null, approvalToken: null,
     coordination: { ciGreen: true, ciSha: c.ciSha, qaSmokeStatus: 'not_applicable', qaJustification: 'ensayo H4', automated: false },
   }));
@@ -79,8 +79,8 @@ try {
   if (dns) await paso('vuelta atrás DNS', async () => aplicar('Restaurar el DNS', await inv('cloudflare_dns_plan_rollback', { planId: dns.id })));
   await paso('vuelta atrás staging', async () => {
     await aprobar('Restaurar staging', { commit: c.previousSha });
-    const permiso = await inv('dokploy_approval_grant', { linkId: link.id, action: 'rollback', revisionSha: c.previousSha });
-    return desplegar(await inv('dokploy_rollback_plan', {
+    const permiso = await inv('coolify_approval_grant', { linkId: link.id, action: 'rollback', revisionSha: c.previousSha });
+    return desplegar(await inv('coolify_rollback_plan', {
       linkId: link.id, targetRevisionSha: c.previousSha, rollbackAuthorized: true, restoreDbOrVolumes: false,
       approvalToken: permiso.token, rollbackId: c.rollbackId,
     }));

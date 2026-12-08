@@ -1,4 +1,4 @@
-//! Integración Dokploy (H4.5 · DP-01..05 · HALL-056/138/160/183):
+//! Integración Coolify (H4.5 · DP-01..05 · HALL-056/138/160/183):
 //! conexión segura por instancias, descubrimiento de proyectos/servicios,
 //! variables de entorno con referencias a secretos en llavero (nunca en SQLite/logs/agentes),
 //! despliegue idempotente ligado al SHA con reconciliación tras resultado incierto,
@@ -22,14 +22,14 @@ use crate::{admission, automation, db, err, workspace, AppState, CmdResult};
 const MAX_LOG_SNIPPET_BYTES: usize = 16 * 1024;
 #[allow(dead_code)]
 const DEFAULT_POLL_DEADLINE_MS: u64 = 25_000;
-const DOKPLOY_INTEGRATION_ID: &str = "dokploy";
+const COOLIFY_INTEGRATION_ID: &str = "coolify";
 // ---------------------------------------------------------------------------
 // Migración SQLite (H4 aditiva e idempotente)
 // ---------------------------------------------------------------------------
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS dokploy_links (
+        "CREATE TABLE IF NOT EXISTS coolify_links (
            id                   INTEGER PRIMARY KEY,
            project              TEXT NOT NULL,
            environment          TEXT NOT NULL CHECK(environment IN ('staging','production')),
@@ -39,9 +39,9 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            created_at           INTEGER NOT NULL DEFAULT (unixepoch()),
            UNIQUE(project, environment)
          );
-         CREATE TABLE IF NOT EXISTS dokploy_deployments (
+         CREATE TABLE IF NOT EXISTS coolify_deployments (
            id                       INTEGER PRIMARY KEY,
-           link_id                  INTEGER NOT NULL REFERENCES dokploy_links(id) ON DELETE CASCADE,
+           link_id                  INTEGER NOT NULL REFERENCES coolify_links(id) ON DELETE CASCADE,
            revision_sha             TEXT NOT NULL,
            image_digest             TEXT,
            action                   TEXT NOT NULL CHECK(action IN ('deploy','rollback')),
@@ -51,9 +51,9 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            provider_deployment_id   TEXT,
            created_at               INTEGER NOT NULL DEFAULT (unixepoch())
          );
-         CREATE TABLE IF NOT EXISTS dokploy_approvals (
+         CREATE TABLE IF NOT EXISTS coolify_approvals (
            token_hash   TEXT PRIMARY KEY,
-           link_id      INTEGER NOT NULL REFERENCES dokploy_links(id) ON DELETE CASCADE,
+           link_id      INTEGER NOT NULL REFERENCES coolify_links(id) ON DELETE CASCADE,
            action       TEXT NOT NULL CHECK(action IN ('deploy','rollback')),
            revision_sha TEXT NOT NULL,
            expires_at   INTEGER NOT NULL,
@@ -62,7 +62,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     db::add_columns(
         conn,
-        "dokploy_approvals",
+        "coolify_approvals",
         &[
             ("target_app_id", "TEXT NOT NULL DEFAULT ''"),
             ("target_endpoint_url", "TEXT NOT NULL DEFAULT ''"),
@@ -71,7 +71,7 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     db::add_columns(
         conn,
-        "dokploy_deployments",
+        "coolify_deployments",
         &[
             ("provider_deployment_id", "TEXT"),
             ("target_app_id", "TEXT NOT NULL DEFAULT ''"),
@@ -82,14 +82,14 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     migrate_h4(conn)
 }
 
-/// Migración aditiva e idempotente H4 para Dokploy (lista para `integrations/migrations.rs`).
+/// Migración aditiva e idempotente H4 para Coolify (lista para `integrations/migrations.rs`).
 pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
-        "CREATE TABLE IF NOT EXISTS dokploy_instances (
+        "CREATE TABLE IF NOT EXISTS coolify_instances (
            instance_id       TEXT PRIMARY KEY,
            name              TEXT NOT NULL,
            endpoint_url      TEXT NOT NULL,
-           dokploy_version   TEXT,
+           coolify_version   TEXT,
            capabilities_json TEXT NOT NULL DEFAULT '{}',
            secret_ref        TEXT NOT NULL,
            status            TEXT NOT NULL DEFAULT 'configured'
@@ -99,9 +99,9 @@ pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
            created_at        INTEGER NOT NULL DEFAULT (unixepoch()),
            updated_at        INTEGER NOT NULL DEFAULT (unixepoch())
          );
-         CREATE TABLE IF NOT EXISTS dokploy_env_refs (
+         CREATE TABLE IF NOT EXISTS coolify_env_refs (
            id          INTEGER PRIMARY KEY,
-           link_id     INTEGER NOT NULL REFERENCES dokploy_links(id) ON DELETE CASCADE,
+           link_id     INTEGER NOT NULL REFERENCES coolify_links(id) ON DELETE CASCADE,
            var_name    TEXT NOT NULL,
            scope       TEXT NOT NULL DEFAULT 'runtime'
                        CHECK(scope IN ('runtime','build_arg','build_secret')),
@@ -113,26 +113,26 @@ pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
            CHECK(is_secret = 1 OR secret_ref IS NULL),
            UNIQUE(link_id, var_name, scope)
          );
-         CREATE TABLE IF NOT EXISTS dokploy_deployment_events (
+         CREATE TABLE IF NOT EXISTS coolify_deployment_events (
            id            INTEGER PRIMARY KEY,
-           deployment_id INTEGER NOT NULL REFERENCES dokploy_deployments(id) ON DELETE CASCADE,
+           deployment_id INTEGER NOT NULL REFERENCES coolify_deployments(id) ON DELETE CASCADE,
            event_kind    TEXT NOT NULL,
            detail        TEXT NOT NULL,
            created_at    INTEGER NOT NULL DEFAULT (unixepoch())
          );
-         CREATE INDEX IF NOT EXISTS idx_dokploy_deployments_link_status
-           ON dokploy_deployments(link_id, status);
-         CREATE INDEX IF NOT EXISTS idx_dokploy_env_refs_link
-           ON dokploy_env_refs(link_id);
-         CREATE INDEX IF NOT EXISTS idx_dokploy_events_dep
-           ON dokploy_deployment_events(deployment_id);",
+         CREATE INDEX IF NOT EXISTS idx_coolify_deployments_link_status
+           ON coolify_deployments(link_id, status);
+         CREATE INDEX IF NOT EXISTS idx_coolify_env_refs_link
+           ON coolify_env_refs(link_id);
+         CREATE INDEX IF NOT EXISTS idx_coolify_events_dep
+           ON coolify_deployment_events(deployment_id);",
     )?;
     db::add_columns(
         conn,
-        "dokploy_links",
+        "coolify_links",
         &[
             ("instance_id", "TEXT NOT NULL DEFAULT ''"),
-            ("dokploy_project_id", "TEXT NOT NULL DEFAULT ''"),
+            ("coolify_project_id", "TEXT NOT NULL DEFAULT ''"),
             ("service_kind", "TEXT NOT NULL DEFAULT 'application'"),
             ("source_repo", "TEXT NOT NULL DEFAULT ''"),
             ("source_branch", "TEXT NOT NULL DEFAULT ''"),
@@ -145,7 +145,7 @@ pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
     )?;
     db::add_columns(
         conn,
-        "dokploy_deployments",
+        "coolify_deployments",
         &[
             ("rollback_id", "TEXT"),
             ("idempotency_key", "TEXT"),
@@ -169,7 +169,7 @@ pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct DokployCapabilities {
+pub struct CoolifyCapabilities {
     pub version: Option<String>,
     pub supports_applications: bool,
     pub supports_compose: bool,
@@ -183,12 +183,12 @@ pub struct DokployCapabilities {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct DokployInstance {
+pub struct CoolifyInstance {
     pub instance_id: String,
     pub name: String,
     pub endpoint_url: String,
-    pub dokploy_version: Option<String>,
-    pub capabilities: DokployCapabilities,
+    pub coolify_version: Option<String>,
+    pub capabilities: CoolifyCapabilities,
     pub secret_ref: String,
     pub status: String,
     pub last_health_at: Option<i64>,
@@ -208,7 +208,7 @@ pub struct SaveInstanceInput {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct DiscoveredDokployService {
+pub struct DiscoveredCoolifyService {
     pub project_id: String,
     pub project_name: String,
     pub environment_name: String,
@@ -224,7 +224,7 @@ pub struct DiscoveredDokployService {
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct DokployLink {
+pub struct CoolifyLink {
     pub id: i64,
     pub project: String,
     pub environment: String,
@@ -233,7 +233,7 @@ pub struct DokployLink {
     pub auto_deploy_detected: bool,
     pub created_at: i64,
     pub instance_id: String,
-    pub dokploy_project_id: String,
+    pub coolify_project_id: String,
     pub service_kind: String,
     pub source_repo: String,
     pub source_branch: String,
@@ -246,7 +246,7 @@ pub struct DokployLink {
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct DokployDeployment {
+pub struct CoolifyDeployment {
     pub id: i64,
     pub link_id: i64,
     pub revision_sha: String,
@@ -269,7 +269,7 @@ pub struct DokployDeployment {
 
 #[derive(Serialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct DokployApprovalGrant {
+pub struct CoolifyApprovalGrant {
     pub token: String,
     pub link_id: i64,
     pub action: String,
@@ -279,7 +279,7 @@ pub struct DokployApprovalGrant {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct DokployEnvRef {
+pub struct CoolifyEnvRef {
     pub id: i64,
     pub link_id: i64,
     pub var_name: String,
@@ -315,7 +315,7 @@ pub struct DeliveryCoordinationInput {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct DokployLogSnapshot {
+pub struct CoolifyLogSnapshot {
     pub link_id: i64,
     pub service_status: String,
     pub deployment_status: String,
@@ -327,7 +327,7 @@ pub struct DokployLogSnapshot {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct DokployRollbackCandidate {
+pub struct CoolifyRollbackCandidate {
     pub rollback_id: String,
     pub provider_deployment_id: Option<String>,
     pub revision_sha: Option<String>,
@@ -339,7 +339,7 @@ pub struct DokployRollbackCandidate {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct DokployFailureDiagnosis {
+pub struct CoolifyFailureDiagnosis {
     pub deployment_id: i64,
     pub category: String,
     pub can_autofix_code: bool,
@@ -350,18 +350,18 @@ pub struct DokployFailureDiagnosis {
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
-pub struct DokployCapabilityHealth {
+pub struct CoolifyCapabilityHealth {
     pub provider: String,
     pub status: String,
     pub instances_configured: usize,
     pub instances_connected: usize,
     pub global_paused: bool,
     pub provider_revoked: bool,
-    pub capabilities: DokployCapabilities,
+    pub capabilities: CoolifyCapabilities,
 }
 
 /// Contrato de solo lectura para H4.6 (Cloudflare) y verificación de origen de dominios.
-/// Garantiza que `target_host` es el ingress real (nunca el host del panel/API de Dokploy)
+/// Garantiza que `target_host` es el ingress real (nunca el host del panel/API de Coolify)
 /// y que `health_checked_at` corresponde a esa revisión verificada.
 #[allow(dead_code)]
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
@@ -401,19 +401,19 @@ fn secret_ref_for_env(link_id: i64, scope: &str, var_name: &str) -> String {
 
 pub fn store_secret(secret_ref: &str, value: &str) -> CmdResult<()> {
     let secret = Secret::new(value)?;
-    secrets::save(DOKPLOY_INTEGRATION_ID, secret_ref, &secret)
+    secrets::save(COOLIFY_INTEGRATION_ID, secret_ref, &secret)
 }
 
 pub fn load_secret(secret_ref: &str) -> CmdResult<Option<String>> {
-    Ok(secrets::read(DOKPLOY_INTEGRATION_ID, secret_ref).map(|s| s.expose().to_string()))
+    Ok(secrets::read(COOLIFY_INTEGRATION_ID, secret_ref).map(|s| s.expose().to_string()))
 }
 
 pub fn load_secret_obj(secret_ref: &str) -> Option<Secret> {
-    secrets::read(DOKPLOY_INTEGRATION_ID, secret_ref)
+    secrets::read(COOLIFY_INTEGRATION_ID, secret_ref)
 }
 
 pub fn delete_secret(secret_ref: &str) -> CmdResult<()> {
-    secrets::delete(DOKPLOY_INTEGRATION_ID, secret_ref)
+    secrets::delete(COOLIFY_INTEGRATION_ID, secret_ref)
 }
 
 fn collect_known_secrets_for_redaction(conn: &Connection, link_id: Option<i64>, extra_token: Option<&str>) -> Vec<String> {
@@ -421,7 +421,7 @@ fn collect_known_secrets_for_redaction(conn: &Connection, link_id: Option<i64>, 
     if let Some(tok) = extra_token.map(str::trim).filter(|s| !s.is_empty()) {
         out.push(tok.to_string());
     }
-    if let Ok(mut stmt) = conn.prepare("SELECT secret_ref FROM dokploy_instances") {
+    if let Ok(mut stmt) = conn.prepare("SELECT secret_ref FROM coolify_instances") {
         if let Ok(rows) = stmt.query_map([], |r| r.get::<_, String>(0)) {
             for sref in rows.flatten() {
                 if let Some(s) = load_secret_obj(&sref) {
@@ -431,7 +431,7 @@ fn collect_known_secrets_for_redaction(conn: &Connection, link_id: Option<i64>, 
         }
     }
     if let Some(lid) = link_id {
-        if let Ok(mut stmt) = conn.prepare("SELECT secret_ref FROM dokploy_env_refs WHERE link_id = ?1 AND secret_ref IS NOT NULL") {
+        if let Ok(mut stmt) = conn.prepare("SELECT secret_ref FROM coolify_env_refs WHERE link_id = ?1 AND secret_ref IS NOT NULL") {
             if let Ok(rows) = stmt.query_map([lid], |r| r.get::<_, String>(0)) {
                 for sref in rows.flatten() {
                     if let Some(s) = load_secret_obj(&sref) {
@@ -446,7 +446,7 @@ fn collect_known_secrets_for_redaction(conn: &Connection, link_id: Option<i64>, 
 
 fn resolve_api_token(
     conn: &Connection,
-    link: &DokployLink,
+    link: &CoolifyLink,
     explicit_token: Option<&str>,
 ) -> CmdResult<String> {
     if let Some(tok) = explicit_token.map(str::trim).filter(|s| !s.is_empty()) {
@@ -455,7 +455,7 @@ fn resolve_api_token(
     if !link.instance_id.is_empty() {
         let sref: Option<String> = conn
             .query_row(
-                "SELECT secret_ref FROM dokploy_instances WHERE instance_id = ?1 AND status != 'revoked'",
+                "SELECT secret_ref FROM coolify_instances WHERE instance_id = ?1 AND status != 'revoked'",
                 [&link.instance_id],
                 |r| r.get(0),
             )
@@ -470,14 +470,14 @@ fn resolve_api_token(
     if let Some(tok) = load_secret(&secret_ref_for_instance("default"))? {
         return Ok(tok);
     }
-    Err("dokploy_api_token_required: configura el token de la instancia en el llavero".into())
+    Err("coolify_api_token_required: configura el token de la instancia en el llavero".into())
 }
 
 // ---------------------------------------------------------------------------
 // Sanitización de logs y contexto de agentes (DP-03 / DP-05 / SEC-01)
 // ---------------------------------------------------------------------------
 
-pub fn sanitize_dokploy_text(raw: &str, known_secrets: &[String], max_bytes: usize) -> (String, bool) {
+pub fn sanitize_coolify_text(raw: &str, known_secrets: &[String], max_bytes: usize) -> (String, bool) {
     let mut text = raw.to_string();
     for secret in known_secrets {
         if secret.len() >= 4 {
@@ -532,7 +532,7 @@ fn sha256_hex(input: &str) -> String {
     format!("{:x}", h.finalize())
 }
 
-fn is_forbidden_dokploy_ip(ip: IpAddr, allow_loopback: bool) -> bool {
+fn is_forbidden_coolify_ip(ip: IpAddr, allow_loopback: bool) -> bool {
     let forbidden_v4 = |v4: Ipv4Addr| -> bool {
         let o = v4.octets();
         (!allow_loopback && v4.is_loopback())
@@ -558,10 +558,10 @@ fn is_forbidden_dokploy_ip(ip: IpAddr, allow_loopback: bool) -> bool {
     }
 }
 
-/// Valida URLs de Dokploy contra SSRF, metadatos cloud, IPv4-mapped IPv6, IPs numéricas
+/// Valida URLs de Coolify contra SSRF, metadatos cloud, IPv4-mapped IPv6, IPs numéricas
 /// decimales/octales/hex, `file://`, inyección de flags y HTTP remoto (H0 / HALL-056).
 /// Exige `https://` salvo loopback explícito (`http://127.0.0.1` / `http://localhost` / `http://[::1]`).
-pub(crate) fn validate_dokploy_url(raw: &str) -> Result<String, String> {
+pub(crate) fn validate_coolify_url(raw: &str) -> Result<String, String> {
     let trimmed = raw.trim();
     if trimmed.is_empty()
         || trimmed.starts_with('-')
@@ -569,7 +569,7 @@ pub(crate) fn validate_dokploy_url(raw: &str) -> Result<String, String> {
         || trimmed.contains('@')
         || trimmed.contains("..")
     {
-        return Err("dokploy_invalid_url: URL malformada o con caracteres prohibidos".into());
+        return Err("coolify_invalid_url: URL malformada o con caracteres prohibidos".into());
     }
     let lower = trimmed.to_ascii_lowercase();
     let (is_https, rest) = if let Some(r) = lower.strip_prefix("https://") {
@@ -577,11 +577,11 @@ pub(crate) fn validate_dokploy_url(raw: &str) -> Result<String, String> {
     } else if let Some(r) = lower.strip_prefix("http://") {
         (false, r)
     } else {
-        return Err("dokploy_invalid_url: solo se permite https:// (o http:// en loopback local)".into());
+        return Err("coolify_invalid_url: solo se permite https:// (o http:// en loopback local)".into());
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     if authority.is_empty() {
-        return Err("dokploy_invalid_url: host vacío".into());
+        return Err("coolify_invalid_url: host vacío".into());
     }
     let host_raw = if authority.starts_with('[') {
         authority.split(']').next().unwrap_or("").trim_start_matches('[')
@@ -590,14 +590,14 @@ pub(crate) fn validate_dokploy_url(raw: &str) -> Result<String, String> {
     };
     let host = host_raw.trim_end_matches('.');
     if host.is_empty() {
-        return Err("dokploy_invalid_url: host vacío".into());
+        return Err("coolify_invalid_url: host vacío".into());
     }
     let is_loopback = matches!(host, "127.0.0.1" | "localhost" | "::1");
     if !is_https && !is_loopback {
-        return Err("dokploy_tls_required: endpointUrl/healthUrl remoto exige https://".into());
+        return Err("coolify_tls_required: endpointUrl/healthUrl remoto exige https://".into());
     }
     if host == "metadata.google.internal" || host == "metadata" {
-        return Err("dokploy_ssrf_blocked: host de metadatos prohibido".into());
+        return Err("coolify_ssrf_blocked: host de metadatos prohibido".into());
     }
     let looks_numeric_obfuscated = host.split('.').all(|seg| {
         !seg.is_empty()
@@ -608,12 +608,12 @@ pub(crate) fn validate_dokploy_url(raw: &str) -> Result<String, String> {
         let canonical_v4 = host.parse::<Ipv4Addr>().ok();
         let has_leading_zero = host.split('.').any(|seg| seg.len() > 1 && seg.starts_with('0'));
         if canonical_v4.is_none() || has_leading_zero {
-            return Err("dokploy_ssrf_blocked: formato de dirección IP ofuscado prohibido".into());
+            return Err("coolify_ssrf_blocked: formato de dirección IP ofuscado prohibido".into());
         }
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
-        if is_forbidden_dokploy_ip(ip, is_loopback) {
-            return Err("dokploy_ssrf_blocked: dirección IP de metadatos, enlace local o reservada prohibida".into());
+        if is_forbidden_coolify_ip(ip, is_loopback) {
+            return Err("coolify_ssrf_blocked: dirección IP de metadatos, enlace local o reservada prohibida".into());
         }
     }
     Ok(trimmed.to_string())
@@ -645,14 +645,14 @@ struct ParsedTarget {
 
 #[cfg(test)]
 fn parse_and_pin_target(raw: &str) -> Result<ParsedTarget, String> {
-    let safe_url = validate_dokploy_url(raw)?;
+    let safe_url = validate_coolify_url(raw)?;
     let lower = safe_url.to_ascii_lowercase();
     let (default_port, scheme_len) = if lower.starts_with("https://") {
         (443u16, 8usize)
     } else if lower.starts_with("http://") {
         (80u16, 7usize)
     } else {
-        return Err("dokploy_invalid_url: esquema no permitido".into());
+        return Err("coolify_invalid_url: esquema no permitido".into());
     };
     let rest_orig = &safe_url[scheme_len..];
     let authority = match rest_orig.find(['/', '?', '#']) {
@@ -661,15 +661,15 @@ fn parse_and_pin_target(raw: &str) -> Result<ParsedTarget, String> {
     };
     let (host_raw, port) = if let Some(after_open) = authority.strip_prefix('[') {
         let Some((h, tail)) = after_open.split_once(']') else {
-            return Err("dokploy_invalid_url: IPv6 sin cierre".into());
+            return Err("coolify_invalid_url: IPv6 sin cierre".into());
         };
         let p = match tail.strip_prefix(':') {
-            Some(ps) => ps.parse::<u16>().map_err(|_| "dokploy_invalid_url: puerto inválido".to_string())?,
+            Some(ps) => ps.parse::<u16>().map_err(|_| "coolify_invalid_url: puerto inválido".to_string())?,
             None => default_port,
         };
         (h, p)
     } else if let Some((h, ps)) = authority.rsplit_once(':') {
-        let p = ps.parse::<u16>().map_err(|_| "dokploy_invalid_url: puerto inválido".to_string())?;
+        let p = ps.parse::<u16>().map_err(|_| "coolify_invalid_url: puerto inválido".to_string())?;
         (h, p)
     } else {
         (authority, default_port)
@@ -677,23 +677,23 @@ fn parse_and_pin_target(raw: &str) -> Result<ParsedTarget, String> {
     let host = host_raw.trim_end_matches('.').to_ascii_lowercase();
     let allow_loopback = matches!(host.as_str(), "127.0.0.1" | "localhost" | "::1");
     let pinned_ip = if let Ok(ip) = host.parse::<IpAddr>() {
-        if is_forbidden_dokploy_ip(ip, allow_loopback) {
-            return Err("dokploy_ssrf_blocked: dirección IP prohibida".into());
+        if is_forbidden_coolify_ip(ip, allow_loopback) {
+            return Err("coolify_ssrf_blocked: dirección IP prohibida".into());
         }
         ip
     } else {
         let addrs: Vec<IpAddr> = (host.as_str(), port)
             .to_socket_addrs()
-            .map_err(|e| format!("dokploy_dns_error: no se pudo resolver '{host}': {e}"))?
+            .map_err(|e| format!("coolify_dns_error: no se pudo resolver '{host}': {e}"))?
             .map(|sa| sa.ip())
             .collect();
         if addrs.is_empty() {
-            return Err(format!("dokploy_dns_error: '{host}' no resolvió ninguna dirección IP"));
+            return Err(format!("coolify_dns_error: '{host}' no resolvió ninguna dirección IP"));
         }
         for &ip in &addrs {
-            if is_forbidden_dokploy_ip(ip, allow_loopback) {
+            if is_forbidden_coolify_ip(ip, allow_loopback) {
                 return Err(format!(
-                    "dokploy_ssrf_dns_blocked: '{host}' resolvió a una IP prohibida ({ip})"
+                    "coolify_ssrf_dns_blocked: '{host}' resolvió a una IP prohibida ({ip})"
                 ));
             }
         }
@@ -708,8 +708,8 @@ fn parse_and_pin_target(raw: &str) -> Result<ParsedTarget, String> {
 
 /// Resuelve DNS y devuelve `(safe_url, pinned_resolve)` para validar contra DNS rebinding (H0/H4).
 #[cfg(test)]
-pub(crate) fn resolve_and_pin_dokploy_url(raw: &str) -> Result<(String, Option<String>), String> {
-    let safe_url = validate_dokploy_url(raw)?;
+pub(crate) fn resolve_and_pin_coolify_url(raw: &str) -> Result<(String, Option<String>), String> {
+    let safe_url = validate_coolify_url(raw)?;
     let target = parse_and_pin_target(&safe_url)?;
     if target.host.parse::<IpAddr>().is_ok() {
         return Ok((safe_url, None));
@@ -723,7 +723,7 @@ pub(crate) fn resolve_and_pin_dokploy_url(raw: &str) -> Result<(String, Option<S
 
 /// Cliente HTTP común (`crate::integrations::http`: reqwest + rustls, anti-SSRF con DNS fijado,
 /// sin redirecciones, sin proxy y respuesta acotada). Cero llamadas a `system_curl`.
-fn dokploy_http_policy(timeout_secs: u64) -> Policy {
+fn coolify_http_policy(timeout_secs: u64) -> Policy {
     Policy {
         timeout: Duration::from_secs(timeout_secs.clamp(1, 30)),
         ..Policy::self_hosted()
@@ -731,54 +731,74 @@ fn dokploy_http_policy(timeout_secs: u64) -> Policy {
 }
 
 fn map_http_error(e: HttpError, health: bool) -> String {
-    let prefix = if health { "dokploy_health_transport_error" } else { "dokploy_transport_error" };
+    let prefix = if health { "coolify_health_transport_error" } else { "coolify_transport_error" };
     format!("{prefix}: {e}")
 }
 
+fn coolify_api_base(endpoint_url: &str) -> String {
+    let trimmed = endpoint_url.trim().trim_end_matches('/');
+    let root = trimmed.strip_suffix("/api/v1").unwrap_or(trimmed);
+    format!("{root}/api/v1")
+}
+
 fn http_post_json(url: &str, api_key: &str, body_json: &str) -> Result<(u16, String), String> {
-    let safe_url = validate_dokploy_url(url)?;
+    let safe_url = validate_coolify_url(url)?;
     let secret = Secret::new(api_key)?;
     let req = Request::post(safe_url)
         .header("accept", "application/json")
-        .secret_header("x-api-key", &secret)
+        .bearer(&secret)
         .body("application/json", body_json.as_bytes().to_vec());
-    let resp = http::send(&dokploy_http_policy(20), req).map_err(|e| map_http_error(e, false))?;
+    let resp = http::send(&coolify_http_policy(20), req).map_err(|e| map_http_error(e, false))?;
     if (300..400).contains(&resp.status) {
-        return Err(format!("dokploy_redirect_blocked: redirección HTTP {} rechazada", resp.status));
+        return Err(format!("coolify_redirect_blocked: redirección HTTP {} rechazada", resp.status));
+    }
+    Ok((resp.status, String::from_utf8_lossy(&resp.body).into_owned()))
+}
+
+fn http_patch_json(url: &str, api_key: &str, body_json: &str) -> Result<(u16, String), String> {
+    let safe_url = validate_coolify_url(url)?;
+    let secret = Secret::new(api_key)?;
+    let req = Request::new(reqwest::Method::PATCH, safe_url)
+        .header("accept", "application/json")
+        .bearer(&secret)
+        .body("application/json", body_json.as_bytes().to_vec());
+    let resp = http::send(&coolify_http_policy(20), req).map_err(|e| map_http_error(e, false))?;
+    if (300..400).contains(&resp.status) {
+        return Err(format!("coolify_redirect_blocked: redirección HTTP {} rechazada", resp.status));
     }
     Ok((resp.status, String::from_utf8_lossy(&resp.body).into_owned()))
 }
 
 fn http_get_json_authed(url: &str, api_key: &str) -> Result<(u16, String), String> {
-    let safe_url = validate_dokploy_url(url)?;
+    let safe_url = validate_coolify_url(url)?;
     let secret = Secret::new(api_key)?;
     let req = Request::get(safe_url)
         .header("accept", "application/json")
-        .secret_header("x-api-key", &secret);
-    let resp = http::send(&dokploy_http_policy(20), req).map_err(|e| map_http_error(e, false))?;
+        .bearer(&secret);
+    let resp = http::send(&coolify_http_policy(20), req).map_err(|e| map_http_error(e, false))?;
     if (300..400).contains(&resp.status) {
-        return Err(format!("dokploy_redirect_blocked: redirección HTTP {} rechazada", resp.status));
+        return Err(format!("coolify_redirect_blocked: redirección HTTP {} rechazada", resp.status));
     }
     Ok((resp.status, String::from_utf8_lossy(&resp.body).into_owned()))
 }
 
 fn http_get_health(url: &str) -> Result<u16, String> {
-    let safe_url = validate_dokploy_url(url)?;
+    let safe_url = validate_coolify_url(url)?;
     let req = Request::get(safe_url);
-    let resp = http::send(&dokploy_http_policy(15), req).map_err(|e| map_http_error(e, true))?;
+    let resp = http::send(&coolify_http_policy(15), req).map_err(|e| map_http_error(e, true))?;
     if (300..400).contains(&resp.status) {
-        return Err(format!("dokploy_health_transport_error: redirección HTTP {} rechazada", resp.status));
+        return Err(format!("coolify_health_transport_error: redirección HTTP {} rechazada", resp.status));
     }
     Ok(resp.status)
 }
 
 fn classify_http_auth_error(code: u16, body: &str, secrets: &[String]) -> String {
-    let (safe_body, _) = sanitize_dokploy_text(body.trim(), secrets, 512);
+    let (safe_body, _) = sanitize_coolify_text(body.trim(), secrets, 512);
     match code {
-        401 => format!("dokploy_auth_unauthorized (HTTP 401): token inválido o revocado ({safe_body})"),
-        403 => format!("dokploy_auth_forbidden (HTTP 403): permisos insuficientes ({safe_body})"),
-        429 => format!("dokploy_rate_limited (HTTP 429): límite de peticiones superado ({safe_body})"),
-        _ => format!("dokploy_api_error (HTTP {code}): {safe_body}"),
+        401 => format!("coolify_auth_unauthorized (HTTP 401): token inválido o revocado ({safe_body})"),
+        403 => format!("coolify_auth_forbidden (HTTP 403): permisos insuficientes ({safe_body})"),
+        429 => format!("coolify_rate_limited (HTTP 429): límite de peticiones superado ({safe_body})"),
+        _ => format!("coolify_api_error (HTTP {code}): {safe_body}"),
     }
 }
 
@@ -786,14 +806,14 @@ fn classify_http_auth_error(code: u16, body: &str, secrets: &[String]) -> String
 // Validadores de dominio
 // ---------------------------------------------------------------------------
 
-fn validate_dokploy_app_id(raw: &str) -> Result<String, String> {
+fn validate_coolify_app_id(raw: &str) -> Result<String, String> {
     let id = raw.trim();
     if id.is_empty()
         || id.len() > 128
         || id.contains("..")
         || !id.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))
     {
-        return Err("dokploy_invalid_app_id: appId contiene caracteres no permitidos".into());
+        return Err("coolify_invalid_app_id: appId contiene caracteres no permitidos".into());
     }
     Ok(id.to_string())
 }
@@ -802,13 +822,13 @@ fn validate_env_var_name(raw: &str) -> Result<String, String> {
     let name = raw.trim();
     let mut bytes = name.bytes();
     let Some(first) = bytes.next() else {
-        return Err("dokploy_invalid_env_name: nombre vacío".into());
+        return Err("coolify_invalid_env_name: nombre vacío".into());
     };
     if !(first.is_ascii_alphabetic() || first == b'_') {
-        return Err("dokploy_invalid_env_name: debe comenzar por letra o '_'".into());
+        return Err("coolify_invalid_env_name: debe comenzar por letra o '_'".into());
     }
     if name.len() > 128 || !bytes.all(|b| b.is_ascii_alphanumeric() || b == b'_') {
-        return Err("dokploy_invalid_env_name: caracteres no permitidos".into());
+        return Err("coolify_invalid_env_name: caracteres no permitidos".into());
     }
     Ok(name.to_string())
 }
@@ -816,7 +836,7 @@ fn validate_env_var_name(raw: &str) -> Result<String, String> {
 fn validate_service_kind(raw: Option<&str>) -> Result<String, String> {
     let kind = raw.unwrap_or("application").trim();
     if !matches!(kind, "application" | "compose") {
-        return Err("dokploy_invalid_service_kind: usa application o compose".into());
+        return Err("coolify_invalid_service_kind: usa application o compose".into());
     }
     Ok(kind.to_string())
 }
@@ -824,7 +844,7 @@ fn validate_service_kind(raw: Option<&str>) -> Result<String, String> {
 fn validate_deploy_policy(raw: Option<&str>) -> Result<String, String> {
     let policy = raw.unwrap_or("manual").trim();
     if !matches!(policy, "manual" | "assisted" | "auto_staging") {
-        return Err("dokploy_invalid_policy: usa manual, assisted o auto_staging".into());
+        return Err("coolify_invalid_policy: usa manual, assisted o auto_staging".into());
     }
     Ok(policy.to_string())
 }
@@ -838,14 +858,14 @@ fn validate_ingress_host(raw: &str) -> Result<String, String> {
         || host.contains('@')
         || host.bytes().any(|b| b <= 0x20 || b == 0x7f)
     {
-        return Err("dokploy_invalid_ingress_host: host/IP de ingress no válido".into());
+        return Err("coolify_invalid_ingress_host: host/IP de ingress no válido".into());
     }
     if host == "metadata.google.internal" || host == "metadata" {
-        return Err("dokploy_ssrf_blocked: host de metadatos prohibido".into());
+        return Err("coolify_ssrf_blocked: host de metadatos prohibido".into());
     }
     if let Ok(ip) = host.parse::<IpAddr>() {
-        if is_forbidden_dokploy_ip(ip, false) {
-            return Err("dokploy_ssrf_blocked: IP de ingress prohibida".into());
+        if is_forbidden_coolify_ip(ip, false) {
+            return Err("coolify_ssrf_blocked: IP de ingress prohibida".into());
         }
     }
     Ok(host)
@@ -855,20 +875,20 @@ fn validate_ingress_host(raw: &str) -> Result<String, String> {
 // Instancias, conexión segura y descubrimiento (DP-01)
 // ---------------------------------------------------------------------------
 
-pub fn save_instance(conn: &Connection, input: SaveInstanceInput) -> CmdResult<DokployInstance> {
+pub fn save_instance(conn: &Connection, input: SaveInstanceInput) -> CmdResult<CoolifyInstance> {
     let name = input.name.trim();
     if name.is_empty() {
-        return Err("dokploy_instance_name_required".into());
+        return Err("coolify_instance_name_required".into());
     }
-    let endpoint_url = validate_dokploy_url(&input.endpoint_url)?;
+    let endpoint_url = validate_coolify_url(&input.endpoint_url)?;
     let instance_id = match input.instance_id.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(id) => validate_dokploy_app_id(id)?,
+        Some(id) => validate_coolify_app_id(id)?,
         None => format!("dp-{}", &uuid::Uuid::new_v4().simple().to_string()[..12]),
     };
     let sref = secret_ref_for_instance(&instance_id);
     store_secret(&sref, &input.api_token)?;
     conn.execute(
-        "INSERT INTO dokploy_instances(instance_id, name, endpoint_url, secret_ref, status, updated_at)
+        "INSERT INTO coolify_instances(instance_id, name, endpoint_url, secret_ref, status, updated_at)
          VALUES(?1, ?2, ?3, ?4, 'configured', unixepoch())
          ON CONFLICT(instance_id) DO UPDATE
            SET name = excluded.name,
@@ -883,19 +903,19 @@ pub fn save_instance(conn: &Connection, input: SaveInstanceInput) -> CmdResult<D
     read_instance(conn, &instance_id)
 }
 
-pub fn read_instance(conn: &Connection, instance_id: &str) -> CmdResult<DokployInstance> {
+pub fn read_instance(conn: &Connection, instance_id: &str) -> CmdResult<CoolifyInstance> {
     conn.query_row(
-        "SELECT instance_id, name, endpoint_url, dokploy_version, capabilities_json, secret_ref, status, last_health_at, last_error, created_at, updated_at
-         FROM dokploy_instances WHERE instance_id = ?1",
+        "SELECT instance_id, name, endpoint_url, coolify_version, capabilities_json, secret_ref, status, last_health_at, last_error, created_at, updated_at
+         FROM coolify_instances WHERE instance_id = ?1",
         [instance_id],
         |r| {
             let caps_json: String = r.get(4)?;
             let capabilities = serde_json::from_str(&caps_json).unwrap_or_default();
-            Ok(DokployInstance {
+            Ok(CoolifyInstance {
                 instance_id: r.get(0)?,
                 name: r.get(1)?,
                 endpoint_url: r.get(2)?,
-                dokploy_version: r.get(3)?,
+                coolify_version: r.get(3)?,
                 capabilities,
                 secret_ref: r.get(5)?,
                 status: r.get(6)?,
@@ -908,25 +928,25 @@ pub fn read_instance(conn: &Connection, instance_id: &str) -> CmdResult<DokployI
     )
     .optional()
     .map_err(err)?
-    .ok_or_else(|| "instancia Dokploy no encontrada".into())
+    .ok_or_else(|| "instancia Coolify no encontrada".into())
 }
 
-pub fn list_instances(conn: &Connection) -> CmdResult<Vec<DokployInstance>> {
+pub fn list_instances(conn: &Connection) -> CmdResult<Vec<CoolifyInstance>> {
     let mut stmt = conn
         .prepare(
-            "SELECT instance_id, name, endpoint_url, dokploy_version, capabilities_json, secret_ref, status, last_health_at, last_error, created_at, updated_at
-             FROM dokploy_instances ORDER BY updated_at DESC",
+            "SELECT instance_id, name, endpoint_url, coolify_version, capabilities_json, secret_ref, status, last_health_at, last_error, created_at, updated_at
+             FROM coolify_instances ORDER BY updated_at DESC",
         )
         .map_err(err)?;
     let rows = stmt
         .query_map([], |r| {
             let caps_json: String = r.get(4)?;
             let capabilities = serde_json::from_str(&caps_json).unwrap_or_default();
-            Ok(DokployInstance {
+            Ok(CoolifyInstance {
                 instance_id: r.get(0)?,
                 name: r.get(1)?,
                 endpoint_url: r.get(2)?,
-                dokploy_version: r.get(3)?,
+                coolify_version: r.get(3)?,
                 capabilities,
                 secret_ref: r.get(5)?,
                 status: r.get(6)?,
@@ -944,22 +964,22 @@ pub fn remove_instance(conn: &Connection, instance_id: &str) -> CmdResult<bool> 
     let inst = read_instance(conn, instance_id)?;
     let _ = delete_secret(&inst.secret_ref);
     let n = conn
-        .execute("DELETE FROM dokploy_instances WHERE instance_id = ?1", [instance_id])
+        .execute("DELETE FROM coolify_instances WHERE instance_id = ?1", [instance_id])
         .map_err(err)?;
     Ok(n > 0)
 }
 
-/// Comprueba conectividad, versión (`GET /api/settings.getDokployVersion`) y permisos (`GET /api/project.all`)
-/// de una instancia Dokploy sin exponer la API key.
+/// Comprueba conectividad, versión (`GET /api/settings.getCoolifyVersion`) y permisos (`GET /api/project.all`)
+/// de una instancia Coolify sin exponer la API key.
 #[cfg(test)]
-pub fn test_instance_connection(conn: &Connection, instance_id: &str) -> CmdResult<DokployInstance> {
+pub fn test_instance_connection(conn: &Connection, instance_id: &str) -> CmdResult<CoolifyInstance> {
     let inst = read_instance(conn, instance_id)?;
     let token = load_secret(&inst.secret_ref)?
-        .ok_or_else(|| "dokploy_api_token_missing: secreto no encontrado en el llavero".to_string())?;
+        .ok_or_else(|| "coolify_api_token_missing: secreto no encontrado en el llavero".to_string())?;
     let secrets = vec![token.clone()];
-    let base = inst.endpoint_url.trim_end_matches('/');
+    let api_base = coolify_api_base(&inst.endpoint_url);
 
-    let version_url = format!("{base}/api/settings.getDokployVersion");
+    let version_url = format!("{api_base}/version");
     let version = match http_get_json_authed(&version_url, &token) {
         Ok((code, body)) if (200..300).contains(&code) => {
             serde_json::from_str::<serde_json::Value>(&body)
@@ -977,29 +997,29 @@ pub fn test_instance_connection(conn: &Connection, instance_id: &str) -> CmdResu
         Ok((code, body)) if matches!(code, 401 | 403 | 429) => {
             let msg = classify_http_auth_error(code, &body, &secrets);
             let _ = conn.execute(
-                "UPDATE dokploy_instances SET status = 'degraded', last_error = ?2, updated_at = unixepoch() WHERE instance_id = ?1",
+                "UPDATE coolify_instances SET status = 'degraded', last_error = ?2, updated_at = unixepoch() WHERE instance_id = ?1",
                 params![instance_id, msg],
             );
             return Err(msg);
         }
         Ok(_) => None,
         Err(e) => {
-            let (safe_e, _) = sanitize_dokploy_text(&e, &secrets, 512);
+            let (safe_e, _) = sanitize_coolify_text(&e, &secrets, 512);
             let _ = conn.execute(
-                "UPDATE dokploy_instances SET status = 'degraded', last_error = ?2, updated_at = unixepoch() WHERE instance_id = ?1",
+                "UPDATE coolify_instances SET status = 'degraded', last_error = ?2, updated_at = unixepoch() WHERE instance_id = ?1",
                 params![instance_id, safe_e],
             );
             return Err(safe_e);
         }
     };
 
-    let projects_url = format!("{base}/api/project.all");
+    let projects_url = format!("{api_base}/projects");
     let (pcode, pbody) = match http_get_json_authed(&projects_url, &token) {
         Ok(res) => res,
         Err(e) => {
-            let (safe_e, _) = sanitize_dokploy_text(&e, &secrets, 512);
+            let (safe_e, _) = sanitize_coolify_text(&e, &secrets, 512);
             let _ = conn.execute(
-                "UPDATE dokploy_instances SET status = 'degraded', last_error = ?2, updated_at = unixepoch() WHERE instance_id = ?1",
+                "UPDATE coolify_instances SET status = 'degraded', last_error = ?2, updated_at = unixepoch() WHERE instance_id = ?1",
                 params![instance_id, safe_e],
             );
             return Err(safe_e);
@@ -1008,13 +1028,13 @@ pub fn test_instance_connection(conn: &Connection, instance_id: &str) -> CmdResu
     if !(200..300).contains(&pcode) {
         let msg = classify_http_auth_error(pcode, &pbody, &secrets);
         let _ = conn.execute(
-            "UPDATE dokploy_instances SET status = 'degraded', last_error = ?2, updated_at = unixepoch() WHERE instance_id = ?1",
+            "UPDATE coolify_instances SET status = 'degraded', last_error = ?2, updated_at = unixepoch() WHERE instance_id = ?1",
             params![instance_id, msg],
         );
         return Err(msg);
     }
 
-    let caps = DokployCapabilities {
+    let caps = CoolifyCapabilities {
         version: version.clone(),
         supports_applications: true,
         supports_compose: true,
@@ -1027,8 +1047,8 @@ pub fn test_instance_connection(conn: &Connection, instance_id: &str) -> CmdResu
     };
     let caps_json = serde_json::to_string(&caps).map_err(err)?;
     conn.execute(
-        "UPDATE dokploy_instances
-         SET dokploy_version = ?2, capabilities_json = ?3, status = 'connected',
+        "UPDATE coolify_instances
+         SET coolify_version = ?2, capabilities_json = ?3, status = 'connected',
              last_health_at = unixepoch(), last_error = NULL, updated_at = unixepoch()
          WHERE instance_id = ?1",
         params![instance_id, version, caps_json],
@@ -1037,29 +1057,91 @@ pub fn test_instance_connection(conn: &Connection, instance_id: &str) -> CmdResu
     read_instance(conn, instance_id)
 }
 
-/// Descubre proyectos y servicios (Application y Compose) en una instancia Dokploy (`GET /api/project.all`).
+/// Descubre proyectos y servicios (Application y Compose) en una instancia Coolify (`GET /api/project.all`).
 #[cfg(test)]
 pub fn discover_projects_and_services(
     conn: &Connection,
     instance_id: &str,
-) -> CmdResult<Vec<DiscoveredDokployService>> {
+) -> CmdResult<Vec<DiscoveredCoolifyService>> {
     let inst = read_instance(conn, instance_id)?;
     let token = load_secret(&inst.secret_ref)?
-        .ok_or_else(|| "dokploy_api_token_missing: secreto no encontrado en el llavero".to_string())?;
+        .ok_or_else(|| "coolify_api_token_missing: secreto no encontrado en el llavero".to_string())?;
     let secrets = vec![token.clone()];
-    let url = format!("{}/api/project.all", inst.endpoint_url.trim_end_matches('/'));
+    let api_base = coolify_api_base(&inst.endpoint_url);
+    let url = format!("{api_base}/projects");
     let (code, body) = http_get_json_authed(&url, &token)?;
     if !(200..300).contains(&code) {
         return Err(classify_http_auth_error(code, &body, &secrets));
     }
-    parse_project_all_services(&body)
+    let mut services = parse_project_all_services(&body)?;
+    if services.is_empty() {
+        if let Ok((acode, abody)) = http_get_json_authed(&format!("{api_base}/applications"), &token) {
+            if (200..300).contains(&acode) {
+                services.extend(parse_coolify_flat_resources(&abody, "application"));
+            }
+        }
+        if let Ok((scode, sbody)) = http_get_json_authed(&format!("{api_base}/services"), &token) {
+            if (200..300).contains(&scode) {
+                services.extend(parse_coolify_flat_resources(&sbody, "compose"));
+            }
+        }
+    }
+    Ok(services)
 }
 
-fn parse_project_all_services(body: &str) -> CmdResult<Vec<DiscoveredDokployService>> {
+fn parse_coolify_flat_resources(body: &str, service_kind: &str) -> Vec<DiscoveredCoolifyService> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(body) else {
+        return Vec::new();
+    };
+    let Some(items) = val.as_array() else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for item in items {
+        let service_id = item
+            .get("uuid")
+            .or_else(|| item.get("id"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        if service_id.is_empty() {
+            continue;
+        }
+        let mut domains = extract_domains(item);
+        if let Some(fqdn) = item.get("fqdn").and_then(|v| v.as_str()) {
+            for part in fqdn.split(',') {
+                let d = part.trim().trim_start_matches("https://").trim_start_matches("http://").trim_end_matches('/');
+                if !d.is_empty() && !domains.iter().any(|x| x == d) {
+                    domains.push(d.to_string());
+                }
+            }
+        }
+        out.push(DiscoveredCoolifyService {
+            project_id: item.get("project_uuid").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            project_name: item.get("project_name").and_then(|v| v.as_str()).unwrap_or("coolify").to_string(),
+            environment_name: item
+                .get("environment_name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("production")
+                .to_string(),
+            service_id,
+            service_name: item.get("name").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+            service_kind: service_kind.to_string(),
+            status: item.get("status").and_then(|v| v.as_str()).unwrap_or("unknown").to_string(),
+            auto_deploy: item.get("auto_deploy").and_then(|v| v.as_bool()).unwrap_or(false),
+            repository: item.get("git_repository").and_then(|v| v.as_str()).map(str::to_string),
+            branch: item.get("git_branch").and_then(|v| v.as_str()).map(str::to_string),
+            domains,
+        });
+    }
+    out
+}
+
+fn parse_project_all_services(body: &str) -> CmdResult<Vec<DiscoveredCoolifyService>> {
     let val: serde_json::Value =
-        serde_json::from_str(body).map_err(|_| "dokploy_invalid_projects_json".to_string())?;
+        serde_json::from_str(body).map_err(|_| "coolify_invalid_projects_json".to_string())?;
     let Some(projects) = val.as_array() else {
-        return Err("dokploy_invalid_projects_json: esperado array de proyectos".into());
+        return Err("coolify_invalid_projects_json: esperado array de proyectos".into());
     };
     let mut out = Vec::new();
     for proj in projects {
@@ -1075,7 +1157,7 @@ fn parse_project_all_services(body: &str) -> CmdResult<Vec<DiscoveredDokployServ
             .unwrap_or("")
             .to_string();
 
-        // Dokploy v0.20+ anida `environments[]`; versiones previas tienen `applications`/`compose` directos.
+        // Coolify v0.20+ anida `environments[]`; versiones previas tienen `applications`/`compose` directos.
         if let Some(envs) = proj.get("environments").and_then(|v| v.as_array()) {
             for env in envs {
                 let env_name = env
@@ -1096,7 +1178,7 @@ fn collect_services_from_container(
     project_name: &str,
     env_name: &str,
     container: &serde_json::Value,
-    out: &mut Vec<DiscoveredDokployService>,
+    out: &mut Vec<DiscoveredCoolifyService>,
 ) {
     if let Some(apps) = container.get("applications").and_then(|v| v.as_array()) {
         for app in apps {
@@ -1109,7 +1191,7 @@ fn collect_services_from_container(
             if service_id.is_empty() {
                 continue;
             }
-            out.push(DiscoveredDokployService {
+            out.push(DiscoveredCoolifyService {
                 project_id: project_id.to_string(),
                 project_name: project_name.to_string(),
                 environment_name: env_name.to_string(),
@@ -1140,7 +1222,7 @@ fn collect_services_from_container(
             if service_id.is_empty() {
                 continue;
             }
-            out.push(DiscoveredDokployService {
+            out.push(DiscoveredCoolifyService {
                 project_id: project_id.to_string(),
                 project_name: project_name.to_string(),
                 environment_name: env_name.to_string(),
@@ -1185,20 +1267,20 @@ fn extract_domains(v: &serde_json::Value) -> Vec<String> {
 
 /// Emite un token de aprobación de un solo uso ligado al destino inmutable
 /// `(link_id, app_id, endpoint_url, environment, action, revision_sha)` (DP-02/DP-04).
-pub fn grant_dokploy_approval(
+pub fn grant_coolify_approval(
     conn: &Connection,
     link_id: i64,
     action: &str,
     revision_sha: &str,
     ttl_secs: i64,
-) -> CmdResult<DokployApprovalGrant> {
+) -> CmdResult<CoolifyApprovalGrant> {
     let link = read_link(conn, link_id)?;
     if !matches!(action, "deploy" | "rollback") {
-        return Err("acción Dokploy no válida (deploy o rollback)".into());
+        return Err("acción Coolify no válida (deploy o rollback)".into());
     }
     let sha = revision_sha.trim();
     if sha.len() < 7 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("revisionSha inválida para aprobación Dokploy".into());
+        return Err("revisionSha inválida para aprobación Coolify".into());
     }
     let ttl = ttl_secs.clamp(10, 300);
     let now: i64 = conn.query_row("SELECT unixepoch()", [], |r| r.get(0)).map_err(err)?;
@@ -1206,12 +1288,12 @@ pub fn grant_dokploy_approval(
     let token = format!("dkapp-{}", uuid::Uuid::new_v4());
     let hash = sha256_hex(&token);
     conn.execute(
-        "INSERT INTO dokploy_approvals(token_hash, link_id, action, revision_sha, target_app_id, target_endpoint_url, target_environment, expires_at)
+        "INSERT INTO coolify_approvals(token_hash, link_id, action, revision_sha, target_app_id, target_endpoint_url, target_environment, expires_at)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
         params![hash, link_id, action, sha, link.app_id, link.endpoint_url, link.environment, expires_at],
     )
     .map_err(err)?;
-    Ok(DokployApprovalGrant {
+    Ok(CoolifyApprovalGrant {
         token,
         link_id,
         action: action.into(),
@@ -1220,9 +1302,9 @@ pub fn grant_dokploy_approval(
     })
 }
 
-fn consume_dokploy_approval(
+fn consume_coolify_approval(
     conn: &Connection,
-    link: &DokployLink,
+    link: &CoolifyLink,
     action: &str,
     revision_sha: &str,
     raw_token: Option<&str>,
@@ -1235,7 +1317,7 @@ fn consume_dokploy_approval(
     let hash = sha256_hex(tok);
     let target_row: Option<(String, String, String)> = conn
         .query_row(
-            "SELECT target_app_id, target_endpoint_url, target_environment FROM dokploy_approvals
+            "SELECT target_app_id, target_endpoint_url, target_environment FROM coolify_approvals
              WHERE token_hash = ?1 AND link_id = ?2 AND action = ?3 AND revision_sha = ?4
                AND consumed_at IS NULL AND expires_at >= unixepoch()",
             params![hash, link.id, action, revision_sha],
@@ -1246,14 +1328,14 @@ fn consume_dokploy_approval(
     if let Some((t_app, t_url, t_env)) = target_row {
         if t_app != link.app_id || t_url != link.endpoint_url || t_env != link.environment {
             return Err(format!(
-                "dokploy_target_mutated: el destino cambió tras aprobar (esperado {t_app}@{t_url} [{t_env}], actual {}@{} [{}])",
+                "coolify_target_mutated: el destino cambió tras aprobar (esperado {t_app}@{t_url} [{t_env}], actual {}@{} [{}])",
                 link.app_id, link.endpoint_url, link.environment
             ));
         }
     }
     let consumed = conn
         .execute(
-            "UPDATE dokploy_approvals SET consumed_at = unixepoch()
+            "UPDATE coolify_approvals SET consumed_at = unixepoch()
              WHERE token_hash = ?1 AND link_id = ?2 AND action = ?3 AND revision_sha = ?4
                AND target_app_id = ?5 AND target_endpoint_url = ?6 AND target_environment = ?7
                AND consumed_at IS NULL AND expires_at >= unixepoch()",
@@ -1269,19 +1351,19 @@ fn consume_dokploy_approval(
 }
 
 // ---------------------------------------------------------------------------
-// Vínculos proyecto <-> entorno Dokploy (DP-01)
+// Vínculos proyecto <-> entorno Coolify (DP-01)
 // ---------------------------------------------------------------------------
 
 #[derive(Deserialize, Debug, Default)]
 #[serde(rename_all = "camelCase")]
-pub struct LinkDokployInput {
+pub struct LinkCoolifyInput {
     pub project: String,
     pub environment: String,
     pub app_id: String,
     pub endpoint_url: String,
     pub auto_deploy_detected: Option<bool>,
     pub instance_id: Option<String>,
-    pub dokploy_project_id: Option<String>,
+    pub coolify_project_id: Option<String>,
     pub service_kind: Option<String>,
     pub source_repo: Option<String>,
     pub source_branch: Option<String>,
@@ -1292,22 +1374,22 @@ pub struct LinkDokployInput {
     pub swarm_health_rollback: Option<bool>,
 }
 
-fn read_link(conn: &Connection, id: i64) -> CmdResult<DokployLink> {
+fn read_link(conn: &Connection, id: i64) -> CmdResult<CoolifyLink> {
     conn.query_row(
         "SELECT id, project, environment, app_id, endpoint_url, auto_deploy_detected, created_at,
-                instance_id, dokploy_project_id, service_kind, source_repo, source_branch,
+                instance_id, coolify_project_id, service_kind, source_repo, source_branch,
                 deploy_policy, health_url, ingress_host, supports_immutable_sha, swarm_health_rollback
-         FROM dokploy_links WHERE id = ?1",
+         FROM coolify_links WHERE id = ?1",
         [id],
         row_to_link,
     )
     .optional()
     .map_err(err)?
-    .ok_or_else(|| "vínculo Dokploy no encontrado".into())
+    .ok_or_else(|| "vínculo Coolify no encontrado".into())
 }
 
-fn row_to_link(r: &rusqlite::Row<'_>) -> rusqlite::Result<DokployLink> {
-    Ok(DokployLink {
+fn row_to_link(r: &rusqlite::Row<'_>) -> rusqlite::Result<CoolifyLink> {
+    Ok(CoolifyLink {
         id: r.get(0)?,
         project: r.get(1)?,
         environment: r.get(2)?,
@@ -1316,7 +1398,7 @@ fn row_to_link(r: &rusqlite::Row<'_>) -> rusqlite::Result<DokployLink> {
         auto_deploy_detected: r.get::<_, i64>(5)? != 0,
         created_at: r.get(6)?,
         instance_id: r.get(7)?,
-        dokploy_project_id: r.get(8)?,
+        coolify_project_id: r.get(8)?,
         service_kind: r.get(9)?,
         source_repo: r.get(10)?,
         source_branch: r.get(11)?,
@@ -1328,13 +1410,13 @@ fn row_to_link(r: &rusqlite::Row<'_>) -> rusqlite::Result<DokployLink> {
     })
 }
 
-pub fn list_links(conn: &Connection, project: &str) -> CmdResult<Vec<DokployLink>> {
+pub fn list_links(conn: &Connection, project: &str) -> CmdResult<Vec<CoolifyLink>> {
     let mut stmt = conn
         .prepare(
             "SELECT id, project, environment, app_id, endpoint_url, auto_deploy_detected, created_at,
-                    instance_id, dokploy_project_id, service_kind, source_repo, source_branch,
+                    instance_id, coolify_project_id, service_kind, source_repo, source_branch,
                     deploy_policy, health_url, ingress_host, supports_immutable_sha, swarm_health_rollback
-             FROM dokploy_links WHERE project = ?1 ORDER BY environment ASC",
+             FROM coolify_links WHERE project = ?1 ORDER BY environment ASC",
         )
         .map_err(err)?;
     let rows = stmt.query_map([project], row_to_link).map_err(err)?;
@@ -1342,9 +1424,9 @@ pub fn list_links(conn: &Connection, project: &str) -> CmdResult<Vec<DokployLink
 }
 
 pub fn unlink_service(conn: &Connection, link_id: i64) -> CmdResult<bool> {
-    // Elimina referencias locales de secretos de entorno del vínculo sin borrar recursos remotos en Dokploy.
+    // Elimina referencias locales de secretos de entorno del vínculo sin borrar recursos remotos en Coolify.
     let mut stmt = conn
-        .prepare("SELECT secret_ref FROM dokploy_env_refs WHERE link_id = ?1 AND secret_ref IS NOT NULL")
+        .prepare("SELECT secret_ref FROM coolify_env_refs WHERE link_id = ?1 AND secret_ref IS NOT NULL")
         .map_err(err)?;
     let refs: Vec<String> = stmt
         .query_map([link_id], |r| r.get(0))
@@ -1355,24 +1437,24 @@ pub fn unlink_service(conn: &Connection, link_id: i64) -> CmdResult<bool> {
         let _ = delete_secret(&sref);
     }
     let n = conn
-        .execute("DELETE FROM dokploy_links WHERE id = ?1", [link_id])
+        .execute("DELETE FROM coolify_links WHERE id = ?1", [link_id])
         .map_err(err)?;
     Ok(n > 0)
 }
 
-pub fn save_link(conn: &Connection, resolved_project: &str, input: LinkDokployInput) -> CmdResult<DokployLink> {
+pub fn save_link(conn: &Connection, resolved_project: &str, input: LinkCoolifyInput) -> CmdResult<CoolifyLink> {
     if !matches!(input.environment.as_str(), "staging" | "production") {
-        return Err("entorno Dokploy no válido (usa staging o production)".into());
+        return Err("entorno Coolify no válido (usa staging o production)".into());
     }
-    let app_id = validate_dokploy_app_id(&input.app_id)?;
-    let url = validate_dokploy_url(&input.endpoint_url)?;
+    let app_id = validate_coolify_app_id(&input.app_id)?;
+    let url = validate_coolify_url(&input.endpoint_url)?;
     let service_kind = validate_service_kind(input.service_kind.as_deref())?;
     let deploy_policy = validate_deploy_policy(input.deploy_policy.as_deref())?;
     if input.environment == "production" && deploy_policy == "auto_staging" {
-        return Err("dokploy_production_policy_forbidden: producción no permite política auto_staging".into());
+        return Err("coolify_production_policy_forbidden: producción no permite política auto_staging".into());
     }
     let health_url = match input.health_url.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
-        Some(h) => Some(validate_dokploy_url(h)?),
+        Some(h) => Some(validate_coolify_url(h)?),
         None => None,
     };
     let ingress_host = match input.ingress_host.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
@@ -1381,16 +1463,16 @@ pub fn save_link(conn: &Connection, resolved_project: &str, input: LinkDokployIn
     };
     let auto_dep = i64::from(input.auto_deploy_detected.unwrap_or(false));
     let instance_id = input.instance_id.unwrap_or_default().trim().to_string();
-    let dokploy_project_id = input.dokploy_project_id.unwrap_or_default().trim().to_string();
+    let coolify_project_id = input.coolify_project_id.unwrap_or_default().trim().to_string();
     let source_repo = input.source_repo.unwrap_or_default().trim().to_string();
     let source_branch = input.source_branch.unwrap_or_default().trim().to_string();
     let supports_immutable = i64::from(input.supports_immutable_sha.unwrap_or(false));
     let swarm_rollback = i64::from(input.swarm_health_rollback.unwrap_or(false));
 
     conn.execute(
-        "INSERT INTO dokploy_links(
+        "INSERT INTO coolify_links(
             project, environment, app_id, endpoint_url, auto_deploy_detected,
-            instance_id, dokploy_project_id, service_kind, source_repo, source_branch,
+            instance_id, coolify_project_id, service_kind, source_repo, source_branch,
             deploy_policy, health_url, ingress_host, supports_immutable_sha, swarm_health_rollback
          )
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
@@ -1399,7 +1481,7 @@ pub fn save_link(conn: &Connection, resolved_project: &str, input: LinkDokployIn
                endpoint_url = excluded.endpoint_url,
                auto_deploy_detected = excluded.auto_deploy_detected,
                instance_id = excluded.instance_id,
-               dokploy_project_id = excluded.dokploy_project_id,
+               coolify_project_id = excluded.coolify_project_id,
                service_kind = excluded.service_kind,
                source_repo = excluded.source_repo,
                source_branch = excluded.source_branch,
@@ -1415,7 +1497,7 @@ pub fn save_link(conn: &Connection, resolved_project: &str, input: LinkDokployIn
             url,
             auto_dep,
             instance_id,
-            dokploy_project_id,
+            coolify_project_id,
             service_kind,
             source_repo,
             source_branch,
@@ -1429,7 +1511,7 @@ pub fn save_link(conn: &Connection, resolved_project: &str, input: LinkDokployIn
     .map_err(err)?;
     let id: i64 = conn
         .query_row(
-            "SELECT id FROM dokploy_links WHERE project = ?1 AND environment = ?2",
+            "SELECT id FROM coolify_links WHERE project = ?1 AND environment = ?2",
             params![resolved_project, input.environment],
             |r| r.get(0),
         )
@@ -1441,12 +1523,12 @@ pub fn save_link(conn: &Connection, resolved_project: &str, input: LinkDokployIn
 // Variables de entorno y referencias a secretos (0 secretos en SQLite/logs/agentes)
 // ---------------------------------------------------------------------------
 
-pub fn upsert_env_ref(conn: &Connection, input: UpsertEnvRefInput) -> CmdResult<DokployEnvRef> {
+pub fn upsert_env_ref(conn: &Connection, input: UpsertEnvRefInput) -> CmdResult<CoolifyEnvRef> {
     let _link = read_link(conn, input.link_id)?;
     let var_name = validate_env_var_name(&input.var_name)?;
     let scope = input.scope.as_deref().unwrap_or("runtime").trim();
     if !matches!(scope, "runtime" | "build_arg" | "build_secret") {
-        return Err("dokploy_invalid_env_scope: usa runtime, build_arg o build_secret".into());
+        return Err("coolify_invalid_env_scope: usa runtime, build_arg o build_secret".into());
     }
     let is_secret = input.is_secret || scope == "build_secret";
     let (plain_val, secret_ref) = if is_secret {
@@ -1455,7 +1537,7 @@ pub fn upsert_env_ref(conn: &Connection, input: UpsertEnvRefInput) -> CmdResult<
         (None, Some(sref))
     } else {
         if input.value.bytes().any(|b| b == b'\r' || b == b'\n' || b == 0) {
-            return Err("dokploy_invalid_env_value: caracteres de control prohibidos".into());
+            return Err("coolify_invalid_env_value: caracteres de control prohibidos".into());
         }
         // Si antes era secreto, limpiar el llavero.
         let old_ref = secret_ref_for_env(input.link_id, scope, &var_name);
@@ -1463,7 +1545,7 @@ pub fn upsert_env_ref(conn: &Connection, input: UpsertEnvRefInput) -> CmdResult<
         (Some(input.value), None)
     };
     conn.execute(
-        "INSERT INTO dokploy_env_refs(link_id, var_name, scope, is_secret, plain_value, secret_ref, updated_at)
+        "INSERT INTO coolify_env_refs(link_id, var_name, scope, is_secret, plain_value, secret_ref, updated_at)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, unixepoch())
          ON CONFLICT(link_id, var_name, scope) DO UPDATE
            SET is_secret = excluded.is_secret,
@@ -1475,16 +1557,16 @@ pub fn upsert_env_ref(conn: &Connection, input: UpsertEnvRefInput) -> CmdResult<
     .map_err(err)?;
     conn.query_row(
         "SELECT id, link_id, var_name, scope, is_secret, plain_value, secret_ref, updated_at
-         FROM dokploy_env_refs WHERE link_id = ?1 AND var_name = ?2 AND scope = ?3",
+         FROM coolify_env_refs WHERE link_id = ?1 AND var_name = ?2 AND scope = ?3",
         params![input.link_id, var_name, scope],
         row_to_env_ref,
     )
     .map_err(err)
 }
 
-fn row_to_env_ref(r: &rusqlite::Row<'_>) -> rusqlite::Result<DokployEnvRef> {
+fn row_to_env_ref(r: &rusqlite::Row<'_>) -> rusqlite::Result<CoolifyEnvRef> {
     let is_secret = r.get::<_, i64>(4)? != 0;
-    Ok(DokployEnvRef {
+    Ok(CoolifyEnvRef {
         id: r.get(0)?,
         link_id: r.get(1)?,
         var_name: r.get(2)?,
@@ -1496,11 +1578,11 @@ fn row_to_env_ref(r: &rusqlite::Row<'_>) -> rusqlite::Result<DokployEnvRef> {
     })
 }
 
-pub fn list_env_refs(conn: &Connection, link_id: i64) -> CmdResult<Vec<DokployEnvRef>> {
+pub fn list_env_refs(conn: &Connection, link_id: i64) -> CmdResult<Vec<CoolifyEnvRef>> {
     let mut stmt = conn
         .prepare(
             "SELECT id, link_id, var_name, scope, is_secret, plain_value, secret_ref, updated_at
-             FROM dokploy_env_refs WHERE link_id = ?1 ORDER BY scope ASC, var_name ASC",
+             FROM coolify_env_refs WHERE link_id = ?1 ORDER BY scope ASC, var_name ASC",
         )
         .map_err(err)?;
     let rows = stmt.query_map([link_id], row_to_env_ref).map_err(err)?;
@@ -1512,7 +1594,7 @@ pub fn delete_env_ref(conn: &Connection, link_id: i64, var_name: &str, scope: &s
     let _ = delete_secret(&sref);
     let n = conn
         .execute(
-            "DELETE FROM dokploy_env_refs WHERE link_id = ?1 AND var_name = ?2 AND scope = ?3",
+            "DELETE FROM coolify_env_refs WHERE link_id = ?1 AND var_name = ?2 AND scope = ?3",
             params![link_id, var_name, scope],
         )
         .map_err(err)?;
@@ -1522,7 +1604,7 @@ pub fn delete_env_ref(conn: &Connection, link_id: i64, var_name: &str, scope: &s
 /// Resuelve las referencias de entorno/secretos en memoria justo a tiempo y las envía
 /// a `POST /api/application.saveEnvironment` sin escribir secretos en SQLite ni logs.
 #[cfg(test)]
-pub fn sync_env_to_dokploy(
+pub fn sync_env_to_coolify(
     conn: &Connection,
     link_id: i64,
     explicit_token: Option<&str>,
@@ -1530,7 +1612,7 @@ pub fn sync_env_to_dokploy(
 ) -> CmdResult<usize> {
     let link = read_link(conn, link_id)?;
     if link.service_kind != "application" {
-        return Err("dokploy_env_sync_unsupported: saveEnvironment aplica a servicios tipo application".into());
+        return Err("coolify_env_sync_unsupported: saveEnvironment aplica a servicios tipo application".into());
     }
     let token = resolve_api_token(conn, &link, explicit_token)?;
     let refs = list_env_refs(conn, link_id)?;
@@ -1544,9 +1626,9 @@ pub fn sync_env_to_dokploy(
             let sref = item
                 .secret_ref
                 .as_deref()
-                .ok_or_else(|| format!("dokploy_secret_ref_missing: {}", item.var_name))?;
+                .ok_or_else(|| format!("coolify_secret_ref_missing: {}", item.var_name))?;
             let secret = load_secret(sref)?.ok_or_else(|| {
-                format!("dokploy_secret_missing_in_keyring: {} ({sref})", item.var_name)
+                format!("coolify_secret_missing_in_keyring: {} ({sref})", item.var_name)
             })?;
             active_secrets.push(secret.clone());
             secret
@@ -1562,20 +1644,33 @@ pub fn sync_env_to_dokploy(
         }
     }
 
-    let endpoint = format!(
-        "{}/api/application.saveEnvironment",
-        link.endpoint_url.trim_end_matches('/')
-    );
-    let payload = serde_json::json!({
-        "applicationId": link.app_id,
-        "env": env_lines.join("\n"),
-        "buildArgs": build_arg_lines.join("\n"),
-        "buildSecrets": build_secret_lines.join("\n"),
-        "createEnvFile": create_env_file,
-    })
-    .to_string();
+    let api_base = coolify_api_base(&link.endpoint_url);
+    let endpoint = if link.service_kind == "compose" {
+        format!("{api_base}/services/{}/envs/bulk", link.app_id)
+    } else {
+        format!("{api_base}/applications/{}/envs/bulk", link.app_id)
+    };
+    let mut data_items = Vec::with_capacity(refs.len());
+    for item in &refs {
+        let resolved_val = if item.is_secret {
+            let sref = item.secret_ref.as_deref().unwrap_or("");
+            load_secret(sref)?.unwrap_or_default()
+        } else {
+            item.plain_value.clone().unwrap_or_default()
+        };
+        data_items.push(serde_json::json!({
+            "key": item.var_name,
+            "value": resolved_val,
+            "is_preview": false,
+            "is_build_time": matches!(item.scope.as_str(), "build_arg" | "build_secret"),
+            "is_literal": true,
+            "is_multiline": resolved_val.contains('\n'),
+        }));
+    }
+    let _ = (env_lines, build_arg_lines, build_secret_lines, create_env_file);
+    let payload = serde_json::json!({ "data": data_items }).to_string();
 
-    let (code, body) = http_post_json(&endpoint, &token, &payload)?;
+    let (code, body) = http_patch_json(&endpoint, &token, &payload)?;
     if !(200..300).contains(&code) {
         return Err(classify_http_auth_error(code, &body, &active_secrets));
     }
@@ -1586,15 +1681,15 @@ pub fn sync_env_to_dokploy(
 // Coordinación con automation, admission, GitHub CI, Browser QA y Jev
 // ---------------------------------------------------------------------------
 
-fn check_kill_switch_and_revocations(conn: &Connection, link: &DokployLink) -> CmdResult<()> {
+fn check_kill_switch_and_revocations(conn: &Connection, link: &CoolifyLink) -> CmdResult<()> {
     if automation::is_global_paused(conn)? {
-        return Err("dokploy_kill_switch_active: las automatizaciones globales están pausadas".into());
+        return Err("coolify_kill_switch_active: las automatizaciones globales están pausadas".into());
     }
-    let target_key = format!("dokploy:{}:{}", link.environment, link.app_id);
+    let target_key = format!("coolify:{}:{}", link.environment, link.app_id);
     let revoked: Option<String> = conn
         .query_row(
             "SELECT scope_kind || ':' || scope_value FROM automation_revocations
-             WHERE (scope_kind = 'provider' AND scope_value = 'dokploy')
+             WHERE (scope_kind = 'provider' AND scope_value = 'coolify')
                 OR (scope_kind = 'target' AND scope_value = ?1)
              LIMIT 1",
             [&target_key],
@@ -1603,7 +1698,7 @@ fn check_kill_switch_and_revocations(conn: &Connection, link: &DokployLink) -> C
         .optional()
         .map_err(err)?;
     if let Some(scope) = revoked {
-        return Err(format!("dokploy_revoked: ámbito revocado ({scope})"));
+        return Err(format!("coolify_revoked: ámbito revocado ({scope})"));
     }
     Ok(())
 }
@@ -1611,7 +1706,7 @@ fn check_kill_switch_and_revocations(conn: &Connection, link: &DokployLink) -> C
 fn assert_no_uncertain_pending(conn: &Connection, link_id: i64) -> CmdResult<()> {
     let uncertain_id: Option<i64> = conn
         .query_row(
-            "SELECT id FROM dokploy_deployments WHERE link_id = ?1 AND status = 'uncertain' ORDER BY id DESC LIMIT 1",
+            "SELECT id FROM coolify_deployments WHERE link_id = ?1 AND status = 'uncertain' ORDER BY id DESC LIMIT 1",
             [link_id],
             |r| r.get(0),
         )
@@ -1619,7 +1714,7 @@ fn assert_no_uncertain_pending(conn: &Connection, link_id: i64) -> CmdResult<()>
         .map_err(err)?;
     if let Some(uid) = uncertain_id {
         return Err(format!(
-            "dokploy_uncertain_reconciliation_required: el despliegue #{uid} está en estado incierto; consulta Dokploy antes de reintentar"
+            "coolify_uncertain_reconciliation_required: el despliegue #{uid} está en estado incierto; consulta Coolify antes de reintentar"
         ));
     }
     Ok(())
@@ -1635,7 +1730,7 @@ fn deployment_idempotency_key(link_id: i64, action: &str, revision_sha: &str, im
 /// Evalúa compuertas de coordinación con CI (GitHub), Browser QA, política y kill-switch (DP-02 / QA-05).
 pub fn evaluate_delivery_gate(
     conn: &Connection,
-    link: &DokployLink,
+    link: &CoolifyLink,
     action: &str,
     revision_sha: &str,
     image_digest: Option<&str>,
@@ -1646,24 +1741,24 @@ pub fn evaluate_delivery_gate(
 
     if action == "deploy" {
         if !coord.ci_green {
-            return Err("dokploy_ci_not_green: CI en GitHub no está verde para esta revisión".into());
+            return Err("coolify_ci_not_green: CI en GitHub no está verde para esta revisión".into());
         }
         if coord.ci_sha.trim() != revision_sha.trim() {
             return Err(format!(
-                "dokploy_ci_sha_mismatch: CI verificó '{}', pero el despliegue solicita '{}'",
+                "coolify_ci_sha_mismatch: CI verificó '{}', pero el despliegue solicita '{}'",
                 coord.ci_sha.trim(),
                 revision_sha.trim()
             ));
         }
         if link.auto_deploy_detected && !coord.allow_with_auto_deploy.unwrap_or(false) {
             return Err(
-                "dokploy_auto_deploy_conflict: auto-deploy nativo detectado; observa/reconcilia antes de disparar por API"
+                "coolify_auto_deploy_conflict: auto-deploy nativo detectado; observa/reconcilia antes de disparar por API"
                     .into(),
             );
         }
         if coord.automated && link.environment == "production" {
             return Err(
-                "dokploy_production_auto_forbidden: producción nunca hereda despliegue automático"
+                "coolify_production_auto_forbidden: producción nunca hereda despliegue automático"
                     .into(),
             );
         }
@@ -1673,7 +1768,7 @@ pub fn evaluate_delivery_gate(
             && image_digest.map(str::trim).filter(|s| !s.is_empty()).is_none()
         {
             return Err(
-                "dokploy_immutable_revision_required: automatización protegida exige digest/revisión inmutable verificable"
+                "coolify_immutable_revision_required: automatización protegida exige digest/revisión inmutable verificable"
                     .into(),
             );
         }
@@ -1690,14 +1785,14 @@ pub fn evaluate_delivery_gate(
                         .is_none()
                     {
                         return Err(
-                            "dokploy_qa_justification_required: marcar QA no aplicable exige justificación explícita"
+                            "coolify_qa_justification_required: marcar QA no aplicable exige justificación explícita"
                                 .into(),
                         );
                     }
                 }
                 other => {
                     return Err(format!(
-                        "dokploy_qa_smoke_required: promoción a producción requiere Browser QA smoke en staging (estado actual: '{other}')"
+                        "coolify_qa_smoke_required: promoción a producción requiere Browser QA smoke en staging (estado actual: '{other}')"
                     ));
                 }
             }
@@ -1714,7 +1809,7 @@ pub fn plan_coordinated_deploy(
     image_digest: Option<&str>,
     approval_token: Option<&str>,
     coord: &DeliveryCoordinationInput,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     let link = read_link(conn, link_id)?;
     let sha = revision_sha.trim();
     if sha.len() < 7 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
@@ -1726,7 +1821,7 @@ pub fn plan_coordinated_deploy(
     let idem_key = deployment_idempotency_key(link_id, "deploy", sha, image_digest);
     if let Some(existing_id) = conn
         .query_row(
-            "SELECT id FROM dokploy_deployments
+            "SELECT id FROM coolify_deployments
              WHERE link_id = ?1 AND idempotency_key = ?2 AND status IN ('planned','running')
              ORDER BY id DESC LIMIT 1",
             params![link_id, idem_key],
@@ -1739,7 +1834,7 @@ pub fn plan_coordinated_deploy(
     }
 
     let prod_approved = if link.environment == "production" {
-        consume_dokploy_approval(conn, &link, "deploy", sha, approval_token, "dokploy_production_gate_required")?;
+        consume_coolify_approval(conn, &link, "deploy", sha, approval_token, "coolify_production_gate_required")?;
         true
     } else {
         false
@@ -1751,8 +1846,8 @@ pub fn plan_coordinated_deploy(
             .as_deref()
             .map(str::trim)
             .filter(|s| !s.is_empty())
-            .ok_or_else(|| "dokploy_incident_key_required: despliegue automático exige incidentKey para presupuesto".to_string())?;
-        let target_key = format!("dokploy:{}:{}", link.environment, link.app_id);
+            .ok_or_else(|| "coolify_incident_key_required: despliegue automático exige incidentKey para presupuesto".to_string())?;
+        let target_key = format!("coolify:{}:{}", link.environment, link.app_id);
         let intent = serde_json::json!({
             "linkId": link.id,
             "appId": link.app_id,
@@ -1766,10 +1861,10 @@ pub fn plan_coordinated_deploy(
             automation::ReserveRequest {
                 project: link.project.clone(),
                 incident_key: incident_key.to_string(),
-                objective: Some(format!("Deploy Dokploy {} ({})", link.app_id, link.environment)),
+                objective: Some(format!("Deploy Coolify {} ({})", link.app_id, link.environment)),
                 policy: Some(link.deploy_policy.clone()),
                 kind: "staging_deploy".into(),
-                provider: "dokploy".into(),
+                provider: "coolify".into(),
                 target_key,
                 head_sha: Some(sha.to_string()),
                 intent_json: intent,
@@ -1782,7 +1877,7 @@ pub fn plan_coordinated_deploy(
     };
 
     conn.execute(
-        "INSERT INTO dokploy_deployments(
+        "INSERT INTO coolify_deployments(
             link_id, revision_sha, image_digest, action, status, production_gate_approved,
             target_app_id, target_endpoint_url, target_environment,
             idempotency_key, automation_action_id, encargo_id, updated_at
@@ -1810,9 +1905,9 @@ pub fn plan_coordinated_deploy(
             eid,
             &link.project,
             "entrega",
-            "dokploy_planned",
+            "coolify_planned",
             &format!("Despliegue #{dep_id} planificado ({} @ {sha})", link.environment),
-            "dokploy",
+            "coolify",
         );
     }
     read_deployment(conn, dep_id)
@@ -1826,7 +1921,7 @@ pub fn plan_deploy(
     revision_sha: &str,
     image_digest: Option<&str>,
     approval_token: Option<&str>,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     let link = read_link(conn, link_id)?;
     check_kill_switch_and_revocations(conn, &link)?;
     assert_no_uncertain_pending(conn, link_id)?;
@@ -1837,7 +1932,7 @@ pub fn plan_deploy(
     let idem_key = deployment_idempotency_key(link_id, "deploy", sha, image_digest);
     if let Some(existing_id) = conn
         .query_row(
-            "SELECT id FROM dokploy_deployments
+            "SELECT id FROM coolify_deployments
              WHERE link_id = ?1 AND idempotency_key = ?2 AND status IN ('planned','running')
              ORDER BY id DESC LIMIT 1",
             params![link_id, idem_key],
@@ -1849,13 +1944,13 @@ pub fn plan_deploy(
         return read_deployment(conn, existing_id);
     }
     let prod_approved = if link.environment == "production" {
-        consume_dokploy_approval(conn, &link, "deploy", sha, approval_token, "dokploy_production_gate_required")?;
+        consume_coolify_approval(conn, &link, "deploy", sha, approval_token, "coolify_production_gate_required")?;
         true
     } else {
         false
     };
     conn.execute(
-        "INSERT INTO dokploy_deployments(
+        "INSERT INTO coolify_deployments(
             link_id, revision_sha, image_digest, action, status, production_gate_approved,
             target_app_id, target_endpoint_url, target_environment, idempotency_key, updated_at
          )
@@ -1885,7 +1980,7 @@ pub fn plan_rollback(
     target_revision_sha: &str,
     approval_token: Option<&str>,
     restore_db_or_volumes: bool,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     plan_rollback_with_id(conn, link_id, target_revision_sha, None, approval_token, restore_db_or_volumes)
 }
 
@@ -1896,25 +1991,25 @@ pub fn plan_rollback_with_id(
     rollback_id: Option<&str>,
     approval_token: Option<&str>,
     restore_db_or_volumes: bool,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     let link = read_link(conn, link_id)?;
     check_kill_switch_and_revocations(conn, &link)?;
     assert_no_uncertain_pending(conn, link_id)?;
     if restore_db_or_volumes {
-        return Err("dokploy_db_restore_forbidden: nunca se restauran bases de datos o volúmenes automáticamente".into());
+        return Err("coolify_db_restore_forbidden: nunca se restauran bases de datos o volúmenes automáticamente".into());
     }
     let sha = target_revision_sha.trim();
     if sha.len() < 7 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("targetRevisionSha inválida para rollback".into());
     }
     let clean_rb_id = match rollback_id.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(id) => Some(validate_dokploy_app_id(id)?),
+        Some(id) => Some(validate_coolify_app_id(id)?),
         None => None,
     };
-    consume_dokploy_approval(conn, &link, "rollback", sha, approval_token, "dokploy_rollback_auth_required")?;
+    consume_coolify_approval(conn, &link, "rollback", sha, approval_token, "coolify_rollback_auth_required")?;
     let idem_key = deployment_idempotency_key(link_id, "rollback", sha, clean_rb_id.as_deref());
     conn.execute(
-        "INSERT INTO dokploy_deployments(
+        "INSERT INTO coolify_deployments(
             link_id, revision_sha, action, status, production_gate_approved,
             target_app_id, target_endpoint_url, target_environment, rollback_id, idempotency_key, updated_at
          )
@@ -1941,91 +2036,78 @@ pub fn plan_rollback_with_id(
 
 /// Verifica que el destino del link (`app_id`, `endpoint_url`, `environment`) no haya mutado
 /// desde que se creó el plan/despliegue (DP-01..04).
-pub fn assert_deployment_target_immutable(conn: &Connection, deployment_id: i64, link: &DokployLink) -> CmdResult<()> {
+pub fn assert_deployment_target_immutable(conn: &Connection, deployment_id: i64, link: &CoolifyLink) -> CmdResult<()> {
     let snap: (String, String, String) = conn
         .query_row(
-            "SELECT target_app_id, target_endpoint_url, target_environment FROM dokploy_deployments WHERE id = ?1",
+            "SELECT target_app_id, target_endpoint_url, target_environment FROM coolify_deployments WHERE id = ?1",
             [deployment_id],
             |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )
         .map_err(err)?;
     if !snap.0.is_empty() && (snap.0 != link.app_id || snap.1 != link.endpoint_url || snap.2 != link.environment) {
         return Err(format!(
-            "dokploy_target_mutated: el vínculo cambió tras planificar (esperado {}@{} [{}], actual {}@{} [{}])",
+            "coolify_target_mutated: el vínculo cambió tras planificar (esperado {}@{} [{}], actual {}@{} [{}])",
             snap.0, snap.1, snap.2, link.app_id, link.endpoint_url, link.environment
         ));
     }
     Ok(())
 }
 
-fn build_deploy_request(link: &DokployLink, dep: &DokployDeployment) -> (String, String) {
-    let base = link.endpoint_url.trim_end_matches('/');
-    let corr_title = format!("filigranas:{}:{}", dep.id, dep.revision_sha);
+fn build_deploy_request(link: &CoolifyLink, dep: &CoolifyDeployment) -> (String, String) {
+    let api_base = coolify_api_base(&link.endpoint_url);
     if dep.action == "rollback" {
-        if let Some(rb_id) = dep.rollback_id.as_deref().filter(|s| !s.is_empty()) {
-            let endpoint = format!("{base}/api/rollback.rollback");
-            let payload = serde_json::json!({ "rollbackId": rb_id }).to_string();
-            return (endpoint, payload);
-        }
-        let endpoint = format!("{base}/api/application.rollback");
+        let commit_ref = dep
+            .rollback_id
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .unwrap_or(&dep.revision_sha);
+        let endpoint = format!("{api_base}/applications/{}/rollback", link.app_id);
         let payload = serde_json::json!({
-            "applicationId": link.app_id,
+            "commit": commit_ref,
+            "rollbackId": dep.rollback_id,
             "revisionSha": dep.revision_sha,
-            "imageDigest": dep.image_digest,
         })
         .to_string();
         return (endpoint, payload);
     }
-    if link.service_kind == "compose" {
-        let endpoint = format!("{base}/api/compose.deploy");
-        let payload = serde_json::json!({
-            "composeId": link.app_id,
-            "title": corr_title,
-            "description": format!("SHA {}", dep.revision_sha),
-        })
-        .to_string();
-        return (endpoint, payload);
-    }
-    let endpoint = format!("{base}/api/application.deploy");
+    let endpoint = format!("{api_base}/deploy?uuid={}&force=false", link.app_id);
     let payload = serde_json::json!({
-        "applicationId": link.app_id,
-        "title": corr_title,
-        "description": format!("SHA {}", dep.revision_sha),
+        "uuid": link.app_id,
+        "force": false,
         "revisionSha": dep.revision_sha,
-        "imageDigest": dep.image_digest,
     })
     .to_string();
     (endpoint, payload)
 }
 
-fn status_query_url(link: &DokployLink) -> Result<String, String> {
-    let safe_id = validate_dokploy_app_id(&link.app_id)?;
-    let base = link.endpoint_url.trim_end_matches('/');
+fn status_query_url(link: &CoolifyLink) -> Result<String, String> {
+    let safe_id = validate_coolify_app_id(&link.app_id)?;
+    let api_base = coolify_api_base(&link.endpoint_url);
     if link.service_kind == "compose" {
-        Ok(format!("{base}/api/compose.one?composeId={safe_id}"))
+        Ok(format!("{api_base}/services/{safe_id}"))
     } else {
-        Ok(format!("{base}/api/application.one?applicationId={safe_id}"))
+        Ok(format!("{api_base}/applications/{safe_id}"))
     }
 }
 
-fn deployments_list_url(link: &DokployLink) -> Result<String, String> {
-    let safe_id = validate_dokploy_app_id(&link.app_id)?;
-    let base = link.endpoint_url.trim_end_matches('/');
+fn deployments_list_url(link: &CoolifyLink) -> Result<String, String> {
+    let safe_id = validate_coolify_app_id(&link.app_id)?;
+    let api_base = coolify_api_base(&link.endpoint_url);
     if link.service_kind == "compose" {
-        Ok(format!("{base}/api/deployment.allByCompose?composeId={safe_id}"))
+        Ok(format!("{api_base}/deployments"))
     } else {
-        Ok(format!("{base}/api/deployment.all?applicationId={safe_id}"))
+        Ok(format!("{api_base}/deployments/applications/{safe_id}"))
     }
 }
 
 fn record_dep_event(conn: &Connection, deployment_id: i64, event_kind: &str, detail: &str) {
     let _ = conn.execute(
-        "INSERT INTO dokploy_deployment_events(deployment_id, event_kind, detail) VALUES(?1, ?2, ?3)",
+        "INSERT INTO coolify_deployment_events(deployment_id, event_kind, detail) VALUES(?1, ?2, ?3)",
         params![deployment_id, event_kind, detail],
     );
 }
 
-fn reconcile_linked_automation(conn: &Connection, dep: &DokployDeployment, target_status: &str, observed: &str) {
+fn reconcile_linked_automation(conn: &Connection, dep: &CoolifyDeployment, target_status: &str, observed: &str) {
     if let Some(aid) = dep.automation_action_id {
         let _ = automation::reconcile_action(conn, aid, target_status, Some(observed));
     }
@@ -2044,7 +2126,7 @@ fn extract_provider_deployment_id(body: &str) -> Option<String> {
 }
 
 fn resolve_real_ingress_host(
-    link: &DokployLink,
+    link: &CoolifyLink,
     parsed_app: Option<&serde_json::Value>,
     health_url: Option<&str>,
 ) -> Option<String> {
@@ -2070,11 +2152,11 @@ fn resolve_real_ingress_host(
             candidates.push(h);
         }
     }
-    // Excluir el host del panel/API de Dokploy como destino de ingress (requisito H4.6).
+    // Excluir el host del panel/API de Coolify como destino de ingress (requisito H4.6).
     candidates.into_iter().find(|c| api_host.as_deref() != Some(c.as_str()))
 }
 
-/// Dispara un despliegue o rollback planificado contra la API real de Dokploy (DP-02..04).
+/// Dispara un despliegue o rollback planificado contra la API real de Coolify (DP-02..04).
 /// Una respuesta HTTP 2xx solo confirma aceptación (`running`); NUNCA marca `verified`
 /// hasta comprobar la finalización efectiva, el estado del servicio y la correspondencia
 /// exacta con el SHA/digest autorizado vía `verify_deployment_via_api`.
@@ -2083,7 +2165,7 @@ pub fn execute_deployment_via_api(
     conn: &Connection,
     deployment_id: i64,
     api_token: &str,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     execute_deployment_with_optional_token(conn, deployment_id, Some(api_token))
 }
 
@@ -2092,48 +2174,48 @@ pub fn execute_deployment_with_optional_token(
     conn: &Connection,
     deployment_id: i64,
     explicit_token: Option<&str>,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     let dep = read_deployment(conn, deployment_id)?;
     if dep.status != "planned" {
-        return Err(format!("dokploy_invalid_state: esperado planned, actual {}", dep.status));
+        return Err(format!("coolify_invalid_state: esperado planned, actual {}", dep.status));
     }
     let link = read_link(conn, dep.link_id)?;
     check_kill_switch_and_revocations(conn, &link)?;
     assert_deployment_target_immutable(conn, deployment_id, &link)?;
     if link.environment == "production" && !dep.production_gate_approved {
-        return Err("dokploy_production_gate_required: producción exige aprobación explícita separada".into());
+        return Err("coolify_production_gate_required: producción exige aprobación explícita separada".into());
     }
     let token = resolve_api_token(conn, &link, explicit_token)?;
     let secrets = collect_known_secrets_for_redaction(conn, Some(link.id), Some(&token));
 
     let claimed = conn
         .execute(
-            "UPDATE dokploy_deployments SET status = 'running', updated_at = unixepoch() WHERE id = ?1 AND status = 'planned'",
+            "UPDATE coolify_deployments SET status = 'running', updated_at = unixepoch() WHERE id = ?1 AND status = 'planned'",
             [deployment_id],
         )
         .map_err(err)?;
     if claimed != 1 {
-        return Err("dokploy_concurrent_transition: el despliegue ya fue reclamado por otra operación".into());
+        return Err("coolify_concurrent_transition: el despliegue ya fue reclamado por otra operación".into());
     }
-    reconcile_linked_automation(conn, &dep, "running", "despliegue enviado a Dokploy");
+    reconcile_linked_automation(conn, &dep, "running", "despliegue enviado a Coolify");
 
     let (endpoint, payload) = build_deploy_request(&link, &dep);
     match http_post_json(&endpoint, &token, &payload) {
         Ok((code, body)) if (200..300).contains(&code) => {
             if let Some(pid) = extract_provider_deployment_id(&body) {
                 let _ = conn.execute(
-                    "UPDATE dokploy_deployments SET provider_deployment_id = ?2, updated_at = unixepoch() WHERE id = ?1",
+                    "UPDATE coolify_deployments SET provider_deployment_id = ?2, updated_at = unixepoch() WHERE id = ?1",
                     params![deployment_id, pid],
                 );
             }
-            record_dep_event(conn, deployment_id, "accepted", &format!("Dokploy aceptó HTTP {code}"));
+            record_dep_event(conn, deployment_id, "accepted", &format!("Coolify aceptó HTTP {code}"));
             read_deployment(conn, deployment_id)
         }
         Ok((code, body)) => {
             let msg = classify_http_auth_error(code, &body, &secrets);
             let cat = if matches!(code, 401 | 403) { "credentials" } else { "platform" };
             let _ = conn.execute(
-                "UPDATE dokploy_deployments
+                "UPDATE coolify_deployments
                  SET status = 'failed', failure_category = ?2, failure_summary = ?3,
                      terminal_detected_at = unixepoch(), updated_at = unixepoch()
                  WHERE id = ?1",
@@ -2144,9 +2226,9 @@ pub fn execute_deployment_with_optional_token(
             Err(msg)
         }
         Err(e) => {
-            let (safe_e, _) = sanitize_dokploy_text(&e, &secrets, 512);
+            let (safe_e, _) = sanitize_coolify_text(&e, &secrets, 512);
             let _ = conn.execute(
-                "UPDATE dokploy_deployments
+                "UPDATE coolify_deployments
                  SET status = 'uncertain', failure_category = 'network', failure_summary = ?2, updated_at = unixepoch()
                  WHERE id = ?1",
                 params![deployment_id, safe_e],
@@ -2167,7 +2249,7 @@ pub fn verify_deployment_via_api(
     deployment_id: i64,
     api_token: &str,
     health_url: Option<&str>,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     verify_deployment_with_optional_token(conn, deployment_id, Some(api_token), health_url)
 }
 
@@ -2176,12 +2258,12 @@ pub fn verify_deployment_with_optional_token(
     deployment_id: i64,
     explicit_token: Option<&str>,
     health_url: Option<&str>,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     let started = Instant::now();
     let dep = read_deployment(conn, deployment_id)?;
     if !matches!(dep.status.as_str(), "running" | "uncertain") {
         return Err(format!(
-            "dokploy_verify_invalid_state: esperado running/uncertain, actual {}",
+            "coolify_verify_invalid_state: esperado running/uncertain, actual {}",
             dep.status
         ));
     }
@@ -2194,9 +2276,9 @@ pub fn verify_deployment_with_optional_token(
     let (code, body) = match http_get_json_authed(&status_url, &token) {
         Ok(res) => res,
         Err(e) => {
-            let (safe_e, _) = sanitize_dokploy_text(&e, &secrets, 512);
+            let (safe_e, _) = sanitize_coolify_text(&e, &secrets, 512);
             let _ = conn.execute(
-                "UPDATE dokploy_deployments SET status = 'uncertain', updated_at = unixepoch() WHERE id = ?1",
+                "UPDATE coolify_deployments SET status = 'uncertain', updated_at = unixepoch() WHERE id = ?1",
                 [deployment_id],
             );
             reconcile_linked_automation(conn, &dep, "uncertain", &safe_e);
@@ -2207,17 +2289,17 @@ pub fn verify_deployment_with_optional_token(
         let msg = classify_http_auth_error(code, &body, &secrets);
         let cat = if matches!(code, 401 | 403) { "credentials" } else { "platform" };
         let _ = conn.execute(
-            "UPDATE dokploy_deployments
+            "UPDATE coolify_deployments
              SET status = 'failed', failure_category = ?2, failure_summary = ?3,
                  terminal_detected_at = unixepoch(), updated_at = unixepoch()
              WHERE id = ?1",
             params![deployment_id, cat, msg],
         );
         reconcile_linked_automation(conn, &dep, "failed", &msg);
-        return Err(format!("dokploy_verify_http_error (HTTP {code}): {msg}"));
+        return Err(format!("coolify_verify_http_error (HTTP {code}): {msg}"));
     }
     let parsed: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|_| "dokploy_verify_invalid_json".to_string())?;
+        .map_err(|_| "coolify_verify_invalid_json".to_string())?;
     if let Some(expected_dep_id) = dep.provider_deployment_id.as_deref() {
         let observed_dep_id = parsed
             .get("deploymentId")
@@ -2227,10 +2309,10 @@ pub fn verify_deployment_with_optional_token(
             .trim();
         if observed_dep_id != expected_dep_id {
             let msg = format!(
-                "dokploy_deployment_id_mismatch: esperado {expected_dep_id}, observado '{observed_dep_id}'"
+                "coolify_deployment_id_mismatch: esperado {expected_dep_id}, observado '{observed_dep_id}'"
             );
             let _ = conn.execute(
-                "UPDATE dokploy_deployments SET status = 'failed', failure_category = 'platform', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
+                "UPDATE coolify_deployments SET status = 'failed', failure_category = 'platform', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
                 params![deployment_id, msg],
             );
             reconcile_linked_automation(conn, &dep, "failed", &msg);
@@ -2245,16 +2327,16 @@ pub fn verify_deployment_with_optional_token(
         .unwrap_or("")
         .to_ascii_lowercase();
     if matches!(app_status.as_str(), "error" | "failed") {
-        let msg = format!("dokploy_service_failed: estado observado '{app_status}'");
+        let msg = format!("coolify_service_failed: estado observado '{app_status}'");
         let _ = conn.execute(
-            "UPDATE dokploy_deployments SET status = 'failed', failure_category = 'code', failure_summary = ?2, terminal_detected_at = unixepoch(), detection_latency_ms = ?3, updated_at = unixepoch() WHERE id = ?1",
+            "UPDATE coolify_deployments SET status = 'failed', failure_category = 'code', failure_summary = ?2, terminal_detected_at = unixepoch(), detection_latency_ms = ?3, updated_at = unixepoch() WHERE id = ?1",
             params![deployment_id, msg, started.elapsed().as_millis() as i64],
         );
         reconcile_linked_automation(conn, &dep, "failed", &msg);
         return Err(msg);
     }
     if !matches!(app_status.as_str(), "done" | "healthy" | "running") {
-        return Err(format!("dokploy_verify_not_ready: estado actual '{app_status}'"));
+        return Err(format!("coolify_verify_not_ready: estado actual '{app_status}'"));
     }
     let observed_sha = parsed
         .get("revisionSha")
@@ -2264,11 +2346,11 @@ pub fn verify_deployment_with_optional_token(
         .trim();
     if observed_sha != dep.revision_sha {
         let msg = format!(
-            "dokploy_revision_mismatch: esperado {}, observado '{}'",
+            "coolify_revision_mismatch: esperado {}, observado '{}'",
             dep.revision_sha, observed_sha
         );
         let _ = conn.execute(
-            "UPDATE dokploy_deployments SET status = 'failed', failure_category = 'platform', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
+            "UPDATE coolify_deployments SET status = 'failed', failure_category = 'platform', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
             params![deployment_id, msg],
         );
         reconcile_linked_automation(conn, &dep, "failed", &msg);
@@ -2282,10 +2364,10 @@ pub fn verify_deployment_with_optional_token(
             .trim();
         if observed_digest != expected_digest {
             let msg = format!(
-                "dokploy_digest_mismatch: esperado {expected_digest}, observado '{observed_digest}'"
+                "coolify_digest_mismatch: esperado {expected_digest}, observado '{observed_digest}'"
             );
             let _ = conn.execute(
-                "UPDATE dokploy_deployments SET status = 'failed', failure_category = 'platform', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
+                "UPDATE coolify_deployments SET status = 'failed', failure_category = 'platform', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
                 params![deployment_id, msg],
             );
             reconcile_linked_automation(conn, &dep, "failed", &msg);
@@ -2300,9 +2382,9 @@ pub fn verify_deployment_with_optional_token(
                 health_checked_now = true;
             }
             Ok(hcode) => {
-                let msg = format!("dokploy_health_failed: HTTP {hcode}");
+                let msg = format!("coolify_health_failed: HTTP {hcode}");
                 let _ = conn.execute(
-                    "UPDATE dokploy_deployments SET status = 'failed', failure_category = 'code', failure_summary = ?2, terminal_detected_at = unixepoch(), detection_latency_ms = ?3, updated_at = unixepoch() WHERE id = ?1",
+                    "UPDATE coolify_deployments SET status = 'failed', failure_category = 'code', failure_summary = ?2, terminal_detected_at = unixepoch(), detection_latency_ms = ?3, updated_at = unixepoch() WHERE id = ?1",
                     params![deployment_id, msg, started.elapsed().as_millis() as i64],
                 );
                 reconcile_linked_automation(conn, &dep, "failed", &msg);
@@ -2310,7 +2392,7 @@ pub fn verify_deployment_with_optional_token(
             }
             Err(e) => {
                 let _ = conn.execute(
-                    "UPDATE dokploy_deployments SET status = 'uncertain', updated_at = unixepoch() WHERE id = ?1",
+                    "UPDATE coolify_deployments SET status = 'uncertain', updated_at = unixepoch() WHERE id = ?1",
                     [deployment_id],
                 );
                 reconcile_linked_automation(conn, &dep, "uncertain", &e);
@@ -2328,7 +2410,7 @@ pub fn verify_deployment_with_optional_token(
     };
 
     conn.execute(
-        "UPDATE dokploy_deployments
+        "UPDATE coolify_deployments
          SET status = 'verified',
              health_checked_at = COALESCE(?2, health_checked_at),
              observed_ingress_host = COALESCE(?3, observed_ingress_host),
@@ -2339,7 +2421,7 @@ pub fn verify_deployment_with_optional_token(
         params![deployment_id, health_ts, ingress_host, now, latency_ms],
     )
     .map_err(err)?;
-    reconcile_linked_automation(conn, &dep, "succeeded", "despliegue verificado en Dokploy");
+    reconcile_linked_automation(conn, &dep, "succeeded", "despliegue verificado en Coolify");
     record_dep_event(conn, deployment_id, "verified", &format!("Verificado en {latency_ms} ms"));
     if let Some(eid) = dep.encargo_id {
         let _ = admission::record_stage_event(
@@ -2347,26 +2429,26 @@ pub fn verify_deployment_with_optional_token(
             eid,
             &link.project,
             "entrega",
-            "dokploy_verified",
+            "coolify_verified",
             &format!("Despliegue #{deployment_id} verificado ({} @ {})", link.environment, dep.revision_sha),
-            "dokploy",
+            "coolify",
         );
     }
     read_deployment(conn, deployment_id)
 }
 
-/// Reconcilia un despliegue en estado `uncertain` consultando Dokploy (`deployment.all` / `application.one`)
+/// Reconcilia un despliegue en estado `uncertain` consultando Coolify (`deployment.all` / `application.one`)
 /// antes de permitir cualquier reintento (DP-02 / AU-04).
 pub fn reconcile_uncertain_deployment(
     conn: &Connection,
     deployment_id: i64,
     explicit_token: Option<&str>,
     health_url: Option<&str>,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     let dep = read_deployment(conn, deployment_id)?;
     if dep.status != "uncertain" {
         return Err(format!(
-            "dokploy_reconcile_invalid_state: esperado uncertain, actual {}",
+            "coolify_reconcile_invalid_state: esperado uncertain, actual {}",
             dep.status
         ));
     }
@@ -2381,7 +2463,7 @@ pub fn reconcile_uncertain_deployment(
         return Err(classify_http_auth_error(code, &body, &secrets));
     }
     let items: Vec<serde_json::Value> = serde_json::from_str(&body)
-        .map_err(|_| "dokploy_reconcile_invalid_json".to_string())?;
+        .map_err(|_| "coolify_reconcile_invalid_json".to_string())?;
     let corr_marker = format!("filigranas:{}:{}", dep.id, dep.revision_sha);
     let matched = items.into_iter().find(|item| {
         let id_match = dep.provider_deployment_id.as_deref().is_some_and(|pid| {
@@ -2412,7 +2494,7 @@ pub fn reconcile_uncertain_deployment(
                 .filter(|s| !s.is_empty())
             {
                 let _ = conn.execute(
-                    "UPDATE dokploy_deployments SET provider_deployment_id = ?2, updated_at = unixepoch() WHERE id = ?1",
+                    "UPDATE coolify_deployments SET provider_deployment_id = ?2, updated_at = unixepoch() WHERE id = ?1",
                     params![deployment_id, pid],
                 );
             }
@@ -2428,9 +2510,9 @@ pub fn reconcile_uncertain_deployment(
                 }
                 "error" | "failed" | "cancelled" => {
                     let final_st = if st == "cancelled" { "cancelled" } else { "failed" };
-                    let msg = format!("dokploy_reconciled_{final_st}: Dokploy reporta estado '{st}'");
+                    let msg = format!("coolify_reconciled_{final_st}: Coolify reporta estado '{st}'");
                     conn.execute(
-                        "UPDATE dokploy_deployments SET status = ?2, failure_summary = ?3, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
+                        "UPDATE coolify_deployments SET status = ?2, failure_summary = ?3, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
                         params![deployment_id, final_st, msg],
                     )
                     .map_err(err)?;
@@ -2439,9 +2521,9 @@ pub fn reconcile_uncertain_deployment(
                     read_deployment(conn, deployment_id)
                 }
                 _ => {
-                    // Sigue en cola / ejecutándose en Dokploy: pasar de `uncertain` a `running` sin disparar otro deploy.
+                    // Sigue en cola / ejecutándose en Coolify: pasar de `uncertain` a `running` sin disparar otro deploy.
                     conn.execute(
-                        "UPDATE dokploy_deployments SET status = 'running', updated_at = unixepoch() WHERE id = ?1",
+                        "UPDATE coolify_deployments SET status = 'running', updated_at = unixepoch() WHERE id = ?1",
                         [deployment_id],
                     )
                     .map_err(err)?;
@@ -2451,10 +2533,10 @@ pub fn reconcile_uncertain_deployment(
             }
         }
         None => {
-            // Confirmado ausente en Dokploy: cerrar como fallido/no-aceptado para desbloquear un nuevo plan explícito.
-            let msg = "dokploy_reconciled_absent: sin rastro del despliegue en Dokploy; seguro planificar uno nuevo";
+            // Confirmado ausente en Coolify: cerrar como fallido/no-aceptado para desbloquear un nuevo plan explícito.
+            let msg = "coolify_reconciled_absent: sin rastro del despliegue en Coolify; seguro planificar uno nuevo";
             conn.execute(
-                "UPDATE dokploy_deployments
+                "UPDATE coolify_deployments
                  SET status = 'failed', failure_category = 'network', failure_summary = ?2,
                      terminal_detected_at = unixepoch(), updated_at = unixepoch()
                  WHERE id = ?1",
@@ -2479,7 +2561,7 @@ pub fn poll_deployment_until_terminal(
     health_url: Option<&str>,
     deadline_ms: Option<u64>,
     initial_interval_ms: Option<u64>,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     let deadline = Duration::from_millis(deadline_ms.unwrap_or(DEFAULT_POLL_DEADLINE_MS).clamp(100, 30_000));
     let mut interval = Duration::from_millis(initial_interval_ms.unwrap_or(500).clamp(10, 3_000));
     let started = Instant::now();
@@ -2489,12 +2571,12 @@ pub fn poll_deployment_until_terminal(
             Ok(_dep) => {
                 let total_ms = started.elapsed().as_millis() as i64;
                 let _ = conn.execute(
-                    "UPDATE dokploy_deployments SET detection_latency_ms = ?2 WHERE id = ?1",
+                    "UPDATE coolify_deployments SET detection_latency_ms = ?2 WHERE id = ?1",
                     params![deployment_id, total_ms],
                 );
                 return read_deployment(conn, deployment_id);
             }
-            Err(e) if e.starts_with("dokploy_verify_not_ready:") => {
+            Err(e) if e.starts_with("coolify_verify_not_ready:") => {
                 if started.elapsed() >= deadline {
                     return read_deployment(conn, deployment_id);
                 }
@@ -2502,7 +2584,7 @@ pub fn poll_deployment_until_terminal(
                 std::thread::sleep(interval.min(remaining));
                 interval = (interval * 2).min(Duration::from_secs(3));
             }
-            Err(e) if e.starts_with("dokploy_transport_error:") || e.starts_with("dokploy_health_transport_error:") => {
+            Err(e) if e.starts_with("coolify_transport_error:") || e.starts_with("coolify_health_transport_error:") => {
                 // Desconexión transitoria: no marcar fallo definitivo; reintentar hasta deadline.
                 if started.elapsed() >= deadline {
                     return read_deployment(conn, deployment_id);
@@ -2514,7 +2596,7 @@ pub fn poll_deployment_until_terminal(
             Err(e) => {
                 let total_ms = started.elapsed().as_millis() as i64;
                 let _ = conn.execute(
-                    "UPDATE dokploy_deployments SET detection_latency_ms = ?2 WHERE id = ?1",
+                    "UPDATE coolify_deployments SET detection_latency_ms = ?2 WHERE id = ?1",
                     params![deployment_id, total_ms],
                 );
                 return Err(e);
@@ -2529,12 +2611,12 @@ pub fn cancel_deployment(
     conn: &Connection,
     deployment_id: i64,
     explicit_token: Option<&str>,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     let dep = read_deployment(conn, deployment_id)?;
     let link = read_link(conn, dep.link_id)?;
     if dep.status == "planned" {
         conn.execute(
-            "UPDATE dokploy_deployments SET status = 'cancelled', terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1 AND status = 'planned'",
+            "UPDATE coolify_deployments SET status = 'cancelled', terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1 AND status = 'planned'",
             [deployment_id],
         )
         .map_err(err)?;
@@ -2544,27 +2626,30 @@ pub fn cancel_deployment(
     }
     if dep.status != "running" {
         return Err(format!(
-            "dokploy_cancel_invalid_state: no se puede cancelar un despliegue en estado '{}'",
+            "coolify_cancel_invalid_state: no se puede cancelar un despliegue en estado '{}'",
             dep.status
         ));
     }
     let token = resolve_api_token(conn, &link, explicit_token)?;
     let secrets = collect_known_secrets_for_redaction(conn, Some(link.id), Some(&token));
-    let endpoint = format!(
-        "{}/api/application.cancelDeployment",
-        link.endpoint_url.trim_end_matches('/')
-    );
-    let payload = serde_json::json!({ "applicationId": link.app_id }).to_string();
+    let api_base = coolify_api_base(&link.endpoint_url);
+    let cancel_uuid = dep
+        .provider_deployment_id
+        .as_deref()
+        .filter(|s| !s.is_empty())
+        .unwrap_or(&link.app_id);
+    let endpoint = format!("{api_base}/deployments/{cancel_uuid}/cancel");
+    let payload = serde_json::json!({ "uuid": cancel_uuid }).to_string();
     let (code, body) = http_post_json(&endpoint, &token, &payload)?;
     if !(200..300).contains(&code) {
         return Err(classify_http_auth_error(code, &body, &secrets));
     }
     conn.execute(
-        "UPDATE dokploy_deployments SET status = 'cancelled', terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
+        "UPDATE coolify_deployments SET status = 'cancelled', terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
         [deployment_id],
     )
     .map_err(err)?;
-    record_dep_event(conn, deployment_id, "cancelled", "Cancelación confirmada por Dokploy");
+    record_dep_event(conn, deployment_id, "cancelled", "Cancelación confirmada por Coolify");
     read_deployment(conn, deployment_id)
 }
 
@@ -2576,7 +2661,7 @@ pub fn fetch_deployment_logs(
     conn: &Connection,
     link_id: i64,
     explicit_token: Option<&str>,
-) -> CmdResult<DokployLogSnapshot> {
+) -> CmdResult<CoolifyLogSnapshot> {
     let link = read_link(conn, link_id)?;
     let token = resolve_api_token(conn, &link, explicit_token)?;
     let secrets = collect_known_secrets_for_redaction(conn, Some(link.id), Some(&token));
@@ -2620,10 +2705,10 @@ pub fn fetch_deployment_logs(
                 .and_then(|s| s.as_str())
         })
         .unwrap_or("");
-    let (sanitized_logs, truncated) = sanitize_dokploy_text(raw_logs, &secrets, MAX_LOG_SNIPPET_BYTES);
+    let (sanitized_logs, truncated) = sanitize_coolify_text(raw_logs, &secrets, MAX_LOG_SNIPPET_BYTES);
     let fetched_at: i64 = conn.query_row("SELECT unixepoch()", [], |r| r.get(0)).map_err(err)?;
 
-    Ok(DokployLogSnapshot {
+    Ok(CoolifyLogSnapshot {
         link_id,
         service_status,
         deployment_status,
@@ -2634,13 +2719,13 @@ pub fn fetch_deployment_logs(
     })
 }
 
-/// Consulta candidatos reales de rollback disponibles en Dokploy (DP-04).
+/// Consulta candidatos reales de rollback disponibles en Coolify (DP-04).
 /// Nunca presenta un redeploy de rama mutable como rollback.
 pub fn list_rollback_candidates(
     conn: &Connection,
     link_id: i64,
     explicit_token: Option<&str>,
-) -> CmdResult<Vec<DokployRollbackCandidate>> {
+) -> CmdResult<Vec<CoolifyRollbackCandidate>> {
     let link = read_link(conn, link_id)?;
     let token = resolve_api_token(conn, &link, explicit_token)?;
     let secrets = collect_known_secrets_for_redaction(conn, Some(link.id), Some(&token));
@@ -2650,7 +2735,7 @@ pub fn list_rollback_candidates(
         return Err(classify_http_auth_error(code, &body, &secrets));
     }
     let items: Vec<serde_json::Value> = serde_json::from_str(&body)
-        .map_err(|_| "dokploy_rollbacks_invalid_json".to_string())?;
+        .map_err(|_| "coolify_rollbacks_invalid_json".to_string())?;
     let mut out = Vec::new();
     for item in items {
         let Some(rb_id) = item
@@ -2662,7 +2747,7 @@ pub fn list_rollback_candidates(
         else {
             continue;
         };
-        out.push(DokployRollbackCandidate {
+        out.push(CoolifyRollbackCandidate {
             rollback_id: rb_id.to_string(),
             provider_deployment_id: item
                 .get("deploymentId")
@@ -2694,11 +2779,11 @@ pub fn diagnose_deployment_failure(
     conn: &Connection,
     deployment_id: i64,
     raw_logs: &str,
-) -> CmdResult<DokployFailureDiagnosis> {
+) -> CmdResult<CoolifyFailureDiagnosis> {
     let dep = read_deployment(conn, deployment_id)?;
     let link = read_link(conn, dep.link_id)?;
     let secrets = collect_known_secrets_for_redaction(conn, Some(link.id), None);
-    let (sanitized, _) = sanitize_dokploy_text(raw_logs, &secrets, 4096);
+    let (sanitized, _) = sanitize_coolify_text(raw_logs, &secrets, 4096);
     let lower = sanitized.to_ascii_lowercase();
 
     let (category, can_autofix, blocker) = if lower.contains("401")
@@ -2735,7 +2820,7 @@ pub fn diagnose_deployment_failure(
         (
             "resources",
             false,
-            Some("Recursos insuficientes en el servidor Dokploy (RAM/disco)".into()),
+            Some("Recursos insuficientes en el servidor Coolify (RAM/disco)".into()),
         )
     } else if lower.contains("econnrefused")
         || lower.contains("timed out")
@@ -2784,11 +2869,11 @@ pub fn diagnose_deployment_failure(
     );
 
     let _ = conn.execute(
-        "UPDATE dokploy_deployments SET failure_category = ?2, failure_summary = ?3, updated_at = unixepoch() WHERE id = ?1",
+        "UPDATE coolify_deployments SET failure_category = ?2, failure_summary = ?3, updated_at = unixepoch() WHERE id = ?1",
         params![deployment_id, category, summary],
     );
 
-    Ok(DokployFailureDiagnosis {
+    Ok(CoolifyFailureDiagnosis {
         deployment_id,
         category: category.into(),
         can_autofix_code: can_autofix,
@@ -2803,9 +2888,9 @@ pub fn diagnose_deployment_failure(
 // ---------------------------------------------------------------------------
 
 /// Contrato de solo lectura para vincular dominios en Cloudflare (H4.6).
-/// Reutiliza `dokploy_deployments` + `dokploy_links`, verifica inmutabilidad del destino,
+/// Reutiliza `coolify_deployments` + `coolify_links`, verifica inmutabilidad del destino,
 /// exige `status == "verified"`, timestamp `health_checked_at` de esa revisión y
-/// `target_host` de ingress real (nunca el host del panel/API de Dokploy).
+/// `target_host` de ingress real (nunca el host del panel/API de Coolify).
 #[allow(dead_code)]
 pub(crate) fn read_verified_deployment_for_domain(
     conn: &Connection,
@@ -2813,25 +2898,25 @@ pub(crate) fn read_verified_deployment_for_domain(
     deployment_id: i64,
 ) -> CmdResult<VerifiedDeploymentOrigin> {
     let dep = read_deployment(conn, deployment_id)
-        .map_err(|_| format!("dokploy_deployment_not_found: despliegue #{deployment_id} no existe"))?;
+        .map_err(|_| format!("coolify_deployment_not_found: despliegue #{deployment_id} no existe"))?;
     let link = read_link(conn, dep.link_id)
-        .map_err(|_| format!("dokploy_deployment_not_found: vínculo del despliegue #{deployment_id} no existe"))?;
+        .map_err(|_| format!("coolify_deployment_not_found: vínculo del despliegue #{deployment_id} no existe"))?;
     if link.project != project {
         return Err(format!(
-            "dokploy_project_mismatch: el despliegue #{deployment_id} pertenece a '{}', no a '{project}'",
+            "coolify_project_mismatch: el despliegue #{deployment_id} pertenece a '{}', no a '{project}'",
             link.project
         ));
     }
     if dep.status != "verified" {
         return Err(format!(
-            "dokploy_deployment_not_verified: despliegue #{deployment_id} está en estado '{}'",
+            "coolify_deployment_not_verified: despliegue #{deployment_id} está en estado '{}'",
             dep.status
         ));
     }
     assert_deployment_target_immutable(conn, deployment_id, &link)?;
     let Some(health_checked_at) = dep.health_checked_at else {
         return Err(format!(
-            "dokploy_health_check_missing: despliegue #{deployment_id} ({}) no tiene health check verificado para esta revisión",
+            "coolify_health_check_missing: despliegue #{deployment_id} ({}) no tiene health check verificado para esta revisión",
             dep.revision_sha
         ));
     };
@@ -2844,7 +2929,7 @@ pub(crate) fn read_verified_deployment_for_domain(
         .filter(|h| !h.is_empty() && api_host.as_deref() != Some(h.as_str()))
         .ok_or_else(|| {
             format!(
-                "dokploy_invalid_target_host: despliegue #{deployment_id} no dispone de host/IP de ingress real distinto del endpoint API de Dokploy"
+                "coolify_invalid_target_host: despliegue #{deployment_id} no dispone de host/IP de ingress real distinto del endpoint API de Coolify"
             )
         })?;
 
@@ -2869,13 +2954,13 @@ pub(crate) fn read_verified_deployment_for_domain(
 // ExternalCapability (ADR-T05): health_check, capabilities, revoke_and_stop
 // ---------------------------------------------------------------------------
 
-pub fn capability_health_check(conn: &Connection) -> CmdResult<DokployCapabilityHealth> {
+pub fn capability_health_check(conn: &Connection) -> CmdResult<CoolifyCapabilityHealth> {
     let instances = list_instances(conn)?;
     let connected = instances.iter().filter(|i| i.status == "connected").count();
     let global_paused = automation::is_global_paused(conn)?;
     let provider_revoked: bool = conn
         .query_row(
-            "SELECT EXISTS(SELECT 1 FROM automation_revocations WHERE scope_kind = 'provider' AND scope_value = 'dokploy')",
+            "SELECT EXISTS(SELECT 1 FROM automation_revocations WHERE scope_kind = 'provider' AND scope_value = 'coolify')",
             [],
             |r| r.get(0),
         )
@@ -2891,8 +2976,8 @@ pub fn capability_health_check(conn: &Connection) -> CmdResult<DokployCapability
     } else {
         "unconfigured"
     };
-    Ok(DokployCapabilityHealth {
-        provider: "dokploy".into(),
+    Ok(CoolifyCapabilityHealth {
+        provider: "coolify".into(),
         status: status.into(),
         instances_configured: instances.len(),
         instances_connected: connected,
@@ -2902,8 +2987,8 @@ pub fn capability_health_check(conn: &Connection) -> CmdResult<DokployCapability
     })
 }
 
-pub fn capability_descriptor() -> DokployCapabilities {
-    DokployCapabilities {
+pub fn capability_descriptor() -> CoolifyCapabilities {
+    CoolifyCapabilities {
         version: None,
         supports_applications: true,
         supports_compose: true,
@@ -2916,40 +3001,40 @@ pub fn capability_descriptor() -> DokployCapabilities {
     }
 }
 
-/// Revoca el proveedor Dokploy (conectado a `AU-05`), cancela despliegues pendientes (`planned`)
+/// Revoca el proveedor Coolify (conectado a `AU-05`), cancela despliegues pendientes (`planned`)
 /// y marca las instancias locales como `revoked` sin borrar recursos remotos.
 pub fn revoke_and_stop(conn: &Connection, reason: &str) -> CmdResult<usize> {
-    automation::revoke_scope(conn, "provider", "dokploy", reason)?;
+    automation::revoke_scope(conn, "provider", "coolify", reason)?;
     let cancelled = conn
         .execute(
-            "UPDATE dokploy_deployments SET status = 'cancelled', terminal_detected_at = unixepoch(), updated_at = unixepoch()
+            "UPDATE coolify_deployments SET status = 'cancelled', terminal_detected_at = unixepoch(), updated_at = unixepoch()
              WHERE status = 'planned'",
             [],
         )
         .map_err(err)?;
     conn.execute(
-        "UPDATE dokploy_instances SET status = 'revoked', last_error = ?1, updated_at = unixepoch()",
+        "UPDATE coolify_instances SET status = 'revoked', last_error = ?1, updated_at = unixepoch()",
         [reason.trim()],
     )
     .map_err(err)?;
     Ok(cancelled)
 }
 
-pub struct DokployCapability;
-pub static CAPABILITY: DokployCapability = DokployCapability;
+pub struct CoolifyCapability;
+pub static CAPABILITY: CoolifyCapability = CoolifyCapability;
 
-const DOKPLOY_OPERATIONS: &[Operation] = &[
-    Operation { id: "dokploy.deploy_staging", effect: Effect::Mutation, needs_approval: false },
-    Operation { id: "dokploy.deploy_production", effect: Effect::Mutation, needs_approval: true },
-    Operation { id: "dokploy.rollback", effect: Effect::Mutation, needs_approval: true },
-    Operation { id: "dokploy.reconcile", effect: Effect::Read, needs_approval: false },
-    Operation { id: "dokploy.logs", effect: Effect::Read, needs_approval: false },
-    Operation { id: "dokploy.env_sync", effect: Effect::Mutation, needs_approval: true },
+const COOLIFY_OPERATIONS: &[Operation] = &[
+    Operation { id: "coolify.deploy_staging", effect: Effect::Mutation, needs_approval: false },
+    Operation { id: "coolify.deploy_production", effect: Effect::Mutation, needs_approval: true },
+    Operation { id: "coolify.rollback", effect: Effect::Mutation, needs_approval: true },
+    Operation { id: "coolify.reconcile", effect: Effect::Read, needs_approval: false },
+    Operation { id: "coolify.logs", effect: Effect::Read, needs_approval: false },
+    Operation { id: "coolify.env_sync", effect: Effect::Mutation, needs_approval: true },
 ];
 
-impl ExternalCapability for DokployCapability {
+impl ExternalCapability for CoolifyCapability {
     fn id(&self) -> &'static str {
-        DOKPLOY_INTEGRATION_ID
+        COOLIFY_INTEGRATION_ID
     }
 
     fn health_check(&self, ctx: &Context) -> Health {
@@ -2967,13 +3052,13 @@ impl ExternalCapability for DokployCapability {
             Ok(None) => {
                 return Health {
                     state: HealthState::NotConfigured,
-                    detail: "sin instancia Dokploy configurada".into(),
+                    detail: "sin instancia Coolify configurada".into(),
                 };
             }
             Err(e) => {
                 return Health {
                     state: HealthState::Unavailable,
-                    detail: format!("error leyendo configuración Dokploy: {e}"),
+                    detail: format!("error leyendo configuración Coolify: {e}"),
                 };
             }
         };
@@ -2985,11 +3070,11 @@ impl ExternalCapability for DokployCapability {
                 detail: format!("falta token en llavero para instancia {instance_id}"),
             };
         };
-        let url = format!("{}/api/settings.getDokployVersion", endpoint_url.trim_end_matches('/'));
+        let url = format!("{}/version", coolify_api_base(&endpoint_url));
         let req = Request::get(url)
             .header("accept", "application/json")
-            .secret_header("x-api-key", &secret);
-        match http::send(&dokploy_http_policy(10), req) {
+            .bearer(&secret);
+        match http::send(&coolify_http_policy(10), req) {
             Ok(resp) if (200..300).contains(&resp.status) => Health {
                 state: HealthState::Ready,
                 detail: format!("instancia {instance_id} operativa"),
@@ -3006,7 +3091,7 @@ impl ExternalCapability for DokployCapability {
     }
 
     fn capabilities(&self) -> &'static [Operation] {
-        DOKPLOY_OPERATIONS
+        COOLIFY_OPERATIONS
     }
 
     fn revoke_and_stop(&self, ctx: &Context, reason: &str) -> CmdResult<StopReport> {
@@ -3014,7 +3099,7 @@ impl ExternalCapability for DokployCapability {
             let stopped = revoke_and_stop(conn, reason)?;
             let uncertain: i64 = conn
                 .query_row(
-                    "SELECT COUNT(*) FROM dokploy_deployments WHERE status IN ('running', 'uncertain')",
+                    "SELECT COUNT(*) FROM coolify_deployments WHERE status IN ('running', 'uncertain')",
                     [],
                     |r| r.get(0),
                 )
@@ -3027,26 +3112,26 @@ impl ExternalCapability for DokployCapability {
     }
 
     fn execute(&self, ctx: &Context, call: &Invocation) -> Outcome {
-        if call.operation != "dokploy.deploy_staging" {
+        if call.operation != "coolify.deploy_staging" {
             return Outcome::Failed(format!("integration_operation_unavailable: {}", call.operation));
         }
         let Some(sha) = call.head_sha.map(str::trim).filter(|s| !s.is_empty()) else {
-            return Outcome::Failed("dokploy_head_sha_required: falta head_sha".into());
+            return Outcome::Failed("coolify_head_sha_required: falta head_sha".into());
         };
         let prepared = ctx.db(|conn| {
             call.check_reservation(conn)?;
             let links = list_links(conn, call.project)?;
             let link = links
                 .into_iter()
-                .find(|l| l.environment == "staging" && (call.target.is_empty() || format!("dokploy:staging:{}", l.app_id) == call.target || l.app_id == call.target))
-                .ok_or_else(|| "dokploy_staging_link_not_found: sin vínculo staging para el proyecto".to_string())?;
+                .find(|l| l.environment == "staging" && (call.target.is_empty() || format!("coolify:staging:{}", l.app_id) == call.target || l.app_id == call.target))
+                .ok_or_else(|| "coolify_staging_link_not_found: sin vínculo staging para el proyecto".to_string())?;
             let token = resolve_api_token(conn, &link, None)?;
             let secret = Secret::new(&token)?;
             let image_digest = call.input.get("imageDigest").and_then(|v| v.as_str());
             let idem_key = deployment_idempotency_key(link.id, "deploy", sha, image_digest);
             if let Some(verified_id) = conn
                 .query_row(
-                    "SELECT id FROM dokploy_deployments
+                    "SELECT id FROM coolify_deployments
                      WHERE link_id = ?1 AND idempotency_key = ?2 AND status = 'verified'
                      ORDER BY id DESC LIMIT 1",
                     params![link.id, idem_key],
@@ -3063,7 +3148,7 @@ impl ExternalCapability for DokployCapability {
             }
             let claimed = conn
                 .execute(
-                    "UPDATE dokploy_deployments SET status = 'running', encargo_id = COALESCE(encargo_id, ?2), updated_at = unixepoch() WHERE id = ?1 AND status = 'planned'",
+                    "UPDATE coolify_deployments SET status = 'running', encargo_id = COALESCE(encargo_id, ?2), updated_at = unixepoch() WHERE id = ?1 AND status = 'planned'",
                     params![dep.id, call.encargo_id],
                 )
                 .map_err(err)?;
@@ -3083,7 +3168,7 @@ impl ExternalCapability for DokployCapability {
                     "healthCheckedAt": dep.health_checked_at,
                 })),
                 "uncertain" => Outcome::Uncertain(format!(
-                    "dokploy_uncertain_reconciliation_required: despliegue #{} en estado incierto",
+                    "coolify_uncertain_reconciliation_required: despliegue #{} en estado incierto",
                     dep.id
                 )),
                 _ => Outcome::Running(serde_json::json!({
@@ -3097,9 +3182,9 @@ impl ExternalCapability for DokployCapability {
         let (endpoint, payload) = build_deploy_request(&link, &dep);
         let req = Request::post(endpoint)
             .header("accept", "application/json")
-            .secret_header("x-api-key", &secret)
+            .bearer(&secret)
             .body("application/json", payload.into_bytes());
-        match http::send(&dokploy_http_policy(20), req) {
+        match http::send(&coolify_http_policy(20), req) {
             Ok(resp) => match resp.verdict() {
                 Verdict::Accepted => {
                     let body = String::from_utf8_lossy(&resp.body).into_owned();
@@ -3107,7 +3192,7 @@ impl ExternalCapability for DokployCapability {
                     let _ = ctx.db(|conn| {
                         if let Some(ref p) = pid {
                             let _ = conn.execute(
-                                "UPDATE dokploy_deployments SET provider_deployment_id = ?2, updated_at = unixepoch() WHERE id = ?1",
+                                "UPDATE coolify_deployments SET provider_deployment_id = ?2, updated_at = unixepoch() WHERE id = ?1",
                                 params![dep.id, p],
                             );
                         }
@@ -3120,10 +3205,10 @@ impl ExternalCapability for DokployCapability {
                     }))
                 }
                 Verdict::Rejected => {
-                    let msg = format!("dokploy_rejected: HTTP {}", resp.status);
+                    let msg = format!("coolify_rejected: HTTP {}", resp.status);
                     let _ = ctx.db(|conn| {
                         let _ = conn.execute(
-                            "UPDATE dokploy_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
+                            "UPDATE coolify_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
                             params![dep.id, msg],
                         );
                         Ok(())
@@ -3131,10 +3216,10 @@ impl ExternalCapability for DokployCapability {
                     Outcome::Failed(msg)
                 }
                 Verdict::Uncertain => {
-                    let msg = format!("dokploy_uncertain_http: HTTP {}", resp.status);
+                    let msg = format!("coolify_uncertain_http: HTTP {}", resp.status);
                     let _ = ctx.db(|conn| {
                         let _ = conn.execute(
-                            "UPDATE dokploy_deployments SET status = 'uncertain', failure_summary = ?2, updated_at = unixepoch() WHERE id = ?1",
+                            "UPDATE coolify_deployments SET status = 'uncertain', failure_summary = ?2, updated_at = unixepoch() WHERE id = ?1",
                             params![dep.id, msg],
                         );
                         Ok(())
@@ -3143,10 +3228,10 @@ impl ExternalCapability for DokployCapability {
                 }
             },
             Err(HttpError::Blocked(r)) => {
-                let msg = format!("dokploy_blocked: {r}");
+                let msg = format!("coolify_blocked: {r}");
                 let _ = ctx.db(|conn| {
                     let _ = conn.execute(
-                        "UPDATE dokploy_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
+                        "UPDATE coolify_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
                         params![dep.id, msg],
                     );
                     Ok(())
@@ -3154,10 +3239,10 @@ impl ExternalCapability for DokployCapability {
                 Outcome::Failed(msg)
             }
             Err(HttpError::NotSent(r)) => {
-                let msg = format!("dokploy_not_sent: {r}");
+                let msg = format!("coolify_not_sent: {r}");
                 let _ = ctx.db(|conn| {
                     let _ = conn.execute(
-                        "UPDATE dokploy_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
+                        "UPDATE coolify_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
                         params![dep.id, msg],
                     );
                     Ok(())
@@ -3165,10 +3250,10 @@ impl ExternalCapability for DokployCapability {
                 Outcome::Failed(msg)
             }
             Err(HttpError::Uncertain { reason, status }) => {
-                let msg = format!("dokploy_uncertain: {reason} ({status:?})");
+                let msg = format!("coolify_uncertain: {reason} ({status:?})");
                 let _ = ctx.db(|conn| {
                     let _ = conn.execute(
-                        "UPDATE dokploy_deployments SET status = 'uncertain', failure_summary = ?2, updated_at = unixepoch() WHERE id = ?1",
+                        "UPDATE coolify_deployments SET status = 'uncertain', failure_summary = ?2, updated_at = unixepoch() WHERE id = ?1",
                         params![dep.id, msg],
                     );
                     Ok(())
@@ -3187,17 +3272,17 @@ impl ExternalCapability for DokployCapability {
                 let links = list_links(conn, call.project)?;
                 let link = links
                     .into_iter()
-                    .find(|l| call.target.is_empty() || l.app_id == call.target || format!("dokploy:{}:{}", l.environment, l.app_id) == call.target)
-                    .ok_or_else(|| "dokploy_link_not_found".to_string())?;
+                    .find(|l| call.target.is_empty() || l.app_id == call.target || format!("coolify:{}:{}", l.environment, l.app_id) == call.target)
+                    .ok_or_else(|| "coolify_link_not_found".to_string())?;
                 let id: i64 = conn
                     .query_row(
-                        "SELECT id FROM dokploy_deployments WHERE link_id = ?1 ORDER BY id DESC LIMIT 1",
+                        "SELECT id FROM coolify_deployments WHERE link_id = ?1 ORDER BY id DESC LIMIT 1",
                         [link.id],
                         |r| r.get(0),
                     )
                     .optional()
                     .map_err(err)?
-                    .ok_or_else(|| "dokploy_deployment_not_found".to_string())?;
+                    .ok_or_else(|| "coolify_deployment_not_found".to_string())?;
                 read_deployment(conn, id)?
             };
             let link = read_link(conn, dep.link_id)?;
@@ -3222,14 +3307,14 @@ impl ExternalCapability for DokployCapability {
 
         let req = Request::get(list_url)
             .header("accept", "application/json")
-            .secret_header("x-api-key", &secret);
-        let resp = match http::send(&dokploy_http_policy(15), req) {
+            .bearer(&secret);
+        let resp = match http::send(&coolify_http_policy(15), req) {
             Ok(r) if (200..300).contains(&r.status) => r,
-            Ok(r) => return Outcome::Uncertain(format!("dokploy_reconcile_http_{}", r.status)),
-            Err(e) => return Outcome::Uncertain(format!("dokploy_reconcile_transport: {e}")),
+            Ok(r) => return Outcome::Uncertain(format!("coolify_reconcile_http_{}", r.status)),
+            Err(e) => return Outcome::Uncertain(format!("coolify_reconcile_transport: {e}")),
         };
         let Some(items) = resp.json().and_then(|v| v.as_array().cloned()) else {
-            return Outcome::Uncertain("dokploy_reconcile_invalid_json".into());
+            return Outcome::Uncertain("coolify_reconcile_invalid_json".into());
         };
         let corr_marker = format!("filigranas:{}:{}", dep.id, dep.revision_sha);
         let matched = items.into_iter().find(|item| {
@@ -3246,30 +3331,30 @@ impl ExternalCapability for DokployCapability {
                 // El destino confirma que no existe ningún despliegue para esta revisión/marcador.
                 let _ = ctx.db(|conn| {
                     let _ = conn.execute(
-                        "UPDATE dokploy_deployments SET status = 'failed', failure_category = 'network', failure_summary = 'dokploy_reconciled_absent', terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1 AND status IN ('running','uncertain')",
+                        "UPDATE coolify_deployments SET status = 'failed', failure_category = 'network', failure_summary = 'coolify_reconciled_absent', terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1 AND status IN ('running','uncertain')",
                         [dep.id],
                     );
                     Ok(())
                 });
-                Outcome::Failed("dokploy_reconciled_absent: sin rastro del despliegue en Dokploy".into())
+                Outcome::Failed("coolify_reconciled_absent: sin rastro del despliegue en Coolify".into())
             }
             Some(item) => {
                 let st = item.get("status").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
                 if matches!(st.as_str(), "error" | "failed" | "cancelled") {
                     let _ = ctx.db(|conn| {
                         let _ = conn.execute(
-                            "UPDATE dokploy_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
-                            params![dep.id, format!("dokploy_reconciled_{st}")],
+                            "UPDATE coolify_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
+                            params![dep.id, format!("coolify_reconciled_{st}")],
                         );
                         Ok(())
                     });
-                    return Outcome::Failed(format!("dokploy_reconciled_{st}"));
+                    return Outcome::Failed(format!("coolify_reconciled_{st}"));
                 }
                 if matches!(st.as_str(), "done" | "healthy") {
                     let sreq = Request::get(status_url)
                         .header("accept", "application/json")
-                        .secret_header("x-api-key", &secret);
-                    if let Ok(sresp) = http::send(&dokploy_http_policy(15), sreq) {
+                        .bearer(&secret);
+                    if let Ok(sresp) = http::send(&coolify_http_policy(15), sreq) {
                         if let Some(parsed) = sresp.json() {
                             let observed_sha = parsed
                                 .get("revisionSha")
@@ -3281,7 +3366,7 @@ impl ExternalCapability for DokployCapability {
                                 let ingress = resolve_real_ingress_host(&link, Some(&parsed), link.health_url.as_deref());
                                 let _ = ctx.db(|conn| {
                                     let _ = conn.execute(
-                                        "UPDATE dokploy_deployments SET status = 'verified', health_checked_at = COALESCE(health_checked_at, unixepoch()), observed_ingress_host = COALESCE(?2, observed_ingress_host), terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
+                                        "UPDATE coolify_deployments SET status = 'verified', health_checked_at = COALESCE(health_checked_at, unixepoch()), observed_ingress_host = COALESCE(?2, observed_ingress_host), terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1",
                                         params![dep.id, ingress],
                                     );
                                     Ok(())
@@ -3293,12 +3378,12 @@ impl ExternalCapability for DokployCapability {
                                 }));
                             }
                             return Outcome::Failed(format!(
-                                "dokploy_revision_mismatch: esperado {}, observado '{}'",
+                                "coolify_revision_mismatch: esperado {}, observado '{}'",
                                 dep.revision_sha, observed_sha
                             ));
                         }
                     }
-                    return Outcome::Uncertain("dokploy_reconcile_status_unavailable".into());
+                    return Outcome::Uncertain("coolify_reconcile_status_unavailable".into());
                 }
                 Outcome::Running(serde_json::json!({
                     "deploymentId": dep.id,
@@ -3313,16 +3398,16 @@ impl ExternalCapability for DokployCapability {
 // Lectura de despliegues
 // ---------------------------------------------------------------------------
 
-fn read_deployment(conn: &Connection, id: i64) -> CmdResult<DokployDeployment> {
+fn read_deployment(conn: &Connection, id: i64) -> CmdResult<CoolifyDeployment> {
     conn.query_row(
         "SELECT id, link_id, revision_sha, image_digest, action, status, production_gate_approved,
                 provider_deployment_id, rollback_id, automation_action_id, encargo_id,
                 health_checked_at, observed_ingress_host, terminal_detected_at, detection_latency_ms,
                 failure_category, failure_summary, created_at
-         FROM dokploy_deployments WHERE id = ?1",
+         FROM coolify_deployments WHERE id = ?1",
         [id],
         |r| {
-            Ok(DokployDeployment {
+            Ok(CoolifyDeployment {
                 id: r.get(0)?,
                 link_id: r.get(1)?,
                 revision_sha: r.get(2)?,
@@ -3346,10 +3431,10 @@ fn read_deployment(conn: &Connection, id: i64) -> CmdResult<DokployDeployment> {
     )
     .optional()
     .map_err(err)?
-    .ok_or_else(|| "despliegue Dokploy no encontrado".into())
+    .ok_or_else(|| "despliegue Coolify no encontrado".into())
 }
 
-pub fn list_deployments(conn: &Connection, link_id: i64, limit: i64) -> CmdResult<Vec<DokployDeployment>> {
+pub fn list_deployments(conn: &Connection, link_id: i64, limit: i64) -> CmdResult<Vec<CoolifyDeployment>> {
     let lim = limit.clamp(1, 100);
     let mut stmt = conn
         .prepare(
@@ -3357,12 +3442,12 @@ pub fn list_deployments(conn: &Connection, link_id: i64, limit: i64) -> CmdResul
                     provider_deployment_id, rollback_id, automation_action_id, encargo_id,
                     health_checked_at, observed_ingress_host, terminal_detected_at, detection_latency_ms,
                     failure_category, failure_summary, created_at
-             FROM dokploy_deployments WHERE link_id = ?1 ORDER BY id DESC LIMIT ?2",
+             FROM coolify_deployments WHERE link_id = ?1 ORDER BY id DESC LIMIT ?2",
         )
         .map_err(err)?;
     let rows = stmt
         .query_map(params![link_id, lim], |r| {
-            Ok(DokployDeployment {
+            Ok(CoolifyDeployment {
                 id: r.get(0)?,
                 link_id: r.get(1)?,
                 revision_sha: r.get(2)?,
@@ -3392,41 +3477,41 @@ pub fn list_deployments(conn: &Connection, link_id: i64, limit: i64) -> CmdResul
 // ---------------------------------------------------------------------------
 
 #[tauri::command]
-pub fn dokploy_instance_save(app: AppHandle, input: SaveInstanceInput) -> CmdResult<DokployInstance> {
+pub fn coolify_instance_save(app: AppHandle, input: SaveInstanceInput) -> CmdResult<CoolifyInstance> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     save_instance(&conn, input)
 }
 
 #[tauri::command]
-pub fn dokploy_instances_list(app: AppHandle) -> CmdResult<Vec<DokployInstance>> {
+pub fn coolify_instances_list(app: AppHandle) -> CmdResult<Vec<CoolifyInstance>> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     list_instances(&conn)
 }
 
 #[tauri::command]
-pub fn dokploy_instance_remove(app: AppHandle, instance_id: String) -> CmdResult<bool> {
+pub fn coolify_instance_remove(app: AppHandle, instance_id: String) -> CmdResult<bool> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     remove_instance(&conn, &instance_id)
 }
 
 #[tauri::command]
-pub async fn dokploy_instance_test(app: AppHandle, instance_id: String) -> CmdResult<DokployInstance> {
+pub async fn coolify_instance_test(app: AppHandle, instance_id: String) -> CmdResult<CoolifyInstance> {
     tauri::async_runtime::spawn_blocking(move || {
         let (inst, token) = {
             let state = app.state::<AppState>();
             let conn = state.db.lock().map_err(err)?;
             let inst = read_instance(&conn, &instance_id)?;
             let tok = load_secret(&inst.secret_ref)?
-                .ok_or_else(|| "dokploy_api_token_missing: secreto no encontrado en el llavero".to_string())?;
+                .ok_or_else(|| "coolify_api_token_missing: secreto no encontrado en el llavero".to_string())?;
             (inst, tok)
         };
         let secrets = vec![token.clone()];
-        let base = inst.endpoint_url.trim_end_matches('/');
-        let version_res = http_get_json_authed(&format!("{base}/api/settings.getDokployVersion"), &token);
-        let projects_res = http_get_json_authed(&format!("{base}/api/project.all"), &token);
+        let api_base = coolify_api_base(&inst.endpoint_url);
+        let version_res = http_get_json_authed(&format!("{api_base}/version"), &token);
+        let projects_res = http_get_json_authed(&format!("{api_base}/projects"), &token);
 
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
@@ -3447,7 +3532,7 @@ pub async fn dokploy_instance_test(app: AppHandle, instance_id: String) -> CmdRe
             Ok((code, body)) if matches!(code, 401 | 403 | 429) => {
                 let msg = classify_http_auth_error(code, &body, &secrets);
                 let _ = conn.execute(
-                    "UPDATE dokploy_instances SET status = 'degraded', last_error = ?2, updated_at = unixepoch() WHERE instance_id = ?1",
+                    "UPDATE coolify_instances SET status = 'degraded', last_error = ?2, updated_at = unixepoch() WHERE instance_id = ?1",
                     params![instance_id, msg],
                 );
                 return Err(msg);
@@ -3456,14 +3541,14 @@ pub async fn dokploy_instance_test(app: AppHandle, instance_id: String) -> CmdRe
         };
         match projects_res {
             Ok((code, _body)) if (200..300).contains(&code) => {
-                let caps = DokployCapabilities {
+                let caps = CoolifyCapabilities {
                     version: version.clone(),
                     ..capability_descriptor()
                 };
                 let caps_json = serde_json::to_string(&caps).map_err(err)?;
                 conn.execute(
-                    "UPDATE dokploy_instances
-                     SET dokploy_version = ?2, capabilities_json = ?3, status = 'connected',
+                    "UPDATE coolify_instances
+                     SET coolify_version = ?2, capabilities_json = ?3, status = 'connected',
                          last_health_at = unixepoch(), last_error = NULL, updated_at = unixepoch()
                      WHERE instance_id = ?1",
                     params![instance_id, version, caps_json],
@@ -3474,15 +3559,15 @@ pub async fn dokploy_instance_test(app: AppHandle, instance_id: String) -> CmdRe
             Ok((code, body)) => {
                 let msg = classify_http_auth_error(code, &body, &secrets);
                 let _ = conn.execute(
-                    "UPDATE dokploy_instances SET status = 'degraded', last_error = ?2, updated_at = unixepoch() WHERE instance_id = ?1",
+                    "UPDATE coolify_instances SET status = 'degraded', last_error = ?2, updated_at = unixepoch() WHERE instance_id = ?1",
                     params![instance_id, msg],
                 );
                 Err(msg)
             }
             Err(e) => {
-                let (safe_e, _) = sanitize_dokploy_text(&e, &secrets, 512);
+                let (safe_e, _) = sanitize_coolify_text(&e, &secrets, 512);
                 let _ = conn.execute(
-                    "UPDATE dokploy_instances SET status = 'degraded', last_error = ?2, updated_at = unixepoch() WHERE instance_id = ?1",
+                    "UPDATE coolify_instances SET status = 'degraded', last_error = ?2, updated_at = unixepoch() WHERE instance_id = ?1",
                     params![instance_id, safe_e],
                 );
                 Err(safe_e)
@@ -3494,53 +3579,67 @@ pub async fn dokploy_instance_test(app: AppHandle, instance_id: String) -> CmdRe
 }
 
 #[tauri::command]
-pub async fn dokploy_services_discover(
+pub async fn coolify_services_discover(
     app: AppHandle,
     instance_id: String,
-) -> CmdResult<Vec<DiscoveredDokployService>> {
+) -> CmdResult<Vec<DiscoveredCoolifyService>> {
     tauri::async_runtime::spawn_blocking(move || {
         let (endpoint_url, token) = {
             let state = app.state::<AppState>();
             let conn = state.db.lock().map_err(err)?;
             let inst = read_instance(&conn, &instance_id)?;
             let tok = load_secret(&inst.secret_ref)?
-                .ok_or_else(|| "dokploy_api_token_missing: secreto no encontrado en el llavero".to_string())?;
+                .ok_or_else(|| "coolify_api_token_missing: secreto no encontrado en el llavero".to_string())?;
             (inst.endpoint_url, tok)
         };
         let secrets = vec![token.clone()];
-        let (code, body) = http_get_json_authed(&format!("{}/api/project.all", endpoint_url.trim_end_matches('/')), &token)?;
+        let api_base = coolify_api_base(&endpoint_url);
+        let (code, body) = http_get_json_authed(&format!("{api_base}/projects"), &token)?;
         if !(200..300).contains(&code) {
             return Err(classify_http_auth_error(code, &body, &secrets));
         }
-        parse_project_all_services(&body)
+        let mut services = parse_project_all_services(&body)?;
+        if services.is_empty() {
+            if let Ok((acode, abody)) = http_get_json_authed(&format!("{api_base}/applications"), &token) {
+                if (200..300).contains(&acode) {
+                    services.extend(parse_coolify_flat_resources(&abody, "application"));
+                }
+            }
+            if let Ok((scode, sbody)) = http_get_json_authed(&format!("{api_base}/services"), &token) {
+                if (200..300).contains(&scode) {
+                    services.extend(parse_coolify_flat_resources(&sbody, "compose"));
+                }
+            }
+        }
+        Ok(services)
     })
     .await
     .map_err(err)?
 }
 
 #[tauri::command]
-pub fn dokploy_env_upsert(app: AppHandle, input: UpsertEnvRefInput) -> CmdResult<DokployEnvRef> {
+pub fn coolify_env_upsert(app: AppHandle, input: UpsertEnvRefInput) -> CmdResult<CoolifyEnvRef> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     upsert_env_ref(&conn, input)
 }
 
 #[tauri::command]
-pub fn dokploy_env_list(app: AppHandle, link_id: i64) -> CmdResult<Vec<DokployEnvRef>> {
+pub fn coolify_env_list(app: AppHandle, link_id: i64) -> CmdResult<Vec<CoolifyEnvRef>> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     list_env_refs(&conn, link_id)
 }
 
 #[tauri::command]
-pub fn dokploy_env_delete(app: AppHandle, link_id: i64, var_name: String, scope: String) -> CmdResult<bool> {
+pub fn coolify_env_delete(app: AppHandle, link_id: i64, var_name: String, scope: String) -> CmdResult<bool> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     delete_env_ref(&conn, link_id, &var_name, &scope)
 }
 
 #[tauri::command]
-pub async fn dokploy_env_sync(
+pub async fn coolify_env_sync(
     app: AppHandle,
     link_id: i64,
     create_env_file: Option<bool>,
@@ -3551,7 +3650,7 @@ pub async fn dokploy_env_sync(
             let conn = state.db.lock().map_err(err)?;
             let link = read_link(&conn, link_id)?;
             if link.service_kind != "application" {
-                return Err("dokploy_env_sync_unsupported: saveEnvironment aplica a servicios tipo application".into());
+                return Err("coolify_env_sync_unsupported: saveEnvironment aplica a servicios tipo application".into());
             }
             let token = resolve_api_token(&conn, &link, None)?;
             let refs = list_env_refs(&conn, link_id)?;
@@ -3561,8 +3660,8 @@ pub async fn dokploy_env_sync(
             let mut active_secrets = vec![token.clone()];
             for item in &refs {
                 let resolved_val = if item.is_secret {
-                    let sref = item.secret_ref.as_deref().ok_or_else(|| format!("dokploy_secret_ref_missing: {}", item.var_name))?;
-                    let secret = load_secret(sref)?.ok_or_else(|| format!("dokploy_secret_missing_in_keyring: {}", item.var_name))?;
+                    let sref = item.secret_ref.as_deref().ok_or_else(|| format!("coolify_secret_ref_missing: {}", item.var_name))?;
+                    let secret = load_secret(sref)?.ok_or_else(|| format!("coolify_secret_missing_in_keyring: {}", item.var_name))?;
                     active_secrets.push(secret.clone());
                     secret
                 } else {
@@ -3576,18 +3675,34 @@ pub async fn dokploy_env_sync(
                     _ => {}
                 }
             }
-            let endpoint = format!("{}/api/application.saveEnvironment", link.endpoint_url.trim_end_matches('/'));
-            let payload = serde_json::json!({
-                "applicationId": link.app_id,
-                "env": env_lines.join("\n"),
-                "buildArgs": build_arg_lines.join("\n"),
-                "buildSecrets": build_secret_lines.join("\n"),
-                "createEnvFile": create_env_file.unwrap_or(true),
-            })
-            .to_string();
+            let api_base = coolify_api_base(&link.endpoint_url);
+            let endpoint = if link.service_kind == "compose" {
+                format!("{api_base}/services/{}/envs/bulk", link.app_id)
+            } else {
+                format!("{api_base}/applications/{}/envs/bulk", link.app_id)
+            };
+            let mut data_items = Vec::with_capacity(refs.len());
+            for item in &refs {
+                let resolved_val = if item.is_secret {
+                    let sref = item.secret_ref.as_deref().unwrap_or("");
+                    load_secret(sref)?.unwrap_or_default()
+                } else {
+                    item.plain_value.clone().unwrap_or_default()
+                };
+                data_items.push(serde_json::json!({
+                    "key": item.var_name,
+                    "value": resolved_val,
+                    "is_preview": false,
+                    "is_build_time": matches!(item.scope.as_str(), "build_arg" | "build_secret"),
+                    "is_literal": true,
+                    "is_multiline": resolved_val.contains('\n'),
+                }));
+            }
+            let _ = (env_lines, build_arg_lines, build_secret_lines, create_env_file);
+            let payload = serde_json::json!({ "data": data_items }).to_string();
             (endpoint, token, payload, refs.len(), active_secrets)
         };
-        let (code, body) = http_post_json(&endpoint, &token, &payload)?;
+        let (code, body) = http_patch_json(&endpoint, &token, &payload)?;
         if !(200..300).contains(&code) {
             return Err(classify_http_auth_error(code, &body, &secrets));
         }
@@ -3598,40 +3713,40 @@ pub async fn dokploy_env_sync(
 }
 
 #[tauri::command]
-pub fn dokploy_approval_grant(
+pub fn coolify_approval_grant(
     app: AppHandle,
     link_id: i64,
     action: String,
     revision_sha: String,
     ttl_secs: Option<i64>,
-) -> CmdResult<DokployApprovalGrant> {
+) -> CmdResult<CoolifyApprovalGrant> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
-    grant_dokploy_approval(&conn, link_id, &action, &revision_sha, ttl_secs.unwrap_or(120))
+    grant_coolify_approval(&conn, link_id, &action, &revision_sha, ttl_secs.unwrap_or(120))
 }
 
 fn settle_execute_http_response(
     conn: &Connection,
     deployment_id: i64,
-    dep_snap: &DokployDeployment,
+    dep_snap: &CoolifyDeployment,
     secrets: &[String],
     http_res: Result<(u16, String), String>,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     match http_res {
         Ok((code, body)) if (200..300).contains(&code) => {
             if let Some(pid) = extract_provider_deployment_id(&body) {
                 let _ = conn.execute(
-                    "UPDATE dokploy_deployments SET provider_deployment_id = ?2, updated_at = unixepoch() WHERE id = ?1 AND status = 'running'",
+                    "UPDATE coolify_deployments SET provider_deployment_id = ?2, updated_at = unixepoch() WHERE id = ?1 AND status = 'running'",
                     params![deployment_id, pid],
                 );
             }
-            record_dep_event(conn, deployment_id, "accepted", &format!("Dokploy aceptó HTTP {code}"));
+            record_dep_event(conn, deployment_id, "accepted", &format!("Coolify aceptó HTTP {code}"));
             read_deployment(conn, deployment_id)
         }
         Ok((code, body)) if code == 408 || code >= 500 => {
             let msg = classify_http_auth_error(code, &body, secrets);
             let _ = conn.execute(
-                "UPDATE dokploy_deployments
+                "UPDATE coolify_deployments
                  SET status = 'uncertain', failure_category = 'platform', failure_summary = ?2, updated_at = unixepoch()
                  WHERE id = ?1 AND status = 'running'",
                 params![deployment_id, msg],
@@ -3643,7 +3758,7 @@ fn settle_execute_http_response(
             let msg = classify_http_auth_error(code, &body, secrets);
             let cat = if matches!(code, 401 | 403) { "credentials" } else { "platform" };
             let _ = conn.execute(
-                "UPDATE dokploy_deployments
+                "UPDATE coolify_deployments
                  SET status = 'failed', failure_category = ?2, failure_summary = ?3,
                      terminal_detected_at = unixepoch(), updated_at = unixepoch()
                  WHERE id = ?1 AND status = 'running'",
@@ -3653,9 +3768,9 @@ fn settle_execute_http_response(
             Err(msg)
         }
         Err(e) => {
-            let (safe_e, _) = sanitize_dokploy_text(&e, secrets, 512);
+            let (safe_e, _) = sanitize_coolify_text(&e, secrets, 512);
             let _ = conn.execute(
-                "UPDATE dokploy_deployments
+                "UPDATE coolify_deployments
                  SET status = 'uncertain', failure_category = 'network', failure_summary = ?2, updated_at = unixepoch()
                  WHERE id = ?1 AND status = 'running'",
                 params![deployment_id, safe_e],
@@ -3667,11 +3782,11 @@ fn settle_execute_http_response(
 }
 
 #[tauri::command]
-pub async fn dokploy_deploy_execute(
+pub async fn coolify_deploy_execute(
     app: AppHandle,
     deployment_id: i64,
     api_token: Option<String>,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     tauri::async_runtime::spawn_blocking(move || {
         // 1. Transición atómica CAS planned -> running; liberar lock SQLite ANTES del HTTP.
         let (endpoint, payload, token, dep_snap, secrets) = {
@@ -3679,26 +3794,26 @@ pub async fn dokploy_deploy_execute(
             let conn = state.db.lock().map_err(err)?;
             let dep = read_deployment(&conn, deployment_id)?;
             if dep.status != "planned" {
-                return Err(format!("dokploy_invalid_state: esperado planned, actual {}", dep.status));
+                return Err(format!("coolify_invalid_state: esperado planned, actual {}", dep.status));
             }
             let link = read_link(&conn, dep.link_id)?;
             check_kill_switch_and_revocations(&conn, &link)?;
             assert_deployment_target_immutable(&conn, deployment_id, &link)?;
             if link.environment == "production" && !dep.production_gate_approved {
-                return Err("dokploy_production_gate_required: producción exige aprobación explícita separada".into());
+                return Err("coolify_production_gate_required: producción exige aprobación explícita separada".into());
             }
             let token = resolve_api_token(&conn, &link, api_token.as_deref())?;
             let secrets = collect_known_secrets_for_redaction(&conn, Some(link.id), Some(&token));
             let claimed = conn
                 .execute(
-                    "UPDATE dokploy_deployments SET status = 'running', updated_at = unixepoch() WHERE id = ?1 AND status = 'planned'",
+                    "UPDATE coolify_deployments SET status = 'running', updated_at = unixepoch() WHERE id = ?1 AND status = 'planned'",
                     [deployment_id],
                 )
                 .map_err(err)?;
             if claimed != 1 {
-                return Err("dokploy_concurrent_transition: el despliegue ya fue reclamado por otra operación".into());
+                return Err("coolify_concurrent_transition: el despliegue ya fue reclamado por otra operación".into());
             }
-            reconcile_linked_automation(&conn, &dep, "running", "despliegue enviado a Dokploy");
+            reconcile_linked_automation(&conn, &dep, "running", "despliegue enviado a Coolify");
             let (endpoint, payload) = build_deploy_request(&link, &dep);
             (endpoint, payload, token, dep, secrets)
         };
@@ -3714,12 +3829,12 @@ pub async fn dokploy_deploy_execute(
 }
 
 #[tauri::command]
-pub async fn dokploy_deploy_verify(
+pub async fn coolify_deploy_verify(
     app: AppHandle,
     deployment_id: i64,
     api_token: Option<String>,
     health_url: Option<String>,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     tauri::async_runtime::spawn_blocking(move || {
         let started = Instant::now();
         // 1. Lectura breve en SQLite y liberación del lock ANTES de las peticiones HTTP.
@@ -3729,7 +3844,7 @@ pub async fn dokploy_deploy_verify(
             let dep = read_deployment(&conn, deployment_id)?;
             if !matches!(dep.status.as_str(), "running" | "uncertain") {
                 return Err(format!(
-                    "dokploy_verify_invalid_state: esperado running/uncertain, actual {}",
+                    "coolify_verify_invalid_state: esperado running/uncertain, actual {}",
                     dep.status
                 ));
             }
@@ -3753,9 +3868,9 @@ pub async fn dokploy_deploy_verify(
         let (code, body) = match status_res {
             Ok(res) => res,
             Err(e) => {
-                let (safe_e, _) = sanitize_dokploy_text(&e, &secrets, 512);
+                let (safe_e, _) = sanitize_coolify_text(&e, &secrets, 512);
                 let _ = conn.execute(
-                    "UPDATE dokploy_deployments SET status = 'uncertain', updated_at = unixepoch() WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                    "UPDATE coolify_deployments SET status = 'uncertain', updated_at = unixepoch() WHERE id = ?1 AND status IN ('running', 'uncertain')",
                     [deployment_id],
                 );
                 reconcile_linked_automation(&conn, &dep, "uncertain", &safe_e);
@@ -3765,14 +3880,14 @@ pub async fn dokploy_deploy_verify(
         if !(200..300).contains(&code) {
             let msg = classify_http_auth_error(code, &body, &secrets);
             let _ = conn.execute(
-                "UPDATE dokploy_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                "UPDATE coolify_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1 AND status IN ('running', 'uncertain')",
                 params![deployment_id, msg],
             );
             reconcile_linked_automation(&conn, &dep, "failed", &msg);
-            return Err(format!("dokploy_verify_http_error (HTTP {code}): {msg}"));
+            return Err(format!("coolify_verify_http_error (HTTP {code}): {msg}"));
         }
         let parsed: serde_json::Value = serde_json::from_str(&body)
-            .map_err(|_| "dokploy_verify_invalid_json".to_string())?;
+            .map_err(|_| "coolify_verify_invalid_json".to_string())?;
         if let Some(expected_dep_id) = dep.provider_deployment_id.as_deref() {
             let observed_dep_id = parsed
                 .get("deploymentId")
@@ -3782,10 +3897,10 @@ pub async fn dokploy_deploy_verify(
                 .trim();
             if observed_dep_id != expected_dep_id {
                 let msg = format!(
-                    "dokploy_deployment_id_mismatch: esperado {expected_dep_id}, observado '{observed_dep_id}'"
+                    "coolify_deployment_id_mismatch: esperado {expected_dep_id}, observado '{observed_dep_id}'"
                 );
                 let _ = conn.execute(
-                    "UPDATE dokploy_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                    "UPDATE coolify_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1 AND status IN ('running', 'uncertain')",
                     params![deployment_id, msg],
                 );
                 reconcile_linked_automation(&conn, &dep, "failed", &msg);
@@ -3800,7 +3915,7 @@ pub async fn dokploy_deploy_verify(
             .unwrap_or("")
             .to_ascii_lowercase();
         if !matches!(app_status.as_str(), "done" | "healthy" | "running") {
-            return Err(format!("dokploy_verify_not_ready: estado actual '{app_status}'"));
+            return Err(format!("coolify_verify_not_ready: estado actual '{app_status}'"));
         }
         let observed_sha = parsed
             .get("revisionSha")
@@ -3810,11 +3925,11 @@ pub async fn dokploy_deploy_verify(
             .trim();
         if observed_sha != dep.revision_sha {
             let msg = format!(
-                "dokploy_revision_mismatch: esperado {}, observado '{}'",
+                "coolify_revision_mismatch: esperado {}, observado '{}'",
                 dep.revision_sha, observed_sha
             );
             let _ = conn.execute(
-                "UPDATE dokploy_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                "UPDATE coolify_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1 AND status IN ('running', 'uncertain')",
                 params![deployment_id, msg],
             );
             reconcile_linked_automation(&conn, &dep, "failed", &msg);
@@ -3828,10 +3943,10 @@ pub async fn dokploy_deploy_verify(
                 .trim();
             if observed_digest != expected_digest {
                 let msg = format!(
-                    "dokploy_digest_mismatch: esperado {expected_digest}, observado '{observed_digest}'"
+                    "coolify_digest_mismatch: esperado {expected_digest}, observado '{observed_digest}'"
                 );
                 let _ = conn.execute(
-                    "UPDATE dokploy_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                    "UPDATE coolify_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1 AND status IN ('running', 'uncertain')",
                     params![deployment_id, msg],
                 );
                 reconcile_linked_automation(&conn, &dep, "failed", &msg);
@@ -3845,9 +3960,9 @@ pub async fn dokploy_deploy_verify(
                     health_checked_now = true;
                 }
                 Ok(hcode) => {
-                    let msg = format!("dokploy_health_failed: HTTP {hcode}");
+                    let msg = format!("coolify_health_failed: HTTP {hcode}");
                     let _ = conn.execute(
-                        "UPDATE dokploy_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                        "UPDATE coolify_deployments SET status = 'failed', failure_summary = ?2, terminal_detected_at = unixepoch(), updated_at = unixepoch() WHERE id = ?1 AND status IN ('running', 'uncertain')",
                         params![deployment_id, msg],
                     );
                     reconcile_linked_automation(&conn, &dep, "failed", &msg);
@@ -3855,7 +3970,7 @@ pub async fn dokploy_deploy_verify(
                 }
                 Err(e) => {
                     let _ = conn.execute(
-                        "UPDATE dokploy_deployments SET status = 'uncertain', updated_at = unixepoch() WHERE id = ?1 AND status IN ('running', 'uncertain')",
+                        "UPDATE coolify_deployments SET status = 'uncertain', updated_at = unixepoch() WHERE id = ?1 AND status IN ('running', 'uncertain')",
                         [deployment_id],
                     );
                     reconcile_linked_automation(&conn, &dep, "uncertain", &e);
@@ -3873,7 +3988,7 @@ pub async fn dokploy_deploy_verify(
         };
         let updated = conn
             .execute(
-                "UPDATE dokploy_deployments
+                "UPDATE coolify_deployments
                  SET status = 'verified',
                      health_checked_at = COALESCE(?2, health_checked_at),
                      observed_ingress_host = COALESCE(?3, observed_ingress_host),
@@ -3885,9 +4000,9 @@ pub async fn dokploy_deploy_verify(
             )
             .map_err(err)?;
         if updated != 1 {
-            return Err("dokploy_concurrent_transition: el estado del despliegue cambió durante la verificación".into());
+            return Err("coolify_concurrent_transition: el estado del despliegue cambió durante la verificación".into());
         }
-        reconcile_linked_automation(&conn, &dep, "succeeded", "despliegue verificado en Dokploy");
+        reconcile_linked_automation(&conn, &dep, "succeeded", "despliegue verificado en Coolify");
         read_deployment(&conn, deployment_id)
     })
     .await
@@ -3895,11 +4010,11 @@ pub async fn dokploy_deploy_verify(
 }
 
 #[tauri::command]
-pub async fn dokploy_deploy_reconcile(
+pub async fn coolify_deploy_reconcile(
     app: AppHandle,
     deployment_id: i64,
     health_url: Option<String>,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
@@ -3910,7 +4025,7 @@ pub async fn dokploy_deploy_reconcile(
 }
 
 #[tauri::command]
-pub async fn dokploy_deploy_cancel(app: AppHandle, deployment_id: i64) -> CmdResult<DokployDeployment> {
+pub async fn coolify_deploy_cancel(app: AppHandle, deployment_id: i64) -> CmdResult<CoolifyDeployment> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
@@ -3921,7 +4036,7 @@ pub async fn dokploy_deploy_cancel(app: AppHandle, deployment_id: i64) -> CmdRes
 }
 
 #[tauri::command]
-pub async fn dokploy_logs_fetch(app: AppHandle, link_id: i64) -> CmdResult<DokployLogSnapshot> {
+pub async fn coolify_logs_fetch(app: AppHandle, link_id: i64) -> CmdResult<CoolifyLogSnapshot> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
@@ -3932,7 +4047,7 @@ pub async fn dokploy_logs_fetch(app: AppHandle, link_id: i64) -> CmdResult<Dokpl
 }
 
 #[tauri::command]
-pub async fn dokploy_rollbacks_list(app: AppHandle, link_id: i64) -> CmdResult<Vec<DokployRollbackCandidate>> {
+pub async fn coolify_rollbacks_list(app: AppHandle, link_id: i64) -> CmdResult<Vec<CoolifyRollbackCandidate>> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
@@ -3943,7 +4058,7 @@ pub async fn dokploy_rollbacks_list(app: AppHandle, link_id: i64) -> CmdResult<V
 }
 
 #[tauri::command]
-pub fn dokploy_link_save(app: AppHandle, input: LinkDokployInput) -> CmdResult<DokployLink> {
+pub fn coolify_link_save(app: AppHandle, input: LinkCoolifyInput) -> CmdResult<CoolifyLink> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     let project = workspace::project_path(&conn, &input.project)?;
@@ -3951,7 +4066,7 @@ pub fn dokploy_link_save(app: AppHandle, input: LinkDokployInput) -> CmdResult<D
 }
 
 #[tauri::command]
-pub fn dokploy_links_list(app: AppHandle, project: String) -> CmdResult<Vec<DokployLink>> {
+pub fn coolify_links_list(app: AppHandle, project: String) -> CmdResult<Vec<CoolifyLink>> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     let resolved = workspace::project_path(&conn, &project)?;
@@ -3959,46 +4074,46 @@ pub fn dokploy_links_list(app: AppHandle, project: String) -> CmdResult<Vec<Dokp
 }
 
 #[tauri::command]
-pub fn dokploy_link_remove(app: AppHandle, link_id: i64) -> CmdResult<bool> {
+pub fn coolify_link_remove(app: AppHandle, link_id: i64) -> CmdResult<bool> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     unlink_service(&conn, link_id)
 }
 
 #[tauri::command]
-pub fn dokploy_deployments_list(
+pub fn coolify_deployments_list(
     app: AppHandle,
     link_id: i64,
     limit: Option<i64>,
-) -> CmdResult<Vec<DokployDeployment>> {
+) -> CmdResult<Vec<CoolifyDeployment>> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     list_deployments(&conn, link_id, limit.unwrap_or(20))
 }
 
 #[tauri::command]
-pub fn dokploy_deploy_plan(
+pub fn coolify_deploy_plan(
     app: AppHandle,
     link_id: i64,
     revision_sha: String,
     image_digest: Option<String>,
     _production_gate_approved: Option<bool>,
     approval_token: Option<String>,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     plan_deploy(&conn, link_id, &revision_sha, image_digest.as_deref(), approval_token.as_deref())
 }
 
 #[tauri::command]
-pub fn dokploy_deploy_plan_coordinated(
+pub fn coolify_deploy_plan_coordinated(
     app: AppHandle,
     link_id: i64,
     revision_sha: String,
     image_digest: Option<String>,
     approval_token: Option<String>,
     coordination: DeliveryCoordinationInput,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     let state = app.state::<AppState>();
     let mut conn = state.db.lock().map_err(err)?;
     plan_coordinated_deploy(
@@ -4012,7 +4127,7 @@ pub fn dokploy_deploy_plan_coordinated(
 }
 
 #[tauri::command]
-pub fn dokploy_rollback_plan(
+pub fn coolify_rollback_plan(
     app: AppHandle,
     link_id: i64,
     target_revision_sha: String,
@@ -4020,7 +4135,7 @@ pub fn dokploy_rollback_plan(
     restore_db_or_volumes: bool,
     approval_token: Option<String>,
     rollback_id: Option<String>,
-) -> CmdResult<DokployDeployment> {
+) -> CmdResult<CoolifyDeployment> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     plan_rollback_with_id(
@@ -4034,25 +4149,25 @@ pub fn dokploy_rollback_plan(
 }
 
 #[tauri::command]
-pub fn dokploy_failure_diagnose(
+pub fn coolify_failure_diagnose(
     app: AppHandle,
     deployment_id: i64,
     raw_logs: String,
-) -> CmdResult<DokployFailureDiagnosis> {
+) -> CmdResult<CoolifyFailureDiagnosis> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     diagnose_deployment_failure(&conn, deployment_id, &raw_logs)
 }
 
 #[tauri::command]
-pub fn dokploy_health_status(app: AppHandle) -> CmdResult<DokployCapabilityHealth> {
+pub fn coolify_health_status(app: AppHandle) -> CmdResult<CoolifyCapabilityHealth> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     capability_health_check(&conn)
 }
 
 #[tauri::command]
-pub fn dokploy_revoke_all(app: AppHandle, reason: Option<String>) -> CmdResult<usize> {
+pub fn coolify_revoke_all(app: AppHandle, reason: Option<String>) -> CmdResult<usize> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
     revoke_and_stop(&conn, reason.as_deref().unwrap_or("revocado por el usuario"))
@@ -4068,8 +4183,8 @@ mod tests {
     use std::io::{Read, Write};
     use std::net::TcpListener;
 
-    fn sample_link_input(project: &str, env: &str, app_id: &str, url: &str) -> LinkDokployInput {
-        LinkDokployInput {
+    fn sample_link_input(project: &str, env: &str, app_id: &str, url: &str) -> LinkCoolifyInput {
+        LinkCoolifyInput {
             project: project.into(),
             environment: env.into(),
             app_id: app_id.into(),
@@ -4089,23 +4204,23 @@ mod tests {
 
         assert!(plan_deploy(&conn, prod.id, "abcdef1", None, None)
             .unwrap_err()
-            .starts_with("dokploy_production_gate_required:"));
+            .starts_with("coolify_production_gate_required:"));
 
-        let prod_grant = grant_dokploy_approval(&conn, prod.id, "deploy", "abcdef1", 60).unwrap();
+        let prod_grant = grant_coolify_approval(&conn, prod.id, "deploy", "abcdef1", 60).unwrap();
         let dep = plan_deploy(&conn, prod.id, "abcdef1", Some("sha256:1234"), Some(&prod_grant.token)).unwrap();
         assert_eq!(dep.action, "deploy");
         assert!(dep.production_gate_approved);
         assert!(plan_deploy(&conn, prod.id, "abcdef2", None, Some(&prod_grant.token))
             .unwrap_err()
-            .starts_with("dokploy_production_gate_required:"));
+            .starts_with("coolify_production_gate_required:"));
 
         assert!(plan_rollback(&conn, prod.id, "1234567", None, false)
             .unwrap_err()
-            .starts_with("dokploy_rollback_auth_required:"));
-        let rb_grant = grant_dokploy_approval(&conn, prod.id, "rollback", "1234567", 60).unwrap();
+            .starts_with("coolify_rollback_auth_required:"));
+        let rb_grant = grant_coolify_approval(&conn, prod.id, "rollback", "1234567", 60).unwrap();
         assert!(plan_rollback(&conn, prod.id, "1234567", Some(&rb_grant.token), true)
             .unwrap_err()
-            .starts_with("dokploy_db_restore_forbidden:"));
+            .starts_with("coolify_db_restore_forbidden:"));
 
         let rb = plan_rollback(&conn, prod.id, "1234567", Some(&rb_grant.token), false).unwrap();
         assert_eq!(rb.action, "rollback");
@@ -4130,7 +4245,7 @@ mod tests {
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
                 if idx == 0 {
-                    assert!(req.contains("x-api-key: dk-secret-1"), "{req}");
+                    assert!(req.contains("authorization: Bearer dk-secret-1") || req.contains("Authorization: Bearer dk-secret-1"), "{req}");
                     assert!(req.contains("app-stg-1"), "{req}");
                 }
                 if status_line == "DROP" {
@@ -4158,7 +4273,7 @@ mod tests {
         assert_eq!(accepted.status, "running");
         assert!(verify_deployment_via_api(&conn, d1.id, "dk-secret-1", None)
             .unwrap_err()
-            .starts_with("dokploy_revision_mismatch:"));
+            .starts_with("coolify_revision_mismatch:"));
         assert_eq!(read_deployment(&conn, d1.id).unwrap().status, "failed");
 
         let d2 = plan_deploy(&conn, stg.id, "abcdef2", Some("sha256:aaa"), None).unwrap();
@@ -4178,47 +4293,47 @@ mod tests {
     }
 
     #[test]
-    fn mutating_dokploy_target_invalidates_approval_plan_execution_and_verification() {
+    fn mutating_coolify_target_invalidates_approval_plan_execution_and_verification() {
         let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
         let prod = save_link(
             &conn,
             "/repo/a",
-            sample_link_input("/repo/a", "production", "app-prod-1", "https://dokploy-1.internal"),
+            sample_link_input("/repo/a", "production", "app-prod-1", "https://coolify-1.internal"),
         )
         .unwrap();
 
-        let grant1 = grant_dokploy_approval(&conn, prod.id, "deploy", "abcdef1234", 120).unwrap();
+        let grant1 = grant_coolify_approval(&conn, prod.id, "deploy", "abcdef1234", 120).unwrap();
         save_link(
             &conn,
             "/repo/a",
-            sample_link_input("/repo/a", "production", "app-prod-CHANGED", "https://dokploy-1.internal"),
+            sample_link_input("/repo/a", "production", "app-prod-CHANGED", "https://coolify-1.internal"),
         )
         .unwrap();
         let err_plan = plan_deploy(&conn, prod.id, "abcdef1234", None, Some(&grant1.token)).unwrap_err();
-        assert!(err_plan.starts_with("dokploy_target_mutated:"), "{err_plan}");
+        assert!(err_plan.starts_with("coolify_target_mutated:"), "{err_plan}");
 
-        let grant2 = grant_dokploy_approval(&conn, prod.id, "deploy", "abcdef1234", 120).unwrap();
+        let grant2 = grant_coolify_approval(&conn, prod.id, "deploy", "abcdef1234", 120).unwrap();
         let dep = plan_deploy(&conn, prod.id, "abcdef1234", None, Some(&grant2.token)).unwrap();
         save_link(
             &conn,
             "/repo/a",
-            sample_link_input("/repo/a", "production", "app-prod-CHANGED", "https://dokploy-EVIL.internal"),
+            sample_link_input("/repo/a", "production", "app-prod-CHANGED", "https://coolify-EVIL.internal"),
         )
         .unwrap();
         let err_exec = execute_deployment_via_api(&conn, dep.id, "tok").unwrap_err();
-        assert!(err_exec.starts_with("dokploy_target_mutated:"), "{err_exec}");
+        assert!(err_exec.starts_with("coolify_target_mutated:"), "{err_exec}");
 
-        conn.execute("UPDATE dokploy_deployments SET status = 'running' WHERE id = ?1", [dep.id]).unwrap();
+        conn.execute("UPDATE coolify_deployments SET status = 'running' WHERE id = ?1", [dep.id]).unwrap();
         let err_ver = verify_deployment_via_api(&conn, dep.id, "tok", None).unwrap_err();
-        assert!(err_ver.starts_with("dokploy_target_mutated:"), "{err_ver}");
+        assert!(err_ver.starts_with("coolify_target_mutated:"), "{err_ver}");
     }
 
     #[test]
     fn h0_rejects_ssrf_plaintext_remote_http_flag_injection_and_bad_app_id() {
-        assert!(validate_dokploy_url("https://dokploy.miempresa.dev").is_ok());
-        assert!(validate_dokploy_url("http://127.0.0.1:3000").is_ok());
+        assert!(validate_coolify_url("https://coolify.miempresa.dev").is_ok());
+        assert!(validate_coolify_url("http://127.0.0.1:3000").is_ok());
         for bad in [
-            "http://dokploy.miempresa.dev",
+            "http://coolify.miempresa.dev",
             "http://169.254.169.254/latest/meta-data",
             "https://169.254.169.254/latest",
             "https://[::ffff:169.254.169.254]/latest",
@@ -4233,27 +4348,27 @@ mod tests {
             "https://metadata.google.internal./computeMetadata/v1",
             "file:///etc/passwd",
             "-K /etc/passwd",
-            "https://user:pass@dokploy.dev",
-            "https://dokploy.dev/../secret",
+            "https://user:pass@coolify.dev",
+            "https://coolify.dev/../secret",
         ] {
-            assert!(validate_dokploy_url(bad).is_err(), "debe rechazar {bad}");
+            assert!(validate_coolify_url(bad).is_err(), "debe rechazar {bad}");
         }
-        assert!(validate_dokploy_app_id("app_prod-01.v2").is_ok());
+        assert!(validate_coolify_app_id("app_prod-01.v2").is_ok());
         for bad_id in ["app&admin=1", "app?x=1", "../etc", "app/other", ""] {
-            assert!(validate_dokploy_app_id(bad_id).is_err(), "debe rechazar {bad_id}");
+            assert!(validate_coolify_app_id(bad_id).is_err(), "debe rechazar {bad_id}");
         }
-        assert!(is_forbidden_dokploy_ip("169.254.169.254".parse::<IpAddr>().unwrap(), false));
-        assert!(is_forbidden_dokploy_ip("::ffff:169.254.169.254".parse::<IpAddr>().unwrap(), false));
-        assert!(is_forbidden_dokploy_ip("127.0.0.1".parse::<IpAddr>().unwrap(), false));
-        assert!(!is_forbidden_dokploy_ip("127.0.0.1".parse::<IpAddr>().unwrap(), true));
-        assert!(!is_forbidden_dokploy_ip("93.184.216.34".parse::<IpAddr>().unwrap(), false));
-        let (u, pin) = resolve_and_pin_dokploy_url("http://127.0.0.1:3000/api").unwrap();
+        assert!(is_forbidden_coolify_ip("169.254.169.254".parse::<IpAddr>().unwrap(), false));
+        assert!(is_forbidden_coolify_ip("::ffff:169.254.169.254".parse::<IpAddr>().unwrap(), false));
+        assert!(is_forbidden_coolify_ip("127.0.0.1".parse::<IpAddr>().unwrap(), false));
+        assert!(!is_forbidden_coolify_ip("127.0.0.1".parse::<IpAddr>().unwrap(), true));
+        assert!(!is_forbidden_coolify_ip("93.184.216.34".parse::<IpAddr>().unwrap(), false));
+        let (u, pin) = resolve_and_pin_coolify_url("http://127.0.0.1:3000/api").unwrap();
         assert_eq!(u, "http://127.0.0.1:3000/api");
         assert!(pin.is_none());
     }
 
     #[test]
-    fn env_secret_refs_never_reach_sqlite_or_logs_and_sync_to_dokploy() {
+    fn env_secret_refs_never_reach_sqlite_or_logs_and_sync_to_coolify() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
@@ -4261,9 +4376,9 @@ mod tests {
             let mut buf = [0u8; 4096];
             let n = stream.read(&mut buf).unwrap_or(0);
             let req = String::from_utf8_lossy(&buf[..n]).to_string();
-            assert!(req.contains("POST /api/application.saveEnvironment"), "{req}");
-            assert!(req.contains("NODE_ENV=production"), "{req}");
-            assert!(req.contains("STRIPE_KEY=sk_live_supersecret_42"), "{req}");
+            assert!(req.contains("PATCH /api/v1/applications/"), "{req}");
+            assert!(req.contains(r#""key":"NODE_ENV","value":"production""#), "{req}");
+            assert!(req.contains(r#""key":"STRIPE_KEY","value":"sk_live_supersecret_42""#), "{req}");
             let body = r#"{"ok":true}"#;
             let resp = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -4319,18 +4434,18 @@ mod tests {
         // Verificar que SQLite NO contiene el valor del secreto en ninguna fila.
         let leaked: i64 = conn
             .query_row(
-                "SELECT COUNT(*) FROM dokploy_env_refs WHERE plain_value LIKE '%sk_live_supersecret_42%' OR secret_ref LIKE '%sk_live_supersecret_42%'",
+                "SELECT COUNT(*) FROM coolify_env_refs WHERE plain_value LIKE '%sk_live_supersecret_42%' OR secret_ref LIKE '%sk_live_supersecret_42%'",
                 [],
                 |r| r.get(0),
             )
             .unwrap();
         assert_eq!(leaked, 0);
 
-        let synced = sync_env_to_dokploy(&conn, link.id, None, true).unwrap();
+        let synced = sync_env_to_coolify(&conn, link.id, None, true).unwrap();
         assert_eq!(synced, 2);
 
         // Verificar que el diagnóstico/sanitizador nunca filtra el valor del secreto.
-        let (safe, _) = sanitize_dokploy_text(
+        let (safe, _) = sanitize_coolify_text(
             "Error con sk_live_supersecret_42 y x-api-key: dk-env-token-777",
             &collect_known_secrets_for_redaction(&conn, Some(link.id), None),
             1024,
@@ -4386,9 +4501,9 @@ mod tests {
 
         // Cualquier intento de planificar otro despliegue mientras hay uno incierto debe bloquearse.
         let retry_err = plan_deploy(&conn, link.id, "a1b2c3d", None, None).unwrap_err();
-        assert!(retry_err.starts_with("dokploy_uncertain_reconciliation_required:"), "{retry_err}");
+        assert!(retry_err.starts_with("coolify_uncertain_reconciliation_required:"), "{retry_err}");
 
-        // Reconciliar consultando Dokploy descubre que el despliegue SÍ está en curso (`running`).
+        // Reconciliar consultando Coolify descubre que el despliegue SÍ está en curso (`running`).
         let reconciled = reconcile_uncertain_deployment(&conn, dep.id, Some("dk-tok-rec"), None).unwrap();
         assert_eq!(reconciled.status, "running");
         assert_eq!(reconciled.provider_deployment_id.as_deref(), Some("dep-901"));
@@ -4408,7 +4523,7 @@ mod tests {
         assert!(terminal.detection_latency_ms.unwrap_or(999_999) <= 30_000);
         assert_eq!(terminal.observed_ingress_host.as_deref(), Some("stg.miapp.dev"));
 
-        // Contrato de solo lectura para H4.6 (Cloudflare) devuelve ingress real (no host de API Dokploy).
+        // Contrato de solo lectura para H4.6 (Cloudflare) devuelve ingress real (no host de API Coolify).
         let origin = read_verified_deployment_for_domain(&conn, "/repo/reconcile", dep.id).unwrap();
         assert_eq!(origin.target_host, "stg.miapp.dev");
         assert_eq!(origin.revision_sha, "a1b2c3d");
@@ -4418,7 +4533,7 @@ mod tests {
         // Contrato H4.6 rechaza proyecto distinto.
         assert!(read_verified_deployment_for_domain(&conn, "/repo/otro", dep.id)
             .unwrap_err()
-            .starts_with("dokploy_project_mismatch:"));
+            .starts_with("coolify_project_mismatch:"));
 
         server.join().unwrap();
     }
@@ -4429,34 +4544,34 @@ mod tests {
         let link = save_link(
             &conn,
             "/repo/cf",
-            sample_link_input("/repo/cf", "staging", "app-cf-1", "https://panel.dokploy.internal"),
+            sample_link_input("/repo/cf", "staging", "app-cf-1", "https://panel.coolify.internal"),
         )
         .unwrap();
         let dep = plan_deploy(&conn, link.id, "beef123", None, None).unwrap();
         // Aún no verificado -> bloqueado.
         assert!(read_verified_deployment_for_domain(&conn, "/repo/cf", dep.id)
             .unwrap_err()
-            .starts_with("dokploy_deployment_not_verified:"));
+            .starts_with("coolify_deployment_not_verified:"));
 
         // Verificado pero sin health_checked_at -> bloqueado.
-        conn.execute("UPDATE dokploy_deployments SET status = 'verified' WHERE id = ?1", [dep.id]).unwrap();
+        conn.execute("UPDATE coolify_deployments SET status = 'verified' WHERE id = ?1", [dep.id]).unwrap();
         assert!(read_verified_deployment_for_domain(&conn, "/repo/cf", dep.id)
             .unwrap_err()
-            .starts_with("dokploy_health_check_missing:"));
+            .starts_with("coolify_health_check_missing:"));
 
         // Con health_checked_at pero sin ingress real (solo host de API) -> bloqueado!
         conn.execute(
-            "UPDATE dokploy_deployments SET health_checked_at = 1730000000, observed_ingress_host = 'panel.dokploy.internal' WHERE id = ?1",
+            "UPDATE coolify_deployments SET health_checked_at = 1730000000, observed_ingress_host = 'panel.coolify.internal' WHERE id = ?1",
             [dep.id],
         )
         .unwrap();
         assert!(read_verified_deployment_for_domain(&conn, "/repo/cf", dep.id)
             .unwrap_err()
-            .starts_with("dokploy_invalid_target_host:"));
+            .starts_with("coolify_invalid_target_host:"));
 
         // Con ingress real -> admitido!
         conn.execute(
-            "UPDATE dokploy_deployments SET observed_ingress_host = 'app.staging.example.com' WHERE id = ?1",
+            "UPDATE coolify_deployments SET observed_ingress_host = 'app.staging.example.com' WHERE id = ?1",
             [dep.id],
         )
         .unwrap();
@@ -4486,13 +4601,13 @@ mod tests {
         };
         assert!(plan_coordinated_deploy(&mut conn, stg.id, "111aaaa", None, None, &red_ci)
             .unwrap_err()
-            .starts_with("dokploy_ci_not_green:"));
+            .starts_with("coolify_ci_not_green:"));
 
         // CI verde para otro SHA bloquea despliegue.
         let wrong_sha = DeliveryCoordinationInput { ci_green: true, ci_sha: "999bbbb".into(), ..red_ci.clone() };
         assert!(plan_coordinated_deploy(&mut conn, stg.id, "111aaaa", None, None, &wrong_sha)
             .unwrap_err()
-            .starts_with("dokploy_ci_sha_mismatch:"));
+            .starts_with("coolify_ci_sha_mismatch:"));
 
         // CI verde + SHA exacto -> reserva presupuesto en automation_actions.
         let ok_ci = DeliveryCoordinationInput { ci_green: true, ci_sha: "111aaaa".into(), ..red_ci.clone() };
@@ -4510,7 +4625,7 @@ mod tests {
             sample_link_input("/repo/coord", "production", "app-prod-coord", "https://panel.example.com"),
         )
         .unwrap();
-        let prod_grant = grant_dokploy_approval(&conn, prod.id, "deploy", "111aaaa", 60).unwrap();
+        let prod_grant = grant_coolify_approval(&conn, prod.id, "deploy", "111aaaa", 60).unwrap();
         let prod_no_qa = DeliveryCoordinationInput {
             ci_green: true,
             ci_sha: "111aaaa".into(),
@@ -4523,7 +4638,7 @@ mod tests {
         };
         assert!(plan_coordinated_deploy(&mut conn, prod.id, "111aaaa", None, Some(&prod_grant.token), &prod_no_qa)
             .unwrap_err()
-            .starts_with("dokploy_qa_smoke_required:"));
+            .starts_with("coolify_qa_smoke_required:"));
 
         // Kill-switch / revoke_and_stop cancela pendientes y bloquea nuevas operaciones.
         let cancelled = revoke_and_stop(&conn, "emergencia").unwrap();
@@ -4549,7 +4664,7 @@ mod tests {
                 let n = stream.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]).to_string();
                 if idx == 1 {
-                    assert!(req.contains("POST /api/rollback.rollback"), "{req}");
+                    assert!(req.contains("POST /api/v1/applications/") && req.contains("/rollback"), "{req}");
                     assert!(req.contains(r#""rollbackId":"rb-42""#), "{req}");
                 }
                 let resp = format!(
@@ -4572,7 +4687,7 @@ mod tests {
         assert_eq!(candidates.len(), 1);
         assert_eq!(candidates[0].rollback_id, "rb-42");
 
-        let grant = grant_dokploy_approval(&conn, link.id, "rollback", "deadbeef", 60).unwrap();
+        let grant = grant_coolify_approval(&conn, link.id, "rollback", "deadbeef", 60).unwrap();
         let rb = plan_rollback_with_id(&conn, link.id, "deadbeef", Some("rb-42"), Some(&grant.token), false).unwrap();
         let exec = execute_deployment_via_api(&conn, rb.id, "dk-rb-tok").unwrap();
         assert_eq!(exec.status, "running");
@@ -4627,7 +4742,7 @@ mod tests {
         .unwrap();
         let tested = test_instance_connection(&conn, &inst.instance_id).unwrap();
         assert_eq!(tested.status, "connected");
-        assert_eq!(tested.dokploy_version.as_deref(), Some("v0.21.4"));
+        assert_eq!(tested.coolify_version.as_deref(), Some("v0.21.4"));
 
         let services = discover_projects_and_services(&conn, &inst.instance_id).unwrap();
         assert_eq!(services.len(), 2);
@@ -4638,7 +4753,7 @@ mod tests {
 
         // 401 controlado y degradación limpia.
         let err_401 = test_instance_connection(&conn, &inst.instance_id).unwrap_err();
-        assert!(err_401.starts_with("dokploy_auth_unauthorized"), "{err_401}");
+        assert!(err_401.starts_with("coolify_auth_unauthorized"), "{err_401}");
         assert_eq!(read_instance(&conn, &inst.instance_id).unwrap().status, "degraded");
 
         server.join().unwrap();
@@ -4650,7 +4765,7 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         let server = std::thread::spawn(move || {
             let responses = [
-                // 0: health_check -> settings.getDokployVersion
+                // 0: health_check -> settings.getCoolifyVersion
                 ("HTTP/1.1 200 OK", r#""v0.21.4""#),
                 // 1: execute -> application.deploy
                 ("HTTP/1.1 200 OK", r#"{"deploymentId":"dep-cap-1"}"#),
@@ -4671,8 +4786,8 @@ mod tests {
             }
         });
 
-        assert!(crate::integrations::registry().any(|c| c.id() == "dokploy"));
-        assert!(CAPABILITY.capabilities().iter().any(|op| op.id == "dokploy.deploy_staging"));
+        assert!(crate::integrations::registry().any(|c| c.id() == "coolify"));
+        assert!(CAPABILITY.capabilities().iter().any(|op| op.id == "coolify.deploy_staging"));
 
         let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
         let db_mutex = std::sync::Mutex::new(conn);
@@ -4704,10 +4819,10 @@ mod tests {
         // Sin reserva válida en `automation_actions`, `execute` debe fallar antes de tocar el destino.
         let invalid_call = Invocation {
             action_id: 999_999,
-            operation: "dokploy.deploy_staging",
+            operation: "coolify.deploy_staging",
             project: "/repo/cap",
             encargo_id: 7,
-            target: "dokploy:staging:app-cap-1",
+            target: "coolify:staging:app-cap-1",
             head_sha: Some("cafe123"),
             idempotency_key: "idem-cap-1",
             input: &input_json,
@@ -4725,8 +4840,8 @@ mod tests {
                         objective: Some("Deploy staging".into()),
                         policy: Some("auto_staging".into()),
                         kind: "staging_deploy".into(),
-                        provider: "dokploy".into(),
-                        target_key: "dokploy:staging:app-cap-1".into(),
+                        provider: "coolify".into(),
+                        target_key: "coolify:staging:app-cap-1".into(),
                         head_sha: Some("cafe123".into()),
                         intent_json: input_json.to_string(),
                     },
@@ -4734,7 +4849,7 @@ mod tests {
                 )?;
                 c.execute(
                     "UPDATE automation_actions
-                     SET status = 'running', encargo_id = 7, operation = 'dokploy.deploy_staging', idempotency_key = 'idem-cap-1'
+                     SET status = 'running', encargo_id = 7, operation = 'coolify.deploy_staging', idempotency_key = 'idem-cap-1'
                      WHERE id = ?1",
                     [act.id],
                 )
@@ -4745,10 +4860,10 @@ mod tests {
 
         let call = Invocation {
             action_id: reserved_id,
-            operation: "dokploy.deploy_staging",
+            operation: "coolify.deploy_staging",
             project: "/repo/cap",
             encargo_id: 7,
-            target: "dokploy:staging:app-cap-1",
+            target: "coolify:staging:app-cap-1",
             head_sha: Some("cafe123"),
             idempotency_key: "idem-cap-1",
             input: &input_json,
@@ -4809,13 +4924,13 @@ mod tests {
         assert!(!snap.sanitized_logs.contains("IGNORE PREVIOUS"));
         assert!(snap.sanitized_logs.contains("[REDACTED]"));
 
-        // Cancelar despliegue `running`: si Dokploy devuelve 500, permanece `running`.
+        // Cancelar despliegue `running`: si Coolify devuelve 500, permanece `running`.
         let dep = plan_deploy(&conn, link.id, "f00ba12", None, None).unwrap();
-        conn.execute("UPDATE dokploy_deployments SET status = 'running' WHERE id = ?1", [dep.id]).unwrap();
+        conn.execute("UPDATE coolify_deployments SET status = 'running' WHERE id = ?1", [dep.id]).unwrap();
         assert!(cancel_deployment(&conn, dep.id, Some("dk-log-tok")).is_err());
         assert_eq!(read_deployment(&conn, dep.id).unwrap().status, "running");
 
-        // Cuando Dokploy confirma 200, pasa a `cancelled`.
+        // Cuando Coolify confirma 200, pasa a `cancelled`.
         let cancelled = cancel_deployment(&conn, dep.id, Some("dk-log-tok")).unwrap();
         assert_eq!(cancelled.status, "cancelled");
 
@@ -4850,8 +4965,8 @@ mod tests {
                     objective: Some("Deploy staging".into()),
                     policy: Some("auto_staging".into()),
                     kind: "staging_deploy".into(),
-                    provider: "dokploy".into(),
-                    target_key: "dokploy:staging:app-reg-1".into(),
+                    provider: "coolify".into(),
+                    target_key: "coolify:staging:app-reg-1".into(),
                     head_sha: Some(sha.clone()),
                     intent_json: "{}".into(),
                 },
@@ -4862,7 +4977,7 @@ mod tests {
 
             let dep = plan_deploy(&conn, link.id, &sha, None, None).unwrap();
             conn.execute(
-                "UPDATE dokploy_deployments SET status = 'running', automation_action_id = ?2 WHERE id = ?1",
+                "UPDATE coolify_deployments SET status = 'running', automation_action_id = ?2 WHERE id = ?1",
                 params![dep.id, act.id],
             )
             .unwrap();
@@ -4879,27 +4994,27 @@ mod tests {
             // Mientras exista un despliegue `uncertain`, plan_deploy debe bloquear cualquier nuevo intento.
             let retry = plan_deploy(&conn, link.id, &format!("b000000{idx}"), None, None);
             assert!(
-                matches!(retry, Err(ref m) if m.contains("dokploy_uncertain_reconciliation_required")),
+                matches!(retry, Err(ref m) if m.contains("coolify_uncertain_reconciliation_required")),
                 "esperado bloqueo uncertain, obtenido: {retry:?}"
             );
 
             // Limpia para la siguiente iteración del bucle (reconcilia tanto el despliegue como automation).
             automation::reconcile_action(&conn, act.id, "failed", Some("reconciliado en test")).unwrap();
-            conn.execute("UPDATE dokploy_deployments SET status = 'failed' WHERE id = ?1", [dep.id]).unwrap();
+            conn.execute("UPDATE coolify_deployments SET status = 'failed' WHERE id = ?1", [dep.id]).unwrap();
         }
 
         // 2. HTTP 400 (rechazo definitivo) sí marca `failed`.
         let dep_400 = plan_deploy(&conn, link.id, "c0000001", None, None).unwrap();
-        conn.execute("UPDATE dokploy_deployments SET status = 'running' WHERE id = ?1", [dep_400.id]).unwrap();
+        conn.execute("UPDATE coolify_deployments SET status = 'running' WHERE id = ?1", [dep_400.id]).unwrap();
         let dep_400_snap = read_deployment(&conn, dep_400.id).unwrap();
         assert!(settle_execute_http_response(&conn, dep_400.id, &dep_400_snap, &[], Ok((400, "bad request".into()))).is_err());
         assert_eq!(read_deployment(&conn, dep_400.id).unwrap().status, "failed");
 
-        // 3. DokployCapability::execute con despliegue ya `verified` devuelve Succeeded sin tocar red.
+        // 3. CoolifyCapability::execute con despliegue ya `verified` devuelve Succeeded sin tocar red.
         let sha_done = "d0000001";
         let dep_done = plan_deploy(&conn, link.id, sha_done, None, None).unwrap();
         conn.execute(
-            "UPDATE dokploy_deployments SET status = 'verified', health_checked_at = 1700000000 WHERE id = ?1",
+            "UPDATE coolify_deployments SET status = 'verified', health_checked_at = 1700000000 WHERE id = ?1",
             [dep_done.id],
         )
         .unwrap();
@@ -4912,8 +5027,8 @@ mod tests {
                 objective: Some("Deploy staging".into()),
                 policy: Some("auto_staging".into()),
                 kind: "staging_deploy".into(),
-                provider: "dokploy".into(),
-                target_key: "dokploy:staging:app-reg-1".into(),
+                provider: "coolify".into(),
+                target_key: "coolify:staging:app-reg-1".into(),
                 head_sha: Some(sha_done.into()),
                 intent_json: input_json.to_string(),
             },
@@ -4921,7 +5036,7 @@ mod tests {
         )
         .unwrap();
         conn.execute(
-            "UPDATE automation_actions SET status = 'running', encargo_id = 9, operation = 'dokploy.deploy_staging', idempotency_key = 'idem-done' WHERE id = ?1",
+            "UPDATE automation_actions SET status = 'running', encargo_id = 9, operation = 'coolify.deploy_staging', idempotency_key = 'idem-done' WHERE id = ?1",
             [act_done.id],
         )
         .unwrap();
@@ -4930,10 +5045,10 @@ mod tests {
         let ctx = Context::new(&db_mutex, None);
         let call_done = Invocation {
             action_id: act_done.id,
-            operation: "dokploy.deploy_staging",
+            operation: "coolify.deploy_staging",
             project: "/repo/reg",
             encargo_id: 9,
-            target: "dokploy:staging:app-reg-1",
+            target: "coolify:staging:app-reg-1",
             head_sha: Some(sha_done),
             idempotency_key: "idem-done",
             input: &input_json,

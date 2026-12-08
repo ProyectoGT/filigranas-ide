@@ -144,7 +144,7 @@ pub struct Plan {
 /// Rutas cuyo cambio eleva el riesgo de forma determinista (`AE-03`).
 const RIESGO_ALTO: [&str; 12] = ["autoapprove", "sandbox", "approval", "permission", "permiso", "auth", "db.rs",
     "migrat", "schema", "handoff_tx", "writer_lease", ".github/workflows"];
-const RIESGO_CRITICO: [&str; 7] = [".env", "secret", "credential", "keychain", "deploy", "dokploy", "release"];
+const RIESGO_CRITICO: [&str; 7] = [".env", "secret", "credential", "keychain", "deploy", "coolify", "release"];
 
 /// Riesgo efectivo: el mayor entre el percibido y el calculado. Nunca lo rebaja (`AE-T04`).
 pub fn riesgo_efectivo(i: &Intencion) -> (Riesgo, Vec<String>) {

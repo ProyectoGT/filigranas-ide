@@ -13,8 +13,8 @@ use crate::{db, err, CmdResult};
 const STATUS_KEY: &str = "credentials.legacy_status";
 /// La base viva se compactó después de retirar credenciales: sin restos en páginas libres.
 const CLEAN_KEY: &str = "credentials.live_clean";
-const KEYS: &str = "(key IN ('dokploy.api_token','dokploy_api_token','dokploy.token','cloudflare.api_token')
-    OR key GLOB 'dokploy.token.*') AND trim(value) <> ''";
+const KEYS: &str = "(key IN ('coolify.api_token','coolify_api_token','coolify.token','cloudflare.api_token')
+    OR key GLOB 'coolify.token.*') AND trim(value) <> ''";
 
 /// Conexión cuyo token estuvo en claro: hay que rotarlo. Nunca incluye el valor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,8 +65,8 @@ fn find(conn: &Connection) -> CmdResult<Vec<Found>> {
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(err)?;
     rows.map(|row| {
         let (key, value) = row.map_err(err)?;
-        let connection = key.strip_prefix("dokploy.token.").filter(|s| !s.trim().is_empty()).unwrap_or("default").to_owned();
-        let (integration, name) = if key.starts_with("cloudflare") { ("cloudflare", connection.clone()) } else { ("dokploy", format!("inst-{connection}")) };
+        let connection = key.strip_prefix("coolify.token.").filter(|s| !s.trim().is_empty()).unwrap_or("default").to_owned();
+        let (integration, name) = if key.starts_with("cloudflare") { ("cloudflare", connection.clone()) } else { ("coolify", format!("inst-{connection}")) };
         Ok(Found { key, integration, connection, name, value })
     })
     .collect()
@@ -267,11 +267,11 @@ pub(crate) mod tests {
         let path = dir.join("filigranas.db");
         let conn = db::open(&path).unwrap();
         let long = format!("cf-{}", "x7".repeat(600));
-        for (k, v) in [("dokploy.api_token", "dk-old-token-111"), ("dokploy.token.eu", "dk-eu-token-222"), ("cloudflare.api_token", &long), ("ui.theme", "negro")] {
+        for (k, v) in [("coolify.api_token", "dk-old-token-111"), ("coolify.token.eu", "dk-eu-token-222"), ("cloudflare.api_token", &long), ("ui.theme", "negro")] {
             db::set_setting(&conn, k, v).unwrap();
         }
         for label in ["pre-v2", "pre-v8"] { db::backup_database_snapshot(&conn, &path, label).unwrap(); }
-        db::set_setting(&conn, "dokploy.api_token", "dk-live-token-333").unwrap();
+        db::set_setting(&conn, "coolify.api_token", "dk-live-token-333").unwrap();
         let copies = || -> Vec<PathBuf> {
             let mut v: Vec<_> = std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.to_string_lossy().contains(".pre-")).collect();
             v.sort(); v
@@ -285,7 +285,7 @@ pub(crate) mod tests {
             flag.set(true);
             assert_eq!(protect_with(&conn, &path, &vault).unwrap().pending.len(), 3);
             assert_eq!(copies().iter().map(|p| std::fs::read(p).unwrap()).collect::<Vec<_>>(), before);
-            assert_eq!(db::get_setting(&conn, "dokploy.api_token").unwrap().as_deref(), Some("dk-live-token-333"));
+            assert_eq!(db::get_setting(&conn, "coolify.api_token").unwrap().as_deref(), Some("dk-live-token-333"));
             flag.set(false);
         }
         // Una copia con WAL pendiente no se toca.
@@ -297,9 +297,9 @@ pub(crate) mod tests {
 
         let status = protect_with(&conn, &path, &vault).unwrap();
         assert!(status.pending.is_empty(), "{:?}", status.pending);
-        assert_eq!(vault.value("dokploy/inst-default").as_deref(), Some("dk-live-token-333"));
+        assert_eq!(vault.value("coolify/inst-default").as_deref(), Some("dk-live-token-333"));
         let old = status.affected.iter().find(|a| !a.current).unwrap();
-        assert_eq!(vault.value(&format!("dokploy/{}", old.stored_as)).as_deref(), Some("dk-old-token-111"));
+        assert_eq!(vault.value(&format!("coolify/{}", old.stored_as)).as_deref(), Some("dk-old-token-111"));
         assert_eq!(old.found_in.len(), 2);
         assert_eq!(status.affected.len(), 4);
 
