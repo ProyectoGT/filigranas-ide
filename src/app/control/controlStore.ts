@@ -1,6 +1,5 @@
 // Estado reactivo y conexión IPC de la superficie de control H4.9.
 // Propietario aislado en `src/app/control/` para no colisionar con `src/app/store.ts` (PR #148).
-import { invoke } from '@tauri-apps/api/core';
 import { createStore } from 'solid-js/store';
 import {
   automation,
@@ -10,6 +9,7 @@ import {
   integrations,
   jevMando,
   qaPolicy,
+  type EncargoListItem,
   type GlobalAutomationStatus,
   type IntegrationStep,
   type IntegrationView,
@@ -123,11 +123,35 @@ function isDisconnectedError(err: TypedAppError): boolean {
   );
 }
 
-async function tryOptionalInvoke<T>(cmd: string, args: Record<string, unknown>): Promise<{ supported: true; data: T } | { supported: false; error: TypedAppError }> {
-  const res = await safeIpc(() => invoke<T>(cmd, args));
-  if (res.ok) return { supported: true, data: res.data };
-  if (isCommandMissingError(res.error)) return { supported: false, error: res.error };
-  return { supported: false, error: res.error };
+function mapEncargoListItems(
+  items: EncargoListItem[],
+  autoStatus: GlobalAutomationStatus,
+): ControlEncargoItem[] {
+  const rootsByEncargo = new Map<number, GlobalAutomationStatus['roots'][number]>();
+  for (const r of autoStatus.roots) {
+    const m = /^encargo:(\d+)$/.exec(r.incidentKey);
+    if (m) rootsByEncargo.set(Number(m[1]), r);
+  }
+  return items.map((e) => {
+    const root = rootsByEncargo.get(e.id);
+    const isBlocked = e.admissionStatus.startsWith('blocked_') || e.status === 'blocked';
+    return {
+      id: e.id,
+      taskId: e.taskId,
+      role: e.role,
+      recipe: e.recipe,
+      status: e.status,
+      admissionStatus: e.admissionStatus,
+      riskProfile: e.riskProfile,
+      isolationMode: e.isolationMode,
+      userInstruction: e.userInstruction,
+      baseSha: e.baseSha ?? '',
+      blockReason: isBlocked && e.admissionReason ? e.admissionReason : null,
+      repairsUsed: root?.repairsUsed ?? 0,
+      stagingDeploysUsed: root?.stagingDeploysUsed ?? 0,
+      createdAt: e.createdAt,
+    };
+  });
 }
 
 async function loadJourneyForEncargo(project: string, encargoId: number): Promise<void> {
@@ -287,14 +311,12 @@ export const controlActions = {
       return;
     }
 
-    const [intRes, supRes, jevRes, optActions, optEncargos] = await Promise.all([
+    const [intRes, supRes, jevRes, actRes, encRes] = await Promise.all([
       safeIpc(() => integrations.status(project)),
       safeIpc(() => h3Admission.supervisionSnapshot(project)),
       safeIpc(() => jevMando.estado(project)),
-      tryOptionalInvoke<
-        Array<ControlActionItem & { encargoId?: number | null; operation?: string | null; needsApproval?: boolean }>
-      >('integrations_actions', { project }),
-      tryOptionalInvoke<ControlEncargoItem[]>('h3_encargos_list', { project }),
+      safeIpc(() => integrations.actions(project)),
+      safeIpc(() => integrations.encargos(project)),
     ]);
 
     if (seq !== refreshSeq) return;
@@ -304,13 +326,13 @@ export const controlActions = {
     const sup = supRes.ok ? supRes.data : null;
     const jev = jevRes.ok ? jevRes.data : null;
 
-    backendListsActions = optActions.supported;
-    const actions = optActions.supported
-      ? optActions.data.map((a) => enrichActionItem(a, caps))
+    backendListsActions = actRes.ok;
+    const actions = actRes.ok
+      ? actRes.data.map((a) => enrichActionItem(a as ControlActionItem, caps))
       : [];
 
-    const encargos = optEncargos.supported
-      ? optEncargos.data
+    const encargos = encRes.ok
+      ? mapEncargoListItems(encRes.data, autoStatus)
       : deriveEncargosFallback(sup, autoStatus);
 
     const nextSelected =
@@ -360,22 +382,15 @@ export const controlActions = {
       error: null,
     });
 
-    // Intenta el comando estructurado (si H4.7 ya lo publicó) y, si no existe, usa `automation_set_global_paused`.
-    const structured = await tryOptionalInvoke<{ paused: boolean; results: StopResultPayload[] }>(
-      'automation_kill_switch',
-      { paused: true },
-    );
+    const ksRes = await safeIpc(() => integrations.killSwitch(true));
 
     let stopError: string | null = null;
     let structuredResults: StopResultPayload[] | null = null;
 
-    if (structured.supported) {
-      structuredResults = structured.data.results;
+    if (ksRes.ok) {
+      structuredResults = ksRes.data.results;
     } else {
-      const pauseRes = await safeIpc(() => automation.setGlobalPaused(true));
-      if (!pauseRes.ok) {
-        stopError = pauseRes.error.message;
-      }
+      stopError = ksRes.error.message;
     }
 
     // Siempre releer el estado persistido real del backend tras el intento de parada.
