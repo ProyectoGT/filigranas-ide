@@ -10,6 +10,7 @@ import { CIcon } from '../ui/Icon';
 import { Mark } from './Sidebar';
 import { PERMISSION_KEYS } from '../../permissionKeys';
 import { foreignDialogOwnsKeys } from '../../shortcutScope';
+import { appActions, appState } from '../../app/store';
 
 export { Mark };
 
@@ -63,7 +64,10 @@ export function Workspace(p: { app: App; compact: boolean }) {
   let shown = '';
   createEffect(on(() => [a.sessionId(), a.messages().length, a.streams[a.sessionId()!]?.text], () => queueMicrotask(() => {
     const near = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 280;
-    if (a.sessionId() !== shown || near) scroller.scrollTop = scroller.scrollHeight;
+    // Al volver a una conversación se recupera donde la dejaste; -1 o nada = pegada al final.
+    const saved = a.real && a.sessionId() !== shown ? appState.scrollBySession[a.sessionId()!] : undefined;
+    if (saved !== undefined && saved >= 0) scroller.scrollTop = saved;
+    else if (a.sessionId() !== shown || near) scroller.scrollTop = scroller.scrollHeight;
     shown = a.sessionId()!; measure();
   })));
   onMount(() => {
@@ -123,7 +127,7 @@ export function Workspace(p: { app: App; compact: boolean }) {
       </Show>
       <div class="ws-main">
         <div class="reading">
-          <div class="scroll" ref={scroller} onScroll={measure}>
+          <div class="scroll" ref={scroller} onScroll={() => { measure(); if (a.real && a.sessionId()) appActions.setScrollPosition(a.sessionId()!, scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40 ? -1 : scroller.scrollTop); }}>
             <div class="column">
               <Show when={a.session()} fallback={<div class="empty-state"><p class="serif">Ninguna conversación abierta</p><span>Elige una sesión arriba o empieza una nueva.</span></div>}>
                 <div class="session-head">
