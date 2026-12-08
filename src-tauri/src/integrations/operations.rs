@@ -212,7 +212,7 @@ pub fn request(ctx: &Context, caps: &Capabilities, project: &str, mut p: Proposa
                 incident_key: incident(p.encargo_id),
                 objective: Some(format!("Encargo #{}", p.encargo_id)),
                 policy: Some("auto_bounded".into()),
-                kind: if op.id == "dokploy.deploy_staging" { "staging_deploy" } else { "external_mutation" }.into(),
+                kind: if op.id == "coolify.deploy_staging" { "staging_deploy" } else { "external_mutation" }.into(),
                 provider: cap.id().into(),
                 target_key: p.target.trim().into(),
                 head_sha: p.head_sha.clone(),
@@ -342,9 +342,9 @@ pub fn validate_action_plan(
         || matches!(
             operation,
             "cloudflare.apply_dns"
-                | "dokploy.deploy_staging"
-                | "dokploy.deploy_production"
-                | "dokploy.rollback"
+                | "coolify.deploy_staging"
+                | "coolify.deploy_production"
+                | "coolify.rollback"
                 | "github.pr.create"
                 | "github.pr.merge"
                 | "sandbox.remove"
@@ -380,18 +380,18 @@ pub fn validate_action_plan(
                 return Err("integration_plan_incomplete: cloudflare.apply_dns exige planId o planHash".into());
             }
         }
-        "dokploy.deploy_staging" | "dokploy.deploy_production" | "dokploy.rollback" => {
+        "coolify.deploy_staging" | "coolify.deploy_production" | "coolify.rollback" => {
             if !matches!(env.as_deref(), Some("staging" | "production")) {
-                return Err("integration_environment_unclassified: despliegue Dokploy exige entorno clasificado (staging o production)".into());
+                return Err("integration_environment_unclassified: despliegue Coolify exige entorno clasificado (staging o production)".into());
             }
             let has_service = non_empty_str(obj, &["appId", "serviceId", "linkId"]).is_some()
                 || obj.get("linkId").and_then(|v| v.as_i64()).is_some()
                 || target.split(':').nth(2).is_some_and(|s| !s.trim().is_empty());
             if !has_service {
-                return Err("integration_plan_incomplete: despliegue Dokploy exige identificador de servicio (appId/linkId)".into());
+                return Err("integration_plan_incomplete: despliegue Coolify exige identificador de servicio (appId/linkId)".into());
             }
             if !head_sha.is_some_and(|h| h.len() == 40 && h.bytes().all(|b| b.is_ascii_hexdigit())) {
-                return Err("integration_plan_incomplete: despliegue Dokploy exige head_sha completo de 40 caracteres".into());
+                return Err("integration_plan_incomplete: despliegue Coolify exige head_sha completo de 40 caracteres".into());
             }
         }
         _ => {
@@ -471,7 +471,7 @@ fn settle(conn: &Connection, project: &str, s: &Stored, effect: Effect, outcome:
     } else {
         automation::reconcile_action(conn, s.action.id, status, Some(&observed))?
     };
-    let stage = if matches!(s.action.provider.as_str(), "dokploy" | "cloudflare") { "entrega" } else { "evidencias" };
+    let stage = if matches!(s.action.provider.as_str(), "coolify" | "cloudflare") { "entrega" } else { "evidencias" };
     admission::record_stage_event(conn, s.encargo_id, project, stage, &action.status, &format!("{} · acción #{}", s.operation, action.id), "operator")
         .map_err(err)?;
     Ok(action)

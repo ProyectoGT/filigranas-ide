@@ -1,10 +1,10 @@
 // Ajustes reales de conexiones y seguridad (porta NextConnectionsPanel al vocabulario
-// `set-row` de Next): Dokploy, Cloudflare, Remote, Seguridad y preferencias del núcleo.
+// `set-row` de Next): Coolify, Cloudflare, Remote, Seguridad y preferencias del núcleo.
 // Los tokens sólo viajan al llavero y se borran del formulario en cuanto se envían.
 import { For, Show, createSignal, onMount } from 'solid-js';
 import {
-  cloudflare, dokploy, legacyCredentials, remotePairing, sandboxes,
-  type DiscoveredDokployService, type DokployInstance, type LegacyCredentialsStatus,
+  cloudflare, coolify, legacyCredentials, remotePairing, sandboxes,
+  type DiscoveredCoolifyService, type CoolifyInstance, type LegacyCredentialsStatus,
   type RemoteDevice, type RemoteServerStatus, type SandboxDiagnostics,
 } from '../../ipc';
 import { safeIpc } from '../../app/ipcTyped';
@@ -14,8 +14,8 @@ import { controlActions } from '../../app/control/controlStore';
 const toast = (ok: boolean, m: string) => appActions.pushToast(m, ok ? 'ok' : 'error');
 
 export function RealConexiones() {
-  const [inst, setInst] = createSignal<DokployInstance[]>([]);
-  const [svc, setSvc] = createSignal<Record<string, DiscoveredDokployService[]>>({});
+  const [inst, setInst] = createSignal<CoolifyInstance[]>([]);
+  const [svc, setSvc] = createSignal<Record<string, DiscoveredCoolifyService[]>>({});
   const [dkName, setDkName] = createSignal('staging');
   const [dkUrl, setDkUrl] = createSignal('');
   const [dkToken, setDkToken] = createSignal('');
@@ -26,7 +26,7 @@ export function RealConexiones() {
   const [invite, setInvite] = createSignal<string | null>(null);
 
   const refresh = async () => {
-    const [d, r, s] = await Promise.all([safeIpc(() => dokploy.listInstances()), safeIpc(() => remotePairing.listDevices()), safeIpc(() => remotePairing.serverStatus())]);
+    const [d, r, s] = await Promise.all([safeIpc(() => coolify.listInstances()), safeIpc(() => remotePairing.listDevices()), safeIpc(() => remotePairing.serverStatus())]);
     if (d.ok) setInst(d.data);
     if (r.ok) setDevices(r.data);
     if (s.ok) setServer(s.data);
@@ -37,7 +37,7 @@ export function RealConexiones() {
     e.preventDefault();
     const url = dkUrl().trim(), token = dkToken().trim();
     if (!url || !token) return;
-    const res = await safeIpc(() => dokploy.saveInstance({ name: dkName().trim() || 'dokploy', endpointUrl: url, apiToken: token }));
+    const res = await safeIpc(() => coolify.saveInstance({ name: dkName().trim() || 'coolify', endpointUrl: url, apiToken: token }));
     setDkToken('');
     if (res.ok) { setDkUrl(''); await refresh(); toast(true, `Instancia ${res.data.name} guardada en el llavero`); } else toast(false, res.error.message);
   };
@@ -52,14 +52,14 @@ export function RealConexiones() {
 
   return (
     <>
-      <h3 class="set-sub">Dokploy</h3>
+      <h3 class="set-sub">Coolify</h3>
       <div class="set-rows">
-        <For each={inst()} fallback={<p class="quiet">Sin instancias de Dokploy.</p>}>{i => (
+        <For each={inst()} fallback={<p class="quiet">Sin instancias de Coolify.</p>}>{i => (
           <>
             <div class="set-row"><div><b>{i.name}</b><span class="mono">{i.endpointUrl}</span><Show when={i.lastError}><span class="bad">{i.lastError}</span></Show></div><span class="grow" />
-              <em>{i.status}{i.dokployVersion ? ' · ' + i.dokployVersion : ''}</em>
-              <button class="btn quiet" onClick={async () => { const r = await safeIpc(() => dokploy.testInstance(i.instanceId)); toast(r.ok, r.ok ? `${i.name}: ${r.data.status}` : r.error.message); void refresh(); }}>Probar</button>
-              <button class="btn quiet" onClick={async () => { const r = await safeIpc(() => dokploy.discoverServices(i.instanceId)); if (r.ok) setSvc(m => ({ ...m, [i.instanceId]: r.data })); else toast(false, r.error.message); }}>Descubrir</button>
+              <em>{i.status}{i.coolifyVersion ? ' · ' + i.coolifyVersion : ''}</em>
+              <button class="btn quiet" onClick={async () => { const r = await safeIpc(() => coolify.testInstance(i.instanceId)); toast(r.ok, r.ok ? `${i.name}: ${r.data.status}` : r.error.message); void refresh(); }}>Probar</button>
+              <button class="btn quiet" onClick={async () => { const r = await safeIpc(() => coolify.discoverServices(i.instanceId)); if (r.ok) setSvc(m => ({ ...m, [i.instanceId]: r.data })); else toast(false, r.error.message); }}>Descubrir</button>
             </div>
             <For each={svc()[i.instanceId] ?? []}>{x => (
               <div class="set-row sub"><div><b>{x.projectName} · {x.serviceName}</b><span>{x.environmentName} · {x.serviceKind}{x.branch ? ' · ' + x.branch : ''}{x.domains.length ? ' · ' + x.domains.join(', ') : ''}</span></div><span class="grow" /><em>{x.status}{x.autoDeploy ? ' · auto' : ''}</em></div>
@@ -68,7 +68,7 @@ export function RealConexiones() {
         )}</For>
         <form class="set-row form" onSubmit={saveDk}>
           <input aria-label="Nombre de la instancia" value={dkName()} onInput={e => setDkName(e.currentTarget.value)} />
-          <input aria-label="URL de Dokploy" placeholder="https://dokploy…" value={dkUrl()} onInput={e => setDkUrl(e.currentTarget.value)} />
+          <input aria-label="URL de Coolify" placeholder="https://coolify…" value={dkUrl()} onInput={e => setDkUrl(e.currentTarget.value)} />
           <input aria-label="Token de API" type="password" autocomplete="off" placeholder="Token (sólo al llavero)" value={dkToken()} onInput={e => setDkToken(e.currentTarget.value)} />
           <button class="btn solid" type="submit">Guardar</button>
         </form>

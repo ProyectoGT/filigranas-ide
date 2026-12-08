@@ -145,8 +145,8 @@ fn capture_snapshot(conn: &Connection) -> ProfileSnapshot {
         "session_permission_modes",
         "automation_roots",
         "automation_actions",
-        "dokploy_links",
-        "dokploy_approvals",
+        "coolify_links",
+        "coolify_approvals",
         "qa_sessions",
         "qa_mutation_approvals",
         "remote_invites",
@@ -175,8 +175,8 @@ fn capture_snapshot(conn: &Connection) -> ProfileSnapshot {
 
     let settings_hash = hash_query(
         "SELECT key || '=' || value FROM settings
-         WHERE key NOT IN ('dokploy.api_token', 'dokploy_api_token', 'dokploy.token', 'cloudflare.api_token', 'db.h4_schema_rev')
-           AND key NOT LIKE 'dokploy.token.%'
+         WHERE key NOT IN ('coolify.api_token', 'coolify_api_token', 'coolify.token', 'cloudflare.api_token', 'db.h4_schema_rev')
+           AND key NOT LIKE 'coolify.token.%'
          ORDER BY key",
     );
     let sessions_hash = hash_query("SELECT id || '|' || project || '|' || engine || '|' || name || '|' || provider_session FROM sessions ORDER BY id");
@@ -185,7 +185,7 @@ fn capture_snapshot(conn: &Connection) -> ProfileSnapshot {
     let approvals_hash = hash_query(
         "SELECT 'perm:' || session_id || ':' || mode FROM session_permission_modes
          UNION ALL
-         SELECT 'dok:' || token_hash || ':' || action || ':' || revision_sha FROM dokploy_approvals
+         SELECT 'dok:' || token_hash || ':' || action || ':' || revision_sha FROM coolify_approvals
          UNION ALL
          SELECT 'qa:' || token_hash || ':' || session_id FROM qa_mutation_approvals
          UNION ALL
@@ -281,9 +281,9 @@ fn populate_synthetic_v7(db_path: &Path) -> (ProfileSnapshot, Vec<u8>) {
            ('root-alpha-1', '/proyectos/alpha', 'inc-ci-42', 'Reparar CI', 'staging_only', 'active');
          INSERT INTO automation_actions(root_id, kind, provider, target_key, intent_json, status) VALUES
            ('root-alpha-1', 'repair', 'github', 'repo/alpha#42', '{\"sha\":\"abc1234\"}', 'succeeded');
-         INSERT INTO dokploy_links(id, project, environment, app_id, endpoint_url) VALUES
+         INSERT INTO coolify_links(id, project, environment, app_id, endpoint_url) VALUES
            (1, '/proyectos/alpha', 'staging', 'app-stg-01', 'https://staging.example.invalid');
-         INSERT INTO dokploy_approvals(token_hash, link_id, action, revision_sha, expires_at) VALUES
+         INSERT INTO coolify_approvals(token_hash, link_id, action, revision_sha, expires_at) VALUES
            ('sha256-dok-appr-1', 1, 'deploy', '1111111111111111111111111111111111111111', 1893456000);
          INSERT INTO qa_sessions(id, project, workspace_id, page_key, lease_holder, status) VALUES
            (1, '/proyectos/alpha', 'ws-1', 'main', 'agent', 'idle');
@@ -308,8 +308,8 @@ fn populate_synthetic_v7(db_path: &Path) -> (ProfileSnapshot, Vec<u8>) {
     .expect("insertar Remote");
 
     // 6. Tokens heredados en `settings` (sintéticos, nunca reales)
-    db::set_setting(&conn, "dokploy.api_token", "dk-synthetic-legacy-v7-default").unwrap();
-    db::set_setting(&conn, "dokploy.token.staging-eu", "dk-synthetic-legacy-v7-staging").unwrap();
+    db::set_setting(&conn, "coolify.api_token", "dk-synthetic-legacy-v7-default").unwrap();
+    db::set_setting(&conn, "coolify.token.staging-eu", "dk-synthetic-legacy-v7-staging").unwrap();
     db::set_setting(&conn, "cloudflare.api_token", "cf-synthetic-legacy-v7-zone").unwrap();
     db::set_setting(&conn, "ui.theme", "contraluz-dark").unwrap();
 
@@ -555,14 +555,14 @@ fn v7_backup_restore_recovers_externalized_tokens_and_studio_blobs_for_main_v7()
 
     // 2. Simular efectos externos propios de H4 tras abrir v8:
     //    a) Token heredado movido de SQLite `settings` al llavero (`integrations::secrets`)
-    //       (si `dokploy::migrate_h4` ya está integrado, puede haberlo trasladado ya)
-    let legacy_token = db::get_setting(&conn, "dokploy.api_token")
+    //       (si `coolify::migrate_h4` ya está integrado, puede haberlo trasladado ya)
+    let legacy_token = db::get_setting(&conn, "coolify.api_token")
         .unwrap()
         .unwrap_or_else(|| "dk-synthetic-legacy-v7-default".to_string());
     let key_name = format!("mig-v8-test-{}", uuid::Uuid::new_v4());
     let secret = secrets::Secret::new(&legacy_token).unwrap();
-    secrets::save("dokploy", &key_name, &secret).unwrap();
-    conn.execute("DELETE FROM settings WHERE key = 'dokploy.api_token'", []).unwrap();
+    secrets::save("coolify", &key_name, &secret).unwrap();
+    conn.execute("DELETE FROM settings WHERE key = 'coolify.api_token'", []).unwrap();
 
     //    b) Captura Studio de varios MiB extraída a disco (`artifacts/<sha256>`) y vaciada en SQLite
     let artifacts_dir = profile.0.join("artifacts");
@@ -574,7 +574,7 @@ fn v7_backup_restore_recovers_externalized_tokens_and_studio_blobs_for_main_v7()
     conn.execute("UPDATE design_shots SET png = X'' WHERE id = 1", []).unwrap();
 
     // Confirmar que en v8 los datos salieron de SQLite
-    assert_eq!(db::get_setting(&conn, "dokploy.api_token").unwrap(), None);
+    assert_eq!(db::get_setting(&conn, "coolify.api_token").unwrap(), None);
     let v8_blob_len: i64 = conn
         .query_row("SELECT length(png) FROM design_shots WHERE id = 1", [], |r| r.get(0))
         .unwrap();
@@ -599,7 +599,7 @@ fn v7_backup_restore_recovers_externalized_tokens_and_studio_blobs_for_main_v7()
     assert_eq!(capture_snapshot(&v7_conn), before);
     // El token heredado vuelve a estar en `settings` para que v7 pueda leerlo
     assert_eq!(
-        db::get_setting(&v7_conn, "dokploy.api_token").unwrap().as_deref(),
+        db::get_setting(&v7_conn, "coolify.api_token").unwrap().as_deref(),
         Some("dk-synthetic-legacy-v7-default")
     );
     // La captura PNG completa de varios MiB vuelve a estar en `design_shots.png`
@@ -613,21 +613,21 @@ fn v7_backup_restore_recovers_externalized_tokens_and_studio_blobs_for_main_v7()
     //    permanecen como huérfanos inocuos al restaurar v7, y pueden limpiarse explícitamente.
     assert!(artifact_file.exists(), "el artefacto en disco sigue presente como huérfano inocuo");
     assert_eq!(
-        secrets::read("dokploy", &key_name).unwrap().expose(),
+        secrets::read("coolify", &key_name).unwrap().expose(),
         "dk-synthetic-legacy-v7-default"
     );
-    secrets::delete("dokploy", &key_name).unwrap();
-    assert!(secrets::read("dokploy", &key_name).is_none());
+    secrets::delete("coolify", &key_name).unwrap();
+    assert!(secrets::read("coolify", &key_name).is_none());
 }
 
 #[test]
-fn v7_to_v8_studio_blob_extraction_dokploy_tokens_and_restore_to_v7() {
-    let profile = TestProfile::new("studio-dokploy-full");
+fn v7_to_v8_studio_blob_extraction_coolify_tokens_and_restore_to_v7() {
+    let profile = TestProfile::new("studio-coolify-full");
     let db_path = profile.db_path();
     let (before, png_1_bytes) = populate_synthetic_v7(&db_path);
     let png_1_hash = sha256_hex(&png_1_bytes);
 
-    // 1. Migración v7 -> v8 (DDL puro para Studio y Dokploy dentro de la transacción)
+    // 1. Migración v7 -> v8 (DDL puro para Studio y Coolify dentro de la transacción)
     let conn = db::open(&db_path).expect("migrar v7 -> v8 sobre rama integrada");
     assert_eq!(user_version(&conn), SCHEMA_VERSION);
     assert_sqlite_healthy(&conn);
@@ -637,9 +637,9 @@ fn v7_to_v8_studio_blob_extraction_dokploy_tokens_and_restore_to_v7() {
         "studio::migrate_h4 debe ser DDL puro y no extraer BLOBs dentro de la transacción v8"
     );
     assert_eq!(
-        db::get_setting(&conn, "dokploy.api_token").unwrap().as_deref(),
+        db::get_setting(&conn, "coolify.api_token").unwrap().as_deref(),
         Some("dk-synthetic-legacy-v7-default"),
-        "dokploy::migrate_h4 debe ser DDL puro y no mover tokens dentro de la transacción v8"
+        "coolify::migrate_h4 debe ser DDL puro y no mover tokens dentro de la transacción v8"
     );
 
     // 2. Extracción real de BLOBs de Studio a disco fuera de la transacción
@@ -672,11 +672,11 @@ fn v7_to_v8_studio_blob_extraction_dokploy_tokens_and_restore_to_v7() {
     assert_eq!(report_2.bytes_extracted, 0);
     assert_eq!(report_2.skipped_already_migrated, 3);
 
-    // 3. Migración real de tokens heredados de Dokploy fuera de la transacción
+    // 3. Migración real de tokens heredados de Coolify fuera de la transacción
     let status = legacy_credentials::protect(&conn, &db_path).expect("proteger credenciales heredadas");
     assert!(status.pending.is_empty(), "{:?}", status.pending);
-    assert_eq!(db::get_setting(&conn, "dokploy.api_token").unwrap(), None);
-    assert_eq!(db::get_setting(&conn, "dokploy.token.staging-eu").unwrap(), None);
+    assert_eq!(db::get_setting(&conn, "coolify.api_token").unwrap(), None);
+    assert_eq!(db::get_setting(&conn, "coolify.token.staging-eu").unwrap(), None);
     assert_sqlite_healthy(&conn);
     drop(conn);
 
@@ -690,7 +690,7 @@ fn v7_to_v8_studio_blob_extraction_dokploy_tokens_and_restore_to_v7() {
     assert_eq!(user_version(&v7), 7);
     assert_sqlite_healthy(&v7);
     assert_eq!(capture_snapshot(&v7), before);
-    assert_eq!(db::get_setting(&v7, "dokploy.api_token").unwrap(), None, "la copia ya no guarda credenciales");
+    assert_eq!(db::get_setting(&v7, "coolify.api_token").unwrap(), None, "la copia ya no guarda credenciales");
     let restored_png_1: Vec<u8> = v7
         .query_row("SELECT png FROM design_shots WHERE id = 1", [], |r| r.get(0))
         .unwrap();
@@ -723,7 +723,7 @@ fn migrate_external_v7_db_and_prepare_restore() {
     let after = capture_snapshot(&conn);
     assert_eq!(after, before, "el contenido antes y después de v7 -> v8 debe ser idéntico");
 
-    // 3. Extracción real de BLOBs de Studio y tokens heredados de Dokploy fuera de la transacción
+    // 3. Extracción real de BLOBs de Studio y tokens heredados de Coolify fuera de la transacción
     let extraction = studio::extract_legacy_blobs(&conn, &dir).expect("extraer BLOBs Studio en ensayo cruzado");
     assert_eq!(studio::count_oversized_blobs(&conn).unwrap(), 0);
     let tokens_moved = legacy_credentials::protect(&conn, &db_path).expect("proteger credenciales en ensayo cruzado").affected.len();
@@ -751,7 +751,7 @@ fn migrate_external_v7_db_and_prepare_restore() {
     assert_sqlite_healthy(&check_backup);
     assert_eq!(capture_snapshot(&check_backup), before);
     println!(
-        "CROSS_V7_TO_V8 ok=true backup={} restored={} studio_shots_migrated={} studio_refs_migrated={} bytes_extracted={} oversized_after=0 dokploy_tokens_moved={}",
+        "CROSS_V7_TO_V8 ok=true backup={} restored={} studio_shots_migrated={} studio_refs_migrated={} bytes_extracted={} oversized_after=0 coolify_tokens_moved={}",
         backups[0].display(),
         restored.display(),
         extraction.shots_migrated,

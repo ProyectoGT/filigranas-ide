@@ -647,10 +647,10 @@ mod tests {
 
         // Staging deploys: máximo 2 por incidente.
         for sha in ["sha-a", "sha-b"] {
-            let d = reserve_action(&mut conn, req("pr-73", "staging_deploy", "dokploy-staging", sha), "/repo/a").unwrap();
+            let d = reserve_action(&mut conn, req("pr-73", "staging_deploy", "coolify-staging", sha), "/repo/a").unwrap();
             reconcile_action(&conn, d.id, "failed", None).unwrap();
         }
-        let third_deploy = reserve_action(&mut conn, req("pr-73", "staging_deploy", "dokploy-staging", "sha-c"), "/repo/a").unwrap_err();
+        let third_deploy = reserve_action(&mut conn, req("pr-73", "staging_deploy", "coolify-staging", "sha-c"), "/repo/a").unwrap_err();
         assert!(third_deploy.starts_with("automation_budget_exhausted:"), "{third_deploy}");
 
         let st = status(&conn, Some("/repo/a")).unwrap();
@@ -684,7 +684,7 @@ mod tests {
         // 4. Cancelación de incidente marca cancelado y bloquea reservas futuras.
         assert!(cancel_incident(&mut conn, "/repo/a", "inc-1").unwrap());
         let mut r = req("inc-1", "repair", "t3", "s3");
-        r.provider = "dokploy".into();
+        r.provider = "coolify".into();
         let cancelled = reserve_action(&mut conn, r, "/repo/a").unwrap_err();
         assert!(cancelled.starts_with("automation_incident_cancelled:"), "{cancelled}");
     }

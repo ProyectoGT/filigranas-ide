@@ -11,7 +11,7 @@ Base: `origin/main @ a83bb8a`. Integración: `sesion/transformacion-h4`. Para H4
 | H4.2 Remote | `sesion/h4-remote` | `remote_pairing.rs`, `runtime_projection.rs`, daemon |
 | H4.3 Browser QA | `sesion/h4-browser-qa` | `browser.rs`, `qa_policy.rs` |
 | H4.4 GitHub y CI | `sesion/h4-github-ci` | `github*.rs`, `pr.rs`, `larry.rs`, `delivery_auto.rs`, `post_merge.rs`, `health.rs` |
-| H4.5 Dokploy | `sesion/h4-dokploy` | `dokploy.rs` |
+| H4.5 Coolify | `sesion/h4-coolify` | `coolify.rs` |
 | H4.6 Cloudflare | `sesion/h4-cloudflare` | `cloudflare.rs` |
 
 Las rutas Rust son relativas a `src-tauri/src/`. Contraluz VI (PR #148) conserva `src/app/**` y `src/styles/**`: H4 no los toca hasta que esa PR termine.
@@ -30,7 +30,7 @@ El usuario encarga la consolidación integral de H4 e incorpora Studio y la inte
 - H4.0 queda como consulta y deja de escribir. H4.1 a H4.6 conservan sus archivos.
 - Los demás archivos de `src/app/**` y `src/styles/**` siguen reservados a Contraluz (PR #148).
 - H4.7 puede integrar en `sesion/transformacion-h4` cada PR auditada y con CI verde. Nadie fusiona en `main`.
-- Orden previsto, que H4.7 ajusta según dependencias: #149 Dokploy, #150 GitHub, #151 Remote, Cloudflare (después de Dokploy), Sandboxes, Browser QA, Studio, Interfaz, Certificación.
+- Orden previsto, que H4.7 ajusta según dependencias: #149 Coolify, #150 GitHub, #151 Remote, Cloudflare (después de Coolify), Sandboxes, Browser QA, Studio, Interfaz, Certificación.
 - Los procesos se cierran por PID propio, nunca por nombre: los binarios de prueba se llaman igual en todos los worktrees.
 
 ## Archivos compartidos
@@ -52,15 +52,15 @@ El usuario encarga la consolidación integral de H4 e incorpora Studio y la inte
 
 ## Tareas pendientes de Bilal
 
-### Dokploy: entorno de staging y prueba real
+### Coolify: entorno de staging y prueba real
 
 El código está en la PR #149, probado solo contra un servidor simulado. Sin esta prueba no se puede cerrar `G-H4`.
 
-- [ ] Disponer de una instancia Dokploy accesible por HTTPS con certificado válido.
+- [ ] Disponer de una instancia Coolify accesible por HTTPS con certificado válido.
 - [ ] Crear en ella un proyecto de ensayo con una aplicación de prueba, separado de producción y sin datos reales.
 - [ ] Generar una API key para esa instancia y guardarla desde Filigranas en el llavero. No va en Git, en PR ni en chats.
 - [ ] Ejecutar `T67`–`T74`: despliegue, health check, logs, variables de entorno y rollback.
-- [ ] Anotar los resultados en `docs/transformacion/h4/dokploy.md`.
+- [ ] Anotar los resultados en `docs/transformacion/h4/coolify.md`.
 
 ## Acuerdos y peticiones
 
@@ -72,7 +72,7 @@ Todo está en `src-tauri/src/integrations/`. Pruebas en memoria: `secrets` no to
 ```rust
 // mod.rs: implementa el trait en tu módulo y expón `pub static CAPABILITY: …`.
 trait ExternalCapability: Sync {
-    fn id(&self) -> &'static str; // sandbox | remote | browser_qa | github | dokploy | cloudflare
+    fn id(&self) -> &'static str; // sandbox | remote | browser_qa | github | coolify | cloudflare
     fn health_check(&self, ctx: &Context) -> Health;              // Ready | NotConfigured | Unavailable
     fn capabilities(&self) -> &'static [Operation];               // { id: "<integración>.<verbo>", effect: Read|Mutation, needs_approval }
     fn revoke_and_stop(&self, ctx: &Context, reason: &str) -> CmdResult<StopReport>;
@@ -97,7 +97,7 @@ Secret::new(&str) -> CmdResult<Secret>                            // ASCII visib
 
 - Registro: sustituye el `None` de tu línea en `integrations::registry` por `Some(&crate::<módulo>::CAPABILITY)`.
 - Esquema v8: añade `crate::<módulo>::migrate_h4(conn)?;` bajo tu comentario en `migrations::run`. Un perfil de pruebas que ya esté en v8 no vuelve a ejecutar los pasos: bórralo al incorporar columnas nuevas.
-- Operaciones que espera el recorrido de entrega: `sandbox.create`, `browser_qa.run`, `github.ci`, `dokploy.deploy_staging`, `cloudflare.apply_dns` y `cloudflare.verify`.
+- Operaciones que espera el recorrido de entrega: `sandbox.create`, `browser_qa.run`, `github.ci`, `coolify.deploy_staging`, `cloudflare.apply_dns` y `cloudflare.verify`.
 - Comprobar el hostname público de un despliegue (DNS, HTTPS): `Policy::public(&[])` admite cualquier host, con IP validada y fijada, TLS estricto y sin direcciones privadas, loopback ni metadatos.
 - Los secretos van por destino: `secrets::read("cloudflare", connection_id)`.
 - `reconcile` devuelve `Failed` solo si el destino confirma que el efecto no existe ni puede aparecer después; ante la duda, `Uncertain`.

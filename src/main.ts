@@ -24,6 +24,7 @@ applyThemeToDocument();
 
 let disposeApp: (() => void) | null = null;
 let disposeEvents: (() => void) | null = null;
+let disposePatches: (() => void) | null = null;
 
 export async function arrancar(): Promise<void> {
   const root = document.getElementById('app');
@@ -47,7 +48,8 @@ export async function arrancar(): Promise<void> {
   }
   await next.boot();
   installTerminals();
-  runPatches();
+  disposePatches?.();
+  disposePatches = runPatches(next);
 }
 
 export { iniciarDiarios };

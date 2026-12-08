@@ -11,7 +11,7 @@ use std::{
 use rusqlite::Connection;
 use tauri::{Listener, Manager};
 
-use crate::{cloudflare, db, dokploy, err, integrations::secrets, CmdResult};
+use crate::{cloudflare, db, coolify, err, integrations::secrets, CmdResult};
 
 const IDENTIFIER: &str = "com.filigranas.ide.cert";
 const CONNECTIONS: &str = "cert.cloudflare_connections";
@@ -68,13 +68,13 @@ fn run(args: &[&str]) -> CmdResult<String> {
             db::set_setting(&conn, "cli_auto_update", "0").map_err(err)?;
             Ok("Perfil de ensayo preparado.".into())
         }
-        ["dokploy", id, url] => {
+        ["coolify", id, url] => {
             let id = own_id(id)?;
             // Valida la dirección antes de pedir el token.
-            dokploy::validate_dokploy_url(url)?;
-            let input = serde_json::json!({ "instanceId": id, "name": id, "endpointUrl": url, "apiToken": hidden("Token de Dokploy")? });
-            dokploy::save_instance(&conn, serde_json::from_value(input).map_err(err)?)?;
-            Ok(format!("Guardado en el llavero: Filigranas IDE/dokploy/inst-{id}"))
+            coolify::validate_coolify_url(url)?;
+            let input = serde_json::json!({ "instanceId": id, "name": id, "endpointUrl": url, "apiToken": hidden("Token de Coolify")? });
+            coolify::save_instance(&conn, serde_json::from_value(input).map_err(err)?)?;
+            Ok(format!("Guardado en el llavero: Filigranas IDE/coolify/inst-{id}"))
         }
         ["cloudflare", id] => {
             let id = own_id(id)?;
@@ -89,16 +89,16 @@ fn run(args: &[&str]) -> CmdResult<String> {
             Ok(format!("Guardado en el llavero: Filigranas IDE/cloudflare/{id}"))
         }
         ["borrar"] => {
-            for instance in dokploy::list_instances(&conn)? {
-                secrets::delete("dokploy", &instance.secret_ref)?;
+            for instance in coolify::list_instances(&conn)? {
+                secrets::delete("coolify", &instance.secret_ref)?;
             }
             let refs: Vec<String> = {
-                let mut stmt = conn.prepare("SELECT secret_ref FROM dokploy_env_refs WHERE secret_ref IS NOT NULL").map_err(err)?;
+                let mut stmt = conn.prepare("SELECT secret_ref FROM coolify_env_refs WHERE secret_ref IS NOT NULL").map_err(err)?;
                 let rows = stmt.query_map([], |r| r.get(0)).map_err(err)?;
                 rows.collect::<Result<_, _>>().map_err(err)?
             };
             for name in refs {
-                secrets::delete("dokploy", &name)?;
+                secrets::delete("coolify", &name)?;
             }
             for id in connections(&conn)? {
                 secrets::delete("cloudflare", own_id(&id)?)?;
@@ -108,7 +108,7 @@ fn run(args: &[&str]) -> CmdResult<String> {
             std::fs::remove_dir_all(&dir).map_err(err)?;
             Ok("Credenciales y perfil de ensayo borrados. Revoca también los tokens en el proveedor.".into())
         }
-        _ => Err("uso: preparar | dokploy <cert-id> <url> | cloudflare <cert-id> | borrar | guion <archivo.js>".into()),
+        _ => Err("uso: preparar | coolify <cert-id> <url> | cloudflare <cert-id> | borrar | guion <archivo.js>".into()),
     }
 }
 
@@ -269,7 +269,7 @@ mod tests {
     fn hidden_tokens_reach_only_the_os_vault() {
         use crate::jev::credential::read_service;
         for (args, secret, service) in [
-            (&["dokploy", "cert-demo", "http://127.0.0.1:9"][..], "synthetic-dk-777", "Filigranas IDE/dokploy/inst-cert-demo"),
+            (&["coolify", "cert-demo", "http://127.0.0.1:9"][..], "synthetic-dk-777", "Filigranas IDE/coolify/inst-cert-demo"),
             (&["cloudflare", "cert-demo"][..], "synthetic-cf-888", "Filigranas IDE/cloudflare/cert-demo"),
         ] {
             let screen = type_secret(args, secret);

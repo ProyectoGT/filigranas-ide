@@ -30,7 +30,7 @@ const CRITICAL_PATH_TOKENS: [&str; 17] = [
     "autoapprove",
     "permission",
     "deploy",
-    "dokploy",
+    "coolify",
     "cloudflare",
     "sandbox",
     "remote_pairing",

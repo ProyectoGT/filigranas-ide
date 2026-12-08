@@ -1,7 +1,7 @@
 // Backend real: proyecta el estado del núcleo (store de src/app sobre IPC Tauri) al contrato
 // del Artifact definitivo. La presentación del Artifact no cambia; sólo cambia la fuente de datos.
 import { createEffect, createRoot, on } from 'solid-js';
-import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, type LogRow, type PullSummary, type DockerView, sessions as ipcSessions, type BrainEntry, type BrainLink, dokploy as ipcDokploy, type DokployLink, type DokployDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
+import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, type LogRow, type PullSummary, type DockerView, sessions as ipcSessions, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
 import { appActions, appState } from '../../app/store';
 import { controlActions, pendingAttention } from '../../app/control/controlStore';
 import { startQuota } from './quota';
@@ -40,7 +40,7 @@ function phase(p: CoreTask['phase']): Task['state'] {
 }
 
 // Datos de Git, GitHub y Docker que el núcleo no guarda en su store: se consultan aquí.
-const ext: { log: LogRow[]; pulls: PullSummary[]; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; deploys: { link: DokployLink; last: DokployDeployment | null }[] } = { log: [], pulls: [], docker: null, project: '', links: [], layout: null, deploys: [] };
+const ext: { log: LogRow[]; pulls: PullSummary[]; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[] } = { log: [], pulls: [], docker: null, project: '', links: [], layout: null, deploys: [] };
 let freshCanvas = "";
 import { linkPlan, noteOf } from './pure';
 import { estadoDe, triageVersion, triar } from './triage';
@@ -110,7 +110,7 @@ function buildWorld(): World {
   const containers = (ext.docker as any)?.containers?.map((c: any) => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped',
     cpu: [], mem: 0, memMax: 0, ports: c.ports ?? [], uptime: c.health ?? c.state })) ?? appState.dockerContainers.map(c => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped', cpu: [], mem: 0, memMax: 0, ports: c.ports, uptime: c.health ?? c.state }));
   const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision ? Array.from({ length: d.revision }, (_, k) => 'r' + (k + 1)) : ['r1'], updated: now, by: '', url: d.url }));
-  // Releases: etiquetas del historial (git log). Despliegues: enlaces Dokploy del proyecto y su último despliegue.
+  // Releases: etiquetas del historial (git log). Despliegues: enlaces Coolify del proyecto y su último despliegue.
   const releases = ext.log.flatMap(l => (l.refs.match(/tag: ([^,)]+)/g) ?? []).map(t => ({ v: t.slice(5).trim(), notes: l.subject, state: ext.log.indexOf(l) < ahead ? 'local' : 'publicada', at: Date.parse(l.date) || now, sha: l.hash.slice(0, 7) })));
   const deploys = ext.deploys.map(d => ({ id: d.link.id, env: d.link.environment, app: d.link.appId, url: d.link.ingressHost || d.link.endpointUrl, policy: d.link.deployPolicy ?? 'manual',
     status: d.last?.status ?? 'sin despliegues', sha: d.last?.revisionSha?.slice(0, 7) ?? '', at: d.last ? d.last.createdAt * (d.last.createdAt < 1e12 ? 1000 : 1) : 0, failure: d.last?.failureSummary ?? null }));
@@ -163,7 +163,7 @@ export class RealBackend implements FiligranasBackend {
   private refreshExternal(_project: string) { return this.ext.refresh(); }
   private async loadExternal(project: string) {
     if (!project) return;
-    const deploys = ipcDokploy.listLinks(project).then(ls => Promise.all(ls.map(async link => ({ link, last: (await ipcDokploy.listDeployments(link.id, 1).catch(() => []))[0] ?? null }))));
+    const deploys = ipcCoolify.listLinks(project).then(ls => Promise.all(ls.map(async link => ({ link, last: (await ipcCoolify.listDeployments(link.id, 1).catch(() => []))[0] ?? null }))));
     const [log, pulls, docker, links, layout, dep] = await Promise.allSettled([ipcGit.log(project), githubPr.listRepo(project), ipcDocker.list(project), ipcBrain.links(project), ipcBrain.canvas(project), deploys]);
     if (project !== appState.activeProject) return;
     ext.links = links.status === 'fulfilled' ? links.value : [];

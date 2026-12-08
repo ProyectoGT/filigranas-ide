@@ -98,9 +98,10 @@ Fuentes de datos: Observar lee todas las de la consola anterior, salvo las de ma
 - **IPC:** el único comando nuevo es `brain_canvas_get`/`brain_canvas_save`, que solo añade. Tiene envoltorio en `ipc.ts` y caso en `mock.ts` (`ipcParity.test.ts`). Los comandos H3/H4 no cambian.
 - **Esquema:** `brain_canvas` se asegura en cada apertura con `CREATE TABLE IF NOT EXISTS`. Queda fuera de las migraciones versionadas y no modifica `user_version` ni el esquema H3/H4. Se ensayó la v6→v8 real sobre una copia de la base instalada: 849 recuerdos y 4 535 relaciones intactos, `integrity_check` correcto.
 - **Fusión con `sesion/cierre-h3-h4`:** `git merge-tree` limpio. Esa rama sólo toca `sandbox.rs` y documentación.
-- **Secretos:** los tokens de Dokploy y Cloudflare nunca entran en el estado ni en `localStorage`.
+- **Secretos:** los tokens de Coolify y Cloudflare nunca entran en el estado ni en `localStorage`.
 - **Acciones irreversibles:** «Olvidar» pide confirmación. QA pide una concesión antes de cada mutación.
-- **Coordinación H3/H4 (Dokploy → Coolify):** los contratos de H3/H4 permanecen intactos en esta rama; la sustitución definitiva de Dokploy por Coolify queda pendiente de coordinación con el agente de H3/H4.
+- **Integración H3/H4 (Coolify):** `sesion/h4-coolify` está integrada en esta rama sin recuperar componentes antiguos; `Conexiones.tsx`, `real.ts` y `Tools.tsx` usan Coolify y `git merge-tree` es limpio contra `origin/main` y `sesion/cierre-h3-h4`.
+- **Reactividad y seguridad DEV:** `window.__fil` está acotado a `import.meta.env.DEV` y `patches.ts` se ejecuta por reactividad de SolidJS (`createRoot`/`createEffect`) y `ResizeObserver`, sin polling (`setInterval`).
 
 ## Módulos conservados por precaución en la limpieza
 

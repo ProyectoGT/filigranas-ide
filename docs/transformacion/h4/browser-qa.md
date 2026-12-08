@@ -140,5 +140,5 @@ La política del Browser manual nativo no equivale al aislamiento de este runtim
 esta evidencia acredita exclusivamente los runs QA aislados.
 
 El smoke público HTTPS inocuo se registra por separado de la certificación de
-staging: faltan el target Dokploy/Cloudflare y su revisión desplegada para cerrar
+staging: faltan el target Coolify/Cloudflare y su revisión desplegada para cerrar
 la última etapa real H4. No se declara superado G-H4 ni G-OA3 ni se inicia H5.

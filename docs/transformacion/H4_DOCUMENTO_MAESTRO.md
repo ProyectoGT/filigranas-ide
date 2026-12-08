@@ -30,7 +30,7 @@ Base común: `origin/main @ a83bb8a`. PR de integración (en borrador): **#152**
 | `HALL-183` | Media | `SEC-01`, `GH-01` | Eliminar `system_curl` y acoplamiento frágil a `gh` CLI (ADR-T05) | H4.0 + H4.4 + H4.5 + H4.6 | Integrado (#149, #150, #155) |
 | `HALL-187` | Media | `RM-04`, `WS-04`, `WS-05` | Daemon/supervisor local independiente de la ventana | H4.2 Remote | Integrado (#151) |
 
-Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-056`/`HALL-138`/`HALL-160`), `CF-01..04` (Cloudflare, `HALL-138`/`HALL-161`), `AU-04`/`AU-05` (kill-switch y reservas), `ADR-T05` y `ADR-T06`.
+Requisitos transversales también cubiertos en H4: `DP-01..05` (Coolify, `HALL-056`/`HALL-138`/`HALL-160`), `CF-01..04` (Cloudflare, `HALL-138`/`HALL-161`), `AU-04`/`AU-05` (kill-switch y reservas), `ADR-T05` y `ADR-T06`.
 
 ---
 
@@ -39,10 +39,10 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 | Orden | Integración / Bloque | Sesión | PR / Rama | SHA auditado | Dependencias | CI de la PR | Estado de auditoría / integración |
 |---:|---|---|---|---|---|---|---|
 | 0 | Base común, Jev y esquema v8 | H4.0 | #152 (`sesion/transformacion-h4`, borrador) | `b8bf902` | `origin/main @ a83bb8a` | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Auditada (0 hallazgos graves)** |
-| 1 | Dokploy (`DP-01..05`) | H4.5 | #149 (`sesion/h4-dokploy`) | `ff5bcb5` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (1 hallazgo grave + 1 menor corregidos con regresión; certificación real pendiente: Bilal, issue #153) |
+| 1 | Coolify (`DP-01..05`) | H4.5 | #149 (`sesion/h4-coolify`) | `ff5bcb5` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (1 hallazgo grave + 1 menor corregidos con regresión; certificación real pendiente: Bilal, issue #153) |
 | 2 | GitHub y CI (`GH-01`, `CI-01..03`) | H4.4 | #150 (`sesion/h4-github-ci`) | `e473470` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves) |
 | 3 | Docker Sandboxes (`SB-01..06`, PR 1) | H4.1 | #154 (`sesion/h4-sandboxes`) | `ed638df` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; agente dentro de `sbx` pendiente en PR 2) |
-| 4 | Cloudflare (`CF-01..04`) | H4.6 | #155 (`sesion/h4-cloudflare`) | `615ec10` | #152 + #149 Dokploy | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; prueba real pendiente de zona/token restringido) |
+| 4 | Cloudflare (`CF-01..04`) | H4.6 | #155 (`sesion/h4-cloudflare`) | `615ec10` | #152 + #149 Coolify | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; prueba real pendiente de zona/token restringido) |
 | 5 | Browser QA (`QA-01..06`) | H4.3 | #156 (`sesion/h4-browser-qa`) | `0434de9` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves) |
 | 6 | Certificación y migración v8 | H4.10 | #158 (`sesion/h4-certificacion`) | `acf7c0c` | #152 (revalidará tras Studio #157) | 3/3 verde | **Integrada** (+ `drop(file)` en `db.rs` y `migrate_legacy_tokens` fuera de v8 con tests) |
 | 7 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | `58004bd` | #152 | 3/3 verde | **Integrada** (2 moderados corregidos; Mac–Windows y LAN real pendientes) |
@@ -66,24 +66,24 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
   - **Comandos IPC (`lib.rs`, `ipc.ts`, `mock.ts`):** los 7 comandos `integrations_*` registrados, tipados y cubiertos en mock.
 - **Hallazgos:** 0 graves, 0 moderados.
 
-### 3.1 Dokploy — PR #149 (`ff5bcb5`)
-- **Archivos revisados:** `src-tauri/src/dokploy.rs`, `src-tauri/src/integrations/{mod,migrations}.rs`, `src-tauri/src/lib.rs`, `src/ipc.ts`, `src/mock.ts`, `docs/transformacion/h4/dokploy.md`.
+### 3.1 Coolify — PR #149 (`ff5bcb5`)
+- **Archivos revisados:** `src-tauri/src/coolify.rs`, `src-tauri/src/integrations/{mod,migrations}.rs`, `src-tauri/src/lib.rs`, `src/ipc.ts`, `src/mock.ts`, `docs/transformacion/h4/coolify.md`.
 - **Comprobaciones de seguridad y contrato:**
   - Cero llamadas a `system_curl`, `Command::new` o `reqwest` fuera de `integrations::http`.
-  - Secretos de instancia y variables secretas únicamente en el llavero (`integrations::secrets`); `dokploy_env_refs` aplica `CHECK(is_secret = 0 OR plain_value IS NULL)`.
-  - `DokployCapability::execute` valida la reserva previa del dispatcher con `call.check_reservation(conn)` sin doble reserva.
-  - Los 26 comandos `dokploy_*` registrados en `lib.rs`, tipados en `src/ipc.ts` y cubiertos en `src/mock.ts`.
-  - 13/13 pruebas unitarias de `dokploy::tests` cubren puertas de producción, prohibición de restaurar DB, despliegue HTTP loopback + SHA, inmutabilidad de destino, SSRF, migración de tokens heredados, secretos, bloqueo `uncertain` + reconciliación, contrato Cloudflare, coordinación CI/QA/kill-switch, rollback, descubrimiento y cancelación confirmada.
+  - Secretos de instancia y variables secretas únicamente en el llavero (`integrations::secrets`); `coolify_env_refs` aplica `CHECK(is_secret = 0 OR plain_value IS NULL)`.
+  - `CoolifyCapability::execute` valida la reserva previa del dispatcher con `call.check_reservation(conn)` sin doble reserva.
+  - Los 26 comandos `coolify_*` registrados en `lib.rs`, tipados en `src/ipc.ts` y cubiertos en `src/mock.ts`.
+  - 13/13 pruebas unitarias de `coolify::tests` cubren puertas de producción, prohibición de restaurar DB, despliegue HTTP loopback + SHA, inmutabilidad de destino, SSRF, migración de tokens heredados, secretos, bloqueo `uncertain` + reconciliación, contrato Cloudflare, coordinación CI/QA/kill-switch, rollback, descubrimiento y cancelación confirmada.
 - **Hallazgos corregidos al integrar (comunicados a H4.5) con pruebas de regresión:**
-  1. **[GRAVE]** `dokploy_deploy_execute`: respuestas HTTP `408` y `5xx` (`Verdict::Uncertain`) marcaban el despliegue y la acción de `automation` como `failed` en vez de `uncertain`, lo que permitía repetir un despliegue de resultado incierto sin reconciliar tras un 502/504. Corregido en `2b275a9` y cubierto con prueba de regresión (`execute_marks_http_408_and_5xx_as_uncertain_and_capability_reflects_already_resolved_state`).
-  2. **[Menor]** `DokployCapability::execute`: si `plan_deploy` devolvía un despliegue ya `verified` o `uncertain`, devolvía `Outcome::Running`; corregido a `Outcome::Succeeded` / `Outcome::Uncertain` y cubierto en la misma prueba de regresión.
+  1. **[GRAVE]** `coolify_deploy_execute`: respuestas HTTP `408` y `5xx` (`Verdict::Uncertain`) marcaban el despliegue y la acción de `automation` como `failed` en vez de `uncertain`, lo que permitía repetir un despliegue de resultado incierto sin reconciliar tras un 502/504. Corregido en `2b275a9` y cubierto con prueba de regresión (`execute_marks_http_408_and_5xx_as_uncertain_and_capability_reflects_already_resolved_state`).
+  2. **[Menor]** `CoolifyCapability::execute`: si `plan_deploy` devolvía un despliegue ya `verified` o `uncertain`, devolvía `Outcome::Running`; corregido a `Outcome::Succeeded` / `Outcome::Uncertain` y cubierto en la misma prueba de regresión.
 - **Verificación tras integrar en `sesion/transformacion-h4` (`b8bf902`):**
   - `pnpm build` (`tsc --noEmit && vite build`): **OK**.
   - `pnpm test`: **175/176 OK** (1 fallo ambiental del host Windows: `tests/publishing.test.ts:133` requiere `python3`, ausente en este host; cubierto en CI).
   - `cargo test --locked`: **512 passed, 0 failed, 18 ignored** (`filigranas_lib`) + 1 ignored (`updater_download`).
   - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
   - CI remota de `b8bf902` en PR #152: **3/3 verde** (`Desktop (macos-15)`, `Desktop (windows-2025)`, `Dependency security`).
-- **Bloqueante real abierto:** certificación real de Dokploy en staging pendiente (Bilal, **issue #153**).
+- **Bloqueante real abierto:** certificación real de Coolify en staging pendiente (Bilal, **issue #153**).
 
 ### 3.2 GitHub y CI — PR #150 (`e473470`)
 - **Archivos revisados:** `src-tauri/src/delivery/{mod,api,capability,ci,delivery_auto,github_pr,health,pr}.rs`, `src-tauri/src/integrations/mod.rs`, `src-tauri/src/lib.rs`, `docs/transformacion/h4/github-ci.md`.
@@ -124,9 +124,9 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 - **Comprobaciones de seguridad y contrato:**
   - Cero `system_curl` y cero `Command::new`; tráfico HTTP sobre `integrations::http` (`Policy::public(&["api.cloudflare.com"])`, `cloudflare-dns.com` y `Policy::public(&[])` para HTTPS; `self_hosted()` solo bajo `#[cfg(test)]`).
   - Secretos por `connection_id` en `integrations::secrets` sin sobrescribir secretos existentes al migrar tokens heredados.
-  - Patrón `408`/`5xx`/incierto verificado: `apply_dns_plan_core` revalida `check_reservation`, origen verificado en Dokploy (`read_verified_deployment_for_domain`) y kill-switch antes de escribir; tras escribir realiza lectura `GET` de confirmación; cualquier fallo o escritura sin confirmar mantiene el plan y la acción en `uncertain` hasta reconciliación `GET`.
+  - Patrón `408`/`5xx`/incierto verificado: `apply_dns_plan_core` revalida `check_reservation`, origen verificado en Coolify (`read_verified_deployment_for_domain`) y kill-switch antes de escribir; tras escribir realiza lectura `GET` de confirmación; cualquier fallo o escritura sin confirmar mantiene el plan y la acción en `uncertain` hasta reconciliación `GET`.
   - Protección de registros críticos (apex, wildcards, MX/TXT/NS/DMARC/DKIM bloqueados), escritor único (`cloudflare_direct`), rollback como nuevo plan sin aprobar y `revoke_and_stop` idempotente que conserva planes `uncertain`.
-  - Integración limpia sin modificar `dokploy.rs` (preservando `2b275a9` y `121a7fb`).
+  - Integración limpia sin modificar `coolify.rs` (preservando `2b275a9` y `121a7fb`).
 - **Hallazgos:** 0 graves, 0 moderados.
 - **Verificación tras integrar en `sesion/transformacion-h4`:**
   - CI de la PR #155 (`615ec10`): **3/3 verde** (`Desktop (macos-15)`, `Desktop (windows-2025)`, `Dependency security`).
@@ -165,7 +165,7 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
   - Todas las pruebas operan en directorios temporales aislados (`temp_dir`), sin tocar nunca la base real del usuario ni crear copias sin autorización.
   - Aplicados los dos hallazgos reportados por H4.10 con pruebas unitarias propias:
     1. `src-tauri/src/db.rs` (`backup_database_snapshot`): añadido `drop(file)` antes de `remove_file(&backup)` para evitar archivos `.sqlite3` huérfanos en Windows si falla `VACUUM INTO`; cubierto por `backup_database_snapshot_removes_partial_file_on_failure`.
-    2. `src-tauri/src/dokploy.rs` + `src-tauri/src/lib.rs`: sacado `dokploy::migrate_legacy_tokens` de `dokploy::migrate_h4` al arranque tras `db::open`; cubierto por `legacy_token_migration_is_outside_schema_tx_and_preserves_token_on_vault_failure` (si el llavero falla, el token permanece intacto en SQLite).
+    2. `src-tauri/src/coolify.rs` + `src-tauri/src/lib.rs`: sacado `coolify::migrate_legacy_tokens` de `coolify::migrate_h4` al arranque tras `db::open`; cubierto por `legacy_token_migration_is_outside_schema_tx_and_preserves_token_on_vault_failure` (si el llavero falla, el token permanece intacto en SQLite).
 - **Verificación tras integrar en `sesion/transformacion-h4`:**
   - CI de la PR #158 (`acf7c0c`): **3/3 verde**.
   - `pnpm build`: **OK**.
@@ -199,17 +199,17 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 - **Bloqueante real abierto:** la captura aportada por H4.8 es de navegador con `mock.ts` (no cuenta como prueba nativa); queda abierta la comprobación de preview en WebView2/WKWebView nativo. Avisada H4.10 para repetir v7 → v8 + extracción de BLOBs y restauración.
 
 ### 3.10 Completado atómico de perfiles v8 intermedios (`db.rs`, `integrations/migrations.rs`)
-- **Hallazgo grave detectado en captura nativa de H4.9 (`killswitch-dark.png`):** al parar el kill-switch global sobre un perfil creado previamente en una revisión temprana de H4 (`90ace13`, con `user_version = 8`), `sandbox` y `dokploy` fallaron con `no such table: sandbox_ownership` y `no such column: terminal_detected_at`.
+- **Hallazgo grave detectado en captura nativa de H4.9 (`killswitch-dark.png`):** al parar el kill-switch global sobre un perfil creado previamente en una revisión temprana de H4 (`90ace13`, con `user_version = 8`), `sandbox` y `coolify` fallaron con `no such table: sandbox_ownership` y `no such column: terminal_detected_at`.
 - **Causa confirmada:** `db::open` solo ejecutaba `integrations::migrations::run` cuando `version < SCHEMA_VERSION` (8). Cualquier perfil ya en `user_version = 8` quedaba a medias en silencio al integrar módulos H4 posteriores.
 - **Corrección:** añadida marca `db.h4_schema_rev` (`H4_SCHEMA_REV`) en `integrations/migrations.rs` y detección `needs_h4_completion` en `db::open`. Si un perfil tiene `user_version == 8` sin la marca actual, `db::open` realiza copia previa `.pre-v8-*.sqlite3`, ejecuta `integrations::migrations::run(&tx)` + `mark_h4_complete(&tx)` + `check_integrity(&tx)` en una única transacción atómica y no crea copias adicionales al reabrir.
-- **Prueba de regresión:** `db::schema_tests::h4_intermediate_v8_database_is_completed_atomically_with_backup_and_passes_kill_switch` verifica la copia previa, la creación de `sandbox_ownership` y `dokploy_deployments.terminal_detected_at`, `revoke_and_stop` exitoso en todas las integraciones registradas e idempotencia al reabrir (10/10 `schema_tests`, 5/5 `migracion_v8_tests`, `clippy -D warnings` 0 avisos).
+- **Prueba de regresión:** `db::schema_tests::h4_intermediate_v8_database_is_completed_atomically_with_backup_and_passes_kill_switch` verifica la copia previa, la creación de `sandbox_ownership` y `coolify_deployments.terminal_detected_at`, `revoke_and_stop` exitoso en todas las integraciones registradas e idempotencia al reabrir (10/10 `schema_tests`, 5/5 `migracion_v8_tests`, `clippy -D warnings` 0 avisos).
 
 ### 3.11 Revalidación v7 → v8 con Studio — PR #161 (`c5ca4c9`)
 - **Auditada entera:** solo cambia `migracion_v8_tests.rs` y su documentación. Todas las pruebas usan perfiles temporales. Es compatible con `db.h4_schema_rev`: la marca se excluye de la huella de ajustes porque solo existe en v8. 0 hallazgos.
 - **Verificación:** CI de la PR 3/3 verde. `pnpm build` OK; `cargo test --locked` **577 correctas, 0 fallos, 23 ignoradas**; clippy sin avisos; `pnpm test` 180 correctas, 0 fallos y 1 omitida. Desde aquí, `python3` está disponible y desaparece el fallo ambiental anterior.
 
 ### 3.12 Copias `.pre-v8-*.sqlite3`: permisos y retención
-- **Contenido:** copia completa del perfil anterior, **sin tokens** de Dokploy ni Cloudflare. Al arrancar pasan al llavero y la copia se limpia; si algo falla, queda intacta y se reintenta.
+- **Contenido:** copia completa del perfil anterior, **sin tokens** de Coolify ni Cloudflare. Al arrancar pasan al llavero y la copia se limpia; si algo falla, queda intacta y se reintenta.
 - **Permisos:** solo el usuario en macOS y Linux; usuario, `SYSTEM` y Administradores en Windows, sin herencia.
 - **Retención:** Filigranas nunca las borra. El usuario puede eliminarlas cuando haya comprobado en v8 sus proyectos, tareas, Brain y capturas de Studio y no necesite volver a la versión anterior. Sin la copia no se puede volver a v7.
 - **Rotación y restauración:** pasos en `h4/ENSAYOS.md`.
@@ -232,7 +232,7 @@ App nativa de desarrollo con perfil nuevo `com.filigranas.ide.h4final`, puerto 1
 | Receta completa: aislar → implementar → QA → CI → staging → DNS con aprobación → verificar | **Simulado** (SQLite real, destinos falsos) | Correcta; un commit nuevo invalida lo anterior |
 | Llavero de Windows, GitHub en solo lectura, Browser QA contra `example.com` | **Real** | Correctas |
 | microVM `sbx` aislada y microVM Claude (red, `claude --version`, diff de vuelta) | **Real, sin modelo** | Correctas |
-| Estado de las seis integraciones por IPC | **Real** | `sandbox` y `github` listas; `remote`, `browser_qa`, `dokploy` y `cloudflare` sin configurar; todos los gates cerrados |
+| Estado de las seis integraciones por IPC | **Real** | `sandbox` y `github` listas; `remote`, `browser_qa`, `coolify` y `cloudflare` sin configurar; todos los gates cerrados |
 | «Parar todo» desde la interfaz con una microVM Claude en marcha (con `sleep` como trabajo, no un agente) y Remote escuchando en loopback | **Real, sin modelo** | 6 de 6 confirmadas; microVM detenida, proceso interior terminado (143) y puerto cerrado. Repetida por IPC: 619 ms |
 | Recuperar el trabajo tras la parada | **Real, sin modelo** | Fallaba; corregido y repetido (abajo) |
 | Diseño PNG de 211 KB en Studio | **Real** | Guardado y leído por IPC. La interfaz lista la pantalla, pero **no muestra la imagen ni la vista previa** |
@@ -265,7 +265,7 @@ Perfil, credencial y microVM borrados. Capturas fuera de Git, en `%LOCALAPPDATA%
 **Interfaz pendiente de H4, asignada al agente de interfaz** (contratos en `h4/CONTRATOS_UI.md`). El backend existe, pero ninguna pantalla lo usa:
 - **Studio:** solo lista nombres y URL. Faltan importar y ver imágenes, revisiones y artefactos. La sonda de macOS ya pasó (3.17): la vista previa HTML puede montarse.
 - **Remote:** Ajustes solo muestra si el servidor está activo. Faltan arrancar y parar, invitar, emparejar, ver dispositivos, dar permisos por proyecto y revocar.
-- **Dokploy y Cloudflare:** no hay dónde introducir la conexión ni el token. Mientras tanto, los ensayos usan la utilidad de 3.17.
+- **Coolify y Cloudflare:** no hay dónde introducir la conexión ni el token. Mientras tanto, los ensayos usan la utilidad de 3.17.
 - **Sandboxes:** solo «Comprobar entorno». Faltan crear, detener, exportar los cambios y eliminar; tras una parada, recuperar el trabajo solo es posible por IPC.
 - **Barra inferior:** los avisos cubren solo el proyecto activo.
 - **Informe de parada:** Remote muestra 0 trabajos aunque cierre el servidor.
@@ -292,7 +292,7 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
 | H4.2 Remote | No le cortó ninguna prueba (suite 501/501 y luego 515/515 terminaron con código 0). | Ninguna por esta incidencia (suite completa al integrar) |
 | H4.3 Browser QA | No queda ninguna prueba cortada (repitió toda la suite desde cero: 509/509 + `real_public_https_browser` + 3/3 `browserQaRuntime.test.ts`). | Ninguna por esta incidencia (suite completa al integrar) |
 | H4.4 GitHub y CI | No le cortó ninguna prueba (`delivery::` 47/47 y `--lib` 500/500 terminaron con código 0). | Ninguna por esta incidencia (suite completa al integrar) |
-| H4.5 Dokploy | No le cortó ninguna prueba (estaba ejecutando `cargo clippy`; después `dokploy::tests` 13/13 e `integrations::` 17/17 en verde). | Ninguna por esta incidencia (suite completa al integrar) |
+| H4.5 Coolify | No le cortó ninguna prueba (estaba ejecutando `cargo clippy`; después `coolify::tests` 13/13 e `integrations::` 17/17 en verde). | Ninguna por esta incidencia (suite completa al integrar) |
 | H4.6 Cloudflare | A las 00:50 estaba editando `cloudflare.rs` y se cortó por cuota; repetirá toda su suite desde cero antes de abrir PR. | Suite completa al integrar |
 
 ---
@@ -301,19 +301,19 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
 
 ### Implementado en `sesion/transformacion-h4`
 - Base común `integrations/` (`ExternalCapability`, `http`, `secrets`, `migrations`, `operations`), receta `entrega_integrada`, kill-switch global sobre integraciones, bloqueo `sandbox_requerido` en host, comandos IPC `integrations_*`.
-- **Dokploy (`DP-01..05`):** cliente HTTP común sin `system_curl`, llavero OS + migración de tokens heredados, gestión de instancias/descubrimiento/variables secretas, despliegue idempotente con reconciliación `uncertain`, rollback oficial, contrato de ingress para Cloudflare y `DokployCapability` registrada en `integrations::registry`.
+- **Coolify (`DP-01..05`):** cliente HTTP común sin `system_curl`, llavero OS + migración de tokens heredados, gestión de instancias/descubrimiento/variables secretas, despliegue idempotente con reconciliación `uncertain`, rollback oficial, contrato de ingress para Cloudflare y `CoolifyCapability` registrada en `integrations::registry`.
 - **GitHub y CI (`GH-01`, `CI-01..03`, `HALL-139`, `HALL-144`, `HALL-170`, `HALL-183`):** subsistema consolidado `delivery/`, cliente API con rate-limit/cooldown, reconciliación en creación/merge de PR, clasificación determinista de CI, retención y puerta SARIF ligada al SHA, `GithubCapability` registrada en `integrations::registry`.
 - **Docker Sandboxes (`SB-01..06`, `HALL-083`, `HALL-141`, `HALL-146`):** `containers.rs` asíncrono con timeout 30 s, 2 MiB y Job Object/grupo de procesos; `sandbox.rs` sobre `sbx` v0.55.0 sin montajes ni fallback, diario `sandbox_ownership`, exportación/importación Git con SHA-256, política `deny-all` TCP/UDP y `SandboxCapability` registrada.
-- **Cloudflare (`CF-01..04`, `HALL-138`, `HALL-161`, `HALL-183`):** cliente HTTP común sin `system_curl`, llavero OS por `connection_id`, planes DNS A/AAAA/CNAME con escritor único, protección de registros críticos, lectura posterior de confirmación, coordinación Dokploy → Cloudflare y `CloudflareCapability` registrada.
+- **Cloudflare (`CF-01..04`, `HALL-138`, `HALL-161`, `HALL-183`):** cliente HTTP común sin `system_curl`, llavero OS por `connection_id`, planes DNS A/AAAA/CNAME con escritor único, protección de registros críticos, lectura posterior de confirmación, coordinación Coolify → Cloudflare y `CloudflareCapability` registrada.
 - **Browser QA (`QA-01..06`, `HALL-093`, `HALL-146`, `HALL-163`):** motor aislado en proceso/perfil efímero sobre pipe heredado (sin `on_document_title_changed`), proxy anti-SSRF con `pinned_addresses` y TLS extremo a extremo, evidencias en disco ligadas al SHA, cursor guante 56 px con contraste dual y `BrowserQaCapability` registrada.
 - **Studio (`ST-01..03`, `HALL-143`, `HALL-158`, `ADR-T06`):** subsistema unificado `studio/`, almacén en disco direccionado por SHA-256 (`0o600`, `sync_all`, verificación antes de vaciar BLOBs), vista previa HTML/SVG aislada (origen opaco, CSP `default-src 'none'; connect-src 'none'`, sin red/archivos/IPC).
 
 ### Probado con mocks, loopback o SQLite local
 - Base común #152: pruebas unitarias de `http` (loopback), `secrets` (en memoria), `operations` (SQLite real + destinos simulados), migración v7 → v8.
-- Dokploy #149: 14 pruebas unitarias (incluye regresión 408/5xx → `uncertain` y estado ya resuelto en `execute`) con SQLite real y servidor HTTP loopback.
+- Coolify #149: 14 pruebas unitarias (incluye regresión 408/5xx → `uncertain` y estado ya resuelto en `execute`) con SQLite real y servidor HTTP loopback.
 - GitHub y CI #150: 47 pruebas unitarias en `delivery::`.
 - Docker Sandboxes #154: 13 pruebas herméticas de `sandbox::tests` + 8 de `containers::tests`.
-- Cloudflare #155: 14 pruebas unitarias (incluye recorrido conjunto Dokploy → Cloudflare → verificación DoH/HTTPS → rollback y reconciliación `uncertain`).
+- Cloudflare #155: 14 pruebas unitarias (incluye recorrido conjunto Coolify → Cloudflare → verificación DoH/HTTPS → rollback y reconciliación `uncertain`).
 - Browser QA #156: pruebas unitarias de `qa_policy` y `qa_runtime` + `qaCursor`.
 - Certificación v8 #158: suite `migracion_v8_tests` + pruebas de `backup_database_snapshot` y `migrate_legacy_tokens`.
 - Studio #157: pruebas de almacén SHA-256, extracción reanudable y preview aislada Rust/TS (suite completa `cargo test --locked`: 567 passed, 0 failed, 22 ignored; `pnpm test`: 179/181).
@@ -329,12 +329,12 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
 
 | Qué falta | Quién | Para qué |
 |---|---|---|
-| Servidor Dokploy de staging que ya exista y token restringido | Bilal (#153) | `T67`–`T74` y Browser QA sobre staging (`T84`–`T92`) |
+| Servidor Coolify de staging que ya exista y token restringido | Bilal (#153) | `T67`–`T74` y Browser QA sobre staging (`T84`–`T92`) |
 | Dominio existente sin uso y token de Cloudflare limitado a esa zona | Usuario | `T93`–`T99`, después de #153 |
 | Un Mac en la misma red que el Windows y permiso para abrir el puerto 47615 | Usuario | Remote en LAN (`T56`–`T66`) |
 | Un Mac con `sbx` ya instalado, o permiso para instalarlo | Usuario | Sandboxes en macOS |
-| Repositorio de ensayo con CI y una PR abierta | Usuario o Bilal | Recorrido completo, después de Dokploy y Cloudflare |
-| Pantallas de Dokploy, Cloudflare, Remote, sandboxes y Studio | Agente de interfaz | Uso normal sin terminal y pruebas manuales de Remote |
+| Repositorio de ensayo con CI y una PR abierta | Usuario o Bilal | Recorrido completo, después de Coolify y Cloudflare |
+| Pantallas de Coolify, Cloudflare, Remote, sandboxes y Studio | Agente de interfaz | Uso normal sin terminal y pruebas manuales de Remote |
 | Decidir cómo se certifica la receta `entrega_integrada` | Usuario | Exige abrir las puertas de Jev y un turno de agente |
 
 El turno real en `sbx` no está en la lista: el usuario decidió no gastar.
