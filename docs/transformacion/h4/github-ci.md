@@ -1,7 +1,7 @@
 # Evidencias H4.4 · GitHub y CI (`delivery`)
 
 - **Sesión:** H4.4 (`sesion/h4-github-ci`)
-- **Base integrada:** `origin/sesion/transformacion-h4 @ 6cd3831`
+- **Base integrada:** `origin/sesion/transformacion-h4 @ 17c1418`
 - **Hallazgos cubiertos:** `HALL-139`, `HALL-144`, `HALL-170`, `HALL-183`
 - **Requisitos cubiertos:** `GH-01`, `CI-01`, `CI-02`, `CI-03`, `ADR-T05`, `AU-04`, `AU-05`
 
@@ -48,7 +48,7 @@
 - `src-tauri/src/delivery/capability.rs` implementa `ExternalCapability` (`id = "github"`, `CAPABILITY`) y se registra en `src-tauri/src/integrations/mod.rs`.
 - Operaciones declaradas: `github.ci`, `github.health.gate`, `github.pr.list`, `github.pr.detail`, `github.pr.create`, `github.pr.merge`, `github.ci.rerun`, `github.ci.autofix`.
 - `revoke_and_stop` es idempotente: revoca el proveedor `github` en `automation`, cancela `pr_autofix_attempts` activos, cuenta `github_publications` pendientes como `uncertain` y detiene cualquier `GithubLogin` en curso sin borrar credenciales ni mutar GitHub.
-- `execute` respeta la regla de reserva única: nunca crea una segunda reserva en `automation` cuando es invocado por el dispatcher.
+- `execute` respeta la regla de reserva única: valida `ctx.db(|conn| call.check_reservation(conn))` sobre el `Invocation::action_id` recibido del dispatcher justo antes del efecto externo, sin crear una segunda reserva ni reconciliarla. `github.ci` soporta tanto `prNumber` como consulta directa por `head_sha` completo.
 
 ## 2. Probado automáticamente
 
@@ -75,6 +75,5 @@ Ejecutado en modo solo lectura contra `api.github.com` y el repositorio real `bi
 
 ## 4. Bloqueantes y pendientes
 
-- **Validador común de `action_id` (H4.0):** pendiente de publicación por H4.0; cuando esté en `origin/sesion/transformacion-h4`, `delivery::capability::execute` validará el `action_id` recibido del dispatcher.
 - **Pruebas reales de escritura/merge en GitHub:** no ejecutadas por política de seguridad (no escribir en GitHub más allá de la propia rama/PR; las mutaciones y reconciliaciones inciertas están cubiertas por pruebas automatizadas deterministas).
 - **Superficie UI (`src/app/**`, `src/styles/**`):** sin tocar por coordinación con Contraluz VI (PR #148).

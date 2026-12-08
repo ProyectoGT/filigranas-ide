@@ -36,6 +36,37 @@ fn input_pr_number(input: &Value) -> Option<u64> {
         .filter(|n| *n > 0)
 }
 
+fn evaluate_github_ci(call: &Invocation) -> Outcome {
+    let repo = Path::new(call.project);
+    let diag = if let Some(pr_number) = input_pr_number(call.input) {
+        super::ci::fetch_pr_ci_diagnosis(repo, pr_number)
+    } else if let Some(sha) = call.head_sha.filter(|s| !s.is_empty()) {
+        super::ci::fetch_sha_ci_diagnosis(repo, sha)
+    } else {
+        return Outcome::Failed("github.ci requiere head_sha o prNumber".into());
+    };
+    match diag {
+        Ok(diag) => {
+            if let Some(expected_sha) = call.head_sha.filter(|s| !s.is_empty()) {
+                if diag.head_sha != expected_sha {
+                    return Outcome::Failed(format!(
+                        "github_ci_stale_sha: la referencia está en {} y se pidió {}",
+                        &diag.head_sha[..diag.head_sha.len().min(7)],
+                        &expected_sha[..expected_sha.len().min(7)]
+                    ));
+                }
+            }
+            let payload = serde_json::to_value(&diag).unwrap_or_else(|_| json!({}));
+            match diag.overall_state.as_str() {
+                "passing" => Outcome::Succeeded(payload),
+                "in_progress" | "unknown" => Outcome::Running(payload),
+                _ => Outcome::Failed(format!("github_ci_{}: {}", diag.overall_state, diag.reason)),
+            }
+        }
+        Err(e) => Outcome::Uncertain(e),
+    }
+}
+
 impl ExternalCapability for GithubCapability {
     fn id(&self) -> &'static str {
         "github"
@@ -115,32 +146,12 @@ impl ExternalCapability for GithubCapability {
     }
 
     fn execute(&self, ctx: &Context, call: &Invocation) -> Outcome {
+        // Regla común (COORDINACION_H4): valida la reserva existente del dispatcher justo antes del efecto.
+        if let Err(reason) = ctx.db(|conn| call.check_reservation(conn)) {
+            return Outcome::Failed(reason);
+        }
         match call.operation {
-            "github.ci" => {
-                let Some(pr_number) = input_pr_number(call.input) else {
-                    return Outcome::Failed("github.ci requiere prNumber (> 0)".into());
-                };
-                match super::ci::fetch_pr_ci_diagnosis(Path::new(call.project), pr_number) {
-                    Ok(diag) => {
-                        if let Some(expected_sha) = call.head_sha {
-                            if !expected_sha.is_empty() && diag.head_sha != expected_sha {
-                                return Outcome::Failed(format!(
-                                    "github_ci_stale_sha: la PR #{pr_number} está en {} y se pidió {}",
-                                    &diag.head_sha[..diag.head_sha.len().min(7)],
-                                    &expected_sha[..expected_sha.len().min(7)]
-                                ));
-                            }
-                        }
-                        let payload = serde_json::to_value(&diag).unwrap_or_else(|_| json!({}));
-                        match diag.overall_state.as_str() {
-                            "passing" => Outcome::Succeeded(payload),
-                            "in_progress" => Outcome::Running(payload),
-                            _ => Outcome::Failed(format!("github_ci_{}: {}", diag.overall_state, diag.reason)),
-                        }
-                    }
-                    Err(e) => Outcome::Uncertain(e),
-                }
-            }
+            "github.ci" => evaluate_github_ci(call),
             "github.health.gate" => {
                 let Some(sha) = call.head_sha.filter(|s| !s.is_empty()) else {
                     return Outcome::Failed("github.health.gate requiere head_sha".into());
@@ -158,22 +169,7 @@ impl ExternalCapability for GithubCapability {
 
     fn reconcile(&self, _ctx: &Context, call: &Invocation) -> Outcome {
         match call.operation {
-            "github.ci" => {
-                let Some(pr_number) = input_pr_number(call.input) else {
-                    return Outcome::Failed("github.ci reconcile requiere prNumber".into());
-                };
-                match super::ci::fetch_pr_ci_diagnosis(Path::new(call.project), pr_number) {
-                    Ok(diag) => {
-                        let payload = serde_json::to_value(&diag).unwrap_or_else(|_| json!({}));
-                        match diag.overall_state.as_str() {
-                            "passing" => Outcome::Succeeded(payload),
-                            "in_progress" => Outcome::Running(payload),
-                            _ => Outcome::Failed(format!("github_ci_{}: {}", diag.overall_state, diag.reason)),
-                        }
-                    }
-                    Err(e) => Outcome::Uncertain(e),
-                }
-            }
+            "github.ci" => evaluate_github_ci(call),
             "github.pr.merge" => {
                 let Some(pr_number) = input_pr_number(call.input) else {
                     return Outcome::Failed("github.pr.merge reconcile requiere prNumber".into());
@@ -267,18 +263,45 @@ mod tests {
             }]
         })
         .to_string();
+        let input = json!({});
+        conn.execute(
+            "INSERT INTO automation_roots(root_id, project, incident_key, objective, policy, status)
+             VALUES('root-1', 'proj', 'inc-1', 'obj', 'auto', 'active')",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO automation_actions(id, root_id, kind, provider, target_key, head_sha, intent_json, status, encargo_id, operation, idempotency_key)
+             VALUES(77, 'root-1', 'external_mutation', 'github', 'proj', ?1, ?2, 'running', 1, 'github.health.gate', 'k1')",
+            rusqlite::params![sha, input.to_string()],
+        )
+        .unwrap();
         let db = Mutex::new(conn);
         let ctx = Context::new(&db, None);
 
-        // Sin hallazgos: pasa.
-        let inv = Invocation {
+        // Reserva inexistente se rechaza antes de consultar nada.
+        let invalid = Invocation {
+            action_id: 999,
             operation: "github.health.gate",
             project: "proj",
             encargo_id: 1,
             target: "proj",
             head_sha: Some(sha),
             idempotency_key: "k1",
-            input: &json!({}),
+            input: &input,
+        };
+        assert!(matches!(CAPABILITY.execute(&ctx, &invalid), Outcome::Failed(ref m) if m.contains("integration_reservation_invalid")));
+
+        // Con reserva activa válida y sin hallazgos: pasa.
+        let inv = Invocation {
+            action_id: 77,
+            operation: "github.health.gate",
+            project: "proj",
+            encargo_id: 1,
+            target: "proj",
+            head_sha: Some(sha),
+            idempotency_key: "k1",
+            input: &input,
         };
         assert!(matches!(CAPABILITY.execute(&ctx, &inv), Outcome::Succeeded(_)));
 

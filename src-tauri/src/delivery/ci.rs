@@ -335,6 +335,38 @@ pub fn fetch_pr_ci_diagnosis(repo: &Path, pr_number: u64) -> CmdResult<CiDiagnos
     diagnose_pr_snapshot(&slug, pr_number, &v, &HashMap::new())
 }
 
+/// Consulta en solo lectura los check-runs de GitHub Actions directamente para un SHA completo.
+pub fn fetch_sha_ci_diagnosis(repo: &Path, head_sha: &str) -> CmdResult<CiDiagnosis> {
+    if head_sha.len() < 7 || !head_sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("SHA de commit no válido para consultar CI".into());
+    }
+    let slug = super::github_pr::repo_slug(repo)?;
+    let endpoint = format!("repos/{slug}/commits/{head_sha}/check-runs");
+    let raw = super::api::into_cmd(super::api::gh_checked(repo, &["api", &endpoint]))?;
+    let v: Value = serde_json::from_str(&raw).map_err(|_| "GitHub devolvió check-runs no válidos")?;
+    let rollup: Vec<Value> = v["check_runs"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .map(|run| {
+            serde_json::json!({
+                "name": run["name"],
+                "status": run["status"].as_str().unwrap_or("UNKNOWN").to_ascii_uppercase(),
+                "conclusion": run["conclusion"].as_str().map(str::to_ascii_uppercase),
+                "detailsUrl": run["html_url"],
+            })
+        })
+        .collect();
+    let synthetic_pr = serde_json::json!({
+        "state": "OPEN",
+        "headRefName": "",
+        "baseRefName": "",
+        "headRefOid": head_sha,
+        "statusCheckRollup": rollup,
+    });
+    diagnose_pr_snapshot(&slug, 0, &synthetic_pr, &HashMap::new())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
