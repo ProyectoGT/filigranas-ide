@@ -11,6 +11,8 @@ import {
   deriveEncargosFallback,
   enrichActionItem,
   evaluateApprovalValidity,
+  formatSandboxSummary,
+  formatStepObserved,
   parseStopUnconfirmedError,
   resolveBlockReason,
 } from '../src/app/control/controlLogic.ts';
@@ -73,7 +75,129 @@ test('H4.9 kill-switch: un error de transporte jamás se muestra como detenido',
 
   assert.equal(report.paused, false);
   assert.equal(report.confirmed, false);
+  assert.equal(report.tone, 'error');
   assert.equal(report.items[0].state, 'unconfirmed');
+});
+
+test('H4.9 kill-switch (punto 2): con cero integraciones usa tono neutro y nunca verde engañoso', () => {
+  const emptyReport = buildKillSwitchReport({
+    paused: true,
+    integrations: [],
+  });
+  assert.equal(emptyReport.paused, true);
+  assert.equal(emptyReport.confirmed, false);
+  assert.equal(emptyReport.tone, 'neutral');
+  assert.equal(emptyReport.headline, 'Pausa activa. No hay integraciones que detener.');
+
+  const confirmedReport = buildKillSwitchReport({
+    paused: true,
+    integrations: [
+      { id: 'cloudflare', health: { state: 'ready', detail: 'ok' }, operations: [], jevGate: null, jevEnabled: false },
+    ],
+  });
+  assert.equal(confirmedReport.confirmed, true);
+  assert.equal(confirmedReport.tone, 'ok');
+  assert.match(confirmedReport.headline, /Parada confirmada/);
+});
+
+test('H4.9 aprobaciones (punto 1): bloquea aprobación a ciegas si faltan destino exacto, entorno o plan', () => {
+  // Caso incompleto DNS (destino genérico `dns`, entorno sin clasificar, plan vacío)
+  const blindDns = enrichActionItem(
+    {
+      id: 50,
+      rootId: 'r1',
+      kind: 'external_mutation',
+      provider: 'cloudflare',
+      targetKey: 'dns',
+      headSha: 'a83bb8a91c2d4e5f6a7b8c9d0e1f2a3b4c5d6e7f',
+      intentJson: '{}',
+      status: 'reserved',
+      observed: null,
+      createdAt: 100,
+      updatedAt: 100,
+      encargoId: 14,
+      operation: 'cloudflare.apply_dns',
+      needsApproval: true,
+    },
+    [],
+  );
+  assert.equal(blindDns.approvalBlocked, true);
+  assert.ok(blindDns.approvalBlockReasons.some((r) => r.includes('destino exacto')));
+  assert.ok(blindDns.approvalBlockReasons.some((r) => r.includes('entorno')));
+  assert.ok(blindDns.approvalBlockReasons.some((r) => r.includes('zona DNS')));
+  assert.ok(blindDns.approvalBlockReasons.some((r) => r.includes('valor nuevo')));
+
+  // Caso completo DNS (zona, registro, valor actual, valor nuevo, entorno y destino exacto)
+  const completeDns = enrichActionItem(
+    {
+      id: 51,
+      rootId: 'r1',
+      kind: 'external_mutation',
+      provider: 'cloudflare',
+      targetKey: 'CNAME staging.filigranas.app (filigranas.app)',
+      headSha: 'a83bb8a91c2d4e5f6a7b8c9d0e1f2a3b4c5d6e7f',
+      intentJson: JSON.stringify({
+        environment: 'staging',
+        zone: 'filigranas.app',
+        recordType: 'CNAME',
+        recordName: 'staging.filigranas.app',
+        beforeValue: 'old-stg.dokploy.internal',
+        afterValue: 'new-stg.dokploy.internal',
+      }),
+      status: 'reserved',
+      observed: null,
+      createdAt: 100,
+      updatedAt: 100,
+      encargoId: 14,
+      operation: 'cloudflare.apply_dns',
+      needsApproval: true,
+    },
+    [],
+  );
+  assert.equal(completeDns.approvalBlocked, false);
+  assert.deepEqual(completeDns.approvalBlockReasons, []);
+  assert.equal(completeDns.dnsDetails?.zone, 'filigranas.app');
+  assert.equal(completeDns.dnsDetails?.record, 'CNAME staging.filigranas.app');
+  assert.equal(completeDns.dnsDetails?.beforeValue, 'old-stg.dokploy.internal');
+  assert.equal(completeDns.dnsDetails?.afterValue, 'new-stg.dokploy.internal');
+
+  // Caso Dokploy sin servicio ni SHA -> bloqueado
+  const blindDokploy = enrichActionItem(
+    {
+      id: 52,
+      rootId: 'r1',
+      kind: 'staging_deploy',
+      provider: 'dokploy',
+      targetKey: 'dokploy-staging-api',
+      headSha: null,
+      intentJson: '{"environment":"staging"}',
+      status: 'reserved',
+      observed: null,
+      createdAt: 100,
+      updatedAt: 100,
+      encargoId: 14,
+      operation: 'dokploy.deploy_staging',
+      needsApproval: true,
+    },
+    [],
+  );
+  assert.equal(blindDokploy.approvalBlocked, true);
+  assert.ok(blindDokploy.approvalBlockReasons.some((r) => r.includes('servicio')));
+  assert.ok(blindDokploy.approvalBlockReasons.some((r) => r.includes('SHA')));
+
+  // Formato conciso de sbx y resumen de JSON en pasos (punto 3)
+  assert.equal(
+    formatSandboxSummary({
+      available: true,
+      backend: 'sbx',
+      version: 'sbx version v0.55.0 4e3a1998da25c1634f14e4c6ddc6ccefc9904449 (build 46438929366.1)',
+      dockerEngineDetected: true,
+      fallbackForbidden: true,
+      reason: 'ok',
+    }),
+    'Disponible · 0.55.0',
+  );
+  assert.equal(formatStepObserved('{"runtimeId":"sbx-14"}'), 'runtimeId: sbx-14');
 });
 
 test('H4.9 aprobaciones: clasifica producción claramente y vincula la aprobación al contenido exacto y TTL', () => {
