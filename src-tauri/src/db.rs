@@ -1239,13 +1239,16 @@ mod schema_tests {
     fn h4_intermediate_v8_database_is_completed_atomically_with_backup_and_passes_kill_switch() {
         let f = Fixture::new();
         let conn = open(&f.db()).unwrap();
-        // Simula un perfil v8 intermedio creado antes de integrar Sandboxes y Dokploy:
-        // conserva `user_version = 8`, pero sin `sandbox_ownership`, sin `terminal_detected_at`
-        // y sin la marca `db.h4_schema_rev`.
+        // Simula un perfil v8 intermedio: conserva `user_version = 8`, pero sin las tablas y
+        // columnas de Sandboxes, Dokploy y Remote, y con la marca anterior a Remote.
         conn.execute_batch(
             "DROP TABLE sandbox_ownership;
              ALTER TABLE dokploy_deployments DROP COLUMN terminal_detected_at;
-             DELETE FROM settings WHERE key = 'db.h4_schema_rev';",
+             DROP INDEX remote_command_client_key;
+             ALTER TABLE remote_command_queue DROP COLUMN client_key;
+             DROP TABLE remote_hosts;
+             UPDATE settings SET value = 'v8-h4:automation,sandbox-v2,browser_qa,dokploy,cloudflare,studio'
+               WHERE key = 'db.h4_schema_rev';",
         )
         .unwrap();
         assert_eq!(version(&conn), 8);
@@ -1272,6 +1275,7 @@ mod schema_tests {
                 |r| r.get(0),
             )
             .unwrap();
+        completed.prepare("SELECT host_id, (SELECT client_key FROM remote_command_queue) FROM remote_hosts").expect("el esquema de Remote debe completarse");
         assert!(has_sandbox_ownership, "sandbox_ownership debe completarse");
         assert!(has_terminal_detected_at, "dokploy_deployments.terminal_detected_at debe completarse");
 
@@ -1279,7 +1283,8 @@ mod schema_tests {
         let db_mutex = std::sync::Mutex::new(completed);
         let ctx = crate::integrations::Context::new(&db_mutex, None);
         let caps: Vec<_> = crate::integrations::registry().collect();
-        assert!(!caps.is_empty(), "debe haber integraciones registradas");
+        let ids: Vec<_> = caps.iter().map(|cap| cap.id()).collect();
+        assert_eq!(ids, ["sandbox", "remote", "browser_qa", "github", "dokploy", "cloudflare"], "la parada global cubre las seis");
         for cap in caps {
             let res = cap.revoke_and_stop(&ctx, "verificación esquema v8");
             assert!(res.is_ok(), "revoke_and_stop falló en {}: {:?}", cap.id(), res);
