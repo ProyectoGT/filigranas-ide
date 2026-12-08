@@ -1,9 +1,7 @@
 // Filigranas 2.0 · Punto de entrada único SolidJS (Contraluz VI · H2).
 // Sin `especimen.js` ni capas `src/puente/*`: un único propietario de estado, montaje y eventos.
 import './styles/fonts.css';
-import './styles/tokens.css';
-import './styles/app.css';
-import './styles/contraluz-components.css';
+import './styles/filigranas-next.css';
 
 import { render } from 'solid-js/web';
 import { isTauri } from '@tauri-apps/api/core';

@@ -400,12 +400,15 @@ export function applyThemeToDocument(): void {
   html.dataset.v6 = '1';
   if (appState.theme === 'light') {
     html.dataset.theme = 'light';
+    html.dataset.fil = 'claro';
     delete html.dataset.tone;
   } else if (appState.theme === 'amoled') {
-    html.dataset.theme = 'dark';
+    html.dataset.theme = 'amoled';
+    html.dataset.fil = 'codex';
     html.dataset.tone = 'negro';
   } else {
     html.dataset.theme = 'dark';
+    html.dataset.fil = 'noche';
     delete html.dataset.tone;
   }
   html.classList.toggle('calma', appState.calma);
