@@ -139,7 +139,7 @@ export const AjustesView: Component = () => {
       icon: 'keyboard',
       scope: 'tu',
       status: () => ({
-        text: `Focus ${formatShortcut(appState.focusKey)} · ${appState.consoleMode === 'cinta' ? 'Cinta' : 'Consola'} · ${appState.autoComp ? 'adaptativa' : 'fijada'}`,
+        text: `Focus ${formatShortcut(appState.focusKey)} · ${appState.consoleMode === 'cinta' ? 'Cinta' : 'Consola'}`,
         led: 'off',
       }),
     },
@@ -151,8 +151,9 @@ export const AjustesView: Component = () => {
       status: () => {
         const ok = appState.providersHealth.filter((p) => p.connected).length;
         const total = appState.providersHealth.length;
+        const jevMode = jevOrq()?.modo ?? appState.h3Supervision?.jevAutonomyMode ?? 'off';
         return {
-          text: total > 0 ? `${ok}/${total} conectados · Jev observe_only` : 'Sin comprobar · Jev observe_only',
+          text: total > 0 ? `${ok}/${total} conectados · Jev ${jevMode}` : `Sin comprobar · Jev ${jevMode}`,
           led: total === 0 ? 'off' : ok > 0 ? 'ok' : 'bad',
         };
       },
@@ -173,7 +174,7 @@ export const AjustesView: Component = () => {
       icon: 'globe',
       scope: 'conexiones',
       status: () => ({
-        text: `Remote ${appState.remoteStatus?.running ? 'activo' : 'apagado'} · Sandboxes ${appState.sandboxDiagnostics?.available ? 'ok' : 'sin comprobar'}`,
+        text: `Remote ${appState.remoteStatus?.running ? 'on' : 'off'} · sbx ${appState.sandboxDiagnostics?.available ? 'ok' : '—'}`,
         led: appState.sandboxDiagnostics?.available ? 'ok' : 'off',
       }),
     },
@@ -494,21 +495,45 @@ export const AjustesView: Component = () => {
                   <span>Calma y sonido</span>
                   <span class="mono">{appState.calma ? 'CALMA' : 'ACTIVO'}</span>
                 </div>
-                <div style={{ display: 'flex', gap: '20px', 'margin-top': '14px', 'flex-wrap': 'wrap' }}>
-                  <button
-                    type="button"
-                    class={`btn ${appState.calma ? 'primary' : ''}`}
-                    onClick={() => appActions.setCalma(!appState.calma)}
-                  >
-                    Calma (reducir movimiento): {appState.calma ? 'Activada' : 'Desactivada'}
-                  </button>
-                  <button
-                    type="button"
-                    class={`btn ${appState.soundEnabled ? 'primary' : ''}`}
-                    onClick={() => appActions.setSoundEnabled(!appState.soundEnabled)}
-                  >
-                    Sonido táctil: {appState.soundEnabled ? 'Activado' : 'Silencio'}
-                  </button>
+                <div class="rocker-grid">
+                  <div class="rocker-item">
+                    <button
+                      type="button"
+                      class={`rocker ${appState.calma ? 'on' : ''}`}
+                      role="switch"
+                      aria-checked={appState.calma}
+                      aria-label="Activar o desactivar modo Calma"
+                      onClick={() => appActions.setCalma(!appState.calma)}
+                    >
+                      <span class="rk-led" aria-hidden="true" />
+                      <span class="rk-paddle" aria-hidden="true" />
+                    </button>
+                    <div>
+                      <strong>Calma</strong>
+                      <p class="muted" style={{ margin: '2px 0 0', 'font-size': '12px' }}>
+                        Reduce movimiento, transiciones y respiración del telar.
+                      </p>
+                    </div>
+                  </div>
+                  <div class="rocker-item">
+                    <button
+                      type="button"
+                      class={`rocker ${appState.soundEnabled ? 'on' : ''}`}
+                      role="switch"
+                      aria-checked={appState.soundEnabled}
+                      aria-label="Activar o desactivar sonido táctil"
+                      onClick={() => appActions.setSoundEnabled(!appState.soundEnabled)}
+                    >
+                      <span class="rk-led" aria-hidden="true" />
+                      <span class="rk-paddle" aria-hidden="true" />
+                    </button>
+                    <div>
+                      <strong>Sonido táctil</strong>
+                      <p class="muted" style={{ margin: '2px 0 0', 'font-size': '12px' }}>
+                        Clicks mecánicos suaves al accionar mandos e interruptores.
+                      </p>
+                    </div>
+                  </div>
                 </div>
               </div>
             </Match>
@@ -634,9 +659,14 @@ export const AjustesView: Component = () => {
                     </div>
                   )}
                 </For>
-                <div class="card">
-                  <div class="card-kicker mono">
-                    JEV · ORQUESTACIÓN POR PROYECTO ({(jevOrq()?.modo ?? appState.h3Supervision?.jevAutonomyMode ?? 'off').toUpperCase()})
+                <div class="panel4 amp" style={{ 'margin-top': '6px' }}>
+                  <span class="p4-screw a" aria-hidden="true" />
+                  <span class="p4-screw b" aria-hidden="true" />
+                  <span class="p4-screw c" aria-hidden="true" />
+                  <span class="p4-screw d" aria-hidden="true" />
+                  <div class="amp-plate">
+                    <span>Jev · Orquestación por proyecto</span>
+                    <span class="mono">{(jevOrq()?.modo ?? appState.h3Supervision?.jevAutonomyMode ?? 'off').toUpperCase()}</span>
                   </div>
                   <p class="muted" style={{ margin: '6px 0 10px', 'font-size': '12px' }}>
                     Por defecto desactivada (`off`). `sombra` registra decisiones sin alterar el turno; `on` aplica el plan por proyecto, siempre subordinado al runtime.
