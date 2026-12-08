@@ -1,64 +1,141 @@
 # Filigranas IDE
 
-IDE personal y ultraligero centrado en proyectos, agentes y trabajo paralelo en una rama compartida por sesión. macOS primero, también Windows.
+**Tu proyecto, tus agentes y la entrega, en un mismo escritorio.**
 
-**Estado:** las cinco entregas de V1 tienen implementación. La [aceptación de V1](docs/aceptacion-v1.md) distingue los flujos comprobados y los pendientes por plataforma y proveedor.
+Filigranas es una aplicación de escritorio para desarrollar software con agentes de IA. Reúne conversaciones, código, terminal, tareas y Git para que puedas pasar de una idea a una entrega revisada sin perder el contexto entre herramientas.
 
-- Proyectos, grupos y archivo; editor Monaco, terminales y Git local (estado, diffs, ramas, historial gráfico).
-- Coordinador Codex por proyecto (perfiles Hansi, Pep, Luis Enrique y Cruyff) que delega en sesiones de Claude Code, OpenCode, Antigravity y Devin.
-- Cada sesión de trabajo reúne varios chats en el checkout del proyecto y una rama descriptiva (`feat/brain-global`, `fix/guardado-editor`). El reparto por rutas coordina el paralelismo; se conservan los worktrees históricos, la pausa y los relevos.
-- Larry comprueba el diff y crea commits locales. El tablero vincula ramas, commits y PR. La publicación y el merge en GitHub requieren aprobaciones separadas.
+Está pensada para quienes trabajan con varios proyectos y quieren coordinar agentes, revisar sus cambios y conservar las decisiones del trabajo.
 
-## Sesiones de trabajo
+[Descargar para macOS y Windows](https://github.com/ProyectoGT/filigranas-ide/releases) · [Primeros pasos](#primeros-pasos) · [Ejecutar desde el código](#desarrollo) · [Reportar un problema](https://github.com/ProyectoGT/filigranas-ide/issues)
 
-1. En **Trabajo**, introduce el objetivo, el tipo y el nombre descriptivo de la rama. Se parte de la referencia local disponible de `origin/main` o `main`; actualiza las referencias si necesitas incorporar cambios remotos recientes. Para incorporar cambios previos, revísalos y marca la opción correspondiente: en ese caso se conserva la base actual y todo su diff hacia `main`.
-2. Abre chats de agentes. Todos comparten la carpeta y rama de esa sesión. Asigna archivos o carpetas relativos, uno por línea; `.` reserva todo el proyecto. El coordinador puede delegar con `archivos`, modificar el reparto con `asignar_archivos` y reintentar en el mismo chat con `continuar_sesion`.
-3. Dos turnos con áreas solapadas no arrancan a la vez. Las áreas diferentes pueden avanzar en paralelo, dentro del límite de tareas del proyecto. El reparto se comunica a todas las CLI como instrucciones; no constituye un sandbox por archivo. Las operaciones Git del IDE esperan a que terminen los turnos. Las CLI y terminales externos deben respetar el mismo reparto.
-4. Crea los commits con Larry. Registra el resultado y la evidencia de las comprobaciones y pulsa **Finalizar sesión y revisar PR**. La app exige un árbol limpio, commits hacia `origin/main` y un diff válido. Durante la revisión se bloquean los nuevos turnos y las mutaciones Git del IDE.
-5. Revisa el título, la descripción, el destino `main` y el SHA. **Publicar PR y finalizar sesión** usa la confirmación existente; el merge sigue siendo independiente. Si falla la red, la sesión y la rama se conservan para reintentar sin duplicar la PR. Puedes reanudar el trabajo, invalidando la revisión anterior.
+> **En desarrollo activo.** Hay instaladores del canal Development; son versiones de prueba. Este README describe el código de la rama principal, que puede incluir funciones posteriores al instalador publicado. Consulta las notas de cada versión antes de instalar.
 
-Cerrar un chat o salir de la aplicación no finaliza el trabajo. Tras una PR confirmada, la siguiente sesión crea otra rama y usa chats nuevos; los anteriores conservan su historial y su rama. Las sesiones antiguas con worktree mantienen sus acciones de integración y limpieza.
+## Qué puedes hacer
 
-- [Plan de implementación](PLAN.md)
-- [Mockup v2](https://claude.ai/artifact/JxK8TYzEXneM6Ca1Wr476L) — datos de ejemplo, sin conexión a agentes ni repositorios.
+| Lo que necesitas | Lo que ofrece Filigranas |
+| --- | --- |
+| Trabajar con agentes en tu proyecto | Conversaciones con proveedores como Codex y Claude Code, adjuntos, respuestas en directo y solicitudes de permiso dentro de la aplicación. |
+| Organizar el trabajo | **PM & Flow** reúne planes, tareas y especificaciones. **Equipo** permite consultar las sesiones y los agentes que están trabajando. |
+| Revisar y modificar el código | **Workspace** integra archivos y editor Monaco; el terminal permite ejecutar las herramientas de tu proyecto. |
+| Preparar una entrega | **Entrega** reúne Git, diffs y Larry para preparar commits. La integración con GitHub permite gestionar pull requests y consultar sus comprobaciones. |
+| Conservar el contexto | **Brain** guarda notas, decisiones y referencias del proyecto, con búsqueda y control sobre qué compartes con los agentes. |
+| Revisar una interfaz | **Studio** reúne pantallas, vistas previas y anotaciones. **Browser** incorpora herramientas de inspección y QA. |
+| Concentrarte en la conversación | Modo Focus, temas Claro, Noche y Codex, y una paleta para acceder a sesiones y herramientas con el teclado. |
 
-## Stack
+Filigranas también incluye módulos para Jev (coordinación de agentes), contenedores y sandboxes, dispositivos remotos y conexiones con Dokploy y Cloudflare. Son capacidades avanzadas que requieren configuración e infraestructura propias; su validación por plataforma y servicio sigue en curso. Consulta el [estado de las integraciones](docs/transformacion/H4_DOCUMENTO_MAESTRO.md) y el [recorrido de certificación](docs/transformacion/h4/CERTIFICACION_REAL.md).
 
-Tauri 2 · Rust y SQLite (`src-tauri/`) · React y TypeScript (`src/`) · Git mediante la CLI del sistema.
+## Instalar
 
-## Requisitos
+Abre la página de [versiones y descargas](https://github.com/ProyectoGT/filigranas-ide/releases), elige una versión y despliega **Assets**. Descarga el instalador que corresponda a tu equipo:
 
-- Node.js 26 y [pnpm 11.13.1](https://github.com/pnpm/pnpm/releases/tag/v11.13.1), fijado en `package.json`.
-- Rust estable (`rustup`)
-- Git 2.38 o posterior para comprobar conflictos antes de publicar
-- macOS: Xcode Command Line Tools (`xcode-select --install`)
-- Windows: Visual Studio Build Tools con «Desarrollo para el escritorio con C++» y WebView2 (incluido en Windows 11)
+| Equipo | Archivo que debes elegir | Instalación |
+| --- | --- | --- |
+| Mac con Apple Silicon (M1 o posterior) | `.dmg` con `aarch64` en el nombre | Abre la imagen y copia Filigranas a Aplicaciones. |
+| Mac con procesador Intel | `.dmg` con `x64` en el nombre | Abre la imagen y copia Filigranas a Aplicaciones. |
+| Windows de 64 bits (x64) | `x64-setup.exe` | Ejecuta el instalador y sigue sus pasos. |
+
+Los archivos `.sig`, `.tar.gz`, los manifiestos y **Source code** no son el instalador de escritorio. Las notas de la versión indican el canal y la revisión que contiene. La matriz de distribución actual cubre macOS arm64, macOS Intel y Windows x64; no hay instalador Linux en ese flujo.
+
+**No necesitas Node.js ni Rust para compilar la aplicación si usas un instalador.** Sí necesitas las herramientas externas de las funciones que vayas a utilizar:
+
+- **Git 2.38 o posterior** para trabajar con repositorios.
+- **La CLI del agente elegido, instalada y autenticada.** Por ejemplo, `codex` para Codex o `claude` para Claude Code. El consumo y el acceso a los modelos dependen de tu cuenta con ese proveedor; el instalador no incluye una suscripción.
+- **GitHub CLI (`gh`) autenticada** si vas a utilizar las funciones de GitHub. No hace falta para editar archivos o trabajar con Git local.
+- **WebView2 en Windows**, normalmente incluido en Windows 11.
+
+No hace falta configurar todos los proveedores ni las conexiones avanzadas para empezar. Las CLI pueden necesitar su propio entorno, incluido Node.js. Filigranas busca las herramientas en el PATH del shell de inicio de sesión.
+
+### Actualizar
+
+En **Ajustes → General → Actualizaciones**, pulsa **Comprobar**. La disponibilidad depende del canal configurado y de las versiones publicadas. El [procedimiento de distribución](docs/actualizaciones.md) documenta los canales y la verificación de los paquetes.
+
+## Primeros pasos
+
+1. **Comprueba tu proveedor.** Instala e inicia sesión en su CLI siguiendo las instrucciones del proveedor. En Filigranas, abre **Ajustes → Proveedores** y utiliza **Comprobar** o **Probar** para revisar la conexión.
+2. **Selecciona tu proyecto** en el lateral. Las conversaciones y las herramientas utilizan el proyecto activo.
+3. **Abre una conversación** desde el botón **+**. En la interfaz actual, esta acción crea una sesión de Claude Code, por lo que necesitas su CLI autenticada para ese recorrido.
+4. **Describe un objetivo concreto.** Por ejemplo: «Revisa cómo se inicia este proyecto y explícame qué necesito para ejecutarlo». Revisa las solicitudes de permiso cuando aparezcan.
+5. **Inspecciona el resultado.** Abre **Workspace** para consultar los archivos, el terminal para ejecutar comprobaciones y **Entrega** para revisar los diffs antes de preparar commits o una PR.
+6. **Guarda las decisiones útiles en Brain** para recuperarlas en el siguiente trabajo.
+
+> **Límite del primer arranque en la interfaz actual:** el lateral muestra proyectos ya registrados, pero todavía no ofrece un selector para configurar la carpeta raíz desde una instalación vacía. Si aparece «Sin proyectos registrados todavía», el recorrido anterior no puede completarse desde esa pantalla. Es una carencia del onboarding pendiente de resolver antes de una distribución general.
+
+### Atajos útiles
+
+En macOS usa `⌘`; en Windows, `Ctrl` para los atajos indicados como `⌘ / Ctrl`.
+
+| Acción | Atajo |
+| --- | --- |
+| Buscar sesiones, proyectos y herramientas | `⌘ / Ctrl + K` |
+| Activar o salir de Focus | `⌘ / Ctrl + .` |
+| Mostrar u ocultar el panel de herramientas | `⌘ / Ctrl + J` |
+| Abrir Ajustes | `⌘ / Ctrl + ,` |
+| Abrir el centro de control | `⌘ / Ctrl + Mayús + X` |
+
+## Tus datos y tus permisos
+
+Los ajustes, proyectos, sesiones y la memoria se guardan localmente en SQLite, dentro del directorio de datos de la aplicación:
+
+- **macOS:** `~/Library/Application Support/com.filigranas.ide`
+- **Windows:** `%APPDATA%\com.filigranas.ide`
+
+La aplicación trabaja sobre archivos y repositorios de tu equipo. Las conversaciones con agentes y las integraciones conectadas se comunican con sus respectivos servicios: los datos locales no implican inferencia local. Revisa qué contexto compartes y las autorizaciones de cada operación. La publicación y el merge en GitHub tienen aprobaciones separadas.
+
+En los flujos que comparten carpeta y rama, el reparto de archivos coordina a los agentes mediante instrucciones; no equivale a aislamiento del sistema operativo. Las funciones de sandbox requieren su configuración específica.
 
 ## Desarrollo
 
-Con Corepack instalado, `corepack enable pnpm` activa la versión declarada por el proyecto.
+Para ejecutar el código actual necesitas:
+
+- **Node.js 26** y **pnpm 11.13.1**, fijado en `package.json`.
+- **Rust estable** mediante `rustup` y **Git 2.38 o posterior**.
+- **macOS:** Xcode Command Line Tools (`xcode-select --install`).
+- **Windows:** Visual Studio Build Tools con «Desarrollo para el escritorio con C++» y WebView2.
 
 ```sh
+git clone https://github.com/ProyectoGT/filigranas-ide.git
+cd filigranas-ide
 pnpm install --frozen-lockfile
-pnpm app                       # recarga en caliente y datos de desarrollo separados
-pnpm tauri dev                 # usa el perfil de la app instalada
-pnpm tauri build               # genera el instalador (.dmg / .msi)
-pnpm build                     # comprobación TypeScript y build web
+pnpm app
+```
+
+Si utilizas Corepack, `corepack enable pnpm` activa el gestor declarado por el proyecto. `pnpm app` arranca Tauri con recarga en caliente: los cambios de interfaz se actualizan al guardar y los de Rust recompilan la aplicación.
+
+**El modo de desarrollo actual comparte el identificador `com.filigranas.ide` con la aplicación instalada.** Por tanto, puede utilizar los mismos datos locales; no es un perfil de pruebas separado. Evita ejecutarlos a la vez sobre esos datos.
+
+Para explorar la interfaz en el navegador:
+
+```sh
+pnpm dev
+```
+
+Abre la dirección que indique Vite. El navegador utiliza un núcleo simulado con datos de demostración; no ejecuta las operaciones nativas ni acredita una conexión real a los agentes.
+
+### Comprobaciones
+
+Ejecuta desde la raíz del repositorio:
+
+```sh
+pnpm build
+pnpm test
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
-`pnpm app` usa el identificador `com.filigranas.ide.dev`, así que su base SQLite y sus worktrees no se mezclan con los de la app instalada. Los cambios de la interfaz (`src/`) se ven al guardar; los de Rust (`src-tauri/src/`) recompilan y reinician la app solos. El instalador solo hace falta para distribuir o probar la instalación.
+Las pruebas Rust marcadas `#[ignore]` requieren herramientas, servicios o credenciales externos; algunas consumen turnos de agentes. Consulta cada prueba y ejecútala por nombre cuando corresponda.
 
-Las CLI de los agentes (`codex`, `claude`, `opencode`, `agy`, `devin`), `node` y `gh` deben estar instaladas y con la sesión iniciada; la app las busca con el PATH del shell de login. Las pruebas marcadas `#[ignore]` requieren comprobaciones externas o servicios locales. Algunas usan CLI autenticadas y consumen un turno. Ejecuta por nombre las que correspondan.
+### Estructura del proyecto
 
-Los worktrees de las sesiones también viven en el directorio de datos de la app (`worktrees/`), fuera de la carpeta de proyectos.
+Filigranas utiliza **Tauri 2, Rust, SQLite, SolidJS y TypeScript**, con Monaco y xterm.js para el editor y el terminal.
 
-Los datos locales (ajustes, grupos, proyectos archivados, hilos del coordinador y sesiones) viven en SQLite dentro del directorio de datos de la app: `~/Library/Application Support/com.filigranas.ide` en macOS y `%APPDATA%\com.filigranas.ide` en Windows. Detectar o abrir un proyecto no escribe en su repositorio. Editar, crear un worktree o ejecutar una operación de Git sí puede modificarlo.
+- `src/app/`: interfaz, estado y módulos de la aplicación; `src/ipc.ts` define el contrato con el escritorio y `src/mock.ts` el núcleo simulado.
+- `src-tauri/src/`: comandos nativos, persistencia, proveedores e integraciones.
+- `src-tauri/resources/`: instrucciones, skills y recursos incluidos.
+- `tests/`: pruebas del frontend y de los contratos.
+- `docs/`: especificaciones, decisiones y evidencias de validación.
 
+## Estado y participación
 
-## Estructura
+La presencia de una función en el código no significa que todos sus recorridos estén certificados en cada sistema y proveedor. El [inventario de aceptación](docs/aceptacion-v1.md) conserva la evidencia de versiones anteriores; los [documentos de transformación](docs/transformacion/FILIGRANAS_2.0_PLAN_MAESTRO_DE_TRANSFORMACION.md) y el [estado de H4](docs/transformacion/H4_DOCUMENTO_MAESTRO.md) detallan la evolución y las comprobaciones pendientes.
 
-- `src/` contiene la interfaz y el contrato con Tauri en `ipc.ts`. `mock.ts` simula el núcleo en el navegador durante el desarrollo.
-- `src-tauri/src/` contiene los comandos del escritorio y SQLite. `codex.rs`, `claude.rs` y `acp.rs` implementan los adaptadores, con transporte en `rpc.rs` y procesos externos en `cli.rs`. Los módulos `work`, `tasks` y `isolate` gestionan el trabajo y las sesiones. `git`, `github` y `pr` gestionan control de versiones y publicación.
-- `src-tauri/resources/` contiene las instrucciones, las skills y el script de Larry.
+Para comunicar un fallo o proponer una mejora, abre una [issue](https://github.com/ProyectoGT/filigranas-ide/issues) e incluye la versión, el sistema operativo, los pasos para reproducirlo y el resultado esperado. Antes de contribuir código, consulta las [instrucciones del proyecto](AGENTS.md). Evita incluir claves, tokens o conversaciones privadas en los informes.
