@@ -146,14 +146,17 @@ fn start(app: &AppHandle, bind: &str) -> CmdResult<RemoteServerStatus> {
 
 /// Restablece el acceso remoto que el usuario dejó activado.
 pub fn resume(app: &AppHandle) {
-    let bind = app.state::<AppState>().db.lock().ok().and_then(|conn| db::get_setting(&conn, BIND_KEY).ok().flatten());
-    let Some(bind) = bind.filter(|b| !b.is_empty()) else { return };
+    let saved = |app: &AppHandle| app.state::<AppState>().db.lock().ok()
+        .and_then(|conn| db::get_setting(&conn, BIND_KEY).ok().flatten()).filter(|b| !b.is_empty());
+    let Some(bind) = saved(app) else { return };
     let app = app.clone();
     // El llavero puede pedir desbloqueo: no retrasa la ventana.
     std::thread::spawn(move || {
         if let Err(e) = start(&app, &bind) {
             crate::diag::warn("remote", "no se pudo restablecer el acceso remoto", json!({ "error": e }));
         }
+        // Una parada mientras el llavero respondía ya borró la dirección: no se reabre a su espalda.
+        if saved(&app).is_none() { app.state::<RemoteRuntime>().shutdown(); }
     });
 }
 
