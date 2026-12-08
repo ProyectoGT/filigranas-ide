@@ -4,6 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { createStore } from 'solid-js/store';
 import {
   automation,
+  browserQa,
   cancelReview,
   h3Admission,
   integrations,
@@ -98,6 +99,7 @@ const initialState: ControlState = {
 const [controlState, setControlState] = createStore<ControlState>(initialState);
 
 let refreshSeq = 0;
+let backendListsActions = false;
 
 function isCommandMissingError(err: TypedAppError): boolean {
   const m = err.message.toLowerCase();
@@ -146,13 +148,32 @@ async function loadJourneyForEncargo(project: string, encargoId: number): Promis
     journeyError: null,
   });
 
-  // Si no hubo listado global de acciones del backend, proyectar acciones reales del recorrido.
-  if (controlState.actions.length === 0) {
+  // Si el backend aún no expone listado global de acciones, proyectar las del recorrido del encargo seleccionado.
+  if (!backendListsActions) {
     const fromSteps: ControlActionItem[] = [];
     for (const s of steps) {
       if (s.actionId == null) continue;
       if (s.status === 'reserved' || s.status === 'uncertain' || s.status === 'running') {
         const provider = (s.operation ?? '').split('.')[0] || 'integracion';
+        let targetKey = s.step;
+        let intentJson = '{}';
+        if (s.observed) {
+          try {
+            const parsed = JSON.parse(s.observed) as Record<string, unknown>;
+            if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+              if (typeof parsed.targetKey === 'string' && parsed.targetKey.trim()) {
+                targetKey = parsed.targetKey.trim();
+              } else if (typeof parsed.zone === 'string' && typeof parsed.record === 'string') {
+                targetKey = `${parsed.record} (${parsed.zone})`;
+              } else if (typeof parsed.service === 'string' && parsed.service.trim()) {
+                targetKey = parsed.service.trim();
+              }
+              intentJson = s.observed;
+            }
+          } catch {
+            // `observed` no es JSON de plan; se mantiene incompleto y bloqueado.
+          }
+        }
         fromSteps.push(
           enrichActionItem(
             {
@@ -160,9 +181,9 @@ async function loadJourneyForEncargo(project: string, encargoId: number): Promis
               rootId: `encargo:${encargoId}`,
               kind: s.operation === 'dokploy.deploy_staging' ? 'staging_deploy' : 'external_mutation',
               provider,
-              targetKey: s.step,
+              targetKey,
               headSha: s.headSha,
-              intentJson: '{}',
+              intentJson,
               status: s.status as ControlActionItem['status'],
               observed: s.observed,
               createdAt: Math.floor(Date.now() / 1000),
@@ -176,9 +197,7 @@ async function loadJourneyForEncargo(project: string, encargoId: number): Promis
         );
       }
     }
-    if (fromSteps.length > 0) {
-      setControlState('actions', fromSteps);
-    }
+    setControlState('actions', fromSteps);
   }
 }
 
@@ -285,6 +304,7 @@ export const controlActions = {
     const sup = supRes.ok ? supRes.data : null;
     const jev = jevRes.ok ? jevRes.data : null;
 
+    backendListsActions = optActions.supported;
     const actions = optActions.supported
       ? optActions.data.map((a) => enrichActionItem(a, caps))
       : [];
@@ -430,6 +450,13 @@ export const controlActions = {
   async startApprovalReview(action: ControlActionItem): Promise<void> {
     const project = controlState.project;
     if (!project) return;
+    if (action.approvalBlocked) {
+      setControlState(
+        'approvalError',
+        normalizeAppError(`Aprobación bloqueada: ${action.approvalBlockReasons.join(' ')}`),
+      );
+      return;
+    }
     if (controlState.approvalReview) {
       void cancelReview(controlState.approvalReview.reviewId).catch(() => {});
     }
@@ -486,6 +513,13 @@ export const controlActions = {
     const project = controlState.project;
     const rev = controlState.approvalReview;
     if (!project || !rev || rev.actionId !== action.id) return;
+    if (action.approvalBlocked) {
+      setControlState(
+        'approvalError',
+        normalizeAppError(`Aprobación bloqueada: ${action.approvalBlockReasons.join(' ')}`),
+      );
+      return;
+    }
 
     setControlState({ approvalBusy: true, approvalError: null });
     const res = await safeIpc(() =>
@@ -591,14 +625,12 @@ export const controlActions = {
 
   async grantQaPublicOrigin(sessionId: number, actorId: string): Promise<void> {
     setControlState({ qaBusy: true, qaError: null });
-    const res = await tryOptionalInvoke<void>('qa_public_origin_grant', { sessionId, actorId });
-    if (!res.supported) {
+    const res = await safeIpc(() => browserQa.grantPublicOrigin(sessionId, actorId));
+    if (!res.ok) {
       setControlState({
         qaBusy: false,
         qaPublicOriginState: isCommandMissingError(res.error) ? 'pending_branch' : controlState.qaPublicOriginState,
-        qaError: isCommandMissingError(res.error)
-          ? normalizeAppError('qa_public_origin_grant pendiente de integrar desde la rama Browser QA (HALL-093).')
-          : res.error,
+        qaError: res.error,
       });
       return;
     }

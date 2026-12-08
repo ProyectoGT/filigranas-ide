@@ -9,6 +9,7 @@ import type {
   IntegrationStep,
   IntegrationView,
   RuntimeSupervisionSnapshot,
+  SandboxDiagnostics,
 } from '../../ipc';
 
 export type ControlTabId = 'killswitch' | 'jev' | 'aprobaciones' | 'qa';
@@ -34,15 +35,35 @@ export interface KillSwitchItem {
   error: string | null;
 }
 
+export type KillSwitchBannerTone = 'ok' | 'neutral' | 'warn' | 'error';
+
 export interface KillSwitchReport {
   /** Valor real persistido en el backend (`automation_status.globalPaused`). */
   paused: boolean;
-  /** True solo si todas las integraciones confirmaron parada sin error. */
+  /** True solo si hay al menos una integración registrada y todas confirmaron parada sin error ni incertidumbre. */
   confirmed: boolean;
+  /** Tono semántico del aviso: verde (`ok`) solo con >=1 integración confirmada; neutro si no hay integraciones. */
+  tone: KillSwitchBannerTone;
+  /** Mensaje resumido y honesto del estado de parada. */
+  headline: string;
   /** Error de transporte o de parada no confirmada. Nunca se oculta ni se marca como detenido. */
   error: string | null;
   items: KillSwitchItem[];
   timestampMs: number;
+}
+
+export interface DnsPlanDetails {
+  zone: string | null;
+  record: string | null;
+  beforeValue: string | null;
+  hasBeforeValue: boolean;
+  afterValue: string | null;
+}
+
+export interface DokployPlanDetails {
+  service: string | null;
+  environment: EnvironmentKind;
+  sha: string | null;
 }
 
 export interface ControlActionItem extends AutomationAction {
@@ -52,6 +73,11 @@ export interface ControlActionItem extends AutomationAction {
   environment: EnvironmentKind;
   effectLabel: string;
   planSummary: string;
+  dnsDetails: DnsPlanDetails | null;
+  dokployDetails: DokployPlanDetails | null;
+  /** True si faltan destino exacto, entorno o datos obligatorios del plan (bloquea aprobación a ciegas). */
+  approvalBlocked: boolean;
+  approvalBlockReasons: string[];
 }
 
 export interface ControlEncargoItem {
@@ -92,6 +118,7 @@ export const MAX_REPAIRS_BUDGET = 3;
 export const MAX_STAGING_DEPLOYS_BUDGET = 2;
 
 const STOP_UNCONFIRMED_PREFIX = 'automation_stop_unconfirmed:';
+const GENERIC_STEP_TARGETS = new Set(['dns', 'staging', 'deploy', 'ci', 'qa', 'sandbox', 'integracion', 'verificar', 'aislar']);
 
 /**
  * Extrae los fallos por integración del error estructurado de `automation_set_global_paused`:
@@ -116,8 +143,67 @@ export function parseStopUnconfirmedError(rawError: string): Map<string, string>
   return failures;
 }
 
+function finalizeKillSwitchOutcome(
+  paused: boolean,
+  items: KillSwitchItem[],
+  error: string | null,
+  timestampMs: number,
+): KillSwitchReport {
+  const hasFailure = items.some((i) => i.state === 'failed' || i.state === 'unconfirmed') || Boolean(error);
+  const hasUncertain = items.some((i) => i.state === 'uncertain');
+
+  if (!paused || hasFailure) {
+    return {
+      paused,
+      confirmed: false,
+      tone: 'error',
+      headline: paused
+        ? 'Pausa global persistida, pero hay integraciones sin confirmar parada'
+        : 'Error al aplicar el kill-switch: la pausa no está confirmada',
+      error,
+      items,
+      timestampMs,
+    };
+  }
+
+  if (items.length === 0) {
+    return {
+      paused: true,
+      confirmed: false,
+      tone: 'neutral',
+      headline: 'Pausa activa. No hay integraciones que detener.',
+      error: null,
+      items,
+      timestampMs,
+    };
+  }
+
+  if (hasUncertain) {
+    return {
+      paused: true,
+      confirmed: false,
+      tone: 'warn',
+      headline: 'Pausa activa. Hay efectos inciertos pendientes de reconciliar.',
+      error: null,
+      items,
+      timestampMs,
+    };
+  }
+
+  return {
+    paused: true,
+    confirmed: true,
+    tone: 'ok',
+    headline: `Parada confirmada en ${items.length === 1 ? '1 integración registrada' : `las ${items.length} integraciones registradas`}`,
+    error: null,
+    items,
+    timestampMs,
+  };
+}
+
 /**
- * Construye el reporte de parada sin jamás presentar un error como «detenido».
+ * Construye el reporte de parada sin jamás presentar un error como «detenido»
+ * y sin mostrar verde cuando hay cero integraciones registradas.
  */
 export function buildKillSwitchReport(opts: {
   paused: boolean;
@@ -157,21 +243,15 @@ export function buildKillSwitchReport(opts: {
         error: null,
       };
     });
-    const hasFailure = items.some((i) => i.state === 'failed') || Boolean(opts.error);
-    return {
-      paused: opts.paused,
-      confirmed: opts.paused && !hasFailure,
-      error: opts.error ?? null,
-      items,
-      timestampMs,
-    };
+    return finalizeKillSwitchOutcome(opts.paused, items, opts.error ?? null, timestampMs);
   }
 
-  // Respaldo cuando el backend aún usa `automation_set_global_paused -> bool` sin `StopResult[]`.
+  // Respaldo cuando el backend usa `automation_set_global_paused -> bool` sin `StopResult[]`.
   const rawError = opts.error ?? null;
-  const parsedFailures = rawError && rawError.includes(STOP_UNCONFIRMED_PREFIX)
-    ? parseStopUnconfirmedError(rawError)
-    : new Map<string, string>();
+  const parsedFailures =
+    rawError && rawError.includes(STOP_UNCONFIRMED_PREFIX)
+      ? parseStopUnconfirmedError(rawError)
+      : new Map<string, string>();
   const transportFailed = Boolean(rawError) && !rawError!.includes(STOP_UNCONFIRMED_PREFIX);
 
   const ids = new Set<string>();
@@ -203,13 +283,7 @@ export function buildKillSwitchReport(opts: {
     };
   });
 
-  return {
-    paused: opts.paused,
-    confirmed: opts.paused && !rawError && !items.some((i) => i.state === 'failed' || i.state === 'unconfirmed'),
-    error: rawError,
-    items,
-    timestampMs,
-  };
+  return finalizeKillSwitchOutcome(opts.paused, items, rawError, timestampMs);
 }
 
 /**
@@ -265,23 +339,168 @@ export function formatEffectLabel(
   }
 }
 
-export function summarizeIntentPlan(intentJson: string): string {
-  const trimmed = intentJson.trim();
-  if (!trimmed || trimmed === '{}' || trimmed === 'null') return 'Sin parámetros adicionales';
+function parseJsonObject(raw: string): Record<string, unknown> | null {
+  const trimmed = raw.trim();
+  if (!trimmed || trimmed === '{}' || trimmed === 'null') return null;
   try {
     const parsed = JSON.parse(trimmed) as unknown;
     if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-      const entries = Object.entries(parsed as Record<string, unknown>);
-      if (entries.length === 0) return 'Sin parámetros adicionales';
-      return entries
-        .slice(0, 5)
-        .map(([k, v]) => `${k}: ${typeof v === 'string' ? v : JSON.stringify(v)}`)
-        .join(' · ');
+      const obj = parsed as Record<string, unknown>;
+      return Object.keys(obj).length > 0 ? obj : null;
     }
-    return JSON.stringify(parsed);
+    return null;
   } catch {
-    return trimmed.length > 180 ? `${trimmed.slice(0, 177)}...` : trimmed;
+    return null;
   }
+}
+
+function pickString(obj: Record<string, unknown> | null, keys: string[]): string | null {
+  if (!obj) return null;
+  for (const k of keys) {
+    const v = obj[k];
+    if (typeof v === 'string' && v.trim().length > 0) return v.trim();
+  }
+  return null;
+}
+
+export function extractDnsDetails(obj: Record<string, unknown> | null): DnsPlanDetails {
+  const zone = pickString(obj, ['zone', 'zoneName', 'zone_name', 'zoneId', 'zone_id']);
+  const recordName = pickString(obj, ['recordName', 'record_name', 'record', 'name']);
+  const recordType = pickString(obj, ['recordType', 'record_type', 'type']);
+  const record = recordName && recordType ? `${recordType} ${recordName}` : recordName;
+
+  const hasBeforeKey =
+    obj !== null &&
+    ('beforeValue' in obj || 'before_value' in obj || 'before' in obj || 'currentValue' in obj);
+  const rawBefore = obj
+    ? (obj.beforeValue ?? obj.before_value ?? obj.before ?? obj.currentValue)
+    : undefined;
+  const beforeValue =
+    rawBefore === null
+      ? 'Ninguno (alta nueva)'
+      : typeof rawBefore === 'string' && rawBefore.trim().length > 0
+        ? rawBefore.trim()
+        : null;
+
+  const afterValue = pickString(obj, ['afterValue', 'after_value', 'after', 'newValue', 'target']);
+
+  return {
+    zone,
+    record,
+    beforeValue,
+    hasBeforeValue: hasBeforeKey && (rawBefore === null || beforeValue !== null),
+    afterValue,
+  };
+}
+
+export function extractDokployDetails(
+  obj: Record<string, unknown> | null,
+  environment: EnvironmentKind,
+  headSha: string | null,
+): DokployPlanDetails {
+  const service = pickString(obj, ['service', 'serviceName', 'appName', 'appId', 'app_id']);
+  const sha =
+    (headSha && headSha.trim().length > 0 ? headSha.trim() : null) ??
+    pickString(obj, ['revisionSha', 'revision_sha', 'sha', 'commit']);
+  return { service, environment, sha };
+}
+
+export function summarizeIntentPlan(intentJson: string): string {
+  const obj = parseJsonObject(intentJson);
+  if (!obj) return 'Sin parámetros adicionales';
+  const entries = Object.entries(obj);
+  return entries
+    .slice(0, 6)
+    .map(([k, v]) => `${k}: ${v === null ? 'ninguno' : typeof v === 'string' ? v : JSON.stringify(v)}`)
+    .join(' · ');
+}
+
+/**
+ * Resume en texto legible el campo `observed` de un paso (evitando llaves JSON crudas).
+ */
+export function formatStepObserved(observed: string | null | undefined): string {
+  if (!observed) return '';
+  const trimmed = observed.trim();
+  if (!trimmed) return '';
+  const obj = parseJsonObject(trimmed);
+  if (obj) {
+    return Object.entries(obj)
+      .slice(0, 4)
+      .map(([k, v]) => `${k}: ${v === null ? 'ninguno' : typeof v === 'string' ? v : String(v)}`)
+      .join(' · ');
+  }
+  return trimmed.length > 140 ? `${trimmed.slice(0, 137)}...` : trimmed;
+}
+
+/**
+ * Muestra el estado de `sbx` de forma concisa: «Disponible · 0.55.0» o «No disponible (fail-closed)».
+ */
+export function formatSandboxSummary(sandbox: SandboxDiagnostics | null | undefined): string {
+  if (!sandbox) return 'Sin datos';
+  if (!sandbox.available) return 'No disponible (fail-closed)';
+  const raw = sandbox.version ?? '';
+  const semver = /\bv?(\d+\.\d+\.\d+)\b/.exec(raw);
+  if (semver) return `Disponible · ${semver[1]}`;
+  return 'Disponible';
+}
+
+/**
+ * Evalúa si una aprobación contiene todos los datos obligatorios para decidir sin aprobar a ciegas.
+ */
+export function evaluateApprovalCompleteness(params: {
+  provider: string;
+  operation: string | null;
+  targetKey: string;
+  environment: EnvironmentKind;
+  headSha: string | null;
+  intentJson: string;
+}): {
+  blocked: boolean;
+  reasons: string[];
+  dnsDetails: DnsPlanDetails | null;
+  dokployDetails: DokployPlanDetails | null;
+} {
+  const reasons: string[] = [];
+  const obj = parseJsonObject(params.intentJson);
+  const target = params.targetKey.trim();
+  const targetLower = target.toLowerCase();
+
+  if (!target || GENERIC_STEP_TARGETS.has(targetLower)) {
+    reasons.push('Falta el destino exacto de la operación.');
+  }
+  if (params.environment === 'unknown') {
+    reasons.push('Falta el entorno (sin clasificar).');
+  }
+
+  const op = (params.operation ?? '').toLowerCase();
+  const isDns = params.provider === 'cloudflare' || op.includes('dns');
+  const isDokploy = params.provider === 'dokploy' || op.startsWith('dokploy.');
+
+  let dnsDetails: DnsPlanDetails | null = null;
+  let dokployDetails: DokployPlanDetails | null = null;
+
+  if (isDns) {
+    dnsDetails = extractDnsDetails(obj);
+    if (!dnsDetails.zone) reasons.push('Falta la zona DNS en el plan.');
+    if (!dnsDetails.record) reasons.push('Falta el registro DNS (tipo y nombre).');
+    if (!dnsDetails.hasBeforeValue) reasons.push('Falta el valor actual del registro DNS.');
+    if (!dnsDetails.afterValue) reasons.push('Falta el valor nuevo del registro DNS.');
+  } else if (isDokploy) {
+    dokployDetails = extractDokployDetails(obj, params.environment, params.headSha);
+    if (!dokployDetails.service) reasons.push('Falta el servicio o appId de Dokploy.');
+    if (!dokployDetails.sha || !/^[0-9a-f]{7,40}$/i.test(dokployDetails.sha)) {
+      reasons.push('Falta el SHA exacto del commit a desplegar.');
+    }
+  } else if (!obj) {
+    reasons.push('Falta el plan exacto de parámetros de la operación.');
+  }
+
+  return {
+    blocked: reasons.length > 0,
+    reasons,
+    dnsDetails,
+    dokployDetails,
+  };
 }
 
 export function enrichActionItem(
@@ -302,6 +521,16 @@ export function enrichActionItem(
       }
     }
   }
+
+  const completeness = evaluateApprovalCompleteness({
+    provider: raw.provider,
+    operation,
+    targetKey: raw.targetKey,
+    environment,
+    headSha: raw.headSha,
+    intentJson: raw.intentJson,
+  });
+
   return {
     ...raw,
     encargoId: raw.encargoId ?? null,
@@ -310,6 +539,10 @@ export function enrichActionItem(
     environment,
     effectLabel,
     planSummary,
+    dnsDetails: completeness.dnsDetails,
+    dokployDetails: completeness.dokployDetails,
+    approvalBlocked: completeness.blocked,
+    approvalBlockReasons: completeness.reasons,
   };
 }
 
@@ -444,8 +677,12 @@ export function resolveBlockReason(
 
 export function currentJourneyStep(steps: IntegrationStep[]): IntegrationStep | null {
   if (steps.length === 0) return null;
-  const active = steps.find((s) =>
-    s.status === 'running' || s.status === 'uncertain' || s.status === 'reserved' || s.status === 'failed',
+  const active = steps.find(
+    (s) =>
+      s.status === 'running' ||
+      s.status === 'uncertain' ||
+      s.status === 'reserved' ||
+      s.status === 'failed',
   );
   if (active) return active;
   const pending = steps.find((s) => s.status === 'pending');

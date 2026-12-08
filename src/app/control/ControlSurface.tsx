@@ -10,6 +10,8 @@ import {
   evaluateApprovalValidity,
   formatCents,
   formatCountdown,
+  formatSandboxSummary,
+  formatStepObserved,
   resolveBlockReason,
   shortSha,
   type ControlActionItem,
@@ -363,16 +365,12 @@ export const ControlSurface: Component = () => {
                 {(report) => (
                   <div class="ctrl-section">
                     <div
-                      class={`ctrl-banner ${report().error || !report().confirmed ? 'error' : 'ok'}`}
-                      role={report().error || !report().confirmed ? 'alert' : 'status'}
+                      class={`ctrl-banner ${report().tone === 'neutral' ? '' : report().tone}`}
+                      role={report().tone === 'error' ? 'alert' : 'status'}
+                      data-testid="control-killswitch-banner"
+                      data-tone={report().tone}
                     >
-                      <span class="ctrl-banner-title">
-                        {report().confirmed
-                          ? 'Parada confirmada en todas las integraciones registradas'
-                          : report().paused
-                            ? 'Pausa global persistida, pero hay integraciones sin confirmar parada'
-                            : 'Error al aplicar el kill-switch: la pausa no está confirmada'}
-                      </span>
+                      <span class="ctrl-banner-title">{report().headline}</span>
                       <Show when={report().error}>
                         <span class="ctrl-banner-detail">{report().error}</span>
                       </Show>
@@ -556,11 +554,7 @@ export const ControlSurface: Component = () => {
                   <div class="ctrl-kv">
                     <span class="ctrl-kv-label">Sandbox (sbx)</span>
                     <span class="ctrl-kv-value">
-                      {controlState.supervision
-                        ? controlState.supervision.sandbox.available
-                          ? `Disponible (${controlState.supervision.sandbox.version ?? 'sbx'})`
-                          : 'No disponible (fail-closed)'
-                        : 'Sin datos'}
+                      {formatSandboxSummary(controlState.supervision?.sandbox)}
                     </span>
                   </div>
                 </div>
@@ -729,8 +723,8 @@ export const ControlSurface: Component = () => {
                                 <Show when={step.headSha || step.observed}>
                                   <span class="ctrl-row-meta mono">
                                     {step.headSha ? `SHA ${shortSha(step.headSha)}` : ''}
-                                    {step.headSha && step.observed ? ' · ' : ''}
-                                    {step.observed ?? ''}
+                                    {step.headSha && formatStepObserved(step.observed) ? ' · ' : ''}
+                                    {formatStepObserved(step.observed)}
                                   </span>
                                 </Show>
                               </div>
@@ -814,6 +808,15 @@ export const ControlSurface: Component = () => {
                             </div>
                           </Show>
 
+                          <Show when={action.approvalBlocked}>
+                            <div class="ctrl-banner warn" role="alert" data-testid={`approval-blocked-${action.id}`}>
+                              <span class="ctrl-banner-title">Aprobación bloqueada: faltan datos obligatorios</span>
+                              <span class="ctrl-banner-detail">
+                                {action.approvalBlockReasons.join(' ')} Puedes rechazar la operación, pero no aprobar a ciegas.
+                              </span>
+                            </div>
+                          </Show>
+
                           <dl class="ctrl-dl">
                             <dt>Integración</dt>
                             <dd class="mono">{action.provider}</dd>
@@ -827,10 +830,34 @@ export const ControlSurface: Component = () => {
                                 {ENV_LABELS[action.environment]}
                               </span>
                             </dd>
+                            <Show when={action.dnsDetails}>
+                              {(dns) => (
+                                <>
+                                  <dt>Zona DNS</dt>
+                                  <dd class="mono">{dns().zone ?? 'Sin especificar'}</dd>
+                                  <dt>Registro</dt>
+                                  <dd class="mono">{dns().record ?? 'Sin especificar'}</dd>
+                                  <dt>Valor actual</dt>
+                                  <dd class="mono">{dns().hasBeforeValue ? dns().beforeValue : 'Sin especificar'}</dd>
+                                  <dt>Valor nuevo</dt>
+                                  <dd class="mono">{dns().afterValue ?? 'Sin especificar'}</dd>
+                                </>
+                              )}
+                            </Show>
+                            <Show when={action.dokployDetails}>
+                              {(dok) => (
+                                <>
+                                  <dt>Servicio</dt>
+                                  <dd class="mono">{dok().service ?? 'Sin especificar'}</dd>
+                                </>
+                              )}
+                            </Show>
                             <dt>SHA exacto</dt>
                             <dd class="mono">{action.headSha ?? 'Sin commit asociado'}</dd>
-                            <dt>Plan</dt>
-                            <dd class="mono">{action.planSummary}</dd>
+                            <Show when={!action.dnsDetails}>
+                              <dt>Plan</dt>
+                              <dd class="mono">{action.planSummary}</dd>
+                            </Show>
                             <dt>Efecto</dt>
                             <dd>{action.effectLabel}</dd>
                           </dl>
@@ -842,7 +869,12 @@ export const ControlSurface: Component = () => {
                                 <button
                                   type="button"
                                   class={`ctrl-btn ${isProd() ? 'danger' : 'primary'}`}
-                                  disabled={controlState.approvalBusy || isPaused()}
+                                  disabled={action.approvalBlocked || controlState.approvalBusy || isPaused()}
+                                  title={
+                                    action.approvalBlocked
+                                      ? 'Completa destino, entorno y plan antes de aprobar'
+                                      : undefined
+                                  }
                                   data-testid={`approval-review-btn-${action.id}`}
                                   onClick={() => void controlActions.startApprovalReview(action)}
                                 >
