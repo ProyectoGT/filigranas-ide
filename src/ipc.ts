@@ -2504,9 +2504,49 @@ export type IntegrationStep = {
   needsApproval: boolean;
   enabled: boolean;
 };
+export type IntegrationActionView = {
+  id: number;
+  rootId: string;
+  encargoId: number | null;
+  operation: string | null;
+  kind: string;
+  provider: string;
+  targetKey: string;
+  headSha: string | null;
+  intentJson: string;
+  status: AutomationAction['status'];
+  observed: string | null;
+  needsApproval: boolean;
+  createdAt: number;
+  updatedAt: number;
+};
+export type KillSwitchStopResult = {
+  id: string;
+  report: { stopped: number; uncertain: number } | null;
+  error: string | null;
+};
+export type KillSwitchReport = {
+  paused: boolean;
+  results: KillSwitchStopResult[];
+};
+export type EncargoListItem = {
+  id: number;
+  taskId: number | null;
+  role: string;
+  recipe: string;
+  status: string;
+  admissionStatus: string;
+  admissionReason: string;
+  riskProfile: string;
+  isolationMode: string;
+  userInstruction: string;
+  baseSha: string | null;
+  createdAt: number;
+};
 export const integrations = {
   status: (project: string) => invoke<IntegrationView[]>('integrations_status', { project }),
   setJev: (project: string, id: string, enabled: boolean) => invoke<void>('integrations_set_jev', { project, id, enabled }),
+  actions: (project: string, limit?: number) => invoke<IntegrationActionView[]>('integrations_actions', { project, limit }),
   journey: (project: string, encargoId: number) => invoke<IntegrationStep[]>('integrations_journey', { project, encargoId }),
   review: (project: string, actionId: number) =>
     invoke<{ id: string; message: string; code: string }>('integrations_review', { project, actionId }),
@@ -2514,4 +2554,6 @@ export const integrations = {
     invoke<AutomationAction>('integrations_approve', { project, actionId, proof }),
   resume: (project: string, actionId: number) => invoke<AutomationAction>('integrations_resume', { project, actionId }),
   cancel: (project: string, encargoId: number) => invoke<void>('integrations_cancel', { project, encargoId }),
+  killSwitch: (paused: boolean) => invoke<KillSwitchReport>('automation_kill_switch', { paused }),
+  encargos: (project: string, limit?: number) => invoke<EncargoListItem[]>('h3_encargos_list', { project, limit }),
 };
