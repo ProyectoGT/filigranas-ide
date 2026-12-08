@@ -33,6 +33,8 @@ export function createApp(api: FiligranasBackend) {
     const [expanded, setExpanded] = createSignal(false);
     const [focus, setFocus] = createSignal(false);
     const [theme, setThemeRaw] = createSignal<ThemeId>(api.theme?.() ?? pref('theme', 'claro'));
+    // En modo real el tema lo manda el núcleo: si cambia por otra vía (Codex, paleta), Next lo sigue.
+    if (api.theme) createEffect(() => { const t = api.theme!(); if (t !== theme()) setThemeRaw(t); });
     const [sideW, setSideWRaw] = createSignal<number>(pref('sideW', 264));
     const [sideOpen, setSideOpenRaw] = createSignal<boolean>(pref('sideOpen', true));
     const [palette, setPalette] = createSignal(false);
