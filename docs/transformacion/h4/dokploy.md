@@ -1,6 +1,6 @@
 # Evidencias H4.5 · Dokploy (`sesion/h4-dokploy`)
 
-- **Rama:** `sesion/h4-dokploy` (base `sesion/transformacion-h4 @ 6cd3831`)
+- **Rama:** `sesion/h4-dokploy` (base `sesion/transformacion-h4 @ 17c1418`)
 - **Requisitos cubiertos:** `DP-01`..`DP-05` (Especificación Workspace V1.3), `ADR-T05`, `AU-04`..`AU-05`, `SEC-01`, `AR-05`
 - **Hallazgos trazados:** `HALL-056`, `HALL-138`, `HALL-160`, `HALL-183`
 
@@ -33,7 +33,7 @@
 - Rollback con listado real de candidatos (`list_rollback_candidates`), aprobación backend separada de un solo uso y prohibición explícita de restaurar bases de datos o volúmenes (`dokploy_db_restore_forbidden`).
 
 ### Coordinación con GitHub CI, Browser QA, Cloudflare y Jev (`DP-02`, `DP-05`, `ADR-T05`)
-- `DokployCapability` (`CAPABILITY`) registrada en `integrations::registry()` implementando `ExternalCapability` (`health_check`, `capabilities`, `revoke_and_stop`, `execute`, `reconcile`).
+- `DokployCapability` (`CAPABILITY`) registrada en `integrations::registry()` implementando `ExternalCapability` (`health_check`, `capabilities`, `revoke_and_stop`, `execute`, `reconcile`). En `execute`, valida la reserva previa del dispatcher con `call.check_reservation(conn)` sin duplicar reservas ni reconciliar `automation_actions`, compartiendo el mismo `target_key` (`dokploy:staging:<app_id>`) que la ruta manual IPC.
 - `plan_coordinated_deploy` exige CI verde para el mismo `revision_sha`, exige Browser QA smoke en staging (o justificación `not_applicable`) para promoción a producción, respeta el kill-switch global y revocaciones de `automation`, reserva presupuesto atómico en `automation_actions` y registra eventos en `admission::record_stage_event`.
 - Diagnóstico `diagnose_deployment_failure` (`DP-05`) clasifica fallos (`code`, `config`, `migration`, `credentials`, `resources`, `network`, `platform`, `dns_tls`) y bloquea auto-reparación fuera de `code`, entregando contexto sanitizado y libre de secretos.
 - Contrato de solo lectura para H4.6 (Cloudflare): `pub(crate) fn read_verified_deployment_for_domain` + `VerifiedDeploymentOrigin` verificando `status == "verified"`, proyecto, inmutabilidad del destino, `health_checked_at` de esa revisión y `target_host` de ingress real (excluyendo el host del panel/API de Dokploy).
@@ -69,4 +69,3 @@ Todas las pruebas automáticas se ejecutaron en la rama local `sesion/h4-dokploy
 ## 4. Bloqueantes
 
 1. **Instancia Dokploy de staging y API key:** se solicitaron mediante tarjeta privada (`request_secret`), pero el usuario indicó que no dispone de la configuración/procedimiento en este momento y no está autorizado instalar software ni aprovisionar infraestructura externa sin autorización expresa. Pendiente de disponer de una instancia Dokploy de ensayo confirmada para validar despliegue real, health check real, logs, rollback `rollback.rollback` y sincronización de variables de entorno.
-2. **Validador común de `action_id` (H4.0):** `DokployCapability::execute` ya evita doble reserva en `automation` en el camino de Jev/dispatcher; queda pendiente enlazar la llamada al validador común de `action_id` en cuanto H4.0 publique su firma en `sesion/transformacion-h4`.
