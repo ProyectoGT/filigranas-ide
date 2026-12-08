@@ -76,6 +76,26 @@ mod tests {
     }
 
     #[test]
+    fn sobrevive_a_reabrir_y_a_migrar_de_nuevo_sin_tocar_otras_tablas() {
+        let (conn, path) = open();
+        let version: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0)).unwrap();
+        save(&conn, "/a", r#"{"cards":[{"id":"c1","x":1,"y":2}]}"#).unwrap();
+        drop(conn);
+        // Reabrir vuelve a pasar todas las migraciones (también las de H3/H4) sobre la base existente.
+        let conn = crate::db::open(&path).unwrap();
+        assert_eq!(conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0)).unwrap(), version);
+        assert!(get(&conn, "/a").unwrap().unwrap().contains("\"x\":1"));
+        migrate(&conn).unwrap();
+        assert!(get(&conn, "/a").unwrap().is_some());
+        for t in ["brain_entries", "brain_links"] {
+            let n: i64 = conn.query_row("SELECT count(*) FROM sqlite_master WHERE type='table' AND name=?1", [t], |r| r.get(0)).unwrap();
+            assert_eq!(n, 1, "{t}");
+        }
+        drop(conn);
+        let _ = std::fs::remove_file(path);
+    }
+
+    #[test]
     fn rechaza_contenido_invalido_o_desmesurado() {
         let (conn, path) = open();
         assert!(save(&conn, "", r#"{"cards":[]}"#).is_err());
