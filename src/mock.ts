@@ -386,7 +386,10 @@ mockIPC(
       case 'studio_artifact_comment_list':
         return [];
       case 'studio_artifact_publish':
+      case 'studio_artifact_preview':
+      case 'studio_artifact_review':
       case 'studio_artifact_comment_add':
+      case 'studio_artifact_send_feedback':
         throw new Error('studio_artifacts_not_persisted_in_simulation');
       case 'quota_classify_error':
         return 'protocol_error';

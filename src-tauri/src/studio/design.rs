@@ -1,4 +1,4 @@
-use std::{io::Cursor, path::PathBuf, process::Stdio};
+use std::{io::Cursor, path::{Path, PathBuf}, process::Stdio};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -6,8 +6,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use tauri::{AppHandle, Manager, State, Url};
 
-use crate::design_components::Component;
-use crate::{err, p5_process, workspace::project_path, AppState, CmdResult};
+use crate::studio::components::Component;
+use crate::studio::store;
+use crate::{err, p5_process, paths, workspace::project_path, AppState, CmdResult};
 
 const MAX_IMAGE: usize = 4 * 1024 * 1024;
 
@@ -162,22 +163,52 @@ pub struct Reference {
     data: String,
 }
 
+fn read_blob_or_disk(
+    inline: Vec<u8>,
+    sha256: Option<String>,
+    blob_path: Option<String>,
+    data_root: Option<&Path>,
+) -> CmdResult<Vec<u8>> {
+    if let (Some(sha), Some(path)) = (sha256.filter(|s| !s.is_empty()), blob_path.filter(|p| !p.is_empty())) {
+        return store::read_verified(Path::new(&path), &sha, data_root);
+    }
+    if !inline.is_empty() {
+        return Ok(inline);
+    }
+    Err("archivo de imagen desaparecido en disco".into())
+}
+
 #[tauri::command]
 pub async fn design_references(app: AppHandle, project: String, screen: i64) -> CmdResult<Vec<Reference>> {
     tauri::async_runtime::spawn_blocking(move || {
+        let data_root = app.path().app_data_dir().map_err(err)?;
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
         read_screen(&conn, &project, screen)?;
-        let mut query = conn.prepare("SELECT id,name,mime,bytes FROM design_references WHERE screen=?1 ORDER BY id").map_err(err)?;
-        let rows = query.query_map([screen], |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?, row.get::<_, Vec<u8>>(3)?))).map_err(err)?;
+        let mut query = conn.prepare("SELECT id,name,mime,bytes,sha256,blob_path FROM design_references WHERE screen=?1 ORDER BY id").map_err(err)?;
+        let rows = query.query_map([screen], |row| {
+            Ok((
+                row.get::<_, i64>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, String>(2)?,
+                row.get::<_, Vec<u8>>(3)?,
+                row.get::<_, Option<String>>(4)?,
+                row.get::<_, Option<String>>(5)?,
+            ))
+        }).map_err(err)?;
         let rows = rows.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
         drop(query);
         drop(conn);
-        Ok(rows.into_iter().map(|(id, name, mime, bytes)| Reference { id, name, mime, data: STANDARD.encode(bytes) }).collect())
+        rows.into_iter()
+            .map(|(id, name, mime, bytes, sha256, blob_path)| {
+                let raw = read_blob_or_disk(bytes, sha256, blob_path, Some(&data_root))?;
+                Ok(Reference { id, name, mime, data: STANDARD.encode(raw) })
+            })
+            .collect()
     }).await.map_err(err)?
 }
 
-fn add_reference(conn: &Connection, project: &str, screen: i64, name: &str, data: &str) -> CmdResult<i64> {
+fn add_reference(conn: &Connection, data_root: Option<&Path>, project: &str, screen: i64, name: &str, data: &str) -> CmdResult<i64> {
     let name = name.trim();
     if name.is_empty() || name.len() > 255 || name.chars().any(char::is_control) {
         return Err("nombre de referencia inválido".into());
@@ -195,17 +226,30 @@ fn add_reference(conn: &Connection, project: &str, screen: i64, name: &str, data
     if count >= MAX_REFERENCES {
         return Err("hay seis referencias en esta pantalla".into());
     }
-    conn.execute("INSERT INTO design_references(screen,name,mime,bytes) VALUES(?1,?2,?3,?4)",
-        params![screen, name, mime, bytes]).map_err(err)?;
+    if let Some(root) = data_root {
+        let (sha256, path) = store::write_verified(root, &bytes)?;
+        let blob_path = paths::to_string(&path);
+        conn.execute(
+            "INSERT INTO design_references(screen,name,mime,bytes,sha256,blob_path,size_bytes) VALUES(?1,?2,?3,X'',?4,?5,?6)",
+            params![screen, name, mime, sha256, blob_path, bytes.len() as i64],
+        ).map_err(err)?;
+    } else {
+        if bytes.len() > store::MAX_INLINE_BLOB_BYTES {
+            return Err("las referencias mayores de 64 KiB requieren almacén en disco".into());
+        }
+        conn.execute("INSERT INTO design_references(screen,name,mime,bytes) VALUES(?1,?2,?3,?4)",
+            params![screen, name, mime, bytes]).map_err(err)?;
+    }
     Ok(conn.last_insert_rowid())
 }
 
 #[tauri::command]
 pub async fn design_reference_add(app: AppHandle, project: String, screen: i64, name: String, data: String) -> CmdResult<i64> {
     tauri::async_runtime::spawn_blocking(move || {
+        let data_root = app.path().app_data_dir().map_err(err)?;
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
-        add_reference(&conn, &project, screen, &name, &data)
+        add_reference(&conn, Some(&data_root), &project, screen, &name, &data)
     }).await.map_err(err)?
 }
 
@@ -217,29 +261,51 @@ pub fn design_reference_remove(state: State<AppState>, project: String, screen: 
     Ok(())
 }
 
-fn brief_references(conn: &Connection, screen: i64, ids: &[i64]) -> CmdResult<Vec<(String, String, Vec<u8>)>> {
+fn brief_references(conn: &Connection, data_root: Option<&Path>, screen: i64, ids: &[i64]) -> CmdResult<Vec<(String, String, Vec<u8>)>> {
     if ids.len() > MAX_SENT_REFERENCES || ids.iter().collect::<std::collections::BTreeSet<_>>().len() != ids.len() {
         return Err("elige hasta cuatro referencias distintas".into());
     }
-    ids.iter().map(|id| conn.query_row(
-        "SELECT name,mime,bytes FROM design_references WHERE screen=?1 AND id=?2",
-        params![screen, id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-    ).optional().map_err(err)?.ok_or_else(|| "referencia fuera de la pantalla o eliminada".into())).collect()
+    ids.iter().map(|id| {
+        let (name, mime, bytes, sha256, blob_path): (String, String, Vec<u8>, Option<String>, Option<String>) = conn.query_row(
+            "SELECT name,mime,bytes,sha256,blob_path FROM design_references WHERE screen=?1 AND id=?2",
+            params![screen, id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        ).optional().map_err(err)?.ok_or_else(|| "referencia fuera de la pantalla o eliminada".to_string())?;
+        let raw = read_blob_or_disk(bytes, sha256, blob_path, data_root)?;
+        Ok((name, mime, raw))
+    }).collect()
 }
 
-fn image(conn: &Connection, screen: i64, shot: i64) -> CmdResult<Vec<u8>> {
-    conn.query_row("SELECT png FROM design_shots WHERE screen=?1 AND id=?2", params![screen,shot], |r| r.get(0))
-        .optional().map_err(err)?.ok_or_else(|| "captura fuera de la pantalla".into())
+fn image(conn: &Connection, data_root: Option<&Path>, screen: i64, shot: i64) -> CmdResult<Vec<u8>> {
+    let (inline, sha256, blob_path): (Vec<u8>, Option<String>, Option<String>) = conn
+        .query_row(
+            "SELECT png,sha256,blob_path FROM design_shots WHERE screen=?1 AND id=?2",
+            params![screen, shot],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .optional()
+        .map_err(err)?
+        .ok_or_else(|| "captura fuera de la pantalla".to_string())?;
+    read_blob_or_disk(inline, sha256, blob_path, data_root)
 }
 
 #[tauri::command]
 pub async fn design_image(app: AppHandle, project: String, screen: i64, shot: i64) -> CmdResult<String> {
     tauri::async_runtime::spawn_blocking(move || {
+        let data_root = app.path().app_data_dir().map_err(err)?;
         let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        read_screen(&conn, &project, screen)?;
-        let bytes = image(&conn, screen, shot)?;
-        drop(conn);
+        let (inline, sha256, blob_path): (Vec<u8>, Option<String>, Option<String>) = {
+            let conn = state.db.lock().map_err(err)?;
+            read_screen(&conn, &project, screen)?;
+            conn.query_row(
+                "SELECT png,sha256,blob_path FROM design_shots WHERE screen=?1 AND id=?2",
+                params![screen, shot],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()
+            .map_err(err)?
+            .ok_or_else(|| "captura fuera de la pantalla".to_string())?
+        };
+        let bytes = read_blob_or_disk(inline, sha256, blob_path, Some(&data_root))?;
         Ok(STANDARD.encode(bytes))
     }).await.map_err(err)?
 }
@@ -261,10 +327,22 @@ fn dimensions(bytes: &[u8]) -> CmdResult<(u32, u32)> {
     Ok(size)
 }
 
-fn save_image(conn: &Connection, screen: i64, image: &[u8], size: (u32,u32), source: &str, url: Option<&str>, note: &str) -> CmdResult<i64> {
+fn save_image(conn: &Connection, data_root: Option<&Path>, screen: i64, image: &[u8], size: (u32,u32), source: &str, url: Option<&str>, note: &str) -> CmdResult<i64> {
     if note.len() > 1000 { return Err("la nota de la captura supera 1000 bytes".into()); }
-    conn.execute("INSERT INTO design_shots(screen,png,width,height,source,url,note) VALUES(?1,?2,?3,?4,?5,?6,?7)",
-        params![screen,image,size.0,size.1,source,url,note.trim()]).map_err(err)?;
+    if let Some(root) = data_root {
+        let (sha256, path) = store::write_verified(root, image)?;
+        let blob_path = paths::to_string(&path);
+        conn.execute(
+            "INSERT INTO design_shots(screen,png,width,height,source,url,note,sha256,blob_path,size_bytes) VALUES(?1,X'',?2,?3,?4,?5,?6,?7,?8,?9)",
+            params![screen, size.0, size.1, source, url, note.trim(), sha256, blob_path, image.len() as i64],
+        ).map_err(err)?;
+    } else {
+        if image.len() > store::MAX_INLINE_BLOB_BYTES {
+            return Err("las capturas mayores de 64 KiB requieren almacén en disco".into());
+        }
+        conn.execute("INSERT INTO design_shots(screen,png,width,height,source,url,note) VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            params![screen,image,size.0,size.1,source,url,note.trim()]).map_err(err)?;
+    }
     Ok(conn.last_insert_rowid())
 }
 
@@ -274,10 +352,11 @@ pub async fn design_import(app: AppHandle, project: String, screen: i64, png: St
         if png.len() > MAX_IMAGE.div_ceil(3)*4 { return Err("la captura PNG supera 4 MiB".into()); }
         let image = STANDARD.decode(png).map_err(|_| "captura PNG inválida")?;
         let size = dimensions(&image)?;
+        let data_root = app.path().app_data_dir().map_err(err)?;
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
         read_screen(&conn, &project, screen)?;
-        save_image(&conn, screen, &image, size, "PNG importado", None, &note)
+        save_image(&conn, Some(&data_root), screen, &image, size, "PNG importado", None, &note)
     }).await.map_err(err)?
 }
 
@@ -477,7 +556,7 @@ pub async fn design_capture(app: AppHandle, project: String, screen: i64, width:
             check_preview(&url)?;
             let scratch = Scratch::create("filigranas-components")?;
             let binary = chrome().ok_or("Chrome no está disponible. Puedes importar un PNG")?;
-            crate::design_components::capture(&binary, &scratch.0, &url, width, height).ok()
+            crate::studio::components::capture(&binary, &scratch.0, &url, width, height).ok()
         };
         #[cfg(not(unix))]
         let snapshot: Option<(Vec<u8>, Vec<Component>)> = None;
@@ -485,12 +564,13 @@ pub async fn design_capture(app: AppHandle, project: String, screen: i64, width:
             Some((png, components)) if dimensions(&png).is_ok_and(|size| size == (width, height)) => (png, components),
             _ => (capture(&url, width, height)?, Vec::new()),
         };
+        let data_root = app.path().app_data_dir().map_err(err)?;
         let mut conn = state.db.lock().map_err(err)?;
         let tx = conn.transaction().map_err(err)?;
         if read_screen(&tx, &project, screen)?.url != saved.url {
             return Err("la URL cambió durante la captura".into());
         }
-        let id = save_image(&tx, screen, &png, (width,height), "Chrome", Some(url.as_str()), &note)?;
+        let id = save_image(&tx, Some(&data_root), screen, &png, (width,height), "Chrome", Some(url.as_str()), &note)?;
         if !components.is_empty() {
             tx.execute("INSERT INTO design_component_maps(shot,components) VALUES(?1,?2)",
                 params![id, serde_json::to_string(&components).map_err(err)?]).map_err(err)?;
@@ -577,6 +657,7 @@ pub async fn design_send(app: AppHandle, project: String, brief: Brief) -> CmdRe
         if !brief.confirmed || !brief.region.valid() || !(1..=4000).contains(&brief.request.trim().len()) {
             return Err("confirma el envío e indica una región y un encargo válido".into());
         }
+        let data_root = app.path().app_data_dir().map_err(err)?;
         let state = app.state::<AppState>();
         let (screen, pngs, references, component) = {
             let conn = state.db.lock().map_err(err)?;
@@ -584,12 +665,12 @@ pub async fn design_send(app: AppHandle, project: String, brief: Brief) -> CmdRe
             crate::db::session(&conn, brief.session).map_err(err)?
                 .filter(|s| s.project == project && s.engine == "claude")
                 .ok_or("elige una sesión Claude de este proyecto")?;
-            let mut images = vec![image(&conn, brief.screen, brief.shot)?];
+            let mut images = vec![image(&conn, Some(&data_root), brief.screen, brief.shot)?];
             if brief.compare {
                 let before = screen.approved.filter(|id| *id != brief.shot).ok_or("elige una candidata y una referencia aprobada")?;
-                images.insert(0, image(&conn, brief.screen, before)?);
+                images.insert(0, image(&conn, Some(&data_root), brief.screen, before)?);
             }
-            let references = brief_references(&conn, brief.screen, &brief.references)?;
+            let references = brief_references(&conn, Some(&data_root), brief.screen, &brief.references)?;
             let component = brief.component.as_ref().map(|selector| {
                 components(&conn, brief.screen, brief.shot)?.into_iter().find(|c| &c.selector == selector)
                     .ok_or_else(|| "el componente no pertenece a la versión seleccionada".to_string())
@@ -690,14 +771,14 @@ mod tests {
     fn approval_preserves_constraints_and_rejects_stale_or_mismatched_reviews() {
         let conn = crate::db::open(Path::new(":memory:")).unwrap();
         conn.execute("INSERT INTO design_screens(id,project,name,url,constraints) VALUES(1,'p','Home','','Locked header')", []).unwrap();
-        let first = save_image(&conn,1,&png(),(64,64),"fixture",None,"before").unwrap();
+        let first = save_image(&conn,None,1,&png(),(64,64),"fixture",None,"before").unwrap();
         let approval = |shot, baseline, revision, confirmed| Review { shot,baseline,revision,confirmed,approve:true };
         assert!(review_shot(&conn,"p",1,approval(first,None,1,false)).is_err());
         assert!(review_shot(&conn,"another",1,approval(first,None,1,true)).is_err());
         review_shot(&conn,"p",1,approval(first,None,1,true)).unwrap();
-        let second = save_image(&conn,1,&png(),(128,64),"fixture",None,"after").unwrap();
+        let second = save_image(&conn,None,1,&png(),(128,64),"fixture",None,"after").unwrap();
         assert!(review_shot(&conn,"p",1,approval(second,Some(first),1,true)).is_err());
-        let third = save_image(&conn,1,&png(),(64,64),"fixture",None,"after").unwrap();
+        let third = save_image(&conn,None,1,&png(),(64,64),"fixture",None,"after").unwrap();
         assert!(review_shot(&conn,"p",1,approval(third,None,1,true)).is_err());
         assert!(review_shot(&conn,"p",1,approval(third,Some(first),2,true)).is_err());
         review_shot(&conn,"p",1,approval(third,Some(first),1,true)).unwrap();
@@ -714,16 +795,42 @@ mod tests {
                 params![id, project]).unwrap();
         }
         let data = STANDARD.encode(png());
-        let first = add_reference(&conn, "p", 1, "first.png", &data).unwrap();
-        let second = add_reference(&conn, "p", 1, "second.png", &data).unwrap();
-        assert!(add_reference(&conn, "p", 2, "wrong.png", &data).is_err());
-        assert!(add_reference(&conn, "p", 1, "invalid.png", "aW52YWxpZA==").is_err());
-        assert!(brief_references(&conn, 2, &[second]).is_err());
-        assert!(brief_references(&conn, 1, &[second, second]).is_err());
-        assert!(brief_references(&conn, 1, &[]).unwrap().is_empty());
-        let outgoing = brief_references(&conn, 1, &[second, first]).unwrap();
+        let first = add_reference(&conn, None, "p", 1, "first.png", &data).unwrap();
+        let second = add_reference(&conn, None, "p", 1, "second.png", &data).unwrap();
+        assert!(add_reference(&conn, None, "p", 2, "wrong.png", &data).is_err());
+        assert!(add_reference(&conn, None, "p", 1, "invalid.png", "aW52YWxpZA==").is_err());
+        assert!(brief_references(&conn, None, 2, &[second]).is_err());
+        assert!(brief_references(&conn, None, 1, &[second, second]).is_err());
+        assert!(brief_references(&conn, None, 1, &[]).unwrap().is_empty());
+        let outgoing = brief_references(&conn, None, 1, &[second, first]).unwrap();
         assert_eq!(outgoing[0], ("second.png".into(), "image/png".into(), png()));
         assert_eq!(outgoing[1].0, "first.png");
+    }
+
+    #[test]
+    fn disk_backed_shots_and_references_keep_sqlite_blobs_empty_and_verify_sha256() {
+        let dir = std::env::temp_dir().join(format!("filigranas-design-disk-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let conn = crate::db::open(Path::new(":memory:")).unwrap();
+        conn.execute("INSERT INTO design_screens(id,project,name,url,constraints) VALUES(1,'p','Home','','')", []).unwrap();
+
+        let bytes = png();
+        let shot_id = save_image(&conn, Some(&dir), 1, &bytes, (64, 64), "Chrome", None, "disk").unwrap();
+        let inline_len: i64 = conn.query_row("SELECT length(png) FROM design_shots WHERE id=?1", [shot_id], |r| r.get(0)).unwrap();
+        assert_eq!(inline_len, 0);
+        assert_eq!(image(&conn, Some(&dir), 1, shot_id).unwrap(), bytes);
+
+        let ref_id = add_reference(&conn, Some(&dir), "p", 1, "ref.png", &STANDARD.encode(&bytes)).unwrap();
+        let ref_inline_len: i64 = conn.query_row("SELECT length(bytes) FROM design_references WHERE id=?1", [ref_id], |r| r.get(0)).unwrap();
+        assert_eq!(ref_inline_len, 0);
+        assert_eq!(brief_references(&conn, Some(&dir), 1, &[ref_id]).unwrap()[0].2, bytes);
+
+        // Si el archivo en disco se corrompe, la lectura falla por SHA-256 (T25).
+        let blob_path: String = conn.query_row("SELECT blob_path FROM design_shots WHERE id=?1", [shot_id], |r| r.get(0)).unwrap();
+        std::fs::write(&blob_path, b"tampered").unwrap();
+        assert!(image(&conn, Some(&dir), 1, shot_id).unwrap_err().contains("SHA-256"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -749,7 +856,7 @@ mod tests {
         #[cfg(unix)]
         {
             let scratch = Scratch::create("filigranas-dom-test").unwrap();
-            let (bytes, items) = crate::design_components::capture(&chrome().unwrap(), &scratch.0, &url, 800, 600).unwrap();
+            let (bytes, items) = crate::studio::components::capture(&chrome().unwrap(), &scratch.0, &url, 800, 600).unwrap();
             assert_eq!(dimensions(&bytes).unwrap(), (800,600));
             let button = items.iter().find(|item| item.selector == "#accept").unwrap();
             assert_eq!((&*button.name, &*button.kind, &*button.radius), ("Confirmar diseno", "button", "12px"));

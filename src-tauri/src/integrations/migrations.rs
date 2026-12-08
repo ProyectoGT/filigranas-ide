@@ -20,6 +20,9 @@ pub fn run(conn: &Connection) -> rusqlite::Result<()> {
 
     // H4.6 cloudflare
 
+    // H4.8 studio
+    crate::studio::migrate_h4(conn)?;
+
     // fin
     Ok(())
 }

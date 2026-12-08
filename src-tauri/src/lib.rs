@@ -30,8 +30,6 @@ mod diag;
 mod delegate;
 mod routing;
 mod delivery_auto;
-mod design;
-mod design_components;
 mod dokploy;
 mod engineering;
 mod engineering_evidence;
@@ -68,7 +66,8 @@ mod sandbox;
 #[cfg(test)]
 mod runtime_projection;
 mod services;
-mod studio_artifacts;
+mod studio;
+pub(crate) use studio::{artifacts as studio_artifacts, design};
 mod system_curl;
 mod skills;
 mod instructions;
@@ -231,6 +230,7 @@ pub fn run() {
             };
             let db_path = data_dir.join("filigranas.db");
             let conn = db::open(&db_path)?;
+            studio::extract_legacy_blobs(&conn, &data_dir).map_err(std::io::Error::other)?;
             let db_read = db::DbReadPool::new(db_path, 4);
             db::host_id(&conn)?;
             runs::recovery(&conn)?;
@@ -346,8 +346,11 @@ pub fn run() {
             design::design_send,
             studio_artifacts::studio_artifact_publish,
             studio_artifacts::studio_artifact_list,
+            studio_artifacts::studio_artifact_preview,
+            studio_artifacts::studio_artifact_review,
             studio_artifacts::studio_artifact_comment_add,
             studio_artifacts::studio_artifact_comment_list,
+            studio_artifacts::studio_artifact_send_feedback,
             git_ops::git_fetch,
             git_ops::git_pull,
             git_ops::git_push,
