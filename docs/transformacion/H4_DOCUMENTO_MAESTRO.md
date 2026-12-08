@@ -43,12 +43,12 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 | 2 | GitHub y CI (`GH-01`, `CI-01..03`) | H4.4 | #150 (`sesion/h4-github-ci`) | `e473470` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves) |
 | 3 | Docker Sandboxes (`SB-01..06`, PR 1) | H4.1 | #154 (`sesion/h4-sandboxes`) | `ed638df` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; agente dentro de `sbx` pendiente en PR 2) |
 | 4 | Cloudflare (`CF-01..04`) | H4.6 | #155 (`sesion/h4-cloudflare`) | `615ec10` | #152 + #149 Dokploy | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; prueba real pendiente de zona/token restringido) |
-| 5 | Browser QA (`QA-01..06`) | H4.3 | #156 (`sesion/h4-browser-qa`) | `0434de9` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Auditada (0 hallazgos graves)**; siguiente en integrar |
-| 6 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | — | #152 | Verde (actualizada) | En cola de auditoría (esperando confirmación de H4.2) |
-| 7 | Docker Sandboxes (`SB-01..06`, PR 2 Claude en `sbx`) | H4.1 | #160 (`sesion/h4-sandboxes-agent`) | `130d797` | #154 | En curso (pendiente CI) | En cola de auditoría + cableado `admission::verified_sandbox` |
-| 8 | Studio (`ST-01..03`) | H4.8 | #157 (`sesion/h4-studio`) | — | #152 | Roja (en corrección por su sesión) | **En espera** (esperando CI verde) |
-| 9 | Interfaz de control | H4.9 | #159 (`sesion/h4-control-ui`) | — | Integraciones + coordinación con PR #148 | En curso | En cola tras integraciones |
-| 10 | Certificación y migración v8 | H4.10 | #158 (`sesion/h4-certificacion`) | `acf7c0c` | Todas las anteriores (revalidará tras Studio) | En curso | Última en integrar |
+| 5 | Browser QA (`QA-01..06`) | H4.3 | #156 (`sesion/h4-browser-qa`) | `0434de9` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves) |
+| 6 | Certificación y migración v8 | H4.10 | #158 (`sesion/h4-certificacion`) | `acf7c0c` | #152 (revalidará tras Studio #157) | 3/3 verde | Siguiente en auditar e integrar (+ `drop(file)` en `db.rs` y `migrate_legacy_tokens` fuera de v8) |
+| 7 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | `6cd1182` | #152 | 3/3 verde | En cola de auditoría (esperando confirmación de H4.2) |
+| 8 | Docker Sandboxes (`SB-01..06`, PR 2 Claude en `sbx`) | H4.1 | #160 (`sesion/h4-sandboxes-agent`) | `130d797` | #154 | En curso | **Bloqueada (2 hallazgos graves devueltos a H4.1)** |
+| 9 | Studio (`ST-01..03`) | H4.8 | #157 (`sesion/h4-studio`) | — | #152 | Roja (en corrección por su sesión) | **En espera** (esperando CI verde) |
+| 10 | Interfaz de control | H4.9 | #159 (`sesion/h4-control-ui`) | — | Integraciones + coordinación con PR #148 | En curso | En cola tras integraciones |
 
 ---
 
@@ -135,6 +135,26 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
   - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
 - **Bloqueante real abierto:** prueba en zona Cloudflare de ensayo real con token restringido.
 
+### 3.5 Browser QA — PR #156 (`0434de9`)
+- **Archivos revisados:** `src-tauri/src/browser/qa_runtime.rs`, `src-tauri/src/browser/runtime.mjs`, `src-tauri/src/qa_policy.rs`, `src-tauri/src/integrations/{mod,migrations}.rs`, `src-tauri/src/lib.rs`, `src/ipc.ts`, `src/mock.ts`, `src/qaCursor.ts`, `docs/transformacion/h4/browser-qa.md`.
+- **Comprobaciones de seguridad y contrato:**
+  - Anti-SSRF y DNS pinning: Rust resuelve y valida con `integrations::http::pinned_addresses(url, &Policy::public(&[]))`; Chromium arranca con `--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1`, `--disable-features=DnsOverHttps,UseDnsHttpsSvcb`, `--proxy-server` local sin bypass, `RTCPeerConnection` deshabilitado, `upgrade` (WebSocket) rechazado 403 y túnel `CONNECT` exclusivamente a `httpsTarget.ip:443` con verificación TLS extremo a extremo.
+  - Perfil efímero aislado sobre descriptores heredados; retirado `on_document_title_changed`; 0 BLOBs PNG en SQLite (evidencias en disco bajo `qa-evidence/<runId>` ligadas al SHA limpio).
+  - `ExternalCapability`: `browser_qa.run` valida `call.check_reservation(conn)` sin doble reserva; `revoke_and_stop` idempotente (revoca proveedor, incrementa `lease_generation`, expira aprobaciones, apaga procesos y marca acciones `running` como `uncertain`); `jev_gate()` en `None`.
+  - `src/app/**` y `src/styles/**` intactos (reservados a Contraluz VI PR #148).
+- **Hallazgos:** 0 graves, 0 moderados.
+- **Verificación tras integrar en `sesion/transformacion-h4`:**
+  - CI de la PR #156 (`0434de9`): **3/3 verde** (`Desktop (macos-15)`, `Desktop (windows-2025)`, `Dependency security`).
+  - `pnpm build`: **OK**.
+  - `pnpm test`: **177/179 OK** (1 omitida real browser sin `FILIGRANAS_REAL_BROWSER_QA=1`, 1 fallo ambiental `python3` en `tests/publishing.test.ts:133`).
+  - `cargo test --locked`: **550 passed, 0 failed, 21 ignored** (`filigranas_lib`) + 1 ignored (`updater_download`).
+  - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
+
+### 3.6 Docker Sandboxes (PR 2: Claude en `sbx`) — PR #160 (`130d797`, BLOQUEADA)
+- **Hallazgos graves devueltos a H4.1 (bloquean integración):**
+  1. **[GRAVE]** `src-tauri/src/claude.rs` (`Proc::drop`): solo mata el proceso cliente `sbx exec -i` del host, sin matar el proceso `claude` dentro de la microVM.
+  2. **[GRAVE]** `src-tauri/src/sandbox.rs` (`export_diff_from_runtime` / `apply_validated_patch`): solo valida `git status --porcelain -z` dentro de la microVM, sin validar en el host las rutas ni el modo `160000` (submódulos) del propio patch antes de `git apply` ni desactivar `core.hooksPath`/`core.fsmonitor` en los comandos `git` dentro de la VM.
+
 ---
 
 ## 4. Incidencia de cierre por nombre (`filigranas_lib-7b18a52e070dd859.exe`, ~00:50)
@@ -160,17 +180,20 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
 - **GitHub y CI (`GH-01`, `CI-01..03`, `HALL-139`, `HALL-144`, `HALL-170`, `HALL-183`):** subsistema consolidado `delivery/`, cliente API con rate-limit/cooldown, reconciliación en creación/merge de PR, clasificación determinista de CI, retención y puerta SARIF ligada al SHA, `GithubCapability` registrada en `integrations::registry`.
 - **Docker Sandboxes (`SB-01..06`, `HALL-083`, `HALL-141`, `HALL-146`):** `containers.rs` asíncrono con timeout 30 s, 2 MiB y Job Object/grupo de procesos; `sandbox.rs` sobre `sbx` v0.55.0 sin montajes ni fallback, diario `sandbox_ownership`, exportación/importación Git con SHA-256, política `deny-all` TCP/UDP y `SandboxCapability` registrada.
 - **Cloudflare (`CF-01..04`, `HALL-138`, `HALL-161`, `HALL-183`):** cliente HTTP común sin `system_curl`, llavero OS por `connection_id`, planes DNS A/AAAA/CNAME con escritor único, protección de registros críticos, lectura posterior de confirmación, coordinación Dokploy → Cloudflare y `CloudflareCapability` registrada.
+- **Browser QA (`QA-01..06`, `HALL-093`, `HALL-146`, `HALL-163`):** motor aislado en proceso/perfil efímero sobre pipe heredado (sin `on_document_title_changed`), proxy anti-SSRF con `pinned_addresses` y TLS extremo a extremo, evidencias en disco ligadas al SHA, cursor guante 56 px con contraste dual y `BrowserQaCapability` registrada.
 
 ### Probado con mocks, loopback o SQLite local
 - Base común #152: pruebas unitarias de `http` (loopback), `secrets` (en memoria), `operations` (SQLite real + destinos simulados), migración v7 → v8.
 - Dokploy #149: 14 pruebas unitarias (incluye regresión 408/5xx → `uncertain` y estado ya resuelto en `execute`) con SQLite real y servidor HTTP loopback.
 - GitHub y CI #150: 47 pruebas unitarias en `delivery::`.
 - Docker Sandboxes #154: 13 pruebas herméticas de `sandbox::tests` + 8 de `containers::tests`.
-- Cloudflare #155: 14 pruebas unitarias (incluye recorrido conjunto Dokploy → Cloudflare → verificación DoH/HTTPS → rollback y reconciliación `uncertain`; suite completa `cargo test --locked`: 544 passed, 0 failed, 20 ignored).
+- Cloudflare #155: 14 pruebas unitarias (incluye recorrido conjunto Dokploy → Cloudflare → verificación DoH/HTTPS → rollback y reconciliación `uncertain`).
+- Browser QA #156: pruebas unitarias de `qa_policy` y `qa_runtime` + `qaCursor` (suite completa `cargo test --locked`: 550 passed, 0 failed, 21 ignored).
 
 ### Comprobado en infraestructura real
 - Llavero de Windows (H4.0): prueba `real_os_vault_roundtrip` con elemento desechable de 1280 caracteres.
 - GitHub API solo lectura (H4.4): `api.github.com/rate_limit` vía `integrations::http` y diagnóstico real de PR #147 (`MERGED`) y PR #148 (`OPEN`) en `bilalgates/filigranas-ide`.
+- Browser QA real (H4.3): `real_public_https_browser` contra `https://example.com` con IP fijada (`104.20.23.154`, TLS 1.3 `secure`, mutación bloqueada `qa_public_https_read_only`) y `browserQaRuntime.test.ts` (3/3 real).
 - **Pendiente para `G-H4` (bloqueantes reales):**
   - Dokploy staging real (`T67`–`T74`, asignado a Bilal en `COORDINACION_H4.md` e **issue #153**).
   - Cloudflare staging real (`T93`–`T99`).
