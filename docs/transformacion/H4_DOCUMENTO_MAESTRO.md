@@ -48,7 +48,7 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 | 7 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | `58004bd` | #152 | 3/3 verde | **Integrada** (2 moderados corregidos; Mac–Windows y LAN real pendientes) |
 | 8 | Docker Sandboxes (`SB-01..06`, PR 2 Claude en `sbx`) | H4.1 | #160 (`sesion/h4-sandboxes-agent`) | `577a6b9` | #154 | 3/3 verde | **Integrada** (3 hallazgos graves corregidos; turno real con modelo sin autorizar) |
 | 9 | Studio (`ST-01..03`) | H4.8 | #157 (`sesion/h4-studio`) | `9b6184a` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; comprobación nativa WebView2/WKWebView pendiente) |
-| 10 | Interfaz de control | H4.9 | #159 (`sesion/h4-control-ui`) | — | Integraciones + coordinación con PR #148 | En curso | En cola tras integraciones |
+| 10 | Interfaz de control | H4.9 | #159 (`sesion/h4-control-ui`) | `b7064c0` | Integraciones + coordinación con PR #148 | 3/3 verde | **Integrada** (0 hallazgos abiertos) |
 | 11 | Revalidación v7 → v8 con Studio | H4.10 | #161 (`sesion/h4-certificacion`) | `c5ca4c9` | #157, #158 | 3/3 verde | **Integrada** (0 hallazgos) |
 
 ---
@@ -222,6 +222,9 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
   2. **[Moderado]** Si la parada global llegaba mientras el llavero respondía durante el arranque, `resume` podía abrir el servidor después. Ahora vuelve a comprobar la dirección guardada (`1d15701`; sin prueba automática, depende de `AppHandle`).
 - **Parada global: cubierto.** Cierra el servidor y las conexiones, suelta los leases, anula las órdenes en cola y borra la dirección guardada. No desempareja equipos, no cierra los terminales del host ni las conexiones salientes a otros equipos: son acciones de la persona y Jev no tiene ninguna operación remota.
 - **Verificación:** CI de la PR 3/3 verde. `pnpm build` OK; `cargo test --locked` **590 correctas, 0 fallos, 24 ignoradas**; clippy sin avisos; `pnpm test` 180 correctas, 0 fallos y 1 omitida.
+### 3.14 Interfaz de control — PR #159 (`b7064c0`)
+- **Auditada en `df87cb4` (0 hallazgos graves).** Lo posterior es solo la fusión de la base, sin cambios propios. Los defectos iniciales (aprobar sin destino ni plan, y parada en verde sin integraciones) están corregidos en la interfaz y en el backend (3.8).
+- **Verificación:** CI de la PR 3/3 verde. `pnpm build` OK; `cargo test --locked` **590 correctas, 0 fallos, 24 ignoradas**; clippy sin avisos; `pnpm test` 188 correctas, 0 fallos y 1 omitida.
 ---
 
 ## 4. Incidencia de cierre por nombre (`filigranas_lib-7b18a52e070dd859.exe`, ~00:50)
