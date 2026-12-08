@@ -137,6 +137,12 @@ export type StudioArtifact = {
   workId: number | null;
   sessionId: number | null;
   runId: number | null;
+  originKind: string | null;
+  originRef: string | null;
+  parentArtifactId: number | null;
+  status: string;
+  reviewState: string;
+  approvedAt: number | null;
   previewCsp: string;
   iframeSandbox: string;
   createdAt: number;
@@ -146,7 +152,38 @@ export type StudioArtifactComment = {
   artifactId: number;
   regionJson: string | null;
   body: string;
+  author: string;
+  originSessionId: number | null;
+  captureSha256: string | null;
   createdAt: number;
+};
+export type StudioPreparedPreview = {
+  renderMode: 'html_interactive' | 'html_static' | 'svg' | 'image' | 'pdf' | 'markdown' | 'text' | 'diff' | 'code' | 'unsupported';
+  csp: string;
+  iframeSandbox: string;
+  htmlDocument: string | null;
+  contentUtf8: string | null;
+  contentBase64: string | null;
+  blockedThreats: string[];
+  implicitExecutionBlocked: boolean;
+};
+export type StudioArtifactPreview = {
+  artifact: StudioArtifact;
+  preview: StudioPreparedPreview;
+  verifiedSha256: boolean;
+};
+export type StudioReviewDispatch = {
+  comment: StudioArtifactComment;
+  artifactId: number;
+  logicalKey: string;
+  version: number;
+  sha256: string;
+  stableRef: string;
+  workId: number | null;
+  sessionId: number | null;
+  runId: number | null;
+  originKind: string | null;
+  originRef: string | null;
 };
 export const studioArtifacts = {
   publish: (input: {
@@ -154,17 +191,34 @@ export const studioArtifacts = {
     logicalKey: string;
     title: string;
     mime: string;
-    contentUtf8: string;
+    contentUtf8?: string;
+    contentBase64?: string | null;
     workId?: number | null;
     sessionId?: number | null;
     runId?: number | null;
+    originKind?: string | null;
+    originRef?: string | null;
+    parentArtifactId?: number | null;
   }) => invoke<StudioArtifact>('studio_artifact_publish', { input }),
   list: (project: string, logicalKey: string | null = null) =>
     invoke<StudioArtifact[]>('studio_artifact_list', { project, logicalKey }),
+  preview: (project: string, artifactId: number, interactive = false) =>
+    invoke<StudioArtifactPreview>('studio_artifact_preview', { project, artifactId, interactive }),
+  review: (project: string, artifactId: number, reviewState: 'draft' | 'approved' | 'changes_requested' | 'discarded', note: string | null = null) =>
+    invoke<StudioArtifact>('studio_artifact_review', { project, artifactId, reviewState, note }),
   addComment: (artifactId: number, body: string, regionJson: string | null = null) =>
     invoke<StudioArtifactComment>('studio_artifact_comment_add', { artifactId, regionJson, body }),
   listComments: (artifactId: number) =>
     invoke<StudioArtifactComment[]>('studio_artifact_comment_list', { artifactId }),
+  sendFeedback: (input: {
+    project: string;
+    artifactId: number;
+    regionJson?: string | null;
+    comment: string;
+    author?: string | null;
+    originSessionId?: number | null;
+    capturePngBase64?: string | null;
+  }) => invoke<StudioReviewDispatch>('studio_artifact_send_feedback', { input }),
 };
 
 export type QuotaReason =
