@@ -583,6 +583,11 @@ mockIPC(
       case 'dokploy_logs_fetch':
       case 'dokploy_failure_diagnose':
       case 'dokploy_revoke_all':
+      case 'cloudflare_connection_import':
+      case 'cloudflare_zone_records':
+      case 'cloudflare_domain_link':
+      case 'cloudflare_domain_verify':
+      case 'cloudflare_dns_plan_rollback':
       case 'cloudflare_zones_discover':
       case 'cloudflare_zone_verify_tls':
       case 'cloudflare_dns_plan_create':
