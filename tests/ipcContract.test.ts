@@ -127,8 +127,8 @@ test('sustitución completa del frontend legacy: especimen.js y src/puente elimi
   const indexHtml = readFileSync(join(ROOT, 'index.html'), 'utf8');
   assert.doesNotMatch(indexHtml, /especimen\.js/);
 
-  for (const cssFile of ['tokens.css', 'app.css', 'contraluz-components.css']) {
-    const css = readFileSync(join(ROOT, 'src', 'styles', cssFile), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  for (const cssFile of ['src/app/control/control-tokens.css', 'src/app/control/control.css']) {
+    const css = readFileSync(join(ROOT, cssFile), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
     assert.doesNotMatch(css, /!important/, `${cssFile} no debe contener !important`);
   }
 });

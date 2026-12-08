@@ -733,15 +733,20 @@ pub fn build_supervision_snapshot(
     })
 }
 
+// La sonda de `sbx` lanza procesos y espera con `block_on`: en un comando síncrono ocuparía el
+// hilo principal y podía bloquearse con el pool de tokio esperando a ese mismo hilo. Se ejecuta
+// como `sandbox_diagnostics`: comando asíncrono y trabajo en `spawn_blocking`. Mismo contrato IPC.
 #[tauri::command]
-pub fn h3_admit_encargo(app: AppHandle, req: AdmissionRequest) -> CmdResult<AdmissionDecision> {
-    let state = app.state::<AppState>();
-    let diag = sandbox::detect_host_sandbox();
-    let conn = state.db.lock().map_err(|e| err(e.to_string()))?;
-    let canon = workspace::project_path(&conn, &req.project)?;
-    let mut normalized = req;
-    normalized.project = canon;
-    admit_encargo(&conn, &normalized, &diag).map_err(|e| err(e.to_string()))
+pub async fn h3_admit_encargo(app: AppHandle, req: AdmissionRequest) -> CmdResult<AdmissionDecision> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let diag = sandbox::detect_host_sandbox();
+        let conn = state.db.lock().map_err(|e| err(e.to_string()))?;
+        let canon = workspace::project_path(&conn, &req.project)?;
+        let mut normalized = req;
+        normalized.project = canon;
+        admit_encargo(&conn, &normalized, &diag).map_err(|e| err(e.to_string()))
+    }).await.map_err(err)?
 }
 
 #[tauri::command]
@@ -786,15 +791,17 @@ pub fn h3_plan_quota_relay(
 }
 
 #[tauri::command]
-pub fn h3_runtime_supervision_snapshot(
+pub async fn h3_runtime_supervision_snapshot(
     app: AppHandle,
     project: String,
 ) -> CmdResult<RuntimeSupervisionSnapshot> {
-    let state = app.state::<AppState>();
-    let diag = sandbox::detect_host_sandbox();
-    let conn = state.db.lock().map_err(|e| err(e.to_string()))?;
-    let canon = workspace::project_path(&conn, &project)?;
-    build_supervision_snapshot(&conn, &canon, diag).map_err(|e| err(e.to_string()))
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let diag = sandbox::detect_host_sandbox();
+        let conn = state.db.lock().map_err(|e| err(e.to_string()))?;
+        let canon = workspace::project_path(&conn, &project)?;
+        build_supervision_snapshot(&conn, &canon, diag).map_err(|e| err(e.to_string()))
+    }).await.map_err(err)?
 }
 
 #[derive(Debug, Clone, Serialize)]

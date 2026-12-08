@@ -1,0 +1,104 @@
+// Adaptador de backend. DemoBackend fuera de Tauri; TauriBackend dentro.
+// Los nombres de comando de TauriBackend son provisionales: se alinearán con src/ipc.ts.
+import * as demo from './demo';
+import type { Message, Part } from '../types';
+
+export type World = {
+  projects: typeof demo.projects; sessions: typeof demo.sessions; agents: typeof demo.agents;
+  notes: typeof demo.notes; canvas: typeof demo.canvas; tasks: typeof demo.tasks; flows: typeof demo.flows; runs: typeof demo.runs;
+  commits: typeof demo.commits; changes: typeof demo.changes; prs: typeof demo.prs; releases: typeof demo.releases;
+  artifacts: typeof demo.artifacts; containers: typeof demo.containers; logs: string[]; qa: typeof demo.qaSteps;
+  diff: string; away: typeof demo.away;
+  /** Sólo con el backend real. */
+  git?: { branch: string; head: string; upstream: string; ahead: number; behind: number };
+  review?: { verdict: string; detail: string; ok: boolean };
+  files?: { name: string; path: string; dir: boolean }[];
+  openFile?: { path: string; content: string } | null;
+};
+
+export type LiveEvent =
+  | { type: 'stream'; message: Message; done: boolean }
+  | { type: 'agent'; id: string; progress: number }
+  | { type: 'log'; line: string }
+  | { type: 'tick' }
+  | { type: 'world'; world: World; active: string }
+  | { type: 'messages'; sessionId: string; messages: Message[]; streaming: boolean }
+  | { type: 'thread'; id: string; text: string }
+  | { type: 'notice'; tone: 'info' | 'ok' | 'warn' | 'bad'; title: string; detail?: string };
+
+export interface FiligranasBackend {
+  world(): Promise<World>;
+  messages(sessionId: string): Promise<Message[]>;
+  send(sessionId: string, parts: Part[], agent?: string): Promise<void>;
+  respondPermission(messageId: string, allow: boolean, scope?: 'once' | 'session'): Promise<void>;
+  subscribe(fn: (e: LiveEvent) => void): () => void;
+  /** Sólo el backend real: el núcleo es la fuente de verdad de proyecto, sesión e hilos. */
+  activeProject?(): string;
+  activeSession?(): string | null;
+  /** Focus de Next: el núcleo retiene los avisos no urgentes y los resume al salir. */
+  setFocus?(on: boolean): void;
+  theme?(): 'claro' | 'noche';
+  selectProject?(id: string): Promise<void>;
+  openSession?(id: string): Promise<void>;
+  createSession?(projectId: string, title: string): Promise<void>;
+  createThread?(parentId: string, agent: string, title: string): Promise<void>;
+  createProject?(name: string): Promise<void>;
+  setTheme?(t: 'claro' | 'noche'): void;
+  openDiff?(path: string): Promise<void>;
+  saveNote?(title: string, body: string, kind?: string): Promise<void>;
+  decideProposal?(noteId: string, approve: boolean, share?: boolean): Promise<void>;
+  archiveNote?(noteId: string): Promise<void>;
+  referenceNote?(noteId: string): void;
+  openFile?(path: string): Promise<void>;
+  larryPropose?(): Promise<void>;
+  larryApply?(): Promise<void>;
+  containerAction?(id: string, action: string): Promise<void>;
+  setSessionModel?(sid: string, model: string): void;
+  /** Guarda la disposición del lienzo y sincroniza las relaciones entre notas con Brain. */
+  saveCanvas?(projectId: string, canvas: World['canvas'][string]): Promise<void>;
+  /** Avisos que esperan a una persona fuera de las conversaciones (aprobaciones H4). */
+  externalAttention?(): { id: string; title: string; detail: string; open: () => void }[];
+  setSessionEffort?(sid: string, effort: string): void;
+}
+
+export class DemoBackend implements FiligranasBackend {
+  private subs = new Set<(e: LiveEvent) => void>();
+  private emit = (e: LiveEvent) => this.subs.forEach(f => f(e));
+  constructor() {
+    // Actividad simultánea simulada: agentes que avanzan, registros y avisos.
+    let k = 0;
+    setInterval(() => {
+      k++;
+      this.emit({ type: 'agent', id: 'steve', progress: (0.55 + k * 0.012) % 1 });
+      this.emit({ type: 'tick' });
+      this.emit({ type: 'agent', id: 'luisito', progress: Math.min(0.34 + k * 0.01, 0.99) });
+      if (k % 3 === 0) this.emit({ type: 'log', line: `[${new Date().toLocaleTimeString('es')}] hmr  src/ui/ajustes/Permisos.tsx actualizado` });
+      if (k === 6) this.emit({ type: 'notice', tone: 'ok', title: 'Luisito terminó un lote', detail: 'Bitacola · 120 notas inventariadas' });
+      if (k === 14) this.emit({ type: 'notice', tone: 'info', title: 'Steve propone una relación en Brain', detail: 'Worktree por sesión → cargo deny' });
+      if (k === 9) this.emit({ type: 'thread', id: 'h4a', text: 'Imagen construida. Desplegando en Dokploy…' });
+    }, 2500);
+  }
+  async world(): Promise<World> {
+    return structuredClone({ projects: demo.projects, sessions: demo.sessions, agents: demo.agents, notes: demo.notes, canvas: demo.canvas, tasks: demo.tasks,
+      flows: demo.flows, runs: demo.runs, commits: demo.commits, changes: demo.changes, prs: demo.prs, releases: demo.releases,
+      artifacts: demo.artifacts, containers: demo.containers, logs: demo.logs, qa: demo.qaSteps, diff: demo.diff, away: demo.away });
+  }
+  async messages(id: string) { return demo.messagesFor(id); }
+  async send(sessionId: string, parts: Part[], agent = 'Pep') {
+    const files = parts.filter(p => p.kind === 'file').length;
+    const words = (files
+      ? `Recibido, con ${files} adjunto${files > 1 ? 's' : ''} en el orden en que los pusiste. Los reviso junto al contexto de Brain y te propongo un plan antes de tocar nada.`
+      : 'Entendido. Lo reviso con el contexto de la sesión y vuelvo con una propuesta concreta antes de tocar nada.').split(' ');
+    const m: Message = { id: crypto.randomUUID(), sessionId, role: 'agent', author: agent, at: Date.now(), text: '' };
+    let i = 0;
+    const tick = () => {
+      m.text = words.slice(0, ++i).join(' ');
+      this.emit({ type: 'stream', message: { ...m }, done: i >= words.length });
+      if (i < words.length) setTimeout(tick, 40);
+    };
+    setTimeout(tick, 420);
+  }
+  async respondPermission() {}
+  subscribe(fn: (e: LiveEvent) => void) { this.subs.add(fn); return () => { this.subs.delete(fn); }; }
+}
+

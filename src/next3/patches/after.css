@@ -1,0 +1,77 @@
+/* Parches finales del Artifact definitivo, después de styles.css. */
+.ws-head .ghost-txt{display:none!important}.hcol-head [data-h=close]{display:none!important}.hilos-btn .ico,.hilos-btn svg{width:17px;height:17px}
+.side-search{display:none!important}.top .search-orig{display:none!important}.mini-search{display:inline-flex;align-items:center;gap:7px;height:28px;width:180px;padding:0 6px 0 10px;margin-left:8px;margin-right:2px;border-radius:7px;background:color-mix(in srgb,var(--ink) 5%,transparent);color:var(--ink3);font-size:12.5px;transition:background .15s,width .2s}.mini-search:hover{background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink2)}.mini-search span{flex:1;text-align:left}.mini-search kbd{font-size:10.5px;padding:0 4px;border-radius:4px;background:color-mix(in srgb,var(--ink) 6%,transparent)}
+.lbx{position:fixed;inset:0;z-index:90;display:grid;place-items:center;background:color-mix(in srgb,var(--bg) 70%,#000 30%);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);animation:fade .18s;cursor:zoom-out}.lbx figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:10px;max-width:90vw;max-height:88vh}.lbx img{max-width:90vw;max-height:80vh;border-radius:10px;box-shadow:0 24px 60px -20px #0008}.lbx .ph{width:min(560px,80vw);aspect-ratio:4/3;border-radius:12px;display:grid;place-items:center;color:var(--ink3);background:repeating-linear-gradient(135deg,var(--tint) 0 10px,var(--paper) 10px 20px);box-shadow:0 24px 60px -20px #0008}.lbx figcaption{color:var(--ink);font:13px Geist,sans-serif}.lbx figcaption em{color:var(--ink3);font-style:normal;margin-left:8px}.file.img,.chip-f.img{cursor:zoom-in}
+/* Terminal real (xterm + PTY) dentro de los paneles del Artifact. */
+.tt-pane.real{position:relative;min-height:0}
+.tt-pane.real .tt-x,.tt-pane.real .tt-xterm{position:absolute;inset:6px 8px}
+.tt-xterm .xterm,.tt-xterm .xterm-viewport{background:transparent!important}
+/* Archivos y Browser reales. */
+.files .code-wrap{flex:1;display:flex;flex-direction:column;min-width:0}
+.files .code-head{display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--ink3)}
+.files textarea.code{flex:1;border:0;outline:0;resize:none;background:transparent;color:var(--ink)}
+.browser .urlbar input{flex:1;border:0;background:none;outline:0;font:12.5px 'Geist Mono',monospace;color:var(--ink)}
+.browser-frame,.studio-frame{width:100%;height:100%;border:0;background:#fff;border-radius:6px}
+
+/* Cola de mensajes mientras el agente responde (modo real). Tokens del Artifact. */
+.composer .queue { list-style: none; margin: 0 0 6px; padding: 4px; display: grid; gap: 2px; background: var(--raise); border-radius: 11px; box-shadow: var(--shadow); }
+.composer .queue li { display: grid; grid-template-columns: 18px 1fr auto auto auto auto; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 7px; font-size: 13px; color: var(--ink2); }
+.composer .queue li:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.composer .queue .q-n { font: 500 11px/1 var(--mono, ui-monospace); color: var(--ink3); text-align: center; }
+.composer .queue .q-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.composer .queue input.q-t { font: inherit; color: var(--ink); background: transparent; border: 0; outline: 0; }
+.composer .queue button[disabled] { opacity: .35; }
+
+/* Observar real: Pulso, Equipo y Jev. Mismo vocabulario que Ajustes. */
+.obs-real { display: grid; gap: 6px; align-content: start; }
+.obs-real .obs-tabs { justify-self: start; margin-bottom: 8px; }
+.obs-real .obs-lcd { display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: 9px; background: var(--tint); font-size: 12px; letter-spacing: .04em; color: var(--ink2); }
+.obs-real .set-rows { margin-top: 4px; }
+.obs-real .hrow { margin-left: 0; }
+.obs-real select.btn { appearance: none; padding-right: 10px; }
+
+/* Editor Monaco en Archivos (modo real). */
+.files .editor-slot{flex:1;min-height:0;display:flex;position:relative}
+.files .editor-slot.gone{display:none}
+.files .editor-slot>.code,.files .editor-slot>.monaco-host{flex:1;min-width:0;min-height:0;width:100%;height:100%}
+.files .editor-slot>.code{border:0;resize:none;outline:0;background:transparent}
+.files .editor-callout{margin:8px 12px 0}
+.files .code-head .btn.on{background:var(--tint)}
+.files .monaco-editor,.files .monaco-editor .margin,.files .monaco-editor-background{background:transparent!important}
+
+/* Sugerencias con descripciones largas (comandos reales): el nombre nunca se pisa. */
+.composer .suggest li { grid-template-columns: 18px auto minmax(0, 1fr); }
+.composer .suggest li em { overflow: hidden; text-overflow: ellipsis; text-align: right; }
+.set-row .seg-mini, .set-row .row { flex-direction: row; align-items: center; gap: 2px; }
+.set-row .row { gap: 6px; }
+.set-rows.quota .q-bar{width:120px} .set-rows.quota .set-row div span.bad{color:var(--bad)}
+.attn-list .attn-group{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink3);padding:8px 10px 2px;cursor:default;background:none!important}
+
+/* Browser QA real: guante del runtime sobre la vista, órdenes y barra de sesión. */
+.browser .viewport { position: relative; }
+.qa-glove { position: absolute; z-index: 5; transition: left 140ms cubic-bezier(.22,1,.36,1), top 140ms cubic-bezier(.22,1,.36,1); filter: drop-shadow(0 1px 2px rgba(0,0,0,.25)); }
+.qa-glove:not(.anim) { transition: none; }
+.qa-glove.anim.clicking { animation: qa-press 180ms ease-out; }
+@keyframes qa-press { 50% { transform: translateY(2px) scale(.9) rotate(-4deg); } }
+.qa-real { display: grid; gap: 10px; }
+.qa-real .qa-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.qa-real .qa-cmd { display: flex; gap: 6px; flex-wrap: wrap; }
+.qa-real .qa-cmd select, .qa-real .qa-cmd input { height: 28px; padding: 0 8px; border-radius: 7px; background: var(--tint); border: 0; color: var(--ink); font: inherit; font-size: 12.5px; min-width: 0; flex: 1 1 90px; }
+.qa-real .qa-cmd select { flex: 0 0 auto; }
+.qa-real .qa-start { display: grid; gap: 8px; justify-items: start; }
+.qa-real .row { display: flex; gap: 6px; flex-wrap: wrap; }
+/* Ajustes reales: subtítulos y formularios de conexiones */
+.set-sub{font:600 12px/1.2 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3,#8a8478);margin:22px 0 8px}
+.set-row.form{gap:8px;flex-wrap:wrap}
+.set-row.form input{flex:1 1 100%;min-width:0;padding:6px 9px;border-radius:8px;border:1px solid var(--line,rgba(0,0,0,.12));background:var(--paper,transparent);color:inherit;font:inherit}
+.set-row.sub{padding-left:28px;opacity:.9}
+.set-row .bad{color:var(--bad,#b4482f)}
+.idea-new input{flex:1;min-width:0;border:0;background:transparent;color:inherit;font:inherit;padding:4px 0;outline:none}
+.idea-new input::placeholder{color:var(--ink-3,#8a8478)}
+/* Studio real: región anotada y brief */
+.compare.annotating{cursor:crosshair;margin:0 auto;position:relative}
+.compare.annotating .studio-frame{pointer-events:none}
+.studio-region{position:absolute;z-index:3;border:1.5px solid var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent);border-radius:4px;pointer-events:none}
+.studio-brief{display:flex;flex-direction:column;gap:8px}
+.studio-brief textarea{min-height:72px;resize:vertical;padding:8px 10px;border-radius:8px;border:1px solid var(--line,rgba(0,0,0,.12));background:transparent;color:inherit;font:inherit}
+.flow-list.spec{overflow:auto}.spec-sum{padding:10px 14px;flex-wrap:wrap}

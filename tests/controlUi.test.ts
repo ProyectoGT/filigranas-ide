@@ -331,14 +331,13 @@ test('H4 avisos: cuentan aprobaciones y efectos inciertos, y la pausa visible es
   assert.deepEqual(attentionActions([...waiting, action('reserved', false), action('running', true), action('succeeded', true)]), waiting);
 
   // Ninguna vista vuelve a mostrar una pausa que solo exista en la interfaz.
-  for (const file of ['store.ts', 'components/BottomConsole.tsx', 'views/AjustesView.tsx', 'views/InicioView.tsx']) {
-    assert.doesNotMatch(fs.readFileSync(path.join(ROOT, 'src/app', file), 'utf8'), /autoPaused|toggleAutoPaused/i, file);
+  for (const file of ['src/app/store.ts', 'src/next3/views/Observar.tsx', 'src/next3/views/Conexiones.tsx', 'src/next3/views/Home.tsx']) {
+    assert.doesNotMatch(fs.readFileSync(path.join(ROOT, file), 'utf8'), /autoPaused|toggleAutoPaused/i, file);
   }
 });
 
 test('H4.9 invariantes de interfaz: gates cerrados sin control de apertura, cero !important y reduced-motion', () => {
   const surfaceSrc = fs.readFileSync(path.join(ROOT, 'src/app/control/ControlSurface.tsx'), 'utf8');
-  const triggerSrc = fs.readFileSync(path.join(ROOT, 'src/app/control/ControlTrigger.tsx'), 'utf8');
   const cssSrc = fs.readFileSync(path.join(ROOT, 'src/app/control/control.css'), 'utf8');
 
   // Gates cerrados solo muestran el distintivo bloqueado (`Gate cerrado`) y no ofrecen control de apertura.
@@ -352,5 +351,4 @@ test('H4.9 invariantes de interfaz: gates cerrados sin control de apertura, cero
 
   // Sin em dash en los textos de interfaz.
   assert.equal(surfaceSrc.includes('—'), false);
-  assert.equal(triggerSrc.includes('—'), false);
 });

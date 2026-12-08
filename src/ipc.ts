@@ -1750,6 +1750,9 @@ export const brain = {
   links: (project: string) => invoke<BrainLink[]>('brain_links', { project }),
   link: (project: string, link: BrainLink, confirmed: boolean) => invoke<number>('brain_link_save', { project, link, confirmed }),
   unlink: (project: string, id: number) => invoke<void>('brain_link_remove', { project, id }),
+  /** Disposición del lienzo (JSON con `cards`); null si el proyecto aún no tiene. */
+  canvas: (project: string) => invoke<string | null>('brain_canvas_get', { project }),
+  saveCanvas: (project: string, layout: string) => invoke<void>('brain_canvas_save', { project, layout }),
 };
 /** Relación tipada entre recuerdos. Solo existe si el usuario la crea. */
 export type BrainLinkKind = 'depende' | 'refina' | 'sustituye' | 'contradice' | 'relacionado';

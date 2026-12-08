@@ -1,5 +1,7 @@
 // Único propietario reactivo del estado de Filigranas 2.0 (SolidJS createStore).
 // Sustituye el estado global no tipado `S: any` y las capas de parches de `src/puente/*`.
+import { isTerminalResponseError } from '../permissionResponse';
+import { withoutMessage } from '../localMessages';
 import { batch } from 'solid-js';
 import { createStore, produce } from 'solid-js/store';
 import {
@@ -472,6 +474,28 @@ export const appActions = {
     applyThemeToDocument();
   },
 
+  /**
+   * Retención de avisos sin animación propia (la usa una interfaz que ya anima su Focus):
+   * mientras dura, los avisos informativos esperan; al salir se resumen en uno.
+   */
+  holdNotices(on: boolean) {
+    batch(() => {
+      if (on) setAppState('destination', 'workbench');
+      setAppState('focusMode', on);
+    });
+    if (!on) this.releaseHeldNotices();
+  },
+
+  releaseHeldNotices() {
+    if (appState.heldToasts.length === 0) return;
+    const held = [...appState.heldToasts];
+    setAppState('heldToasts', []);
+    const last = held[held.length - 1];
+    setTimeout(() => {
+      this.pushToast(`Mientras estabas en Focus · ${held.length} ${held.length === 1 ? 'aviso' : 'avisos'} · el último: ${last}`, 'info');
+    }, 360);
+  },
+
   setFocusMode(focus: boolean) {
     const run = () => {
       batch(() => {
@@ -497,17 +521,7 @@ export const appActions = {
     } else {
       run();
     }
-    if (!focus && appState.heldToasts.length > 0) {
-      const held = [...appState.heldToasts];
-      setAppState('heldToasts', []);
-      const last = held[held.length - 1];
-      setTimeout(() => {
-        this.pushToast(
-          `Mientras estabas en Focus · ${held.length} ${held.length === 1 ? 'aviso' : 'avisos'} · el último: ${last}`,
-          'info',
-        );
-      }, 360);
-    }
+    if (!focus) this.releaseHeldNotices();
   },
 
   toggleFocusMode() {
@@ -634,10 +648,15 @@ export const appActions = {
     }
   },
 
+  startStream(sid: string) {
+    setAppState('streamingBySession', sid, true);
+    applyThemeToDocument();
+  },
+
   appendStreamDelta(sid: string, delta: string) {
     if (!delta) return;
     const existing = appState.turnsBySession[sid];
-    if (!existing || existing.length === 0 || !appState.streamingBySession[sid]) {
+    if (!existing || existing.length === 0 || !appState.streamingBySession[sid] || existing[existing.length - 1].role !== 'agent') {
       const nextTurn: StreamTurnItem = {
         id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         role: 'agent',
@@ -723,8 +742,19 @@ export const appActions = {
       applyThemeToDocument();
       this.pushToast(allow ? 'Permiso concedido' : 'Permiso denegado', allow ? 'ok' : 'warn');
     } else {
+      // El núcleo ya retiró la petición: reintentar no puede funcionar, se quita la tarjeta (F41).
+      if (isTerminalResponseError(res.error.message)) {
+        permissionJournal.resolved(requestId);
+        setAppState('permissionsBySession', sid, (prev) => (prev ?? []).filter((p) => p.requestId !== requestId));
+        applyThemeToDocument();
+      }
       this.pushToast(res.error.message, 'error');
     }
+  },
+
+  /** Retira un turno pintado de forma optimista cuyo envío falló (F12). */
+  removeTurn(sid: string, id: string) {
+    setAppState('turnsBySession', sid, (prev) => withoutMessage(prev ?? [], id));
   },
 
   setSessionModel(sid: string, model: string) {

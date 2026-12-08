@@ -116,6 +116,7 @@ const meta: Record<string, { groupId: number | null; archived: boolean }> = {
 const mockBrainEntries: Array<BrainEntry & { project: string | null }> = [];
 const mockBrainInferences: Array<BrainInference & { project: string }> = [];
 let mockInferenceId = 1;
+const mockCanvas = new Map<string, string>();
 const mockLinks: any[] = [];
 const mockSeeded = new Set<number>();
 function mockBrainGraph(filter: BrainGraphFilter): BrainGraphData {
@@ -1331,6 +1332,15 @@ mockIPC(
         mockLinks.push({ ...a.link, id, project: a.project, created: Math.floor(Date.now() / 1000) });
         return id;
       }
+      case 'brain_canvas_get':
+        return mockCanvas.get(a.project) ?? null;
+      case 'brain_canvas_save': {
+        if (!a.project) fail('elige un proyecto para guardar el lienzo');
+        let v: any; try { v = JSON.parse(a.layout); } catch { fail('el lienzo no es un JSON válido'); }
+        if (!v || typeof v !== 'object' || !Array.isArray(v.cards)) fail('el lienzo debe tener una lista de tarjetas');
+        mockCanvas.set(a.project, a.layout);
+        return null;
+      }
       case 'brain_link_remove':
         mockLinks.splice(mockLinks.findIndex((l) => l.id === a.id), 1);
         return null;
@@ -1883,8 +1893,13 @@ mockIPC(
       case 'pr_review_create_for_branch':
       case 'pr_review_merge_number':
         return { token: 'mock-review-token', expiresAt: Math.floor(Date.now() / 1000) + 300, summary: 'Revisión simulada' };
-      case 'session_create_subsession':
-        return { id: 9001, project: a.project ?? '/Users/demo/repositorios/calaix', engine: a.engine ?? 'claude', name: a.title ?? 'Subsesión', providerSession: 'mock-sub-1', status: 'idle' };
+      case 'session_create_subsession': {
+        const parent = mockSessions.find((x) => x.id === a.parentId);
+        const id = nextSession++;
+        const sub = { ...(parent ?? {}), id, project: parent?.project ?? a.project ?? '/Users/demo/repositorios/calaix', engine: a.engine ?? 'claude', name: a.title ?? `hilo ${id}`, title: a.title ?? null, providerSession: `mock-sub-${id}`, parentSession: a.parentId, status: 'trabajando' };
+        mockSessions.push(sub as (typeof mockSessions)[number]);
+        return sub;
+      }
       case 'session_acp_partial_projection':
         return { status: 'unavailable', scope: a.scope ?? { hostId: 'mock', project: '', sessionId: '' }, reason: 'mock' };
       case 'session_result':

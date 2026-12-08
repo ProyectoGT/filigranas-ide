@@ -193,9 +193,3 @@ test('cambiar de panel durante la apertura del transporte no desvía el mensaje 
   assert.equal(drafts.b, 'Borrador B');
   assert.equal(activeSession, 'b');
 });
-
-test('el marcado de WorkbenchView usa chat-split-row y chat-split-column sin clases row/column desnudas', () => {
-  const source = readFileSync(new URL('../src/app/views/WorkbenchView.tsx', import.meta.url), 'utf8');
-  assert.match(source, /chat-split chat-split-\$\{split\(\)\.direction\}/);
-  assert.match(source, /data-chat-panel=\{props\.paneKey\}/);
-});

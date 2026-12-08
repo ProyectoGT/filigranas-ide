@@ -1,12 +1,20 @@
 // Filigranas 2.0 · Punto de entrada único SolidJS (Contraluz VI · H2).
 // Sin `especimen.js` ni capas `src/puente/*`: un único propietario de estado, montaje y eventos.
 import './styles/fonts.css';
-import './styles/filigranas-next.css';
+import './next3/patches/before.css';
+import './next3/styles.css';
+import './next3/patches/after.css';
+import { runPatches } from './next3/patches/patches';
+import { installTerminals } from './next3/ui/terminals';
 
 import { render } from 'solid-js/web';
 import { isTauri } from '@tauri-apps/api/core';
 import { api } from './ipc';
-import { App } from './app/App';
+import { Show } from 'solid-js';
+import { createApp } from './next3/store';
+import { Desk } from './next3/views/Desk';
+import { RealBackend } from './next3/data/real';
+import { ControlSurface } from './app/control/ControlSurface';
 import { appActions, appState, applyThemeToDocument } from './app/store';
 import { iniciarDiarios, startEventHub } from './app/events';
 
@@ -23,7 +31,11 @@ export async function arrancar(): Promise<void> {
 
   disposeApp?.();
   root.innerHTML = '';
-  disposeApp = render(() => App({}), root);
+  const next = createApp(new RealBackend());
+  disposeApp = render(() => [
+    Show({ get when() { return next.ready(); }, fallback: null, get children() { return Desk({ app: next }); } }),
+    ControlSurface({}),
+  ], root);
 
   disposeEvents?.();
   disposeEvents = await startEventHub();
@@ -33,6 +45,9 @@ export async function arrancar(): Promise<void> {
   } catch (err) {
     console.error('No se pudo cargar el espacio de trabajo', err);
   }
+  await next.boot();
+  installTerminals();
+  runPatches();
 }
 
 export { iniciarDiarios };

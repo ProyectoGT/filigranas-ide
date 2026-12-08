@@ -1,0 +1,256 @@
+// Backend real: proyecta el estado del núcleo (store de src/app sobre IPC Tauri) al contrato
+// del Artifact definitivo. La presentación del Artifact no cambia; sólo cambia la fuente de datos.
+import { createEffect, createRoot, on } from 'solid-js';
+import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, type LogRow, type PullSummary, type DockerView, sessions as ipcSessions, type BrainEntry, type BrainLink, dokploy as ipcDokploy, type DokployLink, type DokployDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
+import { appActions, appState } from '../../app/store';
+import { controlActions, pendingAttention } from '../../app/control/controlStore';
+import { startQuota } from './quota';
+import { queuedRefresh } from '../../queuedRefresh';
+import { registerSwitchGuard, switchBlockers } from '../../continuity';
+import { pendingFiles } from '../../drafts';
+import { persistDrafts } from '../ui/editor';
+
+registerSwitchGuard(() => { const n = pendingFiles().length; return n ? `${n} archivo${n > 1 ? 's' : ''} sin guardar` : null; });
+import { chatPanes } from '../../chatPanels';
+import { unifiedDiff } from '../../unifiedDiff';
+import type { World, LiveEvent, FiligranasBackend } from './backend';
+import type { Agent, Busy, Message, Note, NoteKind, Part, Project, Session, Task } from '../types';
+
+const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
+
+function state(sid: string, s: CoreSession): Busy {
+  if ((appState.permissionsBySession[sid]?.length ?? 0) > 0) return 'waiting';
+  if (appState.sendErrBySession[sid]) return 'error';
+  if (appState.streamingBySession[sid]) return 'running';
+  if (s.status === 'trabajando') return 'running';
+  if (s.status === 'esperando' || s.status === 'en_espera') return 'waiting';
+  if (s.status === 'terminada') return 'done';
+  return 'idle';
+}
+
+const NOTE_KIND: Record<string, NoteKind> = { decision: 'decision', fact: 'learning', preference: 'requirement', constraint: 'constraint', evidence: 'reference', outcome: 'learning' };
+
+function phase(p: CoreTask['phase']): Task['state'] {
+  if (p === 'done') return 'done';
+  if (p === 'running' || p === 'verifying' || p === 'queued') return 'running';
+  if (p === 'waiting_permission') return 'blocked';
+  if (p === 'blocked' || p === 'waiting_dependencies' || p === 'paused_quota') return 'waiting';
+  if (p === 'failed' || p === 'interrupted') return 'error';
+  return 'idle';
+}
+
+// Datos de Git, GitHub y Docker que el núcleo no guarda en su store: se consultan aquí.
+const ext: { log: LogRow[]; pulls: PullSummary[]; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; deploys: { link: DokployLink; last: DokployDeployment | null }[] } = { log: [], pulls: [], docker: null, project: '', links: [], layout: null, deploys: [] };
+let freshCanvas = "";
+import { linkPlan, noteOf } from './pure';
+import { estadoDe, triageVersion, triar } from './triage';
+
+function buildWorld(): World {
+  const ap = appState.activeProject ?? '';
+  const now = Date.now();
+  const projects: Project[] = appState.projects.filter(p => !p.archived).map(p => ({
+    id: p.path, name: p.name, path: p.path.replace(/^\/Users\/[^/]+/, '~'),
+    branch: p.path === appState.activeProject ? appState.gitStatus?.branch ?? '' : '',
+    seed: hash(p.path) % 997, hue: hash(p.name) % 360, status: '', next: '', progress: 0,
+  }));
+  triageVersion();
+  const active = (() => { const p = chatPanes(appState.chatLayout.root); return (p.find(x => x.key === appState.chatLayout.active) ?? p[0])?.session ?? null; })();
+  const core = Object.values(appState.sessions);
+  const ids = new Set(core.map(s => String(s.id)));
+  const sessions: Session[] = core.map(s => {
+    const sid = String(s.id);
+    const busy = state(sid, s);
+    const tri = triar(sid, estadoDe(busy, (appState.permissionsBySession[sid]?.length ?? 0) > 0), { branch: s.branch ?? null, baseCommit: s.baseCommit ?? null, integrated: s.integrated ?? null, error: !!appState.sendErrBySession[sid], visible: sid === active, pulls: ext.pulls, principal: null });
+    return {
+      group: tri.grupo, pending: tri.pendiente, archived: tri.archivada,
+      id: sid, projectId: ap, title: s.title || s.name || `Sesión #${s.id}`,
+      agent: s.engine, model: appState.modelBySession?.[sid] ?? s.engine, effort: ({ Bajo: 'bajo', Medio: 'medio', Alto: 'alto', 'Máximo': 'max' } as Record<string, string>)[appState.effortBySession?.[sid] ?? 'Medio'], state: state(sid, s),
+      updatedAt: now, parentId: s.parentSession && ids.has(String(s.parentSession)) ? String(s.parentSession) : undefined,
+      context: [s.branch, s.task].filter(Boolean) as string[],
+    };
+  });
+  const engines = [...new Set(core.map(s => s.engine))];
+  const agents: Agent[] = engines.map(e => {
+    const mine = sessions.filter(s => s.agent === e);
+    const run = mine.find(s => s.state === 'running');
+    return { id: e, name: e, role: 'Proveedor de ejecución', model: e, state: run ? 'running' : mine.some(s => s.state === 'waiting') ? 'waiting' : 'idle', task: run?.title, projectId: ap };
+  });
+  const notes: Note[] = appState.brainEntries.map((b: BrainEntry) => ({
+    id: String(b.id), projectId: ap, title: b.title, kind: NOTE_KIND[b.kind] ?? 'doc',
+    status: 'approved', tags: [], at: b.updated * (b.updated < 1e12 ? 1000 : 1), body: b.body, links: [],
+  }));
+  for (const inf of appState.brainInferences) notes.push({ id: 'inf-' + inf.id, projectId: ap, title: inf.draft.title, kind: NOTE_KIND[inf.draft.kind] ?? 'idea', status: 'proposal', tags: [], at: now, body: inf.draft.body, links: [] });
+  const cols = 3;
+  // Disposición guardada en el núcleo + tarjetas de notas nuevas en rejilla + relaciones reales.
+  const lay = ext.project === ap ? ext.layout : null;
+  const noteIds = new Set(notes.map(n => n.id));
+  const kept = ((lay?.cards ?? []) as any[]).filter(c => !c.noteId || noteIds.has(c.noteId)).map(c => ({ ...c, proposed: c.noteId ? notes.find(n => n.id === c.noteId)?.status === 'proposal' : c.proposed }));
+  const placed = new Set(kept.map(c => c.noteId).filter(Boolean));
+  const fresh = notes.filter(n => !placed.has(n.id)).map((n, i) => { const k = kept.length + i; return { id: 'c' + n.id, noteId: n.id, x: 40 + (k % cols) * 300, y: 40 + Math.floor(k / cols) * 200, w: 260, proposed: n.status === 'proposal' }; });
+  const linkEdges = (ext.project === ap ? ext.links : []).map(l => ({ from: 'c' + l.from, to: 'c' + l.to, label: l.kind }));
+  const ownEdges = ((lay?.edges ?? []) as any[]).filter(e => noteOf(e.from) === null || noteOf(e.to) === null || e.proposed);
+  const canvas: World['canvas'] = { [ap]: { groups: lay?.groups ?? [], edges: [...ownEdges, ...linkEdges], cards: [...kept, ...fresh] } } as any;
+  const t0 = Math.min(...appState.tasks.map(t => t.createdAt), now);
+  const toMin = (ms: number) => Math.round((ms - now) / 6e4);
+  const tasks: Task[] = appState.tasks.map(t => ({
+    id: 'T-' + t.id, title: t.title, lane: t.sessions[0]?.engine ?? 'tú', start: Math.max(-160, toMin(t.createdAt || t0)),
+    end: phase(t.phase) === 'done' ? Math.min(0, toMin(t.updatedAt)) : undefined, state: phase(t.phase),
+    deps: (t.waitingFor ?? []).map(d => 'T-' + d), sessionId: t.sessions[0] ? String(t.sessions[0].id) : undefined,
+    model: t.sessions[0]?.engine ?? '', evidence: [], instructions: t.goal || '', tools: [], result: t.criteria || undefined,
+  }));
+  const jd = [...(appState.jevDecisions ?? [])].sort((x, y) => y.createdAt - x.createdAt)[0];
+  const review = jd ? { verdict: jd.decisionKind.toUpperCase(), detail: `Jev · ${jd.reason}`, ok: !/rechaz|no_apto|deny|block/i.test(jd.decisionKind + jd.choiceJson) } : undefined;
+  const ahead = appState.gitStatus?.ahead ?? 0;
+  const commits = ext.log.slice(0, 30).map((l, i) => ({ sha: l.hash.slice(0, 7), msg: l.subject, files: 0, add: 0, del: 0, state: i < ahead ? 'local' : 'pushed', author: l.author, date: l.date, refs: l.refs }));
+  const changes = (appState.gitStatus?.changes ?? []).map(c => ({ path: c.path, add: c.adds ?? 0, del: c.dels ?? 0, st: (c.status || 'M').trim().slice(0, 1) || 'M' }));
+  const checkState = (p: PullSummary) => (p.checksFailed ? 'bad' : p.checksPending ? 'idle' : p.checksPassed ? 'ok' : 'idle');
+  const prs = ext.pulls.map(p => ({ n: p.number, title: p.title, branch: p.branch, url: p.url,
+    state: p.state === 'MERGED' ? 'merged' : p.state === 'CLOSED' ? 'closed' : p.isDraft ? 'draft' : 'open',
+    checks: [[`${p.checksPassed} ok`, p.checksPassed ? 'ok' : 'idle'], [`${p.checksFailed} fallos`, p.checksFailed ? 'bad' : 'idle'], [`${p.checksPending} pendientes`, 'idle'], ['CI', checkState(p)]] }));
+  const containers = (ext.docker as any)?.containers?.map((c: any) => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped',
+    cpu: [], mem: 0, memMax: 0, ports: c.ports ?? [], uptime: c.health ?? c.state })) ?? appState.dockerContainers.map(c => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped', cpu: [], mem: 0, memMax: 0, ports: c.ports, uptime: c.health ?? c.state }));
+  const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision ? Array.from({ length: d.revision }, (_, k) => 'r' + (k + 1)) : ['r1'], updated: now, by: '', url: d.url }));
+  // Releases: etiquetas del historial (git log). Despliegues: enlaces Dokploy del proyecto y su último despliegue.
+  const releases = ext.log.flatMap(l => (l.refs.match(/tag: ([^,)]+)/g) ?? []).map(t => ({ v: t.slice(5).trim(), notes: l.subject, state: ext.log.indexOf(l) < ahead ? 'local' : 'publicada', at: Date.parse(l.date) || now, sha: l.hash.slice(0, 7) })));
+  const deploys = ext.deploys.map(d => ({ id: d.link.id, env: d.link.environment, app: d.link.appId, url: d.link.ingressHost || d.link.endpointUrl, policy: d.link.deployPolicy ?? 'manual',
+    status: d.last?.status ?? 'sin despliegues', sha: d.last?.revisionSha?.slice(0, 7) ?? '', at: d.last ? d.last.createdAt * (d.last.createdAt < 1e12 ? 1000 : 1) : 0, failure: d.last?.failureSummary ?? null }));
+  const git = { branch: appState.gitStatus?.branch ?? '', head: (appState.gitStatus?.headSha ?? appState.gitStatus?.head ?? '').slice(0, 7), upstream: appState.gitStatus?.upstream ?? '', ahead, behind: appState.gitStatus?.behind ?? 0 };
+  const canvasFresh = freshCanvas === ap ? ap : undefined; if (canvasFresh) freshCanvas = "";
+  return {
+    canvasFresh, git, review, projects, sessions, agents, notes, canvas, tasks, flows: [], runs: [],
+    commits, changes, prs, releases, deploys, artifacts, containers, logs: [], qa: [], diff: appState.activeDiffTexts ? unifiedDiff(appState.activeDiffTexts.old, appState.activeDiffTexts.new).rows.map(r => (r.type === 'added' ? '+' : r.type === 'removed' ? '-' : ' ') + r.text).join('\n') : '', away: [],
+    files: appState.workspaceFiles, openFile: appState.openFile,
+    services: appState.localServices.map(x => ({ id: x.id, name: x.name, state: x.state, port: x.port })),
+  } as unknown as World;
+}
+
+function buildMessages(sid: string): Message[] {
+  const out: Message[] = (appState.turnsBySession[sid] ?? []).map((t, i) => ({
+    id: t.id || `${sid}-${i}`, sessionId: sid, role: t.role === 'user' ? 'user' : 'agent',
+    author: t.role === 'user' ? 'Tú' : t.author || appState.sessions[sid]?.engine || 'Agente', at: t.timestamp ?? 0,
+    text: t.code ? `${t.text}\n\`${t.code}\`` : t.text,
+  }));
+  for (const p of appState.permissionsBySession[sid] ?? []) out.push({
+    id: `perm:${sid}:${p.requestId}`, sessionId: sid, role: 'agent', author: appState.sessions[sid]?.engine ?? 'Agente', at: Date.now(),
+    text: p.summary, permission: { id: p.requestId, action: `Autorizar ${p.toolName}`, target: p.summary, risk: 'medium', status: 'pending' },
+  });
+  return out;
+}
+
+export class RealBackend implements FiligranasBackend {
+  private subs = new Set<(e: LiveEvent) => void>();
+  private emit = (e: LiveEvent) => this.subs.forEach(f => f(e));
+  constructor() {
+    startQuota();
+    createRoot(() => {
+      createEffect(on(() => [appState.projects, appState.activeProject, appState.sessions, appState.permissionsBySession, appState.sendErrBySession,
+        appState.streamingBySession, appState.modelBySession, appState.effortBySession, appState.queuedBySession, appState.brainEntries, appState.brainInferences, appState.tasks, appState.jevDecisions, appState.studioScreens, appState.dockerContainers, appState.workspaceFiles, appState.openFile, appState.localServices, appState.activeDiffTexts, appState.activeDiffFile, appState.larryPlan, JSON.stringify(appState.gitStatus), appState.gitStatus?.branch,
+        JSON.stringify(Object.values(appState.sessions).map(s => [s.id, s.status, s.title, s.branch, s.integrated])), triageVersion(), appState.chatLayout.active], () => this.emit({ type: 'world', world: buildWorld(), active: appState.activeProject ?? '' }), { defer: true }));
+      createEffect(() => {
+        for (const sid of Object.keys(appState.turnsBySession)) {
+          const list = appState.turnsBySession[sid];
+          void list?.length; void list?.[list.length - 1]?.text; void appState.permissionsBySession[sid]?.length;
+          this.emit({ type: 'messages', sessionId: sid, messages: buildMessages(sid), streaming: !!appState.streamingBySession[sid] });
+        }
+      });
+      setInterval(() => this.emit({ type: 'tick' }), 2500);
+      createEffect(on(() => appState.activeProject, (p) => { if (p) void this.refreshExternal(p); }));
+      setInterval(() => { if (appState.activeProject) void this.refreshExternal(appState.activeProject); }, 60_000);
+    });
+  }
+  // Una consulta a la vez; los avisos que llegan durante ella se agrupan en una repetición.
+  private ext = queuedRefresh(() => this.loadExternal(appState.activeProject ?? ''), () => {}, () => {});
+  private refreshExternal(_project: string) { return this.ext.refresh(); }
+  private async loadExternal(project: string) {
+    if (!project) return;
+    const deploys = ipcDokploy.listLinks(project).then(ls => Promise.all(ls.map(async link => ({ link, last: (await ipcDokploy.listDeployments(link.id, 1).catch(() => []))[0] ?? null }))));
+    const [log, pulls, docker, links, layout, dep] = await Promise.allSettled([ipcGit.log(project), githubPr.listRepo(project), ipcDocker.list(project), ipcBrain.links(project), ipcBrain.canvas(project), deploys]);
+    if (project !== appState.activeProject) return;
+    ext.links = links.status === 'fulfilled' ? links.value : [];
+    ext.deploys = dep.status === 'fulfilled' ? dep.value : [];
+    if (ext.project !== project) { try { ext.layout = layout.status === 'fulfilled' && layout.value ? JSON.parse(layout.value) : null; } catch { ext.layout = null; } freshCanvas = project; }
+    ext.project = project;
+    ext.log = log.status === 'fulfilled' ? log.value : [];
+    ext.pulls = pulls.status === 'fulfilled' ? pulls.value.pulls : [];
+    ext.docker = docker.status === 'fulfilled' ? docker.value : null;
+    this.emit({ type: 'world', world: buildWorld(), active: project });
+  }
+  async saveNote(title: string, body: string, kind = 'decision') {
+    if (!appState.activeProject || !title.trim()) return;
+    const k = (({ decision: 'decision', requirement: 'preference', constraint: 'constraint', learning: 'fact', reference: 'evidence' } as Record<string, string>)[kind] ?? 'fact') as any;
+    try {
+      await ipcBrain.save(appState.activeProject, { id: null, version: null, global: false, task: null, kind: k, title: title.trim(), body: body.trim(), source: 'lienzo', sourceTask: null, sourceRun: null, share: false, validUntil: null }, true);
+      await appActions.searchBrain(appState.brainQuery ?? '');
+    } catch (e) { appActions.pushToast(String(e), 'error'); }
+  }
+  async saveCanvas(pid: string, cv: World['canvas'][string]) {
+    // Hasta haber leído la disposición guardada no se escribe nada: no se pisa lo que ya había.
+    if (!pid || pid !== appState.activeProject || ext.project !== pid) return;
+    ext.layout = cv;
+    try { await ipcBrain.saveCanvas(pid, JSON.stringify(cv)); } catch (e) { appActions.pushToast(`No se pudo guardar el lienzo: ${e}`, 'error'); }
+    // Relaciones entre notas confirmadas: las que el usuario dibuja se crean en Brain; las que quita, se borran.
+    const plan = linkPlan(cv.edges, ext.links);
+    let changed = false;
+    for (const [f, t] of plan.create) { try { await ipcBrain.link(pid, { id: null, from: f, to: t, kind: 'relacionado', note: '' }, true); changed = true; } catch (e) { appActions.pushToast(String(e), 'error'); } }
+    for (const id of plan.remove) { try { await ipcBrain.unlink(pid, id); changed = true; } catch (e) { appActions.pushToast(String(e), 'error'); } }
+    if (changed) { try { ext.links = await ipcBrain.links(pid); } catch { /* se recarga en el siguiente refresco */ } }
+  }
+  async decideProposal(noteId: string, approve: boolean, share = false) { if (noteId.startsWith('inf-')) await appActions.decideBrainInference(Number(noteId.slice(4)), approve, share); }
+  /** Archiva (olvida) un recuerdo con control de versión: si otro lo cambió, el núcleo lo rechaza. */
+  async archiveNote(noteId: string) {
+    const e = appState.brainEntries.find(b => String(b.id) === noteId);
+    if (!e || e.id === null || !appState.activeProject) return;
+    try { await ipcBrain.forget(appState.activeProject, e.id, e.version ?? 0); await appActions.searchBrain(appState.brainQuery ?? ''); appActions.pushToast('Recuerdo archivado', 'ok'); }
+    catch (err) { appActions.pushToast(String(err), 'error'); }
+  }
+  /** Inserta `@BRAIN-id` en el borrador de la sesión activa. */
+  referenceNote(noteId: string) {
+    const sid = this.activeSession();
+    if (!sid) { appActions.pushToast('Abre una conversación para referenciar el recuerdo', 'warn'); return; }
+    const d = appState.drafts[sid] ?? '';
+    appActions.setDraft(sid, `${d}${d && !d.endsWith(' ') ? ' ' : ''}@BRAIN-${noteId} `);
+    appActions.pushToast(`@BRAIN-${noteId} añadido al borrador`, 'info');
+  }
+  async openDiff(path: string) { await appActions.openFileDiff(path); }
+  async openFile(path: string) { await appActions.openFileInEditor(path); }
+  async larryPropose() { await appActions.proposeLarryCommits(); }
+  async larryApply() { await appActions.applyLarryCommits(); }
+  async containerAction(id: string, action: string) { if (appState.activeProject) await ipcDocker.action(appState.activeProject, id, action as any); await this.refreshExternal(appState.activeProject!); }
+  activeProject() { return appState.activeProject ?? ''; }
+  setFocus(on: boolean) { appActions.holdNotices(on); }
+  activeSession() { const p = chatPanes(appState.chatLayout.root); return (p.find(x => x.key === appState.chatLayout.active) ?? p[0])?.session ?? null; }
+  theme(): 'claro' | 'noche' { return appState.theme === 'light' ? 'claro' : 'noche'; }
+  async world() { return buildWorld(); }
+  async messages(sid: string) { await appActions.loadSessionHistory(sid); return buildMessages(sid); }
+  async send(sid: string, parts: Part[]) {
+    const text = parts.map(p => (p.kind === 'text' ? p.text : `[${p.name}]`)).join(' ').trim();
+    appActions.appendTurn(sid, { id: `u-${Date.now()}`, role: 'user', author: 'Tú', text, timestamp: Date.now() });
+    const num = Number(sid), s = appState.sessions[sid];
+    if (!Number.isFinite(num) || !s) return;
+    appActions.startStream(sid);
+    try { await ipcSessions.send(num, text, appState.effortBySession?.[sid] ?? 'Medio', null, [], s.engine, null); }
+    catch (err) { appActions.finishStream(sid); appActions.setSendError(sid, true); appActions.pushToast(String(err), 'error'); }
+  }
+  async respondPermission(messageId: string, allow: boolean, scope: 'once' | 'session' = 'once') {
+    const [, sid, req] = messageId.split(':');
+    if (sid && req) await appActions.respondPermission(sid, req, allow, scope);
+  }
+  async selectProject(id: string) {
+    // Lo que no se ha guardado no se pierde al cambiar de proyecto: se conserva como borrador y se avisa.
+    const blockers = switchBlockers();
+    if (blockers.length) { persistDrafts(); appActions.pushToast(`Borradores conservados: ${blockers.join(' · ')}`, 'info'); }
+    await appActions.selectProject(id);
+  }
+  async openSession(sid: string) { appActions.openSessionInWorkbench(sid); }
+  async createSession(_project: string, title: string) { await appActions.createSession('claude'); const sid = this.activeSession(); if (sid && title) await appActions.renameSession(sid, title); }
+  async createThread(parentId: string, engine: string) { await appActions.createSubsession(parentId, engine); }
+  async createProject(name: string) { await appActions.createProject(name); }
+  externalAttention() {
+    return pendingAttention().map(x => ({ id: 'h4-' + x.id, title: (x.status === 'uncertain' ? 'Reconcilia · ' : 'Aprueba · ') + x.effectLabel, detail: `${x.provider} · ${x.targetKey}`,
+      open: () => controlActions.open(x.status === 'uncertain' ? 'killswitch' : 'aprobaciones', appState.activeProject) }));
+  }
+  setSessionModel(sid: string, m: string) { appActions.setSessionModel(sid, m); }
+  setSessionEffort(sid: string, e: string) { appActions.setSessionEffort(sid, e); }
+  setTheme(t: 'claro' | 'noche') { appActions.setTheme(t === 'claro' ? 'light' : 'dark'); }
+  subscribe(fn: (e: LiveEvent) => void) { this.subs.add(fn); return () => { this.subs.delete(fn); }; }
+}

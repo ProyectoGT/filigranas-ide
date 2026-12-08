@@ -238,6 +238,9 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
         tx.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         tx.commit()?;
     }
+    // Tablas aditivas fuera del esquema versionado (no tocan `user_version` ni las migraciones
+    // H3/H4): idempotentes, se aseguran en cada apertura para que también existan en perfiles antiguos.
+    crate::brain_canvas::migrate(&conn)?;
     Ok(conn)
 }
 

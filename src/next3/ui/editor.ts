@@ -1,0 +1,123 @@
+// Editor real de Archivos: Monaco (carga diferida) con un modelo por archivo, diff contra
+// HEAD y borradores que sobreviven a cerrar o recargar (src/drafts.ts). Mientras Monaco
+// carga, o si no puede cargar, un textarea mantiene la edición sin perder nada.
+import { dropDrafts, keepDrafts, localDraftStore, markClean, markDirty, pendingFiles, recovery, storedDraft } from '../../drafts';
+import { setMonacoThemeName } from '../../monacoThemeState';
+
+type M = typeof import('../../monaco');
+let mod: M | null = null;
+const load = () => import('../../monacoLoader').then(l => l.loadMonaco()).then(m => (mod = m));
+
+const store = localDraftStore();
+/** Base en disco de cada archivo abierto, para detectar cambios y para escribir con control de conflicto. */
+const disk = new Map<string, string>();
+/** Contenido vivo de cada archivo editado (el modelo de Monaco o el textarea). */
+const live = new Map<string, string>();
+
+let persistTimer: ReturnType<typeof setTimeout> | undefined;
+/** Conserva en local los borradores sin guardar (recuperación tras cerrar o recargar). */
+export function persistDrafts() { keepDrafts(store, pendingFiles()); }
+const schedulePersist = () => { clearTimeout(persistTimer); persistTimer = setTimeout(persistDrafts, 600); };
+addEventListener('beforeunload', persistDrafts);
+addEventListener('pagehide', persistDrafts);
+
+export function setEditorTheme(t: 'claro' | 'noche') {
+  setMonacoThemeName(t === 'claro' ? 'contraluz-light' : 'contraluz-dark');
+  mod?.applyMonacoTheme();
+}
+
+export type Opened = { content: string; recovered: null | { conflict: boolean } };
+
+/** Prepara el contenido a mostrar al abrir: el borrador conservado, si lo hay. */
+export function open(path: string, diskNow: string): Opened {
+  disk.set(path, diskNow);
+  if (live.has(path) && live.get(path) !== diskNow) return { content: live.get(path)!, recovered: null };
+  const r = recovery(storedDraft(store, path), diskNow);
+  if (!r) { live.set(path, diskNow); return { content: diskNow, recovered: null }; }
+  live.set(path, r.content);
+  track(path);
+  return { content: r.content, recovered: { conflict: r.conflict } };
+}
+
+function track(path: string) {
+  if ((live.get(path) ?? '') === (disk.get(path) ?? '')) { markClean(path); dropDrafts(store, [path]); return; }
+  markDirty({ path, session: null, content: () => live.get(path) ?? '', disk: () => disk.get(path) ?? '', saved: c => disk.set(path, c) });
+  schedulePersist();
+}
+
+export const content = (path: string) => live.get(path) ?? disk.get(path) ?? '';
+export const dirty = (path: string) => content(path) !== (disk.get(path) ?? '');
+export const baseOf = (path: string) => disk.get(path) ?? '';
+
+export function edited(path: string, text: string) { live.set(path, text); track(path); }
+
+/** Tras guardar en disco: la base pasa a ser lo guardado y se retira el borrador. */
+export function saved(path: string, text: string) { disk.set(path, text); live.set(path, text); markClean(path); dropDrafts(store, [path]); }
+
+/** Descarta el borrador y vuelve al contenido del disco. */
+export function discard(path: string) { live.set(path, disk.get(path) ?? ''); markClean(path); dropDrafts(store, [path]); models.get(path)?.setValue(disk.get(path) ?? ''); }
+
+const models = new Map<string, import('monaco-editor').editor.ITextModel>();
+const font = () => getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'ui-monospace, Menlo, monospace';
+
+export type Handle = { dispose(): void; show(path: string): void; diff(path: string, head: string | null): void; onChange(fn: (path: string) => void): void; onSave(fn: () => void): void };
+
+/** Monta el editor en `el`. Empieza con textarea y cambia a Monaco en cuanto carga. */
+export function mount(el: HTMLElement): Handle {
+  let cur = '';
+  let changeFn: (p: string) => void = () => {};
+  let saveFn: () => void = () => {};
+  let diffHead: string | null = null;
+  const ta = document.createElement('textarea');
+  ta.className = 'code'; ta.spellcheck = false; ta.setAttribute('aria-label', 'Editor de código');
+  ta.addEventListener('input', () => { if (cur) { edited(cur, ta.value); changeFn(cur); } });
+  ta.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); saveFn(); } });
+  el.appendChild(ta);
+  let editor: import('monaco-editor').editor.IStandaloneCodeEditor | null = null;
+  let diffEd: import('monaco-editor').editor.IStandaloneDiffEditor | null = null;
+  let host: HTMLDivElement | null = null;
+  let gone = false;
+
+  const model = (m: M, path: string) => {
+    let x = models.get(path);
+    if (!x || x.isDisposed()) {
+      x = m.monaco.editor.createModel(content(path), m.languageFor(path));
+      x.onDidChangeContent(() => { edited(path, x!.getValue()); changeFn(path); });
+      models.set(path, x);
+    } else if (x.getValue() !== content(path)) x.setValue(content(path));
+    return x;
+  };
+  const render = () => {
+    if (!mod || !host || !cur) return;
+    const m = mod;
+    if (diffHead !== null) {
+      editor?.dispose(); editor = null;
+      if (!diffEd) diffEd = m.monaco.editor.createDiffEditor(host, { ...m.baseOptions(), fontFamily: font(), renderSideBySide: host.clientWidth > 760, originalEditable: false });
+      const orig = m.monaco.editor.createModel(diffHead, m.languageFor(cur));
+      const prev = diffEd.getModel();
+      diffEd.setModel({ original: orig, modified: model(m, cur) });
+      prev?.original.dispose();
+      return;
+    }
+    if (diffEd) { const prev = diffEd.getModel(); diffEd.dispose(); diffEd = null; prev?.original.dispose(); }
+    if (!editor) {
+      editor = m.monaco.editor.create(host, { ...m.baseOptions(), fontFamily: font(), model: null });
+      editor.addCommand(m.monaco.KeyMod.CtrlCmd | m.monaco.KeyCode.KeyS, () => saveFn());
+    }
+    editor.setModel(model(m, cur));
+  };
+  load().then(() => {
+    if (gone) return;
+    host = document.createElement('div'); host.className = 'monaco-host';
+    ta.replaceWith(host);
+    render();
+  }).catch(() => { /* sin Monaco: el textarea sigue editando con borradores */ });
+
+  return {
+    dispose() { gone = true; editor?.dispose(); if (diffEd) { const p = diffEd.getModel(); diffEd.dispose(); p?.original.dispose(); } persistDrafts(); },
+    show(path) { cur = path; diffHead = null; if (host) render(); else ta.value = content(path); },
+    diff(path, head) { cur = path; diffHead = head; if (host) render(); else ta.value = content(path); },
+    onChange(fn) { changeFn = fn; },
+    onSave(fn) { saveFn = fn; },
+  };
+}

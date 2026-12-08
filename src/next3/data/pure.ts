@@ -1,0 +1,43 @@
+// Lógica pura del modo real de Next, sin Solid ni IPC, para poder probarla con node:test.
+import type { ComposerChip } from '../../app/domain/slashCommands';
+import type { ArchivoAdjunto } from '../../composerAttachments';
+
+type InPart = { kind: 'text'; text: string } | { kind: 'file'; name: string; ready?: ArchivoAdjunto };
+
+/** Borrador con tokens `[Imagen n]`/`[Archivo n]` en su sitio y las fichas numeradas. Omite adjuntos sin leer. */
+export function partsToDraft(parts: readonly InPart[]): { draft: string; chips: ComposerChip[] } {
+  const chips: ComposerChip[] = [];
+  const out: string[] = [];
+  for (const p of parts) {
+    if (p.kind === 'text') { if (p.text) out.push(p.text); continue; }
+    if (!p.ready) continue;
+    const ref = chips.length + 1;
+    const kind = p.ready.kind === 'image' ? 'image' : 'file';
+    chips.push({ label: p.ready.label, bytes: p.ready.bytes, kind, attachment: p.ready.attachment, preview: p.ready.preview, ref });
+    out.push(`[${kind === 'image' ? 'Imagen' : 'Archivo'} ${ref}]`);
+  }
+  return { draft: out.join(' ').replace(/\s+\n/g, '\n'), chips };
+}
+
+/** Las tarjetas de recuerdos del lienzo se llaman `c<id>`; cualquier otra es propia del usuario. */
+export const noteOf = (cardId: string) => (/^c\d+$/.test(cardId) ? Number(cardId.slice(1)) : null);
+
+type Edge = { from: string; to: string; proposed?: boolean };
+type Link = { id: number | null; from: number; to: number };
+
+/** Qué relaciones crear y cuáles borrar en Brain para que coincidan con las aristas confirmadas entre recuerdos. */
+export function linkPlan(edges: readonly Edge[], links: readonly Link[]): { create: [number, number][]; remove: number[] } {
+  const want = new Set<string>();
+  for (const e of edges) {
+    if (e.proposed) continue;
+    const f = noteOf(e.from), t = noteOf(e.to);
+    if (f !== null && t !== null && f !== t) want.add(`${f}>${t}`);
+  }
+  const have = new Map(links.map(l => [`${l.from}>${l.to}`, l]));
+  const create = [...want].filter(k => !have.has(k)).map(k => k.split('>').map(Number) as [number, number]);
+  const remove = [...have].filter(([k, l]) => !want.has(k) && l.id !== null).map(([, l]) => l.id as number);
+  return { create, remove };
+}
+
+/** Acciones de QA que cambian la página: necesitan concesión (qa_mutation_grant) antes de ejecutarse. */
+export const QA_MUTATING: ReadonlySet<string> = new Set(['click', 'fill', 'select', 'key', 'drag']);

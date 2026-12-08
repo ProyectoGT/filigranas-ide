@@ -1,0 +1,93 @@
+/* Tokens de ControlSurface (copiados de styles/tokens.css) acotados a su propio árbol:
+   la superficie H4 conserva su aspecto aprobado sin alterar las variables de Next. */
+:where(.ctrl-backdrop, .ctrl-drawer, [class^="ctrl-"], [class*=" ctrl-"]) {
+  --con-h: 40px;
+  --content: #f8f6f2;
+  --desk2: #bdb6aa;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --elev: 0 12px 32px rgba(40, 32, 24, 0.18), 0 1px 3px rgba(40, 32, 24, 0.1);
+  --fill: #292825;
+  --frame: #e1dfda;
+  --hair: #c6c2bb;
+  --ink: #fbfaf8;
+  --lcd: #dcd8cf;
+  --lcd-ink: #2b2a27;
+  --mono: 'Geist Mono', ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace;
+  --mv-fast: 140ms;
+  --paper: #fcfbf8;
+  --radius-md: 10px;
+  --radius-sm: 6px;
+  --raised: #fefdfb;
+  --recess: #e8e5df;
+  --ring: #292825;
+  --selected: #dad6cf;
+  --sig-bad: #a64b3e;
+  --sig-dec: #b3822d;
+  --sig-off: #8c877f;
+  --sig-ok: #5a8651;
+  --sig-run: #4e8a84;
+  --subtle: #e9e6e1;
+  --t1: #232322;
+  --t2: #47443f;
+  --t3: #55524e;
+  --titlebar-h: 48px;
+  --z-menu: 50;
+  --z-modal: 80;
+}
+:root[data-theme='dark'] :where(.ctrl-backdrop, .ctrl-drawer, [class^="ctrl-"], [class*=" ctrl-"]), :root[data-theme='amoled'] :where(.ctrl-backdrop, .ctrl-drawer, [class^="ctrl-"], [class*=" ctrl-"]) {
+  --content: #232427;
+  --desk2: #090a0c;
+  --elev: 0 14px 36px rgba(0, 0, 0, 0.52), 0 1px 3px rgba(0, 0, 0, 0.35);
+  --fill: #e5e2dd;
+  --frame: #18191c;
+  --hair: #3e3f44;
+  --ink: #232322;
+  --lcd: #141517;
+  --lcd-ink: #e9e4da;
+  --paper: #28292c;
+  --raised: #313236;
+  --recess: #1a1b1e;
+  --ring: #e1dfda;
+  --selected: #38393d;
+  --sig-bad: #df7f6e;
+  --sig-dec: #dcad59;
+  --sig-off: #77736b;
+  --sig-ok: #8cb97d;
+  --sig-run: #7ab2a9;
+  --subtle: #1b1c1f;
+  --t1: #f1efeb;
+  --t2: #c4c1bd;
+  --t3: #a6a39e;
+}
+:root[data-theme='dark'][data-tone='negro'] :where(.ctrl-backdrop, .ctrl-drawer, [class^="ctrl-"], [class*=" ctrl-"]) {
+  --content: #0d0d0f;
+  --desk2: #030304;
+  --fill: #e9e9e9;
+  --frame: #09090b;
+  --hair: #232326;
+  --ink: #0b0b0d;
+  --lcd: #060607;
+  --lcd-ink: #e2e2e2;
+  --paper: #111113;
+  --raised: #151518;
+  --recess: #08080a;
+  --ring: #e8e8e8;
+  --selected: #1e1e22;
+  --sig-bad: #d87262;
+  --sig-dec: #d1a04b;
+  --sig-ok: #7dac6f;
+  --sig-run: #68a69d;
+  --subtle: #0b0b0d;
+  --t1: #ededed;
+  --t2: #a0a0a5;
+  --t3: #8c8c92;
+}
+/* Iconos del núcleo dentro de la superficie (regla de styles/app.css, acotada). */
+:where([class^="ctrl-"], [class*=" ctrl-"]) svg.i {
+  flex: none;
+  stroke: currentColor;
+  fill: none;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
