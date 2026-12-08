@@ -35,6 +35,8 @@ export interface FiligranasBackend {
   /** Sólo el backend real: el núcleo es la fuente de verdad de proyecto, sesión e hilos. */
   activeProject?(): string;
   activeSession?(): string | null;
+  /** Focus de Next: el núcleo retiene los avisos no urgentes y los resume al salir. */
+  setFocus?(on: boolean): void;
   theme?(): 'claro' | 'noche';
   selectProject?(id: string): Promise<void>;
   openSession?(id: string): Promise<void>;

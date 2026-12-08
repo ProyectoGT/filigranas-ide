@@ -217,6 +217,7 @@ export class RealBackend implements FiligranasBackend {
   async larryApply() { await appActions.applyLarryCommits(); }
   async containerAction(id: string, action: string) { if (appState.activeProject) await ipcDocker.action(appState.activeProject, id, action as any); await this.refreshExternal(appState.activeProject!); }
   activeProject() { return appState.activeProject ?? ''; }
+  setFocus(on: boolean) { appActions.holdNotices(on); }
   activeSession() { const p = chatPanes(appState.chatLayout.root); return (p.find(x => x.key === appState.chatLayout.active) ?? p[0])?.session ?? null; }
   theme(): 'claro' | 'noche' { return appState.theme === 'light' ? 'claro' : 'noche'; }
   async world() { return buildWorld(); }

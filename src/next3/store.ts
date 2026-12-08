@@ -31,7 +31,8 @@ export function createApp(api: FiligranasBackend) {
     const setProjectId = (pid: string) => { ensureUi(pid); setProjectIdRaw(pid); };
     const [home, setHome] = createSignal(true);
     const [expanded, setExpanded] = createSignal(false);
-    const [focus, setFocus] = createSignal(false);
+    const [focus, setFocusRaw] = createSignal(false);
+    const setFocus = (on: boolean) => { setFocusRaw(on); api.setFocus?.(on); };
     const [theme, setThemeRaw] = createSignal<ThemeId>(api.theme?.() ?? pref('theme', 'claro'));
     // En modo real el tema lo manda el núcleo: si cambia por otra vía (Codex, paleta), Next lo sigue.
     if (api.theme) createEffect(() => { const t = api.theme!(); if (t !== theme()) setThemeRaw(t); });

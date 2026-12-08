@@ -474,6 +474,28 @@ export const appActions = {
     applyThemeToDocument();
   },
 
+  /**
+   * Retención de avisos sin animación propia (la usa una interfaz que ya anima su Focus):
+   * mientras dura, los avisos informativos esperan; al salir se resumen en uno.
+   */
+  holdNotices(on: boolean) {
+    batch(() => {
+      if (on) setAppState('destination', 'workbench');
+      setAppState('focusMode', on);
+    });
+    if (!on) this.releaseHeldNotices();
+  },
+
+  releaseHeldNotices() {
+    if (appState.heldToasts.length === 0) return;
+    const held = [...appState.heldToasts];
+    setAppState('heldToasts', []);
+    const last = held[held.length - 1];
+    setTimeout(() => {
+      this.pushToast(`Mientras estabas en Focus · ${held.length} ${held.length === 1 ? 'aviso' : 'avisos'} · el último: ${last}`, 'info');
+    }, 360);
+  },
+
   setFocusMode(focus: boolean) {
     const run = () => {
       batch(() => {
@@ -499,17 +521,7 @@ export const appActions = {
     } else {
       run();
     }
-    if (!focus && appState.heldToasts.length > 0) {
-      const held = [...appState.heldToasts];
-      setAppState('heldToasts', []);
-      const last = held[held.length - 1];
-      setTimeout(() => {
-        this.pushToast(
-          `Mientras estabas en Focus · ${held.length} ${held.length === 1 ? 'aviso' : 'avisos'} · el último: ${last}`,
-          'info',
-        );
-      }, 360);
-    }
+    if (!focus) this.releaseHeldNotices();
   },
 
   toggleFocusMode() {
