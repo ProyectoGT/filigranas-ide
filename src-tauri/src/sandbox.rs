@@ -81,7 +81,10 @@ pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
     crate::db::add_columns(
         conn,
         "sandbox_ownership",
-        &[("provider", "TEXT NOT NULL DEFAULT 'shell'")],
+        &[
+            ("provider", "TEXT NOT NULL DEFAULT 'shell'"),
+            ("guest_base_sha", "TEXT NOT NULL DEFAULT ''"),
+        ],
     )
 }
 
@@ -502,6 +505,7 @@ pub struct VerifiedSandboxRuntime {
     pub workspace_id: String,
     pub guest_checkout: String,
     pub base_sha: String,
+    pub guest_base_sha: String,
     pub external_id: String,
     pub provider: String,
 }
@@ -532,7 +536,7 @@ pub fn bind_runtime(conn: &Connection, runtime_id: &str, project: &str, task_id:
 pub fn verified_runtime(conn: &Connection, project: &str, task_id: i64, session_id: i64) -> CmdResult<VerifiedSandboxRuntime> {
     if crate::automation::is_global_paused(conn)? { return Err("automation_global_paused".into()); }
     let host = crate::db::host_id(conn).map_err(err)?;
-    conn.query_row("SELECT o.runtime_id, o.workspace_id, o.guest_checkout, o.base_sha, o.external_id, o.provider
+    conn.query_row("SELECT o.runtime_id, o.workspace_id, o.guest_checkout, o.base_sha, o.guest_base_sha, o.external_id, o.provider
         FROM sandbox_ownership o JOIN sandbox_environments e USING(runtime_id)
         JOIN tasks t ON t.id=o.task_id JOIN task_sessions ts ON ts.task_id=t.id AND ts.session_id=o.session_id
         JOIN sessions s ON s.id=o.session_id
@@ -545,7 +549,8 @@ pub fn verified_runtime(conn: &Connection, project: &str, task_id: i64, session_
         AND o.retired=0 AND e.status IN ('created','running','stopped') AND e.backend='sbx'
         AND length(o.base_sha)=40 AND o.checked_at BETWEEN unixepoch()-30 AND unixepoch()",
         params![project, task_id, session_id, host], |r| Ok(VerifiedSandboxRuntime {
-            runtime_id: r.get(0)?, workspace_id: r.get(1)?, guest_checkout: r.get(2)?, base_sha: r.get(3)?, external_id: r.get(4)?, provider: r.get(5)?,
+            runtime_id: r.get(0)?, workspace_id: r.get(1)?, guest_checkout: r.get(2)?, base_sha: r.get(3)?,
+            guest_base_sha: r.get(4)?, external_id: r.get(5)?, provider: r.get(6)?,
         })).optional().map_err(err)?.ok_or_else(|| "sandbox_runtime_unverified: verificar politica, revision, vinculo y estado vivo".into())
 }
 
@@ -917,6 +922,32 @@ pub fn claude_exec_command(runtime: &VerifiedSandboxRuntime, claude_args: &[Stri
     Ok(cmd)
 }
 
+/// Termina el agente dentro de la microVM y detiene la microVM propia tras verificar su UUID externo.
+/// Garantiza que cerrar o cancelar una sesión nunca deje un proceso consumiendo red o cuota en la VM.
+pub fn terminate_sandbox_agent(runtime_id: &str, external_id: &str) -> CmdResult<()> {
+    let rid = validate_runtime_id(runtime_id)?;
+    uuid::Uuid::parse_str(external_id).map_err(|_| "sandbox_external_id_invalid".to_string())?;
+    verify_external_identity(&rid, external_id)?;
+    let _ = run_sbx_with_timeout(
+        "sbx",
+        &[
+            "--no-input".into(), "exec".into(), "--".into(), rid.clone(),
+            "sh".into(), "-c".into(),
+            "pkill -TERM -x claude 2>/dev/null || true; sleep 0.2; pkill -KILL -x claude 2>/dev/null || true".into(),
+        ],
+        Duration::from_secs(10),
+    );
+    let (code, _, _) = run_sbx_with_timeout(
+        "sbx",
+        &["--no-input".into(), "stop".into(), rid],
+        Duration::from_secs(30),
+    )?;
+    if code != 0 {
+        return Err("sbx_stop_failed: reconciliacion requerida".into());
+    }
+    Ok(())
+}
+
 fn execution_binding(conn: &Connection, runtime_id: &str) -> CmdResult<VerifiedSandboxRuntime> {
     owned(conn, runtime_id)?;
     let (project, task, session): (String, Option<i64>, Option<i64>) = conn.query_row(
@@ -1034,10 +1065,11 @@ pub async fn sandbox_bind(app: AppHandle, runtime_id: String, project: String, t
             let conn = state.db.lock().map_err(err)?;
             owned(&conn, &runtime_id)?;
             let project = workspace::project_path(&conn, &project)?;
-            let candidate = conn.query_row("SELECT runtime_id, workspace_id, guest_checkout, base_sha, external_id, provider FROM sandbox_ownership
+            let candidate = conn.query_row("SELECT runtime_id, workspace_id, guest_checkout, base_sha, guest_base_sha, external_id, provider FROM sandbox_ownership
                 WHERE runtime_id=?1 AND project=?2 AND retired=0 AND uncertain=0 AND operation IS NULL AND revoked=0",
                 params![runtime_id, project], |r| Ok(VerifiedSandboxRuntime {
-                    runtime_id: r.get(0)?, workspace_id: r.get(1)?, guest_checkout: r.get(2)?, base_sha: r.get(3)?, external_id: r.get(4)?, provider: r.get(5)?,
+                    runtime_id: r.get(0)?, workspace_id: r.get(1)?, guest_checkout: r.get(2)?, base_sha: r.get(3)?,
+                    guest_base_sha: r.get(4)?, external_id: r.get(5)?, provider: r.get(6)?,
                 })).map_err(err)?;
             (project, candidate)
         };
@@ -1069,10 +1101,11 @@ pub async fn sandbox_reconcile(app: AppHandle, runtime_id: String) -> CmdResult<
             if reconcile_absence(&conn, &rid, &names)? {
                 return Ok(SandboxReconciliation { runtime_id:rid, present:false, execution_blocked:true, reason:"sandbox_removed".into() });
             }
-            conn.query_row("SELECT runtime_id, workspace_id, guest_checkout, base_sha, external_id, provider
+            conn.query_row("SELECT runtime_id, workspace_id, guest_checkout, base_sha, guest_base_sha, external_id, provider
                 FROM sandbox_ownership WHERE runtime_id=?1 AND retired=0 AND revoked=0
                 AND uncertain=0 AND operation IS NULL AND length(base_sha)=40", [&rid], |r| Ok(VerifiedSandboxRuntime {
-                    runtime_id:r.get(0)?,workspace_id:r.get(1)?,guest_checkout:r.get(2)?,base_sha:r.get(3)?,external_id:r.get(4)?,provider:r.get(5)?,
+                    runtime_id:r.get(0)?,workspace_id:r.get(1)?,guest_checkout:r.get(2)?,base_sha:r.get(3)?,
+                    guest_base_sha:r.get(4)?,external_id:r.get(5)?,provider:r.get(6)?,
                 })).optional().map_err(err)?
         };
         let verified = candidate.as_ref().is_some_and(|candidate| probe_runtime(candidate).is_ok());
@@ -1165,7 +1198,7 @@ pub async fn sandbox_create(app: AppHandle, input: CreateSandboxInput) -> CmdRes
                 conn.execute("UPDATE sandbox_ownership SET external_id=?2 WHERE runtime_id=?1", params![env.runtime_id, external_id]).map_err(err)?;
             }
             probe_runtime(&VerifiedSandboxRuntime { runtime_id: env.runtime_id.clone(), workspace_id: env.workspace_id.clone(),
-                guest_checkout: guest.clone(), base_sha: base_sha.clone(), external_id, provider: provider.into() })?;
+                guest_checkout: guest.clone(), base_sha: base_sha.clone(), guest_base_sha: String::new(), external_id, provider: provider.into() })?;
             ensure_preparation_allowed(&app, &env.runtime_id)?;
             let (code, _, _) = run_sbx("sbx", &["--no-input".into(), "cp".into(), staged.0.to_string_lossy().into_owned(), format!("{}:{guest}", env.runtime_id)])?;
             if code != 0 { return Err("sandbox_import_failed: conservar entorno y reconciliar".into()); }
@@ -1175,14 +1208,16 @@ pub async fn sandbox_create(app: AppHandle, input: CreateSandboxInput) -> CmdRes
             let (code, _, _) = run_sbx("sbx", &["--no-input".into(), "exec".into(), "--workdir".into(), guest.clone(),
                 "--".into(), env.runtime_id.clone(), "sha256sum".into(), "-c".into(), ".filigranas-manifest".into()])?;
             if code != 0 { return Err("sandbox_import_hash_mismatch".into()); }
-            if provider == "claude" {
+            let guest_base_sha = if provider == "claude" {
                 ensure_preparation_allowed(&app, &env.runtime_id)?;
-                init_guest_git_baseline(&env.runtime_id, &guest)?;
-            }
+                init_guest_git_baseline(&env.runtime_id, &guest)?
+            } else {
+                String::new()
+            };
             let state = app.state::<AppState>();
             let conn = state.db.lock().map_err(err)?;
-            conn.execute("UPDATE sandbox_ownership SET base_sha=?2, guest_checkout=?3 WHERE runtime_id=?1",
-                params![env.runtime_id, base_sha, guest]).map_err(err)?;
+            conn.execute("UPDATE sandbox_ownership SET base_sha=?2, guest_checkout=?3, guest_base_sha=?4 WHERE runtime_id=?1",
+                params![env.runtime_id, base_sha, guest, guest_base_sha]).map_err(err)?;
         }
         // 3. Actualización breve del estado resultante en SQLite.
         let state = app.state::<AppState>();
@@ -1214,17 +1249,27 @@ pub async fn sandbox_create(app: AppHandle, input: CreateSandboxInput) -> CmdRes
 }
 
 /// Crea un repositorio Git efímero con un único commit sintético (sin historial ni remotos del host)
-/// para poder extraer después un diff unificado exacto y revisable de vuelta al worktree.
-fn init_guest_git_baseline(rid: &str, guest: &str) -> CmdResult<()> {
-    let script = "rm -f .filigranas-manifest && git init -q && git config user.name Filigranas && git config user.email filigranas@local && git add -A && git commit -q --allow-empty -m baseline";
-    let (code, _, _) = run_sbx("sbx", &[
+/// y devuelve su SHA inmutable para poder extraer un diff completo incluso si el agente crea commits.
+fn init_guest_git_baseline(rid: &str, guest: &str) -> CmdResult<String> {
+    let script = "rm -f .filigranas-manifest \
+        && git -c core.hooksPath= -c core.fsmonitor=false init -q \
+        && git -c core.hooksPath= -c core.fsmonitor=false config user.name Filigranas \
+        && git -c core.hooksPath= -c core.fsmonitor=false config user.email filigranas@local \
+        && git -c core.hooksPath= -c core.fsmonitor=false add -A \
+        && git -c core.hooksPath= -c core.fsmonitor=false commit -q --allow-empty -m baseline \
+        && git -c core.hooksPath= -c core.fsmonitor=false rev-parse HEAD";
+    let (code, out, _) = run_sbx("sbx", &[
         "--no-input".into(), "exec".into(), "--workdir".into(), guest.into(),
         "--".into(), rid.into(), "sh".into(), "-c".into(), script.into(),
     ])?;
     if code != 0 {
         return Err("sandbox_baseline_init_failed".into());
     }
-    Ok(())
+    let sha = out.trim().to_string();
+    if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("sandbox_baseline_sha_invalid".into());
+    }
+    Ok(sha)
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
@@ -1236,8 +1281,38 @@ pub struct SandboxDiffExport {
     pub applied: bool,
 }
 
-/// Valida cada ruta modificada/añadida/eliminada devuelta por `git status --porcelain -z -uall`
-/// antes de construir o aplicar un parche en el worktree del host.
+fn validate_patch_rel_path(p: &str) -> CmdResult<()> {
+    let trimmed = p.trim();
+    if trimmed.is_empty()
+        || trimmed.starts_with('/')
+        || trimmed.starts_with('-')
+        || trimmed.contains('\\')
+        || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f)
+    {
+        return Err(format!("sandbox_diff_path_forbidden: {p}"));
+    }
+    for comp in Path::new(trimmed).components() {
+        match comp {
+            std::path::Component::ParentDir
+            | std::path::Component::RootDir
+            | std::path::Component::Prefix(_) => {
+                return Err(format!("sandbox_diff_path_forbidden: {p}"));
+            }
+            std::path::Component::Normal(seg) => {
+                let s = seg.to_string_lossy();
+                if s == ".git" || s == ".filigranas-manifest" {
+                    return Err(format!("sandbox_diff_path_forbidden: {p}"));
+                }
+            }
+            _ => {}
+        }
+    }
+    check_mount_path_str(trimmed)?;
+    Ok(())
+}
+
+/// Valida cada ruta modificada/añadida/eliminada devuelta por `git status --porcelain -z -uall`.
+#[cfg(test)]
 fn validate_diff_paths(porcelain_z: &str) -> CmdResult<Vec<String>> {
     let mut paths = Vec::new();
     let mut entries = porcelain_z.split('\0').filter(|s| !s.is_empty());
@@ -1247,35 +1322,11 @@ fn validate_diff_paths(porcelain_z: &str) -> CmdResult<Vec<String>> {
         }
         let xy = &entry[..2];
         let path = &entry[3..];
-        let check_one = |p: &str| -> CmdResult<()> {
-            let trimmed = p.trim();
-            if trimmed.is_empty() || trimmed.starts_with('/') || trimmed.starts_with('-')
-                || trimmed.contains('\\') || trimmed.bytes().any(|b| b < 0x20 || b == 0x7f)
-            {
-                return Err(format!("sandbox_diff_path_forbidden: {p}"));
-            }
-            for comp in Path::new(trimmed).components() {
-                match comp {
-                    std::path::Component::ParentDir | std::path::Component::RootDir | std::path::Component::Prefix(_) => {
-                        return Err(format!("sandbox_diff_path_forbidden: {p}"));
-                    }
-                    std::path::Component::Normal(seg) => {
-                        let s = seg.to_string_lossy();
-                        if s == ".git" || s == ".filigranas-manifest" {
-                            return Err(format!("sandbox_diff_path_forbidden: {p}"));
-                        }
-                    }
-                    _ => {}
-                }
-            }
-            check_mount_path_str(trimmed)?;
-            Ok(())
-        };
-        check_one(path)?;
+        validate_patch_rel_path(path)?;
         paths.push(path.to_string());
         if xy.starts_with('R') || xy.starts_with('C') {
             if let Some(orig) = entries.next() {
-                check_one(orig)?;
+                validate_patch_rel_path(orig)?;
             }
         }
         if paths.len() > MAX_DIFF_FILES {
@@ -1285,9 +1336,42 @@ fn validate_diff_paths(porcelain_z: &str) -> CmdResult<Vec<String>> {
     Ok(paths)
 }
 
-/// Comprueba que el worktree destino está en `base_sha` y limpio, valida que el parche no contenga
-/// symlinks (modo 120000) ni exceda `MAX_DIFF_BYTES`, y lo aplica con `git apply --check` + `git apply`.
-fn apply_validated_patch(worktree: &Path, base_sha: &str, patch: &[u8]) -> CmdResult<bool> {
+/// Parsea `git apply --numstat -z` en el host y devuelve todas las rutas tocadas por el parche
+/// (incluyendo origen y destino en renombrados/copias).
+fn parse_numstat_z_paths(numstat_z: &[u8]) -> CmdResult<Vec<String>> {
+    let mut paths = Vec::new();
+    let mut parts = numstat_z.split(|&b| b == 0);
+    while let Some(part) = parts.next() {
+        if part.is_empty() {
+            continue;
+        }
+        let text = std::str::from_utf8(part).map_err(|_| "sandbox_diff_path_non_utf8".to_string())?;
+        let mut cols = text.splitn(3, '\t');
+        let _added = cols.next().ok_or("sandbox_diff_numstat_invalid")?;
+        let _deleted = cols.next().ok_or("sandbox_diff_numstat_invalid")?;
+        let path = cols.next().ok_or("sandbox_diff_numstat_invalid")?;
+        if path.is_empty() {
+            // Formato `-z` para rename/copy: `<added>\t<deleted>\t\0<old>\0<new>\0`.
+            let old_p = parts.next().ok_or("sandbox_diff_numstat_invalid")?;
+            let new_p = parts.next().ok_or("sandbox_diff_numstat_invalid")?;
+            let old_s = std::str::from_utf8(old_p).map_err(|_| "sandbox_diff_path_non_utf8".to_string())?;
+            let new_s = std::str::from_utf8(new_p).map_err(|_| "sandbox_diff_path_non_utf8".to_string())?;
+            paths.push(old_s.to_string());
+            paths.push(new_s.to_string());
+        } else {
+            paths.push(path.to_string());
+        }
+        if paths.len() > MAX_DIFF_FILES {
+            return Err("sandbox_diff_too_many_files".into());
+        }
+    }
+    Ok(paths)
+}
+
+/// Comprueba en el host que el worktree destino está en `base_sha` y limpio, valida que el parche
+/// no contenga symlinks (`120000`) ni submódulos (`160000`), valida TODAS las rutas reales del
+/// parche mediante `git apply --numstat -z`, y lo aplica con `git apply --check` + `git apply`.
+fn apply_validated_patch(worktree: &Path, base_sha: &str, patch: &[u8]) -> CmdResult<(bool, Vec<String>)> {
     if patch.len() > MAX_DIFF_BYTES {
         return Err("sandbox_diff_too_large".into());
     }
@@ -1301,63 +1385,93 @@ fn apply_validated_patch(worktree: &Path, base_sha: &str, patch: &[u8]) -> CmdRe
         return Err("sandbox_host_worktree_dirty: el worktree del host tiene cambios sin guardar".into());
     }
     if patch.is_empty() {
-        return Ok(false);
+        return Ok((false, Vec::new()));
     }
     let patch_text = String::from_utf8_lossy(patch);
-    if patch_text.contains("\nnew file mode 120000") || patch_text.contains("\nold mode 120000") || patch_text.contains("\nnew mode 120000") {
-        return Err("sandbox_diff_symlink_forbidden".into());
+    for line in patch_text.lines() {
+        if matches!(
+            line.trim_end_matches('\r'),
+            "new file mode 120000" | "old mode 120000" | "new mode 120000" | "deleted file mode 120000"
+        ) {
+            return Err("sandbox_diff_symlink_forbidden".into());
+        }
+        if matches!(
+            line.trim_end_matches('\r'),
+            "new file mode 160000" | "old mode 160000" | "new mode 160000" | "deleted file mode 160000"
+        ) || line.starts_with("+Subproject commit ")
+            || line.starts_with("-Subproject commit ")
+        {
+            return Err("sandbox_diff_submodule_forbidden".into());
+        }
     }
     let patch_file = std::env::temp_dir().join(format!("filigranas-sbx-patch-{}.diff", uuid::Uuid::new_v4()));
     std::fs::write(&patch_file, patch).map_err(err)?;
     let patch_arg = patch_file.to_string_lossy().into_owned();
-    let check = git_output(worktree, &["apply", "--check", "--whitespace=nowarn", &patch_arg]);
-    if let Err(e) = check {
-        let _ = std::fs::remove_file(&patch_file);
-        return Err(format!("sandbox_diff_apply_check_failed: {e}"));
-    }
-    let apply = git_output(worktree, &["apply", "--whitespace=nowarn", &patch_arg]);
+    let result = (|| -> CmdResult<(bool, Vec<String>)> {
+        let numstat = git_output(worktree, &["apply", "--numstat", "-z", &patch_arg])
+            .map_err(|e| format!("sandbox_diff_numstat_failed: {e}"))?;
+        let files = parse_numstat_z_paths(&numstat)?;
+        for rel in &files {
+            validate_patch_rel_path(rel)?;
+            let target = worktree.join(rel);
+            validate_sandbox_mount(&target.to_string_lossy())?;
+        }
+        git_output(worktree, &["apply", "--check", "--whitespace=nowarn", &patch_arg])
+            .map_err(|e| format!("sandbox_diff_apply_check_failed: {e}"))?;
+        git_output(worktree, &["apply", "--whitespace=nowarn", &patch_arg])
+            .map_err(|e| format!("sandbox_diff_apply_failed: {e}"))?;
+        Ok((true, files))
+    })();
     let _ = std::fs::remove_file(&patch_file);
-    apply.map_err(|e| format!("sandbox_diff_apply_failed: {e}"))?;
-    Ok(true)
+    result
 }
 
-/// Extrae el diff de la microVM y lo aplica en `worktree` tras verificar todas las rutas y modos.
+/// Extrae el diff completo desde el commit base inmutable (`guest_base_sha`, incluyendo cambios
+/// commiteados o sin commitear dentro de la microVM) y lo valida y aplica en el host.
 fn export_diff_from_runtime(runtime: &VerifiedSandboxRuntime, worktree: &Path) -> CmdResult<SandboxDiffExport> {
-    let (code, status_z, _) = run_sbx("sbx", &[
-        "--no-input".into(), "exec".into(), "--workdir".into(), runtime.guest_checkout.clone(),
-        "--".into(), runtime.runtime_id.clone(), "git".into(), "status".into(), "--porcelain".into(), "-z".into(), "-uall".into(),
-    ])?;
+    let base = runtime.guest_base_sha.trim();
+    if base.len() != 40 || !base.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Err("sandbox_guest_baseline_missing".into());
+    }
+    let guest_git = |extra: &[&str]| -> Vec<String> {
+        let mut args = vec![
+            "--no-input".into(), "exec".into(), "--workdir".into(), runtime.guest_checkout.clone(),
+            "--".into(), runtime.runtime_id.clone(),
+            "git".into(), "-c".into(), "core.hooksPath=".into(), "-c".into(), "core.fsmonitor=false".into(),
+        ];
+        args.extend(extra.iter().map(|s| (*s).to_string()));
+        args
+    };
+    let (code, kind, _) = run_sbx("sbx", &guest_git(&["cat-file", "-t", base]))?;
+    if code != 0 || kind.trim() != "commit" {
+        return Err("sandbox_guest_baseline_tampered".into());
+    }
+    let (code, untracked_z, _) = run_sbx("sbx", &guest_git(&["ls-files", "--others", "--exclude-standard", "-z"]))?;
     if code != 0 {
         return Err("sandbox_diff_status_failed".into());
     }
-    let files_changed = validate_diff_paths(&status_z)?;
-    if files_changed.is_empty() {
-        return Ok(SandboxDiffExport {
-            runtime_id: runtime.runtime_id.clone(),
-            files_changed,
-            patch_bytes: 0,
-            applied: false,
-        });
+    let mut untracked: Vec<String> = Vec::new();
+    for p in untracked_z.split('\0').filter(|s| !s.is_empty()) {
+        validate_patch_rel_path(p)?;
+        untracked.push(p.to_string());
+        if untracked.len() > MAX_DIFF_FILES {
+            return Err("sandbox_diff_too_many_files".into());
+        }
     }
-    // Marca archivos nuevos con intent-to-add para que aparezcan en `git diff --binary HEAD`.
-    let mut add_args = vec![
-        "--no-input".into(), "exec".into(), "--workdir".into(), runtime.guest_checkout.clone(),
-        "--".into(), runtime.runtime_id.clone(), "git".into(), "add".into(), "-N".into(), "--".into(),
-    ];
-    add_args.extend(files_changed.iter().cloned());
-    let (code, _, _) = run_sbx("sbx", &add_args)?;
-    if code != 0 {
-        return Err("sandbox_diff_stage_failed".into());
+    if !untracked.is_empty() {
+        let mut add_args = guest_git(&["add", "-N", "--"]);
+        add_args.extend(untracked);
+        let (code, _, _) = run_sbx("sbx", &add_args)?;
+        if code != 0 {
+            return Err("sandbox_diff_stage_failed".into());
+        }
     }
-    let (code, diff_out, _) = run_sbx("sbx", &[
-        "--no-input".into(), "exec".into(), "--workdir".into(), runtime.guest_checkout.clone(),
-        "--".into(), runtime.runtime_id.clone(), "git".into(), "diff".into(), "--binary".into(), "HEAD".into(),
-    ])?;
+    let (code, diff_out, _) = run_sbx("sbx", &guest_git(&["diff", "--binary", base]))?;
     if code != 0 {
         return Err("sandbox_diff_extract_failed".into());
     }
     let patch_bytes = diff_out.len();
-    let applied = apply_validated_patch(worktree, &runtime.base_sha, diff_out.as_bytes())?;
+    let (applied, files_changed) = apply_validated_patch(worktree, &runtime.base_sha, diff_out.as_bytes())?;
     Ok(SandboxDiffExport {
         runtime_id: runtime.runtime_id.clone(),
         files_changed,
@@ -1373,12 +1487,12 @@ pub fn export_diff_to_worktree(app: &AppHandle, runtime_id: &str) -> CmdResult<S
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
         owned(&conn, &rid)?;
-        let (project, workspace_id, guest_checkout, base_sha, external_id, provider): (String, String, String, String, Option<String>, String) = conn
+        let (project, workspace_id, guest_checkout, base_sha, guest_base_sha, external_id, provider): (String, String, String, String, String, Option<String>, String) = conn
             .query_row(
-                "SELECT project, workspace_id, guest_checkout, base_sha, external_id, provider
+                "SELECT project, workspace_id, guest_checkout, base_sha, guest_base_sha, external_id, provider
                  FROM sandbox_ownership WHERE runtime_id=?1 AND retired=0 AND revoked=0",
                 [&rid],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?)),
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?)),
             )
             .map_err(err)?;
         let external_id = external_id.ok_or("sandbox_external_identity_unconfirmed")?;
@@ -1389,6 +1503,7 @@ pub fn export_diff_to_worktree(app: &AppHandle, runtime_id: &str) -> CmdResult<S
                 workspace_id,
                 guest_checkout,
                 base_sha,
+                guest_base_sha,
                 external_id,
                 provider,
             },
@@ -1665,7 +1780,7 @@ mod tests {
         std::fs::write(root.join("inspect.json"), serde_json::to_vec_pretty(&inspected).unwrap()).unwrap();
         conn.execute("UPDATE sandbox_ownership SET external_id=?2 WHERE runtime_id=?1", params![env.runtime_id, external_id]).unwrap();
         let runtime = VerifiedSandboxRuntime { runtime_id: env.runtime_id.clone(), workspace_id: env.workspace_id.clone(),
-            guest_checkout:"/home/agent/workspace".into(),base_sha:"0".repeat(40),external_id,provider:"shell".into() };
+            guest_checkout:"/home/agent/workspace".into(),base_sha:"0".repeat(40),guest_base_sha:String::new(),external_id,provider:"shell".into() };
         probe_runtime(&runtime).unwrap(); println!("ISOLATION_POLICY=verified");
         git_output(&root, &["init", "-b", "main"]).unwrap();
         std::fs::write(root.join("marker.txt"), "SYNTHETIC-H41\n").unwrap();
@@ -2058,6 +2173,7 @@ mod tests {
             workspace_id: "ws:1".into(),
             guest_checkout: "/home/agent/work".into(),
             base_sha: "0".repeat(40),
+            guest_base_sha: "a".repeat(40),
             external_id: "42996df5-5b4c-4a33-a31c-c0d0c5769804".into(),
             provider: "shell".into(),
         };
@@ -2071,6 +2187,9 @@ mod tests {
         );
         rt.guest_checkout = "/etc/passwd".into();
         assert!(claude_exec_command(&rt, &["-p".into()]).is_err());
+        // terminate_sandbox_agent rechaza IDs inválidos o UUID malformado sin invocar sbx.
+        assert!(terminate_sandbox_agent("--all", "42996df5-5b4c-4a33-a31c-c0d0c5769804").is_err());
+        assert!(terminate_sandbox_agent("filigranas-test", "not-a-uuid").is_err());
     }
 
     #[test]
@@ -2091,8 +2210,19 @@ mod tests {
         let symlink_patch = b"diff --git a/l b/l\nnew file mode 120000\nindex 0000000..1111111\n--- /dev/null\n+++ b/l\n@@ -0,0 +1 @@\n+/etc/passwd\n";
         assert!(apply_validated_patch(&dir, base_sha, symlink_patch).unwrap_err().starts_with("sandbox_diff_symlink_forbidden"));
 
+        let submodule_patch = b"diff --git a/sub b/sub\nnew file mode 160000\nindex 0000000..1111111\n--- /dev/null\n+++ b/sub\n@@ -0,0 +1 @@\n+Subproject commit 1111111111111111111111111111111111111111\n";
+        assert!(apply_validated_patch(&dir, base_sha, submodule_patch).unwrap_err().starts_with("sandbox_diff_submodule_forbidden"));
+
+        // Validación en el host vía `git apply --numstat -z`: rechaza rutas sensibles o .git aunque vengan en un patch crudo.
+        let env_patch = b"diff --git a/.env b/.env\nnew file mode 100644\n--- /dev/null\n+++ b/.env\n@@ -0,0 +1 @@\n+SECRET=1\n";
+        assert!(apply_validated_patch(&dir, base_sha, env_patch).is_err());
+        let git_patch = b"diff --git a/.git/config b/.git/config\nnew file mode 100644\n--- /dev/null\n+++ b/.git/config\n@@ -0,0 +1 @@\n+x\n";
+        assert!(apply_validated_patch(&dir, base_sha, git_patch).is_err());
+
         let valid_patch = b"diff --git a/hello.txt b/hello.txt\n--- a/hello.txt\n+++ b/hello.txt\n@@ -1 +1 @@\n-before\n+after\n";
-        assert!(apply_validated_patch(&dir, base_sha, valid_patch).unwrap());
+        let (applied, files) = apply_validated_patch(&dir, base_sha, valid_patch).unwrap();
+        assert!(applied);
+        assert_eq!(files, vec!["hello.txt"]);
         assert_eq!(std::fs::read_to_string(dir.join("hello.txt")).unwrap(), "after\n");
         // Segundo intento sobre worktree sucio debe fallar cerrado.
         assert!(apply_validated_patch(&dir, base_sha, valid_patch).unwrap_err().starts_with("sandbox_host_worktree_dirty"));
@@ -2132,11 +2262,12 @@ mod tests {
 
         let staged = stage_revision(&repo, &sha).unwrap();
         let guest = format!("/home/agent/{}", staged.0.file_name().unwrap().to_string_lossy());
-        let runtime = VerifiedSandboxRuntime {
+        let mut runtime = VerifiedSandboxRuntime {
             runtime_id: env.runtime_id.clone(),
             workspace_id: env.workspace_id.clone(),
             guest_checkout: guest.clone(),
             base_sha: sha.clone(),
+            guest_base_sha: String::new(),
             external_id,
             provider: "claude".into(),
         };
@@ -2175,7 +2306,7 @@ mod tests {
         import_permissions(&env.runtime_id, &guest, &staged).unwrap();
         let (code, _, error) = run_sbx("sbx", &["--no-input".into(), "exec".into(), "--workdir".into(), guest.clone(), "--".into(), env.runtime_id.clone(), "sha256sum".into(), "-c".into(), ".filigranas-manifest".into()]).unwrap();
         assert_eq!(code, 0, "{error}");
-        init_guest_git_baseline(&env.runtime_id, &guest).unwrap();
+        runtime.guest_base_sha = init_guest_git_baseline(&env.runtime_id, &guest).unwrap();
 
         // Ejecutar `claude --version` mediante el constructor real `claude_exec_command`.
         let mut cmd = claude_exec_command(&runtime, &["--version".into()]).unwrap();

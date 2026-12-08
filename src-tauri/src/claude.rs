@@ -43,6 +43,7 @@ struct Proc {
     pinned_model: Option<String>,
     tools_version: i64,
     alive: Arc<AtomicBool>,
+    sandbox_runtime: Option<(String, String)>,
 }
 
 #[derive(Clone, Serialize)]
@@ -64,6 +65,9 @@ impl Drop for Proc {
         self.alive.store(false, Ordering::SeqCst);
         let _ = self.child.kill();
         let _ = self.child.wait();
+        if let Some((rid, external_id)) = self.sandbox_runtime.take() {
+            let _ = crate::sandbox::terminate_sandbox_agent(&rid, &external_id);
+        }
     }
 }
 
@@ -464,6 +468,7 @@ impl Claude {
             .as_ref()
             .map(|rt| PathBuf::from(&rt.guest_checkout))
             .unwrap_or_else(|| PathBuf::from(session.cwd()));
+        let sandbox_runtime = sandbox_rt.as_ref().map(|rt| (rt.runtime_id.clone(), rt.external_id.clone()));
         let sandbox_rid = sandbox_rt.map(|rt| rt.runtime_id);
         std::thread::spawn(move || {
             for line in BufReader::new(stdout).lines() {
@@ -637,7 +642,7 @@ impl Claude {
         };
         write_line(&stdin, &json!({ "type": "control_request", "request_id": uuid::Uuid::new_v4().to_string(), "request": init_request }))?;
         let input = Input { stdin, run };
-        procs.insert(session.id, Proc { child, input: input.clone(), effort: effort.map(str::to_string), pinned_model, tools_version: crate::delegate::TOOLS_VERSION, alive });
+        procs.insert(session.id, Proc { child, input: input.clone(), effort: effort.map(str::to_string), pinned_model, tools_version: crate::delegate::TOOLS_VERSION, alive, sandbox_runtime });
         Ok(input)
     }
 }
