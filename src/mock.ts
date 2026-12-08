@@ -374,8 +374,12 @@ mockIPC(
       case 'automation_reconcile':
         throw new Error('automation_not_persisted_in_simulation');
       case 'integrations_status':
+      case 'integrations_actions':
       case 'integrations_journey':
+      case 'h3_encargos_list':
         return [];
+      case 'automation_kill_switch':
+        return { paused: Boolean((args as Record<string, unknown> | undefined)?.paused), results: [] };
       case 'integrations_set_jev':
       case 'integrations_review':
       case 'integrations_approve':

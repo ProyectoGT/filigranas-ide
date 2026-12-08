@@ -78,6 +78,8 @@ mod work;
 mod writer_lease;
 #[cfg(test)]
 mod writer_admission_probe;
+#[cfg(test)]
+mod migracion_v8_tests;
 mod updates;
 
 use std::sync::Mutex;
@@ -226,6 +228,7 @@ pub fn run() {
             };
             let db_path = data_dir.join("filigranas.db");
             let conn = db::open(&db_path)?;
+            if let Err(error) = dokploy::migrate_legacy_tokens(&conn) { eprintln!("migración tokens Dokploy: {error}"); }
             if let Err(error) = browser::qa_runtime::recover(&conn) { eprintln!("recuperación Browser QA: {error}"); }
             let db_read = db::DbReadPool::new(db_path, 4);
             db::host_id(&conn)?;
@@ -472,6 +475,7 @@ pub fn run() {
             inbox::inbox_delete,
             inbox::inbox_promote_to_task,
             automation::automation_status,
+            automation::automation_kill_switch,
             automation::automation_set_global_paused,
             automation::automation_revoke,
             automation::automation_cancel_incident,
@@ -479,6 +483,7 @@ pub fn run() {
             automation::automation_reconcile,
             integrations::operations::integrations_status,
             integrations::operations::integrations_set_jev,
+            integrations::operations::integrations_actions,
             integrations::operations::integrations_journey,
             integrations::operations::integrations_review,
             integrations::operations::integrations_approve,
@@ -638,6 +643,7 @@ pub fn run() {
             admission::h3_budget_status,
             admission::h3_plan_quota_relay,
             admission::h3_runtime_supervision_snapshot,
+            admission::h3_encargos_list,
             contexto::context_manifests_list,
             services::services_list,
             services::service_save,
