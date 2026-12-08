@@ -40,3 +40,12 @@ test('QA: toda acción que cambia la página exige concesión; leer no', () => {
   for (const k of ['click', 'fill', 'select', 'key', 'drag']) assert.ok(QA_MUTATING.has(k), k);
   for (const k of ['navigate', 'snapshot', 'screenshot', 'console']) assert.ok(!QA_MUTATING.has(k), k);
 });
+
+test('ControlSurface: cada token que usa está definido en su hoja acotada', async () => {
+  const { readFileSync } = await import('node:fs');
+  const used = new Set([...readFileSync('src/app/control/control.css', 'utf8').matchAll(/var\((--[\w-]+)/g)].map(m => m[1]));
+  const tokens = readFileSync('src/app/control/control-tokens.css', 'utf8') + readFileSync('src/app/control/control.css', 'utf8');
+  const defined = new Set([...tokens.matchAll(/(--[\w-]+)\s*:/g)].map(m => m[1]));
+  assert.deepEqual([...used].filter(v => !defined.has(v)), []);
+  assert.match(readFileSync('src/app/control/ControlSurface.tsx', 'utf8'), /import '\.\/control-tokens\.css'/);
+});

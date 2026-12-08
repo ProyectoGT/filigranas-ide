@@ -18,6 +18,7 @@ import {
   type ControlTabId,
 } from './controlLogic';
 import { controlActions, controlState } from './controlStore';
+import './control-tokens.css';
 import './control.css';
 
 const ENV_LABELS: Record<ControlActionItem['environment'], string> = {
