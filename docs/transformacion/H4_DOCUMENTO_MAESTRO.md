@@ -47,7 +47,7 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 | 6 | Certificación y migración v8 | H4.10 | #158 (`sesion/h4-certificacion`) | `acf7c0c` | #152 (revalidará tras Studio #157) | 3/3 verde | **Integrada** (+ `drop(file)` en `db.rs` y `migrate_legacy_tokens` fuera de v8 con tests) |
 | 7 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | `6cd1182` | #152 | 3/3 verde | En cola de auditoría (esperando confirmación de H4.2) |
 | 8 | Docker Sandboxes (`SB-01..06`, PR 2 Claude en `sbx`) | H4.1 | #160 (`sesion/h4-sandboxes-agent`) | `130d797` | #154 | En curso | **Bloqueada (2 hallazgos graves devueltos a H4.1)** |
-| 9 | Studio (`ST-01..03`) | H4.8 | #157 (`sesion/h4-studio`) | — | #152 | Roja (en corrección por su sesión) | **En espera** (esperando CI verde) |
+| 9 | Studio (`ST-01..03`) | H4.8 | #157 (`sesion/h4-studio`) | `9b6184a` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; comprobación nativa WebView2/WKWebView pendiente) |
 | 10 | Interfaz de control | H4.9 | #159 (`sesion/h4-control-ui`) | — | Integraciones + coordinación con PR #148 | En curso | En cola tras integraciones |
 
 ---
@@ -179,6 +179,27 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
   - `integrations_actions(project: string, limit?: number) -> IntegrationActionView[]`
   - `h3_encargos_list(project: string, limit?: number) -> EncargoListItem[]`
 
+### 3.9 Studio — PR #157 (`9b6184a`)
+- **Archivos revisados:** `src-tauri/src/studio/{mod,store,preview,artifacts,design,components}.rs`, `src-tauri/src/integrations/migrations.rs`, `src-tauri/src/lib.rs`, `src/studio/{canvasModel,preview,index}.ts`, `src/ipc.ts`, `src/mock.ts`, `tests/studio.test.ts`, `docs/transformacion/h4/studio.md`.
+- **Comprobaciones de seguridad y contrato:**
+  - Extracción de BLOBs (`studio/store.rs`): escritura atómica en fichero temporal con `0o600` (Unix) + `sync_all()` + `rename` + verificación obligatoria SHA-256 en disco ANTES de vaciar el BLOB en SQLite (`X''`); reanudable tras corte o disco lleno e idempotente (`extract_legacy_blobs_is_resumable_idempotent_and_preserves_data_on_failure`).
+  - Vista previa aislada HTML/SVG (`studio/preview.rs`, `src/studio/preview.ts`): iframe de origen opaco (`sandbox=""` o `sandbox="allow-scripts"`, nunca `allow-same-origin`/`allow-popups`/`allow-forms`/`allow-top-navigation`), CSP estricta (`default-src 'none'; connect-src 'none'`), retirada de `<meta CSP>`, `<base>`, `<iframe>`, `<object>`, `<embed>`, `<script src=...>`, y guardia runtime contra `__TAURI__`, `fetch`, `XHR` y `WebSocket`.
+  - `src/app/**` y `src/styles/**` intactos; compatibilidad IPC preservada.
+- **Hallazgos:** 0 graves, 0 moderados.
+- **Verificación tras integrar en `sesion/transformacion-h4`:**
+  - CI de la PR #157 (`9b6184a`): **3/3 verde**.
+  - `pnpm build`: **OK**.
+  - `pnpm test`: **179/181 OK** (incluye las 2 nuevas pruebas de Studio; 1 omitida real browser, 1 fallo ambiental `python3`).
+  - `cargo test --locked`: **567 passed, 0 failed, 22 ignored** (`filigranas_lib`) + 1 ignored (`updater_download`).
+  - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
+- **Bloqueante real abierto:** la captura aportada por H4.8 es de navegador con `mock.ts` (no cuenta como prueba nativa); queda abierta la comprobación de preview en WebView2/WKWebView nativo. Avisada H4.10 para repetir v7 → v8 + extracción de BLOBs y restauración.
+
+### 3.10 Completado atómico de perfiles v8 intermedios (`db.rs`, `integrations/migrations.rs`)
+- **Hallazgo grave detectado en captura nativa de H4.9 (`killswitch-dark.png`):** al parar el kill-switch global sobre un perfil creado previamente en una revisión temprana de H4 (`90ace13`, con `user_version = 8`), `sandbox` y `dokploy` fallaron con `no such table: sandbox_ownership` y `no such column: terminal_detected_at`.
+- **Causa confirmada:** `db::open` solo ejecutaba `integrations::migrations::run` cuando `version < SCHEMA_VERSION` (8). Cualquier perfil ya en `user_version = 8` quedaba a medias en silencio al integrar módulos H4 posteriores.
+- **Corrección:** añadida marca `db.h4_schema_rev` (`H4_SCHEMA_REV`) en `integrations/migrations.rs` y detección `needs_h4_completion` en `db::open`. Si un perfil tiene `user_version == 8` sin la marca actual, `db::open` realiza copia previa `.pre-v8-*.sqlite3`, ejecuta `integrations::migrations::run(&tx)` + `mark_h4_complete(&tx)` + `check_integrity(&tx)` en una única transacción atómica y no crea copias adicionales al reabrir.
+- **Prueba de regresión:** `db::schema_tests::h4_intermediate_v8_database_is_completed_atomically_with_backup_and_passes_kill_switch` verifica la copia previa, la creación de `sandbox_ownership` y `dokploy_deployments.terminal_detected_at`, `revoke_and_stop` exitoso en todas las integraciones registradas e idempotencia al reabrir (10/10 `schema_tests`, 5/5 `migracion_v8_tests`, `clippy -D warnings` 0 avisos).
+
 ---
 
 ## 4. Incidencia de cierre por nombre (`filigranas_lib-7b18a52e070dd859.exe`, ~00:50)
@@ -205,6 +226,7 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
 - **Docker Sandboxes (`SB-01..06`, `HALL-083`, `HALL-141`, `HALL-146`):** `containers.rs` asíncrono con timeout 30 s, 2 MiB y Job Object/grupo de procesos; `sandbox.rs` sobre `sbx` v0.55.0 sin montajes ni fallback, diario `sandbox_ownership`, exportación/importación Git con SHA-256, política `deny-all` TCP/UDP y `SandboxCapability` registrada.
 - **Cloudflare (`CF-01..04`, `HALL-138`, `HALL-161`, `HALL-183`):** cliente HTTP común sin `system_curl`, llavero OS por `connection_id`, planes DNS A/AAAA/CNAME con escritor único, protección de registros críticos, lectura posterior de confirmación, coordinación Dokploy → Cloudflare y `CloudflareCapability` registrada.
 - **Browser QA (`QA-01..06`, `HALL-093`, `HALL-146`, `HALL-163`):** motor aislado en proceso/perfil efímero sobre pipe heredado (sin `on_document_title_changed`), proxy anti-SSRF con `pinned_addresses` y TLS extremo a extremo, evidencias en disco ligadas al SHA, cursor guante 56 px con contraste dual y `BrowserQaCapability` registrada.
+- **Studio (`ST-01..03`, `HALL-143`, `HALL-158`, `ADR-T06`):** subsistema unificado `studio/`, almacén en disco direccionado por SHA-256 (`0o600`, `sync_all`, verificación antes de vaciar BLOBs), vista previa HTML/SVG aislada (origen opaco, CSP `default-src 'none'; connect-src 'none'`, sin red/archivos/IPC).
 
 ### Probado con mocks, loopback o SQLite local
 - Base común #152: pruebas unitarias de `http` (loopback), `secrets` (en memoria), `operations` (SQLite real + destinos simulados), migración v7 → v8.
@@ -212,7 +234,9 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
 - GitHub y CI #150: 47 pruebas unitarias en `delivery::`.
 - Docker Sandboxes #154: 13 pruebas herméticas de `sandbox::tests` + 8 de `containers::tests`.
 - Cloudflare #155: 14 pruebas unitarias (incluye recorrido conjunto Dokploy → Cloudflare → verificación DoH/HTTPS → rollback y reconciliación `uncertain`).
-- Browser QA #156: pruebas unitarias de `qa_policy` y `qa_runtime` + `qaCursor` (suite completa `cargo test --locked`: 550 passed, 0 failed, 21 ignored).
+- Browser QA #156: pruebas unitarias de `qa_policy` y `qa_runtime` + `qaCursor`.
+- Certificación v8 #158: suite `migracion_v8_tests` + pruebas de `backup_database_snapshot` y `migrate_legacy_tokens`.
+- Studio #157: pruebas de almacén SHA-256, extracción reanudable y preview aislada Rust/TS (suite completa `cargo test --locked`: 567 passed, 0 failed, 22 ignored; `pnpm test`: 179/181).
 
 ### Comprobado en infraestructura real
 - Llavero de Windows (H4.0): prueba `real_os_vault_roundtrip` con elemento desechable de 1280 caracteres.

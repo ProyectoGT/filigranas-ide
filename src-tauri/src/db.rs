@@ -129,13 +129,14 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     if !(0..=SCHEMA_VERSION).contains(&version) {
         return Err(schema_error(format!("versión SQLite {version} no compatible (máximo {SCHEMA_VERSION})")));
     }
-    if version < SCHEMA_VERSION {
+    let needs_h4_completion = version == SCHEMA_VERSION && crate::integrations::migrations::needs_h4_completion(&conn)?;
+    if version < SCHEMA_VERSION || needs_h4_completion {
         check_integrity(&conn)?;
         let existing: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table')", [], |r| r.get(0))?;
         if existing && path != Path::new(":memory:") { backup_before_migration(&conn, path)?; }
     }
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=NORMAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON; PRAGMA secure_delete=ON;")?;
-    if version < SCHEMA_VERSION {
+    if version < SCHEMA_VERSION || needs_h4_completion {
         let tx = conn.unchecked_transaction()?;
         if version == 0 { migrate_schema(&tx)?; }
         if version < 2 { crate::project_identity::migrate(&tx)?; }
@@ -170,9 +171,14 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             crate::diag::info("db.migrate", "ejecutando migración H3 v7", serde_json::json!({ "from": version, "to": 7 }));
             migrate_v7_h3_agentic_engineering(&tx)?;
         }
-        if version < 8 {
-            crate::diag::info("db.migrate", "ejecutando migración H4 v8", serde_json::json!({ "from": version, "to": SCHEMA_VERSION }));
+        if version < 8 || needs_h4_completion {
+            crate::diag::info(
+                "db.migrate",
+                "ejecutando migración H4 v8",
+                serde_json::json!({ "from": version, "to": SCHEMA_VERSION, "completion": needs_h4_completion }),
+            );
             crate::integrations::migrations::run(&tx)?;
+            crate::integrations::migrations::mark_h4_complete(&tx)?;
         }
         if let Err(e) = check_integrity(&tx) {
             crate::diag::warn("db.migrate", "fallo de integridad tras migración; revertido", serde_json::json!({ "error": e.to_string() }));
@@ -1227,6 +1233,62 @@ mod schema_tests {
         assert!(open(&broken).is_err());
         let check = Connection::open(&broken).unwrap();
         assert_eq!((version(&check), columns(&check)), (7, 0));
+    }
+
+    #[test]
+    fn h4_intermediate_v8_database_is_completed_atomically_with_backup_and_passes_kill_switch() {
+        let f = Fixture::new();
+        let conn = open(&f.db()).unwrap();
+        // Simula un perfil v8 intermedio creado antes de integrar Sandboxes y Dokploy:
+        // conserva `user_version = 8`, pero sin `sandbox_ownership`, sin `terminal_detected_at`
+        // y sin la marca `db.h4_schema_rev`.
+        conn.execute_batch(
+            "DROP TABLE sandbox_ownership;
+             ALTER TABLE dokploy_deployments DROP COLUMN terminal_detected_at;
+             DELETE FROM settings WHERE key = 'db.h4_schema_rev';",
+        )
+        .unwrap();
+        assert_eq!(version(&conn), 8);
+        drop(conn);
+
+        // Al reabrir: detecta v8 incompleto, crea copia previa y completa DDL atómicamente.
+        let completed = open(&f.db()).unwrap();
+        assert_eq!(f.backups().len(), 1, "debe crear copia previa antes de completar v8");
+        assert_eq!(
+            get_setting(&completed, crate::integrations::migrations::H4_SCHEMA_REV_KEY).unwrap().as_deref(),
+            Some(crate::integrations::migrations::H4_SCHEMA_REV)
+        );
+        let has_sandbox_ownership: bool = completed
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='sandbox_ownership')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        let has_terminal_detected_at: bool = completed
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('dokploy_deployments') WHERE name='terminal_detected_at')",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert!(has_sandbox_ownership, "sandbox_ownership debe completarse");
+        assert!(has_terminal_detected_at, "dokploy_deployments.terminal_detected_at debe completarse");
+
+        // Todas las integraciones registradas deben confirmar revoke_and_stop sin errores de esquema.
+        let db_mutex = std::sync::Mutex::new(completed);
+        let ctx = crate::integrations::Context::new(&db_mutex, None);
+        let caps: Vec<_> = crate::integrations::registry().collect();
+        assert!(!caps.is_empty(), "debe haber integraciones registradas");
+        for cap in caps {
+            let res = cap.revoke_and_stop(&ctx, "verificación esquema v8");
+            assert!(res.is_ok(), "revoke_and_stop falló en {}: {:?}", cap.id(), res);
+        }
+        drop(db_mutex);
+
+        // Reabrir una segunda vez es idempotente y no crea copia adicional.
+        let _reopened = open(&f.db()).unwrap();
+        assert_eq!(f.backups().len(), 1, "reabrir v8 completo no debe crear copia extra");
     }
 
     #[test]
