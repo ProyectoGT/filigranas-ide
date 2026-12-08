@@ -1,6 +1,6 @@
 # Evidencias H4.9 · Interfaz de control (kill-switch, supervisión de Jev y aprobaciones)
 
-Rama: `sesion/h4-control-ui` → `sesion/transformacion-h4` (sincronizada con `8bd34f8`, que ya registra `sandbox`, `browser_qa`, `github`, `dokploy` y `cloudflare`).
+Rama: `sesion/h4-control-ui` → `sesion/transformacion-h4` (sincronizada con `8bd34f8`, que ya registra `sandbox`, `browser_qa`, `github`, `coolify` y `cloudflare`).
 
 ## 1. Implementado
 
@@ -8,7 +8,7 @@ Superficie compacta en `src/app/control/` sin nueva identidad visual, usando exc
 
 - `src/app/control/controlLogic.ts`:
   - **Kill-switch honesto**: distingue parada confirmada en ≥1 integraciones registradas (tono `ok`), cero integraciones registradas (tono `neutral`: «Pausa activa. No hay integraciones que detener.»), efectos inciertos (tono `warn`) y fallos de parada o transporte (tono `error`, jamás mostrado como «detenido»).
-  - **Bloqueo de aprobaciones a ciegas**: `evaluateApprovalCompleteness` bloquea aprobar si falta destino exacto (rechaza nombres genéricos de paso como `dns`), si el entorno es `unknown` («Sin clasificar»), o si faltan campos obligatorios del plan (en DNS: zona, registro, valor actual y valor nuevo; en Dokploy: servicio, entorno y SHA). «Rechazar» sigue disponible.
+  - **Bloqueo de aprobaciones a ciegas**: `evaluateApprovalCompleteness` bloquea aprobar si falta destino exacto (rechaza nombres genéricos de paso como `dns`), si el entorno es `unknown` («Sin clasificar»), o si faltan campos obligatorios del plan (en DNS: zona, registro, valor actual y valor nuevo; en Coolify: servicio, entorno y SHA). «Rechazar» sigue disponible.
   - **Huella y caducidad**: `computeApprovalFingerprint` + `evaluateApprovalValidity` ligan la revisión al contenido exacto y la invalidan a los 5 min o ante cualquier cambio.
   - **Formato conciso**: `formatSandboxSummary` resume `sbx` como «Disponible · 0.55.0» o «No disponible (fail-closed)»; `formatStepObserved` convierte salidas JSON de pasos a texto legible sin llaves crudas.
 - `src/app/control/controlStore.ts`: estado SolidJS aislado conectado a los comandos reales de `src/ipc.ts` (`automation_*`, `integrations_*`, `h3_runtime_supervision_snapshot`, `jev_orquestacion_estado`, `qa_session_control`, `qa_mutation_grant`, `browserQa.grantPublicOrigin`, `cancel_review`), con doble guarda en `startApprovalReview`/`confirmApproval` contra `approvalBlocked`.
@@ -28,7 +28,7 @@ Ninguno de los 9 archivos de la PR #148 fue editado.
 - `pnpm build` (`tsc --noEmit && vite build`): verde.
 - `node --experimental-strip-types --test tests/controlUi.test.ts tests/ipcParity.test.ts tests/solidApp.test.ts`: **13/13 en verde**, incluyendo:
   - Kill-switch con cero integraciones → tono neutro («Pausa activa. No hay integraciones que detener.»), nunca verde; tono verde solo con ≥1 integraciones confirmadas; errores de parada/transporte nunca marcados como detenidos.
-  - Aprobación a ciegas bloqueada si faltan destino exacto, entorno o plan (DNS sin zona/registro/valor actual/valor nuevo; Dokploy sin servicio o SHA), permitiendo aprobar solo con el plan completo.
+  - Aprobación a ciegas bloqueada si faltan destino exacto, entorno o plan (DNS sin zona/registro/valor actual/valor nuevo; Coolify sin servicio o SHA), permitiendo aprobar solo con el plan completo.
   - Formato conciso de `sbx` («Disponible · 0.55.0») y resumen legible de salidas JSON en pasos.
   - Invariantes de interfaz (gates cerrados sin control de apertura, cero `!important`, `prefers-reduced-motion`, `:root.calma`, sin rayas tipográficas) y paridad 100 % `lib.rs` / `src/ipc.ts` / `src/mock.ts`.
 - **Fusión local temporal con PR #148** (`origin/sesion/contraluz6-recovery`, no publicada): 0 conflictos, `tsc --noEmit` y tests en verde.

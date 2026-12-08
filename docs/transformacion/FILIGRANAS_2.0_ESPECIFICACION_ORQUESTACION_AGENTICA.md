@@ -148,7 +148,7 @@ Solo se consultaron recuentos agregados, sin leer contenido.
 | Catálogo personal del usuario (`~/.claude/agents`, generado desde `.agents/agents`) | 8 agentes (PM, constructor, arquitecto, revisor adversarial, verificador, explorador, operador de infraestructura, Larry) | Solo sesiones directas de Claude con configuración personal; `Agent`/`Task` están prohibidos en ellas (`claude.rs:375`) | Fuera del producto |
 | Spec AE-18 | Usuario, PM, Jev, investigador/arquitecto, implementador, revisor, QA, Larry | Documental | — |
 
-**Solapamientos:** `senior`/`junior` difieren en el alcance, no en la función. `auditor`/`auditor2`/`security` son el mismo papel (revisar sin modificar) con distinta independencia o especialización. `graphic` es una especialización de diseño. `data` es una especialización, no una función. Ningún catálogo del producto tiene **operador** (despliegue o infraestructura), aunque Dokploy, Cloudflare y Docker Sandboxes son capacidades del Mandato.
+**Solapamientos:** `senior`/`junior` difieren en el alcance, no en la función. `auditor`/`auditor2`/`security` son el mismo papel (revisar sin modificar) con distinta independencia o especialización. `graphic` es una especialización de diseño. `data` es una especialización, no una función. Ningún catálogo del producto tiene **operador** (despliegue o infraestructura), aunque Coolify, Cloudflare y Docker Sandboxes son capacidades del Mandato.
 
 ### 3.2 Skills y extensiones
 
@@ -714,7 +714,7 @@ Para enviar texto del proyecto a 2 o 3 hace falta un consentimiento separado por
 | Construcción | `builder` | Constructor | Edición en worktree propio; comandos del proyecto con `Ask` según el modo | — | `senior`, `junior` (la complejidad decide el perfil y el alcance), `data` cuando escribe scripts (especialización `data`) |
 | Verificación | `reviewer` | Revisor | **Solo lectura** sobre un SHA fijo | Distinto del autor; con contexto limpio si `independencia = goldfish`; con otro proveedor si el riesgo es alto y existe | `auditor`, `auditor2` (modo `goldfish`), `security` (especialización `security`) |
 | Verificación | `verifier` | Verificador | Ejecución de tests y builds; sin edición de código fuente | Distinto del autor | `verifier` |
-| Operaciones | `operator` | Operador | Integraciones (Dokploy, Cloudflare, `sbx`, CI) **solo** a través de sus contratos y aprobaciones SHA-bound | Distinto del autor para producción | Nuevo. **Se define en H3** (rol, techo, recetas `despliegue` y `rendimiento`). **Cada integración se habilita en H4** solo cuando supera su puerta de seguridad (`G-H4` por capacidad). Hasta entonces el rol existe, pero su techo no incluye esa integración |
+| Operaciones | `operator` | Operador | Integraciones (Coolify, Cloudflare, `sbx`, CI) **solo** a través de sus contratos y aprobaciones SHA-bound | Distinto del autor para producción | Nuevo. **Se define en H3** (rol, techo, recetas `despliegue` y `rendimiento`). **Cada integración se habilita en H4** solo cuando supera su puerta de seguridad (`G-H4` por capacidad). Hasta entonces el rol existe, pero su techo no incluye esa integración |
 
 **Claves y etiquetas:** las claves internas son estables y en inglés (`pm`, `researcher`, `architect`, `designer`, `builder`, `reviewer`, `verifier`, `operator`), igual que las especializaciones (`frontend`, `rust`, `security`, `data`, `graphic`, …). La interfaz muestra etiquetas traducidas desde un único diccionario.
 

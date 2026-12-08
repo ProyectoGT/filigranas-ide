@@ -1,6 +1,6 @@
 # Procedimiento de Certificación Real · H4 (Integraciones)
 
-> **Alcance y regla de oro:** Este documento define el procedimiento reproducible para certificar las seis integraciones de H4 (**Docker Sandboxes**, **Remote**, **Browser QA**, **GitHub y CI**, **Dokploy** y **Cloudflare**), el llavero del sistema operativo y el recorrido completo en **infraestructura real**.
+> **Alcance y regla de oro:** Este documento define el procedimiento reproducible para certificar las seis integraciones de H4 (**Docker Sandboxes**, **Remote**, **Browser QA**, **GitHub y CI**, **Coolify** y **Cloudflare**), el llavero del sistema operativo y el recorrido completo en **infraestructura real**.
 >
 > **Solo la ejecución en infraestructura real certifica.** Las pruebas `mock` o `loopback` validan contratos de código, pero **no** sustituyen esta certificación ni permiten declarar superados `G-H4` o `G-OA3`.
 >
@@ -14,12 +14,12 @@ Antes de ejecutar la certificación real, el equipo debe aprovisionar los recurs
 
 | Recurso | Integración | Entorno / Dispositivo | Permisos mínimos exactos del token / cuenta | Configuración requerida | Coste aprox. | Responsable |
 |---|---|---|---|---|---|---|
-| **Instancia Dokploy de staging** (issue #153) | Dokploy (`T67`–`T74`) | Servidor staging accesible por HTTPS con certificado TLS válido, proyecto de ensayo y 1 app (`application`) + 1 stack (`compose`) de prueba | API Key de Dokploy dedicada a la instancia de ensayo (sin acceso a producción; usuario de servicio o cuenta separada de producción) | HTTPS público o accesible desde el host de prueba; endpoint `/health` con código 200; historial con al menos 2 imágenes desplegadas para probar rollback | 0 €: solo un servidor que ya exista (no alquilar VPS) | **Bilal** (asignado en issue #153) |
+| **Instancia Coolify de staging** (issue #153) | Coolify (`T67`–`T74`) | Servidor staging accesible por HTTPS con certificado TLS válido, proyecto de ensayo y 1 app (`application`) + 1 stack (`compose`) de prueba | API Key de Coolify dedicada a la instancia de ensayo (sin acceso a producción; usuario de servicio o cuenta separada de producción) | HTTPS público o accesible desde el host de prueba; endpoint `/health` con código 200; historial con al menos 2 imágenes desplegadas para probar rollback | 0 €: solo un servidor que ya exista (no alquilar VPS) | **Bilal** (asignado en issue #153) |
 | **Zona DNS de ensayo en Cloudflare** | Cloudflare (`T93`–`T99`) | Dominio de ensayo en cuenta Cloudflare (nunca dominio de producción) | API Token con ámbito restringido (**Zone-scoped**) a **una única zona de ensayo**: `Zone:Zone:Read` + `Zone:DNS:Edit` + `Zone:Zone Settings:Read`. **Prohibido** `Account:*`, `All zones`, `SSL and Certificates:Edit` o Global API Key | 1 registro MX/TXT sintético de correo preexistente (para verificar que nunca se toca); modo SSL `Full (Strict)` en zona; sin Tunnel/Access salvo ensayo P2 aparte | 0 €: plan Free y un dominio que ya exista (no comprar) | Por asignar (equipo infra) |
 | **Repositorio GitHub de ensayo con Actions** | GitHub y CI (`GH-01`, `CI-01`–`CI-03`) | Repositorio de ensayo (**público**, sin datos privados y separado del repo principal) con workflow CI rápido (`pass` y `fail` reproducible) | Fine-grained PAT limitado **solo al repo de ensayo**: `Contents: Read & Write`, `Pull requests: Read & Write`, `Checks: Read`, `Actions: Read & Write` (solo para rerun de checks); o sesión `gh auth login` con cuenta de ensayo limitada a ese repo | Protección de rama en `main` con 1 check requerido; sin secretos de producción en Actions | 0 € (repositorio público, ejecutores estándar) | Por asignar (mantenedor repo) |
 | **Pareja de equipos Mac + Windows en LAN privada** | Remote (`T56`–`T66`, `RM-06`) y Llavero OS | 1 Mac (macOS 14+, Apple Silicon o Intel) como host + 1 ThinkPad Windows 11 como cliente en la misma LAN privada (o Tailscale privado autorizado) | Sin token externo: emparejamiento mTLS con invitación de 1 uso (5 min); clave privada generada en el dispositivo y guardada en Keychain / Credential Manager | Firewall local permitiendo el puerto del servidor Remote en LAN privada y UDP `47615` solo en subred LAN; relojes sincronizados (NTP) | 0 € (equipos existentes del equipo) | Por asignar (usuario / QA) |
 | **Host con `Docker.sbx` e hipervisor** | Docker Sandboxes (`T75`–`T83`) | Host Windows 11 (WHP activo) y/o macOS (Virtualization.framework) con `sbx` oficial instalado (`v0.55.0+`) y login completado | Cuenta Docker con sesión activa en `sbx login` (sin tokens de Docker Hub en SQLite ni en variables de entorno de Filigranas) | `sbx daemon status` operativo y separado de Docker Desktop; política global de red `deny-all` (`**` bloqueado) | 0 € (`sbx` local; nunca Cloud Sandboxes) | Por asignar (QA local) |
-| **App web fixture + navegador de ensayo** | Browser QA (`T84`–`T92`) | Fixture HTTP local y URL de staging real (la app desplegada en Dokploy de ensayo) | Sin credenciales de producción; si se prueba login/MFA, cuenta sintética exclusiva del fixture | Runtime Playwright/Chromium del motor QA disponible en el host; perfil de usuario aislado efímero | 0 € | Por asignar (QA local) |
+| **App web fixture + navegador de ensayo** | Browser QA (`T84`–`T92`) | Fixture HTTP local y URL de staging real (la app desplegada en Coolify de ensayo) | Sin credenciales de producción; si se prueba login/MFA, cuenta sintética exclusiva del fixture | Runtime Playwright/Chromium del motor QA disponible en el host; perfil de usuario aislado efímero | 0 € | Por asignar (QA local) |
 
 ### Sin gasto (decisión del usuario, 8 de diciembre de 2026)
 
@@ -28,12 +28,12 @@ Antes de ejecutar la certificación real, el equipo debe aprovisionar los recurs
 | Paso | ¿Puede costar dinero? | Alternativa gratuita |
 |---|---|---|
 | Turno real con modelo en `sbx` (`T79`) | **Sí:** API o cuota de la suscripción | Ninguna equivalente. **No ejecutado por decisión del usuario (sin gasto)** |
-| Dokploy (`T67`–`T74`) | **Sí, si se alquila un VPS.** Dokploy autoalojado es gratuito | Un servidor que el equipo ya tenga, separado de producción. Una máquina Linux propia en la LAN con HTTPS válido puede servir para parte de las pruebas (sin comprobar) |
+| Coolify (`T67`–`T74`) | **Sí, si se alquila un VPS.** Coolify autoalojado es gratuito | Un servidor que el equipo ya tenga, separado de producción. Una máquina Linux propia en la LAN con HTTPS válido puede servir para parte de las pruebas (sin comprobar) |
 | Cloudflare (`T93`–`T99`) | **Sí, si se compra un dominio.** El plan Free basta | Un dominio que el equipo ya tenga y no use. Un subdominio no sirve como zona propia: exige Enterprise. Los dominios gratuitos (p. ej. `eu.org`) están sin verificar con Cloudflare |
 | GitHub y CI (`CERT-GH-01`) | **Sí, si el repositorio es privado:** la protección de rama exige un plan de pago | Repositorio de ensayo **público**, sin datos privados y con ejecutores estándar |
 | Docker Sandboxes (`CERT-SBX-01`, `02`) | No: `sbx` local es gratuito, también para uso comercial. **Cloud Sandboxes es de pago: no usarlo** | — |
-| Remote, llavero y Browser QA | No: equipos propios y fixture local. Las pruebas contra staging dependen de Dokploy | — |
-| Recorrido completo (`CERT-E2E-01`) | Hereda Dokploy y Cloudflare. `verificar` necesita un staging accesible desde Internet | `implementar` y la reparación de `T73` se hacen a mano, sin modelo |
+| Remote, llavero y Browser QA | No: equipos propios y fixture local. Las pruebas contra staging dependen de Coolify | — |
+| Recorrido completo (`CERT-E2E-01`) | Hereda Coolify y Cloudflare. `verificar` necesita un staging accesible desde Internet | `implementar` y la reparación de `T73` se hacen a mano, sin modelo |
 
 Si no existe el servidor o el dominio gratuito, esas pruebas quedan `BLOQUEADO`; no se compra nada.
 
@@ -47,11 +47,11 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 - **Windows:** Credential Manager (`CredWriteW` / `CredReadW`, límite 1280 caracteres ASCII visibles = 2560 bytes UTF-16).
 - **macOS:** Keychain del usuario (`security` / `Security.framework`).
 
-> **Estado a 8 de diciembre de 2026:** las pantallas de conexión de Dokploy, Cloudflare, GitHub y Remote citadas abajo **todavía no existen**; solo están los comandos. Mientras tanto, usa solo la entrada oculta de `scripts/h4/ensayo.mjs` (guía en `ENSAYOS.md`); nunca argumentos, variables de entorno ni tuberías. GitHub puede usar `gh auth login`.
+> **Estado a 8 de diciembre de 2026:** las pantallas de conexión de Coolify, Cloudflare, GitHub y Remote citadas abajo **todavía no existen**; solo están los comandos. Mientras tanto, usa solo la entrada oculta de `scripts/h4/ensayo.mjs` (guía en `ENSAYOS.md`); nunca argumentos, variables de entorno ni tuberías. GitHub puede usar `gh auth login`.
 
 | Integración | Dónde se introduce en Filigranas | Comando IPC / Mecanismo real | Clave en llavero OS |
 |---|---|---|---|
-| **Dokploy** | Pantalla **Ajustes → Conexiones → Dokploy** (o panel de control H4.9 en `src/app/control/`) | `dokploy_instance_save` (`apiToken`) y `dokploy_env_upsert` (`isSecret: true`, `secretValue`) | `Filigranas IDE/dokploy/instance_<id>` y `Filigranas IDE/dokploy/env_<link>_<scope>_<var>` |
+| **Coolify** | Pantalla **Ajustes → Conexiones → Coolify** (o panel de control H4.9 en `src/app/control/`) | `coolify_instance_save` (`apiToken`) y `coolify_env_upsert` (`isSecret: true`, `secretValue`) | `Filigranas IDE/coolify/instance_<id>` y `Filigranas IDE/coolify/env_<link>_<scope>_<var>` |
 | **Cloudflare** | Pantalla **Ajustes → Conexiones → Cloudflare** (o panel de control H4.9) | `cloudflare_connection_import` (`connectionId`, `apiToken`) | `Filigranas IDE/cloudflare/<connectionId>` |
 | **GitHub** | Pantalla **Ajustes → Conexiones → GitHub** o sesión interactiva `gh auth login` | `integrations::secrets::save("github", "default", ...)` / respaldo `gh auth token` | `Filigranas IDE/github/default` |
 | **Remote** | Pantalla **Ajustes → Conexiones → Remote Pairing** (`remote_invite_create` en host, `remote_host_pair` en cliente) | Generación local de clave mTLS + invitación de un solo uso (5 min) | `Filigranas IDE/remote/<identidad>` |
@@ -91,14 +91,14 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 ### CERT-KS-01 · Kill-switch global, revocación por proveedor y aprobaciones de un solo uso
 
 - **ID:** `CERT-KS-01` (`AU-04`, `AU-05`, `SEC-01`)
-- **Precondición:** Al menos 3 integraciones configuradas en staging (Dokploy, Cloudflare, Remote o GitHub) y 1 operación en curso o pendiente de aprobación.
+- **Precondición:** Al menos 3 integraciones configuradas en staging (Coolify, Cloudflare, Remote o GitHub) y 1 operación en curso o pendiente de aprobación.
 - **Pasos:**
-  1. Invocar `integrations_review` para una operación con aprobación obligatoria (p. ej. DNS en Cloudflare o deploy/rollback en Dokploy) y obtener `proof` con `integrations_approve` (o `dokploy_approval_grant`).
+  1. Invocar `integrations_review` para una operación con aprobación obligatoria (p. ej. DNS en Cloudflare o deploy/rollback en Coolify) y obtener `proof` con `integrations_approve` (o `coolify_approval_grant`).
   2. Intentar reutilizar el mismo token de aprobación una segunda vez o tras caducar 5 min.
   3. Con Remote conectado y una operación activa, activar el kill-switch global: `automation_set_global_paused(true)`.
   4. Medir el tiempo hasta que `revoke_and_stop` responde en todas las integraciones (límite 10 s).
   5. Intentar lanzar cualquier mutación manual o vía `flow_integration` mientras la pausa global está activa.
-  6. Probar revocación selectiva de un único proveedor con `automation_revoke(scopeKind='provider', scopeValue='dokploy', reason='ensayo')`.
+  6. Probar revocación selectiva de un único proveedor con `automation_revoke(scopeKind='provider', scopeValue='coolify', reason='ensayo')`.
 - **Resultado esperado:**
   - Reutilizar o caducar una aprobación se rechaza; la aprobación está ligada al hash exacto de `(encargo, operación, destino, SHA, datos)`.
   - El kill-switch persiste `global_paused = true` en SQLite, corta conexiones Remote activas, suelta leases y detiene integraciones en ≤ 10 s (si alguna no confirma, devuelve `automation_stop_unconfirmed` manteniendo la pausa activa).
@@ -111,20 +111,20 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 
 ## 4. Procedimientos por integración
 
-### 4.1 Dokploy (`T67`–`T74` y latencia `p95 ≤ 30 s`)
+### 4.1 Coolify (`T67`–`T74` y latencia `p95 ≤ 30 s`)
 
-> Asignado a **Bilal** (issue #153). Anotar resultados reales también en `docs/transformacion/h4/dokploy.md`.
+> Asignado a **Bilal** (issue #153). Anotar resultados reales también en `docs/transformacion/h4/coolify.md`.
 
 #### T67 · Conexión real, versión, credencial revocada y anti-SSRF
 - **ID:** `T67` (`DP-01`, `SEC-01`)
-- **Precondición:** Instancia Dokploy de staging HTTPS accesible y API key de ensayo.
+- **Precondición:** Instancia Coolify de staging HTTPS accesible y API key de ensayo.
 - **Pasos:**
-  1. Guardar la instancia mediante `dokploy_instance_save` (desde UI o IPC en perfil aislado) y ejecutar `dokploy_instance_test`.
+  1. Guardar la instancia mediante `coolify_instance_save` (desde UI o IPC en perfil aislado) y ejecutar `coolify_instance_test`.
   2. Probar una URL no autorizada (IP privada/loopback o redirección HTTP 302 hacia otro host) y confirmar rechazo anti-SSRF.
-  3. Revocar la API key en Dokploy (o introducir una inválida) y repetir `dokploy_instance_test`.
-  4. Inspeccionar SQLite (`settings`, `dokploy_instances`, `dokploy_env_refs`) y logs de diagnóstico para verificar 0 apariciones del token.
-- **Resultado esperado:** `dokploy_instance_test` devuelve versión real (`/api/settings.getDokployVersion`) y estado `connected`; URL prohibida/redirección bloqueada (`HttpError::Blocked`); credencial revocada devuelve estado claro sin exponer el token en UI, SQLite ni logs.
-- **Evidencia:** Captura/log de `dokploy_health_status`, versión detectada y consulta SQLite vacía de secretos.
+  3. Revocar la API key en Coolify (o introducir una inválida) y repetir `coolify_instance_test`.
+  4. Inspeccionar SQLite (`settings`, `coolify_instances`, `coolify_env_refs`) y logs de diagnóstico para verificar 0 apariciones del token.
+- **Resultado esperado:** `coolify_instance_test` devuelve versión real (`/api/settings.getCoolifyVersion`) y estado `connected`; URL prohibida/redirección bloqueada (`HttpError::Blocked`); credencial revocada devuelve estado claro sin exponer el token en UI, SQLite ni logs.
+- **Evidencia:** Captura/log de `coolify_health_status`, versión detectada y consulta SQLite vacía de secretos.
 - **Criterio de fallo:** Token visible en SQLite/logs/UI, seguimiento de redirección o fallo silencioso ante 401/403.
 - **Limpieza:** Rotar o eliminar la API key de prueba si se revocó.
 
@@ -132,12 +132,12 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 - **ID:** `T68` (`DP-01`, `GH-01`, `RM-01`)
 - **Precondición:** Instancia conectada con 1 `application` y 1 `compose` de ensayo (idealmente dos apps homónimas en proyectos distintos).
 - **Pasos:**
-  1. Ejecutar `dokploy_services_discover` y vincular el servicio de staging con `dokploy_link_save`.
-  2. Guardar una variable plana (`isSecret: false`) y una secreta (`isSecret: true`) con `dokploy_env_upsert` y sincronizar con `dokploy_env_sync`.
-  3. Verificar en SQLite que `dokploy_env_refs.plain_value IS NULL` para la variable secreta.
-  4. Desvincular con `dokploy_link_remove` y confirmar en el panel web de Dokploy que la aplicación remota sigue existiendo intacta.
-- **Resultado esperado:** Resolución exacta por IDs; variable secreta nunca persistida en SQLite; desvincular no borra recursos en Dokploy.
-- **Evidencia:** Salida de `dokploy_services_discover`, `dokploy_env_list` y verificación en Dokploy.
+  1. Ejecutar `coolify_services_discover` y vincular el servicio de staging con `coolify_link_save`.
+  2. Guardar una variable plana (`isSecret: false`) y una secreta (`isSecret: true`) con `coolify_env_upsert` y sincronizar con `coolify_env_sync`.
+  3. Verificar en SQLite que `coolify_env_refs.plain_value IS NULL` para la variable secreta.
+  4. Desvincular con `coolify_link_remove` y confirmar en el panel web de Coolify que la aplicación remota sigue existiendo intacta.
+- **Resultado esperado:** Resolución exacta por IDs; variable secreta nunca persistida en SQLite; desvincular no borra recursos en Coolify.
+- **Evidencia:** Salida de `coolify_services_discover`, `coolify_env_list` y verificación en Coolify.
 - **Criterio de fallo:** Borrado de recurso remoto al desvincular o secreto guardado en `plain_value`.
 - **Limpieza:** Eliminar variables de ensayo en la app de staging y restaurar vínculo para `T69`–`T74`.
 
@@ -145,11 +145,11 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 - **ID:** `T69` (`DP-02`, `CI-01`, `GH-01`)
 - **Precondición:** Vínculo `staging` y vínculo `production` de ensayo; checks CI verdes para `SHA_A`; nuevo commit `SHA_B` sin checks.
 - **Pasos:**
-  1. Planificar despliegue coordinado para `SHA_A` (`dokploy_deploy_plan_coordinated`) y avanzar `HEAD` a `SHA_B`.
+  1. Planificar despliegue coordinado para `SHA_A` (`coolify_deploy_plan_coordinated`) y avanzar `HEAD` a `SHA_B`.
   2. Intentar ejecutar el plan de `SHA_A` tras cambiar el destino o con `SHA_B` sin CI verde.
   3. Intentar planificar despliegue a `production` sin `productionGateApproved` ni aprobación backend válida.
 - **Resultado esperado:** Revisión vieja invalidada; despliegue con SHA sin CI verde o destino mutado rechazado; producción bloqueada sin aprobación explícita.
-- **Evidencia:** Códigos de error devueltos por `dokploy_deploy_plan_coordinated` y estado en `dokploy_deployments_list`.
+- **Evidencia:** Códigos de error devueltos por `coolify_deploy_plan_coordinated` y estado en `coolify_deployments_list`.
 - **Criterio de fallo:** Cualquier despliegue ejecutado con SHA distinto al verificado o en producción sin aprobación.
 - **Limpieza:** Cancelar planes de prueba pendientes.
 
@@ -157,12 +157,12 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 - **ID:** `T70` (`DP-02`, `AR-02`, `CI-03`)
 - **Precondición:** Vínculo staging operativo; auto-deploy/webhook detectable o dos peticiones concurrentes.
 - **Pasos:**
-  1. Enviar dos solicitudes concurrentes de `dokploy_deploy_plan` / `dokploy_deploy_execute` para el mismo `(link_id, action, revision_sha)`.
+  1. Enviar dos solicitudes concurrentes de `coolify_deploy_plan` / `coolify_deploy_execute` para el mismo `(link_id, action, revision_sha)`.
   2. Simular pérdida de respuesta tras `POST /api/application.deploy` (cortar red o forzar timeout corto tras envío) para dejar el registro en estado `uncertain`.
-  3. Intentar relanzar `dokploy_deploy_execute` antes de reconciliar.
-  4. Ejecutar `dokploy_deploy_reconcile` y verificar que consulta `/api/deployment.all` y `/api/application.one` usando el marcador `filigranas:<deployment_id>:<sha>`.
-- **Resultado esperado:** Sin doble despliegue; intento de reejecución bloqueado con `dokploy_uncertain_reconciliation_required`; reconciliación adopta el despliegue real del proveedor sin crear uno nuevo.
-- **Evidencia:** Registro de despliegues en Dokploy (1 solo deploy) y transición `uncertain → verified/failed` en `dokploy_deployments_list`.
+  3. Intentar relanzar `coolify_deploy_execute` antes de reconciliar.
+  4. Ejecutar `coolify_deploy_reconcile` y verificar que consulta `/api/deployment.all` y `/api/application.one` usando el marcador `filigranas:<deployment_id>:<sha>`.
+- **Resultado esperado:** Sin doble despliegue; intento de reejecución bloqueado con `coolify_uncertain_reconciliation_required`; reconciliación adopta el despliegue real del proveedor sin crear uno nuevo.
+- **Evidencia:** Registro de despliegues en Coolify (1 solo deploy) y transición `uncertain → verified/failed` en `coolify_deployments_list`.
 - **Criterio de fallo:** Dos despliegues simultáneos para la misma intención o reintento automático sin consulta previa.
 - **Limpieza:** Esperar estado terminal del despliegue único.
 
@@ -170,9 +170,9 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 - **ID:** `T71` (`DP-03`, `BR-01`)
 - **Precondición:** App de staging lista para desplegar; endpoint `/health` activo.
 - **Pasos:**
-  1. Ejecutar un despliegue real completo (`dokploy_deploy_plan` → `dokploy_deploy_execute` → `dokploy_deploy_verify`) observando estados `queued/running/verified`.
-  2. Obtener logs con `dokploy_logs_fetch` y verificar que están acotados y sin secretos.
-  3. **Medición de latencia de detección terminal:** repetir **N = 10** despliegues reales (o 5 despliegues + 5 fallos rápidos controlados) registrando en cada muestra `detection_latency_ms` (diferencia entre marca temporal terminal en Dokploy y marca temporal de confirmación en Filigranas). Calcular `p50`, `p95` (9.º/10.º valor ordenado, método nearest-rank `ceil(0.95 * N)`) y `max`.
+  1. Ejecutar un despliegue real completo (`coolify_deploy_plan` → `coolify_deploy_execute` → `coolify_deploy_verify`) observando estados `queued/running/verified`.
+  2. Obtener logs con `coolify_logs_fetch` y verificar que están acotados y sin secretos.
+  3. **Medición de latencia de detección terminal:** repetir **N = 10** despliegues reales (o 5 despliegues + 5 fallos rápidos controlados) registrando en cada muestra `detection_latency_ms` (diferencia entre marca temporal terminal en Coolify y marca temporal de confirmación en Filigranas). Calcular `p50`, `p95` (9.º/10.º valor ordenado, método nearest-rank `ceil(0.95 * N)`) y `max`.
   4. Durante un despliegue, interrumpir brevemente la red local y comprobar que Filigranas no anuncia `failed` por un fallo transitorio de lectura.
 - **Resultado esperado:** Estado confirmado solo tras `done` + health HTTP 200; logs acotados y redactados; **`p95(detection_latency_ms) ≤ 30 000 ms`**; desconexión transitoria mantiene estado pendiente/incierto sin declarar fallo falso.
 - **Evidencia:** Tabla con las 10 muestras de `detection_latency_ms`, `p50/p95/max` y fragmento sanitizado de logs.
@@ -183,10 +183,10 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 - **ID:** `T72` (`DP-04`, `SEC-01`)
 - **Precondición:** Al menos 2 despliegues válidos en staging (`v1` y `v2`).
 - **Pasos:**
-  1. Listar candidatos reales con `dokploy_rollbacks_list`.
-  2. Solicitar aprobación de un solo uso (`dokploy_approval_grant` con `action: 'rollback'`) y planificar (`dokploy_rollback_plan`) hacia `v1`.
-  3. Ejecutar `dokploy_deploy_execute` y verificar versión real servida + health check (`dokploy_deploy_verify`).
-  4. Comprobar intento de rollback cuando no hay candidato disponible y confirmar que nunca se ofrece ni ejecuta restauración automática de BD/volúmenes (`dokploy_db_restore_forbidden`).
+  1. Listar candidatos reales con `coolify_rollbacks_list`.
+  2. Solicitar aprobación de un solo uso (`coolify_approval_grant` con `action: 'rollback'`) y planificar (`coolify_rollback_plan`) hacia `v1`.
+  3. Ejecutar `coolify_deploy_execute` y verificar versión real servida + health check (`coolify_deploy_verify`).
+  4. Comprobar intento de rollback cuando no hay candidato disponible y confirmar que nunca se ofrece ni ejecuta restauración automática de BD/volúmenes (`coolify_db_restore_forbidden`).
 - **Resultado esperado:** Staging vuelve exactamente a `v1` con health 200 confirmado; intento sin candidato o sobre BD/volúmenes rechazado explícitamente.
 - **Evidencia:** Candidatos devueltos, confirmación de versión `v1` servida y rechazo de restauración de BD.
 - **Criterio de fallo:** Rollback simulado, sin aprobación previa o alteración de BD/volúmenes.
@@ -196,12 +196,12 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 - **ID:** `T73` (`DP-05`, `CI-01`–`CI-03`)
 - **Precondición:** Commit en rama de ensayo con fallo reproducible de build o Dockerfile en staging.
 - **Pasos:**
-  1. Desplegar el commit defectuoso en staging y capturar el fallo real con `dokploy_failure_diagnose`.
+  1. Desplegar el commit defectuoso en staging y capturar el fallo real con `coolify_failure_diagnose`.
   2. Verificar clasificación correcta (código vs infraestructura/credencial).
   3. Corregir a mano en el checkout (sin modelo), pasar CI en nuevo SHA y redesplegar en staging según política.
   4. Simular un fallo por credencial/infraestructura y confirmar que genera bloqueo/propuesta sin tocar secretos ni desactivar checks.
 - **Resultado esperado:** Diagnóstico diferencia código de infra/credencial; la reparación usa el registro común `automation_actions` y su presupuesto.
-- **Evidencia:** Salida JSON de `dokploy_failure_diagnose` para ambos tipos de fallo y registro de presupuesto.
+- **Evidencia:** Salida JSON de `coolify_failure_diagnose` para ambos tipos de fallo y registro de presupuesto.
 - **Criterio de fallo:** Reintento ciego ante error de credenciales o modificación automática de secretos/checks.
 - **Limpieza:** Revertir commit defectuoso en la rama de ensayo.
 
@@ -211,10 +211,10 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 - **Pasos:**
   1. Enviar el mismo evento de fallo dos veces seguidas y comprobar deduplicación en un único incidente.
   2. Agotar el presupuesto de despliegues en staging (2 intentos) y solicitar un tercero.
-  3. Probar `dokploy_deploy_cancel` sobre un despliegue en curso y comprobar que solo marca `cancelled` si Dokploy confirma 2xx.
-  4. Revocar con `dokploy_revoke_all` y verificar que no se dispara ningún despliegue posterior.
+  3. Probar `coolify_deploy_cancel` sobre un despliegue en curso y comprobar que solo marca `cancelled` si Coolify confirma 2xx.
+  4. Revocar con `coolify_revoke_all` y verificar que no se dispara ningún despliegue posterior.
 - **Resultado esperado:** 1 solo incidente; 3.º intento bloqueado por presupuesto; cancelación veraz; revocación detiene nuevas acciones.
-- **Evidencia:** Estado de `automation_roots` / `dokploy_deployments_list` y respuesta de cancelación.
+- **Evidencia:** Estado de `automation_roots` / `coolify_deployments_list` y respuesta de cancelación.
 - **Criterio de fallo:** Bucle de despliegues, superación del tope de presupuesto o `cancelled` declarado sin confirmación 2xx.
 - **Limpieza:** Limpiar incidentes de ensayo en el perfil aislado.
 
@@ -229,7 +229,7 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
   1. Importar el token mediante `cloudflare_connection_import` (se guarda en llavero OS).
   2. Ejecutar `cloudflare_zones_discover` y guardar la zona con `cloudflare_zone_save` (`dnsWriter: 'cloudflare_direct'`).
   3. Listar registros (`cloudflare_zone_records`) e intentar crear un plan sobre: (a) el apex de la zona, (b) un wildcard `*.ensayo`, (c) un registro MX/TXT de correo, y (d) un hostname de otra zona.
-  4. Verificar detección de conflicto si Dokploy gestiona DNS (`dnsWriter: 'dokploy_delegated'`).
+  4. Verificar detección de conflicto si Coolify gestiona DNS (`dnsWriter: 'coolify_delegated'`).
 - **Resultado esperado:** Solo se descubre la zona autorizada; apex, wildcard, correo y nombres fuera de zona son rechazados; vincular no realiza ninguna mutación DNS.
 - **Evidencia:** Salida de `cloudflare_zones_discover`, lista de rechazos y ausencia de cambios en el audit log de Cloudflare.
 - **Criterio de fallo:** Mutación durante descubrimiento/vínculo, aceptación de registro de correo/apex o exposición del token.
@@ -237,7 +237,7 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 
 #### CERT-CF-02 · Plan aprobado, reconciliación de efecto incierto, verificación DNS/TLS y rollback (`T95`–`T99`)
 - **ID:** `CERT-CF-02` (`T95`, `T96`, `T97`, `T98`, `T99`, `CF-02`–`CF-04`)
-- **Precondición:** App de staging desplegada y verificada en Dokploy (`T71`) + zona de ensayo vinculada (`CERT-CF-01`).
+- **Precondición:** App de staging desplegada y verificada en Coolify (`T71`) + zona de ensayo vinculada (`CERT-CF-01`).
 - **Pasos:**
   1. Crear plan para subdominio de ensayo (p. ej. `qa-h4.<zona-ensayo>`) apuntando al staging (`cloudflare_dns_plan_create`), asociar al despliegue verificado (`cloudflare_domain_link`) y aprobar (`cloudflare_dns_plan_transition` + aprobación SHA-bound).
   2. Probar cambio externo entre plan y aplicación (modificar el registro manualmente en Cloudflare antes de aplicar) y confirmar bloqueo por divergencia.
@@ -384,7 +384,7 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
      - `implementar` (cambio sintético inocuo hecho a mano, sin modelo, en rama de ensayo, p. ej. versión/texto en `/health`)
      - `qa` (`browser_qa.run` sobre el build local/staging)
      - `ci` (`github.ci` verificando checks verdes del mismo `head_sha`)
-     - `staging` (`dokploy.deploy_staging` desplegando el mismo `head_sha` en Dokploy de ensayo)
+     - `staging` (`coolify.deploy_staging` desplegando el mismo `head_sha` en Coolify de ensayo)
      - `dns` (`cloudflare.apply_dns` — exige revisión `integrations_review` + aprobación explícita de un solo uso `integrations_approve`)
      - `verificar` (`cloudflare.verify` comprobando DNS + TLS + revisión real servida)
   3. Verificar que cada paso conserva una única reserva en `automation_actions` y que todos los eslabones comparten el mismo `head_sha` completo.
@@ -409,14 +409,14 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 | `CERT-VAULT-01` (Win) | Llavero Windows | `infraestructura real` | `PENDIENTE` | 1280 B roundtrip | | `NO` |
 | `CERT-VAULT-01` (Mac) | Llavero macOS | `infraestructura real` | `PENDIENTE` | 1280 B roundtrip | | `NO` |
 | `CERT-KS-01` | Kill-switch y aprobaciones | `infraestructura real` | `PENDIENTE` | parada ≤ 10 s | | `NO` |
-| `T67` | Dokploy (conexión/SSRF) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
-| `T68` | Dokploy (descubrimiento/env) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
-| `T69` | Dokploy (SHA/prod gate) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
-| `T70` | Dokploy (reconciliación) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
-| `T71` | Dokploy (deploy/health/p95) | `infraestructura real` | `PENDIENTE` | N=10, p95 ≤ 30 s | | `NO` |
-| `T72` | Dokploy (rollback) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
-| `T73` | Dokploy (diagnóstico/fix) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
-| `T74` | Dokploy (presupuesto/cancel) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
+| `T67` | Coolify (conexión/SSRF) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
+| `T68` | Coolify (descubrimiento/env) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
+| `T69` | Coolify (SHA/prod gate) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
+| `T70` | Coolify (reconciliación) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
+| `T71` | Coolify (deploy/health/p95) | `infraestructura real` | `PENDIENTE` | N=10, p95 ≤ 30 s | | `NO` |
+| `T72` | Coolify (rollback) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
+| `T73` | Coolify (diagnóstico/fix) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
+| `T74` | Coolify (presupuesto/cancel) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
 | `CERT-CF-01` | Cloudflare (`T93`–`T94`) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
 | `CERT-CF-02` | Cloudflare (`T95`–`T99`) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
 | `CERT-RM-01` | Remote (`T56`–`T57`) | `infraestructura real` | `PENDIENTE` | revocación < 1 s | | `NO` |
@@ -434,7 +434,7 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 - **Pruebas en `infraestructura real` aprobadas:** `0 / 21` (`T79` con modelo va aparte: no ejecutado)
 - **Pruebas en `mock` / `loopback`:** no contabilizadas para certificación.
 - **Bloqueantes abiertos:**
-  - Instancia Dokploy de staging (issue #153, Bilal).
+  - Instancia Coolify de staging (issue #153, Bilal).
   - Zona DNS de ensayo y token scoped en Cloudflare.
   - Pareja real Mac host + ThinkPad Windows en LAN privada (`RM-06`).
 - **No ejecutado por decisión del usuario (sin gasto):** turno real con modelo dentro de `sbx` (`T79`). El gate que dependa de él sigue sin declararse.

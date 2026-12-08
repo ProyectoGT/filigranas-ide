@@ -7,7 +7,7 @@ Usa siempre el perfil aislado `com.filigranas.ide.cert`; rechaza cualquier otro.
 | Orden | Qué hace | Estado |
 |---|---|---|
 | `preparar` | Compila y crea el perfil de ensayo | Probada en Windows |
-| `dokploy <cert-id> <url>` | Pide el token sin mostrarlo, lo guarda en el llavero y da de alta la instancia | Probada en Windows con un token sintético |
+| `coolify <cert-id> <url>` | Pide el token sin mostrarlo, lo guarda en el llavero y da de alta la instancia | Probada en Windows con un token sintético |
 | `cloudflare <cert-id>` | Pide el token sin mostrarlo y lo guarda en el llavero | Probada en Windows con un token sintético |
 | `abrir` | Abre la app con ese perfil | — |
 | `borrar` | Borra las credenciales y el perfil de ensayo | Probada en Windows |
@@ -17,11 +17,11 @@ Usa siempre el perfil aislado `com.filigranas.ide.cert`; rechaza cualquier otro.
 | `recorrido <config.json>` | Recorrido completo hasta DNS y vuelta atrás | Sin ejecutar: faltan staging y zona |
 | `turno-sbx` | Un turno real con Claude | **No ejecutar: gasto no autorizado** |
 
-## Tokens de Dokploy y Cloudflare
+## Tokens de Coolify y Cloudflare
 
 1. `preparar`, una vez. No recompiles después: en macOS, el llavero solo deja leer al binario que guardó el token.
-2. `dokploy cert-staging https://panel.ejemplo.test` o `cloudflare cert-zona`. El identificador empieza por `cert-` para no coincidir con los reales.
-3. Al terminar, `borrar`, y revoca el token en el proveedor. Si `borrar` falla, elimina a mano las entradas `Filigranas IDE/dokploy/inst-cert-*` y `Filigranas IDE/cloudflare/cert-*` en el Administrador de credenciales o en Acceso a Llaveros.
+2. `coolify cert-staging https://panel.ejemplo.test` o `cloudflare cert-zona`. El identificador empieza por `cert-` para no coincidir con los reales.
+3. Al terminar, `borrar`, y revoca el token en el proveedor. Si `borrar` falla, elimina a mano las entradas `Filigranas IDE/coolify/inst-cert-*` y `Filigranas IDE/cloudflare/cert-*` en el Administrador de credenciales o en Acceso a Llaveros.
 
 El token solo se acepta desde un terminal interactivo: nunca por argumentos, variables de entorno, tuberías o registros.
 
@@ -39,13 +39,13 @@ A mano, con la app y cuando existan las pantallas: cerrar la ventana del anfitri
 
 ## Recorrido completo
 
-Requisitos: Dokploy en staging verificado (#153), zona de ensayo con TLS Full (Strict), `sbx` y una PR abierta en un repositorio de ensayo con la CI en verde. El registro DNS debe existir antes, porque la vuelta atrás restaura su valor. El guion comprueba todo primero y se detiene si falta algo.
+Requisitos: Coolify en staging verificado (#153), zona de ensayo con TLS Full (Strict), `sbx` y una PR abierta en un repositorio de ensayo con la CI en verde. El registro DNS debe existir antes, porque la vuelta atrás restaura su valor. El guion comprueba todo primero y se detiene si falta algo.
 
 ```json
 {
   "root": "C:/ensayo", "project": "C:/ensayo/app", "workspaceId": "ws:1",
   "repo": "cuenta/repo-de-ensayo", "pr": 1, "headSha": "<40 caracteres>",
-  "previousSha": "<40 caracteres>", "rollbackId": "<id en Dokploy>", "dokployLinkId": 1,
+  "previousSha": "<40 caracteres>", "rollbackId": "<id en Coolify>", "coolifyLinkId": 1,
   "connectionId": "cert-zona", "zoneId": "<zona>", "recordType": "A",
   "recordName": "qa-h4.ejemplo.test", "beforeValue": "203.0.113.1", "afterValue": "203.0.113.2"
 }
@@ -61,7 +61,7 @@ Cada despliegue y cada cambio de DNS piden aprobación en la ventana con el plan
 
 ## Credenciales en copias de seguridad
 
-**Ninguna versión publicada guardó tokens de Dokploy o Cloudflare en SQLite:** se revisó todo el historial de Git y las claves solo aparecen en H4. La protección es preventiva.
+**Ninguna versión publicada guardó tokens de Coolify o Cloudflare en SQLite:** se revisó todo el historial de Git y las claves solo aparecen en H4. La protección es preventiva.
 
 - **Al arrancar,** la base viva y cada copia `filigranas.db.pre-*.sqlite3` se revisan. Si hay un token, se guarda en el llavero y se comprueba; después se crea una copia limpia, se compara con la original y la sustituye.
 - **Si algo falla,** la original queda intacta y se reintenta en el siguiente arranque. Un token distinto del vigente se guarda aparte, como `<nombre>.prev-<huella>`.
