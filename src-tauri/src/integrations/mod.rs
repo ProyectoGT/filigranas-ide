@@ -151,7 +151,7 @@ pub fn registry() -> impl Iterator<Item = &'static dyn ExternalCapability> {
         // H4.5 dokploy
         Some(&crate::dokploy::CAPABILITY),
         // H4.6 cloudflare
-        None,
+        Some(&crate::cloudflare::CAPABILITY),
     ];
     slots.into_iter().flatten()
 }

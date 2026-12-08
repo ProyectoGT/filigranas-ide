@@ -20,6 +20,7 @@ pub fn run(conn: &Connection) -> rusqlite::Result<()> {
     crate::dokploy::migrate_h4(conn)?;
 
     // H4.6 cloudflare
+    crate::cloudflare::migrate_h4(conn)?;
 
     // fin
     Ok(())
