@@ -16,7 +16,7 @@ use crate::{
 
 /// Tamaño máximo que el visor carga de una vez.
 const MAX_TEXT: u64 = 2 * 1024 * 1024;
-static SAVE_GATE: Mutex<()> = Mutex::new(());
+pub(crate) static SAVE_GATE: Mutex<()> = Mutex::new(());
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]

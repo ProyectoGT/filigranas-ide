@@ -862,6 +862,7 @@ dependencies = [
  "png",
  "portable-pty",
  "reqwest",
+ "ring",
  "rusqlite",
  "rustls",
  "serde",

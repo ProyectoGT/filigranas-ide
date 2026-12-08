@@ -512,11 +512,17 @@ mockIPC(
       case 'cross_review_comment_add':
         throw new Error('e2_state_not_persisted_in_simulation');
       case 'remote_devices_list':
+      case 'remote_hosts_list':
         return [];
+      case 'remote_terminal_policy':
+        return false;
+      case 'runtime_status':
+        return { background: false, windowVisible: true, pid: 0, active: [] };
       case 'remote_invite_create':
         return {
           id: 1,
           code: 'PAIR-DEMO-1234',
+          link: 'filigranas-remote:demo',
           hostId: 'sim-host',
           hostFingerprint: 'fp-sim-abcdef0123456789',
           expiresAt: Math.floor(Date.now() / 1000) + 300,
@@ -546,14 +552,7 @@ mockIPC(
         };
       }
       case 'remote_server_status':
-        return { running: false, addr: null };
-      case 'remote_server_start':
-      case 'remote_server_stop':
-      case 'remote_project_grant':
-      case 'remote_project_revoke':
-      case 'remote_invite_accept':
-      case 'remote_device_revoke':
-      case 'remote_lease_acquire':
+        return { running: false, addr: null, connected: [] };
       case 'dokploy_instances_list':
       case 'dokploy_links_list':
       case 'dokploy_env_list':
@@ -580,6 +579,20 @@ mockIPC(
             granularPermissionsKnown: false,
           },
         };
+      case 'remote_server_start':
+      case 'remote_server_stop':
+      case 'remote_project_grant':
+      case 'remote_project_revoke':
+      case 'remote_device_revoke':
+      case 'remote_host_pair':
+      case 'remote_host_connect':
+      case 'remote_host_disconnect':
+      case 'remote_host_forget':
+      case 'remote_host_call':
+      case 'remote_file_download':
+      case 'remote_file_upload':
+      case 'runtime_background':
+      case 'runtime_stop':
       case 'dokploy_instance_save':
       case 'dokploy_instance_remove':
       case 'dokploy_instance_test':
