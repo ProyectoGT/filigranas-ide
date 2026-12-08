@@ -42,12 +42,13 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 | 1 | Dokploy (`DP-01..05`) | H4.5 | #149 (`sesion/h4-dokploy`) | `ff5bcb5` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (1 hallazgo grave + 1 menor corregidos con regresión; certificación real pendiente: Bilal, issue #153) |
 | 2 | GitHub y CI (`GH-01`, `CI-01..03`) | H4.4 | #150 (`sesion/h4-github-ci`) | `e473470` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves) |
 | 3 | Docker Sandboxes (`SB-01..06`, PR 1) | H4.1 | #154 (`sesion/h4-sandboxes`) | `ed638df` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; agente dentro de `sbx` pendiente en PR 2) |
-| 4 | Cloudflare (`CF-01..04`) | H4.6 | #155 (`sesion/h4-cloudflare`) | `615ec10` | #152 + #149 Dokploy | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Auditada (0 hallazgos graves)**; siguiente en integrar |
-| 5 | Browser QA (`QA-01..06`) | H4.3 | #156 (`sesion/h4-browser-qa`) | `0434de9` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Auditada (0 hallazgos graves)**; en cola tras #155 |
-| 6 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | `577b2a4` | #152 | Roja (sonda temporal Remote) | **En espera** (autora corrigiendo fallo) |
-| 7 | Studio (`ST-01..03`) | H4.8 | #157 (`sesion/h4-studio`) | — | #152 | Roja (en corrección por su sesión) | **En espera** (esperando CI verde) |
-| 8 | Interfaz de control | H4.9 | `sesion/h4-control-ui` (sin PR aún) | — | Integraciones + coordinación con PR #148 | — | Esperando PR |
-| 9 | Certificación y migración v8 | H4.10 | `sesion/h4-certificacion` (`acf7c0c`) | `acf7c0c` | Todas las anteriores (revalidará tras Studio) | — | Esperando integración previa |
+| 4 | Cloudflare (`CF-01..04`) | H4.6 | #155 (`sesion/h4-cloudflare`) | `615ec10` | #152 + #149 Dokploy | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; prueba real pendiente de zona/token restringido) |
+| 5 | Browser QA (`QA-01..06`) | H4.3 | #156 (`sesion/h4-browser-qa`) | `0434de9` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Auditada (0 hallazgos graves)**; siguiente en integrar |
+| 6 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | — | #152 | Verde (actualizada) | En cola de auditoría (esperando confirmación de H4.2) |
+| 7 | Docker Sandboxes (`SB-01..06`, PR 2 Claude en `sbx`) | H4.1 | #160 (`sesion/h4-sandboxes-agent`) | `130d797` | #154 | En curso (pendiente CI) | En cola de auditoría + cableado `admission::verified_sandbox` |
+| 8 | Studio (`ST-01..03`) | H4.8 | #157 (`sesion/h4-studio`) | — | #152 | Roja (en corrección por su sesión) | **En espera** (esperando CI verde) |
+| 9 | Interfaz de control | H4.9 | #159 (`sesion/h4-control-ui`) | — | Integraciones + coordinación con PR #148 | En curso | En cola tras integraciones |
+| 10 | Certificación y migración v8 | H4.10 | #158 (`sesion/h4-certificacion`) | `acf7c0c` | Todas las anteriores (revalidará tras Studio) | En curso | Última en integrar |
 
 ---
 
@@ -117,6 +118,23 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
   - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
 - **Bloqueante abierto:** ejecución real de un agente dentro de `sbx` (transporte, eventos, cancelación, reanudación, diff de vuelta al worktree y red acotada al proveedor) llegará en PR 2 separada.
 
+### 3.4 Cloudflare — PR #155 (`615ec10`)
+- **Archivos revisados:** `src-tauri/src/cloudflare.rs`, `src-tauri/src/integrations/{mod,migrations}.rs`, `src-tauri/src/lib.rs`, `src/ipc.ts`, `src/mock.ts`, `docs/transformacion/h4/cloudflare.md`.
+- **Comprobaciones de seguridad y contrato:**
+  - Cero `system_curl` y cero `Command::new`; tráfico HTTP sobre `integrations::http` (`Policy::public(&["api.cloudflare.com"])`, `cloudflare-dns.com` y `Policy::public(&[])` para HTTPS; `self_hosted()` solo bajo `#[cfg(test)]`).
+  - Secretos por `connection_id` en `integrations::secrets` sin sobrescribir secretos existentes al migrar tokens heredados.
+  - Patrón `408`/`5xx`/incierto verificado: `apply_dns_plan_core` revalida `check_reservation`, origen verificado en Dokploy (`read_verified_deployment_for_domain`) y kill-switch antes de escribir; tras escribir realiza lectura `GET` de confirmación; cualquier fallo o escritura sin confirmar mantiene el plan y la acción en `uncertain` hasta reconciliación `GET`.
+  - Protección de registros críticos (apex, wildcards, MX/TXT/NS/DMARC/DKIM bloqueados), escritor único (`cloudflare_direct`), rollback como nuevo plan sin aprobar y `revoke_and_stop` idempotente que conserva planes `uncertain`.
+  - Integración limpia sin modificar `dokploy.rs` (preservando `2b275a9` y `121a7fb`).
+- **Hallazgos:** 0 graves, 0 moderados.
+- **Verificación tras integrar en `sesion/transformacion-h4`:**
+  - CI de la PR #155 (`615ec10`): **3/3 verde** (`Desktop (macos-15)`, `Desktop (windows-2025)`, `Dependency security`).
+  - `pnpm build`: **OK**.
+  - `pnpm test`: **175/176 OK** (fallo ambiental `python3` en `tests/publishing.test.ts:133`).
+  - `cargo test --locked`: **544 passed, 0 failed, 20 ignored** (`filigranas_lib`) + 1 ignored (`updater_download`).
+  - `cargo clippy --locked --all-targets -- -D warnings`: **OK (0 warnings)**.
+- **Bloqueante real abierto:** prueba en zona Cloudflare de ensayo real con token restringido.
+
 ---
 
 ## 4. Incidencia de cierre por nombre (`filigranas_lib-7b18a52e070dd859.exe`, ~00:50)
@@ -125,7 +143,7 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
 
 | Sesión | Respuesta | Pruebas a repetir por H4.7 |
 |---|---|---|
-| H4.1 Sandboxes | Pendiente de respuesta | Se ejecutará suite completa al integrar |
+| H4.1 Sandboxes | Cortó una ejecución de `cargo test --locked` a las 00:50, pero repitió la suite completa dos veces desde cero (PR #154 514/514 y PR #160 520/520 + `real_sbx_claude_policy_and_diff_lifecycle`). | Ya repetida entera al integrar #154 (535/535) y se repetirá al integrar #160 |
 | H4.2 Remote | No le cortó ninguna prueba (suite 501/501 y luego 515/515 terminaron con código 0). | Ninguna por esta incidencia (suite completa al integrar) |
 | H4.3 Browser QA | No queda ninguna prueba cortada (repitió toda la suite desde cero: 509/509 + `real_public_https_browser` + 3/3 `browserQaRuntime.test.ts`). | Ninguna por esta incidencia (suite completa al integrar) |
 | H4.4 GitHub y CI | No le cortó ninguna prueba (`delivery::` 47/47 y `--lib` 500/500 terminaron con código 0). | Ninguna por esta incidencia (suite completa al integrar) |
@@ -141,12 +159,14 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
 - **Dokploy (`DP-01..05`):** cliente HTTP común sin `system_curl`, llavero OS + migración de tokens heredados, gestión de instancias/descubrimiento/variables secretas, despliegue idempotente con reconciliación `uncertain`, rollback oficial, contrato de ingress para Cloudflare y `DokployCapability` registrada en `integrations::registry`.
 - **GitHub y CI (`GH-01`, `CI-01..03`, `HALL-139`, `HALL-144`, `HALL-170`, `HALL-183`):** subsistema consolidado `delivery/`, cliente API con rate-limit/cooldown, reconciliación en creación/merge de PR, clasificación determinista de CI, retención y puerta SARIF ligada al SHA, `GithubCapability` registrada en `integrations::registry`.
 - **Docker Sandboxes (`SB-01..06`, `HALL-083`, `HALL-141`, `HALL-146`):** `containers.rs` asíncrono con timeout 30 s, 2 MiB y Job Object/grupo de procesos; `sandbox.rs` sobre `sbx` v0.55.0 sin montajes ni fallback, diario `sandbox_ownership`, exportación/importación Git con SHA-256, política `deny-all` TCP/UDP y `SandboxCapability` registrada.
+- **Cloudflare (`CF-01..04`, `HALL-138`, `HALL-161`, `HALL-183`):** cliente HTTP común sin `system_curl`, llavero OS por `connection_id`, planes DNS A/AAAA/CNAME con escritor único, protección de registros críticos, lectura posterior de confirmación, coordinación Dokploy → Cloudflare y `CloudflareCapability` registrada.
 
 ### Probado con mocks, loopback o SQLite local
 - Base común #152: pruebas unitarias de `http` (loopback), `secrets` (en memoria), `operations` (SQLite real + destinos simulados), migración v7 → v8.
 - Dokploy #149: 14 pruebas unitarias (incluye regresión 408/5xx → `uncertain` y estado ya resuelto en `execute`) con SQLite real y servidor HTTP loopback.
 - GitHub y CI #150: 47 pruebas unitarias en `delivery::`.
-- Docker Sandboxes #154: 13 pruebas herméticas de `sandbox::tests` + 8 de `containers::tests` (suite completa `cargo test --locked`: 535 passed, 0 failed, 20 ignored).
+- Docker Sandboxes #154: 13 pruebas herméticas de `sandbox::tests` + 8 de `containers::tests`.
+- Cloudflare #155: 14 pruebas unitarias (incluye recorrido conjunto Dokploy → Cloudflare → verificación DoH/HTTPS → rollback y reconciliación `uncertain`; suite completa `cargo test --locked`: 544 passed, 0 failed, 20 ignored).
 
 ### Comprobado en infraestructura real
 - Llavero de Windows (H4.0): prueba `real_os_vault_roundtrip` con elemento desechable de 1280 caracteres.
