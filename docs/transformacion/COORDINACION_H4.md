@@ -33,6 +33,18 @@ Las rutas Rust son relativas a `src-tauri/src/`. Contraluz VI (PR #148) conserva
 
 `sbx` no está instalado y Docker Desktop está parado.
 
+## Tareas pendientes de Bilal
+
+### Dokploy: entorno de staging y prueba real
+
+El código está en la PR #149, probado solo contra un servidor simulado. Sin esta prueba no se puede cerrar `G-H4`.
+
+- [ ] Disponer de una instancia Dokploy accesible por HTTPS con certificado válido.
+- [ ] Crear en ella un proyecto de ensayo con una aplicación de prueba, separado de producción y sin datos reales.
+- [ ] Generar una API key para esa instancia y guardarla desde Filigranas en el llavero. No va en Git, en PR ni en chats.
+- [ ] Ejecutar `T67`–`T74`: despliegue, health check, logs, variables de entorno y rollback.
+- [ ] Anotar los resultados en `docs/transformacion/h4/dokploy.md`.
+
 ## Fuera del encargo
 
 Studio (`HALL-143`, `HALL-158`) figura en `G-H4` del Plan Maestro, pero no entre las seis integraciones encargadas. Queda pendiente y `G-H4` no puede declararse superado sin él.
