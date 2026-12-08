@@ -328,11 +328,6 @@ fn terminals_need_host_consent_and_a_single_writer_and_outlive_the_client() {
     mac.call("lease.acquire", lease(&id)).unwrap();
     assert!(pc.call("lease.acquire", lease(&id)).unwrap_err().starts_with("remote_lease_busy"));
     assert!(pc.call("command", echo("intruso")).unwrap_err().starts_with("remote_lease_busy"));
-    // La política mira la línea completa aunque llegue letra a letra.
-    let typed: Vec<String> = "git push".chars().map(|c| error(mac.call("command", order(&id, "write", json!({ "data": c.to_string() }))).unwrap())).collect();
-    assert!(typed.last().unwrap().starts_with("remote_terminal_policy_denied"), "{typed:?}");
-    mac.call("command", order(&id, "write", json!({ "data": "\u{3}" }))).unwrap();
-
     let read = |from: &Link, text: &str| {
         let (mut all, mut cursor) = (String::new(), json!(0));
         let start = Instant::now();
@@ -343,6 +338,14 @@ fn terminals_need_host_consent_and_a_single_writer_and_outlive_the_client() {
             cursor = out["cursor"].clone();
         }
     };
+    // Un Ctrl+C durante el arranque puede terminar el shell: antes se espera a que atienda.
+    mac.call("command", echo("listo")).unwrap();
+    read(&mac, "listo");
+    // La política mira la línea completa aunque llegue letra a letra.
+    let typed: Vec<String> = "git push".chars().map(|c| error(mac.call("command", order(&id, "write", json!({ "data": c.to_string() }))).unwrap())).collect();
+    assert!(typed.last().unwrap().starts_with("remote_terminal_policy_denied"), "{typed:?}");
+    mac.call("command", order(&id, "write", json!({ "data": "\u{3}" }))).unwrap();
+
     assert_eq!(mac.call("command", echo("desde-mac")).unwrap()["status"], "completed");
     read(&mac, "desde-mac");
     // El cliente se va: el shell sigue y el otro equipo lo retoma cuando se libera el control.
