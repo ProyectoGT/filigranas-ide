@@ -88,6 +88,7 @@ class Pipe {
     return new Promise((resolve, reject) => {
       const id = ++this.id;
       const timer = setTimeout(() => { this.pending.delete(id); reject(Error('qa_timeout_uncertain')); }, 10000);
+      timer.unref();
       this.pending.set(id, { resolve, reject, timer });
       this.child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
     });
@@ -266,19 +267,60 @@ export async function launch(config) {
           const el = elements[0];
           if (el.matches('input[type=password],input[autocomplete=one-time-code]') || el.closest('[data-qa-auth], [class*=captcha], [id*=captcha]')) throw Error('qa_auth_gate');
           el.scrollIntoView({block:'center', inline:'center'});
-          const r = el.getBoundingClientRect(); const x = r.x+r.width/2, y = r.y+r.height/2;
+          const r = el.getBoundingClientRect();
+          const cx = r.x + r.width/2, cy = r.y + r.height/2;
+          const lowerY = r.height >= 24 ? r.y + Math.min(r.height * 0.78, r.height - 4) : cy;
+          const useLower = r.width > 0 && r.height > 0 && el.contains(document.elementFromPoint(cx, lowerY));
+          const x = cx, y = useLower ? lowerY : cy;
           if (!r.width || !r.height || el.disabled || getComputedStyle(el).visibility !== 'visible' || !el.contains(document.elementFromPoint(x,y))) throw Error('qa_not_actionable');
           return {x,y,tag:el.tagName, text:el.matches('input,textarea') ? '' : el.innerText.slice(0,2048)};
         })()`);
         if (a.kind === 'assertText' && observation.text !== a.expected) throw Error('qa_assertion_failed');
         if (['click', 'fill', 'select'].includes(a.kind)) {
           // Overlay is page data, carries no privileged bridge and never intercepts input.
-          await evaluate(`(() => {
+          const size = Number(config.gloveSize) || 56;
+          const hx = Number(config.gloveHotspot?.x ?? 12);
+          const hy = Number(config.gloveHotspot?.y ?? 4);
+          const moved = await evaluate(`(() => {
+            const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches || ${!!config.calm};
             let c = document.getElementById('__filigranas_qa_cursor');
+            const prevLeft = c ? parseFloat(c.dataset.left || '') : NaN;
+            const prevTop = c ? parseFloat(c.dataset.top || '') : NaN;
             if (!c) { c = document.createElement('div'); c.id='__filigranas_qa_cursor'; document.documentElement.append(c); }
-            c.innerHTML=${JSON.stringify(config.glove || '')};
-            c.style.cssText='pointer-events:none;position:fixed;z-index:2147483647;width:28px;height:28px;left:${observation.x - 6}px;top:${observation.y - 2}px';
-            if (!matchMedia('(prefers-reduced-motion: reduce)').matches && !${!!config.calm}) c.animate([{transform:'scale(1)'},{transform:'scale(.88)'},{transform:'scale(1)'}],{duration:160});
+            const left = ${observation.x} - ${hx};
+            const top = ${observation.y} - ${hy};
+            c.dataset.left = String(left);
+            c.dataset.top = String(top);
+            c.innerHTML = ${JSON.stringify(config.glove || '')};
+            c.style.cssText = 'pointer-events:none;position:fixed;z-index:2147483647;width:${size}px;height:${size}px;left:' + left + 'px;top:' + top + 'px;transform-origin:${hx}px ${hy}px;filter:drop-shadow(0 3px 6px rgba(15,18,17,0.34))';
+            if (reduced) return false;
+            const dx = Number.isFinite(prevLeft) ? prevLeft - left : 0;
+            const dy = Number.isFinite(prevTop) ? prevTop - top : 0;
+            if (Math.hypot(dx, dy) > 1) {
+              c.animate(
+                [{transform:'translate(' + dx + 'px,' + dy + 'px) scale(1)'},{transform:'translate(0px,0px) scale(1)'}],
+                {duration:140,easing:'cubic-bezier(0.22,1,0.36,1)'}
+              );
+              return true;
+            }
+            return false;
+          })()`);
+          if (moved) await new Promise(resolve => setTimeout(resolve, 150));
+          await evaluate(`(() => {
+            if (matchMedia('(prefers-reduced-motion: reduce)').matches || ${!!config.calm}) return;
+            const c = document.getElementById('__filigranas_qa_cursor');
+            if (!c) return;
+            c.animate(
+              [{transform:'translate(0,0) scale(1) rotate(0deg)'},{transform:'translate(0,2px) scale(0.9) rotate(-4deg)'},{transform:'translate(0,0) scale(1) rotate(0deg)'}],
+              {duration:180,easing:'ease-out'}
+            );
+            const ring = document.createElement('span');
+            ring.style.cssText = 'pointer-events:none;position:absolute;left:${hx - 9}px;top:${hy - 9}px;width:18px;height:18px;border-radius:999px;border:2px solid #D4AF6A;box-shadow:0 0 0 1.5px rgba(31,35,40,0.65);opacity:0';
+            c.append(ring);
+            ring.animate(
+              [{transform:'scale(0.45)',opacity:0.95},{transform:'scale(1.6)',opacity:0}],
+              {duration:300,easing:'ease-out'}
+            ).onfinish = () => ring.remove();
           })()`);
           await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x: observation.x, y: observation.y });
           await call('Input.dispatchMouseEvent', { type: 'mousePressed', x: observation.x, y: observation.y, button: 'left', clickCount: 1 });
