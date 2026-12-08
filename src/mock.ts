@@ -603,6 +603,7 @@ mockIPC(
       case 'sandbox_exec':
       case 'sandbox_bind':
       case 'sandbox_reconcile':
+      case 'sandbox_export_diff':
       case 'sandbox_stop':
       case 'sandbox_remove':
       case 'quota_wait_complete':
