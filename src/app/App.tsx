@@ -1,22 +1,41 @@
-// Raíz única de la aplicación Filigranas 2.0 (SolidJS · Contraluz VI).
-// Propietario único del montaje, atajos globales, vistas y consola inferior.
-import { For, Match, Show, Switch, onCleanup, onMount, type Component } from 'solid-js';
-import { AmbientField } from './components/AmbientField';
-import { Titlebar } from './components/Titlebar';
-import { Rail } from './components/Rail';
-import { Sidebar } from './components/Sidebar';
-import { BottomConsole } from './components/BottomConsole';
-import { CommandPalette } from './components/CommandPalette';
-import { InicioView } from './views/InicioView';
-import { WorkbenchView } from './views/WorkbenchView';
-import { ActividadView } from './views/ActividadView';
-import { BrainView } from './views/BrainView';
-import { AjustesView } from './views/AjustesView';
+// Raíz única de Filigranas 2.0 (SolidJS · Filigranas Next definitivo).
+// Base visual fiel al Artifact aprobado (`Filigranas Next (2).html`) sobre el backend real H0–H4.
+import { For, Show, createMemo, createSignal, onCleanup, onMount, type Component } from 'solid-js';
+import { chatPanes } from '../chatPanels';
 import { ControlSurface } from './control/ControlSurface';
 import { controlActions } from './control/controlStore';
+import { NextComposer } from './next/NextComposer';
+import { NextConversation } from './next/NextConversation';
+import { NextDrawer, type DrawerModuleId } from './next/NextDrawer';
+import { NextPalette } from './next/NextPalette';
+import { NextSidebar } from './next/NextSidebar';
+import { NextTerminal } from './next/NextTerminal';
+import { NextTopbar } from './next/NextTopbar';
 import { appActions, appState, applyThemeToDocument } from './store';
 
 export const App: Component = () => {
+  const [sidebarOpen, setSidebarOpen] = createSignal(true);
+  const [drawerOpen, setDrawerOpen] = createSignal(false);
+  const [drawerWide, setDrawerWide] = createSignal(false);
+  const [activeModule, setActiveModule] = createSignal<DrawerModuleId>('pm');
+  const [terminalOpen, setTerminalOpen] = createSignal(false);
+  let composerEl: HTMLTextAreaElement | undefined;
+
+  const activeSessionId = createMemo(() => {
+    const panes = chatPanes(appState.chatLayout.root);
+    const active = panes.find((p) => p.key === appState.chatLayout.active) ?? panes[0];
+    return active?.session ?? null;
+  });
+
+  const openModule = (mod: string) => {
+    const valid = mod as DrawerModuleId;
+    setActiveModule(valid);
+    setDrawerOpen(true);
+    if (valid === 'workspace' || valid === 'entrega' || valid === 'studio') {
+      setDrawerWide(true);
+    }
+  };
+
   onMount(() => {
     applyThemeToDocument();
 
@@ -27,27 +46,34 @@ export const App: Component = () => {
       if (target?.closest('.monaco-editor, .xterm')) return;
 
       const mod = e.metaKey || e.ctrlKey;
-      const fk = appState.focusKey;
-      const matchFocus =
-        !!e.metaKey === !!fk.meta &&
-        !!e.ctrlKey === !!fk.ctrl &&
-        !!e.altKey === !!fk.alt &&
-        !!e.shiftKey === !!fk.shift &&
-        e.key.toLowerCase() === fk.key.toLowerCase();
-
-      if (matchFocus || (mod && e.shiftKey && e.key.toLowerCase() === 'f')) {
+      if (mod && e.key.toLowerCase() === 'k') {
         e.preventDefault();
-        appActions.toggleFocusMode();
+        appActions.setPaletteOpen(!appState.paletteOpen);
         return;
       }
       if (mod && e.key === '.') {
         e.preventDefault();
-        appActions.togglePulso();
+        appActions.toggleFocusMode();
+        return;
+      }
+      if (mod && e.key === '\\') {
+        e.preventDefault();
+        setSidebarOpen((v) => !v);
+        return;
+      }
+      if (mod && !e.shiftKey && e.key.toLowerCase() === 'j') {
+        e.preventDefault();
+        setDrawerOpen((v) => !v);
         return;
       }
       if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote')) {
         e.preventDefault();
-        appActions.toggleConsoleDrawer(appState.consoleDrawer ?? 'equipo');
+        setTerminalOpen((v) => !v);
+        return;
+      }
+      if (mod && e.key === ',') {
+        e.preventDefault();
+        openModule('ajustes');
         return;
       }
       if (mod && e.shiftKey && e.key.toLowerCase() === 'x') {
@@ -55,39 +81,26 @@ export const App: Component = () => {
         controlActions.toggle(appState.activeProject);
         return;
       }
-      if (mod && e.key.toLowerCase() === 'k') {
-        e.preventDefault();
-        appActions.setPaletteOpen(!appState.paletteOpen);
-        return;
-      }
-      if (mod && !e.shiftKey && e.key.toLowerCase() === 'j') {
-        e.preventDefault();
-        appActions.toggleConsole();
-        return;
-      }
-      if (mod && e.key === ',') {
-        e.preventDefault();
-        appActions.setDestination('ajustes');
-        return;
-      }
-      if (e.altKey && !mod && appState.destination === 'workbench') {
-        if (e.key === '1') { e.preventDefault(); appActions.setComposition('conversacion'); return; }
-        if (e.key === '2') { e.preventDefault(); appActions.setComposition('revision'); return; }
-        if (e.key === '3') { e.preventDefault(); appActions.setComposition('supervision'); return; }
-        if (e.key === '4') { e.preventDefault(); appActions.setComposition('codigo'); return; }
-        if (e.key === '5') { e.preventDefault(); appActions.setComposition('studio'); return; }
-      }
       if (e.key === 'Escape') {
-        if (appState.pulsoOpen) { e.preventDefault(); appActions.setPulsoOpen(false); return; }
-        if (appState.consoleDrawer) { e.preventDefault(); appActions.closeConsoleDrawer(); return; }
-        if (appState.focusMode && !appState.paletteOpen) { e.preventDefault(); appActions.setFocusMode(false); return; }
+        if (appState.paletteOpen) {
+          e.preventDefault();
+          appActions.setPaletteOpen(false);
+          return;
+        }
+        if (drawerOpen()) {
+          e.preventDefault();
+          setDrawerOpen(false);
+          return;
+        }
+        if (appState.focusMode) {
+          e.preventDefault();
+          appActions.setFocusMode(false);
+          return;
+        }
       }
-      if (mod && !e.shiftKey && !e.altKey) {
-        if (e.key === '1') { e.preventDefault(); appActions.setDestination('inicio'); }
-        else if (e.key === '2') { e.preventDefault(); appActions.setDestination('workbench'); }
-        else if (e.key === '3') { e.preventDefault(); appActions.setDestination('actividad'); }
-        else if (e.key === '4') { e.preventDefault(); appActions.setDestination('brain'); }
-        else if (e.key === '5') { e.preventDefault(); appActions.setDestination('ajustes'); }
+      if (e.key === '/' && document.activeElement === document.body) {
+        e.preventDefault();
+        composerEl?.focus();
       }
     };
 
@@ -95,48 +108,68 @@ export const App: Component = () => {
     onCleanup(() => window.removeEventListener('keydown', onKeyDown));
   });
 
-  const hideSidebar = () =>
-    appState.destination === 'inicio' || appState.destination === 'ajustes';
+  const showSidebar = () => sidebarOpen() && !appState.focusMode;
 
   return (
     <>
-      <AmbientField />
       <div
-        class={`win zoomed ${appState.focusMode && appState.destination === 'workbench' ? 'focus' : ''} ${hideSidebar() ? 'no-sidebar' : ''} ${appState.calma ? 'calma' : ''}`}
-        data-dest={appState.destination}
-        data-solid-app="v2"
+        class={`app ${appState.focusMode ? 'focus' : ''} ${!showSidebar() ? 'no-side' : ''} ${
+          drawerOpen() ? (drawerWide() ? 'with-drawer-wide' : 'with-drawer') : ''
+        }`}
+        data-solid-app="next"
       >
-        <div class="win-light" aria-hidden="true" />
-        <Titlebar />
-        <Rail />
-        <Sidebar />
+        <Show when={showSidebar()}>
+          <NextSidebar onOpenModule={openModule} />
+        </Show>
 
-        <main class={`main-stage ${hideSidebar() ? 'nox' : ''}`} id="main-content" aria-busy={appState.loading}>
-          <div class="mesa">
-            <Switch fallback={<InicioView />}>
-              <Match when={appState.destination === 'inicio'}>
-                <InicioView />
-              </Match>
-              <Match when={appState.destination === 'workbench'}>
-                <WorkbenchView />
-              </Match>
-              <Match when={appState.destination === 'actividad'}>
-                <ActividadView />
-              </Match>
-              <Match when={appState.destination === 'brain'}>
-                <BrainView />
-              </Match>
-              <Match when={appState.destination === 'ajustes'}>
-                <AjustesView />
-              </Match>
-            </Switch>
-          </div>
+        <main class="stage" id="main-content" aria-busy={appState.loading}>
+          <NextTopbar
+            sidebarOpen={showSidebar()}
+            drawerOpen={drawerOpen()}
+            onToggleSidebar={() => setSidebarOpen((v) => !v)}
+            onToggleDrawer={() => setDrawerOpen((v) => !v)}
+            onOpenModule={openModule}
+          />
+
+          <NextConversation
+            sessionId={activeSessionId()}
+            onOpenModule={openModule}
+          />
+
+          <NextComposer
+            sessionId={activeSessionId()}
+            terminalOpen={terminalOpen()}
+            onToggleTerminal={() => setTerminalOpen((v) => !v)}
+            onOpenModule={openModule}
+            inputRef={(el) => {
+              composerEl = el;
+            }}
+          />
+
+          <NextTerminal
+            open={terminalOpen()}
+            onClose={() => setTerminalOpen(false)}
+          />
         </main>
 
-        <BottomConsole />
+        <NextDrawer
+          open={drawerOpen()}
+          wide={drawerWide()}
+          activeModule={activeModule()}
+          onSelectModule={(m) => {
+            setActiveModule(m);
+            setDrawerOpen(true);
+          }}
+          onToggleWide={() => setDrawerWide((v) => !v)}
+          onClose={() => setDrawerOpen(false)}
+        />
       </div>
 
-      <CommandPalette />
+      <NextPalette
+        onOpenModule={(m) => openModule(m)}
+        onToggleTerminal={() => setTerminalOpen((v) => !v)}
+      />
+
       <ControlSurface />
 
       <div class="toast-region" role="status" aria-live="polite" aria-atomic="true">
@@ -147,7 +180,7 @@ export const App: Component = () => {
                 <span>{t.message}</span>
                 <button
                   type="button"
-                  class="toast-close"
+                  class="ghost"
                   aria-label="Cerrar aviso"
                   onClick={() => appActions.dismissToast(t.id)}
                 >
