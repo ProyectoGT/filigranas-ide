@@ -37,7 +37,7 @@ impl Policy {
         Self { hosts, private: false, loopback: false, timeout: Duration::from_secs(20), max_response: 4 << 20 }
     }
 
-    /// Servidor elegido por el usuario (Dokploy, comprobaciones de salud).
+    /// Servidor elegido por el usuario (Coolify, comprobaciones de salud).
     pub const fn self_hosted() -> Self {
         Self { hosts: &[], private: true, loopback: true, timeout: Duration::from_secs(20), max_response: 4 << 20 }
     }

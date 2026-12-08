@@ -59,7 +59,7 @@ const fn op(id: &'static str, effect: Effect, needs_approval: bool) -> Operation
 static SANDBOX: [Operation; 1] = [op("sandbox.create", Effect::Mutation, false)];
 static QA: [Operation; 1] = [op("browser_qa.run", Effect::Read, false)];
 static GITHUB: [Operation; 1] = [op("github.ci", Effect::Read, false)];
-static DOKPLOY: [Operation; 1] = [op("dokploy.deploy_staging", Effect::Mutation, false)];
+static COOLIFY: [Operation; 1] = [op("coolify.deploy_staging", Effect::Mutation, false)];
 static CLOUDFLARE: [Operation; 2] = [op("cloudflare.apply_dns", Effect::Mutation, true), op("cloudflare.verify", Effect::Read, false)];
 
 struct World {
@@ -84,7 +84,7 @@ impl World {
         )).unwrap();
         crate::jev::orquestacion::fijar_modo(&conn, P, "on").unwrap();
         let mut fakes = BTreeMap::new();
-        for (id, ops) in [("sandbox", &SANDBOX[..]), ("browser_qa", &QA[..]), ("github", &GITHUB[..]), ("dokploy", &DOKPLOY[..]), ("cloudflare", &CLOUDFLARE[..])] {
+        for (id, ops) in [("sandbox", &SANDBOX[..]), ("browser_qa", &QA[..]), ("github", &GITHUB[..]), ("coolify", &COOLIFY[..]), ("cloudflare", &CLOUDFLARE[..])] {
             let fake: &'static Fake = Box::leak(Box::new(Fake {
                 id, ops, gate: Some("fixture"), execute: Default::default(), reconcile: Default::default(), calls: Default::default(), during: Default::default(),
             }));
@@ -99,8 +99,8 @@ impl World {
     fn sql(&self, sql: &str) { self.db.lock().unwrap().execute_batch(sql).unwrap(); }
     fn run(&self, operation: &str, head: Option<&str>) -> CmdResult<AutomationAction> {
         let (target, input) = match operation {
-            "dokploy.deploy_staging" => (
-                "dokploy:staging:app-h4".into(),
+            "coolify.deploy_staging" => (
+                "coolify:staging:app-h4".into(),
                 json!({ "environment": "staging", "appId": "app-h4" }),
             ),
             "cloudflare.apply_dns" => (
@@ -146,7 +146,7 @@ fn fails<T: std::fmt::Debug>(result: CmdResult<T>, code: &str) {
 #[test]
 fn full_journey_follows_the_recipe_and_waits_for_the_dns_approval() {
     let w = World::new();
-    fails(w.run("dokploy.deploy_staging", Some(HEAD)), "integration_step_pending");
+    fails(w.run("coolify.deploy_staging", Some(HEAD)), "integration_step_pending");
     assert_eq!(w.run("sandbox.create", None).unwrap().status, "succeeded");
     fails(w.run("browser_qa.run", Some(HEAD)), "integration_step_pending");
     w.build();
@@ -158,12 +158,12 @@ fn full_journey_follows_the_recipe_and_waits_for_the_dns_approval() {
     w.fakes["github"].reconcile.lock().unwrap().extend([Outcome::Running(json!({"run": 1})), Outcome::Succeeded(json!({"checks": "ok"}))]);
     let ci = w.run("github.ci", Some(HEAD)).unwrap();
     assert_eq!(ci.status, "running");
-    fails(w.run("dokploy.deploy_staging", Some(HEAD)), "integration_step_pending");
+    fails(w.run("coolify.deploy_staging", Some(HEAD)), "integration_step_pending");
     assert_eq!(w.resume(ci.id).unwrap().status, "running");
     assert_eq!(w.resume(ci.id).unwrap().status, "succeeded");
     assert_eq!((w.fakes["github"].count("execute"), w.fakes["github"].count("reconcile")), (1, 2));
 
-    assert_eq!(w.run("dokploy.deploy_staging", Some(HEAD)).unwrap().status, "succeeded");
+    assert_eq!(w.run("coolify.deploy_staging", Some(HEAD)).unwrap().status, "succeeded");
 
     // DNS: reservada hasta que el usuario aprueba; ni Jev ni una reanudación la saltan.
     let dns = w.run("cloudflare.apply_dns", Some(HEAD)).unwrap();
@@ -187,43 +187,43 @@ fn full_journey_follows_the_recipe_and_waits_for_the_dns_approval() {
     assert_eq!(w.statuses(), ["aislar=succeeded", "implementar=completed", "qa=succeeded", "ci=succeeded", "staging=succeeded", "dns=succeeded", "verificar=succeeded"]);
 
     // Un commit nuevo invalida lo comprobado para el anterior.
-    fails(w.run("dokploy.deploy_staging", Some(NEW_HEAD)), "integration_step_pending");
+    fails(w.run("coolify.deploy_staging", Some(NEW_HEAD)), "integration_step_pending");
 }
 
 #[test]
 fn uncertain_effects_are_reconciled_and_never_repeated() {
     let w = World::new();
     w.until_staging(HEAD);
-    let dokploy = w.fakes["dokploy"];
-    dokploy.execute.lock().unwrap().push_back(Outcome::Uncertain("sin respuesta en el plazo".into()));
-    let deploy = w.run("dokploy.deploy_staging", Some(HEAD)).unwrap();
+    let coolify = w.fakes["coolify"];
+    coolify.execute.lock().unwrap().push_back(Outcome::Uncertain("sin respuesta en el plazo".into()));
+    let deploy = w.run("coolify.deploy_staging", Some(HEAD)).unwrap();
     assert_eq!(deploy.status, "uncertain");
     // Pedirlo otra vez devuelve la misma acción; otro paso del Encargo queda bloqueado.
-    assert_eq!(w.run("dokploy.deploy_staging", Some(HEAD)).unwrap().id, deploy.id);
+    assert_eq!(w.run("coolify.deploy_staging", Some(HEAD)).unwrap().id, deploy.id);
     fails(w.run("browser_qa.run", Some(NEW_HEAD)), "automation_uncertain_pending");
     assert_eq!(w.resume(deploy.id).unwrap().status, "uncertain");
     // La pausa global impide actuar, no comprobar qué ocurrió.
     automation::set_global_paused(&w.db.lock().unwrap(), true).unwrap();
-    dokploy.reconcile.lock().unwrap().push_back(Outcome::Succeeded(json!({"deployment": "d1"})));
+    coolify.reconcile.lock().unwrap().push_back(Outcome::Succeeded(json!({"deployment": "d1"})));
     assert_eq!(w.resume(deploy.id).unwrap().status, "succeeded");
-    assert_eq!((dokploy.count("execute"), dokploy.count("reconcile")), (1, 2));
+    assert_eq!((coolify.count("execute"), coolify.count("reconcile")), (1, 2));
 }
 
 #[test]
 fn resume_after_a_crash_reconciles_started_work_and_runs_only_what_never_left() {
     let w = World::new();
     w.until_staging(HEAD);
-    let dokploy = w.fakes["dokploy"];
+    let coolify = w.fakes["coolify"];
     // Cierre durante la llamada: la fila quedó en `running` sin nada observado.
-    let deploy = w.run("dokploy.deploy_staging", Some(HEAD)).unwrap();
+    let deploy = w.run("coolify.deploy_staging", Some(HEAD)).unwrap();
     w.sql(&format!("UPDATE automation_actions SET status='running', observed=NULL WHERE id={}", deploy.id));
     assert_eq!(w.resume(deploy.id).unwrap().status, "uncertain");
-    assert_eq!(dokploy.count("execute"), 1);
+    assert_eq!(coolify.count("execute"), 1);
     // Cierre entre la reserva y el envío: es seguro ejecutarla, una sola vez.
     w.sql(&format!("UPDATE automation_actions SET status='reserved', observed=NULL WHERE id={}", deploy.id));
     assert_eq!(w.resume(deploy.id).unwrap().status, "succeeded");
     assert_eq!(w.resume(deploy.id).unwrap().status, "succeeded");
-    assert_eq!(dokploy.count("execute"), 2);
+    assert_eq!(coolify.count("execute"), 2);
 }
 
 #[test]
@@ -231,12 +231,12 @@ fn a_resume_during_the_call_does_not_reconcile_it() {
     let w = World::new();
     w.until_staging(HEAD);
     let caps = w.caps.clone();
-    *w.fakes["dokploy"].during.lock().unwrap() = Some(Box::new(move |ctx, _| {
+    *w.fakes["coolify"].during.lock().unwrap() = Some(Box::new(move |ctx, _| {
         let id = ctx.db(|c| c.query_row("SELECT max(id) FROM automation_actions", [], |r| r.get(0)).map_err(err)).unwrap();
         assert_eq!(resume(ctx, &caps, P, id).unwrap().status, "running");
     }));
-    assert_eq!(w.run("dokploy.deploy_staging", Some(HEAD)).unwrap().status, "succeeded");
-    assert_eq!(w.fakes["dokploy"].count("reconcile"), 0);
+    assert_eq!(w.run("coolify.deploy_staging", Some(HEAD)).unwrap().status, "succeeded");
+    assert_eq!(w.fakes["coolify"].count("reconcile"), 0);
 }
 
 #[test]
@@ -265,18 +265,18 @@ fn cancellation_stops_pending_steps_and_keeps_sent_effects_reconcilable() {
     let w = World::new();
     w.until_staging(HEAD);
     // Se cancela mientras el despliegue está en vuelo.
-    *w.fakes["dokploy"].during.lock().unwrap() = Some(Box::new(|ctx, call| cancel(ctx, call.project, call.encargo_id).unwrap()));
-    w.fakes["dokploy"].execute.lock().unwrap().push_back(Outcome::Running(json!({"deployment": "d1"})));
-    let deploy = w.run("dokploy.deploy_staging", Some(HEAD)).unwrap();
+    *w.fakes["coolify"].during.lock().unwrap() = Some(Box::new(|ctx, call| cancel(ctx, call.project, call.encargo_id).unwrap()));
+    w.fakes["coolify"].execute.lock().unwrap().push_back(Outcome::Running(json!({"deployment": "d1"})));
+    let deploy = w.run("coolify.deploy_staging", Some(HEAD)).unwrap();
     assert_eq!(deploy.status, "running");
     fails(w.run("cloudflare.apply_dns", Some(HEAD)), "encargo_not_admitted");
-    w.fakes["dokploy"].reconcile.lock().unwrap().push_back(Outcome::Succeeded(json!({"deployment": "d1"})));
+    w.fakes["coolify"].reconcile.lock().unwrap().push_back(Outcome::Succeeded(json!({"deployment": "d1"})));
     assert_eq!(w.resume(deploy.id).unwrap().status, "succeeded");
 
     // Una reserva a la espera de aprobación se cancela sin llegar al destino.
     let w = World::new();
     w.until_staging(HEAD);
-    w.run("dokploy.deploy_staging", Some(HEAD)).unwrap();
+    w.run("coolify.deploy_staging", Some(HEAD)).unwrap();
     let dns = w.run("cloudflare.apply_dns", Some(HEAD)).unwrap();
     cancel(&w.ctx(), P, w.encargo).unwrap();
     assert_eq!(w.resume(dns.id).unwrap().status, "cancelled");
@@ -288,7 +288,7 @@ fn cancellation_stops_pending_steps_and_keeps_sent_effects_reconcilable() {
 fn retries_are_bounded_per_operation_and_staging_keeps_its_own_limit() {
     let w = World::new();
     w.until_staging(HEAD);
-    for (operation, fake, limit) in [("dokploy.deploy_staging", "dokploy", 2), ("github.ci", "github", 4)] {
+    for (operation, fake, limit) in [("coolify.deploy_staging", "coolify", 2), ("github.ci", "github", 4)] {
         let used = w.fakes[fake].count("execute");
         for _ in used..limit {
             w.fakes[fake].execute.lock().unwrap().push_back(Outcome::Failed("rechazado".into()));
@@ -350,7 +350,7 @@ fn kill_switch_stops_every_capability_even_if_one_fails_panics_or_hangs() {
     let fake = |id| -> &'static Fake {
         Box::leak(Box::new(Fake { id, ops: &[], gate: None, execute: Default::default(), reconcile: Default::default(), calls: Default::default(), during: Default::default() }))
     };
-    let fakes: Vec<&'static Fake> = ["sandbox", "remote", "browser_qa", "github", "dokploy", "cloudflare"].into_iter().map(fake).collect();
+    let fakes: Vec<&'static Fake> = ["sandbox", "remote", "browser_qa", "github", "coolify", "cloudflare"].into_iter().map(fake).collect();
     let started = Instant::now();
     let results = stop(fakes.iter().map(|f| *f as &'static dyn ExternalCapability).collect(), Duration::from_millis(700), |cap| {
         let db = Mutex::new(Connection::open_in_memory().unwrap());
@@ -359,14 +359,14 @@ fn kill_switch_stops_every_capability_even_if_one_fails_panics_or_hangs() {
     assert!(started.elapsed() < Duration::from_secs(3));
     assert!(fakes.iter().all(|f| f.count("stop") == 1));
     let ok: Vec<_> = results.iter().filter(|r| r.error.is_none()).map(|r| r.id).collect();
-    assert_eq!(ok, ["sandbox", "dokploy", "cloudflare"]);
+    assert_eq!(ok, ["sandbox", "coolify", "cloudflare"]);
 }
 
 #[test]
 fn review_approve_and_dispatch_reject_incomplete_unclassified_or_mutated_plans() {
     let w = World::new();
     w.until_staging(HEAD);
-    assert_eq!(w.run("dokploy.deploy_staging", Some(HEAD)).unwrap().status, "succeeded");
+    assert_eq!(w.run("coolify.deploy_staging", Some(HEAD)).unwrap().status, "succeeded");
 
     // 1. Plan DNS vacío (`intent_json = {}`) -> review y approve rechazados.
     let empty_dns = request(&w.ctx(), &w.caps, P, Proposal {

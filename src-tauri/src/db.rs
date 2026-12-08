@@ -204,7 +204,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
             crate::handoff_tx::migrate(&tx)?;
             crate::cross_review::migrate(&tx)?;
             crate::remote_pairing::migrate(&tx)?;
-            crate::dokploy::migrate(&tx)?;
+            crate::coolify::migrate(&tx)?;
             crate::cloudflare::migrate(&tx)?;
             crate::writer_lease::migrate(&tx)?;
             crate::work::migrate_multi_workspace(&tx)?;
@@ -554,7 +554,7 @@ fn migrate_schema(conn: &Connection) -> rusqlite::Result<()> {
     crate::handoff_tx::migrate(conn)?;
     crate::cross_review::migrate(conn)?;
     crate::remote_pairing::migrate(conn)?;
-    crate::dokploy::migrate(conn)?;
+    crate::coolify::migrate(conn)?;
     crate::cloudflare::migrate(conn)?;
     crate::writer_lease::migrate(conn)?;
     crate::engineering::migrate(conn)?;
@@ -1291,14 +1291,14 @@ mod schema_tests {
         let f = Fixture::new();
         let conn = open(&f.db()).unwrap();
         // Simula un perfil v8 intermedio: conserva `user_version = 8`, pero sin las tablas y
-        // columnas de Sandboxes, Dokploy y Remote, y con la marca anterior a Remote.
+        // columnas de Sandboxes, Coolify y Remote, y con la marca anterior a Remote.
         conn.execute_batch(
             "DROP TABLE sandbox_ownership;
-             ALTER TABLE dokploy_deployments DROP COLUMN terminal_detected_at;
+             ALTER TABLE coolify_deployments DROP COLUMN terminal_detected_at;
              DROP INDEX remote_command_client_key;
              ALTER TABLE remote_command_queue DROP COLUMN client_key;
              DROP TABLE remote_hosts;
-             UPDATE settings SET value = 'v8-h4:automation,sandbox-v2,browser_qa,dokploy,cloudflare,studio'
+             UPDATE settings SET value = 'v8-h4:automation,sandbox-v2,browser_qa,coolify,cloudflare,studio'
                WHERE key = 'db.h4_schema_rev';",
         )
         .unwrap();
@@ -1321,21 +1321,21 @@ mod schema_tests {
             .unwrap();
         let has_terminal_detected_at: bool = completed
             .query_row(
-                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('dokploy_deployments') WHERE name='terminal_detected_at')",
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info('coolify_deployments') WHERE name='terminal_detected_at')",
                 [],
                 |r| r.get(0),
             )
             .unwrap();
         completed.prepare("SELECT host_id, (SELECT client_key FROM remote_command_queue) FROM remote_hosts").expect("el esquema de Remote debe completarse");
         assert!(has_sandbox_ownership, "sandbox_ownership debe completarse");
-        assert!(has_terminal_detected_at, "dokploy_deployments.terminal_detected_at debe completarse");
+        assert!(has_terminal_detected_at, "coolify_deployments.terminal_detected_at debe completarse");
 
         // Todas las integraciones registradas deben confirmar revoke_and_stop sin errores de esquema.
         let db_mutex = std::sync::Mutex::new(completed);
         let ctx = crate::integrations::Context::new(&db_mutex, None);
         let caps: Vec<_> = crate::integrations::registry().collect();
         let ids: Vec<_> = caps.iter().map(|cap| cap.id()).collect();
-        assert_eq!(ids, ["sandbox", "remote", "browser_qa", "github", "dokploy", "cloudflare"], "la parada global cubre las seis");
+        assert_eq!(ids, ["sandbox", "remote", "browser_qa", "github", "coolify", "cloudflare"], "la parada global cubre las seis");
         for cap in caps {
             let res = cap.revoke_and_stop(&ctx, "verificación esquema v8");
             assert!(res.is_ok(), "revoke_and_stop falló en {}: {:?}", cap.id(), res);

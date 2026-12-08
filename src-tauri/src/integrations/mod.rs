@@ -69,7 +69,7 @@ pub enum Effect {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Operation {
-    /// `<integración>.<verbo>`, por ejemplo `dokploy.deploy_staging`.
+    /// `<integración>.<verbo>`, por ejemplo `coolify.deploy_staging`.
     pub id: &'static str,
     pub effect: Effect,
     /// Exige una aprobación humana de un solo uso además de la admisión.
@@ -141,7 +141,7 @@ pub struct StopReport {
 
 pub trait ExternalCapability: Sync {
     /// Coincide con `provider` en `automation_actions`: `sandbox`, `remote`, `browser_qa`,
-    /// `github`, `dokploy` o `cloudflare`.
+    /// `github`, `coolify` o `cloudflare`.
     fn id(&self) -> &'static str;
 
     /// Comprobación de solo lectura y acotada en el tiempo.
@@ -153,7 +153,7 @@ pub trait ExternalCapability: Sync {
     /// Debe ser idempotente, no hacer mutaciones remotas y no borrar credenciales.
     fn revoke_and_stop(&self, ctx: &Context, reason: &str) -> CmdResult<StopReport>;
 
-    /// Evidencia de la puerta de seguridad superada (por ejemplo, `docs/transformacion/h4/dokploy.md`).
+    /// Evidencia de la puerta de seguridad superada (por ejemplo, `docs/transformacion/h4/coolify.md`).
     /// `None` mantiene la capacidad deshabilitada para Jev; solo H4.0 lo cambia al integrar.
     fn jev_gate(&self) -> Option<&'static str> {
         None
@@ -181,8 +181,8 @@ pub fn registry() -> impl Iterator<Item = &'static dyn ExternalCapability> {
         Some(&crate::browser::qa_runtime::CAPABILITY),
         // H4.4 github
         Some(&crate::delivery::CAPABILITY),
-        // H4.5 dokploy
-        Some(&crate::dokploy::CAPABILITY),
+        // H4.5 coolify
+        Some(&crate::coolify::CAPABILITY),
         // H4.6 cloudflare
         Some(&crate::cloudflare::CAPABILITY),
     ];
