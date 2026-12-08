@@ -373,6 +373,15 @@ mockIPC(
       case 'automation_reserve':
       case 'automation_reconcile':
         throw new Error('automation_not_persisted_in_simulation');
+      case 'integrations_status':
+      case 'integrations_journey':
+        return [];
+      case 'integrations_set_jev':
+      case 'integrations_review':
+      case 'integrations_approve':
+      case 'integrations_resume':
+      case 'integrations_cancel':
+        throw new Error('integrations_not_available_in_simulation');
       case 'studio_artifact_list':
       case 'studio_artifact_comment_list':
         return [];

@@ -16,6 +16,23 @@ Base: `origin/main @ a83bb8a`. Integración: `sesion/transformacion-h4`. Para H4
 
 Las rutas Rust son relativas a `src-tauri/src/`. Contraluz VI (PR #148) conserva `src/app/**` y `src/styles/**`: H4 no los toca hasta que esa PR termine.
 
+## Consolidación (decisión del usuario, 2026-12-08)
+
+El usuario encarga la consolidación integral de H4 e incorpora Studio y la interfaz de control. Este apartado prevalece sobre la tabla anterior.
+
+| Sesión | Rama | Archivos propios |
+|---|---|---|
+| H4.7 Auditoría e integración | `sesion/transformacion-h4` (única que escribe en ella) | Los de H4.0: `integrations/*`, `db.rs`, `admission.rs`, `automation.rs`, `capabilities.rs`, `jev/*`; `H4_DOCUMENTO_MAESTRO.md` y matriz |
+| H4.8 Studio | `sesion/h4-studio` | `design.rs`, `design_components.rs`, `studio_artifacts.rs`, `designCanvasModel.ts` |
+| H4.9 Interfaz de control | `sesion/h4-control-ui` | Archivos nuevos en `src/app/control/`; montaje mínimo en `App.tsx`, `Rail.tsx` o `Titlebar.tsx` |
+| H4.10 Certificación y migración v8 | `sesion/h4-certificacion` | `docs/transformacion/h4/CERTIFICACION_REAL.md`, `docs/transformacion/h4/migracion-v8.md`, pruebas nuevas de migración |
+
+- H4.0 queda como consulta y deja de escribir. H4.1 a H4.6 conservan sus archivos.
+- Los demás archivos de `src/app/**` y `src/styles/**` siguen reservados a Contraluz (PR #148).
+- H4.7 puede integrar en `sesion/transformacion-h4` cada PR auditada y con CI verde. Nadie fusiona en `main`.
+- Orden previsto, que H4.7 ajusta según dependencias: #149 Dokploy, #150 GitHub, #151 Remote, Cloudflare (después de Dokploy), Sandboxes, Browser QA, Studio, Interfaz, Certificación.
+- Los procesos se cierran por PID propio, nunca por nombre: los binarios de prueba se llaman igual en todos los worktrees.
+
 ## Archivos compartidos
 
 - `integrations/`: H4.0 publica primero en la rama de integración el contrato `ExternalCapability` (`health_check`, `capabilities`, `revoke_and_stop`), el cliente HTTP (reqwest + rustls, anti-SSRF con DNS fijado, sin redirecciones, respuesta acotada) y los secretos en el llavero del sistema. Las demás sesiones lo incorporan con `git merge origin/sesion/transformacion-h4`; no crean otro.
@@ -33,9 +50,17 @@ Las rutas Rust son relativas a `src-tauri/src/`. Contraluz VI (PR #148) conserva
 
 `sbx` no está instalado y Docker Desktop está parado.
 
-## Fuera del encargo
+## Tareas pendientes de Bilal
 
-Studio (`HALL-143`, `HALL-158`) figura en `G-H4` del Plan Maestro, pero no entre las seis integraciones encargadas. Queda pendiente y `G-H4` no puede declararse superado sin él.
+### Dokploy: entorno de staging y prueba real
+
+El código está en la PR #149, probado solo contra un servidor simulado. Sin esta prueba no se puede cerrar `G-H4`.
+
+- [ ] Disponer de una instancia Dokploy accesible por HTTPS con certificado válido.
+- [ ] Crear en ella un proyecto de ensayo con una aplicación de prueba, separado de producción y sin datos reales.
+- [ ] Generar una API key para esa instancia y guardarla desde Filigranas en el llavero. No va en Git, en PR ni en chats.
+- [ ] Ejecutar `T67`–`T74`: despliegue, health check, logs, variables de entorno y rollback.
+- [ ] Anotar los resultados en `docs/transformacion/h4/dokploy.md`.
 
 ## Acuerdos y peticiones
 
@@ -62,6 +87,7 @@ http::send(&Policy, Request) -> Result<Response, HttpError>       // HttpError: 
 Policy::public(&["api.cloudflare.com"]) / Policy::self_hosted()   // campos públicos: timeout, max_response…
 Request::get(url) / post(url) / new(Method::PUT, url) .bearer(&secret) .secret_header("x-api-key", &secret) .header(..) .json(&v) .body(tipo, bytes)
 Response { status, headers, body } .verdict() -> Accepted | Rejected | Uncertain, .json(), .header("retry-after")
+http::pinned_addresses(url, &Policy) -> Result<Vec<SocketAddr>, HttpError> // conexión propia sin segunda resolución
 http::validate_url(url, &Policy)                                  // al guardar un vínculo
 
 // secrets.rs: elemento «Filigranas IDE/<integración>/<nombre>» del llavero
@@ -76,6 +102,12 @@ Secret::new(&str) -> CmdResult<Secret>                            // ASCII visib
 - Los secretos van por destino: `secrets::read("cloudflare", connection_id)`.
 - `reconcile` devuelve `Failed` solo si el destino confirma que el efecto no existe ni puede aparecer después; ante la duda, `Uncertain`.
 - Una mutación con `HttpError::Uncertain` o `Verdict::Uncertain` devuelve `Outcome::Uncertain`; `Blocked` y `NotSent` devuelven `Outcome::Failed`.
+
+### Una sola reserva por efecto externo
+
+- Entrada por Jev o el recorrido (`execute`): reserva el dispatcher y pasa `Invocation::action_id`. El módulo no llama a `reserve_action` ni a `reconcile_action`. Antes del efecto ejecuta `ctx.db(|conn| call.check_reservation(conn))?`, que exige la acción en curso con el mismo proyecto, encargo, operación, destino, SHA y datos (`input`, donde va el id del plan), sin pausa, cancelación ni revocación. Si falla, devuelve `Outcome::Failed`.
+- Entrada manual por IPC: el módulo reserva con `automation::reserve_action`.
+- Quien reserva, reconcilia. Se aplica a las seis integraciones; QA y sandbox solo si su ejecución reserva en `automation`.
 
 ### Sandbox y lanzamiento (H4.0 ↔ H4.1)
 
