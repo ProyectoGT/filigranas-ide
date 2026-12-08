@@ -24,6 +24,7 @@ import {
   updateCheck,
   type BrainEntry,
   type BrainInference,
+  type BrainLink,
   type ContextManifestRecord,
   type DesignScreen,
   type DockerContainer,
@@ -209,11 +210,16 @@ export interface AppState {
   // Actividad / Flow
   tasks: Task[];
   plans: TaskPlan[];
+  actividadReading: 'trabajo' | 'cambios';
+  actividadFilter: 'all' | 'pending' | 'in_progress' | 'done';
 
   // Brain
   brainEntries: BrainEntry[];
   brainInferences: BrainInference[];
+  brainLinks: BrainLink[];
   brainQuery: string;
+  brainFilterType: 'Todos' | 'Decisión' | 'Nota' | 'Referencia' | 'Artefacto';
+  brainFilterState: 'Vigentes' | 'Propuestas' | 'Sustituidas' | 'Archivadas' | 'Todas';
 
   // Ajustes / Proveedores / Servicios / Docker / Entorno
   providersHealth: ProviderHealth[];
@@ -330,10 +336,15 @@ function createInitialState(): AppState {
 
     tasks: [],
     plans: [],
+    actividadReading: 'trabajo',
+    actividadFilter: 'all',
 
     brainEntries: [],
     brainInferences: [],
+    brainLinks: [],
     brainQuery: '',
+    brainFilterType: 'Todos',
+    brainFilterState: 'Vigentes',
 
     providersHealth: [],
     localServices: [],
@@ -992,6 +1003,7 @@ export const appActions = {
       flowRes,
       brainRes,
       infRes,
+      brainLinksRes,
       filesRes,
       svcRes,
       dockerRes,
@@ -1007,6 +1019,7 @@ export const appActions = {
       safeIpc(() => tasks.flow(projectPath)),
       safeIpc(() => brain.search(projectPath, appState.brainQuery, null)),
       safeIpc(() => brain.inferences(projectPath)),
+      safeIpc(() => brain.memoryLinks(projectPath)),
       safeIpc(() => api.listDir(projectPath)),
       safeIpc(() => localServices.list(projectPath, null)),
       safeIpc(() => dockerContainers.list(projectPath)),
@@ -1042,6 +1055,7 @@ export const appActions = {
       }
       if (brainRes.ok) setAppState('brainEntries', brainRes.data);
       if (infRes.ok) setAppState('brainInferences', infRes.data);
+      if (brainLinksRes.ok) setAppState('brainLinks', brainLinksRes.data);
       if (filesRes.ok) setAppState('workspaceFiles', filesRes.data);
       if (svcRes.ok) setAppState('localServices', svcRes.data);
       if (dockerRes.ok) {
@@ -1272,6 +1286,22 @@ export const appActions = {
 
   setBrainView(view: BrainViewMode) {
     setAppState('brainView', view);
+  },
+
+  setBrainFilterType(t: AppState['brainFilterType']) {
+    setAppState('brainFilterType', t);
+  },
+
+  setBrainFilterState(s: AppState['brainFilterState']) {
+    setAppState('brainFilterState', s);
+  },
+
+  setActividadReading(r: AppState['actividadReading']) {
+    setAppState('actividadReading', r);
+  },
+
+  setActividadFilter(f: AppState['actividadFilter']) {
+    setAppState('actividadFilter', f);
   },
 
   setSettingsCat(cat: SettingsCatId, highlight: string | null = null) {

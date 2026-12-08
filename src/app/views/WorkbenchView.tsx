@@ -169,98 +169,144 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
     appActions.setDraft(sid, next);
   };
 
+  const contextRatio = createMemo<number | null>(() => {
+    const sup = appState.h3Supervision;
+    if (!sup) return null;
+    if (sup.budget.maxBudgetCents && sup.budget.maxBudgetCents > 0) {
+      return Math.max(0, Math.min(1, sup.budget.spentCents / sup.budget.maxBudgetCents));
+    }
+    return null;
+  });
+
+  const renderBobina = () => {
+    const ratio = contextRatio();
+    const unknown = ratio === null;
+    const f = unknown ? 0 : ratio;
+    const n = 7;
+    const on = Math.round(f * n);
+    const pctLabel = unknown ? '—' : `${Math.round(f * 100)} %`;
+    return (
+      <span
+        class="bobina"
+        title={unknown ? 'Contexto · No disponible' : `Contexto · ${pctLabel}`}
+        aria-label={unknown ? 'Contexto: no disponible' : `Contexto: ${pctLabel}`}
+      >
+        <svg viewBox="0 0 20 16" aria-hidden="true">
+          <path d="M2 2.2v11.6M18 2.2v11.6" class="flange" />
+          <For each={[0, 1, 2, 3, 4, 5, 6]}>
+            {(i) => (
+              <path
+                d={`M${(4.2 + i * 1.9).toFixed(1)} 3.4l-1.3 9.2`}
+                class={unknown ? 't-unk' : i < on ? 't-on' : 't-off'}
+              />
+            )}
+          </For>
+        </svg>
+        <span class="pct mono">{pctLabel}</span>
+      </span>
+    );
+  };
+
+  const isMultiPane = () => appState.chatLayout.root.kind === 'split';
+  const activeProjectName = () =>
+    appState.projects.find((p) => p.path === appState.activeProject)?.name ?? 'proyecto';
+
   return (
     <div
       class={`chat-pane ${isActive() ? 'active' : ''}`}
       data-chat-panel={props.paneKey}
       onMouseDown={() => appActions.setActivePane(props.paneKey)}
     >
-      <div class="pane-head">
-        <div class="pane-title">
-          <span class={`led ${isStreaming() ? 'run' : perms().length > 0 ? 'dec' : 'ok'}`} />
-          <strong>{session()?.name ?? (props.sessionId ? `Sesión #${props.sessionId}` : 'Panel vacío')}</strong>
-          <Show when={session()?.engine}>
-            <span class="mono badge">{session()?.engine}</span>
-          </Show>
-        </div>
-        <div class="pane-actions">
-          <Show when={props.sessionId}>
-            {(sid) => (
-              <>
-                <button
-                  type="button"
-                  class="tb-btn"
-                  title="Modelo de sesión (/modelo)"
-                  onClick={() => {
-                    setPermPickerOpen(false);
-                    setModelPickerOpen((v) => !v);
-                  }}
-                >
-                  <span class="mono">{appState.modelBySession[sid()] ?? 'modelo'}</span>
-                </button>
-                <button
-                  type="button"
-                  class="tb-btn"
-                  title="Permisos de sesión (/permisos)"
-                  onClick={() => {
-                    setModelPickerOpen(false);
-                    setPermPickerOpen((v) => !v);
-                  }}
-                >
-                  <span class="mono">{appState.permModeBySession[sid()] ?? 'ask'}</span>
-                </button>
-                <button
-                  type="button"
-                  class="icon-btn"
-                  title="Crear subsesión"
-                  aria-label="Crear subsesión"
-                  onClick={() => void appActions.createSubsession(sid(), session()?.engine ?? 'claude')}
-                >
-                  <Icon name="plus" size={13} />
-                </button>
-                <button
-                  type="button"
-                  class="icon-btn"
-                  title="Pausar sesión"
-                  aria-label="Pausar sesión"
-                  onClick={() => void appActions.pauseSession(sid())}
-                >
-                  <Icon name="stop" size={13} />
-                </button>
-              </>
-            )}
-          </Show>
-          <button
-            type="button"
-            class="icon-btn"
-            title="Dividir horizontalmente"
-            aria-label="Dividir panel horizontalmente"
-            onClick={() => appActions.splitActivePane('row', null)}
-          >
-            <Icon name="splitRow" size={14} />
-          </button>
-          <button
-            type="button"
-            class="icon-btn"
-            title="Dividir verticalmente"
-            aria-label="Dividir panel verticalmente"
-            onClick={() => appActions.splitActivePane('column', null)}
-          >
-            <Icon name="splitCol" size={14} />
-          </button>
-          <Show when={props.paneKey !== 'main'}>
+      <Show
+        when={isMultiPane()}
+        fallback={
+          <div class="pane-corner" aria-label="Acciones del panel">
+            <Show when={props.sessionId}>
+              {(sid) => (
+                <>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    title="Crear subsesión"
+                    aria-label="Crear subsesión"
+                    onClick={() => void appActions.createSubsession(sid(), session()?.engine ?? 'claude')}
+                  >
+                    <Icon name="plus" size={13} />
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    title="Pausar sesión"
+                    aria-label="Pausar sesión"
+                    onClick={() => void appActions.pauseSession(sid())}
+                  >
+                    <Icon name="stop" size={13} />
+                  </button>
+                </>
+              )}
+            </Show>
             <button
               type="button"
               class="icon-btn"
-              title="Cerrar panel"
-              aria-label="Cerrar panel"
-              onClick={() => appActions.closePane(props.paneKey)}
+              title="Dividir horizontalmente"
+              aria-label="Dividir panel horizontalmente"
+              onClick={() => appActions.splitActivePane('row', null)}
             >
-              <Icon name="close" size={14} />
+              <Icon name="splitRow" size={13} />
             </button>
-          </Show>
+            <button
+              type="button"
+              class="icon-btn"
+              title="Dividir verticalmente"
+              aria-label="Dividir panel verticalmente"
+              onClick={() => appActions.splitActivePane('column', null)}
+            >
+              <Icon name="splitCol" size={13} />
+            </button>
+          </div>
+        }
+      >
+        <div class="pane-head">
+          <div class="pane-title">
+            <span class={`led ${isStreaming() ? 'run' : perms().length > 0 ? 'dec' : 'ok'}`} />
+            <Show when={session()?.engine}>
+              {(eng) => <ProviderLogo provider={eng()} size={13} />}
+            </Show>
+            <strong>{session()?.name ?? (props.sessionId ? `Sesión #${props.sessionId}` : 'Panel vacío')}</strong>
+          </div>
+          <div class="pane-actions">
+            <button
+              type="button"
+              class="icon-btn"
+              title="Dividir horizontalmente"
+              aria-label="Dividir panel horizontalmente"
+              onClick={() => appActions.splitActivePane('row', null)}
+            >
+              <Icon name="splitRow" size={14} />
+            </button>
+            <button
+              type="button"
+              class="icon-btn"
+              title="Dividir verticalmente"
+              aria-label="Dividir panel verticalmente"
+              onClick={() => appActions.splitActivePane('column', null)}
+            >
+              <Icon name="splitCol" size={14} />
+            </button>
+            <Show when={props.paneKey !== 'main'}>
+              <button
+                type="button"
+                class="icon-btn"
+                title="Cerrar panel"
+                aria-label="Cerrar panel"
+                onClick={() => appActions.closePane(props.paneKey)}
+              >
+                <Icon name="close" size={14} />
+              </button>
+            </Show>
+          </div>
         </div>
-      </div>
+      </Show>
 
       <Show
         when={props.sessionId}
@@ -284,19 +330,41 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
               class="pane-scroll"
               onScroll={(e) => appActions.setScrollPosition(sid(), e.currentTarget.scrollTop)}
             >
-              <Show
-                when={turns().length > 0}
-                fallback={
-                  <div class="pane-welcome">
-                    <h2>¿En qué trabajamos hoy?</h2>
-                    <p class="muted">
-                      Escribe una instrucción, usa <kbd class="kbd">/</kbd> para comandos o arrastra imágenes al compositor.
-                    </p>
+              <div class="doc">
+                <header class="sess-head">
+                  <div class="sess-head-main">
+                    <h1>
+                      {session()?.name ?? `Sesión #${sid()}`}
+                      <span class="sess-num mono"> #{sid()}</span>
+                    </h1>
+                    <div class="sub">
+                      <ProviderLogo provider={session()?.engine ?? 'claude'} size={13} />
+                      <span class="mono">{session()?.engine ?? 'claude'}</span>
+                      <span>·</span>
+                      <span class="mono">{appState.modelBySession[sid()] ?? 'default'}</span>
+                      <span>·</span>
+                      <span class="mono">{appState.permModeBySession[sid()] ?? 'ask'}</span>
+                      <Show when={appState.gitStatus?.branch}>
+                        <span>·</span>
+                        <span class="mono">{appState.gitStatus?.branch}</span>
+                      </Show>
+                    </div>
                   </div>
-                }
-              >
-                <StreamTurnList turns={turns()} />
-              </Show>
+                </header>
+
+                <Show
+                  when={turns().length > 0}
+                  fallback={
+                    <div class="pane-welcome">
+                      <h2>¿En qué trabajamos hoy?</h2>
+                      <p class="muted">
+                        Escribe una instrucción, usa <kbd class="kbd">/</kbd> para comandos, <kbd class="kbd">@</kbd> para referenciar archivos o Brain, o arrastra imágenes al compositor.
+                      </p>
+                    </div>
+                  }
+                >
+                  <StreamTurnList turns={turns()} />
+                </Show>
 
               {/* Tarjetas de permisos por sesión */}
               <Show when={perms().length > 0}>
@@ -352,6 +420,7 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
                   </For>
                 </div>
               </Show>
+              </div>
             </div>
 
             {/* Cola de mensajes pendientes (editar, reordenar, cancelar) */}
@@ -432,6 +501,10 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
 
             {/* Compositor multimodal */}
             <div class="composer-wrap" id={isActive() ? 'composer-box' : undefined}>
+              <div class="ctx-line mono">
+                {activeProjectName()}
+                {appState.gitStatus?.branch ? ` / ${appState.gitStatus.branch}` : ''}
+              </div>
               <Show when={modelPickerOpen()}>
                 <div class="slash-menu" role="dialog" aria-label="Selector de modelo de sesión">
                   <div class="card-head">
@@ -644,6 +717,8 @@ const ChatPaneView: Component<{ paneKey: string; sessionId: string | null }> = (
 
                   <div class="grow" />
 
+                  {renderBobina()}
+
                   <div class={`grille ${isStreaming() ? 'live' : ''}`} aria-hidden="true">
                     <i /><i /><i /><i /><i />
                     <i /><i /><i /><i /><i />
@@ -795,6 +870,7 @@ const CorrederaDrawer: Component = () => {
   const [studioViewport, setStudioViewport] = createSignal<'1440×900' | '960×700' | '390×844'>('1440×900');
   const [studioRegion, setStudioRegion] = createSignal<{ x: number; y: number; w: number; h: number } | null>(null);
   const [studioBrief, setStudioBrief] = createSignal('');
+  const [selectedScreenId, setSelectedScreenId] = createSignal<number | null>(null);
   let dragOrigin: { x: number; y: number } | null = null;
 
   const tabs: { id: Exclude<CorrederaTab, 'closed'>; label: string; icon: IconName }[] = [
@@ -1050,8 +1126,17 @@ const CorrederaDrawer: Component = () => {
 
           <Show when={studioRegion()}>
             {(reg) => (
-              <div class="mono muted">
-                Región marcada: x={reg().x}, y={reg().y}, {reg().w}×{reg().h}px
+              <div class="row-actions" style={{ 'justify-content': 'space-between', 'align-items': 'center' }}>
+                <span class="mono muted" style={{ 'font-size': '11px' }}>
+                  Región: x={reg().x}, y={reg().y} · {reg().w}×{reg().h}px
+                </span>
+                <button
+                  type="button"
+                  class="btn-link"
+                  onClick={() => setStudioRegion(null)}
+                >
+                  Limpiar región
+                </button>
               </div>
             )}
           </Show>
@@ -1090,10 +1175,17 @@ const CorrederaDrawer: Component = () => {
               <div class="card-kicker mono">PANTALLAS REGISTRADAS ({appState.studioScreens.length})</div>
               <For each={appState.studioScreens}>
                 {(scr) => (
-                  <div class="card">
-                    <strong>{scr.name}</strong>
-                    <p class="mono muted">{scr.url}</p>
-                  </div>
+                  <button
+                    type="button"
+                    class={`krow ${selectedScreenId() === scr.id ? 'sel' : ''}`}
+                    onClick={() => setSelectedScreenId(scr.id)}
+                  >
+                    <Icon name="studio" size={14} />
+                    <span class="krow-main">
+                      <span class="tt">{scr.name}</span>
+                      <span class="sb mono">{scr.url}</span>
+                    </span>
+                  </button>
                 )}
               </For>
             </div>

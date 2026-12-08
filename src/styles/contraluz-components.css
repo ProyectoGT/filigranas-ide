@@ -2911,3 +2911,1154 @@ svg.telar {
 :root[data-tempo="instrumental"] .win-light {
   animation: none;
 }
+
+
+/* ═══════════════════════════════════════════════════════════════════════════
+   RECUPERACIÓN FIEL CONTRALUZ VI · WORKSPACE & BRAIN (contraluz.css + evolucion3.css)
+   0 !important — hoja editorial .kdoc.paper, .krow, .blinea LCD oscuro + .amp,
+   Bobina SVG en compositor, .sess-head editorial y .gnode/.gedge Atlas.
+   ═══════════════════════════════════════════════════════════════════════════ */
+
+/* ═══ Brain Contraluz VI ═══ */
+.brain-v6 {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.brain-v6 .bl-bar.in {
+  padding: 10px 16px 6px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex: none;
+}
+
+.brain-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px 10px;
+  border-bottom: 1px solid var(--hair-soft);
+  flex: none;
+}
+
+.brain-search input {
+  flex: 1;
+  height: 30px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--recess);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08), inset 0 0 0 1px var(--hair-soft);
+  color: var(--t1);
+  padding: 0 10px;
+  font-size: 13px;
+  min-width: 0;
+}
+
+.brain-search input:focus {
+  outline: none;
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--t2);
+}
+
+.brain-split {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(280px, 44%) minmax(0, 1fr);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.brain-list-pane {
+  overflow-y: auto;
+  padding: 8px 10px 24px;
+  background: var(--recess);
+  box-shadow: inset -1px 0 0 var(--hair-soft);
+}
+
+.brain-list-pane.atlas-mode {
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+}
+
+.brain-detail-pane {
+  overflow-y: auto;
+  padding: 18px 24px 40px;
+  background: var(--content);
+}
+
+.krow {
+  position: relative;
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 48px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 7px;
+  background: none;
+  color: var(--t1);
+  text-align: left;
+  width: 100%;
+  cursor: pointer;
+  transition: background 120ms;
+}
+
+.krow:hover {
+  background: color-mix(in srgb, var(--selected) 60%, transparent);
+}
+
+.krow.sel {
+  background: var(--selected);
+  box-shadow: inset 0 1px 0 var(--edge);
+}
+
+.krow.sel::before {
+  content: "";
+  position: absolute;
+  left: -4px;
+  top: 7px;
+  bottom: 7px;
+  width: 2px;
+  background: var(--t1);
+}
+
+.krow .tt {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.krow .sb {
+  display: block;
+  font-size: 11px;
+  color: var(--t3);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.kdoc.paper {
+  position: relative;
+  padding: 24px 28px 36px;
+  max-width: 680px;
+  border-radius: 10px;
+  background: var(--paper);
+  box-shadow:
+    inset 0 1px 0 var(--edge),
+    0 0 0 1px var(--hair-soft),
+    var(--contact);
+}
+
+.kdoc .fold-big {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 20px;
+  height: 20px;
+  background: linear-gradient(225deg, var(--content) 50%, var(--hair) 50%, var(--selected));
+  border-bottom-left-radius: 4px;
+}
+
+.kdoc .ktype {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--t3);
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.kdoc h1 {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: 26px;
+  line-height: 1.24;
+  margin: 8px 0 14px;
+  color: var(--t1);
+}
+
+.kdoc .body {
+  font-size: 14.5px;
+  line-height: 1.6;
+  color: var(--t1);
+  white-space: pre-wrap;
+}
+
+.prov {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  gap: 6px 12px;
+  font-size: 12px;
+  border-top: 1px dashed var(--hair);
+  padding-top: 12px;
+  margin-top: 18px;
+}
+
+.prov dt {
+  color: var(--t3);
+  font-family: var(--mono);
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+
+.prov dd {
+  margin: 0;
+  color: var(--t2);
+}
+
+/* Brain · Atlas pill nodes */
+.gnode {
+  cursor: pointer;
+}
+.gnode rect {
+  fill: var(--paper);
+  stroke: var(--hair-strong);
+  stroke-width: 1;
+}
+.gnode.sel rect {
+  fill: var(--selected);
+  stroke: var(--t1);
+  stroke-width: 1.4;
+}
+.gnode text {
+  fill: var(--t1);
+  font: 500 11px/1 var(--sans);
+}
+.gedge {
+  stroke: var(--hair-strong);
+  stroke-width: 1;
+  opacity: 0.55;
+}
+
+/* Brain · Línea de ingeniería (evolucion3.css §11: LCD oscuro + .bl-detail .amp) */
+.blinea {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 14px;
+  padding: 10px 16px 18px;
+  overflow: auto;
+  align-content: start;
+}
+
+.bl-wrap {
+  min-width: 0;
+  border-radius: 9px;
+  background: var(--lcd-bg, #181715);
+  padding: 12px 8px;
+  box-shadow: inset 0 2px 6px rgba(0, 0, 0, 0.5), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+}
+
+.bl-wrap .bl-svg {
+  width: 100%;
+  height: auto;
+  display: block;
+  background: transparent;
+  border: 0;
+}
+
+.bl-lane {
+  fill: rgba(237, 231, 214, 0.45);
+  font: 600 8.5px/1 var(--mono);
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+.bl-ll {
+  stroke: rgba(237, 231, 214, 0.09);
+}
+
+.bl-e {
+  fill: none;
+  stroke: rgba(237, 231, 214, 0.26);
+  stroke-width: 1.1;
+}
+
+.bl-n {
+  cursor: pointer;
+}
+
+.bl-n circle {
+  fill: #0b0b0c;
+  stroke: #ede7d6;
+  stroke-width: 1.4;
+  transition: r 150ms;
+}
+
+.bl-n.k-decision circle { fill: var(--sig-dec); stroke: none; }
+.bl-n.k-evidence circle { fill: var(--sig-ok); stroke: none; }
+.bl-n.k-constraint circle { fill: var(--sig-bad); stroke: none; }
+.bl-n.k-fact circle { fill: #ede7d6; stroke: none; }
+.bl-n.on circle { r: 8; filter: drop-shadow(0 0 6px rgba(240, 200, 120, 0.7)); }
+
+.bl-n text {
+  fill: #ede7d6;
+  font: 600 9px/1 var(--sans);
+  text-anchor: middle;
+}
+
+.bl-detail {
+  padding: 14px 16px;
+  border-radius: 9px;
+  align-self: start;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+.bl-detail h3 {
+  margin: 4px 0 8px;
+  font: 400 22px/1.2 var(--serif);
+}
+
+/* Workspace · Bobina SVG en compositor (contraluz.css L877) */
+.bobina {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  color: var(--t3);
+  font-family: var(--mono);
+  font-size: 10.5px;
+}
+
+.bobina svg {
+  width: 18px;
+  height: 14px;
+  stroke-linecap: round;
+  fill: none;
+}
+
+.bobina .flange {
+  stroke: var(--t2);
+  stroke-width: 1.5;
+}
+
+.bobina .t-on {
+  stroke: var(--t1);
+  stroke-width: 1.3;
+}
+
+.bobina .t-off {
+  stroke: var(--hair-strong);
+  stroke-width: 1.2;
+}
+
+.bobina .t-unk {
+  stroke: var(--t3);
+  stroke-width: 1.1;
+  stroke-dasharray: 1.4 1.6;
+}
+
+.bobina .pct {
+  font-size: 11px;
+  color: var(--t2);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Cabecera editorial de sesión en Workspace (contraluz.css L822-826 + L1264) */
+.doc {
+  max-width: 780px;
+  margin: 0 auto;
+  padding: 20px 28px 28px;
+}
+
+.sess-head {
+  border-bottom: 0;
+  padding-bottom: 14px;
+  margin-bottom: 18px;
+  position: relative;
+}
+
+.sess-head::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 5px;
+  background: radial-gradient(var(--hair) 0.9px, transparent 1.1px) 0 0 / 6px 5px;
+  opacity: 0.9;
+}
+
+.sess-head h1 {
+  margin: 0;
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: calc(28px * var(--ts));
+  line-height: 1.12;
+  letter-spacing: -0.005em;
+  color: var(--t1);
+}
+
+.sess-head .sess-num {
+  font-size: 14px;
+  color: var(--t3);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+
+.sess-head .sub {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--t3);
+  margin-top: 6px;
+}
+
+/* Costura vertical de selección en explorador Contraluz VI */
+.sb-row {
+  position: relative;
+}
+
+.sb-row.on::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 5px;
+  bottom: 5px;
+  width: 2px;
+  border-radius: 1px;
+  background: repeating-linear-gradient(to bottom, var(--t1) 0 4px, transparent 4px 6px);
+}
+
+/* ═══ Actividad & Flow · Contraluz VI (contraluz.css L482, L1430-1512) ═══ */
+.act {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.act-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--hair-soft);
+  flex-wrap: wrap;
+}
+
+.act-head .ttl {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  flex: 1;
+}
+
+.act-head .ttl b {
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: 24px;
+  line-height: 1.12;
+  color: var(--t1);
+}
+
+.act-head .ttl span {
+  font-size: 12px;
+  color: var(--t3);
+  margin-top: 2px;
+}
+
+.act-meter {
+  display: flex;
+  gap: 14px;
+  font-size: 12px;
+  color: var(--t2);
+  margin-left: auto;
+}
+
+.act-meter span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.act-meter b {
+  font-weight: 600;
+  color: var(--t1);
+}
+
+.act-split {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+  min-height: 0;
+}
+
+.act-main-pane {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--hair-soft);
+}
+
+.act-subbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--hair-soft);
+}
+
+.flow-wrap {
+  flex: 1;
+  overflow: auto;
+  padding: 12px 14px 0;
+  background: radial-gradient(color-mix(in srgb, var(--t1) 11%, transparent) 0.7px, transparent 0.9px) 0 0 / 18px 18px;
+}
+
+.flow-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  min-height: 240px;
+  text-align: center;
+  padding: 24px;
+}
+
+svg.flow {
+  width: 100%;
+  min-width: 720px;
+  height: auto;
+  display: block;
+  font-family: var(--sans);
+}
+
+.flow-wrap.fixed svg.flow {
+  min-width: 0;
+  max-width: none;
+}
+
+.f-grid {
+  stroke: var(--hair);
+  stroke-width: 0.6;
+  stroke-dasharray: 2 3;
+}
+
+.f-col-lbl {
+  fill: var(--t3);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.14em;
+}
+
+.f-edge {
+  fill: none;
+  stroke: var(--pencil);
+  stroke-width: 1.25;
+  stroke-dasharray: 4 3;
+  opacity: 0.72;
+}
+
+.f-node {
+  cursor: pointer;
+}
+
+.f-node rect {
+  fill: var(--paper);
+  stroke: var(--hair);
+  stroke-width: 1;
+}
+
+.f-node.sel rect {
+  stroke: var(--t1);
+  stroke-width: 1.5;
+  fill: var(--raised);
+}
+
+.f-node .f-dot {
+  fill: var(--t3);
+}
+
+.f-node.st-run .f-dot {
+  fill: var(--sig-run);
+}
+
+.f-node.st-you .f-dot {
+  fill: var(--sig-dec);
+}
+
+.f-node.st-done .f-dot {
+  fill: var(--sig-ok);
+}
+
+.f-node .f-id {
+  fill: var(--t3);
+  font-family: var(--mono);
+  font-size: 9.5px;
+}
+
+.f-node .f-tt {
+  fill: var(--t1);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.flow-legend {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 8px 16px 10px;
+  font-size: 11.5px;
+  color: var(--t2);
+  border-top: 1px solid var(--hair-soft);
+}
+
+.flow-legend span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.fl-pencil {
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 13px;
+  margin-left: auto;
+}
+
+.act-list-pane {
+  flex: 1;
+  overflow: auto;
+  padding: 10px 14px 20px;
+}
+
+.act-timeline {
+  list-style: none;
+  margin: 0;
+  padding: 6px 0;
+  display: grid;
+  gap: 10px;
+}
+
+.act-timeline li {
+  display: grid;
+  grid-template-columns: 56px 14px 1fr;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+}
+
+.act-timeline .tm {
+  font-size: 11px;
+  color: var(--t3);
+}
+
+.act-timeline .tl-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--t3);
+}
+
+.act-timeline .tl-dot.run {
+  background: var(--sig-run);
+}
+
+.act-timeline .tl-dot.you {
+  background: var(--sig-dec);
+}
+
+.act-timeline .tl-dot.done {
+  background: var(--sig-ok);
+}
+
+.act-timeline button {
+  text-align: left;
+  color: var(--t1);
+}
+
+.act-timeline button.sel {
+  text-decoration: underline;
+}
+
+.act-detail-pane {
+  overflow: auto;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.act-card {
+  padding: 14px;
+  border-radius: 10px;
+}
+
+.act-card h3 {
+  margin: 8px 0 4px;
+  font-family: var(--serif);
+  font-weight: 400;
+  font-size: 20px;
+  line-height: 1.2;
+}
+
+@media (max-width: 1080px) {
+  .act-meter {
+    display: none;
+  }
+  .act-split {
+    grid-template-columns: 1fr;
+  }
+  .act-main-pane {
+    border-right: 0;
+    border-bottom: 1px solid var(--hair-soft);
+  }
+}
+
+/* ═══ Brain · Atlas circular de 6 constelaciones (contraluz.css L1513-1553) ═══ */
+.brain-split.is-atlas {
+  grid-template-columns: minmax(0, 1fr) 390px;
+}
+
+.brain-list-pane.atlaspane {
+  padding: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+.atlas-wrap {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: radial-gradient(70% 70% at 50% 50%, color-mix(in srgb, var(--paper) 80%, transparent), transparent);
+}
+
+svg.atlas {
+  flex: 1;
+  min-height: 360px;
+  width: 100%;
+  font-family: var(--sans);
+}
+
+.at-orb {
+  fill: none;
+  stroke: var(--t1);
+  stroke-width: 0.5;
+  stroke-dasharray: 1 3;
+  opacity: 0.4;
+}
+
+.at-orb.outer {
+  stroke-dasharray: none;
+  opacity: 0.5;
+}
+
+.at-mer {
+  stroke: var(--t1);
+  stroke-width: 0.4;
+  opacity: 0.25;
+}
+
+.at-tick {
+  stroke: var(--t1);
+  stroke-width: 0.5;
+  opacity: 0.45;
+}
+
+.at-sect {
+  font-family: var(--mono);
+  font-size: 9.5px;
+  letter-spacing: 0.16em;
+  fill: var(--t3);
+}
+
+.at-edge {
+  fill: none;
+  stroke: var(--t1);
+  stroke-width: 0.7;
+  opacity: 0.2;
+}
+
+.at-edge.hl {
+  opacity: 0.95;
+  stroke-width: 1.3;
+}
+
+.at-edge.sup {
+  stroke-dasharray: 3 3;
+}
+
+.at-node {
+  cursor: pointer;
+}
+
+.at-hit {
+  fill: transparent;
+}
+
+.ag {
+  fill: var(--paper);
+  stroke: var(--t1);
+  stroke-width: 1.1;
+  stroke-linejoin: round;
+}
+
+.k-dec .ag {
+  fill: var(--t1);
+}
+
+.ag-t {
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 8px;
+  fill: var(--t1);
+}
+
+.at-l {
+  font-size: 11px;
+  fill: var(--t2);
+}
+
+.at-node.near .at-l {
+  fill: var(--t1);
+  font-weight: 500;
+}
+
+.at-node.sel .at-l {
+  font-weight: 700;
+  fill: var(--t1);
+  font-size: 12px;
+}
+
+.at-node:not(.near) {
+  opacity: 0.55;
+}
+
+.at-node:hover {
+  opacity: 1;
+}
+
+.at-halo {
+  fill: var(--paper);
+  stroke: var(--t1);
+  stroke-width: 0.8;
+}
+
+.at-halo2 {
+  stroke: none;
+}
+
+.at-h {
+  stroke: var(--hatch, var(--hair));
+  stroke-width: 1;
+}
+
+.at-seal {
+  fill: var(--t1);
+  stroke: var(--paper);
+  stroke-width: 1;
+}
+
+.at-rose circle {
+  fill: var(--paper);
+  stroke: var(--t1);
+  stroke-width: 0.8;
+}
+
+.at-rose .at-rose-h {
+  stroke: none;
+}
+
+.at-rose path {
+  stroke: var(--t1);
+  stroke-width: 0.5;
+  opacity: 0.5;
+}
+
+.at-rose text {
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 13px;
+  fill: var(--t1);
+}
+
+.atlas-cap {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: baseline;
+  padding: 8px 16px 12px;
+  font-size: 11.5px;
+  color: var(--t3);
+  border-top: 1px solid var(--hair-soft);
+}
+
+.serif-i {
+  font-family: var(--serif);
+  font-style: italic;
+  font-size: 14px;
+  color: var(--t1);
+}
+
+.atlas-card .ac-h {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.atlas-card .ac-s {
+  color: var(--t2);
+  font-size: 13px;
+  margin: 8px 0 14px;
+}
+
+.ac-k {
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--t3);
+  min-width: 86px;
+}
+
+.d-sect h4 {
+  margin: 14px 0 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--t3);
+}
+
+.rel-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+@media (max-width: 1120px) {
+  .brain-split.is-atlas {
+    grid-template-columns: 1fr;
+  }
+}
+
+/* Workspace · Acciones discretas en esquina (sin barra IDE), .ctx-line y sangría de subsesión */
+.chat-pane {
+  position: relative;
+}
+
+.pane-corner {
+  position: absolute;
+  top: 10px;
+  right: 14px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  opacity: 0.45;
+  transition: opacity 150ms var(--ease);
+}
+
+.chat-pane:hover .pane-corner,
+.pane-corner:focus-within {
+  opacity: 1;
+}
+
+.ctx-line {
+  font-size: 11px;
+  color: var(--t3);
+  padding: 0 6px 5px;
+  letter-spacing: 0.02em;
+}
+
+.sb-row.sb-child {
+  padding-left: 24px;
+}
+
+/* Ajustes · Interruptores basculantes Marshall (.rocker-grid) */
+.rocker-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 18px;
+  margin-top: 14px;
+}
+
+.rocker-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+/* Transiciones espaciales y menús Contraluz VI (respetan Calma y reduced-motion) */
+@keyframes cl-view-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cl-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.home6,
+.workbench-view,
+.act,
+.brain-v6,
+.e3s-layout {
+  animation: cl-view-in 180ms var(--ease) both;
+}
+
+.cn-drawer,
+.slash-menu,
+.e3-at,
+.palette-dialog {
+  animation: cl-pop-in 150ms var(--ease) both;
+}
+
+:root.calma .home6,
+:root.calma .workbench-view,
+:root.calma .act,
+:root.calma .brain-v6,
+:root.calma .e3s-layout,
+:root.calma .cn-drawer,
+:root.calma .slash-menu,
+:root.calma .e3-at,
+:root.calma .palette-dialog {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home6,
+  .workbench-view,
+  .act,
+  .brain-v6,
+  .e3s-layout,
+  .cn-drawer,
+  .slash-menu,
+  .e3-at,
+  .palette-dialog {
+    animation: none;
+  }
+}
+
+/* ═══ Pulido visual verificado en capturas reales ═══ */
+.amp-plate {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--t3);
+  padding-bottom: 8px;
+  border-bottom: 1px solid var(--hair-soft);
+}
+
+.spec-stats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  font-size: 11.5px;
+  color: var(--t2);
+}
+
+.bl-sw {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--recess);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.2), 0 0 0 0.5px var(--hair-soft);
+}
+
+.bl-sw button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 6px;
+  font-size: 12.5px;
+  color: var(--t2);
+  white-space: nowrap;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+
+.bl-sw button:hover {
+  color: var(--t1);
+}
+
+.bl-sw button.on {
+  background: var(--raised);
+  color: var(--t1);
+  font-weight: 500;
+  box-shadow: inset 0 1px 0 var(--edge), 0 0 0 0.5px var(--hair), 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+
+.e3s-lcd {
+  overflow: hidden;
+}
+
+.e3s-lcd span:last-child {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.sb-title {
+  font-size: 14px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: -0.01em;
+  color: var(--t1);
+}
+
+/* Atlas · Relacionado con: columna etiqueta sin colisión */
+.rel-list .krow {
+  grid-template-columns: 88px minmax(0, 1fr);
+}
+
+/* Tornillos de esquina para placas Marshall .panel4 */
+.p4-screw {
+  position: absolute;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, var(--key-top), var(--key-bot));
+  box-shadow: 0 0 0 0.5px var(--key-lip), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  pointer-events: none;
+}
+
+.p4-screw.a { top: 9px; left: 9px; }
+.p4-screw.b { top: 9px; right: 9px; }
+.p4-screw.c { bottom: 9px; left: 9px; }
+.p4-screw.d { bottom: 9px; right: 9px; }

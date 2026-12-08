@@ -355,7 +355,7 @@ export const InicioView: Component = () => {
                     }}
                   >
                     <For each={activeProjects()}>
-                      {(p) => <option value={p.path}>📁 {p.name}</option>}
+                      {(p) => <option value={p.path}>{p.name}</option>}
                     </For>
                   </select>
                 </Show>
