@@ -335,6 +335,13 @@ fn append_task(state: &AppState, project: &str, session: Option<i64>, draft: &mu
     if draft.larry_checked {
         draft.body.push_str("- Larry comprobó el diff preparado antes del commit de cabecera.\n");
     }
+    let sarif_gate = super::health::gate_summary(&conn, project, session, &draft.head)?;
+    if sarif_gate.matching_runs > 0 || sarif_gate.blocking {
+        draft.body.push_str(&format!("- Salud/SARIF: {}.\n", sarif_gate.detail));
+    }
+    if sarif_gate.blocking && draft.blocked.is_none() {
+        draft.blocked = Some(sarif_gate.detail);
+    }
     Ok(())
 }
 
@@ -470,14 +477,17 @@ fn publish(repo: &Path, remote: &Github<'_>, edit: &Publish, confirm: impl FnOnc
     journal.set_pending(&*remote.db.lock().map_err(err)?, true)?;
     let pull = match remote.create(edit) {
         Ok(pull) => pull,
-        Err(error) => match query() {
-            Ok(Some(pull)) => pull,
-            Ok(None) if [400, 401, 403, 404, 422].iter().any(|code| error.ends_with(&format!("(HTTP {code})"))) => {
-                journal.set_pending(&*remote.db.lock().map_err(err)?, false)?;
-                return Err(error);
+        Err(error) => {
+            let classified = super::api::classify_cli_error(&error);
+            match query() {
+                Ok(Some(pull)) => pull,
+                Ok(None) if classified.is_definitive_rejection() => {
+                    journal.set_pending(&*remote.db.lock().map_err(err)?, false)?;
+                    return Err(classified.user_message());
+                }
+                _ => return Err("la rama está publicada, pero GitHub no confirmó la creación de la PR. Se consultará el estado al reintentar".into()),
             }
-            _ => return Err("la rama está publicada, pero GitHub no confirmó la creación de la PR. Se consultará el estado al reintentar".into()),
-        },
+        }
     };
     remote.save(&pull)?;
     journal.set_pending(&*remote.db.lock().map_err(err)?, false)?;
@@ -604,7 +614,17 @@ fn merge(repo: &Path, remote: &Github<'_>, edit: &Merge, confirm: impl FnOnce(St
     if let Ok(pull) = &updated {
         if pull.state == "MERGED" && pull.head == edit.head { return Ok(pull.clone()); }
     }
-    result?;
+    if let Err(raw_err) = result {
+        let classified = super::api::classify_cli_error(&raw_err);
+        if classified.is_definitive_rejection() {
+            return Err(classified.user_message());
+        }
+        return Err(format!(
+            "resultado incierto al fusionar la PR #{}: GitHub todavía no confirma el merge. Actualiza el estado antes de reintentar ({})",
+            edit.number,
+            classified.user_message()
+        ));
+    }
     Err("GitHub todavía no confirma el merge. Actualiza el estado".into())
 }
 
@@ -626,6 +646,10 @@ pub async fn pr_review_merge(app: AppHandle, path: String, session: Option<i64>,
         let dir = crate::isolate::work_dir(&state, &project, session)?;
         let target = Target::read(&dir)?;
         let conn = state.db.lock().map_err(err)?;
+        let sarif_gate = super::health::gate_summary(&conn, &project, session, &edit.head)?;
+        if sarif_gate.blocking {
+            return Err(sarif_gate.detail);
+        }
         let known = github::pulls(&conn, &project, Some(&target.repository), &target.branch)?
             .into_iter().find(|pull| pull.number == edit.number && pull.head == edit.head && pull.base == edit.base && pull.merge_ready())
             .ok_or("actualiza el estado de la PR antes de revisar el merge")?;

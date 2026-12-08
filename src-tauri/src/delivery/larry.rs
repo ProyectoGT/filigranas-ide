@@ -16,8 +16,8 @@ use crate::{err, AppState, CmdResult};
 // agrupa de forma determinista; Codex solo ajusta los dudosos y redacta los
 // mensajes. Nunca hace push, amend, rebase ni `--no-verify`.
 
-const SCRIPT: &str = include_str!("../resources/larry/agrupar-commits.mjs");
-const COMMIT_RULES: &str = include_str!("../resources/skills/github-flow/references/larry.md");
+const SCRIPT: &str = include_str!("../../resources/larry/agrupar-commits.mjs");
+const COMMIT_RULES: &str = include_str!("../../resources/skills/github-flow/references/larry.md");
 /// Límite de diff que se le enseña al modelo (caracteres).
 const DIFF_BUDGET: usize = 24_000;
 

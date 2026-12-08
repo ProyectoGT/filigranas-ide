@@ -435,7 +435,7 @@ pub async fn pr_list_repo(app: AppHandle, project: String) -> CmdResult<RepoPull
             }
         };
         let fields = "number,title,url,state,isDraft,headRefName,baseRefName,headRefOid,mergeStateStatus,reviewDecision,author,updatedAt,mergedAt,mergeCommit,statusCheckRollup";
-        match pr::run(dir, "gh", &["pr", "list", "--repo", &slug, "--state", "all", "--limit", "40", "--json", fields]) {
+        match super::api::gh_checked(dir, &["pr", "list", "--repo", &slug, "--state", "all", "--limit", "40", "--json", fields]) {
             Ok(raw) => {
                 let arr: Value = serde_json::from_str(&raw).map_err(|_| "GitHub devolvió un listado de PRs no válido")?;
                 let pulls: Vec<PullSummary> = arr.as_array().into_iter().flatten().filter_map(parse_pull_summary).collect();
@@ -467,12 +467,12 @@ pub async fn pr_list_repo(app: AppHandle, project: String) -> CmdResult<RepoPull
                     pulls,
                 })
             }
-            Err(e) => {
-                let auth_err = auth_error(&e);
+            Err(api_err) => {
+                let auth_err = api_err.kind == super::api::ApiErrorKind::AuthRequired || auth_error(&api_err.message);
                 Ok(RepoPulls {
                     repository: Some(slug),
                     authenticated: !auth_err,
-                    error: Some(e),
+                    error: Some(api_err.user_message()),
                     fetched_at: now_ts(),
                     pulls: Vec::new(),
                 })
@@ -494,7 +494,7 @@ pub async fn pr_detail(app: AppHandle, project: String, number: u64) -> CmdResul
         let slug = repo_slug(dir)?;
         let num_str = number.to_string();
         let fields = "number,title,body,url,state,isDraft,headRefName,baseRefName,headRefOid,mergeable,mergeStateStatus,reviewDecision,author,createdAt,updatedAt,mergedAt,mergeCommit,commits,files,comments,reviews,reviewRequests,statusCheckRollup";
-        let raw = pr::run(dir, "gh", &["pr", "view", &num_str, "--repo", &slug, "--json", fields])?;
+        let raw = super::api::into_cmd(super::api::gh_checked(dir, &["pr", "view", &num_str, "--repo", &slug, "--json", fields]))?;
         let v: Value = serde_json::from_str(&raw).map_err(|_| "GitHub devolvió un detalle de PR no válido")?;
 
         let (checks, passed, failed, pending, checks_state) = parse_checks(&v["statusCheckRollup"]);
@@ -727,20 +727,24 @@ pub async fn pr_create_for_branch(
             let _ = pr::configure_tracking(dir, &branch, "origin", &branch, &head);
         }
 
-        let journal = Publication { project: &dir_str, repository: &slug, branch: &branch, base: &base, oid: &head };
-        if let Ok(conn) = state.db.lock() {
-            let _ = journal.set_pending(&conn, true);
-        }
-
-        let mut args = vec!["pr", "create", "--repo", &slug, "--head", &branch, "--base", &base, "--title", &title, "--body", &body];
-        if draft {
-            args.push("--draft");
-        }
-        let created_url = pr::run(dir, "gh", &args)?;
-        let url = created_url.trim().to_string();
+        let mut set_pending = |pending: bool| -> CmdResult<()> {
+            let conn = state.db.lock().map_err(err)?;
+            let journal = Publication { project: &dir_str, repository: &slug, branch: &branch, base: &base, oid: &head };
+            journal.set_pending(&conn, pending)
+        };
+        let gh_exec = |args: &[&str]| super::api::into_cmd(super::api::gh_checked(dir, args));
+        let url = create_pr_with_reconcile(
+            &gh_exec,
+            &mut set_pending,
+            &slug,
+            &branch,
+            &base,
+            &title,
+            &body,
+            draft,
+        )?;
         let mut reconciled = false;
         if let Ok(conn) = state.db.lock() {
-            let _ = journal.set_pending(&conn, false);
             reconciled = crate::work::reconcile_pull(&conn, &dir_str, &branch, &head, &base, &url).unwrap_or(false);
         }
         if reconciled { crate::tasks::changed(&app); let _ = app.emit("sessions-changed", serde_json::json!({"project": dir_str})); }
@@ -891,7 +895,7 @@ pub async fn pr_rerun_checks(app: AppHandle, project: String, run_id: u64, faile
         if failed_only {
             args.push("--failed");
         }
-        let out = pr::run(dir, "gh", &args)?;
+        let out = super::api::into_cmd(super::api::gh_checked(dir, &args))?;
         let _ = app.emit("project-changed", ());
         Ok(out.trim().to_string())
     })
@@ -906,10 +910,10 @@ pub async fn pr_check_log(app: AppHandle, project: String, job_id: Option<u64>, 
         let dir = Path::new(&dir_str);
         let slug = repo_slug(dir)?;
         let raw = if let Some(jid) = job_id {
-            pr::run(dir, "gh", &["api", &format!("repos/{slug}/actions/jobs/{jid}/logs")])?
+            super::api::into_cmd(super::api::gh_checked(dir, &["api", &format!("repos/{slug}/actions/jobs/{jid}/logs")]))?
         } else if let Some(rid) = run_id {
             let rid_s = rid.to_string();
-            pr::run(dir, "gh", &["run", "view", &rid_s, "--repo", &slug, "--log-failed"])?
+            super::api::into_cmd(super::api::gh_checked(dir, &["run", "view", &rid_s, "--repo", &slug, "--log-failed"]))?
         } else {
             return Err("se necesita jobId o runId para consultar el log de CI".into());
         };
@@ -946,7 +950,10 @@ pub async fn pr_review_merge_number(app: AppHandle, project: String, number: u64
         let dir = Path::new(&dir_str);
         let slug = repo_slug(dir)?;
         let num_s = number.to_string();
-        let raw = pr::run(dir, "gh", &["pr", "view", &num_s, "--repo", &slug, "--json", "state,isDraft,headRefOid,baseRefName,mergeStateStatus"])?;
+        let raw = super::api::into_cmd(super::api::gh_checked(
+            dir,
+            &["pr", "view", &num_s, "--repo", &slug, "--json", "state,isDraft,headRefOid,baseRefName,mergeStateStatus"],
+        ))?;
         let v: Value = serde_json::from_str(&raw).map_err(|_| "GitHub no devolvió el estado de la PR")?;
         if v["state"].as_str() != Some("OPEN") {
             return Err("la Pull Request no está abierta".into());
@@ -956,6 +963,13 @@ pub async fn pr_review_merge_number(app: AppHandle, project: String, number: u64
         }
         let head_oid = v["headRefOid"].as_str().filter(|s| !s.is_empty()).ok_or("falta headRefOid")?.to_string();
         let base = v["baseRefName"].as_str().unwrap_or("main").to_string();
+        {
+            let conn = state.db.lock().map_err(err)?;
+            let sarif_gate = super::health::gate_summary(&conn, &dir_str, None, &head_oid)?;
+            if sarif_gate.blocking {
+                return Err(sarif_gate.detail);
+            }
+        }
         let release_note = if base == crate::git::default_branch_info(dir).0 && has_release_workflow(dir) {
             " · Atención: integrará en rama de publicación automática"
         } else {
@@ -982,35 +996,182 @@ pub async fn pr_merge_number(app: AppHandle, project: String, number: u64, metho
         let dir = Path::new(&dir_str);
         let slug = repo_slug(dir)?;
         let num_s = number.to_string();
-        let raw = pr::run(dir, "gh", &["pr", "view", &num_s, "--repo", &slug, "--json", "state,isDraft,headRefOid,baseRefName"])?;
+        let raw = super::api::into_cmd(super::api::gh_checked(
+            dir,
+            &["pr", "view", &num_s, "--repo", &slug, "--json", "state,isDraft,headRefOid,baseRefName"],
+        ))?;
         let v: Value = serde_json::from_str(&raw).map_err(|_| "GitHub no devolvió el estado de la PR")?;
         let head_oid = v["headRefOid"].as_str().filter(|s| !s.is_empty()).ok_or("falta headRefOid")?.to_string();
         let base = v["baseRefName"].as_str().unwrap_or("main").to_string();
-        let plan = MergeByNumberPlan { repository: slug.clone(), number, head_oid: head_oid.clone(), base, method: method.into() };
+        let plan = MergeByNumberPlan { repository: slug.clone(), number, head_oid: head_oid.clone(), base: base.clone(), method: method.into() };
         state.approvals.consume(("pr_merge_number", &dir_str, &plan), &proof)?;
+        {
+            let conn = state.db.lock().map_err(err)?;
+            let sarif_gate = super::health::gate_summary(&conn, &dir_str, None, &head_oid)?;
+            if sarif_gate.blocking {
+                return Err(sarif_gate.detail);
+            }
+        }
 
-        let endpoint = format!("repos/{slug}/pulls/{number}/merge");
-        let resp = pr::run(
-            dir,
-            "gh",
-            &[
-                "api",
-                "-X",
-                "PUT",
-                &endpoint,
-                "-f",
-                &format!("sha={head_oid}"),
-                "-f",
-                &format!("merge_method={method}"),
-            ],
-        )?;
-        let parsed: Value = serde_json::from_str(&resp).unwrap_or_else(|_| json!({ "merged": true }));
+        let gh_exec = |args: &[&str]| super::api::into_cmd(super::api::gh_checked(dir, args));
+        let parsed = merge_pr_with_reconcile(&gh_exec, &slug, number, &head_oid, &base, method)?;
         let _ = app.emit("project-changed", ());
         crate::tasks::changed(&app);
         Ok(parsed)
     })
     .await
     .map_err(err)?
+}
+
+/// Busca una PR abierta existente para `(branch, base)` en el repositorio antes o después de crear.
+fn find_existing_open_pr(
+    exec: &dyn Fn(&[&str]) -> CmdResult<String>,
+    slug: &str,
+    branch: &str,
+    base: &str,
+) -> CmdResult<Option<String>> {
+    let raw = exec(&[
+        "pr",
+        "list",
+        "--repo",
+        slug,
+        "--head",
+        branch,
+        "--base",
+        base,
+        "--state",
+        "open",
+        "--limit",
+        "5",
+        "--json",
+        "number,url,headRefName,baseRefName,state",
+    ])?;
+    let arr: Value = serde_json::from_str(&raw).map_err(|_| "GitHub devolvió una lista de PRs no válida")?;
+    let found = arr.as_array().into_iter().flatten().find_map(|item| {
+        let same_head = item["headRefName"].as_str() == Some(branch);
+        let same_base = item["baseRefName"].as_str() == Some(base);
+        let open = item["state"].as_str() == Some("OPEN");
+        if same_head && same_base && open {
+            item["url"].as_str().filter(|u| !u.is_empty()).map(str::to_string)
+        } else {
+            None
+        }
+    });
+    Ok(found)
+}
+
+/// Crea una PR consultando primero si ya existe una abierta y reconciliando el estado
+/// remoto si `gh pr create` termina con un error incierto (red, timeout, 5xx, rate-limit).
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn create_pr_with_reconcile(
+    exec: &dyn Fn(&[&str]) -> CmdResult<String>,
+    set_pending: &mut dyn FnMut(bool) -> CmdResult<()>,
+    slug: &str,
+    branch: &str,
+    base: &str,
+    title: &str,
+    body: &str,
+    draft: bool,
+) -> CmdResult<String> {
+    if let Ok(Some(existing_url)) = find_existing_open_pr(exec, slug, branch, base) {
+        let _ = set_pending(false);
+        return Ok(existing_url);
+    }
+
+    let _ = set_pending(true);
+    let mut args = vec!["pr", "create", "--repo", slug, "--head", branch, "--base", base, "--title", title, "--body", body];
+    if draft {
+        args.push("--draft");
+    }
+
+    match exec(&args) {
+        Ok(created_url) => {
+            let _ = set_pending(false);
+            Ok(created_url.trim().to_string())
+        }
+        Err(raw_err) => {
+            let classified = super::api::classify_cli_error(&raw_err);
+            // Reconciliación obligatoria tras error al crear: consulta el destino antes de decidir.
+            if let Ok(Some(reconciled_url)) = find_existing_open_pr(exec, slug, branch, base) {
+                let _ = set_pending(false);
+                return Ok(reconciled_url);
+            }
+            if classified.is_definitive_rejection() {
+                let _ = set_pending(false);
+                return Err(classified.user_message());
+            }
+            Err(format!(
+                "la rama está publicada, pero GitHub no confirmó la creación de la PR (estado incierto). Se consultará el estado antes de reintentar: {}",
+                classified.user_message()
+            ))
+        }
+    }
+}
+
+/// Fusiona una PR por número verificando estado `OPEN` (o reconciliando si ya es `MERGED`
+/// sobre el SHA aprobado) y consultando el estado remoto si `PUT /merge` resulta incierto.
+pub(crate) fn merge_pr_with_reconcile(
+    exec: &dyn Fn(&[&str]) -> CmdResult<String>,
+    slug: &str,
+    number: u64,
+    expected_head: &str,
+    expected_base: &str,
+    method: &str,
+) -> CmdResult<Value> {
+    let num_s = number.to_string();
+    let observe = || -> CmdResult<Value> {
+        let raw = exec(&[
+            "pr",
+            "view",
+            &num_s,
+            "--repo",
+            slug,
+            "--json",
+            "state,isDraft,headRefOid,baseRefName,mergeStateStatus",
+        ])?;
+        serde_json::from_str(&raw).map_err(|_| "GitHub no devolvió el estado de la PR".into())
+    };
+
+    let current = observe()?;
+    let cur_state = current["state"].as_str().unwrap_or("UNKNOWN");
+    let cur_head = current["headRefOid"].as_str().unwrap_or("");
+    let cur_base = current["baseRefName"].as_str().unwrap_or("");
+
+    if cur_state == "MERGED" && cur_head == expected_head && cur_base == expected_base {
+        return Ok(json!({ "merged": true, "reconciled": true, "sha": expected_head }));
+    }
+    if cur_state != "OPEN" {
+        return Err(format!("la Pull Request #{number} no está abierta (estado actual: {cur_state})"));
+    }
+    if current["isDraft"].as_bool().unwrap_or(false) {
+        return Err("marca la PR como lista para revisión antes de integrarla".into());
+    }
+    if cur_head != expected_head || cur_base != expected_base {
+        return Err("el commit o la base de la PR cambió desde la aprobación. Vuelve a revisar antes de fusionar".into());
+    }
+
+    let endpoint = format!("repos/{slug}/pulls/{number}/merge");
+    let sha_arg = format!("sha={expected_head}");
+    let method_arg = format!("merge_method={method}");
+    match exec(&["api", "-X", "PUT", &endpoint, "-f", &sha_arg, "-f", &method_arg]) {
+        Ok(resp) => Ok(serde_json::from_str(&resp).unwrap_or_else(|_| json!({ "merged": true }))),
+        Err(raw_err) => {
+            let classified = super::api::classify_cli_error(&raw_err);
+            // Reconciliación obligatoria tras resultado incierto al fusionar.
+            if let Ok(after) = observe() {
+                if after["state"].as_str() == Some("MERGED") && after["headRefOid"].as_str() == Some(expected_head) {
+                    return Ok(json!({ "merged": true, "reconciled": true, "sha": expected_head }));
+                }
+            }
+            if classified.is_definitive_rejection() {
+                return Err(classified.user_message());
+            }
+            Err(format!(
+                "resultado incierto al fusionar la PR #{number}: GitHub no confirmó el merge tras consultar el estado. Revisa antes de reintentar: {}",
+                classified.user_message()
+            ))
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1072,5 +1233,112 @@ mod tests {
         assert_eq!(p.number, 42);
         assert_eq!((p.checks_passed, p.checks_failed, p.checks_pending), (1, 1, 0));
         assert_eq!(p.checks_state, "failure");
+    }
+
+    #[test]
+    fn create_pr_reconciles_after_uncertain_error_without_duplicating() {
+        use std::cell::RefCell;
+
+        let created = RefCell::new(false);
+        let create_calls = RefCell::new(0usize);
+        let pending_states = RefCell::new(Vec::<bool>::new());
+
+        let exec = |args: &[&str]| -> CmdResult<String> {
+            match (args.first().copied(), args.get(1).copied()) {
+                (Some("pr"), Some("list")) => {
+                    if *created.borrow() {
+                        Ok(json!([{
+                            "number": 91,
+                            "url": "https://github.com/o/r/pull/91",
+                            "headRefName": "feat/x",
+                            "baseRefName": "main",
+                            "state": "OPEN"
+                        }])
+                        .to_string())
+                    } else {
+                        Ok("[]".into())
+                    }
+                }
+                (Some("pr"), Some("create")) => {
+                    *create_calls.borrow_mut() += 1;
+                    // Simula que GitHub creó la PR pero la respuesta se perdió por timeout.
+                    *created.borrow_mut() = true;
+                    Err("Post https://api.github.com/repos/o/r/pulls: dial tcp: i/o timeout".into())
+                }
+                _ => panic!("args inesperados: {args:?}"),
+            }
+        };
+        let mut set_pending = |p: bool| -> CmdResult<()> {
+            pending_states.borrow_mut().push(p);
+            Ok(())
+        };
+
+        let url = create_pr_with_reconcile(
+            &exec,
+            &mut set_pending,
+            "o/r",
+            "feat/x",
+            "main",
+            "feat: x",
+            "body",
+            false,
+        )
+        .unwrap();
+        assert_eq!(url, "https://github.com/o/r/pull/91");
+        assert_eq!(*create_calls.borrow(), 1);
+        assert_eq!(*pending_states.borrow(), vec![true, false]);
+
+        // Un segundo intento encuentra la PR existente y nunca vuelve a invocar `pr create`.
+        let url2 = create_pr_with_reconcile(
+            &exec,
+            &mut set_pending,
+            "o/r",
+            "feat/x",
+            "main",
+            "feat: x",
+            "body",
+            false,
+        )
+        .unwrap();
+        assert_eq!(url2, "https://github.com/o/r/pull/91");
+        assert_eq!(*create_calls.borrow(), 1);
+    }
+
+    #[test]
+    fn merge_pr_reconciles_after_uncertain_error_and_is_idempotent() {
+        use std::cell::RefCell;
+
+        let merged = RefCell::new(false);
+        let put_calls = RefCell::new(0usize);
+
+        let exec = |args: &[&str]| -> CmdResult<String> {
+            match (args.first().copied(), args.get(1).copied()) {
+                (Some("pr"), Some("view")) => Ok(json!({
+                    "state": if *merged.borrow() { "MERGED" } else { "OPEN" },
+                    "isDraft": false,
+                    "headRefOid": "abc1234567890",
+                    "baseRefName": "main",
+                    "mergeStateStatus": "CLEAN"
+                })
+                .to_string()),
+                (Some("api"), Some("-X")) => {
+                    *put_calls.borrow_mut() += 1;
+                    // Simula merge aplicado en GitHub con 502 en la respuesta.
+                    *merged.borrow_mut() = true;
+                    Err("HTTP 502: Bad Gateway".into())
+                }
+                _ => panic!("args inesperados: {args:?}"),
+            }
+        };
+
+        let res = merge_pr_with_reconcile(&exec, "o/r", 15, "abc1234567890", "main", "squash").unwrap();
+        assert_eq!(res["merged"], true);
+        assert_eq!(res["reconciled"], true);
+        assert_eq!(*put_calls.borrow(), 1);
+
+        // Repetir sobre la PR ya fusionada reconcilia sin volver a invocar PUT.
+        let res2 = merge_pr_with_reconcile(&exec, "o/r", 15, "abc1234567890", "main", "squash").unwrap();
+        assert_eq!(res2["reconciled"], true);
+        assert_eq!(*put_calls.borrow(), 1);
     }
 }

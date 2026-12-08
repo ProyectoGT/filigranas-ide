@@ -181,6 +181,171 @@ fn parse_sarif(report: &str, cwd: &Path) -> CmdResult<Vec<Evidence>> {
     Ok(evidence)
 }
 
+/// Política de retención en SQLite (HALL-144): conserva hasta 100 ejecuciones
+/// recientes por ámbito y 90 días de histórico, preservando siempre la última
+/// ejecución de cada herramienta (invariante F11).
+pub const MAX_RUNS_PER_SCOPE: i64 = 100;
+pub const RETENTION_SECONDS: i64 = 90 * 24 * 3600;
+
+/// Resumen de la puerta de entrega SARIF/salud ligado a un `head_sha` exacto (HALL-144).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SarifGateSummary {
+    pub head_sha: String,
+    pub open_errors: usize,
+    pub open_warnings: usize,
+    pub failed_checks: usize,
+    pub matching_runs: usize,
+    pub stale_runs: usize,
+    pub blocking: bool,
+    pub detail: String,
+}
+
+/// Aplica la política de retención sobre `health_runs`, cascada sobre
+/// `health_findings` y limpia resoluciones huérfanas de `health_resolution`.
+pub fn enforce_retention(conn: &Connection, project: &str, session: Option<i64>) -> CmdResult<usize> {
+    enforce_retention_with_limits(conn, project, session, MAX_RUNS_PER_SCOPE, RETENTION_SECONDS)
+}
+
+fn enforce_retention_with_limits(
+    conn: &Connection,
+    project: &str,
+    session: Option<i64>,
+    max_runs: i64,
+    retention_secs: i64,
+) -> CmdResult<usize> {
+    let deleted = conn
+        .execute(
+            "DELETE FROM health_runs
+             WHERE project = ?1 AND session IS ?2
+               AND id NOT IN (
+                   SELECT max(id) FROM health_runs
+                   WHERE project = ?1 AND session IS ?2
+                   GROUP BY tool
+               )
+               AND (
+                   id NOT IN (
+                       SELECT id FROM health_runs
+                       WHERE project = ?1 AND session IS ?2
+                       ORDER BY id DESC LIMIT ?3
+                   )
+                   OR observed < (unixepoch() - ?4)
+               )",
+            params![project, session, max_runs.max(1), retention_secs.max(1)],
+        )
+        .map_err(err)?;
+
+    let scope = session.unwrap_or(0);
+    conn.execute(
+        "DELETE FROM health_resolution
+         WHERE project = ?1 AND scope = ?2
+           AND fingerprint NOT IN (
+               SELECT f.fingerprint
+               FROM health_findings f
+               JOIN health_runs r ON r.id = f.run
+               WHERE r.project = ?1 AND ifnull(r.session, 0) = ?2
+           )",
+        params![project, scope],
+    )
+    .map_err(err)?;
+
+    Ok(deleted)
+}
+
+/// Evalúa los hallazgos SARIF y comprobaciones locales vinculadas exactamente a `head_sha`.
+/// Las ejecuciones de otros SHAs se contabilizan como `stale_runs` y nunca certifican ni bloquean el nuevo SHA.
+pub fn gate_summary(
+    conn: &Connection,
+    project: &str,
+    session: Option<i64>,
+    head_sha: &str,
+) -> CmdResult<SarifGateSummary> {
+    let latest_ids: Vec<(i64, Option<String>, String)> = {
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, revision, outcome
+                 FROM health_runs
+                 WHERE project = ?1 AND (?2 IS NULL OR session IS ?2)
+                   AND id IN (
+                       SELECT max(id) FROM health_runs
+                       WHERE project = ?1 AND (?2 IS NULL OR session IS ?2)
+                       GROUP BY tool, ifnull(session, 0)
+                   )",
+            )
+            .map_err(err)?;
+        let rows = stmt
+            .query_map(params![project, session], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))
+            .map_err(err)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(err)?
+    };
+
+    let mut matching_runs = 0usize;
+    let mut stale_runs = 0usize;
+    let mut failed_checks = 0usize;
+    let mut open_errors = 0usize;
+    let mut open_warnings = 0usize;
+
+    let mut finding_stmt = conn
+        .prepare(
+            "SELECT f.severity, COALESCE(s.status, 'open')
+             FROM health_findings f
+             JOIN health_runs r ON r.id = f.run
+             LEFT JOIN health_resolution s
+               ON s.fingerprint = f.fingerprint AND s.project = r.project AND s.scope = ifnull(r.session, 0)
+             WHERE f.run = ?1",
+        )
+        .map_err(err)?;
+
+    for (run_id, rev, outcome) in latest_ids {
+        if rev.as_deref() != Some(head_sha) {
+            stale_runs += 1;
+            continue;
+        }
+        matching_runs += 1;
+        if outcome == "failed" {
+            failed_checks += 1;
+        }
+        let rows = finding_stmt
+            .query_map([run_id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))
+            .map_err(err)?;
+        for item in rows {
+            let (severity, status) = item.map_err(err)?;
+            if status == "open" {
+                match severity.as_str() {
+                    "error" => open_errors += 1,
+                    "warning" => open_warnings += 1,
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    let blocking = open_errors > 0;
+    let short_sha = &head_sha[..head_sha.len().min(7)];
+    let detail = if blocking {
+        format!(
+            "puerta de entrega bloqueada: {open_errors} hallazgo(s) SARIF de severidad error sin resolver en {short_sha}"
+        )
+    } else if matching_runs == 0 {
+        format!("sin ejecuciones de salud/SARIF registradas para {short_sha} ({stale_runs} de revisiones previas)")
+    } else {
+        format!(
+            "salud verificada en {short_sha}: {matching_runs} ejecución(es), 0 errores abiertos, {open_warnings} aviso(s)"
+        )
+    };
+
+    Ok(SarifGateSummary {
+        head_sha: head_sha.to_string(),
+        open_errors,
+        open_warnings,
+        failed_checks,
+        matching_runs,
+        stale_runs,
+        blocking,
+        detail,
+    })
+}
+
 fn save(conn: &Connection, project: &str, session: Option<i64>, task: Option<i64>, items: Vec<Evidence>) -> CmdResult<()> {
     let tx = conn.unchecked_transaction().map_err(err)?;
     for item in items {
@@ -197,7 +362,9 @@ fn save(conn: &Connection, project: &str, session: Option<i64>, task: Option<i64
                 params![id,row.fingerprint,row.path,row.line,row.rule,row.severity,row.title]).map_err(err)?;
         }
     }
-    tx.commit().map_err(err)
+    tx.commit().map_err(err)?;
+    let _ = enforce_retention(conn, project, session);
+    Ok(())
 }
 
 /// Hallazgo de un informe de capacidad (p. ej. Grim Prompter): ruta, línea,
@@ -446,6 +613,12 @@ pub async fn health_ci(app: AppHandle, project: String, session: Option<i64>) ->
 }
 
 #[cfg(test)]
+pub(crate) fn tests_import_sarif_for_gate(conn: &Connection, project: &str, report: &str) -> CmdResult<()> {
+    let ev = parse_sarif(report, Path::new("/tmp/project"))?;
+    save(conn, project, None, None, ev)
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -535,5 +708,91 @@ mod tests {
         assert_eq!(result.findings[0].line, Some(2));
         assert!(!serde_json::to_string(&result.findings).unwrap().contains("sensitive content"));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn sarif_gate_blocks_open_errors_for_matching_sha_and_unblocks_when_resolved_or_sha_changes() {
+        let conn = crate::db::open(Path::new(":memory:")).unwrap();
+        let sha_a = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        let sha_b = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb";
+        let report = json!({
+            "version": "2.1.0",
+            "runs": [{
+                "tool": { "driver": { "name": "Semgrep", "version": "1.0.0" } },
+                "versionControlProvenance": [{ "revisionId": sha_a }],
+                "results": [{
+                    "ruleId": "sec.sql-injection",
+                    "level": "error",
+                    "locations": [{ "physicalLocation": { "artifactLocation": { "uri": "src/db.rs" }, "region": { "startLine": 12 } } }]
+                }]
+            }]
+        })
+        .to_string();
+        let ev = parse_sarif(&report, Path::new("/tmp/project")).unwrap();
+        let fp = ev[0].findings[0].fingerprint.clone();
+        save(&conn, "fixture", None, None, ev).unwrap();
+
+        let gate_a = gate_summary(&conn, "fixture", None, sha_a).unwrap();
+        assert!(gate_a.blocking);
+        assert_eq!(gate_a.open_errors, 1);
+        assert_eq!(gate_a.matching_runs, 1);
+
+        // Otro SHA no queda bloqueado ni certificado por hallazgos del SHA antiguo.
+        let gate_b = gate_summary(&conn, "fixture", None, sha_b).unwrap();
+        assert!(!gate_b.blocking);
+        assert_eq!(gate_b.matching_runs, 0);
+        assert_eq!(gate_b.stale_runs, 1);
+
+        // Resolver el hallazgo desbloquea la puerta para sha_a.
+        conn.execute(
+            "INSERT INTO health_resolution(project, scope, fingerprint, status, resolution)
+             VALUES('fixture', 0, ?1, 'resolved', 'corregido con parámetros preparados')",
+            [&fp],
+        )
+        .unwrap();
+        let gate_a_resolved = gate_summary(&conn, "fixture", None, sha_a).unwrap();
+        assert!(!gate_a_resolved.blocking);
+        assert_eq!(gate_a_resolved.open_errors, 0);
+    }
+
+    #[test]
+    fn retention_prunes_excess_runs_and_orphaned_resolutions_while_preserving_latest_per_tool() {
+        let conn = crate::db::open(Path::new(":memory:")).unwrap();
+        let make = |tool: &str, rule: &str| {
+            vec![Evidence {
+                tool: tool.into(),
+                version: None,
+                source: "SARIF 2.1.0".into(),
+                revision: None,
+                digest: None,
+                outcome: "findings",
+                findings: vec![finding(tool, Some("a.rs".into()), Some(1), rule, "warning")],
+            }]
+        };
+        save(&conn, "fixture", None, None, make("semgrep", "old.rule")).unwrap();
+        for i in 0..8 {
+            save(&conn, "fixture", None, None, make("clippy", &format!("r{i}"))).unwrap();
+        }
+        // Inserta una resolución huérfana que ya no tiene hallazgo asociado.
+        conn.execute(
+            "INSERT INTO health_resolution(project, scope, fingerprint, status, resolution)
+             VALUES('fixture', 0, 'orphan-fp', 'accepted', 'obsoleto')",
+            [],
+        )
+        .unwrap();
+
+        let deleted = enforce_retention_with_limits(&conn, "fixture", None, 3, RETENTION_SECONDS).unwrap();
+        assert_eq!(deleted, 5, "debe purgar los 5 runs excedentes de clippy y conservar semgrep + 3 últimos");
+        let remaining: Vec<String> = list(&conn, "fixture", None)
+            .unwrap()
+            .into_iter()
+            .map(|r| r.tool)
+            .collect();
+        assert!(remaining.contains(&"semgrep".to_string()), "la última ejecución de semgrep se conserva (F11)");
+        assert_eq!(remaining.len(), 4);
+        let orphan_count: i64 = conn
+            .query_row("SELECT count(*) FROM health_resolution WHERE fingerprint = 'orphan-fp'", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(orphan_count, 0, "la resolución huérfana debe limpiarse");
     }
 }
