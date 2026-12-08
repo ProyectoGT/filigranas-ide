@@ -19,7 +19,9 @@ use rusqlite::{params, Connection, OpenFlags};
 use sha2::{Digest, Sha256};
 
 use crate::db::{self, SCHEMA_VERSION};
+use crate::dokploy;
 use crate::integrations::{migrations, secrets};
+use crate::studio;
 
 struct TestProfile(PathBuf);
 
@@ -174,7 +176,7 @@ fn capture_snapshot(conn: &Connection) -> ProfileSnapshot {
 
     let settings_hash = hash_query(
         "SELECT key || '=' || value FROM settings
-         WHERE key NOT IN ('dokploy.api_token', 'dokploy_api_token', 'dokploy.token')
+         WHERE key NOT IN ('dokploy.api_token', 'dokploy_api_token', 'dokploy.token', 'db.h4_schema_rev')
            AND key NOT LIKE 'dokploy.token.%'
          ORDER BY key",
     );
@@ -619,6 +621,88 @@ fn v7_backup_restore_recovers_externalized_tokens_and_studio_blobs_for_main_v7()
     assert!(secrets::read("dokploy", &key_name).is_none());
 }
 
+#[test]
+fn v7_to_v8_studio_blob_extraction_dokploy_tokens_and_restore_to_v7() {
+    let profile = TestProfile::new("studio-dokploy-full");
+    let db_path = profile.db_path();
+    let (before, png_1_bytes) = populate_synthetic_v7(&db_path);
+    let png_1_hash = sha256_hex(&png_1_bytes);
+
+    // 1. Migración v7 -> v8 (DDL puro para Studio y Dokploy dentro de la transacción)
+    let conn = db::open(&db_path).expect("migrar v7 -> v8 sobre rama integrada");
+    assert_eq!(user_version(&conn), SCHEMA_VERSION);
+    assert_sqlite_healthy(&conn);
+    assert_eq!(
+        studio::count_oversized_blobs(&conn).unwrap(),
+        3,
+        "studio::migrate_h4 debe ser DDL puro y no extraer BLOBs dentro de la transacción v8"
+    );
+    assert_eq!(
+        db::get_setting(&conn, "dokploy.api_token").unwrap().as_deref(),
+        Some("dk-synthetic-legacy-v7-default"),
+        "dokploy::migrate_h4 debe ser DDL puro y no mover tokens dentro de la transacción v8"
+    );
+
+    // 2. Extracción real de BLOBs de Studio a disco fuera de la transacción
+    let report = studio::extract_legacy_blobs(&conn, &profile.0).expect("extraer BLOBs Studio");
+    assert_eq!(report.shots_migrated, 2);
+    assert_eq!(report.references_migrated, 1);
+    assert!(report.bytes_extracted > 6 * 1024 * 1024);
+    assert_eq!(report.skipped_already_migrated, 0);
+    assert_eq!(
+        studio::count_oversized_blobs(&conn).unwrap(),
+        0,
+        "ADR-T06: 0 BLOBs > 64 KiB en filigranas.db tras extract_legacy_blobs"
+    );
+
+    // Verificar fichero en disco, SHA-256 exacto y permisos 0o600 en Unix
+    let extracted_png_1 = studio::store::artifacts_dir(&profile.0).join(&png_1_hash);
+    assert!(extracted_png_1.is_file(), "la captura 1 debe existir en artifacts/<sha256>");
+    assert_eq!(sha256_hex(&fs::read(&extracted_png_1).unwrap()), png_1_hash);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = fs::metadata(&extracted_png_1).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "el artefacto extraído debe tener permisos 0o600 en Unix");
+    }
+
+    // Idempotencia al repetir extract_legacy_blobs
+    let report_2 = studio::extract_legacy_blobs(&conn, &profile.0).expect("segunda extracción idempotente");
+    assert_eq!(report_2.shots_migrated, 0);
+    assert_eq!(report_2.references_migrated, 0);
+    assert_eq!(report_2.bytes_extracted, 0);
+    assert_eq!(report_2.skipped_already_migrated, 3);
+
+    // 3. Migración real de tokens heredados de Dokploy fuera de la transacción
+    let moved = dokploy::migrate_legacy_tokens(&conn).expect("migrar tokens heredados Dokploy");
+    assert_eq!(moved, 2);
+    assert_eq!(db::get_setting(&conn, "dokploy.api_token").unwrap(), None);
+    assert_eq!(db::get_setting(&conn, "dokploy.token.staging-eu").unwrap(), None);
+    assert_eq!(dokploy::migrate_legacy_tokens(&conn).unwrap(), 0, "migrate_legacy_tokens debe ser idempotente");
+    assert_sqlite_healthy(&conn);
+    drop(conn);
+
+    // 4. Restaurar `.pre-v8-*.sqlite3` y comprobar que v7 recupera 100 % de PNGs y tokens
+    let backups = profile.backups();
+    assert_eq!(backups.len(), 1);
+    let restored = profile.0.join("restored-v7-after-studio.db");
+    fs::copy(&backups[0], &restored).unwrap();
+
+    let v7 = Connection::open_with_flags(&restored, OpenFlags::SQLITE_OPEN_READ_ONLY).unwrap();
+    assert_eq!(user_version(&v7), 7);
+    assert_sqlite_healthy(&v7);
+    assert_eq!(capture_snapshot(&v7), before);
+    assert_eq!(
+        db::get_setting(&v7, "dokploy.api_token").unwrap().as_deref(),
+        Some("dk-synthetic-legacy-v7-default")
+    );
+    let restored_png_1: Vec<u8> = v7
+        .query_row("SELECT png FROM design_shots WHERE id = 1", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(sha256_hex(&restored_png_1), png_1_hash);
+    assert!(extracted_png_1.is_file(), "los artefactos extraídos quedan como huérfanos inocuos al restaurar v7");
+}
+
 /// Ensayo cruzado contra una base v7 real generada por `origin/main @ a83bb8a`.
 /// Se ejecuta explícitamente con `FILIGRANAS_MIGRATION_V8_DB=<ruta_db> cargo test ... -- --ignored --nocapture`.
 #[test]
@@ -643,9 +727,15 @@ fn migrate_external_v7_db_and_prepare_restore() {
     assert_sqlite_healthy(&conn);
     let after = capture_snapshot(&conn);
     assert_eq!(after, before, "el contenido antes y después de v7 -> v8 debe ser idéntico");
+
+    // 3. Extracción real de BLOBs de Studio y tokens heredados de Dokploy fuera de la transacción
+    let extraction = studio::extract_legacy_blobs(&conn, &dir).expect("extraer BLOBs Studio en ensayo cruzado");
+    assert_eq!(studio::count_oversized_blobs(&conn).unwrap(), 0);
+    let tokens_moved = dokploy::migrate_legacy_tokens(&conn).expect("migrar tokens Dokploy en ensayo cruzado");
+    assert_sqlite_healthy(&conn);
     drop(conn);
 
-    // 3. Localizar copia pre-v8 y preparar archivo restaurado para abrir con `origin/main` (v7)
+    // 4. Localizar copia pre-v8 y preparar archivo restaurado para abrir con `origin/main` (v7)
     let mut backups: Vec<PathBuf> = fs::read_dir(&dir)
         .unwrap()
         .flatten()
@@ -666,11 +756,13 @@ fn migrate_external_v7_db_and_prepare_restore() {
     assert_sqlite_healthy(&check_backup);
     assert_eq!(capture_snapshot(&check_backup), before);
     println!(
-        "CROSS_V7_TO_V8 ok=true backup={} restored={} studio_shots={} studio_total_bytes={}",
+        "CROSS_V7_TO_V8 ok=true backup={} restored={} studio_shots_migrated={} studio_refs_migrated={} bytes_extracted={} oversized_after=0 dokploy_tokens_moved={}",
         backups[0].display(),
         restored.display(),
-        after.studio_shot_hashes.len(),
-        after.studio_shot_hashes.iter().map(|(_, n, _)| *n).sum::<usize>()
+        extraction.shots_migrated,
+        extraction.references_migrated,
+        extraction.bytes_extracted,
+        tokens_moved,
     );
 }
 
