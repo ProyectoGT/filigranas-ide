@@ -131,15 +131,16 @@ test('minisign verifica contenido y comentario firmado y rechaza alteraciones, c
   }
 });
 test('extracción ZIP rechaza traversal, symlinks, duplicados y procedencia mezclada', () => {
+  const python = process.platform === 'win32' ? 'python' : 'python3';
   const root = mkdtempSync(join(tmpdir(), 'filigranas-zip-'));
   const extractor = resolve('scripts/release/extract-artifact.py');
   try {
     for (const scenario of ['valid', 'traversal', 'symlink', 'duplicate', 'provenance']) {
       const archive = join(root, `${scenario}.zip`);
-      execFileSync('python3', ['-c', `import zipfile,sys\nz=zipfile.ZipFile(sys.argv[1],'w')\nt='aarch64-apple-darwin'\nz.writestr('release-info.json','{}')\ns=sys.argv[2]\nif s=='traversal': z.writestr('../escaped','x')\nif s=='duplicate': z.writestr('release-info.json','{}')\nif s=='provenance': z.writestr(t+'/release-info.json','{}')\nif s=='symlink':\n i=zipfile.ZipInfo(t+'/'+t+'-link'); i.external_attr=0o120777<<16; z.writestr(i,'/etc/passwd')\nz.writestr(t+'/'+t+'-file','content')\nz.close()`, archive, scenario], { stdio: 'pipe' });
+      execFileSync(python, ['-c', `import zipfile,sys\nz=zipfile.ZipFile(sys.argv[1],'w')\nt='aarch64-apple-darwin'\nz.writestr('release-info.json','{}')\ns=sys.argv[2]\nif s=='traversal': z.writestr('../escaped','x')\nif s=='duplicate': z.writestr('release-info.json','{}')\nif s=='provenance': z.writestr(t+'/release-info.json','{}')\nif s=='symlink':\n i=zipfile.ZipInfo(t+'/'+t+'-link'); i.external_attr=0o120777<<16; z.writestr(i,'/etc/passwd')\nz.writestr(t+'/'+t+'-file','content')\nz.close()`, archive, scenario], { stdio: 'pipe' });
       const args = [extractor, archive, join(root, scenario), targets[0]];
-      if (scenario === 'valid') assert.doesNotThrow(() => execFileSync('python3', args));
-      else assert.throws(() => execFileSync('python3', args, { stdio: 'pipe' }));
+      if (scenario === 'valid') assert.doesNotThrow(() => execFileSync(python, args));
+      else assert.throws(() => execFileSync(python, args, { stdio: 'pipe' }));
     }
   } finally { rmSync(root, { force: true, recursive: true }); }
 });
