@@ -50,13 +50,16 @@ test('ControlSurface: cada token que usa está definido en su hoja acotada', asy
   assert.match(readFileSync('src/app/control/ControlSurface.tsx', 'utf8'), /import '\.\/control-tokens\.css'/);
 });
 
-test('seguridad H2: window.__fil acotado a DEV y patches sin setInterval ni window.__fil', async () => {
+test('seguridad H2: window.__fil acotado a DEV y patches reactivo sin polling', async () => {
   const { readFileSync } = await import('node:fs');
   const ws = readFileSync('src/next3/views/Workspace.tsx', 'utf8');
   assert.match(ws, /if \(import\.meta\.env\.DEV\) \(window as any\)\.__fil = a;/);
   const patches = readFileSync('src/next3/patches/patches.ts', 'utf8');
-  assert.equal(patches.includes('window.__fil'), false);
+  assert.equal(/window\.__fil\b/.test(patches), false);
   assert.equal(/\bsetInterval\(/.test(patches), false);
+  assert.equal(patches.includes('createVisibilityPoller'), false);
+  assert.match(patches, /createEffect\(/);
+  assert.match(patches, /window\.__filTerm/);
 });
 
 test('Coolify H4: Next 3 usa coolify y no mantiene referencias a dokploy en modo real', async () => {

@@ -1,10 +1,10 @@
 // @ts-nocheck
 // Comportamiento añadido en el Artifact definitivo «Filigranas Next», copiado tal cual.
 // Usa app (la app) y el DOM de la presentación. Se ejecuta una vez montada la app.
-import { createVisibilityPoller } from "../../ui/visibility";
+import { createEffect, createRoot } from "solid-js";
 export function runPatches(app?: any): () => void {
-const stops: (() => void)[] = [];
-const poll = (fn: () => void, ms: number) => { stops.push(createVisibilityPoller(fn, ms)); };
+const tasks: (() => void)[] = [];
+const poll = (fn: () => void, _ms?: number) => { tasks.push(fn); };
 (function(){
 var H=document.documentElement;
 function mk(){var top=document.querySelector('header.top');if(!top||top.querySelector('.more-btn'))return;
@@ -132,9 +132,9 @@ var bar=head.querySelector('.tt-bar');if(!bar){bar=document.createElement('div')
 var tb=tab();
 bar.innerHTML='<div class="tt-tabs" role="tablist">'+st.tabs.map(function(t,i){return'<button class="tt-tab'+(i===st.cur?' on':'')+'" role="tab" aria-selected="'+(i===st.cur)+'" data-tab="'+i+'">zsh'+(t.id>1?' '+t.id:'')+(t.panes.length>1?'<span class="n">⫴'+t.panes.length+'</span>':'')+(st.tabs.length>1?'<span class="x" data-close="'+i+'" title="Cerrar terminal">'+X+'</span>':'')+'</button>'}).join('')+'</div><span class="tt-sep"></span><button class="tt-act" data-a="new" title="Nuevo terminal">'+PLUS+'</button><button class="tt-act" data-a="split" title="Dividir" '+(tb.panes.length>=3?'disabled':'')+'>'+SPLIT+'</button><span style="flex:1"></span>';
 var tbody=body.querySelector('.tt-body');if(!tbody){tbody=document.createElement('div');tbody.className='tt-body';body.appendChild(tbody)}
-if(appTerm){tbody.innerHTML=tb.panes.map(function(p,i){return'<div class="tt-pane real'+(i===tb.act&&tb.panes.length>1?' on':'')+'" data-pane="'+i+'"><div class="tt-x" data-pid="'+p.id+'"></div>'+(tb.panes.length>1?'<button class="px" data-pclose="'+i+'" title="Cerrar panel">'+X+'</button>':'')+'</div>'}).join('');
-tbody.querySelectorAll('.tt-x').forEach(function(ph){ph.appendChild(appTerm.host(ph.dataset.pid))});
-appTerm.retain(st.tabs.reduce(function(a,t){return a.concat(t.panes.map(function(p){return String(p.id)}))},[]));return}
+if(window.__filTerm){tbody.innerHTML=tb.panes.map(function(p,i){return'<div class="tt-pane real'+(i===tb.act&&tb.panes.length>1?' on':'')+'" data-pane="'+i+'"><div class="tt-x" data-pid="'+p.id+'"></div>'+(tb.panes.length>1?'<button class="px" data-pclose="'+i+'" title="Cerrar panel">'+X+'</button>':'')+'</div>'}).join('');
+tbody.querySelectorAll('.tt-x').forEach(function(ph){ph.appendChild(window.__filTerm.host(ph.dataset.pid))});
+window.__filTerm.retain(st.tabs.reduce(function(a,t){return a.concat(t.panes.map(function(p){return String(p.id)}))},[]));return}
 tbody.innerHTML=tb.panes.map(function(p,i){return'<div class="tt-pane'+(i===tb.act&&tb.panes.length>1?' on':'')+'" data-pane="'+i+'"><pre>'+p.lines.map(function(l){return'<span class="'+l[0]+'">'+esc(l[1])+'</span>'}).join('\n')+'</pre><form><span>'+CWD+' $</span><input autocomplete="off" spellcheck="false" aria-label="Comando"></form>'+(tb.panes.length>1?'<button class="px" data-pclose="'+i+'" title="Cerrar panel">'+X+'</button>':'')+'</div>'}).join('');
 tbody.querySelectorAll('pre').forEach(function(pr){pr.scrollTop=pr.scrollHeight});
 var inp=tbody.querySelectorAll('input')[tb.act]||tbody.querySelector('input');if(inp&&sec.__focus){inp.focus();sec.__focus=false}}
@@ -194,5 +194,35 @@ poll(function(){var o=document.querySelector('section.ws .ws-head .ghost-txt');v
 poll(function(){var top=document.querySelector('.top');if(!top)return;var o=[].slice.call(top.querySelectorAll('button:not(.mini-search):not(.hilos-btn)')).find(function(b){var h=b.innerHTML;return h.indexOf('M13.5 13.5 17 17')>-1||h.indexOf('m10.4 10.4')>-1});var m=top.querySelector('.mini-search');if(!o){return}o.classList.add('search-orig');if(!m){m=document.createElement('button');m.className='mini-search';m.setAttribute('aria-label','Buscar');m.innerHTML='<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><circle cx="7" cy="7" r="4.5"/><path d="m10.4 10.4 3.4 3.4"/></svg><span>Buscar</span><kbd>⌘K</kbd>';m.addEventListener('click',function(e){e.stopPropagation();var x=document.querySelector('.top .search-orig');x&&x.click()})}if(o.previousElementSibling!==m)o.parentNode.insertBefore(m,o)},200);
 ;
 (function(){function close(){var l=document.querySelector('.lbx');l&&l.remove()}document.addEventListener('click',function(e){if(e.target.closest('.file-x,.cx'))return;var f=e.target.closest('.file.img,.chip-f.img');if(!f)return;e.stopPropagation();e.preventDefault();var im=f.querySelector('img');var src=im?im.src:'';if(!src){var m=(f.style.getPropertyValue('--prev')||'').match(/url\(["']?(.*?)["']?\)/);if(m)src=m[1]}var nm=(f.querySelector('.file-name,b')||{}).textContent||'imagen';var sz=(f.querySelector('.file-size')||{}).textContent||'';var l=document.createElement('div');l.className='lbx';l.innerHTML='<figure>'+(src?'<img alt="">':'<div class="ph">Vista previa no disponible</div>')+'<figcaption></figcaption></figure>';if(src)l.querySelector('img').src=src;l.querySelector('figcaption').textContent=nm;if(sz){var em=document.createElement('em');em.textContent=sz;l.querySelector('figcaption').appendChild(em)}l.addEventListener('click',close);document.body.appendChild(l)},true);document.addEventListener('keydown',function(e){if(e.key==='Escape')close()})})();
-return () => { for (const stop of stops) stop(); };
+const flush = () => { for (const fn of tasks) { try { fn(); } catch { /* elemento aún no montado */ } } };
+const disposeRoot = createRoot((dispose) => {
+  createEffect(() => {
+    if (app) {
+      void app.ready?.();
+      void app.projectId?.();
+      void app.sessionId?.();
+      const s = app.session?.();
+      void s?.id; void s?.state; void s?.model; void s?.effort; void s?.title;
+      void app.tool?.();
+      void app.home?.();
+      void app.expanded?.();
+      void app.focus?.();
+      void app.sideW?.();
+      void app.sideOpen?.();
+      void app.w?.sessions?.length;
+      void app.w?.tasks?.length;
+      void app.w?.review?.verdict;
+      void app.now?.();
+    }
+    queueMicrotask(flush);
+  });
+  return dispose;
+});
+const onResize = () => queueMicrotask(flush);
+window.addEventListener('resize', onResize);
+const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(onResize) : null;
+const sideEl = document.querySelector('aside.side');
+if (ro && sideEl) ro.observe(sideEl);
+queueMicrotask(flush);
+return () => { disposeRoot(); window.removeEventListener('resize', onResize); ro?.disconnect(); };
 }
