@@ -211,6 +211,7 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            app.manage(browser::QaRuntimes::default());
             let data_dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&data_dir)?;
             let profile_lock = match lock_profile(&data_dir) {
@@ -225,6 +226,7 @@ pub fn run() {
             let db_path = data_dir.join("filigranas.db");
             let conn = db::open(&db_path)?;
             studio::extract_legacy_blobs(&conn, &data_dir).map_err(std::io::Error::other)?;
+            if let Err(error) = browser::qa_runtime::recover(&conn) { eprintln!("recuperación Browser QA: {error}"); }
             let db_read = db::DbReadPool::new(db_path, 4);
             db::host_id(&conn)?;
             runs::recovery(&conn)?;
@@ -387,8 +389,14 @@ pub fn run() {
             browser::browser_bookmark_remove,
             browser::browser_history_clear,
             browser::browser_qa_execute,
+            browser::qa_runtime::browser_qa_start,
+            browser::qa_runtime::browser_qa_command,
+            browser::qa_runtime::browser_qa_stop,
+            browser::qa_runtime::browser_qa_finish,
+            browser::qa_runtime::browser_qa_capabilities,
             qa_policy::qa_session_open,
             qa_policy::qa_mutation_grant,
+            qa_policy::qa_public_origin_grant,
             qa_policy::qa_session_control,
             qa_policy::qa_authorize_action,
             files::list_dir,
@@ -418,6 +426,8 @@ pub fn run() {
             sandbox::sandbox_exec,
             sandbox::sandbox_stop,
             sandbox::sandbox_remove,
+            sandbox::sandbox_reconcile,
+            sandbox::sandbox_bind,
             sandbox::sandbox_create,
             sandbox::sandbox_list,
             codex::coordinator_open,
@@ -522,10 +532,15 @@ pub fn run() {
             dokploy::dokploy_health_status,
             dokploy::dokploy_revoke_all,
             cloudflare::cloudflare_zone_save,
+            cloudflare::cloudflare_connection_import,
+            cloudflare::cloudflare_domain_link,
+            cloudflare::cloudflare_zone_records,
+            cloudflare::cloudflare_domain_verify,
             cloudflare::cloudflare_zones_discover,
             cloudflare::cloudflare_zone_verify_tls,
             cloudflare::cloudflare_dns_plan_create,
             cloudflare::cloudflare_dns_plan_transition,
+            cloudflare::cloudflare_dns_plan_rollback,
             cloudflare::cloudflare_dns_plan_apply,
             cloudflare::cloudflare_dns_plan_reconcile,
             chat::chat_pm,
@@ -679,6 +694,7 @@ pub fn run() {
                 }
             }
             if matches!(event, tauri::RunEvent::Exit) {
+                browser::qa_runtime::shutdown(app);
                 diag::info("lifecycle", "iniciando cierre ordenado de recursos", serde_json::json!({}));
                 if let Some(state) = app.try_state::<AppState>() {
                     if let Ok(mut w) = state.watcher.lock() {

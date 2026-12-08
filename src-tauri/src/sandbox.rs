@@ -1,14 +1,16 @@
 //! Adaptador Docker Sandboxes (`sbx`, SB-01..03): detección real, aislamiento y bloqueo sin fallback.
-use std::io::Read;
 use std::path::Path;
-use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager};
 
 use crate::{err, workspace, AppState, CmdResult};
+
+const SHELL_DIGEST: &str = "sha256:bb486f6e1e1b382d1b9c9a2175fed4df5c391c0d81695528a43e9a4ed7309f94";
+const SHELL_KIT: &str = "docker.io/sbx/shell@sha256:bb486f6e1e1b382d1b9c9a2175fed4df5c391c0d81695528a43e9a4ed7309f94";
 
 /// Patrones prohibidos en la exportación/montaje al sandbox (SB-02..03).
 const FORBIDDEN_MOUNT_SUBSTRINGS: [&str; 6] = [
@@ -34,6 +36,32 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            updated_at   INTEGER NOT NULL DEFAULT (unixepoch())
          );
          CREATE INDEX IF NOT EXISTS sandbox_env_project ON sandbox_environments(project, status);",
+    )?;
+    migrate_h4(conn)
+}
+
+/// Additive ownership journal: legacy rows alone never authorize a destructive operation.
+pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
+    conn.execute_batch(
+        "CREATE TABLE IF NOT EXISTS sandbox_ownership (
+           runtime_id TEXT PRIMARY KEY REFERENCES sandbox_environments(runtime_id),
+           project TEXT NOT NULL, workspace_id TEXT NOT NULL, host_id TEXT NOT NULL,
+           policy_version INTEGER NOT NULL DEFAULT 1,
+           operation TEXT, uncertain INTEGER NOT NULL DEFAULT 1,
+           revoked INTEGER NOT NULL DEFAULT 0,
+           retired INTEGER NOT NULL DEFAULT 0,
+           guest_checkout TEXT NOT NULL DEFAULT '/home/agent/workspace',
+           base_sha TEXT NOT NULL DEFAULT '',
+           external_id TEXT,
+           task_id INTEGER, session_id INTEGER,
+           checked_at INTEGER, policy_verified INTEGER NOT NULL DEFAULT 0,
+           unexported INTEGER NOT NULL DEFAULT 1,
+           created_at INTEGER NOT NULL DEFAULT (unixepoch())
+         );
+         CREATE UNIQUE INDEX IF NOT EXISTS sandbox_owned_scope
+           ON sandbox_ownership(host_id, project, workspace_id) WHERE retired = 0;
+         CREATE UNIQUE INDEX IF NOT EXISTS sandbox_owned_session
+           ON sandbox_ownership(session_id) WHERE retired = 0 AND session_id IS NOT NULL;",
     )
 }
 
@@ -60,6 +88,9 @@ pub struct SandboxEnvironment {
     pub status: String,
     pub created_at: i64,
     pub updated_at: i64,
+    pub operation: Option<String>,
+    pub requires_reconciliation: bool,
+    pub execution_verified: bool,
 }
 
 #[derive(Deserialize, Debug)]
@@ -68,6 +99,97 @@ pub struct CreateSandboxInput {
     pub project: String,
     pub workspace_id: String,
     pub mounts: Option<Vec<String>>,
+}
+
+struct StagedRevision(std::path::PathBuf, Vec<(String, bool)>);
+impl Drop for StagedRevision {
+    fn drop(&mut self) {
+        // Only this freshly created UUID directory is ours. Never remove the source checkout.
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn git_output(checkout: &Path, args: &[&str]) -> CmdResult<Vec<u8>> {
+    let mut cmd = crate::cli::command(crate::cli::resolve("git"));
+    cmd.env("GIT_NO_REPLACE_OBJECTS", "1");
+    cmd.current_dir(checkout).args(["-c", "core.hooksPath=", "-c", "core.fsmonitor=false"]).args(args);
+    let out = tauri::async_runtime::block_on(crate::containers::run_command(cmd, Duration::from_secs(30)))?;
+    if !out.status.success() { return Err("sandbox_revision_export_failed".into()); }
+    Ok(out.stdout)
+}
+
+/// Export Git blobs from one exact revision; never copy checkout metadata, ignored
+/// files, symlinks, submodules, hardlinks or history. Limits apply before transferring.
+fn stage_revision(checkout: &Path, sha: &str) -> CmdResult<StagedRevision> {
+    if sha.len() != 40 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("sandbox_invalid_base_sha".into()); }
+    git_output(checkout, &["rev-parse", "--verify", &format!("{sha}^{{commit}}")])?;
+    let listing = git_output(checkout, &["ls-tree", "-r", "-z", "--full-tree", sha])?;
+    let dir = std::env::temp_dir().join(format!("filigranas-sandbox-export-{}", uuid::Uuid::new_v4()));
+    #[allow(unused_mut)] // DirBuilderExt::mode needs mutable access on Unix.
+    let mut builder = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    { use std::os::unix::fs::DirBuilderExt; builder.mode(0o700); }
+    builder.create(&dir).map_err(err)?;
+    let mut staged = StagedRevision(dir, Vec::new());
+    let mut total = 0usize;
+    let mut files = 0usize;
+    let mut manifest = String::new();
+    for entry in listing.split(|b| *b == 0).filter(|entry| !entry.is_empty()) {
+        files += 1;
+        if files > 5000 { return Err("sandbox_export_file_limit".into()); }
+        let separator = entry.iter().position(|byte| *byte == b'\t').ok_or("sandbox_invalid_tree")?;
+        let (header, tail) = entry.split_at(separator);
+        let raw_path = &tail[1..];
+        let header = std::str::from_utf8(header).map_err(err)?;
+        let fields: Vec<&str> = header.split_whitespace().collect();
+        if fields.len() != 3 || !matches!(fields[0], "100644" | "100755") || fields[1] != "blob" {
+            return Err("sandbox_export_links_or_submodules_forbidden".into());
+        }
+        let path = std::str::from_utf8(raw_path).map_err(err)?;
+        // Check every component, not only the leaf. Refuse on Windows too (ADS/device paths).
+        if path.len() > 240 || path.split('/').any(|part| part.is_empty() || matches!(part, "." | "..")
+            || (part.starts_with('.') && !matches!(part, ".gitignore" | ".gitattributes" | ".editorconfig" | ".github" | ".cargo"))
+            || part.contains(['\\', ':']) || part.ends_with(['.', ' '])
+            || part.bytes().any(|b| b < 0x20 || b == 0x7f)) {
+            return Err("sandbox_export_hidden_or_invalid_path".into());
+        }
+        validate_sandbox_mount(path)?;
+        let bytes = git_output(checkout, &["cat-file", "blob", fields[2]])?;
+        total = total.checked_add(bytes.len()).ok_or("sandbox_export_byte_limit")?;
+        if total > 32 * 1024 * 1024 { return Err("sandbox_export_byte_limit".into()); }
+        manifest.push_str(&format!("{:x}  {}\n", Sha256::digest(&bytes), path));
+        staged.1.push((path.into(), fields[0] == "100755"));
+        let target = staged.0.join(path);
+        std::fs::create_dir_all(target.parent().ok_or("sandbox_export_parent_missing")?).map_err(err)?;
+        std::fs::write(&target, bytes).map_err(err)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&target, std::fs::Permissions::from_mode(if fields[0] == "100755" { 0o755 } else { 0o644 })).map_err(err)?;
+        }
+    }
+    std::fs::write(staged.0.join(".filigranas-manifest"), manifest).map_err(err)?;
+    Ok(staged)
+}
+
+fn import_permissions(rid: &str, guest: &str, staged: &StagedRevision) -> CmdResult<()> {
+    let (code, _, _) = run_sbx("sbx", &["--no-input".into(), "exec".into(), "--user".into(), "root".into(),
+        "--".into(), rid.into(), "chown".into(), "-R".into(), "agent:agent".into(), guest.into()])?;
+    if code != 0 { return Err("sandbox_import_permissions_failed".into()); }
+    // sbx cp from Windows marks every file executable. Restore the Git mode explicitly.
+    // Small batches stay below Windows' process command-line limit.
+    for executable in [false, true] {
+        let paths: Vec<String> = staged.1.iter().filter(|(_, mode)| *mode == executable)
+            .map(|(path, _)| format!("{guest}/{path}")).collect();
+        for batch in paths.chunks(32) {
+            let mut args: Vec<String> = ["--no-input", "exec", "--user", "root", "--", rid,
+                "chmod", if executable { "0755" } else { "0644" }, "--"].into_iter().map(str::to_string).collect();
+            args.extend(batch.iter().cloned());
+            let (code, _, _) = run_sbx("sbx", &args)?;
+            if code != 0 { return Err("sandbox_import_permissions_failed".into()); }
+        }
+    }
+    Ok(())
 }
 
 /// Evalúa la disponibilidad de `sbx` a partir de las salidas observadas (sin fallback a Docker Engine).
@@ -96,27 +218,48 @@ pub fn evaluate_diagnostics(sbx_version: Option<String>, docker_present: bool) -
     }
 }
 
-fn probe_command_version(program: &str) -> Option<String> {
-    let out = crate::cli::command(program).arg("--version").output().ok()?;
-    if !out.status.success() {
-        return None;
-    }
+fn probe(program: &str, args: &[&str]) -> Option<String> {
+    let mut cmd = crate::cli::command(crate::cli::resolve(program));
+    cmd.args(args);
+    if let Some(path) = crate::cli::login_path() { cmd.env("PATH", path); }
+    let out = tauri::async_runtime::block_on(crate::containers::run_command(cmd, Duration::from_secs(8))).ok()?;
+    if !out.status.success() { return None; }
     let text = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    if text.is_empty() {
-        let err_text = String::from_utf8_lossy(&out.stderr).trim().to_string();
-        (!err_text.is_empty()).then_some(err_text)
-    } else {
-        Some(text)
-    }
+    (!text.is_empty()).then_some(text)
 }
 
 pub fn detect_host_sandbox() -> SandboxDiagnostics {
-    let sbx = probe_command_version("sbx");
-    let docker = probe_command_version("docker").is_some();
-    evaluate_diagnostics(sbx, docker)
+    let version = probe("sbx", &["version"]);
+    let docker = probe("docker", &["version", "--format", "{{.Server.Version}}"] ).is_some();
+    let mut diag = evaluate_diagnostics(version, docker);
+    if !diag.available { return diag; }
+    if !diag.version.as_deref().is_some_and(|version| version.split_whitespace().nth(2) == Some("v0.55.0")) {
+        diag.available = false;
+        diag.reason = "sbx_version_not_certified".into();
+        return diag;
+    }
+    // Check actual flag support, not a guessed version range or generic help's exit code.
+    let help = probe("sbx", &["create", "--help"]).unwrap_or_default();
+    let compatible = ["--cpus", "--memory", "--skills", "--static-mcp", "--deny-network"]
+        .iter().all(|flag| help.contains(flag));
+    let daemon = probe("sbx", &["--no-input", "daemon", "status", "--json"])
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+        .is_some_and(|value| value["status"].as_str() == Some("running"));
+    if !daemon {
+        diag.available = false;
+        diag.reason = "sbx_daemon_stopped_or_unavailable".into();
+        return diag;
+    }
+    let catalog = probe("sbx", &["--no-input", "ls", "--json"])
+        .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok()).is_some();
+    if !compatible || !daemon || !catalog {
+        diag.available = false;
+        diag.reason = if !compatible { "sbx_isolation_flags_unavailable" }
+            else { "sbx_daemon_or_catalog_unavailable" }.into();
+    }
+    diag
 }
 
-/// Valida un `runtime_id` de sandbox antes de invocar `sbx` (H0 / HALL-061).
 fn validate_runtime_id(runtime_id: &str) -> CmdResult<String> {
     let id = runtime_id.trim();
     if id.is_empty()
@@ -215,6 +358,7 @@ pub fn register_sandbox(
     workspace_id: &str,
     mounts: &[String],
 ) -> CmdResult<SandboxEnvironment> {
+    if crate::automation::is_global_paused(conn)? { return Err("automation_global_paused".into()); }
     if !diag.available || diag.backend != Some("sbx") {
         return Err(format!(
             "sandbox_backend_unavailable: {} (prohibido fallback a Docker Engine ordinario)",
@@ -226,19 +370,28 @@ pub fn register_sandbox(
         return Err("hostId y workspaceId son obligatorios para registrar un sandbox".into());
     }
     validate_sandbox_mount(project)?;
-    for m in mounts {
-        validate_sandbox_mount(m)?;
+    if !mounts.is_empty() {
+        return Err("sandbox_mounts_disabled: se requiere transferencia saneada, sin montajes del host".into());
     }
-    let runtime_id = uuid::Uuid::new_v4().to_string();
-    conn.execute(
+    let runtime_id = format!("filigranas-{}", uuid::Uuid::new_v4());
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    let count: i64 = tx.query_row("SELECT COUNT(*) FROM sandbox_ownership WHERE host_id=?1 AND retired=0", [host_id], |r| r.get(0)).map_err(err)?;
+    if count >= 2 { return Err("sandbox_capacity: limite de 2 entornos por host; conservar o retirar explicitamente".into()); }
+    tx.execute(
         "INSERT INTO sandbox_environments(runtime_id, host_id, project, workspace_id, backend, status)
          VALUES(?1, ?2, ?3, ?4, 'sbx', 'created')",
         params![runtime_id, host_id, project, ws],
     )
     .map_err(err)?;
+    tx.execute("INSERT INTO sandbox_ownership(runtime_id, host_id, project, workspace_id, operation)
+        VALUES(?1, ?2, ?3, ?4, 'create')", params![runtime_id, host_id, project, ws]).map_err(err)?;
+    tx.commit().map_err(err)?;
     conn.query_row(
-        "SELECT runtime_id, host_id, project, workspace_id, backend, status, created_at, updated_at
-         FROM sandbox_environments WHERE runtime_id = ?1",
+        "SELECT runtime_id, host_id, project, workspace_id, backend, status, created_at, updated_at,
+         (SELECT operation FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),
+         COALESCE((SELECT uncertain FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),1),
+         COALESCE((SELECT policy_verified FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),0)
+         FROM sandbox_environments e WHERE runtime_id = ?1",
         [&runtime_id],
         |r| {
             Ok(SandboxEnvironment {
@@ -250,6 +403,9 @@ pub fn register_sandbox(
                 status: r.get(5)?,
                 created_at: r.get(6)?,
                 updated_at: r.get(7)?,
+                operation: r.get(8)?,
+                requires_reconciliation: r.get(9)?,
+                execution_verified: r.get(10)?,
             })
         },
     )
@@ -259,8 +415,11 @@ pub fn register_sandbox(
 pub fn list_sandboxes(conn: &Connection, project: Option<&str>) -> CmdResult<Vec<SandboxEnvironment>> {
     let mut stmt = conn
         .prepare(
-            "SELECT runtime_id, host_id, project, workspace_id, backend, status, created_at, updated_at
-             FROM sandbox_environments
+            "SELECT runtime_id, host_id, project, workspace_id, backend, status, created_at, updated_at,
+             (SELECT operation FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),
+             COALESCE((SELECT uncertain FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),1),
+             COALESCE((SELECT policy_verified FROM sandbox_ownership o WHERE o.runtime_id=e.runtime_id),0)
+             FROM sandbox_environments e
              WHERE (?1 IS NULL OR project = ?1)
              ORDER BY updated_at DESC",
         )
@@ -276,12 +435,181 @@ pub fn list_sandboxes(conn: &Connection, project: Option<&str>) -> CmdResult<Vec
                 status: r.get(5)?,
                 created_at: r.get(6)?,
                 updated_at: r.get(7)?,
+                operation: r.get(8)?,
+                requires_reconciliation: r.get(9)?,
+                execution_verified: r.get(10)?,
             })
         })
         .map_err(err)?
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
     Ok(rows)
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VerifiedSandboxRuntime {
+    pub runtime_id: String,
+    pub workspace_id: String,
+    pub guest_checkout: String,
+    pub base_sha: String,
+    pub external_id: String,
+}
+
+/// Bind only an existing task/session relationship, in the same project and workspace.
+pub fn bind_runtime(conn: &Connection, runtime_id: &str, project: &str, task_id: i64, session_id: i64) -> CmdResult<()> {
+    let rid = validate_runtime_id(runtime_id)?;
+    let host = crate::db::host_id(conn).map_err(err)?;
+    let linked: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM tasks t
+        JOIN task_sessions ts ON ts.task_id=t.id JOIN sessions s ON s.id=ts.session_id
+        JOIN work_agents wa ON wa.session_id=s.id JOIN work_sessions w ON w.id=wa.work_id
+        JOIN sandbox_ownership o ON o.project=t.project AND o.workspace_id=('ws:' || w.id)
+        WHERE t.id=?1 AND s.id=?2 AND t.project=?3 AND s.project=t.project AND w.project=t.project
+        AND w.state!='finished' AND o.runtime_id=?4 AND o.host_id=?5 AND o.retired=0
+        AND o.uncertain=0 AND o.operation IS NULL AND o.revoked=0
+        AND NOT EXISTS(SELECT 1 FROM task_runs r WHERE r.session_id=s.id AND r.ended_ms IS NULL
+            AND r.outcome NOT IN ('queued','paused')))",
+        params![task_id, session_id, project, rid, host], |r| r.get(0)).map_err(err)?;
+    if !linked { return Err("sandbox_binding_scope_mismatch".into()); }
+    let changed = conn.execute("UPDATE sandbox_ownership SET task_id=?1, session_id=?2
+        WHERE runtime_id=?3 AND (task_id IS NULL OR (task_id=?1 AND session_id=?2))",
+        params![task_id, session_id, rid]).map_err(err)?;
+    if changed != 1 { return Err("sandbox_already_bound".into()); }
+    Ok(())
+}
+
+/// DB-only admission evidence. A caller must probe again outside the DB lock.
+pub fn verified_runtime(conn: &Connection, project: &str, task_id: i64, session_id: i64) -> CmdResult<VerifiedSandboxRuntime> {
+    if crate::automation::is_global_paused(conn)? { return Err("automation_global_paused".into()); }
+    let host = crate::db::host_id(conn).map_err(err)?;
+    conn.query_row("SELECT o.runtime_id, o.workspace_id, o.guest_checkout, o.base_sha, o.external_id
+        FROM sandbox_ownership o JOIN sandbox_environments e USING(runtime_id)
+        JOIN tasks t ON t.id=o.task_id JOIN task_sessions ts ON ts.task_id=t.id AND ts.session_id=o.session_id
+        JOIN sessions s ON s.id=o.session_id
+        JOIN work_agents wa ON wa.session_id=s.id JOIN work_sessions w ON w.id=wa.work_id
+        WHERE o.project=?1 AND t.project=?1 AND s.project=?1 AND e.project=?1
+        AND o.task_id=?2 AND o.session_id=?3 AND o.host_id=?4 AND e.host_id=?4
+        AND w.project=?1 AND w.state!='finished' AND o.workspace_id=('ws:' || w.id)
+        AND o.policy_version=1 AND o.policy_verified=1 AND o.uncertain=0 AND o.operation IS NULL
+        AND o.revoked=0
+        AND o.retired=0 AND e.status IN ('created','running','stopped') AND e.backend='sbx'
+        AND length(o.base_sha)=40 AND o.checked_at BETWEEN unixepoch()-30 AND unixepoch()",
+        params![project, task_id, session_id, host], |r| Ok(VerifiedSandboxRuntime {
+            runtime_id: r.get(0)?, workspace_id: r.get(1)?, guest_checkout: r.get(2)?, base_sha: r.get(3)?, external_id: r.get(4)?,
+        })).optional().map_err(err)?.ok_or_else(|| "sandbox_runtime_unverified: verificar politica, revision, vinculo y estado vivo".into())
+}
+
+/// No Connection: never hold SQLite during an external capability check.
+pub fn probe_runtime(runtime: &VerifiedSandboxRuntime) -> CmdResult<()> {
+    validate_runtime_id(&runtime.runtime_id)?;
+    let diag = detect_host_sandbox();
+    if !diag.available { return Err(format!("sandbox_backend_unavailable: {}", diag.reason)); }
+    let inspected = sbx_json(&["inspect", &runtime.runtime_id, "--json"])?;
+    let external = validate_inspection(&runtime.runtime_id, &inspected)?;
+    if external != runtime.external_id { return Err("sandbox_identity_changed".into()); }
+    let policy = sbx_json(&["policy", "ls", &runtime.runtime_id, "--json"])?;
+    validate_network_policy(&runtime.runtime_id, &policy)?;
+    let ports = sbx_json(&["port", "ls", &runtime.runtime_id, "--json"])?;
+    if !ports.as_array().is_some_and(Vec::is_empty) { return Err("sandbox_published_ports_forbidden".into()); }
+    let secrets = sbx_json(&["secret", "ls", "--json"])?;
+    if !["secrets", "custom_secrets", "shadowed_services"].iter().all(|key| secrets[*key].as_array().is_some_and(Vec::is_empty))
+        || secrets["env_only_count"].as_u64() != Some(0) {
+        return Err("sandbox_automatic_credentials_forbidden".into());
+    }
+    Ok(())
+}
+
+fn sbx_json(args: &[&str]) -> CmdResult<serde_json::Value> {
+    let args: Vec<String> = std::iter::once("--no-input").chain(args.iter().copied()).map(str::to_string).collect();
+    let (code, raw, _) = run_sbx("sbx", &args)?;
+    if code != 0 { return Err("sandbox_live_probe_failed".into()); }
+    serde_json::from_str(&raw).map_err(|_| "sandbox_unknown_json_schema".into())
+}
+
+/// Schema observed on the real signed sbx v0.55.0 Windows runtime. Unknown versions
+/// or missing isolation fields fail closed instead of silently adopting new defaults.
+fn validate_inspection(name: &str, value: &serde_json::Value) -> CmdResult<String> {
+    let empty = |key| value[key].as_array().is_some_and(Vec::is_empty);
+    if value["name"].as_str() != Some(name)
+        || value["created_version"].as_str() != Some("v0.55.0") || value["daemon_version"].as_str() != Some("v0.55.0")
+        || value["agent"].as_str() != Some("shell") || value["image_digest"].as_str() != Some(SHELL_DIGEST)
+        || value["kits"].as_array().is_none_or(|kits| kits.len()!=1 || kits[0].as_str()!=Some(SHELL_KIT))
+        || value["cpus"].as_u64() != Some(2) || value["memory"].as_str() != Some("2g")
+        || value["network"].as_str() != Some(name) || value["mcp_mode"].as_str() != Some("static")
+        || !["mcp_servers", "runtime_mounts", "host_mounts"].iter().all(|key| empty(*key))
+        || !matches!(value["state"].as_str(), Some("running" | "stopped")) {
+        return Err("sandbox_isolation_policy_mismatch".into());
+    }
+    let id = value["id"].as_str().ok_or("sandbox_external_id_missing")?;
+    uuid::Uuid::parse_str(id).map_err(|_| "sandbox_external_id_invalid".to_string())?;
+    Ok(id.into())
+}
+
+fn validate_network_policy(name: &str, value: &serde_json::Value) -> CmdResult<()> {
+    let rules = value["rules"].as_array().ok_or("sandbox_network_schema_unknown")?;
+    let denied = rules.iter().any(|rule| rule["scope"].as_str() == Some(&format!("sandbox:{name}"))
+        && rule["sandbox_id"].as_str() == Some(name) && rule["resource_type"].as_str() == Some("network")
+        && rule["decision"].as_str() == Some("deny") && rule["status"].as_str() == Some("active")
+        && rule["resources"].as_array().is_some_and(|resources| resources.iter().any(|resource| resource == "**"))
+        && rule["actions"].as_array().is_some_and(|actions| ["net:connect:tcp", "net:connect:udp"].iter()
+                .all(|action| actions.iter().any(|value| value.as_str() == Some(*action)))));
+    if !denied { return Err("sandbox_network_not_deny_all".into()); }
+    Ok(())
+}
+
+fn owned(conn: &Connection, runtime_id: &str) -> CmdResult<()> {
+    validate_runtime_id(runtime_id)?;
+    let host = crate::db::host_id(conn).map_err(err)?;
+    let exists: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sandbox_ownership o
+        JOIN sandbox_environments e USING(runtime_id) WHERE o.runtime_id=?1
+        AND o.host_id=?2 AND e.host_id=?2 AND o.retired=0 AND e.backend='sbx')",
+        params![runtime_id, host], |r| r.get(0)).map_err(err)?;
+    if !exists { return Err("sandbox_not_owned: recurso no registrado por este host".into()); }
+    Ok(())
+}
+
+fn owned_external_id(conn: &Connection, rid: &str) -> CmdResult<String> {
+    owned(conn, rid)?;
+    conn.query_row("SELECT external_id FROM sandbox_ownership WHERE runtime_id=?1", [rid], |row| row.get::<_, Option<String>>(0))
+        .map_err(err)?.ok_or_else(|| "sandbox_external_identity_unconfirmed".into())
+}
+
+fn verify_external_identity(rid: &str, external_id: &str) -> CmdResult<()> {
+    let value = sbx_json(&["inspect", rid, "--json"])?;
+    if value["name"].as_str() != Some(rid) || value["id"].as_str() != Some(external_id) {
+        return Err("sandbox_identity_changed: no se modifica el recurso ajeno".into());
+    }
+    Ok(())
+}
+
+fn claim_operation(conn: &Connection, runtime_id: &str, operation: &str) -> CmdResult<()> {
+    owned(conn, runtime_id)?;
+    if crate::automation::is_global_paused(conn)? { return Err("automation_global_paused".into()); }
+    let changed = conn.execute("UPDATE sandbox_ownership SET operation=?2, uncertain=1, checked_at=NULL
+        WHERE runtime_id=?1 AND operation IS NULL AND uncertain=0 AND (revoked=0 OR ?2='remove')", params![runtime_id, operation]).map_err(err)?;
+    if changed != 1 { return Err("sandbox_reconciliation_required: operacion pendiente o incierta".into()); }
+    Ok(())
+}
+
+fn settle_operation(conn: &Connection, runtime_id: &str, status: &str, retired: bool) -> CmdResult<()> {
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    tx.execute("UPDATE sandbox_environments SET status=?2, updated_at=unixepoch() WHERE runtime_id=?1", params![runtime_id, status]).map_err(err)?;
+    tx.execute("UPDATE sandbox_ownership SET operation=NULL, uncertain=0, retired=?2,
+        checked_at=NULL, policy_verified=0 WHERE runtime_id=?1", params![runtime_id, retired]).map_err(err)?;
+    tx.commit().map_err(err)
+}
+
+/// Reconciliation is observational: a failed catalog never authorizes delete/recreate.
+/// Only an absent name in a successful complete catalog confirms removal.
+fn reconcile_absence(conn: &Connection, runtime_id: &str, names: &str) -> CmdResult<bool> {
+    owned(conn, runtime_id)?;
+    for name in names.lines().filter(|name| !name.is_empty()) {
+        validate_runtime_id(name).map_err(|_| "sandbox_catalog_schema_unknown".to_string())?;
+        if name != name.trim() { return Err("sandbox_catalog_schema_unknown".into()); }
+    }
+    if names.lines().any(|name| name.trim() == runtime_id) { return Ok(false); }
+    settle_operation(conn, runtime_id, "removed", true)?;
+    Ok(true)
 }
 
 #[tauri::command]
@@ -302,331 +630,199 @@ pub struct SandboxExecOutput {
 
 const DEFAULT_SBX_TIMEOUT: Duration = Duration::from_secs(60);
 
-/// Límite de captura de salida por invocación `sbx` (2 MiB) para evitar OOM.
-const MAX_SBX_OUTPUT_BYTES: u64 = 2 * 1024 * 1024;
-
-/// Ejecuta un subproceso `sbx` con timeout acotado, captura acotada de salida y terminación
-/// del grupo de procesos completo al expirar (evita deadlocks con descendientes huérfanos).
-fn run_sbx_with_timeout(
-    sbx_bin: &str,
-    args: &[String],
-    timeout: Duration,
-) -> CmdResult<(i32, String, String)> {
-    let mut cmd = crate::cli::command(sbx_bin);
-    cmd.args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::CommandExt;
-        cmd.process_group(0);
+/// Shared asynchronous runner applies timeout, output cap and process tree cleanup.
+fn run_sbx_with_timeout(sbx_bin: &str, args: &[String], timeout: Duration) -> CmdResult<(i32, String, String)> {
+    let mut cmd = crate::cli::command(crate::cli::resolve(sbx_bin));
+    cmd.args(args);
+    if let Some(path) = crate::cli::login_path() { cmd.env("PATH", path); }
+    for key in ["DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_TLS_VERIFY", "DOCKER_CERT_PATH",
+        "SSH_AUTH_SOCK", "ANTHROPIC_API_KEY", "OPENAI_API_KEY", "GH_TOKEN", "GITHUB_TOKEN"] {
+        cmd.env_remove(key);
     }
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("sbx_spawn_failed: {e}"))?;
-    let child_pid = child.id();
-    let mut out_pipe = child.stdout.take();
-    let mut err_pipe = child.stderr.take();
-    let out_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(ref mut r) = out_pipe {
-            let _ = r.take(MAX_SBX_OUTPUT_BYTES).read_to_end(&mut buf);
-        }
-        String::from_utf8_lossy(&buf).into_owned()
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(ref mut r) = err_pipe {
-            let _ = r.take(MAX_SBX_OUTPUT_BYTES).read_to_end(&mut buf);
-        }
-        String::from_utf8_lossy(&buf).into_owned()
-    });
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait().map_err(|e| format!("sbx_wait_failed: {e}"))? {
-            Some(st) => break st,
-            None if Instant::now() >= deadline => {
-                #[cfg(unix)]
-                {
-                    let _ = crate::cli::command("kill")
-                        .args(["-9", "--", &format!("-{child_pid}")])
-                        .status();
-                }
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = out_reader.join();
-                let _ = err_reader.join();
-                return Err(format!("sbx_timeout: comando excedió {}s", timeout.as_secs()));
-            }
-            None => std::thread::sleep(Duration::from_millis(25)),
-        }
-    };
-    let _ = child_pid;
-    let stdout = out_reader.join().unwrap_or_default();
-    let stderr = err_reader.join().unwrap_or_default();
-    Ok((status.code().unwrap_or(-1), stdout, stderr))
+    let out = tauri::async_runtime::block_on(crate::containers::run_command(cmd, timeout))
+        .map_err(|error| if error.starts_with("process_timeout:") { format!("sbx_timeout: {error}") } else { error })?;
+    Ok((out.status.code().unwrap_or(-1), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned()))
 }
 
 fn run_sbx(sbx_bin: &str, args: &[String]) -> CmdResult<(i32, String, String)> {
     run_sbx_with_timeout(sbx_bin, args, DEFAULT_SBX_TIMEOUT)
 }
 
-/// Contrato real de `sbx create` (v0.55): `create AGENT|KIT [PATH...] [flags]`.
-/// El primer posicional es el agente/kit; el checkout va como workspace y los
-/// montajes adicionales son posicionales `[:ro]`, no una flag `--workdir`.
-fn build_create_args(runtime_id: &str, project: &str, mounts: &[String]) -> Vec<String> {
-    let mut args = vec![
-        "--no-input".to_string(),
-        "create".to_string(),
-        "--no-progress".to_string(),
-        "--name".to_string(),
-        runtime_id.to_string(),
-        "shell".to_string(),
-        project.to_string(),
-    ];
-    for m in mounts {
-        args.push(m.clone());
-    }
-    args
+/// Official CLI contract: create is mountless unless paths are explicitly passed.
+/// Host exports require a separate sanitized transfer; readonly is not confidentiality.
+fn build_create_args(runtime_id: &str, _project: &str, _mounts: &[String]) -> Vec<String> {
+    ["--no-input", "create", "--no-progress", "--name", runtime_id,
+        "--cpus", "2", "--memory", "2g", "--skills", "off", "--static-mcp", "none",
+        "--deny-network", "**", SHELL_KIT].into_iter().map(str::to_string).collect()
 }
 
-/// Crea y arranca una microVM real vía CLI `sbx` (sin fallback a Docker Engine).
-/// Solo marca `status = 'running'` si el proceso `sbx` confirma éxito (`exit 0`).
-#[cfg(test)]
-pub fn create_live_sandbox(
-    conn: &Connection,
-    sbx_bin: &str,
-    diag: &SandboxDiagnostics,
-    host_id: &str,
-    project: &str,
-    workspace_id: &str,
-    mounts: &[String],
-) -> CmdResult<SandboxEnvironment> {
-    let env = register_sandbox(conn, diag, host_id, project, workspace_id, mounts)?;
-    let args = build_create_args(&env.runtime_id, project, mounts);
-    match run_sbx(sbx_bin, &args) {
-        Ok((0, _, _)) => {
-            conn.execute(
-                "UPDATE sandbox_environments SET status = 'running', updated_at = unixepoch() WHERE runtime_id = ?1",
-                [&env.runtime_id],
-            )
-            .map_err(err)?;
-            Ok(SandboxEnvironment {
-                status: "running".into(),
-                ..env
-            })
-        }
-        Ok((code, _, stderr)) => {
-            let _ = conn.execute(
-                "UPDATE sandbox_environments SET status = 'failed', updated_at = unixepoch() WHERE runtime_id = ?1",
-                [&env.runtime_id],
-            );
-            Err(format!("sbx_create_failed (exit {code}): {}", stderr.trim()))
-        }
-        Err(e) => {
-            let _ = conn.execute(
-                "UPDATE sandbox_environments SET status = 'failed', updated_at = unixepoch() WHERE runtime_id = ?1",
-                [&env.runtime_id],
-            );
-            Err(e)
-        }
-    }
-}
-
-/// Ejecuta un comando dentro de un sandbox `running` vía `sbx exec`.
-#[cfg(test)]
-pub fn exec_in_sandbox(
-    conn: &Connection,
-    sbx_bin: &str,
-    runtime_id: &str,
-    command: &[String],
-) -> CmdResult<SandboxExecOutput> {
-    if command.is_empty() {
-        return Err("comando vacío para sbx exec".into());
-    }
-    let status: String = conn
-        .query_row(
-            "SELECT status FROM sandbox_environments WHERE runtime_id = ?1",
-            [runtime_id],
-            |r| r.get(0),
-        )
-        .map_err(|_| "sandbox no encontrado".to_string())?;
-    if status != "running" {
-        return Err(format!("sandbox_not_running: estado actual '{status}'"));
-    }
-    let mut args = vec!["exec".to_string(), runtime_id.to_string(), "--".to_string()];
-    args.extend(command.iter().cloned());
-    let (exit_code, stdout, stderr) = run_sbx(sbx_bin, &args)?;
-    Ok(SandboxExecOutput {
-        runtime_id: runtime_id.to_string(),
-        exit_code,
-        stdout,
-        stderr,
-    })
-}
-
-/// Detiene un sandbox real vía `sbx stop` y persiste `stopped`.
-#[cfg(test)]
-pub fn stop_sandbox(conn: &Connection, sbx_bin: &str, runtime_id: &str) -> CmdResult<()> {
-    let args = vec!["stop".to_string(), runtime_id.to_string()];
-    let (code, _, stderr) = run_sbx(sbx_bin, &args)?;
-    if code != 0 {
-        return Err(format!("sbx_stop_failed (exit {code}): {}", stderr.trim()));
-    }
-    conn.execute(
-        "UPDATE sandbox_environments SET status = 'stopped', updated_at = unixepoch() WHERE runtime_id = ?1",
-        [runtime_id],
-    )
-    .map_err(err)?;
-    Ok(())
-}
-
-/// Elimina un sandbox real vía `sbx rm` y persiste `removed`.
-#[cfg(test)]
-pub fn remove_sandbox(conn: &Connection, sbx_bin: &str, runtime_id: &str) -> CmdResult<()> {
-    // `sbx rm` pide confirmación salvo `--force`; en un contexto no interactivo
-    // (Tauri, `--no-input`) quedaría bloqueado y el sandbox no se eliminaría.
-    let args = vec!["--no-input".to_string(), "rm".to_string(), "--force".to_string(), runtime_id.to_string()];
-    let (code, _, stderr) = run_sbx(sbx_bin, &args)?;
-    if code != 0 {
-        return Err(format!("sbx_rm_failed (exit {code}): {}", stderr.trim()));
-    }
-    conn.execute(
-        "UPDATE sandbox_environments SET status = 'removed', updated_at = unixepoch() WHERE runtime_id = ?1",
-        [runtime_id],
-    )
-    .map_err(err)?;
-    Ok(())
+fn execution_binding(conn: &Connection, runtime_id: &str) -> CmdResult<VerifiedSandboxRuntime> {
+    owned(conn, runtime_id)?;
+    let (project, task, session): (String, Option<i64>, Option<i64>) = conn.query_row(
+        "SELECT project, task_id, session_id FROM sandbox_ownership WHERE runtime_id=?1", [runtime_id],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).map_err(err)?;
+    verified_runtime(conn, &project, task.ok_or("sandbox_task_required")?, session.ok_or("sandbox_session_required")?)
 }
 
 #[tauri::command]
-pub async fn sandbox_exec(
-    app: AppHandle,
-    runtime_id: String,
-    command: Vec<String>,
-) -> CmdResult<SandboxExecOutput> {
+pub async fn sandbox_exec(app: AppHandle, runtime_id: String, command: Vec<String>) -> CmdResult<SandboxExecOutput> {
     tauri::async_runtime::spawn_blocking(move || {
-        let runtime_id = validate_runtime_id(&runtime_id)?;
-        if command.is_empty() {
-            return Err("comando vacío para sbx exec".into());
-        }
-        let diag = detect_host_sandbox();
-        if !diag.available {
-            return Err("sandbox_backend_unavailable: Docker Sandboxes (sbx) no está disponible".into());
-        }
-        // Verificar estado antes de soltar el lock SQLite para no bloquear durante sbx exec.
+        let rid = validate_runtime_id(&runtime_id)?;
+        if command.is_empty() || command[0].starts_with('-') { return Err("sandbox_command_invalid".into()); }
+        let runtime = {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            execution_binding(&conn, &rid)?
+        };
+        probe_runtime(&runtime)?;
         {
             let state = app.state::<AppState>();
             let conn = state.db.lock().map_err(err)?;
-            let status: String = conn
-                .query_row(
-                    "SELECT status FROM sandbox_environments WHERE runtime_id = ?1",
-                    [&runtime_id],
-                    |r| r.get(0),
-                )
-                .map_err(|_| "sandbox no encontrado".to_string())?;
-            if status != "running" {
-                return Err(format!("sandbox_not_running: estado actual '{status}'"));
-            }
+            execution_binding(&conn, &rid)?;
+            claim_operation(&conn, &rid, "exec")?;
         }
-        let mut args = vec!["exec".to_string(), runtime_id.clone(), "--".to_string()];
+        let mut args = vec!["--no-input".into(), "exec".into(), "--workdir".into(), runtime.guest_checkout, "--".into(), rid.clone()];
         args.extend(command);
         let (exit_code, stdout, stderr) = run_sbx("sbx", &args)?;
-        Ok(SandboxExecOutput {
-            runtime_id,
-            exit_code,
-            stdout,
-            stderr,
-        })
-    })
-    .await
-    .map_err(err)?
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        // Confirmed exit settles this invocation; refresh policy before another run.
+        conn.execute("UPDATE sandbox_ownership SET operation=NULL, uncertain=0, policy_verified=0 WHERE runtime_id=?1", [&rid]).map_err(err)?;
+        Ok(SandboxExecOutput { runtime_id: rid, exit_code, stdout, stderr })
+    }).await.map_err(err)?
 }
 
 #[tauri::command]
 pub async fn sandbox_stop(app: AppHandle, runtime_id: String) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let rid = validate_runtime_id(&runtime_id)?;
-        let diag = detect_host_sandbox();
-        if !diag.available {
-            return Err("sandbox_backend_unavailable: Docker Sandboxes (sbx) no está disponible".into());
-        }
-        // H0 / HALL-061: verificar propiedad del runtime_id en SQLite antes de invocar `sbx stop`.
-        {
+        let external_id = {
             let state = app.state::<AppState>();
             let conn = state.db.lock().map_err(err)?;
-            let exists: bool = conn
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sandbox_environments WHERE runtime_id = ?1)",
-                    [&rid],
-                    |r| r.get(0),
-                )
-                .map_err(err)?;
-            if !exists {
-                return Err("sandbox no encontrado".into());
-            }
-        }
-        // Ejecutar sbx stop fuera del lock SQLite.
-        let (code, _, stderr) = run_sbx("sbx", &["stop".to_string(), rid.clone()])?;
-        if code != 0 {
-            return Err(format!("sbx_stop_failed (exit {code}): {}", stderr.trim()));
-        }
+            begin_stop(&conn, &rid)?;
+            owned_external_id(&conn, &rid)?
+        };
+        verify_external_identity(&rid, &external_id)?;
+        let (code, _, _) = run_sbx("sbx", &["--no-input".into(), "stop".into(), rid.clone()])?;
+        if code != 0 { return Err("sbx_stop_failed: reconciliacion requerida".into()); }
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
-        conn.execute(
-            "UPDATE sandbox_environments SET status = 'stopped', updated_at = unixepoch() WHERE runtime_id = ?1",
-            [&rid],
-        )
-        .map_err(err)?;
-        Ok(())
-    })
-    .await
-    .map_err(err)?
+        settle_operation(&conn, &rid, "stopped", false)
+    }).await.map_err(err)?
+}
+
+fn begin_stop(conn: &Connection, rid: &str) -> CmdResult<()> {
+    owned(conn, rid)?;
+    // Explicit stop is also the safe response to an exec timeout or a kill-switch.
+    // It never deletes data, nor replays an uncertain workload mutation.
+    let changed = conn.execute("UPDATE sandbox_ownership SET operation='stop', uncertain=1,
+        policy_verified=0, checked_at=NULL WHERE runtime_id=?1 AND (operation IS NULL OR operation IN ('exec','create'))", [rid]).map_err(err)?;
+    if changed != 1 { return Err("sandbox_reconciliation_required".into()); }
+    Ok(())
+}
+
+fn authorize_removal(conn: &Connection, rid: &str, discard_unexported: bool) -> CmdResult<()> {
+    owned(conn, rid)?;
+    if !discard_unexported {
+        return Err("sandbox_preserve_data: confirmar perdida de cambios, historial y volumenes internos antes de eliminar".into());
+    }
+    claim_operation(conn, rid, "remove")
 }
 
 #[tauri::command]
-pub async fn sandbox_remove(app: AppHandle, runtime_id: String) -> CmdResult<()> {
+pub async fn sandbox_remove(app: AppHandle, runtime_id: String, discard_unexported: Option<bool>) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let rid = validate_runtime_id(&runtime_id)?;
-        let diag = detect_host_sandbox();
-        if !diag.available {
-            return Err("sandbox_backend_unavailable: Docker Sandboxes (sbx) no está disponible".into());
-        }
-        // H0 / HALL-061: verificar propiedad del runtime_id en SQLite antes de invocar `sbx rm`.
+        let external_id = {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            authorize_removal(&conn, &rid, discard_unexported.unwrap_or(false))?;
+            owned_external_id(&conn, &rid)?
+        };
+        verify_external_identity(&rid, &external_id)?;
+        let (code, _, _) = run_sbx("sbx", &["--no-input".into(), "rm".into(), "--force".into(), rid.clone()])?;
+        if code != 0 { return Err("sbx_rm_failed: reconciliacion requerida".into()); }
+        // rm may return success while deletion is still in progress. Never infer absence.
+        let (code, names, _) = run_sbx("sbx", &["--no-input".into(), "ls".into(), "--quiet".into()])?;
+        if code != 0 { return Err("sandbox_reconciliation_required".into()); }
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        if !reconcile_absence(&conn, &rid, &names)? { return Err("sandbox_removal_pending".into()); }
+        Ok(())
+    }).await.map_err(err)?
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxReconciliation {
+    pub runtime_id: String,
+    pub present: bool,
+    pub execution_blocked: bool,
+    pub reason: String,
+}
+
+#[tauri::command]
+pub async fn sandbox_bind(app: AppHandle, runtime_id: String, project: String, task_id: i64, session_id: i64) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let (project, candidate) = {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            owned(&conn, &runtime_id)?;
+            let project = workspace::project_path(&conn, &project)?;
+            let candidate = conn.query_row("SELECT runtime_id, workspace_id, guest_checkout, base_sha, external_id FROM sandbox_ownership
+                WHERE runtime_id=?1 AND project=?2 AND retired=0 AND uncertain=0 AND operation IS NULL AND revoked=0",
+                params![runtime_id, project], |r| Ok(VerifiedSandboxRuntime {
+                    runtime_id: r.get(0)?, workspace_id: r.get(1)?, guest_checkout: r.get(2)?, base_sha: r.get(3)?, external_id: r.get(4)?,
+                })).map_err(err)?;
+            (project, candidate)
+        };
+        probe_runtime(&candidate)?;
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        if crate::automation::is_global_paused(&conn)? { return Err("automation_global_paused".into()); }
+        bind_runtime(&conn, &runtime_id, &project, task_id, session_id)?;
+        conn.execute("UPDATE sandbox_ownership SET checked_at=unixepoch(), policy_verified=1
+            WHERE runtime_id=?1 AND uncertain=0 AND operation IS NULL AND retired=0", [&runtime_id]).map_err(err)?;
+        Ok(())
+    }).await.map_err(err)?
+}
+
+#[tauri::command]
+pub async fn sandbox_reconcile(app: AppHandle, runtime_id: String) -> CmdResult<SandboxReconciliation> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let rid = validate_runtime_id(&runtime_id)?;
         {
             let state = app.state::<AppState>();
             let conn = state.db.lock().map_err(err)?;
-            let exists: bool = conn
-                .query_row(
-                    "SELECT EXISTS(SELECT 1 FROM sandbox_environments WHERE runtime_id = ?1)",
-                    [&rid],
-                    |r| r.get(0),
-                )
-                .map_err(err)?;
-            if !exists {
-                return Err("sandbox no encontrado".into());
+            owned(&conn, &rid)?;
+        }
+        let (code, names, _) = run_sbx("sbx", &["--no-input".into(), "ls".into(), "--quiet".into()])?;
+        if code != 0 { return Err("sandbox_catalog_unavailable: estado conservado".into()); }
+        let candidate = {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            if reconcile_absence(&conn, &rid, &names)? {
+                return Ok(SandboxReconciliation { runtime_id:rid, present:false, execution_blocked:true, reason:"sandbox_removed".into() });
             }
+            conn.query_row("SELECT runtime_id, workspace_id, guest_checkout, base_sha, external_id
+                FROM sandbox_ownership WHERE runtime_id=?1 AND retired=0 AND revoked=0
+                AND uncertain=0 AND operation IS NULL AND length(base_sha)=40", [&rid], |r| Ok(VerifiedSandboxRuntime {
+                    runtime_id:r.get(0)?,workspace_id:r.get(1)?,guest_checkout:r.get(2)?,base_sha:r.get(3)?,external_id:r.get(4)?,
+                })).optional().map_err(err)?
+        };
+        let verified = candidate.as_ref().is_some_and(|candidate| probe_runtime(candidate).is_ok());
+        if verified {
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            conn.execute("UPDATE sandbox_ownership SET policy_verified=1, checked_at=unixepoch()
+                WHERE runtime_id=?1 AND operation IS NULL AND uncertain=0 AND retired=0 AND revoked=0", [&rid]).map_err(err)?;
         }
-        let (code, _, stderr) = run_sbx("sbx", &["--no-input".to_string(), "rm".to_string(), "--force".to_string(), rid.clone()])?;
-        if code != 0 {
-            return Err(format!("sbx_rm_failed (exit {code}): {}", stderr.trim()));
-        }
-        let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        conn.execute(
-            "UPDATE sandbox_environments SET status = 'removed', updated_at = unixepoch() WHERE runtime_id = ?1",
-            [&rid],
-        )
-        .map_err(err)?;
-        Ok(())
-    })
-    .await
-    .map_err(err)?
+        Ok(SandboxReconciliation { runtime_id:rid, present:true, execution_blocked:!verified,
+            reason:if verified { "sandbox_verified" } else { "sandbox_reconciliation_or_policy_required" }.into() })
+    }).await.map_err(err)?
 }
 
-/// Resuelve y valida el checkout real correspondiente a `workspace_id` dentro de `project`.
-/// Nunca cae silenciosamente a la ruta principal del proyecto para un `workspace_id` aislado o desconocido.
+/// Resolve the exact active workspace; never silently use the main checkout.
 pub fn resolve_workspace_checkout(conn: &Connection, project: &str, workspace_id: &str) -> CmdResult<String> {
     let ws = workspace_id.trim();
     if ws.is_empty() {
@@ -666,39 +862,73 @@ pub async fn sandbox_create(app: AppHandle, input: CreateSandboxInput) -> CmdRes
         let diag = detect_host_sandbox();
         let mounts = input.mounts.unwrap_or_default();
         // 1. Reserva breve en SQLite resolviendo el checkout real del workspace; el lock se libera ANTES de lanzar `sbx`.
-        let (env, checkout) = {
+        let (env, checkout, base_sha) = {
             let state = app.state::<AppState>();
             let conn = state.db.lock().map_err(err)?;
             let project = workspace::project_path(&conn, &input.project)?;
             let checkout = resolve_workspace_checkout(&conn, &project, &input.workspace_id)?;
+            let ws_id: i64 = input.workspace_id.trim().strip_prefix("ws:").unwrap_or(input.workspace_id.trim())
+                .parse().map_err(|_| "sandbox_active_workspace_required".to_string())?;
+            let base_sha: String = conn.query_row("SELECT base_commit FROM work_sessions WHERE id=?1 AND project=?2 AND state!='finished'",
+                params![ws_id, project], |r| r.get(0)).map_err(err)?;
             let host_id = crate::db::host_id(&conn).map_err(err)?;
-            let env = register_sandbox(&conn, &diag, &host_id, &project, &input.workspace_id, &mounts)?;
-            (env, checkout)
+            let env = register_sandbox(&conn, &diag, &host_id, &project, &format!("ws:{ws_id}"), &mounts)?;
+            (env, checkout, base_sha)
+        };
+        let staged = match stage_revision(Path::new(&checkout), &base_sha) {
+            Ok(staged) => staged,
+            Err(error) => {
+                // No external create has started: this reservation can be retired safely.
+                let state = app.state::<AppState>();
+                let conn = state.db.lock().map_err(err)?;
+                settle_operation(&conn, &env.runtime_id, "removed", true)?;
+                return Err(error);
+            }
         };
         // 2. Ejecución externa con timeout acotado sobre el checkout real del workspace SIN retener el lock SQLite.
         let args = build_create_args(&env.runtime_id, &checkout, &mounts);
-        let outcome = run_sbx("sbx", &args);
+        let outcome = run_sbx_with_timeout("sbx", &args, Duration::from_secs(300));
+        if matches!(outcome, Ok((0, _, _))) {
+            ensure_preparation_allowed(&app, &env.runtime_id)?;
+            let guest = format!("/home/agent/{}", staged.0.file_name().ok_or("sandbox_export_name")?.to_string_lossy());
+            let inspected = sbx_json(&["inspect", &env.runtime_id, "--json"])?;
+            let external_id = validate_inspection(&env.runtime_id, &inspected)?;
+            {
+                let state = app.state::<AppState>();
+                let conn = state.db.lock().map_err(err)?;
+                conn.execute("UPDATE sandbox_ownership SET external_id=?2 WHERE runtime_id=?1", params![env.runtime_id, external_id]).map_err(err)?;
+            }
+            probe_runtime(&VerifiedSandboxRuntime { runtime_id: env.runtime_id.clone(), workspace_id: env.workspace_id.clone(),
+                guest_checkout: guest.clone(), base_sha: base_sha.clone(), external_id })?;
+            ensure_preparation_allowed(&app, &env.runtime_id)?;
+            let (code, _, _) = run_sbx("sbx", &["--no-input".into(), "cp".into(), staged.0.to_string_lossy().into_owned(), format!("{}:{guest}", env.runtime_id)])?;
+            if code != 0 { return Err("sandbox_import_failed: conservar entorno y reconciliar".into()); }
+            ensure_preparation_allowed(&app, &env.runtime_id)?;
+            import_permissions(&env.runtime_id, &guest, &staged)?;
+            ensure_preparation_allowed(&app, &env.runtime_id)?;
+            let (code, _, _) = run_sbx("sbx", &["--no-input".into(), "exec".into(), "--workdir".into(), guest.clone(),
+                "--".into(), env.runtime_id.clone(), "sha256sum".into(), "-c".into(), ".filigranas-manifest".into()])?;
+            if code != 0 { return Err("sandbox_import_hash_mismatch".into()); }
+            let state = app.state::<AppState>();
+            let conn = state.db.lock().map_err(err)?;
+            conn.execute("UPDATE sandbox_ownership SET base_sha=?2, guest_checkout=?3 WHERE runtime_id=?1",
+                params![env.runtime_id, base_sha, guest]).map_err(err)?;
+        }
         // 3. Actualización breve del estado resultante en SQLite.
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
         match outcome {
             Ok((0, _, _)) => {
-                conn.execute(
-                    "UPDATE sandbox_environments SET status = 'running', updated_at = unixepoch() WHERE runtime_id = ?1",
-                    [&env.runtime_id],
-                )
-                .map_err(err)?;
-                Ok(SandboxEnvironment {
-                    status: "running".into(),
-                    ..env
-                })
+                settle_operation(&conn, &env.runtime_id, "created", false)?;
+                conn.execute("UPDATE sandbox_ownership SET policy_verified=1, checked_at=unixepoch() WHERE runtime_id=?1", [&env.runtime_id]).map_err(err)?;
+                Ok(SandboxEnvironment { operation: None, requires_reconciliation: false, execution_verified: true, ..env })
             }
-            Ok((code, _, stderr)) => {
+            Ok((code, _, _)) => {
                 let _ = conn.execute(
                     "UPDATE sandbox_environments SET status = 'failed', updated_at = unixepoch() WHERE runtime_id = ?1",
                     [&env.runtime_id],
                 );
-                Err(format!("sbx_create_failed (exit {code}): {}", stderr.trim()))
+                Err(format!("sbx_create_failed (exit {code}): reconciliacion requerida"))
             }
             Err(e) => {
                 let _ = conn.execute(
@@ -711,6 +941,154 @@ pub async fn sandbox_create(app: AppHandle, input: CreateSandboxInput) -> CmdRes
     })
     .await
     .map_err(err)?
+}
+
+fn ensure_preparation_allowed(app: &AppHandle, rid: &str) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    if crate::automation::is_global_paused(&conn)? { return Err("automation_global_paused".into()); }
+    let allowed: bool = conn.query_row("SELECT EXISTS(SELECT 1 FROM sandbox_ownership
+        WHERE runtime_id=?1 AND revoked=0 AND operation='create' AND retired=0)", [rid], |r| r.get(0)).map_err(err)?;
+    if !allowed { return Err("sandbox_preparation_revoked".into()); }
+    Ok(())
+}
+
+pub struct SandboxCapability;
+pub static CAPABILITY: SandboxCapability = SandboxCapability;
+
+impl crate::integrations::ExternalCapability for SandboxCapability {
+    fn id(&self) -> &'static str { "sandbox" }
+
+    fn health_check(&self, _ctx: &crate::integrations::Context) -> crate::integrations::Health {
+        use crate::integrations::{Health, HealthState};
+        let diag = detect_host_sandbox();
+        Health { state: if diag.available { HealthState::Ready } else if diag.version.is_none() {
+            HealthState::NotConfigured
+        } else { HealthState::Unavailable }, detail: diag.reason }
+    }
+
+    fn capabilities(&self) -> &'static [crate::integrations::Operation] {
+        use crate::integrations::{Effect, Operation};
+        &[
+            Operation { id: "sandbox.create", effect: Effect::Mutation, needs_approval: false },
+            Operation { id: "sandbox.exec", effect: Effect::Mutation, needs_approval: false },
+            Operation { id: "sandbox.stop", effect: Effect::Mutation, needs_approval: false },
+            Operation { id: "sandbox.remove", effect: Effect::Mutation, needs_approval: true },
+            Operation { id: "sandbox.reconcile", effect: Effect::Read, needs_approval: false },
+        ]
+    }
+
+    fn execute(&self, ctx: &crate::integrations::Context, call: &crate::integrations::Invocation) -> crate::integrations::Outcome {
+        use crate::integrations::Outcome;
+        let scope = ctx.db(|conn| {
+            let valid: bool = if call.operation == "sandbox.create" {
+                conn.query_row("SELECT EXISTS(SELECT 1 FROM engineering_envelopes e JOIN tasks t ON t.id=e.task_id
+                    JOIN task_sessions ts ON ts.task_id=t.id JOIN work_agents wa ON wa.session_id=ts.session_id
+                    JOIN work_sessions w ON w.id=wa.work_id WHERE e.id=?1 AND e.project=?2 AND t.project=?2
+                    AND w.project=?2 AND ('ws:' || w.id)=?3 AND e.isolation_mode='sandbox')",
+                    params![call.encargo_id,call.project,call.target], |r| r.get(0)).map_err(err)?
+            } else {
+                conn.query_row("SELECT EXISTS(SELECT 1 FROM engineering_envelopes e JOIN sandbox_ownership o ON o.task_id=e.task_id
+                    WHERE e.id=?1 AND e.project=?2 AND o.project=?2 AND o.runtime_id=?3 AND e.isolation_mode='sandbox')",
+                    params![call.encargo_id,call.project,call.target], |r| r.get(0)).map_err(err)?
+            };
+            if !valid { return Err("sandbox_encargo_scope_mismatch".into()); }
+            Ok(())
+        });
+        if let Err(error) = scope { return Outcome::Failed(error); }
+        if call.operation == "sandbox.reconcile" {
+            return self.reconcile(ctx, call);
+        }
+        if call.operation == "sandbox.create" {
+            // target is the work-session ID (ws:N). A persisted reservation is never replayed.
+            let existing = ctx.db(|conn| {
+                call.check_reservation(conn)?;
+                Ok(list_sandboxes(conn, Some(call.project))?.into_iter()
+                    .find(|env| env.workspace_id == call.target && env.status != "removed"))
+            });
+            match existing {
+                Ok(Some(env)) => return Outcome::Running(serde_json::json!({"runtimeId":env.runtime_id,"reconciliationRequired":true})),
+                Err(error) => return Outcome::Failed(error),
+                Ok(None) => {}
+            }
+            let Some(app) = ctx.app else { return Outcome::Failed("sandbox_host_context_required".into()); };
+            let input = CreateSandboxInput { project: call.project.into(), workspace_id: call.target.into(), mounts: None };
+            return match tauri::async_runtime::block_on(sandbox_create(app.clone(), input)) {
+                Ok(env) => Outcome::Succeeded(serde_json::json!(env)),
+                Err(_) => Outcome::Uncertain("sandbox_preparation_failed: consultar reserva y destino".into()),
+            };
+        }
+        let owned_target = ctx.db(|conn| {
+            call.check_reservation(conn)?;
+            owned(conn, call.target)?;
+            let project: String = conn.query_row("SELECT project FROM sandbox_ownership WHERE runtime_id=?1", [call.target], |r| r.get(0)).map_err(err)?;
+            if project != call.project { return Err("sandbox_project_mismatch".into()); }
+            Ok(())
+        });
+        if let Err(error) = owned_target { return Outcome::Failed(error); }
+        let Some(app) = ctx.app else { return Outcome::Failed("sandbox_host_context_required".into()); };
+        let result = match call.operation {
+            "sandbox.exec" => {
+                let command: Vec<String> = match serde_json::from_value(call.input["command"].clone()) {
+                    Ok(command) => command, Err(_) => return Outcome::Failed("sandbox_command_invalid".into()),
+                };
+                tauri::async_runtime::block_on(sandbox_exec(app.clone(), call.target.into(), command)).map(|out| serde_json::json!(out))
+            }
+            "sandbox.stop" => tauri::async_runtime::block_on(sandbox_stop(app.clone(), call.target.into())).map(|()| serde_json::json!({"stopped":true})),
+            "sandbox.remove" => tauri::async_runtime::block_on(sandbox_remove(app.clone(), call.target.into(), call.input["discardUnexported"].as_bool())).map(|()| serde_json::json!({"removed":true})),
+            _ => return Outcome::Failed("sandbox_operation_unknown".into()),
+        };
+        match result { Ok(value) => Outcome::Succeeded(value), Err(_) => Outcome::Uncertain("sandbox_operation_unconfirmed".into()) }
+    }
+
+    fn reconcile(&self, ctx: &crate::integrations::Context, call: &crate::integrations::Invocation) -> crate::integrations::Outcome {
+        use crate::integrations::Outcome;
+        let Some(app) = ctx.app else { return Outcome::Uncertain("sandbox_host_context_required".into()); };
+        let target = if call.operation == "sandbox.create" {
+            match ctx.db(|conn| Ok(list_sandboxes(conn, Some(call.project))?.into_iter()
+                .find(|env| env.workspace_id == call.target && env.status != "removed").map(|env| env.runtime_id))) {
+                Ok(Some(rid)) => rid,
+                _ => return Outcome::Uncertain("sandbox_reservation_not_found".into()),
+            }
+        } else { call.target.into() };
+        let scope = ctx.db(|conn| {
+            owned(conn, &target)?;
+            let project: String = conn.query_row("SELECT project FROM sandbox_ownership WHERE runtime_id=?1", [&target], |r| r.get(0)).map_err(err)?;
+            if project != call.project { return Err("sandbox_project_mismatch".into()); }
+            Ok(())
+        });
+        if let Err(error) = scope { return Outcome::Failed(error); }
+        match tauri::async_runtime::block_on(sandbox_reconcile(app.clone(), target)) {
+            Ok(result) if !result.present => Outcome::Succeeded(serde_json::json!(result)),
+            Ok(result) => Outcome::Running(serde_json::json!(result)),
+            Err(_) => Outcome::Uncertain("sandbox_reconciliation_unavailable".into()),
+        }
+    }
+
+    fn revoke_and_stop(&self, ctx: &crate::integrations::Context, _reason: &str) -> CmdResult<crate::integrations::StopReport> {
+        let targets = ctx.db(|conn| {
+            let host = crate::db::host_id(conn).map_err(err)?;
+            conn.execute("UPDATE sandbox_ownership SET revoked=1, policy_verified=0, checked_at=NULL
+                WHERE host_id=?1 AND retired=0", [&host]).map_err(err)?;
+            let mut query = conn.prepare("SELECT runtime_id FROM sandbox_ownership WHERE host_id=?1 AND retired=0").map_err(err)?;
+            let rows = query.query_map([host], |row| row.get::<_, String>(0)).map_err(err)?.collect::<rusqlite::Result<Vec<_>>>().map_err(err)?;
+            Ok(rows)
+        })?;
+        let mut report = crate::integrations::StopReport::default();
+        for rid in targets {
+            let identity = ctx.db(|conn| owned_external_id(conn, &rid));
+            let Ok(identity) = identity else { report.uncertain += 1; continue; };
+            if verify_external_identity(&rid, &identity).is_err() { report.uncertain += 1; continue; }
+            // Stop only owned microVMs. No rm, volume/network prune, secret removal or host Docker.
+            let stopped = run_sbx("sbx", &["--no-input".into(), "stop".into(), rid.clone()]);
+            if matches!(stopped, Ok((0, _, _))) { report.stopped += 1; } else { report.uncertain += 1; }
+            ctx.db(|conn| {
+                conn.execute("UPDATE sandbox_ownership SET uncertain=1 WHERE runtime_id=?1", [&rid]).map_err(err)?;
+                Ok(())
+            })?;
+        }
+        Ok(report)
+    }
 }
 
 #[tauri::command]
@@ -727,6 +1105,230 @@ pub fn sandbox_list(app: AppHandle, project: Option<String>) -> CmdResult<Vec<Sa
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn observed_inspection(name: &str) -> serde_json::Value {
+        serde_json::json!({"name":name,"id":"42996df5-5b4c-4a33-a31c-c0d0c5769804",
+            "created_version":"v0.55.0","daemon_version":"v0.55.0","agent":"shell",
+            "kits":[SHELL_KIT],"image_digest":SHELL_DIGEST,"cpus":2,"memory":"2g",
+            "network":name,"mcp_mode":"static","mcp_servers":[],"runtime_mounts":[],"host_mounts":[],"state":"stopped"})
+    }
+
+    #[test]
+    fn effective_inspection_rejects_host_mounts_mcp_resource_drift_and_unknown_schema() {
+        let value = observed_inspection("filigranas-test");
+        assert!(validate_inspection("filigranas-test", &value).is_ok());
+        for (field, bad) in [
+            ("host_mounts", serde_json::json!(["/Users/private"])),
+            ("runtime_mounts", serde_json::json!(["skills"])),
+            ("mcp_servers", serde_json::json!(["host-shell"])),
+            ("mcp_mode", serde_json::json!("dynamic")),
+            ("cpus", serde_json::json!(16)), ("memory", serde_json::json!("16g")),
+            ("image_digest", serde_json::json!("untrusted")), ("kits", serde_json::json!([])),
+            ("daemon_version", serde_json::json!("v0.56.0")), ("id", serde_json::json!("arbitrary")),
+        ] {
+            let mut changed = value.clone();
+            changed[field] = bad;
+            assert!(validate_inspection("filigranas-test", &changed).is_err(), "{field}");
+        }
+        let mut missing = value.clone();
+        missing.as_object_mut().unwrap().remove("host_mounts");
+        assert!(validate_inspection("filigranas-test", &missing).is_err());
+        assert!(validate_inspection("other", &value).is_err());
+    }
+
+    #[test]
+    fn network_attestation_requires_active_scoped_deny_for_tcp_and_udp() {
+        let rule = serde_json::json!({"scope":"sandbox:filigranas-test", "sandbox_id":"filigranas-test",
+            "resource_type":"network","decision":"deny","status":"active","resources":["**"],
+            "actions":["net:connect:tcp","net:connect:udp"]});
+        assert!(validate_network_policy("filigranas-test", &serde_json::json!({"rules":[rule.clone()]})).is_ok());
+        assert!(validate_network_policy("other", &serde_json::json!({"rules":[rule.clone()]})).is_err());
+        for (field, bad) in [("decision", serde_json::json!("allow")), ("status", serde_json::json!("inactive")),
+            ("resources", serde_json::json!(["*.example.com"])), ("actions", serde_json::json!(["net:connect:tcp"]))] {
+            let mut changed = rule.clone(); changed[field] = bad;
+            assert!(validate_network_policy("filigranas-test", &serde_json::json!({"rules":[changed]})).is_err());
+        }
+    }
+
+    #[test]
+    fn bound_runtime_requires_exact_task_session_workspace_host_freshness_and_permission() {
+        let conn = crate::db::open(Path::new(":memory:")).unwrap();
+        let env = reserve(&conn, "ws:1");
+        conn.execute_batch("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status)
+            VALUES(1,'/repo/test','t','','','normal','low','ready');
+            INSERT INTO sessions(id,project,engine,name,provider_session) VALUES(1,'/repo/test','codex','test','');
+            INSERT INTO task_sessions VALUES(1,1);
+            INSERT INTO work_sessions(id,project,objective,branch,base_commit) VALUES(1,'/repo/test','t','test','0000000000000000000000000000000000000000');
+            INSERT INTO work_agents(session_id,work_id) VALUES(1,1);").unwrap();
+        settle_operation(&conn, &env.runtime_id, "created", false).unwrap();
+        bind_runtime(&conn, &env.runtime_id, "/repo/test", 1, 1).unwrap();
+        assert!(verified_runtime(&conn, "/repo/test", 1, 1).is_err());
+        conn.execute("UPDATE sandbox_ownership SET policy_verified=1, checked_at=unixepoch(),
+            external_id='42996df5-5b4c-4a33-a31c-c0d0c5769804', base_sha='0000000000000000000000000000000000000000'", []).unwrap();
+        assert!(verified_runtime(&conn, "/repo/test", 1, 1).is_ok());
+        assert!(verified_runtime(&conn, "/repo/other", 1, 1).is_err());
+        assert!(verified_runtime(&conn, "/repo/test", 2, 1).is_err());
+        conn.execute("UPDATE sandbox_ownership SET checked_at=unixepoch()-31", []).unwrap();
+        assert!(verified_runtime(&conn, "/repo/test", 1, 1).is_err());
+        conn.execute("UPDATE sandbox_ownership SET checked_at=unixepoch(), revoked=1", []).unwrap();
+        assert!(verified_runtime(&conn, "/repo/test", 1, 1).is_err());
+        crate::automation::set_global_paused(&conn, true).unwrap();
+        assert!(verified_runtime(&conn, "/repo/test", 1, 1).unwrap_err().starts_with("automation_global_paused"));
+    }
+
+    /// Explicit certification against installed sbx; no mock CLI or host provider.
+    #[test]
+    #[ignore]
+    fn real_sbx_isolation_lifecycle() {
+        let root = std::env::temp_dir().join(format!("filigranas-h41-real-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        println!("EVIDENCE_DIRECTORY={} (synthetic source; real microVM)", root.display());
+        let conn = crate::db::open(&root.join("ownership.db")).unwrap();
+        let diag = detect_host_sandbox();
+        println!("DIAGNOSTICS={diag:?}");
+        assert!(diag.available, "{}", diag.reason);
+        let host = crate::db::host_id(&conn).unwrap();
+        let env = register_sandbox(&conn, &diag, &host, &root.to_string_lossy(), "ws:1", &[]).unwrap();
+        println!("RESERVED_RUNTIME={}", env.runtime_id);
+        let (code, out, error) = run_sbx_with_timeout("sbx", &build_create_args(&env.runtime_id, "", &[]), Duration::from_secs(300)).unwrap();
+        assert_eq!(code, 0, "{error}"); println!("CREATE={out}");
+        let inspected = sbx_json(&["inspect", &env.runtime_id, "--json"]).unwrap();
+        let external_id = validate_inspection(&env.runtime_id, &inspected).unwrap();
+        std::fs::write(root.join("inspect.json"), serde_json::to_vec_pretty(&inspected).unwrap()).unwrap();
+        conn.execute("UPDATE sandbox_ownership SET external_id=?2 WHERE runtime_id=?1", params![env.runtime_id, external_id]).unwrap();
+        let runtime = VerifiedSandboxRuntime { runtime_id: env.runtime_id.clone(), workspace_id: env.workspace_id.clone(),
+            guest_checkout:"/home/agent/workspace".into(),base_sha:"0".repeat(40),external_id };
+        probe_runtime(&runtime).unwrap(); println!("ISOLATION_POLICY=verified");
+        git_output(&root, &["init", "-b", "main"]).unwrap();
+        std::fs::write(root.join("marker.txt"), "SYNTHETIC-H41\n").unwrap();
+        std::fs::write(root.join("Dockerfile"), "FROM scratch\nCOPY marker.txt /marker.txt\n").unwrap();
+        git_output(&root, &["add", "marker.txt", "Dockerfile"]).unwrap();
+        git_output(&root, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "synthetic"]).unwrap();
+        let sha = String::from_utf8(git_output(&root, &["rev-parse", "HEAD"]).unwrap()).unwrap();
+        let staged = stage_revision(&root, sha.trim()).unwrap();
+        let guest = format!("/home/agent/{}", staged.0.file_name().unwrap().to_string_lossy());
+        let (code,_,error) = run_sbx("sbx", &["--no-input".into(),"cp".into(),staged.0.to_string_lossy().into_owned(),format!("{}:{guest}",env.runtime_id)]).unwrap(); assert_eq!(code,0,"{error}");
+        import_permissions(&env.runtime_id, &guest, &staged).unwrap();
+        let (code,hashes,error) = run_sbx("sbx", &["--no-input".into(),"exec".into(),"--workdir".into(),guest.clone(),"--".into(),env.runtime_id.clone(),"sha256sum".into(),"-c".into(),".filigranas-manifest".into()]).unwrap(); assert_eq!(code,0,"{error}"); println!("IMPORT_HASHES={hashes}");
+        let (code,out,error) = run_sbx_with_timeout("sbx", &["--no-input".into(),"exec".into(),"--workdir".into(),guest.clone(),"--".into(),env.runtime_id.clone(),"docker".into(),"build".into(),"--network".into(),"none".into(),"-t".into(),"filigranas-h41-fixture".into(),".".into()],Duration::from_secs(120)).unwrap(); assert_eq!(code,0,"{error}"); println!("PRIVATE_BUILD={out}");
+        let (code, kernel, _) = run_sbx("sbx", &["--no-input".into(),"exec".into(),"--".into(),env.runtime_id.clone(),"uname".into(),"-r".into()]).unwrap();
+        assert_eq!(code,0); assert!(kernel.contains("sailor")); println!("MICROVM_KERNEL={}",kernel.trim());
+        let (code, daemon, _) = run_sbx("sbx", &["--no-input".into(),"exec".into(),"--".into(),env.runtime_id.clone(),"docker".into(),"info".into(),"--format".into(),"{{.ID}}".into()]).unwrap();
+        assert_eq!(code,0); assert!(!daemon.trim().is_empty()); println!("PRIVATE_DOCKER_ID={}",daemon.trim());
+        let host_daemon = probe("docker", &["info","--format","{{.ID}}"]);
+        assert_ne!(Some(daemon.trim()),host_daemon.as_deref());
+        let (denial_code, raw_denied, _) = run_sbx("sbx", &["--no-input".into(),"policy".into(),"check".into(),"network".into(),"--sandbox".into(),env.runtime_id.clone(),"--json".into(),"example.com".into()]).unwrap();
+        let denied:serde_json::Value=serde_json::from_str(&raw_denied).unwrap();
+        assert_eq!(denial_code,1); assert_eq!(denied["allowed"],false); println!("EGRESS=denied (policy exit 1)");
+        settle_operation(&conn,&env.runtime_id,"created",false).unwrap();
+        assert!(authorize_removal(&conn,&env.runtime_id,false).is_err());
+        begin_stop(&conn,&env.runtime_id).unwrap();
+        verify_external_identity(&env.runtime_id,&runtime.external_id).unwrap();
+        let (code,_,_) = run_sbx("sbx", &["--no-input".into(),"stop".into(),env.runtime_id.clone()]).unwrap(); assert_eq!(code,0);
+        settle_operation(&conn,&env.runtime_id,"stopped",false).unwrap(); println!("STOP=preserved");
+        let (code,marker,error) = run_sbx("sbx", &["--no-input".into(),"exec".into(),"--".into(),env.runtime_id.clone(),"cat".into(),format!("{guest}/marker.txt")]).unwrap(); assert_eq!(code,0,"{error}"); assert_eq!(marker.trim(),"SYNTHETIC-H41"); println!("RESUME=checkpoint preserved");
+        authorize_removal(&conn,&env.runtime_id,true).unwrap();
+        verify_external_identity(&env.runtime_id,&runtime.external_id).unwrap();
+        let (code,_,_) = run_sbx("sbx", &["--no-input".into(),"rm".into(),"--force".into(),env.runtime_id.clone()]).unwrap(); assert_eq!(code,0);
+        let (code,names,_) = run_sbx("sbx", &["--no-input".into(),"ls".into(),"--quiet".into()]).unwrap(); assert_eq!(code,0);
+        assert!(reconcile_absence(&conn,&env.runtime_id,&names).unwrap()); println!("REMOVE=own identity confirmed absent");
+        assert!(owned(&conn,&env.runtime_id).is_err());
+    }
+
+    fn reserve(conn: &Connection, workspace: &str) -> SandboxEnvironment {
+        let host = crate::db::host_id(conn).unwrap();
+        register_sandbox(conn, &evaluate_diagnostics(Some("sbx v0.55.0".into()), true),
+            &host, "/repo/test", workspace, &[]).unwrap()
+    }
+
+    #[test]
+    fn ownership_migration_is_additive_and_legacy_rows_never_authorize_deletion() {
+        let conn = crate::db::open(Path::new(":memory:")).unwrap();
+        migrate_h4(&conn).unwrap();
+        migrate_h4(&conn).unwrap();
+        let host = crate::db::host_id(&conn).unwrap();
+        conn.execute("INSERT INTO sandbox_environments(runtime_id,host_id,project,workspace_id,backend)
+            VALUES('external',?1,'/repo/test','ws:1','sbx')", [&host]).unwrap();
+        assert!(authorize_removal(&conn, "external", true).unwrap_err().starts_with("sandbox_not_owned"));
+        assert!(authorize_removal(&conn, "not-registered", true).is_err());
+        assert!(authorize_removal(&conn, "--all", true).is_err());
+        assert_eq!(list_sandboxes(&conn, None).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn reservations_block_duplicates_capacity_and_uncertain_replays() {
+        let conn = crate::db::open(Path::new(":memory:")).unwrap();
+        let env = reserve(&conn, "ws:1");
+        assert!(claim_operation(&conn, &env.runtime_id, "exec").is_err());
+        let host = crate::db::host_id(&conn).unwrap();
+        let diag = evaluate_diagnostics(Some("sbx v0.55.0".into()), false);
+        assert!(register_sandbox(&conn, &diag, &host, "/repo/test", "ws:1", &[]).is_err());
+        assert_eq!(list_sandboxes(&conn, None).unwrap().len(), 1, "duplicate transaction rolls back its environment row");
+        let _other = reserve(&conn, "ws:2");
+        assert!(register_sandbox(&conn, &diag, &host, "/repo/test", "ws:3", &[]).unwrap_err().starts_with("sandbox_capacity"));
+        settle_operation(&conn, &env.runtime_id, "created", false).unwrap();
+        assert!(authorize_removal(&conn, &env.runtime_id, false).unwrap_err().starts_with("sandbox_preserve_data"));
+        claim_operation(&conn, &env.runtime_id, "exec").unwrap();
+        assert!(claim_operation(&conn, &env.runtime_id, "exec").is_err());
+        assert!(authorize_removal(&conn, &env.runtime_id, true).is_err());
+        assert!(!reconcile_absence(&conn, &env.runtime_id, &format!("{}\nexternal\n", env.runtime_id)).unwrap());
+        assert!(claim_operation(&conn, &env.runtime_id, "exec").is_err(), "presence cannot settle uncertain execution");
+        assert!(reconcile_absence(&conn, &env.runtime_id, "external\n").unwrap());
+        assert!(authorize_removal(&conn, &env.runtime_id, true).is_err(), "retired identity never reused");
+    }
+
+    #[test]
+    fn interrupted_reservation_and_host_identity_survive_reopening_database() {
+        let root = std::env::temp_dir().join(format!("filigranas-sandbox-journal-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        let file = root.join("journal.db");
+        let env = { let conn = crate::db::open(&file).unwrap(); reserve(&conn, "ws:1") };
+        let conn = crate::db::open(&file).unwrap();
+        let listed = list_sandboxes(&conn, None).unwrap();
+        assert!(listed[0].requires_reconciliation);
+        assert_eq!(listed[0].operation.as_deref(), Some("create"));
+        assert!(owned(&conn, &env.runtime_id).is_ok());
+        conn.execute("UPDATE sandbox_ownership SET host_id='another-host'", []).unwrap();
+        assert!(owned(&conn, &env.runtime_id).is_err());
+        drop(conn);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unverified_or_missing_runtime_blocks_execution_without_host_worktree_or_docker_fallback() {
+        let conn = crate::db::open(Path::new(":memory:")).unwrap();
+        assert!(verified_runtime(&conn, "/repo/test", 1, 1).is_err());
+        let env = reserve(&conn, "ws:1");
+        assert!(execution_binding(&conn, &env.runtime_id).is_err());
+        settle_operation(&conn, &env.runtime_id, "running", false).unwrap();
+        assert!(execution_binding(&conn, &env.runtime_id).is_err(), "even a running row is insufficient");
+        assert!(!list_sandboxes(&conn, None).unwrap()[0].execution_verified);
+    }
+
+    #[test]
+    fn exact_revision_export_ignores_dirty_and_ignored_files_and_blocks_links_and_secrets() {
+        let root = std::env::temp_dir().join(format!("filigranas-sandbox-source-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&root).unwrap();
+        git_output(&root, &["init", "-b", "main"]).unwrap();
+        std::fs::write(root.join("source.txt"), "authorized\n").unwrap();
+        std::fs::write(root.join(".gitignore"), ".env\n").unwrap();
+        git_output(&root, &["add", "source.txt", ".gitignore"]).unwrap();
+        git_output(&root, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "base"]).unwrap();
+        let sha = String::from_utf8(git_output(&root, &["rev-parse", "HEAD"]).unwrap()).unwrap();
+        std::fs::write(root.join("source.txt"), "dirty\n").unwrap();
+        std::fs::write(root.join(".env"), "SECRET=must-not-export\n").unwrap();
+        let staged = stage_revision(&root, sha.trim()).unwrap();
+        assert_eq!(std::fs::read_to_string(staged.0.join("source.txt")).unwrap(), "authorized\n");
+        assert!(!staged.0.join(".env").exists() && !staged.0.join(".git").exists());
+        assert!(std::fs::read_to_string(staged.0.join(".filigranas-manifest")).unwrap().contains("source.txt"));
+        drop(staged);
+        git_output(&root, &["add", "--force", ".env"]).unwrap();
+        git_output(&root, &["-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-m", "secret"]).unwrap();
+        let sha = String::from_utf8(git_output(&root, &["rev-parse", "HEAD"]).unwrap()).unwrap();
+        assert!(stage_revision(&root, sha.trim()).is_err());
+        assert!(stage_revision(&root, "--all").is_err());
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn missing_sbx_blocks_creation_even_when_ordinary_docker_engine_is_present() {
@@ -770,7 +1372,7 @@ mod tests {
             "host-1",
             "/repo/a",
             "ws-1",
-            &["/repo/a/src".into()],
+            &[],
         )
         .unwrap();
         assert_eq!(env.backend, "sbx");
@@ -779,75 +1381,11 @@ mod tests {
     }
 
     #[test]
-    fn create_args_follow_real_sbx_contract_without_workdir_or_mount_flags() {
-        // Regresión SB-01: `sbx 0.55` usa `create AGENT|KIT [PATH...]`; un
-        // `--workdir` (inexistente) o un `--mount` por workspace rompen la
-        // creación real. Los montajes adicionales son posicionales.
-        let args = build_create_args("qa-id", "/repo/a", &["/repo/a/src".into(), "/repo/a/docs:ro".into()]);
-        assert_eq!(
-            args,
-            vec![
-                "--no-input",
-                "create",
-                "--no-progress",
-                "--name",
-                "qa-id",
-                "shell",
-                "/repo/a",
-                "/repo/a/src",
-                "/repo/a/docs:ro",
-            ]
-        );
-        assert!(!args.iter().any(|a| a == "--workdir" || a == "--mount"));
-    }
-
-    #[test]
-    fn live_sbx_lifecycle_executes_real_subprocess_and_transitions_state() {
-        let dir = std::env::temp_dir().join(format!("filigranas-sbx-{}", uuid::Uuid::new_v4()));
-        std::fs::create_dir_all(&dir).unwrap();
-        #[cfg(unix)]
-        let fake_sbx = {
-            use std::os::unix::fs::PermissionsExt;
-            let p = dir.join("fake-sbx");
-            std::fs::write(&p, "#!/bin/sh\necho \"sbx:$*\"\nexit 0\n").unwrap();
-            std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
-            p
-        };
-        #[cfg(windows)]
-        let fake_sbx = {
-            let p = dir.join("fake-sbx.cmd");
-            std::fs::write(&p, "@echo off\r\necho sbx:%*\r\nexit /b 0\r\n").unwrap();
-            p
-        };
-        let bin = fake_sbx.to_string_lossy().into_owned();
-        let conn = crate::db::open(Path::new(":memory:")).unwrap();
-        let diag = evaluate_diagnostics(Some("sbx 0.9.1".into()), true);
-
-        let env = create_live_sandbox(
-            &conn,
-            &bin,
-            &diag,
-            "host-1",
-            "/repo/a",
-            "ws-1",
-            &["/repo/a/src".into()],
-        )
-        .unwrap();
-        assert_eq!(env.status, "running");
-
-        let out = exec_in_sandbox(&conn, &bin, &env.runtime_id, &["echo".into(), "ok".into()]).unwrap();
-        assert_eq!(out.exit_code, 0);
-        assert!(out.stdout.contains("exec"), "stdout={}", out.stdout);
-
-        stop_sandbox(&conn, &bin, &env.runtime_id).unwrap();
-        assert!(exec_in_sandbox(&conn, &bin, &env.runtime_id, &["echo".into()]).is_err());
-
-        remove_sandbox(&conn, &bin, &env.runtime_id).unwrap();
-        let listed = list_sandboxes(&conn, Some("/repo/a")).unwrap();
-        assert_eq!(listed[0].status, "removed");
-
-        drop(conn);
-        let _ = std::fs::remove_dir_all(&dir);
+    fn create_args_are_mountless_bounded_and_exclude_host_capabilities() {
+        let args = build_create_args("filigranas-test", "/secret/host", &[]);
+        assert_eq!(args, ["--no-input", "create", "--no-progress", "--name", "filigranas-test",
+            "--cpus", "2", "--memory", "2g", "--skills", "off", "--static-mcp", "none", "--deny-network", "**", SHELL_KIT]);
+        assert!(!args.iter().any(|arg| arg.contains("/secret") || arg == "--cloud" || arg == "--publish"));
     }
 
     #[cfg(unix)]
@@ -896,6 +1434,45 @@ mod tests {
             let nested = link.join("future-child.conf");
             assert!(validate_sandbox_mount(&nested.to_string_lossy()).is_err());
             let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    #[test]
+    fn capability_execute_verifies_reservation_before_external_effects() {
+        use crate::integrations::{Context, ExternalCapability, Invocation, Outcome};
+        let conn = crate::db::open(Path::new(":memory:")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(5,'/repo/test','T','g','c','normal','low','ready');
+             INSERT INTO sessions(id,project,engine,name,provider_session) VALUES(7,'/repo/test','claude','S','');
+             INSERT INTO task_sessions(task_id,session_id) VALUES(5,7);
+             INSERT INTO work_sessions(id,project,objective,branch,base_commit) VALUES(3,'/repo/test','W','test','0000000000000000000000000000000000000000');
+             INSERT INTO work_agents(session_id,work_id) VALUES(7,3);
+             INSERT INTO engineering_contracts(id,project,title) VALUES(1,'/repo/test','T');
+             INSERT INTO engineering_revisions(id,contract_id,revision_no) VALUES(1,1,1);
+             INSERT INTO engineering_envelopes(id,project,revision_id,task_id,role,checkout_path,user_instruction,isolation_mode)
+               VALUES(11,'/repo/test',1,5,'implementer','/repo/test','x','sandbox');",
+        ).unwrap();
+        let db = std::sync::Mutex::new(conn);
+        let ctx = Context::new(&db, None);
+        let input = serde_json::json!({});
+        let call = Invocation {
+            action_id: 99,
+            operation: "sandbox.create",
+            project: "/repo/test",
+            encargo_id: 11,
+            target: "ws:3",
+            head_sha: None,
+            idempotency_key: "idem-sbx-1",
+            input: &input,
+        };
+        match CAPABILITY.execute(&ctx, &call) {
+            Outcome::Failed(err) => assert!(err.starts_with("integration_reservation_invalid"), "{err}"),
+            other => panic!("esperaba rechazo sin reserva activa, obtuvo {other:?}"),
+        }
+        crate::automation::set_global_paused(&db.lock().unwrap(), true).unwrap();
+        match CAPABILITY.execute(&ctx, &call) {
+            Outcome::Failed(err) => assert!(err.starts_with("automation_global_paused"), "{err}"),
+            other => panic!("esperaba rechazo por pausa global, obtuvo {other:?}"),
         }
     }
 }

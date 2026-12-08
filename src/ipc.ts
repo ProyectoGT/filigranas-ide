@@ -277,6 +277,9 @@ export type SandboxEnvironment = {
   status: 'created' | 'running' | 'stopped' | 'removed' | 'failed';
   createdAt: number;
   updatedAt: number;
+  operation: string | null;
+  requiresReconciliation: boolean;
+  executionVerified: boolean;
 };
 export type SandboxExecOutput = { runtimeId: string; exitCode: number; stdout: string; stderr: string };
 export const sandboxes = {
@@ -286,7 +289,9 @@ export const sandboxes = {
   exec: (runtimeId: string, command: string[]) =>
     invoke<SandboxExecOutput>('sandbox_exec', { runtimeId, command }),
   stop: (runtimeId: string) => invoke<void>('sandbox_stop', { runtimeId }),
-  remove: (runtimeId: string) => invoke<void>('sandbox_remove', { runtimeId }),
+  remove: (runtimeId: string, discardUnexported = false) => invoke<void>('sandbox_remove', { runtimeId, discardUnexported }),
+  reconcile: (runtimeId: string) => invoke<{ runtimeId: string; present: boolean; executionBlocked: boolean; reason: string }>('sandbox_reconcile', { runtimeId }),
+  bind: (runtimeId: string, project: string, taskId: number, sessionId: number) => invoke<void>('sandbox_bind', { runtimeId, project, taskId, sessionId }),
   list: (project: string | null = null) => invoke<SandboxEnvironment[]>('sandbox_list', { project }),
 };
 
@@ -686,6 +691,7 @@ export const dokploy = {
 
 export type CloudflareZone = {
   zoneId: string;
+  connectionId: string;
   project: string;
   zoneName: string;
   dnsWriter: 'cloudflare_direct' | 'dokploy_delegated';
@@ -697,6 +703,8 @@ export type DiscoveredCloudflareZone = { zoneId: string; name: string; status: s
 export type CloudflareZoneTlsStatus = { zoneId: string; mode: string; strictVerified: boolean };
 export type CloudflareDnsPlan = {
   id: number;
+  planHash: string;
+  beforeSnapshot: string | null;
   zoneId: string;
   recordType: 'A' | 'AAAA' | 'CNAME';
   recordName: string;
@@ -708,20 +716,29 @@ export type CloudflareDnsPlan = {
   updatedAt: number;
 };
 export const cloudflare = {
-  saveZone: (input: { zoneId: string; project: string; zoneName: string; dnsWriter: 'cloudflare_direct' | 'dokploy_delegated' }) =>
+  listRecords: (zoneId: string) => invoke('cloudflare_zone_records', { zoneId }),
+  linkDomain: (zoneId: string, hostname: string, deploymentId: number) =>
+    invoke('cloudflare_domain_link', { zoneId, hostname, deploymentId }),
+  verifyDomain: (planId: number) =>
+    invoke('cloudflare_domain_verify', { planId }),
+  importConnection: (connectionId: string, apiToken: string) =>
+    invoke<void>('cloudflare_connection_import', { connectionId, apiToken }),
+  saveZone: (input: { zoneId: string; connectionId?: string; project: string; zoneName: string; dnsWriter: 'cloudflare_direct' | 'dokploy_delegated' }) =>
     invoke<CloudflareZone>('cloudflare_zone_save', { input }),
-  discoverZones: (apiToken: string, apiBaseUrl?: string) =>
-    invoke<DiscoveredCloudflareZone[]>('cloudflare_zones_discover', { apiToken, apiBaseUrl }),
-  verifyZoneTls: (apiToken: string, zoneId: string, apiBaseUrl?: string) =>
-    invoke<CloudflareZoneTlsStatus>('cloudflare_zone_verify_tls', { apiToken, zoneId, apiBaseUrl }),
+  discoverZones: (connectionId: string, apiBaseUrl?: string) =>
+    invoke<DiscoveredCloudflareZone[]>('cloudflare_zones_discover', { connectionId, apiBaseUrl }),
+  verifyZoneTls: (connectionId: string, zoneId: string, apiBaseUrl?: string) =>
+    invoke<CloudflareZoneTlsStatus>('cloudflare_zone_verify_tls', { connectionId, zoneId, apiBaseUrl }),
   createDnsPlan: (input: { zoneId: string; recordType: 'A' | 'AAAA' | 'CNAME'; recordName: string; beforeValue?: string | null; afterValue: string }) =>
     invoke<CloudflareDnsPlan>('cloudflare_dns_plan_create', { input }),
   transitionDnsPlan: (planId: number, nextStatus: CloudflareDnsPlan['status']) =>
     invoke<CloudflareDnsPlan>('cloudflare_dns_plan_transition', { planId, nextStatus }),
-  applyDnsPlan: (planId: number, apiToken: string, apiBaseUrl?: string) =>
-    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_apply', { planId, apiToken, apiBaseUrl }),
-  reconcileDnsPlan: (planId: number, apiToken: string, apiBaseUrl?: string) =>
-    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_reconcile', { planId, apiToken, apiBaseUrl }),
+  applyDnsPlan: (planId: number, connectionId: string, apiBaseUrl?: string) =>
+    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_apply', { planId, connectionId, apiBaseUrl }),
+  reconcileDnsPlan: (planId: number, connectionId: string, apiBaseUrl?: string) =>
+    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_reconcile', { planId, connectionId, apiBaseUrl }),
+  rollback: (planId: number) =>
+    invoke<CloudflareDnsPlan>('cloudflare_dns_plan_rollback', { planId }),
 };
 
 export type SystemMetrics = {
@@ -841,6 +858,29 @@ export const browser = {
     targetY: number;
     approvalToken?: string | null;
   }) => invoke<BrowserQaActionEvent>('browser_qa_execute', input),
+};
+
+// Isolated QA contracts. No UI or simulated evidence is attached to these calls.
+export type QaRuntimeCommand =
+  | { kind: 'navigate'; url: string }
+  | { kind: 'click' | 'inspect'; selector: string }
+  | { kind: 'fill' | 'select'; selector: string; value: string }
+  | { kind: 'assertText' | 'waitText'; selector: string; expected: string }
+  | { kind: 'drag'; selector: string; to: string }
+  | { kind: 'scroll'; x: number; y: number }
+  | { kind: 'key'; key: string }
+  | { kind: 'capture'; includeCursor?: boolean }
+  | { kind: 'assertVisual'; expectedSha256: string }
+  | { kind: 'dom' | 'logs' | 'back' | 'forward' };
+export const browserQa = {
+  grantPublicOrigin: (sessionId: number, actorId: string) => invoke<void>('qa_public_origin_grant', { sessionId, actorId }),
+  start: (sessionId: number, actorId: string, incidentKey: string) =>
+    invoke<{ runId: string; headSha: string; sequence: number }>('browser_qa_start', { sessionId, actorId, incidentKey }),
+  command: (runId: string, actorId: string, sequence: number, action: QaRuntimeCommand, approvalToken?: string) =>
+    invoke<{ runId: string; headSha: string; sequence: number; result: Record<string, unknown> }>('browser_qa_command', { runId, actorId, sequence, action, approvalToken }),
+  finish: (runId: string, actorId: string) => invoke<Record<string, unknown>>('browser_qa_finish', { runId, actorId }),
+  stop: (runId: string) => invoke<void>('browser_qa_stop', { runId }),
+  capabilities: () => invoke<{ engine: string; protocol: string; nativeWebviewAutomation: boolean; supportedTargets: string[]; limitations: string[] }>('browser_qa_capabilities'),
 };
 
 // Git (solo lectura). `project` es la ruta del proyecto; `path`, relativa a él.
