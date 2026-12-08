@@ -100,3 +100,19 @@ Fuentes de datos: Observar lee todas las de la consola anterior, salvo las de ma
 - **Fusión con `sesion/cierre-h3-h4`:** `git merge-tree` limpio. Esa rama sólo toca `sandbox.rs` y documentación.
 - **Secretos:** los tokens de Dokploy y Cloudflare nunca entran en el estado ni en `localStorage`.
 - **Acciones irreversibles:** «Olvidar» pide confirmación. QA pide una concesión antes de cada mutación.
+- **Coordinación H3/H4 (Dokploy → Coolify):** los contratos de H3/H4 permanecen intactos en esta rama; la sustitución definitiva de Dokploy por Coolify queda pendiente de coordinación con el agente de H3/H4.
+
+## Módulos conservados por precaución en la limpieza
+
+Se conservan (junto con sus pruebas cuando existen) para evitar pérdida de capacidades de aislamiento, accesibilidad, rendimiento o tipado:
+- `src/studio/canvasModel.ts`, `src/studio/index.ts`, `src/studio/preview.ts`, `src/designCanvasModel.ts` y `tests/studio.test.ts` (modelo de Studio y aislamiento de iframes/CSP).
+- `src/ui/components/A11yFocusTrap.ts` (trampa de foco accesible).
+- `src/streamPaint.ts` y `tests/streamPaint.test.ts` (planificador de repintado por ráfagas de streaming).
+- `src/unifiedDiff.worker.ts` y `src/monacoDiff.d.ts` (worker de diff y declaración de tipos de `linesDiffComputers`).
+
+## Estado de la validación nativa (perfil aislado `com.filigranas.ide.next3prueba`)
+
+Arnés versionado en `tests/next3_nativo.mjs` y `tests/next3_nativo_webview.ts` (sin credenciales ni datos personales).
+
+- **Comprobado en nativo (fase 1):** proyecto activo, Next montado en modo real, creación y visibilidad de sesión, envío de turno, `streaming en curso`, solicitud de permiso visible (`Autorizar Write`), ejecución de herramienta en disco (`nativo.txt`), borrador del editor, persistencia de `brain_canvas`, estado real de Jev, montaje de Revisión y arranque tras reiniciar.
+- **Pendiente de re-ejecutar (no dado por superado):** el cierre completo en una sola pasada de fase 1 (`respuesta del agente en Next` tras conceder permiso) y fase 2 (recuperación de historial de conversación, mensajes visibles en Next, borrador del compositor, borrador del editor, lienzo y archivo tras reiniciar) quedó bloqueado por `usage_limit_reached` en el CLI de Claude. Re-ejecutar `tests/next3_nativo.mjs` cuando se renueve la cuota.
