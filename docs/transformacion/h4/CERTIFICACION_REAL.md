@@ -14,12 +14,30 @@ Antes de ejecutar la certificación real, el equipo debe aprovisionar los recurs
 
 | Recurso | Integración | Entorno / Dispositivo | Permisos mínimos exactos del token / cuenta | Configuración requerida | Coste aprox. | Responsable |
 |---|---|---|---|---|---|---|
-| **Instancia Dokploy de staging** (issue #153) | Dokploy (`T67`–`T74`) | Servidor staging accesible por HTTPS con certificado TLS válido, proyecto de ensayo y 1 app (`application`) + 1 stack (`compose`) de prueba | API Key de Dokploy dedicada a la instancia de ensayo (sin acceso a producción; usuario de servicio o cuenta separada de producción) | HTTPS público o accesible desde el host de prueba; endpoint `/health` con código 200; historial con al menos 2 imágenes desplegadas para probar rollback | ~5–10 €/mes (VPS staging) o 0 € si reutiliza VPS de ensayo | **Bilal** (asignado en issue #153) |
-| **Zona DNS de ensayo en Cloudflare** | Cloudflare (`T93`–`T99`) | Dominio o subdominio de ensayo en cuenta Cloudflare (nunca dominio de producción) | API Token con ámbito restringido (**Zone-scoped**) a **una única zona de ensayo**: `Zone:Zone:Read` + `Zone:DNS:Edit` + `Zone:Zone Settings:Read`. **Prohibido** `Account:*`, `All zones`, `SSL and Certificates:Edit` o Global API Key | 1 registro MX/TXT sintético de correo preexistente (para verificar que nunca se toca); modo SSL `Full (Strict)` en zona; sin Tunnel/Access salvo ensayo P2 aparte | 0 € (plan Free de Cloudflare + dominio de ensayo ~10 €/año) | Por asignar (equipo infra) |
-| **Repositorio GitHub de ensayo con Actions** | GitHub y CI (`GH-01`, `CI-01`–`CI-03`) | Repositorio de ensayo (puede ser privado o público de prueba, separado del repo principal) con workflow CI rápido (`pass` y `fail` reproducible) | Fine-grained PAT limitado **solo al repo de ensayo**: `Contents: Read & Write`, `Pull requests: Read & Write`, `Checks: Read`, `Actions: Read & Write` (solo para rerun de checks); o sesión `gh auth login` con cuenta de ensayo limitada a ese repo | Protección de rama en `main` con 1 check requerido; sin secretos de producción en Actions | 0 € (GitHub Free / minutos incluidos) | Por asignar (mantenedor repo) |
+| **Instancia Dokploy de staging** (issue #153) | Dokploy (`T67`–`T74`) | Servidor staging accesible por HTTPS con certificado TLS válido, proyecto de ensayo y 1 app (`application`) + 1 stack (`compose`) de prueba | API Key de Dokploy dedicada a la instancia de ensayo (sin acceso a producción; usuario de servicio o cuenta separada de producción) | HTTPS público o accesible desde el host de prueba; endpoint `/health` con código 200; historial con al menos 2 imágenes desplegadas para probar rollback | 0 €: solo un servidor que ya exista (no alquilar VPS) | **Bilal** (asignado en issue #153) |
+| **Zona DNS de ensayo en Cloudflare** | Cloudflare (`T93`–`T99`) | Dominio de ensayo en cuenta Cloudflare (nunca dominio de producción) | API Token con ámbito restringido (**Zone-scoped**) a **una única zona de ensayo**: `Zone:Zone:Read` + `Zone:DNS:Edit` + `Zone:Zone Settings:Read`. **Prohibido** `Account:*`, `All zones`, `SSL and Certificates:Edit` o Global API Key | 1 registro MX/TXT sintético de correo preexistente (para verificar que nunca se toca); modo SSL `Full (Strict)` en zona; sin Tunnel/Access salvo ensayo P2 aparte | 0 €: plan Free y un dominio que ya exista (no comprar) | Por asignar (equipo infra) |
+| **Repositorio GitHub de ensayo con Actions** | GitHub y CI (`GH-01`, `CI-01`–`CI-03`) | Repositorio de ensayo (**público**, sin datos privados y separado del repo principal) con workflow CI rápido (`pass` y `fail` reproducible) | Fine-grained PAT limitado **solo al repo de ensayo**: `Contents: Read & Write`, `Pull requests: Read & Write`, `Checks: Read`, `Actions: Read & Write` (solo para rerun de checks); o sesión `gh auth login` con cuenta de ensayo limitada a ese repo | Protección de rama en `main` con 1 check requerido; sin secretos de producción en Actions | 0 € (repositorio público, ejecutores estándar) | Por asignar (mantenedor repo) |
 | **Pareja de equipos Mac + Windows en LAN privada** | Remote (`T56`–`T66`, `RM-06`) y Llavero OS | 1 Mac (macOS 14+, Apple Silicon o Intel) como host + 1 ThinkPad Windows 11 como cliente en la misma LAN privada (o Tailscale privado autorizado) | Sin token externo: emparejamiento mTLS con invitación de 1 uso (5 min); clave privada generada en el dispositivo y guardada en Keychain / Credential Manager | Firewall local permitiendo el puerto del servidor Remote en LAN privada y UDP `47615` solo en subred LAN; relojes sincronizados (NTP) | 0 € (equipos existentes del equipo) | Por asignar (usuario / QA) |
-| **Host con `Docker.sbx` e hipervisor** | Docker Sandboxes (`T75`–`T83`) | Host Windows 11 (WHP activo) y/o macOS (Virtualization.framework) con `sbx` oficial instalado (`v0.55.0+`) y login completado | Cuenta Docker con sesión activa en `sbx login` (sin tokens de Docker Hub en SQLite ni en variables de entorno de Filigranas) | `sbx daemon status` operativo y separado de Docker Desktop; política global de red `deny-all` (`**` bloqueado) | 0 € (licencia local `sbx`) | Por asignar (QA local) |
+| **Host con `Docker.sbx` e hipervisor** | Docker Sandboxes (`T75`–`T83`) | Host Windows 11 (WHP activo) y/o macOS (Virtualization.framework) con `sbx` oficial instalado (`v0.55.0+`) y login completado | Cuenta Docker con sesión activa en `sbx login` (sin tokens de Docker Hub en SQLite ni en variables de entorno de Filigranas) | `sbx daemon status` operativo y separado de Docker Desktop; política global de red `deny-all` (`**` bloqueado) | 0 € (`sbx` local; nunca Cloud Sandboxes) | Por asignar (QA local) |
 | **App web fixture + navegador de ensayo** | Browser QA (`T84`–`T92`) | Fixture HTTP local y URL de staging real (la app desplegada en Dokploy de ensayo) | Sin credenciales de producción; si se prueba login/MFA, cuenta sintética exclusiva del fixture | Runtime Playwright/Chromium del motor QA disponible en el host; perfil de usuario aislado efímero | 0 € | Por asignar (QA local) |
+
+### Sin gasto (decisión del usuario, 8 de diciembre de 2026)
+
+«No quiero pagar nada». No se contrata ni se activa ningún servicio de pago, y tampoco se gasta cuota de la suscripción de modelos.
+
+| Paso | ¿Puede costar dinero? | Alternativa gratuita |
+|---|---|---|
+| Turno real con modelo en `sbx` (`T79`) | **Sí:** API o cuota de la suscripción | Ninguna equivalente. **No ejecutado por decisión del usuario (sin gasto)** |
+| Dokploy (`T67`–`T74`) | **Sí, si se alquila un VPS.** Dokploy autoalojado es gratuito | Un servidor que el equipo ya tenga, separado de producción. Una máquina Linux propia en la LAN con HTTPS válido puede servir para parte de las pruebas (sin comprobar) |
+| Cloudflare (`T93`–`T99`) | **Sí, si se compra un dominio.** El plan Free basta | Un dominio que el equipo ya tenga y no use. Un subdominio no sirve como zona propia: exige Enterprise. Los dominios gratuitos (p. ej. `eu.org`) están sin verificar con Cloudflare |
+| GitHub y CI (`CERT-GH-01`) | **Sí, si el repositorio es privado:** la protección de rama exige un plan de pago | Repositorio de ensayo **público**, sin datos privados y con ejecutores estándar |
+| Docker Sandboxes (`CERT-SBX-01`, `02`) | No: `sbx` local es gratuito, también para uso comercial. **Cloud Sandboxes es de pago: no usarlo** | — |
+| Remote, llavero y Browser QA | No: equipos propios y fixture local. Las pruebas contra staging dependen de Dokploy | — |
+| Recorrido completo (`CERT-E2E-01`) | Hereda Dokploy y Cloudflare. `verificar` necesita un staging accesible desde Internet | `implementar` y la reparación de `T73` se hacen a mano, sin modelo |
+
+Si no existe el servidor o el dominio gratuito, esas pruebas quedan `BLOQUEADO`; no se compra nada.
+
+Fuentes: [precios de Docker](https://www.docker.com/pricing/), [ramas protegidas en GitHub](https://docs.github.com/repositories/configuring-branches-and-merges-in-your-repository/defining-the-mergeability-of-pull-requests/about-protected-branches), [subdominios como zona en Cloudflare](https://developers.cloudflare.com/dns/zone-setups/subdomain-setup/).
 
 ---
 
@@ -178,7 +196,7 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 - **Pasos:**
   1. Desplegar el commit defectuoso en staging y capturar el fallo real con `dokploy_failure_diagnose`.
   2. Verificar clasificación correcta (código vs infraestructura/credencial).
-  3. Corregir en checkout, pasar CI en nuevo SHA y redesplegar en staging según política.
+  3. Corregir a mano en el checkout (sin modelo), pasar CI en nuevo SHA y redesplegar en staging según política.
   4. Simular un fallo por credencial/infraestructura y confirmar que genera bloqueo/propuesta sin tocar secretos ni desactivar checks.
 - **Resultado esperado:** Diagnóstico diferencia código de infra/credencial; la reparación usa el registro común `automation_actions` y su presupuesto.
 - **Evidencia:** Salida JSON de `dokploy_failure_diagnose` para ambos tipos de fallo y registro de presupuesto.
@@ -294,7 +312,7 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
   1. Detener y reanudar el sandbox (`sandbox_stop` → reanudar) verificando preservación de archivo marcador por SHA-256.
   2. Simular desaparición externa o timeout tras creación y ejecutar `sandbox_reconcile`: confirmar que una preparación sin UUID externo queda bloqueada y nunca adopta/borra un recurso solo por nombre.
   3. Intentar eliminar un sandbox con cambios sin exportar (`discardUnexported: false`) y verificar protección; luego eliminar con `discardUnexported: true`.
-  4. **Estado conocido del alcance actual:** el transporte nativo de proveedores (Claude/Codex/ACP) dentro de `sbx` sigue cerrado por diseño; verificar que la barrera `sandbox_requerido` bloquea el lanzamiento en el host mientras ese transporte no esté certificado (`T79` queda `BLOQUEADO` hasta su implementación).
+  4. **Alcance actual (`T79`):** Claude puede ejecutarse dentro de `sbx` con una microVM propia verificada; Codex y ACP siguen bloqueados. El turno real con modelo queda **no ejecutado por decisión del usuario (sin gasto)**: ni superado ni pendiente de autorización. Verificar solo, sin modelo, que `sandbox_requerido` impide lanzar en el host.
 - **Resultado esperado:** Estado preservado en stop/start; reconciliación segura; borrado protegido; barrera `sandbox_requerido` intacta.
 - **Evidencia:** Logs de `sandbox_reconcile`, SHA-256 del marcador y error `sandbox_requerido`.
 - **Criterio de fallo:** Pérdida silenciosa de cambios, borrado global automático o ejecución de agente en el host.
@@ -360,7 +378,7 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
   1. Consultar estado inicial de integraciones con `integrations_status(project)` y del recorrido con `integrations_journey(project, encargoId)`.
   2. Ejecutar paso a paso la receta `entrega_integrada` sobre un único commit `head_sha`:
      - `aislar` (`sandbox.create` si está habilitado en host soportado)
-     - `implementar` (cambio sintético inocuo en rama de ensayo, p. ej. versión/texto en `/health`)
+     - `implementar` (cambio sintético inocuo hecho a mano, sin modelo, en rama de ensayo, p. ej. versión/texto en `/health`)
      - `qa` (`browser_qa.run` sobre el build local/staging)
      - `ci` (`github.ci` verificando checks verdes del mismo `head_sha`)
      - `staging` (`dokploy.deploy_staging` desplegando el mismo `head_sha` en Dokploy de ensayo)
@@ -383,7 +401,7 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 |---|---|---|---|
 | `YYYY-MM-DD` | `<sha>` | `<nombre>` | `<Windows 11 / macOS 14+>` |
 
-| ID Prueba | Integración / Área | Entorno (`mock` / `loopback` / `infraestructura real`) | Estado (`PENDIENTE` / `APROBADO` / `FALLO` / `BLOQUEADO`) | Métrica clave (latencia / muestras) | Evidencia (ruta local o enlace sin secretos) | ¿Certifica? (`SÍ` solo si `infraestructura real` + `APROBADO`) |
+| ID Prueba | Integración / Área | Entorno (`mock` / `loopback` / `infraestructura real`) | Estado (`PENDIENTE` / `APROBADO` / `FALLO` / `BLOQUEADO` / `NO EJECUTADO`) | Métrica clave (latencia / muestras) | Evidencia (ruta local o enlace sin secretos) | ¿Certifica? (`SÍ` solo si `infraestructura real` + `APROBADO`) |
 |---|---|---|---|---|---|---|
 | `CERT-VAULT-01` (Win) | Llavero Windows | `infraestructura real` | `PENDIENTE` | 1280 B roundtrip | | `NO` |
 | `CERT-VAULT-01` (Mac) | Llavero macOS | `infraestructura real` | `PENDIENTE` | 1280 B roundtrip | | `NO` |
@@ -401,7 +419,8 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 | `CERT-RM-01` | Remote (`T56`–`T57`) | `infraestructura real` | `PENDIENTE` | revocación < 1 s | | `NO` |
 | `CERT-RM-02` | Remote (`T58`–`T65`) | `infraestructura real` | `PENDIENTE` | N=100 p95 ≤ 250 ms; N=5 rec ≤ 5 s | | `NO` |
 | `CERT-SBX-01` | Sandboxes (`T75`–`T76`, `T78`) | `infraestructura real` | `PENDIENTE` | host Docker intacto | | `NO` |
-| `CERT-SBX-02` | Sandboxes (`T77`, `T79`–`T83`) | `infraestructura real` | `PENDIENTE` | `T79` bloqueado por diseño | | `NO` |
+| `CERT-SBX-02` | Sandboxes (`T77`, `T80`–`T83` y barrera de `T79`) | `infraestructura real` | `PENDIENTE` | sin modelo | | `NO` |
+| `T79` (turno con modelo) | Claude dentro de `sbx` | — | `NO EJECUTADO` | por decisión del usuario (sin gasto) | | `NO` |
 | `CERT-QA-01` | Browser QA (`T84`–`T87`) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
 | `CERT-QA-02` | Browser QA (`T88`–`T92`) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
 | `CERT-GH-01` | GitHub y CI (`GH-01`, `CI-01`–`03`) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
@@ -409,11 +428,11 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 
 ### Resumen de cierre (solo rellenar tras ejecutar en infraestructura real)
 
-- **Pruebas en `infraestructura real` aprobadas:** `0 / 21`
+- **Pruebas en `infraestructura real` aprobadas:** `0 / 21` (`T79` con modelo va aparte: no ejecutado)
 - **Pruebas en `mock` / `loopback`:** no contabilizadas para certificación.
 - **Bloqueantes abiertos:**
   - Instancia Dokploy de staging (issue #153, Bilal).
   - Zona DNS de ensayo y token scoped en Cloudflare.
   - Pareja real Mac host + ThinkPad Windows en LAN privada (`RM-06`).
-  - Transporte de proveedores (Claude/Codex/ACP) dentro de `sbx` (`T79`).
+- **No ejecutado por decisión del usuario (sin gasto):** turno real con modelo dentro de `sbx` (`T79`). El gate que dependa de él sigue sin declararse.
 - **Declaración:** Este documento **no** declara superados `G-H4` ni `G-OA3`.

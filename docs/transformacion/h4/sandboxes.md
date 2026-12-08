@@ -46,11 +46,11 @@ Evidencia visual alternativa: `C:\Users\marcm\AppData\Local\Filigranas-H4-eviden
 ## Límites y bloqueantes
 
 - **PR 2 (agente Claude en `sbx`)**: implementado el soporte del kit fijado `docker.io/sbx/claude`, estrechamiento de red a `api.anthropic.com:443` TCP (denegando los 7 hosts extra del kit), validación de secretos proxy únicamente para `anthropic`, `verified_runtime_for_encargo`, transporte `sbx exec -i` en `claude.rs` (eventos, permisos, cancelación, reanudación sin fallback al host) y exportación validada de diff revisable al worktree (`sandbox_export_diff`).
-- **Pendiente para cerrar turno real con cuota**: (1) H4.7 conecta `admission::verified_sandbox` y la frontera de lanzamiento permitiendo únicamente `claude` con `verified_runtime` vigente (manteniendo Codex y ACP bloqueados con `sandbox_requerido`); (2) autorización expresa del usuario antes de configurar un secreto `anthropic` real en `sbx secret` y ejecutar un turno real con cuota.
+- **Turno real con modelo: no ejecutado por decisión del usuario (sin gasto)** (8 de diciembre de 2026). No está superado ni pendiente de autorización. Requisitos previstos originalmente: (1) H4.7 conecta `admission::verified_sandbox` y la frontera de lanzamiento permitiendo únicamente `claude` con `verified_runtime` vigente (manteniendo Codex y ACP bloqueados con `sandbox_requerido`); (2) autorización expresa del usuario antes de configurar un secreto `anthropic` real en `sbx secret` y ejecutar un turno real con cuota.
 - Codex y ACP dentro de `sbx` siguen bloqueados (`sandbox_requerido`).
 - macOS no se ha ejecutado en esta sesión Windows. Hay contención Unix del subproceso, pero no se afirma haber verificado Seatbelt/App Sandbox/AppContainer ni paridad nativa macOS.
 - CPU/RAM/concurrencia y exportaciones están acotadas; no se afirma disponer de una cuota dura de disco por VM que esta CLI no expone en su contrato de creación. No hay borrado automático para liberar espacio.
-- Conclusión de alcance: integración de backend, transporte Claude en `sbx` y certificación real sin gasto de cuota; el turno real contra la API de Anthropic queda pendiente de autorización del usuario y conexión en H4.7.
+- Conclusión de alcance: integración de backend, transporte Claude en `sbx` y certificación real sin gasto de cuota; el turno real contra la API de Anthropic queda no ejecutado por decisión del usuario (sin gasto). H4.7 ya conectó la admisión.
 
 ## Referencias oficiales contrastadas con la CLI instalada
 

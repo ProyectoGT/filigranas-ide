@@ -46,7 +46,7 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 | 5 | Browser QA (`QA-01..06`) | H4.3 | #156 (`sesion/h4-browser-qa`) | `0434de9` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves) |
 | 6 | Certificación y migración v8 | H4.10 | #158 (`sesion/h4-certificacion`) | `acf7c0c` | #152 (revalidará tras Studio #157) | 3/3 verde | **Integrada** (+ `drop(file)` en `db.rs` y `migrate_legacy_tokens` fuera de v8 con tests) |
 | 7 | Remote (`RM-01..05`) | H4.2 | #151 (`sesion/h4-remote`) | `58004bd` | #152 | 3/3 verde | **Integrada** (2 moderados corregidos; Mac–Windows y LAN real pendientes) |
-| 8 | Docker Sandboxes (`SB-01..06`, PR 2 Claude en `sbx`) | H4.1 | #160 (`sesion/h4-sandboxes-agent`) | `577a6b9` | #154 | 3/3 verde | **Integrada** (3 hallazgos graves corregidos; turno real con modelo sin autorizar) |
+| 8 | Docker Sandboxes (`SB-01..06`, PR 2 Claude en `sbx`) | H4.1 | #160 (`sesion/h4-sandboxes-agent`) | `577a6b9` | #154 | 3/3 verde | **Integrada** (3 hallazgos graves corregidos; turno real con modelo no ejecutado por decisión del usuario (sin gasto)) |
 | 9 | Studio (`ST-01..03`) | H4.8 | #157 (`sesion/h4-studio`) | `9b6184a` | #152 | 3/3 verde (`macos-15`, `windows-2025`, `Dependency security`) | **Integrada** (0 hallazgos graves; comprobación nativa WebView2/WKWebView pendiente) |
 | 10 | Interfaz de control | H4.9 | #159 (`sesion/h4-control-ui`) | `b7064c0` | Integraciones + coordinación con PR #148 | 3/3 verde | **Integrada** (0 hallazgos abiertos) |
 | 11 | Revalidación v7 → v8 con Studio | H4.10 | #161 (`sesion/h4-certificacion`) | `c5ca4c9` | #157, #158 | 3/3 verde | **Integrada** (0 hallazgos) |
@@ -157,7 +157,7 @@ Requisitos transversales también cubiertos en H4: `DP-01..05` (Dokploy, `HALL-0
 - **[GRAVE] hallado al auditar esa conexión y corregido en `7e19c56`:** `claude::proc` reutilizaba el proceso vivo de la sesión sin mirar dónde corría. Al abrir la admisión, un Claude ya arrancado en el host habría recibido el turno de un encargo `sandbox`. Ahora el proceso solo se reutiliza si está en el mismo entorno (host o la misma microVM con el mismo UUID); si no, se sustituye, o se rechaza con `sandbox_process_mismatch` si hay un turno en marcha. Regresión: `h4_live_host_process_is_never_reused_for_a_sandbox_turn`.
 - **Limitaciones conocidas (fallan cerradas, nunca en el host):** crear un chat nuevo directamente desde una tarea `sandbox` sigue bloqueado, hay que vincular una sesión existente; un turno encolado más de 30 s tras la comprobación exige repetirla; una sesión con turnos previos en el host intenta `--resume` dentro de la microVM, donde esa conversación no existe.
 - **Verificación:** CI de la PR 3/3 verde. `pnpm build` OK; `cargo test --locked` **576 correctas, 0 fallos, 23 ignoradas**; clippy `-D warnings` sin avisos; `pnpm test` 179/181 (1 omitida, 1 fallo ambiental por falta de `python3`).
-- **Real:** `real_sbx_claude_policy_and_diff_lifecycle` (H4.1, sin modelo). El turno real con modelo dentro de `sbx` no está autorizado.
+- **Real:** `real_sbx_claude_policy_and_diff_lifecycle` (H4.1, sin modelo). Turno real con modelo dentro de `sbx`: no ejecutado por decisión del usuario (sin gasto).
 
 ### 3.7 Certificación y migración v8 — PR #158 (`acf7c0c`)
 - **Archivos revisados:** `src-tauri/src/migracion_v8_tests.rs`, `src-tauri/src/lib.rs`, `docs/transformacion/h4/migracion-v8.md`, `docs/transformacion/h4/CERTIFICACION_REAL.md`.
@@ -290,10 +290,10 @@ Consulta realizada a todas las sesiones H4.1–H4.6 sobre si el cierre por nombr
 - Browser QA real (H4.3): `real_public_https_browser` contra `https://example.com` con IP fijada (`104.20.23.154`, TLS 1.3 `secure`, mutación bloqueada `qa_public_https_read_only`) y `browserQaRuntime.test.ts` (3/3 real).
 - Docker Sandboxes, parada global con trabajo activo y vista previa en WebView2: ver 3.15.
 - Remote (H4.2): dos Filigranas reales por loopback en Windows, p95 de 16 ms y revocación en 128 ms.
+- **Turno real con modelo dentro de `sbx`, y su parada en marcha: no ejecutado por decisión del usuario (sin gasto).** Ni superado ni pendiente de autorización. El gate que dependa de él sigue sin declararse. Costes y alternativas gratuitas: `h4/CERTIFICACION_REAL.md`, sección 1.
 - **Pendiente para `G-H4` (bloqueantes reales):**
-  - Dokploy en staging real (`T67`–`T74`): Bilal, **issue #153**.
-  - Cloudflare en una zona de ensayo con token restringido (`T93`–`T99`).
-  - Turno real con modelo dentro de `sbx`, y su parada en marcha: sin autorizar.
+  - Dokploy en staging real (`T67`–`T74`): Bilal, **issue #153**. Solo con un servidor que ya exista.
+  - Cloudflare en una zona de ensayo con token restringido (`T93`–`T99`). Solo con un dominio que ya exista y no se use.
   - Remote en LAN real y Mac–Windows (`RM-06`): hace falta un Mac y autorización para abrir el puerto.
   - Browser QA contra la app desplegada en staging (`T84`–`T92`): depende de Dokploy.
   - macOS: sonda de la vista previa en WKWebView y `sbx`.
