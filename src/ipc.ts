@@ -1495,7 +1495,7 @@ export type CapabilityUsage = {
   state: 'selected' | 'blocked' | 'skipped' | 'failed' | 'loaded' | 'evidenced' | 'checked' | 'verified' | 'rejected'; reason: string | null;
   kind: string | null; role: SkillRole | null; tokens: number | null; evidence: string[]; tools: string[]; verification: string | null; stale: boolean;
 };
-export const TASK_KINDS = ['implementacion', 'correccion', 'refactorizacion', 'revision', 'threat_model', 'arquitectura', 'planificacion', 'revision_independiente', 'diseno', 'frontend', 'auditoria_visual', 'logo', 'efectos', 'investigacion', 'config_repo', 'estadistica', 'verificacion'] as const;
+export const TASK_KINDS = ['implementacion', 'correccion', 'refactorizacion', 'revision', 'threat_model', 'arquitectura', 'planificacion', 'revision_independiente', 'diseno', 'frontend', 'auditoria_visual', 'logo', 'efectos', 'investigacion', 'config_repo', 'estadistica', 'verificacion', 'entrega'] as const;
 export const extensions = {
   list: () => invoke<Extension[]>('extensions_list'),
   install: (id: string) => invoke<void>('extensions_install', { id }),
@@ -2277,4 +2277,34 @@ export const jevMando = {
     invoke<void>('jev_aprendizaje_congelar', { project, congelar }),
   previsualizarPlan: (project: string, objetivo: string, tipo?: string | null) =>
     invoke<Record<string, unknown>>('jev_plan_previsualizar', { project, objetivo, tipo: tipo ?? null }),
+};
+
+// ═══ H4 · Integraciones: estado, recorrido del Encargo y aprobación del usuario ═══
+export type IntegrationView = {
+  id: string;
+  health: { state: 'ready' | 'not_configured' | 'unavailable'; detail: string };
+  operations: { id: string; effect: 'read' | 'mutation'; needsApproval: boolean }[];
+  jevGate: string | null;
+  jevEnabled: boolean;
+};
+export type IntegrationStep = {
+  step: string;
+  operation: string | null;
+  actionId: number | null;
+  status: 'pending' | 'completed' | AutomationAction['status'];
+  headSha: string | null;
+  observed: string | null;
+  needsApproval: boolean;
+  enabled: boolean;
+};
+export const integrations = {
+  status: (project: string) => invoke<IntegrationView[]>('integrations_status', { project }),
+  setJev: (project: string, id: string, enabled: boolean) => invoke<void>('integrations_set_jev', { project, id, enabled }),
+  journey: (project: string, encargoId: number) => invoke<IntegrationStep[]>('integrations_journey', { project, encargoId }),
+  review: (project: string, actionId: number) =>
+    invoke<{ id: string; message: string; code: string }>('integrations_review', { project, actionId }),
+  approve: (project: string, actionId: number, proof: { id: string; typed: string }) =>
+    invoke<AutomationAction>('integrations_approve', { project, actionId, proof }),
+  resume: (project: string, actionId: number) => invoke<AutomationAction>('integrations_resume', { project, actionId }),
+  cancel: (project: string, encargoId: number) => invoke<void>('integrations_cancel', { project, encargoId }),
 };

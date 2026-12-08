@@ -97,5 +97,19 @@
     ],
     "skills": { "obligatorias": ["github-flow"], "sugeridas": [] },
     "comprobaciones": { "low": ["health"], "normal": ["health", "rollback"], "high": ["health", "rollback", "revision"], "critical": ["health", "rollback", "revision", "aprobacion_usuario"] }
+  },
+  {
+    "id": "entrega_integrada", "version": 1, "tipos": ["entrega"],
+    "fases": [
+      { "id": "aislar", "rol": "operator", "operacion": "sandbox.create" },
+      { "id": "implementar", "rol": "builder", "depende": ["aislar"] },
+      { "id": "qa", "rol": "verifier", "depende": ["implementar"], "operacion": "browser_qa.run" },
+      { "id": "ci", "rol": "operator", "depende": ["qa"], "operacion": "github.ci" },
+      { "id": "staging", "rol": "operator", "depende": ["ci"], "operacion": "dokploy.deploy_staging" },
+      { "id": "dns", "rol": "operator", "depende": ["staging"], "requiere_aprobacion": true, "operacion": "cloudflare.apply_dns" },
+      { "id": "verificar", "rol": "verifier", "depende": ["dns"], "operacion": "cloudflare.verify" }
+    ],
+    "skills": { "obligatorias": ["implement", "github-flow"], "sugeridas": [] },
+    "comprobaciones": { "low": ["health"], "normal": ["health", "rollback"], "high": ["health", "rollback", "revision"], "critical": ["health", "rollback", "revision", "aprobacion_usuario"] }
   }
 ]

@@ -8,6 +8,7 @@
 
 pub mod http;
 pub mod migrations;
+pub mod operations;
 pub mod secrets;
 
 use std::sync::Mutex;
@@ -77,6 +78,8 @@ pub struct Operation {
 /// Petición ya admitida y reservada. `idempotency_key` es estable entre reanudaciones.
 #[derive(Clone, Copy, Debug)]
 pub struct Invocation<'a> {
+    /// Reserva ya tomada en `automation_actions`. El módulo no reserva otra ni la reconcilia.
+    pub action_id: i64,
     pub operation: &'a str,
     pub project: &'a str,
     pub encargo_id: i64,
@@ -84,6 +87,35 @@ pub struct Invocation<'a> {
     pub head_sha: Option<&'a str>,
     pub idempotency_key: &'a str,
     pub input: &'a Value,
+}
+
+impl Invocation<'_> {
+    /// Llámalo en `execute`, en el último préstamo de la base antes del efecto externo. Falla si
+    /// la reserva ya no está en curso, no es exactamente esta petición, o hubo pausa, cancelación
+    /// o revocación; entonces devuelve `Outcome::Failed` sin tocar el destino.
+    pub fn check_reservation(&self, conn: &Connection) -> CmdResult<()> {
+        if crate::automation::is_global_paused(conn)? {
+            return Err("automation_global_paused: las automatizaciones del perfil están pausadas".into());
+        }
+        let provider = self.operation.split('.').next().unwrap_or_default();
+        let valid: bool = conn
+            .query_row(
+                "SELECT EXISTS(SELECT 1 FROM automation_actions a JOIN automation_roots r ON r.root_id = a.root_id
+                 WHERE a.id = ?1 AND a.status = 'running' AND r.status = 'active' AND r.project = ?2
+                   AND a.encargo_id = ?3 AND a.operation = ?4 AND a.provider = ?5 AND a.target_key = ?6
+                   AND a.head_sha IS ?7 AND a.idempotency_key = ?8 AND a.intent_json = ?9
+                   AND NOT EXISTS(SELECT 1 FROM automation_revocations v
+                     WHERE (v.scope_kind = 'provider' AND v.scope_value = a.provider)
+                        OR (v.scope_kind = 'target' AND v.scope_value = a.target_key)))",
+                rusqlite::params![
+                    self.action_id, self.project, self.encargo_id, self.operation, provider, self.target,
+                    self.head_sha, self.idempotency_key, self.input.to_string()
+                ],
+                |r| r.get(0),
+            )
+            .map_err(err)?;
+        if valid { Ok(()) } else { Err("integration_reservation_invalid: la reserva no está activa o no coincide con la operación".into()) }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]

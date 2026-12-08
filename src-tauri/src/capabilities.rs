@@ -31,10 +31,10 @@ const MAX_FILE: u64 = 2_000_000;
 const MAX_IMPORT: u64 = 12_000_000;
 const MAX_IMPORT_FILES: usize = 250;
 
-pub const KINDS: [&str; 17] = [
+pub const KINDS: [&str; 18] = [
     "implementacion", "correccion", "refactorizacion", "revision", "threat_model", "arquitectura",
     "planificacion", "revision_independiente", "diseno", "frontend", "auditoria_visual", "logo",
-    "efectos", "investigacion", "config_repo", "estadistica", "verificacion",
+    "efectos", "investigacion", "config_repo", "estadistica", "verificacion", "entrega",
 ];
 pub const ENGINES: [&str; 3] = ["claude", "codex", "agy"];
 const POLICIES_KINDS: [&str; 4] = ["mandatory", "automatic", "manual", "disabled"];
@@ -277,7 +277,7 @@ fn role_kind(role: Role) -> Option<&'static str> {
 
 /// Palabras clave por tipo. Coinciden por palabra completa; un `*` final marca
 /// una raíz que admite cualquier terminación (`implementa*` → «implementación»).
-const KEYWORDS: [(&str, &[&str]); 13] = [
+const KEYWORDS: [(&str, &[&str]); 14] = [
     ("threat_model", &["modelado de amenazas", "modelo de amenazas", "threat model", "stride", "fronteras de confianza"]),
     ("logo", &["logotipo*", "logo", "logos", "isotipo*", "favicon*"]),
     ("efectos", &["pixel art", "pixelfx", "sprite*", "particulas", "efecto grafico", "efectos graficos"]),
@@ -285,6 +285,7 @@ const KEYWORDS: [(&str, &[&str]); 13] = [
     ("config_repo", &["claude code setup", "recomienda hooks", "recomendar hooks", "configuracion del entorno", "configuracion de claude"]),
     ("estadistica", &["econometr*", "inferencia causal", "estadistic*", "regresion*", "diferencias en diferencias"]),
     ("planificacion", &["plan de implementacion revisado", "elephant", "goldfish", "especificacion revisada"]),
+    ("entrega", &["entrega integrada", "recorrido de entrega", "despliega en staging", "despliega a staging", "desplegar en staging", "desplegar a staging", "despliegue en staging", "despliegue a staging"]),
     ("arquitectura", &["arquitectura*", "diseno tecnico"]),
     ("diseno", &["direccion visual", "sistema de diseno", "identidad visual", "paleta*", "disena una interfaz", "disena la interfaz"]),
     ("frontend", &["frontend", "accesibilidad", "componente react", "css"]),
