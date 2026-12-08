@@ -1,14 +1,14 @@
 // Panel de Ajustes y Conexiones H4 en lenguaje Filigranas Next:
-// Temas (Claro / Noche / Codex), Calma, Proveedores, Dokploy, Cloudflare, Remote, Sandboxes y Seguridad.
+// Temas (Claro / Noche / Codex), Calma, Proveedores, Coolify, Cloudflare, Remote, Sandboxes y Seguridad.
 import { For, Show, createSignal, onMount, type Component } from 'solid-js';
 import {
   cloudflare,
-  dokploy,
+  coolify,
   legacyCredentials,
   remotePairing,
   sandboxes,
-  type DiscoveredDokployService,
-  type DokployInstance,
+  type DiscoveredCoolifyService,
+  type CoolifyInstance,
   type LegacyCredentialsStatus,
   type RemoteDevice,
 } from '../../ipc';
@@ -17,17 +17,17 @@ import { controlActions } from '../control/controlStore';
 import { safeIpc } from '../ipcTyped';
 import { appActions, appState } from '../store';
 
-type SettingsTab = 'general' | 'proveedores' | 'dokploy' | 'cloudflare' | 'remote' | 'seguridad';
+type SettingsTab = 'general' | 'proveedores' | 'coolify' | 'cloudflare' | 'remote' | 'seguridad';
 
 export const NextConnectionsPanel: Component = () => {
   const [tab, setTab] = createSignal<SettingsTab>('general');
 
-  // Dokploy state (token nunca se persiste en estado global ni localStorage)
-  const [dkInstances, setDkInstances] = createSignal<DokployInstance[]>([]);
+  // Coolify state (token nunca se persiste en estado global ni localStorage)
+  const [dkInstances, setDkInstances] = createSignal<CoolifyInstance[]>([]);
   const [dkName, setDkName] = createSignal('staging');
   const [dkUrl, setDkUrl] = createSignal('');
   const [dkToken, setDkToken] = createSignal('');
-  const [dkServices, setDkServices] = createSignal<DiscoveredDokployService[]>([]);
+  const [dkServices, setDkServices] = createSignal<DiscoveredCoolifyService[]>([]);
 
   // Cloudflare state
   const [cfConnId, setCfConnId] = createSignal('cloudflare-staging');
@@ -42,7 +42,7 @@ export const NextConnectionsPanel: Component = () => {
 
   const refreshH4 = async () => {
     const [dkRes, devRes, legRes] = await Promise.all([
-      safeIpc(() => dokploy.listInstances()),
+      safeIpc(() => coolify.listInstances()),
       safeIpc(() => remotePairing.listDevices()),
       safeIpc(() => legacyCredentials.status()),
     ]);
@@ -55,13 +55,13 @@ export const NextConnectionsPanel: Component = () => {
     void refreshH4();
   });
 
-  const saveDokployInstance = async (e: Event) => {
+  const saveCoolifyInstance = async (e: Event) => {
     e.preventDefault();
     const url = dkUrl().trim();
     const token = dkToken().trim();
     if (!url || !token) return;
     const res = await safeIpc(() =>
-      dokploy.saveInstance({ name: dkName().trim() || 'dokploy', endpointUrl: url, apiToken: token }),
+      coolify.saveInstance({ name: dkName().trim() || 'coolify', endpointUrl: url, apiToken: token }),
     );
     setDkToken('');
     if (res.ok) {
@@ -94,7 +94,7 @@ export const NextConnectionsPanel: Component = () => {
           [
             ['general', 'Apariencia'],
             ['proveedores', 'Proveedores'],
-            ['dokploy', 'Dokploy'],
+            ['coolify', 'Coolify'],
             ['cloudflare', 'Cloudflare'],
             ['remote', 'Remote'],
             ['seguridad', 'Seguridad'],
@@ -209,10 +209,10 @@ export const NextConnectionsPanel: Component = () => {
         </ul>
       </Show>
 
-      {/* ═══ DOKPLOY (H4.5) ═══ */}
-      <Show when={tab() === 'dokploy'}>
-        <form class="next-card" onSubmit={(e) => void saveDokployInstance(e)}>
-          <h3>Conectar instancia Dokploy</h3>
+      {/* ═══ COOLIFY (H4.5) ═══ */}
+      <Show when={tab() === 'coolify'}>
+        <form class="next-card" onSubmit={(e) => void saveCoolifyInstance(e)}>
+          <h3>Conectar instancia Coolify</h3>
           <input
             class="next-input"
             placeholder="Nombre (ej. cert-staging)"
@@ -256,10 +256,10 @@ export const NextConnectionsPanel: Component = () => {
                     type="button"
                     class="btn sm subtle"
                     onClick={async () => {
-                      const res = await safeIpc(() => dokploy.testInstance(inst.instanceId));
+                      const res = await safeIpc(() => coolify.testInstance(inst.instanceId));
                       if (res.ok) {
                         await refreshH4();
-                        appActions.pushToast(`Dokploy ${inst.name}: ${res.data.status}`, 'ok');
+                        appActions.pushToast(`Coolify ${inst.name}: ${res.data.status}`, 'ok');
                       } else {
                         appActions.pushToast(res.error.message, 'error');
                       }
@@ -271,7 +271,7 @@ export const NextConnectionsPanel: Component = () => {
                     type="button"
                     class="btn sm subtle"
                     onClick={async () => {
-                      const res = await safeIpc(() => dokploy.discoverServices(inst.instanceId));
+                      const res = await safeIpc(() => coolify.discoverServices(inst.instanceId));
                       if (res.ok) setDkServices(res.data);
                       else appActions.pushToast(res.error.message, 'error');
                     }}

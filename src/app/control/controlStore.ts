@@ -207,7 +207,7 @@ async function loadJourneyForEncargo(project: string, encargoId: number): Promis
             {
               id: s.actionId,
               rootId: `encargo:${encargoId}`,
-              kind: s.operation === 'dokploy.deploy_staging' ? 'staging_deploy' : 'external_mutation',
+              kind: s.operation === 'coolify.deploy_staging' ? 'staging_deploy' : 'external_mutation',
               provider,
               targetKey,
               headSha: s.headSha,

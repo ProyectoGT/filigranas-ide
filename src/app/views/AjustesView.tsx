@@ -45,7 +45,7 @@ const SYNONYM_INDEX: { cat: SettingsCatId; label: string; syn: string }[] = [
   { cat: 'proveedores', label: 'Proveedores', syn: 'claude codex antigravity credenciales llave token api key cuota' },
   { cat: 'proveedores', label: 'Jev', syn: 'enrutamiento origen decision reglas' },
   { cat: 'roles', label: 'Roles y permisos', syn: 'project manager implementador auditor larry pm reglas automatizaciones' },
-  { cat: 'integraciones', label: 'Conexiones', syn: 'remote movil github docker sandboxes dokploy cloudflare inbox' },
+  { cat: 'integraciones', label: 'Conexiones', syn: 'remote movil github docker sandboxes coolify cloudflare inbox' },
   { cat: 'extensiones', label: 'Extensiones', syn: 'skills plugins mcp capacidades' },
   { cat: 'datos', label: 'Privacidad y diagnóstico', syn: 'local diagnostico logs soporte' },
   { cat: 'acerca', label: 'Acerca de Filigranas', syn: 'version actualizaciones' },

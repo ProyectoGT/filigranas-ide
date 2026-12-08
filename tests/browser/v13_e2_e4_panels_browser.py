@@ -1,4 +1,4 @@
-"""Browser E2E check for E2/E3/E4 UI panels: Cross-Review (OR-02), Context Economy & Handoff (TK-01/AU-02), Remote/Dokploy/Cloudflare (RM-02/DP-01/CF-01).
+"""Browser E2E check for E2/E3/E4 UI panels: Cross-Review (OR-02), Context Economy & Handoff (TK-01/AU-02), Remote/Coolify/Cloudflare (RM-02/DP-01/CF-01).
 V13_UI_URL points to this worktree's Vite with ?nucleo=simulado.
 """
 import os
@@ -61,9 +61,9 @@ with sync_playwright() as pw:
     page.wait_for_function("document.querySelector('[data-v13-remote-out]')?.textContent?.includes('PAIR-DEMO-1234')")
 
     dialog.locator('input[name="appId"]').fill('app-staging-01')
-    dialog.locator('input[name="url"]').fill('https://dokploy.internal')
-    dialog.get_by_role('button', name='Guardar vínculo Dokploy').click()
-    page.wait_for_function("document.querySelector('[data-v13-dokploy-out]')?.textContent?.includes('app-staging-01')")
+    dialog.locator('input[name="url"]').fill('https://coolify.internal')
+    dialog.get_by_role('button', name='Guardar vínculo Coolify').click()
+    page.wait_for_function("document.querySelector('[data-v13-coolify-out]')?.textContent?.includes('app-staging-01')")
 
     dialog.locator('input[name="zoneId"]').fill('023e105f4ecef8ad9ca31a8372d0c353')
     dialog.locator('input[name="zoneName"]').fill('filigranas.dev')
@@ -73,5 +73,5 @@ with sync_playwright() as pw:
     dialog.wait_for(state='detached')
 
     assert not errors, f'Unexpected page errors: {errors}'
-    print('v1.3 E2/E3/E4 panels: Cross-Review (SHA+stale) + Context Economy & Handoff + Remote/Dokploy/Cloudflare OK')
+    print('v1.3 E2/E3/E4 panels: Cross-Review (SHA+stale) + Context Economy & Handoff + Remote/Coolify/Cloudflare OK')
     browser.close()

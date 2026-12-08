@@ -844,7 +844,7 @@ export const ControlSurface: Component = () => {
                                 </>
                               )}
                             </Show>
-                            <Show when={action.dokployDetails}>
+                            <Show when={action.coolifyDetails}>
                               {(dok) => (
                                 <>
                                   <dt>Servicio</dt>

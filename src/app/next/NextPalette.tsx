@@ -62,7 +62,7 @@ export const NextPalette: Component<NextPaletteProps> = (props) => {
       ['equipo', 'Equipo', 'Agentes en paralelo', 'equipo'],
       ['browser', 'Browser', 'QA agéntica', 'browse'],
       ['contenedores', 'Contenedores', 'Docker y sbx', 'contenedores'],
-      ['ajustes', 'Ajustes y Conexiones', 'Dokploy, Cloudflare, Remote', 'settings'],
+      ['ajustes', 'Ajustes y Conexiones', 'Coolify, Cloudflare, Remote', 'settings'],
     ];
     for (const [id, title, meta, icon] of modItems) {
       out.push({

@@ -22,16 +22,16 @@ const ROOT = path.resolve(import.meta.dirname, '..');
 
 test('H4.9 kill-switch: parsea fallos de automation_stop_unconfirmed y nunca marca un error como detenido', () => {
   const err =
-    'automation_stop_unconfirmed: la pausa está activa, pero no confirmaron la parada dokploy: timeout; cloudflare: sin confirmación en el plazo';
+    'automation_stop_unconfirmed: la pausa está activa, pero no confirmaron la parada coolify: timeout; cloudflare: sin confirmación en el plazo';
   const parsed = parseStopUnconfirmedError(err);
-  assert.equal(parsed.get('dokploy'), 'timeout');
+  assert.equal(parsed.get('coolify'), 'timeout');
   assert.equal(parsed.get('cloudflare'), 'sin confirmación en el plazo');
 
   const report = buildKillSwitchReport({
     paused: true,
     integrations: [
       { id: 'github', health: { state: 'ready', detail: 'ok' }, operations: [], jevGate: null, jevEnabled: false },
-      { id: 'dokploy', health: { state: 'ready', detail: 'ok' }, operations: [], jevGate: null, jevEnabled: false },
+      { id: 'coolify', health: { state: 'ready', detail: 'ok' }, operations: [], jevGate: null, jevEnabled: false },
     ],
     error: err,
     timestampMs: 1000,
@@ -39,7 +39,7 @@ test('H4.9 kill-switch: parsea fallos de automation_stop_unconfirmed y nunca mar
 
   assert.equal(report.paused, true);
   assert.equal(report.confirmed, false);
-  const dok = report.items.find((i) => i.id === 'dokploy');
+  const dok = report.items.find((i) => i.id === 'coolify');
   const gh = report.items.find((i) => i.id === 'github');
   assert.equal(dok?.state, 'failed');
   assert.equal(dok?.error, 'timeout');
@@ -51,7 +51,7 @@ test('H4.9 kill-switch: reporte estructurado distingue detenidas, fallidas e inc
     paused: true,
     structuredResults: [
       { id: 'github', report: { stopped: 2, uncertain: 0 }, error: null },
-      { id: 'dokploy', report: { stopped: 1, uncertain: 1 }, error: null },
+      { id: 'coolify', report: { stopped: 1, uncertain: 1 }, error: null },
       { id: 'cloudflare', report: null, error: 'sin confirmación en el plazo' },
     ],
   });
@@ -142,8 +142,8 @@ test('H4.9 aprobaciones (punto 1): bloquea aprobación a ciegas si faltan destin
         zone: 'filigranas.app',
         recordType: 'CNAME',
         recordName: 'staging.filigranas.app',
-        beforeValue: 'old-stg.dokploy.internal',
-        afterValue: 'new-stg.dokploy.internal',
+        beforeValue: 'old-stg.coolify.internal',
+        afterValue: 'new-stg.coolify.internal',
       }),
       status: 'reserved',
       observed: null,
@@ -159,17 +159,17 @@ test('H4.9 aprobaciones (punto 1): bloquea aprobación a ciegas si faltan destin
   assert.deepEqual(completeDns.approvalBlockReasons, []);
   assert.equal(completeDns.dnsDetails?.zone, 'filigranas.app');
   assert.equal(completeDns.dnsDetails?.record, 'CNAME staging.filigranas.app');
-  assert.equal(completeDns.dnsDetails?.beforeValue, 'old-stg.dokploy.internal');
-  assert.equal(completeDns.dnsDetails?.afterValue, 'new-stg.dokploy.internal');
+  assert.equal(completeDns.dnsDetails?.beforeValue, 'old-stg.coolify.internal');
+  assert.equal(completeDns.dnsDetails?.afterValue, 'new-stg.coolify.internal');
 
-  // Caso Dokploy sin servicio ni SHA -> bloqueado
-  const blindDokploy = enrichActionItem(
+  // Caso Coolify sin servicio ni SHA -> bloqueado
+  const blindCoolify = enrichActionItem(
     {
       id: 52,
       rootId: 'r1',
       kind: 'staging_deploy',
-      provider: 'dokploy',
-      targetKey: 'dokploy-staging-api',
+      provider: 'coolify',
+      targetKey: 'coolify-staging-api',
       headSha: null,
       intentJson: '{"environment":"staging"}',
       status: 'reserved',
@@ -177,14 +177,14 @@ test('H4.9 aprobaciones (punto 1): bloquea aprobación a ciegas si faltan destin
       createdAt: 100,
       updatedAt: 100,
       encargoId: 14,
-      operation: 'dokploy.deploy_staging',
+      operation: 'coolify.deploy_staging',
       needsApproval: true,
     },
     [],
   );
-  assert.equal(blindDokploy.approvalBlocked, true);
-  assert.ok(blindDokploy.approvalBlockReasons.some((r) => r.includes('servicio')));
-  assert.ok(blindDokploy.approvalBlockReasons.some((r) => r.includes('SHA')));
+  assert.equal(blindCoolify.approvalBlocked, true);
+  assert.ok(blindCoolify.approvalBlockReasons.some((r) => r.includes('servicio')));
+  assert.ok(blindCoolify.approvalBlockReasons.some((r) => r.includes('SHA')));
 
   // Formato conciso de sbx y resumen de JSON en pasos (punto 3)
   assert.equal(
@@ -202,9 +202,9 @@ test('H4.9 aprobaciones (punto 1): bloquea aprobación a ciegas si faltan destin
 });
 
 test('H4.9 aprobaciones: clasifica producción claramente y vincula la aprobación al contenido exacto y TTL', () => {
-  assert.equal(classifyEnvironment('dokploy-prod-api', 'dokploy.deploy', '{}'), 'production');
+  assert.equal(classifyEnvironment('coolify-prod-api', 'coolify.deploy', '{}'), 'production');
   assert.equal(classifyEnvironment('zone-main', 'cloudflare.apply_dns', '{"environment":"production"}'), 'production');
-  assert.equal(classifyEnvironment('dokploy-staging-web', 'dokploy.deploy_staging', '{}'), 'staging');
+  assert.equal(classifyEnvironment('coolify-staging-web', 'coolify.deploy_staging', '{}'), 'staging');
   assert.equal(classifyEnvironment('localhost:3000', 'browser_qa.run', '{}'), 'local');
 
   const action = enrichActionItem(
@@ -212,7 +212,7 @@ test('H4.9 aprobaciones: clasifica producción claramente y vincula la aprobaci�
       id: 42,
       rootId: 'r1',
       kind: 'external_mutation',
-      provider: 'dokploy',
+      provider: 'coolify',
       targetKey: 'app-production-eu',
       headSha: 'abcdef1234567890abcdef1234567890abcdef12',
       intentJson: '{"plan":"deploy-v2"}',
@@ -221,7 +221,7 @@ test('H4.9 aprobaciones: clasifica producción claramente y vincula la aprobaci�
       createdAt: 100,
       updatedAt: 100,
       encargoId: 7,
-      operation: 'dokploy.deploy',
+      operation: 'coolify.deploy',
       needsApproval: true,
     },
     [],
@@ -320,7 +320,7 @@ test('H4.9 supervisión: deriva encargos, paso actual y motivo real de bloqueo',
 
   const step = currentJourneyStep([
     { step: 'sandbox', operation: 'sandbox.create', actionId: 1, status: 'succeeded', headSha: null, observed: null, needsApproval: false, enabled: true },
-    { step: 'staging', operation: 'dokploy.deploy_staging', actionId: 2, status: 'reserved', headSha: 'abc', observed: null, needsApproval: true, enabled: true },
+    { step: 'staging', operation: 'coolify.deploy_staging', actionId: 2, status: 'reserved', headSha: 'abc', observed: null, needsApproval: true, enabled: true },
   ]);
   assert.equal(step?.step, 'staging');
 });

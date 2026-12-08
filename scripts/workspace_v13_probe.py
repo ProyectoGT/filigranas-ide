@@ -1007,7 +1007,7 @@ def build_capabilities(
             "blocking_tools": [] if gh_ok else ["gh"],
             "next_trial": "Verify authorized GitHub integration in E2/E4 scope.",
         },
-        "dokploy_api": {
+        "coolify_api": {
             "status": "bloqueada",
             "binary_present": None,
             "product_confirmed": None,

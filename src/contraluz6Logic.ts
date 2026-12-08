@@ -185,7 +185,7 @@ export const SETTINGS_SEARCH_INDEX: SearchEntry[] = [
   ['roles', 'Automatizaciones', 'programadas cuota relevo pausar noche'],
   ['integraciones', 'Remote', 'movil telefono emparejar otro equipo'],
   ['integraciones', 'GitHub', 'pr checks ramas repositorio cuenta'],
-  ['integraciones', 'Dokploy', 'desplegar despliegue servidor'],
+  ['integraciones', 'Coolify', 'desplegar despliegue servidor'],
   ['integraciones', 'Cloudflare', 'tunel red'],
   ['integraciones', 'Docker Sandboxes', 'aislamiento contenedor sandbox'],
   ['extensiones', 'Extensiones', 'skills plugins mcp capacidades'],

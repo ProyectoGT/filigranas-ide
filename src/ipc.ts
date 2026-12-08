@@ -498,7 +498,7 @@ export const hostRuntime = {
   stop: () => invoke<void>('runtime_stop'),
 };
 
-export type DokployCapabilities = {
+export type CoolifyCapabilities = {
   version: string | null;
   supportsApplications: boolean;
   supportsCompose: boolean;
@@ -509,12 +509,12 @@ export type DokployCapabilities = {
   supportsImmutableSha: boolean;
   granularPermissionsKnown: boolean;
 };
-export type DokployInstance = {
+export type CoolifyInstance = {
   instanceId: string;
   name: string;
   endpointUrl: string;
-  dokployVersion: string | null;
-  capabilities: DokployCapabilities;
+  coolifyVersion: string | null;
+  capabilities: CoolifyCapabilities;
   secretRef: string;
   status: 'configured' | 'connected' | 'degraded' | 'revoked';
   lastHealthAt: number | null;
@@ -522,7 +522,7 @@ export type DokployInstance = {
   createdAt: number;
   updatedAt: number;
 };
-export type DiscoveredDokployService = {
+export type DiscoveredCoolifyService = {
   projectId: string;
   projectName: string;
   environmentName: string;
@@ -535,7 +535,7 @@ export type DiscoveredDokployService = {
   branch: string | null;
   domains: string[];
 };
-export type DokployLink = {
+export type CoolifyLink = {
   id: number;
   project: string;
   environment: 'staging' | 'production';
@@ -544,7 +544,7 @@ export type DokployLink = {
   autoDeployDetected: boolean;
   createdAt: number;
   instanceId?: string;
-  dokployProjectId?: string;
+  coolifyProjectId?: string;
   serviceKind?: 'application' | 'compose';
   sourceRepo?: string;
   sourceBranch?: string;
@@ -554,7 +554,7 @@ export type DokployLink = {
   supportsImmutableSha?: boolean;
   swarmHealthRollback?: boolean;
 };
-export type DokployDeployment = {
+export type CoolifyDeployment = {
   id: number;
   linkId: number;
   revisionSha: string;
@@ -574,14 +574,14 @@ export type DokployDeployment = {
   failureSummary?: string | null;
   createdAt: number;
 };
-export type DokployApprovalGrant = {
+export type CoolifyApprovalGrant = {
   token: string;
   linkId: number;
   action: 'deploy' | 'rollback';
   revisionSha: string;
   expiresAt: number;
 };
-export type DokployEnvRef = {
+export type CoolifyEnvRef = {
   id: number;
   linkId: number;
   varName: string;
@@ -591,7 +591,7 @@ export type DokployEnvRef = {
   secretRef: string | null;
   updatedAt: number;
 };
-export type DokployLogSnapshot = {
+export type CoolifyLogSnapshot = {
   linkId: number;
   serviceStatus: string;
   deploymentStatus: string;
@@ -600,7 +600,7 @@ export type DokployLogSnapshot = {
   sanitizedLogs: string;
   fetchedAt: number;
 };
-export type DokployRollbackCandidate = {
+export type CoolifyRollbackCandidate = {
   rollbackId: string;
   providerDeploymentId: string | null;
   revisionSha: string | null;
@@ -609,7 +609,7 @@ export type DokployRollbackCandidate = {
   status: string;
   swarmHealthRollback: boolean;
 };
-export type DokployFailureDiagnosis = {
+export type CoolifyFailureDiagnosis = {
   deploymentId: number;
   category: string;
   canAutofixCode: boolean;
@@ -617,14 +617,14 @@ export type DokployFailureDiagnosis = {
   summary: string;
   safeAgentContext: string;
 };
-export type DokployCapabilityHealth = {
+export type CoolifyCapabilityHealth = {
   provider: string;
   status: string;
   instancesConfigured: number;
   instancesConnected: number;
   globalPaused: boolean;
   providerRevoked: boolean;
-  capabilities: DokployCapabilities;
+  capabilities: CoolifyCapabilities;
 };
 /** Tokens que estuvieron en claro y conviene rotar. Nunca incluye valores. */
 export type LegacyCredentialsStatus = {
@@ -634,13 +634,13 @@ export type LegacyCredentialsStatus = {
 export const legacyCredentials = {
   status: () => invoke<LegacyCredentialsStatus>('legacy_credentials_status'),
 };
-export const dokploy = {
+export const coolify = {
   saveInstance: (input: { instanceId?: string; name: string; endpointUrl: string; apiToken: string }) =>
-    invoke<DokployInstance>('dokploy_instance_save', { input }),
-  listInstances: () => invoke<DokployInstance[]>('dokploy_instances_list'),
-  removeInstance: (instanceId: string) => invoke<boolean>('dokploy_instance_remove', { instanceId }),
-  testInstance: (instanceId: string) => invoke<DokployInstance>('dokploy_instance_test', { instanceId }),
-  discoverServices: (instanceId: string) => invoke<DiscoveredDokployService[]>('dokploy_services_discover', { instanceId }),
+    invoke<CoolifyInstance>('coolify_instance_save', { input }),
+  listInstances: () => invoke<CoolifyInstance[]>('coolify_instances_list'),
+  removeInstance: (instanceId: string) => invoke<boolean>('coolify_instance_remove', { instanceId }),
+  testInstance: (instanceId: string) => invoke<CoolifyInstance>('coolify_instance_test', { instanceId }),
+  discoverServices: (instanceId: string) => invoke<DiscoveredCoolifyService[]>('coolify_services_discover', { instanceId }),
   saveLink: (input: {
     project: string;
     environment: 'staging' | 'production';
@@ -648,7 +648,7 @@ export const dokploy = {
     endpointUrl: string;
     autoDeployDetected?: boolean;
     instanceId?: string;
-    dokployProjectId?: string;
+    coolifyProjectId?: string;
     serviceKind?: 'application' | 'compose';
     sourceRepo?: string;
     sourceBranch?: string;
@@ -657,17 +657,17 @@ export const dokploy = {
     ingressHost?: string;
     supportsImmutableSha?: boolean;
     swarmHealthRollback?: boolean;
-  }) => invoke<DokployLink>('dokploy_link_save', { input }),
-  listLinks: (project: string) => invoke<DokployLink[]>('dokploy_links_list', { project }),
-  removeLink: (linkId: number) => invoke<boolean>('dokploy_link_remove', { linkId }),
+  }) => invoke<CoolifyLink>('coolify_link_save', { input }),
+  listLinks: (project: string) => invoke<CoolifyLink[]>('coolify_links_list', { project }),
+  removeLink: (linkId: number) => invoke<boolean>('coolify_link_remove', { linkId }),
   upsertEnv: (input: { linkId: number; varName: string; scope?: 'runtime' | 'build_arg' | 'build_secret'; isSecret: boolean; value: string }) =>
-    invoke<DokployEnvRef>('dokploy_env_upsert', { input }),
-  listEnv: (linkId: number) => invoke<DokployEnvRef[]>('dokploy_env_list', { linkId }),
+    invoke<CoolifyEnvRef>('coolify_env_upsert', { input }),
+  listEnv: (linkId: number) => invoke<CoolifyEnvRef[]>('coolify_env_list', { linkId }),
   deleteEnv: (linkId: number, varName: string, scope: 'runtime' | 'build_arg' | 'build_secret') =>
-    invoke<boolean>('dokploy_env_delete', { linkId, varName, scope }),
-  syncEnv: (linkId: number, createEnvFile = true) => invoke<number>('dokploy_env_sync', { linkId, createEnvFile }),
+    invoke<boolean>('coolify_env_delete', { linkId, varName, scope }),
+  syncEnv: (linkId: number, createEnvFile = true) => invoke<number>('coolify_env_sync', { linkId, createEnvFile }),
   grantApproval: (linkId: number, action: 'deploy' | 'rollback', revisionSha: string, ttlSecs?: number) =>
-    invoke<DokployApprovalGrant>('dokploy_approval_grant', { linkId, action, revisionSha, ttlSecs }),
+    invoke<CoolifyApprovalGrant>('coolify_approval_grant', { linkId, action, revisionSha, ttlSecs }),
   planDeploy: (
     linkId: number,
     revisionSha: string,
@@ -675,7 +675,7 @@ export const dokploy = {
     imageDigest: string | null = null,
     approvalToken: string | null = null,
   ) =>
-    invoke<DokployDeployment>('dokploy_deploy_plan', { linkId, revisionSha, imageDigest, productionGateApproved, approvalToken }),
+    invoke<CoolifyDeployment>('coolify_deploy_plan', { linkId, revisionSha, imageDigest, productionGateApproved, approvalToken }),
   planCoordinatedDeploy: (
     linkId: number,
     revisionSha: string,
@@ -692,7 +692,7 @@ export const dokploy = {
     imageDigest: string | null = null,
     approvalToken: string | null = null,
   ) =>
-    invoke<DokployDeployment>('dokploy_deploy_plan_coordinated', {
+    invoke<CoolifyDeployment>('coolify_deploy_plan_coordinated', {
       linkId,
       revisionSha,
       imageDigest,
@@ -707,7 +707,7 @@ export const dokploy = {
     approvalToken: string | null = null,
     rollbackId: string | null = null,
   ) =>
-    invoke<DokployDeployment>('dokploy_rollback_plan', {
+    invoke<CoolifyDeployment>('coolify_rollback_plan', {
       linkId,
       targetRevisionSha,
       rollbackAuthorized,
@@ -716,19 +716,19 @@ export const dokploy = {
       rollbackId,
     }),
   executeDeployment: (deploymentId: number, apiToken?: string) =>
-    invoke<DokployDeployment>('dokploy_deploy_execute', { deploymentId, apiToken }),
+    invoke<CoolifyDeployment>('coolify_deploy_execute', { deploymentId, apiToken }),
   verifyDeployment: (deploymentId: number, apiToken?: string, healthUrl?: string) =>
-    invoke<DokployDeployment>('dokploy_deploy_verify', { deploymentId, apiToken, healthUrl }),
+    invoke<CoolifyDeployment>('coolify_deploy_verify', { deploymentId, apiToken, healthUrl }),
   reconcileDeployment: (deploymentId: number, healthUrl?: string) =>
-    invoke<DokployDeployment>('dokploy_deploy_reconcile', { deploymentId, healthUrl }),
-  cancelDeployment: (deploymentId: number) => invoke<DokployDeployment>('dokploy_deploy_cancel', { deploymentId }),
-  listDeployments: (linkId: number, limit = 20) => invoke<DokployDeployment[]>('dokploy_deployments_list', { linkId, limit }),
-  fetchLogs: (linkId: number) => invoke<DokployLogSnapshot>('dokploy_logs_fetch', { linkId }),
-  listRollbacks: (linkId: number) => invoke<DokployRollbackCandidate[]>('dokploy_rollbacks_list', { linkId }),
+    invoke<CoolifyDeployment>('coolify_deploy_reconcile', { deploymentId, healthUrl }),
+  cancelDeployment: (deploymentId: number) => invoke<CoolifyDeployment>('coolify_deploy_cancel', { deploymentId }),
+  listDeployments: (linkId: number, limit = 20) => invoke<CoolifyDeployment[]>('coolify_deployments_list', { linkId, limit }),
+  fetchLogs: (linkId: number) => invoke<CoolifyLogSnapshot>('coolify_logs_fetch', { linkId }),
+  listRollbacks: (linkId: number) => invoke<CoolifyRollbackCandidate[]>('coolify_rollbacks_list', { linkId }),
   diagnoseFailure: (deploymentId: number, rawLogs: string) =>
-    invoke<DokployFailureDiagnosis>('dokploy_failure_diagnose', { deploymentId, rawLogs }),
-  healthStatus: () => invoke<DokployCapabilityHealth>('dokploy_health_status'),
-  revokeAll: (reason?: string) => invoke<number>('dokploy_revoke_all', { reason }),
+    invoke<CoolifyFailureDiagnosis>('coolify_failure_diagnose', { deploymentId, rawLogs }),
+  healthStatus: () => invoke<CoolifyCapabilityHealth>('coolify_health_status'),
+  revokeAll: (reason?: string) => invoke<number>('coolify_revoke_all', { reason }),
 };
 
 export type CloudflareZone = {
@@ -736,7 +736,7 @@ export type CloudflareZone = {
   connectionId: string;
   project: string;
   zoneName: string;
-  dnsWriter: 'cloudflare_direct' | 'dokploy_delegated';
+  dnsWriter: 'cloudflare_direct' | 'coolify_delegated';
   tlsMode: 'full_strict' | 'full';
   verifiedTlsMode?: string;
   createdAt: number;
@@ -765,7 +765,7 @@ export const cloudflare = {
     invoke('cloudflare_domain_verify', { planId }),
   importConnection: (connectionId: string, apiToken: string) =>
     invoke<void>('cloudflare_connection_import', { connectionId, apiToken }),
-  saveZone: (input: { zoneId: string; connectionId?: string; project: string; zoneName: string; dnsWriter: 'cloudflare_direct' | 'dokploy_delegated' }) =>
+  saveZone: (input: { zoneId: string; connectionId?: string; project: string; zoneName: string; dnsWriter: 'cloudflare_direct' | 'coolify_delegated' }) =>
     invoke<CloudflareZone>('cloudflare_zone_save', { input }),
   discoverZones: (connectionId: string, apiBaseUrl?: string) =>
     invoke<DiscoveredCloudflareZone[]>('cloudflare_zones_discover', { connectionId, apiBaseUrl }),
