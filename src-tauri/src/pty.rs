@@ -318,6 +318,8 @@ impl Ptys {
                 remote_line: String::new(),
             },
         );
+        #[cfg(windows)]
+        self.close_console_on_exit(id);
         let ptys = self.clone();
         std::thread::spawn(move || {
             let mut buf = [0u8; 8192];
@@ -356,6 +358,26 @@ impl Ptys {
             }
         });
         Ok(id)
+    }
+
+    /// ConPTY no cierra la salida cuando termina el shell: hay que soltar la consola para que
+    /// el lector acabe y el terminal deje de figurar como abierto.
+    #[cfg(windows)]
+    fn close_console_on_exit(&self, id: u32) {
+        let open = self.open.clone();
+        std::thread::spawn(move || loop {
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let ended = {
+                let Ok(mut open) = open.lock() else { return };
+                match open.get_mut(&id).map(|pty| pty.child.try_wait()) {
+                    None => return,
+                    Some(Ok(None)) => None,
+                    Some(_) => open.remove(&id),
+                }
+            };
+            // Fuera del cerrojo: cerrar la consola espera a que se lea su salida.
+            if ended.is_some() { return }
+        });
     }
 
     pub fn has_open(&self) -> CmdResult<bool> {
@@ -514,6 +536,22 @@ mod tests {
         s.push(&"x".repeat(3 * SCROLLBACK));
         assert!(s.since(first.cursor).gap);
         assert_eq!(s.since(0).data.len(), SCROLLBACK);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_finished_shell_stops_being_listed() {
+        let ptys = Ptys::default();
+        let cwd = crate::paths::to_string(&std::env::temp_dir());
+        let scope = PtyScope { id: 0, host_id: None, project_id: None, cwd: cwd.clone(), session_id: None, runtime: "host" };
+        let mut cmd = CommandBuilder::new("cmd.exe");
+        cmd.args(["/c", "exit"]);
+        ptys.spawn(cmd, cwd, scope, 80, 24, None).unwrap();
+        let start = Instant::now();
+        while ptys.has_open().unwrap() {
+            assert!(start.elapsed().as_secs() < 30, "el terminal sigue abierto");
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
     }
 
     #[cfg(unix)]
