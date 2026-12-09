@@ -1,5 +1,6 @@
 // FE-02: los terminales pertenecen a proyecto + sesión; navegar no los mata ni los mezcla.
 import { registerHooks } from 'node:module';
+import { relative, sep } from 'node:path';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { test } from 'node:test';
@@ -26,7 +27,7 @@ registerHooks({ resolve(spec, ctx, next) {
   if (spec.startsWith('.') && ctx.parentURL?.startsWith('file:')) {
     url = new URL(spec, ctx.parentURL); let p = fileURLToPath(url);
     if (!existsSync(p) && existsSync(p + '.ts')) { p += '.ts'; url = pathToFileURL(p); }
-    key = p.slice(root.length);
+    key = relative(root, p).split(sep).join('/');
   }
   if (stub.has(key)) return { url: 'data:text/javascript,' + encodeURIComponent(stub.get(key)!), shortCircuit: true };
   if (url) return { url: url.href, shortCircuit: true };
