@@ -44,7 +44,7 @@ function RealArchivos(p: { app: App }) {
   const save = async () => {
     const f = path(); if (!f || !ed.dirty(f)) return;
     const text = ed.content(f);
-    await appActions.saveOpenFile(text);
+    await appActions.saveOpenFile(text, ed.baseOf(f));
     if (appState.openFile?.path === f && appState.openFile.content === text && !appState.openFile.dirty) { ed.saved(f, text); setRecovered(null); }
     setRev(r => r + 1);
   };

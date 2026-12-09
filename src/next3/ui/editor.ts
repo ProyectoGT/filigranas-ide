@@ -9,8 +9,10 @@ let mod: M | null = null;
 const load = () => import('../../monacoLoader').then(l => l.loadMonaco()).then(m => (mod = m));
 
 const store = localDraftStore();
-/** Base en disco de cada archivo abierto, para detectar cambios y para escribir con control de conflicto. */
+/** Base de edición de cada archivo abierto: el disco sobre el que se editó. Es la precondición al guardar y no cambia mientras haya cambios sin guardar. */
 const disk = new Map<string, string>();
+/** Último contenido de disco observado al abrir; difiere de la base si el archivo cambió fuera con el buffer sucio. */
+const observed = new Map<string, string>();
 /** Contenido vivo de cada archivo editado (el modelo de Monaco o el textarea). */
 const live = new Map<string, string>();
 
@@ -30,10 +32,16 @@ export type Opened = { content: string; recovered: null | { conflict: boolean } 
 
 /** Prepara el contenido a mostrar al abrir: el borrador conservado, si lo hay. */
 export function open(path: string, diskNow: string): Opened {
-  disk.set(path, diskNow);
-  if (live.has(path) && live.get(path) !== diskNow) return { content: live.get(path)!, recovered: null };
+  observed.set(path, diskNow);
+  const liveNow = live.get(path);
+  if (liveNow !== undefined && liveNow !== disk.get(path)) {
+    // Buffer sucio: la base no se mueve. Si el disco cambió fuera, se avisa como conflicto.
+    if (liveNow === diskNow) { disk.set(path, diskNow); track(path); return { content: liveNow, recovered: null }; }
+    return { content: liveNow, recovered: diskNow !== disk.get(path) ? { conflict: true } : null };
+  }
   const r = recovery(storedDraft(store, path), diskNow);
-  if (!r) { live.set(path, diskNow); return { content: diskNow, recovered: null }; }
+  if (!r) { disk.set(path, diskNow); live.set(path, diskNow); markClean(path); return { content: diskNow, recovered: null }; }
+  disk.set(path, r.base);
   live.set(path, r.content);
   track(path);
   return { content: r.content, recovered: { conflict: r.conflict } };
@@ -52,10 +60,13 @@ export const baseOf = (path: string) => disk.get(path) ?? '';
 export function edited(path: string, text: string) { live.set(path, text); track(path); }
 
 /** Tras guardar en disco: la base pasa a ser lo guardado y se retira el borrador. */
-export function saved(path: string, text: string) { disk.set(path, text); live.set(path, text); markClean(path); dropDrafts(store, [path]); }
+export function saved(path: string, text: string) { disk.set(path, text); observed.set(path, text); live.set(path, text); markClean(path); dropDrafts(store, [path]); }
 
 /** Descarta el borrador y vuelve al contenido del disco. */
-export function discard(path: string) { live.set(path, disk.get(path) ?? ''); markClean(path); dropDrafts(store, [path]); models.get(path)?.setValue(disk.get(path) ?? ''); }
+export function discard(path: string) {
+  const d = observed.get(path) ?? disk.get(path) ?? '';
+  disk.set(path, d); live.set(path, d); markClean(path); dropDrafts(store, [path]); models.get(path)?.setValue(d);
+}
 
 const models = new Map<string, import('monaco-editor').editor.ITextModel>();
 const font = () => getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'ui-monospace, Menlo, monospace';
