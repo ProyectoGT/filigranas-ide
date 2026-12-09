@@ -25,6 +25,12 @@ el perfil de `~/Library/Application Support/com.filigranas.ide`. Ninguna prueba 
 migraciones se prueban con fixtures en directorios temporales; los recorridos nativos se ejecutarán con `HOME` aislado y
 credenciales sintéticas. Separar el perfil de desarrollo del de uso diario sigue pendiente en #171.
 
+**Procedimiento para ensayos nativos (preparado, no ejecutado).**
+- `HOME` apunta a un directorio temporal, lo que da un perfil propio en `$HOME/Library/Application Support/com.filigranas.ide`.
+- La base del perfil se genera con los fixtures históricos o se crea vacía.
+- Se preconfigura `settings.cli_auto_update = '0'`. Por defecto `tools::start_auto` actualiza las CLIs instaladas en el equipo, y eso rompería la estabilidad de versiones de la comparación y tocaría herramientas del usuario.
+- Solo se usan credenciales sintéticas: el llavero del sistema es compartido.
+
 ## Perfiles históricos reales
 
 `src-tauri/tests/fixtures/perfiles-historicos/` contiene perfiles generados por el `db::open` **de cada revisión antigua**
