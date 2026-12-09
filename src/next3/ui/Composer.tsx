@@ -5,6 +5,7 @@ import { For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup
 import { appActions, appState } from '../../app/store';
 import * as real from '../data/composer';
 import { swapKeptParts } from '../data/pure';
+import { insertText, kept, registerComposer } from '../data/inserts';
 import type { App } from '../store';
 import type { Part, ToolId } from '../types';
 import { CIcon, Icon } from './Icon';
@@ -17,8 +18,6 @@ const TOOLS: [ToolId, string, string][] = [
   ['flow', 'Flow', 'Plan y ejecución'], ['brain', 'Brain', 'Lienzo de conocimiento'], ['entrega', 'Entrega', 'Git, PR, releases'], ['studio', 'Studio', 'Diseño y artifacts'],
   ['browser', 'Browser', 'Navegador y QA'], ['contenedores', 'Contenedores', 'Entornos'], ['terminal', 'Terminal', 'PTY del worktree'], ['archivos', 'Archivos', 'Árbol y editor'],
 ];
-/** Partes con adjuntos de cada sesión, para que cambiar de conversación no las pierda. */
-const kept = new Map<string, Part[]>();
 const kb = (n: number) => (n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB');
 
 export function Composer(p: { app: App; compact?: boolean }) {
@@ -89,6 +88,16 @@ export function Composer(p: { app: App; compact?: boolean }) {
       setParts(back); setActive(0);
     }));
     onCleanup(() => { const sid = a.sessionId(); if (sid) swapKeptParts(kept, sid, '', parts()); });
+    // Studio y Brain insertan aquí, en el cursor, sin reemplazar el texto ni los adjuntos.
+    createEffect(on(() => a.sessionId(), sid => {
+      if (!sid) return;
+      onCleanup(registerComposer(sid, (text, sep) => {
+        const ta = areas[active()], focused = !!ta && document.activeElement === ta;
+        const r = insertText(parts(), active(), focused ? ta.selectionStart : null, text, sep);
+        setParts(r.parts); setActive(r.index); syncDraft();
+        queueMicrotask(() => { const t = areas[r.index]; if (!t) return; fit(t); if (focused) t.setSelectionRange(r.caret, r.caret); });
+      }));
+    }));
   }
   const syncDraft = () => { if (!a.real) return; const sid = a.sessionId(); if (!sid || parts().some(x => x.kind === 'file')) return; appActions.setDraft(sid, parts().map(x => (x as any).text ?? '').join(' ')); };
   const queue = () => (a.real ? appState.queuedBySession[a.sessionId()!] ?? [] : []);

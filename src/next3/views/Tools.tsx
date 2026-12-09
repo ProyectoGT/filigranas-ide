@@ -3,6 +3,7 @@ import { For, Show, createSignal, onMount } from 'solid-js';
 import type { App } from '../store';
 import { appActions, appState } from '../../app/store';
 import { PROVIDERS, quota } from '../data/quota';
+import { insertInto } from '../data/composer';
 import { controlActions } from '../../app/control/controlStore';
 import { Icon } from '../ui/Icon';
 import { PERMS, engineLabel } from '../data/sessionConfig';
@@ -54,8 +55,7 @@ function StudioView(p: { app: App }) {
     const note = g ? `[Studio ${vp()} · ${art().name} · región ${g.x},${g.y} ${g.w}×${g.h}]: ${t}` : `[Studio ${vp()} · ${art().name}]: ${t}`;
     const sid = a.api.activeSession?.();
     if (!sid) { a.toast({ tone: 'warn', title: 'Abre una conversación para enviar el brief' }); return; }
-    const d = appState.drafts[sid] ?? '';
-    appActions.setDraft(sid, d ? `${d}\n${note}` : note);
+    insertInto(sid, note, '\n');
     setBrief(''); setRegion(null);
     a.toast({ tone: 'ok', title: 'Brief visual en el compositor', detail: art().name });
   };
