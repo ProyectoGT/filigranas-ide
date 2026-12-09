@@ -1,8 +1,8 @@
 // Tres zonas, como Contraluz: columna izquierda (Inicio, proyectos, sesiones e hilos),
-// centro (conversación, Inicio o herramienta) y carril derecho de herramientas. Sin dock.
+// centro (conversación, Inicio o herramienta) y panel derecho de herramientas con pestañas. Sin dock.
 import { For, Show, createEffect, createSignal, onCleanup, onMount, type JSX } from 'solid-js';
 import { controlActions } from '../../app/control/controlStore';
-import { appState } from '../../app/store';
+import { appActions, appState } from '../../app/store';
 import type { App } from '../store';
 import type { ToolId } from '../types';
 import { CIcon, Icon } from '../ui/Icon';
@@ -16,6 +16,7 @@ import { ObservarReal } from './Observar';
 import { Ajustes, Browser, Contenedores, Entrega, Studio } from './Tools';
 import { Workspace } from './Workspace';
 import { foreignDialogOwnsKeys } from '../../shortcutScope';
+import { CloseGuard, WindowControls, combo } from '../ui/WindowChrome';
 import { agruparAvisos, etiquetaContador } from '../../notificaciones';
 
 export const TOOLS: { id: ToolId; label: string }[] = [
@@ -35,7 +36,7 @@ function Bell(p: { app: App }) {
   const groups = () => agruparAvisos(a.attention().map(x => ({ proj: a.w.projects.find(p => p.id === x.projectId)?.name ?? '', project: x.projectId, icon: ICON[x.kind], t: x.title, s: x.detail, id: x.sessionId, act: x.sessionId ? 'session' : '', x } as any)));
   return (
     <div class="bell">
-      <button class="attn-pill" classList={{ quiet: !n() }} onClick={() => setOpen(!open())} aria-expanded={open()} title={etiquetaContador(n())}><span class="attn-dot" />{n() ? n() + ' te esperan' : 'Nada te espera'}</button>
+      <button class="attn-pill" classList={{ quiet: !n() }} onClick={() => setOpen(!open())} aria-expanded={open()} title={etiquetaContador(n())}><span class="attn-dot" />{n() ? n() + (n() === 1 ? ' te espera' : ' te esperan') : 'Nada te espera'}</button>
       <Show when={open()}>
         <ul class="attn-list glass" onMouseLeave={() => setOpen(false)}>
           <For each={groups()} fallback={<li class="quiet">Todo en orden.</li>}>{g => <>
@@ -57,7 +58,15 @@ export function Desk(p: { app: App }) {
   let lastTool: ToolId | null = null;
   createEffect(() => { const x = t(); if (x) lastTool = x; });
   const mounted = (id: ToolId) => { if (t() === id && !visited().has(id)) queueMicrotask(() => setVisited(new Set([...visited(), id]))); return visited().has(id) || t() === id; };
-  const layout = () => (a.focus() ? 'focus' : a.home() ? 'at-home' : !t() ? 'solo' : a.expanded() ? 'wide' : 'pair');
+  // Ajustes ocupa el área central y Terminal va abajo: ninguna de las dos parte la conversación.
+  const layout = () => (a.focus() ? 'focus' : a.home() ? 'at-home' : !t() ? 'solo' : t() === 'terminal' ? 'bottom' : t() === 'ajustes' ? 'settings' : a.expanded() ? 'wide' : 'pair');
+  createEffect(() => { const on = layout() === 'bottom'; document.documentElement.classList.toggle('term-bottom', on); document.documentElement.classList.toggle('ws-free', on); });
+  let lastPanel: ToolId = 'flow';
+  createEffect(() => { const x = t(); if (x && x !== 'terminal' && x !== 'ajustes') lastPanel = x; });
+  const panelOpen = () => layout() === 'pair' || layout() === 'wide';
+  const pending = () => a.w.tasks.some(x => x.state === 'blocked' || x.state === 'waiting');
+  // El panel de contexto vive en la capa de parches; su botón original sigue en la cabecera.
+  const toggleContext = () => (document.querySelector('section.ws .hcol [data-h=close]') ?? document.querySelector('section.ws .ws-head .ghost.sm[title="Contexto de la sesión"]') as HTMLElement | null as any)?.click();
 
   const narrow = () => innerWidth < 860;
   onMount(() => {
@@ -73,7 +82,7 @@ export function Desk(p: { app: App }) {
       else if (mod && e.key === ',') { e.preventDefault(); a.openTool('ajustes'); }
       else if (mod && e.shiftKey && e.key.toLowerCase() === 'x') { e.preventDefault(); if (a.real) controlActions.toggle(appState.activeProject); }
       else if (mod && !e.shiftKey && e.key.toLowerCase() === 'j') { e.preventDefault(); if (t()) a.openTool(null); else a.openTool(lastTool ?? 'flow'); }
-      else if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote')) { e.preventDefault(); (document.querySelector('.term-btn') as HTMLElement | null)?.click(); }
+      else if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote')) { e.preventDefault(); a.openTool('terminal'); }
       else if (e.key === '/' && !mod && document.activeElement === document.body) { e.preventDefault(); (document.querySelector('section.ws .flowtext .ce') as HTMLElement | null)?.focus(); }
       else if (mod && e.key === '0') { e.preventDefault(); a.openTool(null); a.conversation(); }
       else if (mod && /^[1-9]$/.test(e.key)) { e.preventDefault(); a.openTool(TOOLS[+e.key - 1].id); }
@@ -85,28 +94,34 @@ export function Desk(p: { app: App }) {
   return (
     <div class={'desk ' + layout()} classList={{ 'side-closed': !a.sideOpen() }} style={{ '--side': a.sideW() + 'px' }}>
       <div class="ambient" aria-hidden="true"><i class="light" /></div>
-      <header class="top" data-tauri-drag-region>
+      <div class="drag-strip" data-tauri-drag-region />
+      <header class="top">
         <span class="lights" aria-hidden="true" />
-        <button class="ghost sm" title="Columna  ⌘\" onClick={() => a.setSideOpen(!a.sideOpen())}><CIcon name="side" size={15} /></button>
+        <button class="ghost sm" title={'Columna  ' + combo('\\')} onClick={() => a.setSideOpen(!a.sideOpen())}><CIcon name="side" size={15} /></button>
         <span class="grow" data-tauri-drag-region />
         <Bell app={a} />
-        <button class="ghost sm" title="Buscar  ⌘K" onClick={() => a.setPalette(true)}><CIcon name="search" size={15} /></button>
-        <button class="ghost sm" classList={{ active: a.focus() }} title="Focus  ⌘." onClick={() => a.setFocus(!a.focus())}><Icon name="focus" size={15} /></button>
+        <button class="mini-search" aria-label="Buscar" onClick={() => a.setPalette(true)}><CIcon name="search" size={13} /><span>Buscar</span><kbd>{combo('K')}</kbd></button>
+        <Show when={a.session() && (layout() === 'solo' || layout() === 'bottom')}><button class="ghost sm hilos-btn" title="Contexto e hilos" aria-label="Contexto e hilos" onClick={toggleContext}><CIcon name="thread" size={15} /></button></Show>
+        <button class="ghost sm" classList={{ active: panelOpen() }} title={'Herramientas  ' + combo('J')} aria-label="Herramientas" onClick={() => a.openTool(panelOpen() ? null : lastPanel)}><CIcon name="lens" size={15} /><Show when={pending()}><i class="rail-dot" /></Show></button>
+        <button class="ghost sm" classList={{ active: a.focus() }} title={'Focus  ' + combo('.')} onClick={() => a.setFocus(!a.focus())}><Icon name="focus" size={15} /></button>
       </header>
 
       <div class="zones">
         <Show when={a.sideOpen() && !a.focus()}><div class="side-wrap" onClick={e => { if (narrow() && (e.target as HTMLElement).closest('.srow-main, .nav-item, .prow-main')) a.setSideOpen(false); }}><Sidebar app={a} /></div></Show>
         <main class="center">
           <Show when={a.home()}><div class="home-slot"><Home app={a} /></div></Show>
-          <div class="ws-slot" classList={{ gone: a.home() || layout() === 'wide' }}><Workspace app={a} compact={layout() === 'pair'} /></div>
+          <div class="ws-slot" classList={{ gone: a.home() || layout() === 'wide' || layout() === 'settings' }}><Workspace app={a} compact={layout() === 'pair'} /></div>
           <div class="sheet-slot" classList={{ gone: !t() }}>
             <For each={ALL}>{tool => (
               <Show when={mounted(tool.id)}>
                 <section class={'sheet sheet-' + tool.id} classList={{ shown: t() === tool.id }} aria-hidden={t() !== tool.id}>
-                  <header class="sheet-head">
-                    <CIcon name={tool.id} size={14} /><h1>{tool.label}</h1><span class="sheet-proj">{a.project()?.name}</span>
-                    <span class="grow" />
-                    <button class="ghost sm" title={a.expanded() ? 'Volver a la conversación' : 'Ampliar'} onClick={() => a.setExpanded(!a.expanded())}><Icon name={a.expanded() ? 'chat' : 'expand'} size={14} /></button>
+                  <header class="sheet-head" data-tauri-drag-region>
+                    <Show when={tool.id !== 'ajustes' && tool.id !== 'terminal'} fallback={<h1>{tool.label}</h1>}>
+                      <div class="tool-tabs" role="tablist"><For each={TOOLS}>{(x, i) => (
+                        <Show when={x.id !== 'terminal'}><button role="tab" aria-selected={t() === x.id} classList={{ on: t() === x.id }} title={x.label + '  ' + combo(String(i() + 1))} aria-label={x.label} onClick={() => { if (t() !== x.id) a.openTool(x.id); }}><CIcon name={x.id} size={16} /><Show when={t() === x.id}><span>{x.label}</span></Show><Show when={x.id === 'flow' && pending()}><i class="rail-dot" /></Show></button></Show>)}</For></div>
+                    </Show>
+                    <span class="grow" data-tauri-drag-region />
+                    <Show when={tool.id !== 'ajustes' && tool.id !== 'terminal'}><button class="ghost sm" title={a.expanded() ? 'Volver a la conversación' : 'Ampliar'} onClick={() => a.setExpanded(!a.expanded())}><Icon name={a.expanded() ? 'chat' : 'expand'} size={14} /></button></Show>
                     <button class="ghost sm" title="Cerrar  Esc" onClick={() => a.openTool(null)}><Icon name="close" size={14} /></button>
                   </header>
                   <div class="sheet-body">{VIEWS[tool.id]({ app: a })}</div>
@@ -115,15 +130,6 @@ export function Desk(p: { app: App }) {
             )}</For>
           </div>
         </main>
-        <Show when={!a.focus()}>
-          <nav class="rail" aria-label="Herramientas">
-            <For each={TOOLS}>{(tool, i) => (
-              <button classList={{ on: t() === tool.id }} onClick={() => a.openTool(tool.id)} aria-label={tool.label}>
-                <CIcon name={tool.id} size={16} /><span class="tip">{tool.label}<kbd>⌘{i() + 1}</kbd></span>
-                <Show when={tool.id === 'flow' && a.w.tasks.some(x => x.state === 'blocked' || x.state === 'waiting')}><i class="rail-dot" /></Show>
-              </button>)}</For>
-          </nav>
-        </Show>
       </div>
 
       <div class="toasts" aria-live="polite">
@@ -131,7 +137,12 @@ export function Desk(p: { app: App }) {
           <div class={'toast glass ' + x.tone}><span class="tdot" /><div><b>{x.title}</b><Show when={x.detail}><span>{x.detail}</span></Show></div>
             <Show when={x.action}><button onClick={() => { x.action!.run(); a.setToasts(l => l.filter(y => y.id !== x.id)); }}>{x.action!.label}</button></Show></div>
         )}</For>
+        <For each={appState.toasts}>{x => (
+          <div class={'toast glass ' + (x.kind === 'error' ? 'bad' : x.kind)} role={x.kind === 'error' ? 'alert' : undefined}><span class="tdot" /><div><b>{x.message}</b></div><button aria-label="Cerrar aviso" onClick={() => appActions.dismissToast(x.id)}><Icon name="close" size={12} /></button></div>
+        )}</For>
       </div>
+      <Show when={appState.platform === 'win'}><WindowControls /></Show>
+      <CloseGuard />
       <Show when={a.palette()}><Palette app={a} /></Show>
     </div>
   );

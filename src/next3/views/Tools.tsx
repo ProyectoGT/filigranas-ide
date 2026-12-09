@@ -1,11 +1,12 @@
 // Studio, Entrega, Browser, Contenedores y Ajustes: herramientas de trabajo completas.
-import { For, Show, createSignal } from 'solid-js';
+import { For, Show, createSignal, onMount } from 'solid-js';
 import type { App } from '../store';
 import { appActions, appState } from '../../app/store';
 import { PROVIDERS, quota } from '../data/quota';
-import { githubLogin } from '../../ipc';
 import { controlActions } from '../../app/control/controlStore';
 import { Icon } from '../ui/Icon';
+import { PERMS, engineLabel } from '../data/sessionConfig';
+import { GithubCuenta, JevAjustes } from './Cuentas';
 import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
 import { QA_VIEWPORT, QaConsole, QaDom, QaGlove, QaPanel, createQa } from './BrowserQa';
 import type { JSX } from 'solid-js';
@@ -61,7 +62,7 @@ function StudioView(p: { app: App }) {
   return (
     <div class="tool studio">
       <header class="tool-head">
-        <Segmented value={mode()} onChange={setMode} options={[['canvas', 'Lienzo', 'canvas'], ['compare', 'Comparar', 'expand'], ['system', 'Sistema', 'studio']]} />
+        <Segmented value={mode()} onChange={setMode} options={a.real ? [['compare', 'Pantalla', 'expand']] : [['canvas', 'Lienzo', 'canvas'], ['compare', 'Comparar', 'expand'], ['system', 'Sistema', 'studio']]} />
         <span class="flow-name">{art().name} <em>{art().kind} · {art().by} · hace {ago(art().updated)}</em></span>
         <span class="grow" />
         <Show when={!a.real}><button class="btn quiet" onClick={() => a.toast({ tone: 'info', title: 'Steve prepara dos variantes', detail: art().name })}><Icon name="sparkle" size={14} />Variantes</button>
@@ -308,7 +309,7 @@ export function Contenedores(p: { app: App }) {
   const set = (state: string) => { const id = cur()?.id; if (!id) return; if (a.real) void a.api.containerAction?.(id, state === 'running' ? 'start' : state === 'stopped' ? 'stop' : 'restart'); else a.setW('containers', c => c.id === id, 'state', state); };
   return (
     <div class="tool cont">
-      <Show when={list().length} fallback={<div class="empty-state center"><p class="serif">Sin entornos en {a.project()?.name}</p><span>Crea un sandbox desde una imagen o desde el devcontainer del repositorio.</span><button class="btn solid" onClick={() => a.toast({ tone: 'info', title: 'Preparando sandbox', detail: 'node:24-bookworm' })}>Crear sandbox</button></div>}>
+      <Show when={list().length} fallback={<div class="empty-state center"><p class="serif">Sin entornos en {a.project()?.name}</p><span>{a.real ? 'Aquí aparecen los contenedores de Docker de este proyecto.' : 'Crea un sandbox desde una imagen o desde el devcontainer del repositorio.'}</span><Show when={!a.real}><button class="btn solid" onClick={() => a.toast({ tone: 'info', title: 'Preparando sandbox', detail: 'node:24-bookworm' })}>Crear sandbox</button></Show></div>}>
         <div class="cont-body">
           <nav class="cont-list">
             <For each={list()}>{c => (
@@ -326,11 +327,12 @@ export function Contenedores(p: { app: App }) {
                 <span class="grow" />
                 <Show when={c().state === 'running'} fallback={<button class="btn solid" onClick={() => { set('running'); a.toast({ tone: 'ok', title: c().name + ' arrancado' }); }}>Arrancar</button>}>
                   <Show when={confirm()} fallback={<button class="btn quiet" onClick={() => setConfirm(true)}>Detener</button>}>
-                    <span class="confirm">¿Detener? Rahul lo está usando. <button class="btn quiet" onClick={() => setConfirm(false)}>No</button><button class="btn danger" onClick={() => { set('stopped'); setConfirm(false); }}>Detener</button></span>
+                    <span class="confirm">¿Detener {c().name}? <button class="btn quiet" onClick={() => setConfirm(false)}>No</button><button class="btn danger" onClick={() => { set('stopped'); setConfirm(false); }}>Detener</button></span>
                   </Show>
                 </Show>
               </header>
-              <Show when={c().state === 'error'}><div class="callout bad"><Icon name="alert" size={16} /><div><strong>Salió con código 137</strong><span>Memoria agotada (2 048 MB). Sube el límite o revisa la fuga en el watcher de Vite.</span></div></div></Show>
+              <Show when={!a.real && c().state === 'error'}><div class="callout bad"><Icon name="alert" size={16} /><div><strong>Salió con código 137</strong><span>Memoria agotada (2 048 MB). Sube el límite o revisa la fuga en el watcher de Vite.</span></div></div></Show>
+              <Show when={!a.real}>
               <div class="res">
                 <div><span>CPU</span><svg viewBox="0 0 100 30" preserveAspectRatio="none"><polyline points={spark(c().cpu)} /></svg><b>{c().cpu.at(-1) ?? 0} %</b></div>
                 <div><span>Memoria</span><div class="hair"><i style={{ width: (c().mem / c().memMax) * 100 + '%' }} /></div><b>{c().mem} / {c().memMax} MB</b></div>
@@ -341,6 +343,7 @@ export function Contenedores(p: { app: App }) {
                   <span>$</span><input id="term-in" value={cmd()} onInput={e => setCmd(e.currentTarget.value)} placeholder="comando en el contenedor" />
                 </form>
               </div>
+              </Show>
             </div>
           )}</Show>
         </div>
@@ -350,9 +353,22 @@ export function Contenedores(p: { app: App }) {
 }
 
 /* ── Ajustes ─────────────────────────────────── */
+/** Nivel real de una sesión: se lee del núcleo. «Control total» pide un segundo clic. */
+function PermRow(p: { id: string; title: string; agent: string }) {
+  const [armed, setArmed] = createSignal(false);
+  onMount(() => void appActions.loadPermissionMode(p.id));
+  return (
+    <div class="set-row"><div><b>{p.title}</b><span>{p.agent}</span></div><span class="grow" />
+      <div class="seg-mini"><For each={PERMS}>{([m, l, d]) => (
+        <button title={d} classList={{ on: appState.permModeBySession[p.id] === m }} onClick={() => {
+          if (m === 'full' && appState.permModeBySession[p.id] !== 'full' && !armed()) { setArmed(true); setTimeout(() => setArmed(false), 4000); return; }
+          setArmed(false); void appActions.setSessionPermissionMode(p.id, m);
+        }}>{m === 'full' && armed() ? 'Confirmar' : l}</button>)}</For></div></div>
+  );
+}
 export function Ajustes(p: { app: App }) {
   const a = p.app;
-  const secs: [string, string][] = [['modelos', 'Modelos'], ['agentes', 'Agentes'], ['permisos', 'Permisos'], ['integraciones', 'Integraciones'], ...(a.real ? [['seguridad', 'Seguridad']] as [string, string][] : []), ['preferencias', 'Preferencias']];
+  const secs: [string, string][] = [['modelos', 'Modelos'], ...(a.real ? [['github', 'GitHub'], ['jev', 'Jev']] : [['agentes', 'Agentes']]) as [string, string][], ['permisos', 'Permisos'], ['integraciones', 'Integraciones'], ...(a.real ? [['seguridad', 'Seguridad']] as [string, string][] : []), ['preferencias', 'Preferencias']];
   const s = () => a.modes.settings;
   return (
     <div class="tool ajustes">
@@ -367,18 +383,23 @@ export function Ajustes(p: { app: App }) {
           </div>
         }>
             <div class="set-rows quota"><For each={PROVIDERS}>{k => { const q = () => quota(k); return (
-              <div class="set-row"><div><b style={{ 'text-transform': 'capitalize' }}>{k} · cuota</b>
+              <div class="set-row"><div><b>{engineLabel(k === 'antigravity' ? 'agy' : k)} · cuota</b>
                 <span>{q().status === 'disconnected' ? 'Sin conexión' : q().usedPercent === null ? (q().reason || 'Sin datos de cuota todavía') : `${Math.round(q().usedPercent!)} % usado · ${q().period}${q().resetsAt ? ' · se renueva ' + new Date(q().resetsAt! * 1000).toLocaleString('es', { weekday: 'short', hour: '2-digit', minute: '2-digit' }) : ''}${q().stale ? ' · dato antiguo' : ''}`}</span>
                 <Show when={q().modelExhausted}>{m => <span class="bad">{m().message}</span>}</Show>
                 <Show when={q().lastError}><span>{q().lastError}</span></Show>
-                <For each={[...q().windows, ...q().accountWindows]}>{w => <span class="mono">{w.label}{w.modelScope ? ' · ' + w.modelScope : ''}: {Math.round(w.usedPercent)} %</span>}</For></div>
+                <For each={[...new Map([...q().windows, ...q().accountWindows].map(w => [w.label + '|' + (w.modelScope ?? ''), w])).values()]}>{w => <span class="mono">{w.label}{w.modelScope ? ' · ' + w.modelScope : ''}: {Math.round(w.usedPercent)} %</span>}</For></div>
                 <span class="grow" /><Show when={q().usedPercent !== null}><div class="hair q-bar"><i style={{ width: Math.min(100, q().usedPercent!) + '%' }} /></div></Show></div>); }}</For></div>
             <div class="set-rows"><For each={appState.providersHealth} fallback={<p class="quiet">Sin proveedores detectados.</p>}>{h => (
-              <div class="set-row"><div><b class="mono">{h.id}</b><span>{h.message || (h.quotaModel ?? '')}</span></div><span class="grow" />
+              <div class="set-row"><div><b>{engineLabel(h.id)}</b><span>{h.message || (h.quotaModel ?? '')}</span></div><span class="grow" />
                 <span class={'tag ' + (h.connected ? 'ok' : h.connected === false ? 'bad' : '')}>{h.connected ? 'conectado' : h.connected === false ? 'sin conexión' : 'sin comprobar'}</span>
                 <button class="btn quiet" onClick={() => void appActions.probeProvider(h.id)}>Comprobar</button></div>
             )}</For></div>
           </Show>
+        </Show>
+        <Show when={a.real && s() === 'github'}><h2 class="serif">GitHub</h2><GithubCuenta /></Show>
+        <Show when={a.real && s() === 'jev'}>
+          <h2 class="serif">Jev</h2><JevAjustes />
+          <div class="set-rows"><div class="set-row"><div><b>Orquestación de este proyecto</b><span>Modo, aprendizaje, fijaciones y decisiones</span></div><span class="grow" /><button class="btn quiet" onClick={() => { a.setModes('observar', 'jev'); a.openTool('observar'); }}>Abrir en Observar</button></div></div>
         </Show>
         <Show when={s() === 'agentes'}>
           <h2 class="serif">Agentes</h2>
@@ -386,16 +407,14 @@ export function Ajustes(p: { app: App }) {
         </Show>
         <Show when={s() === 'permisos'}>
           <h2 class="serif">Permisos</h2>
-          <p class="quiet">Por proyecto. Nunca globales.</p>
+          <p class="quiet">Cada conversación tiene su nivel. También puedes cambiarlo bajo el cuadro de mensaje.</p>
           <Show when={a.real} fallback={<div class="set-rows">
             <For each={[['Bash · cargo', 'filigranas-ide', 'Rahul'], ['Edit · src-tauri/**', 'filigranas-ide', 'Rahul'], ['Contenedor · node 24', 'filigranas-ide', 'Dani'], ['Read · **', 'Bitacola', 'Luisito']]}>{([t, pj, by]) => (
               <div class="set-row"><div><b>{t}</b><span>{pj}</span></div><em>{by}</em><button class="btn quiet" onClick={() => a.toast({ tone: 'warn', title: 'Revocado', detail: t, action: { label: 'Deshacer', run: () => {} } }, 10000)}>Revocar</button></div>
             )}</For>
           </div>}>
             <div class="set-rows"><For each={a.w.sessions} fallback={<p class="quiet">Sin sesiones en este proyecto.</p>}>{x => (
-              <div class="set-row"><div><b>{x.title}</b><span>{x.agent}</span></div><span class="grow" />
-                <div class="seg-mini"><For each={[['readonly', 'Lectura'], ['ask', 'Preguntar'], ['auto', 'Auto'], ['full', 'Total']] as const}>{([m, l]) => (
-                  <button classList={{ on: (appState.permModeBySession[x.id] ?? 'ask') === m }} onClick={() => void appActions.setSessionPermissionMode(x.id, m)}>{l}</button>)}</For></div></div>
+              <PermRow id={x.id} title={x.title} agent={engineLabel(x.agent)} />
             )}</For></div>
           </Show>
         </Show>
@@ -407,7 +426,7 @@ export function Ajustes(p: { app: App }) {
             )}</For>
           </div>}>
             <div class="set-rows">
-              <div class="set-row"><div><b>GitHub</b><span>{a.w.prs.length ? `${a.w.prs.length} pull requests visibles` : 'Sin sesión o sin repositorio remoto'}</span></div><span class="grow" /><button class="btn quiet" onClick={() => void githubLogin.start().then(() => githubLogin.open()).catch(e => a.toast({ tone: 'bad', title: 'GitHub', detail: String(e) }))}>Conectar</button></div>
+              <div class="set-row"><div><b>GitHub</b><span>{a.w.prs.length} pull requests en este repositorio</span></div><span class="grow" /><button class="btn quiet" onClick={() => a.setModes('settings', 'github')}>Cuenta</button></div>
               <div class="set-row"><div><b>Docker</b><span>{a.w.containers.length} contenedores en el proyecto</span></div></div>
               <div class="set-row"><div><b>Brain</b><span>{appState.brainEntries.length} recuerdos del proyecto</span></div></div>
               <div class="set-row"><div><b>Conexiones y despliegues</b><span>Coolify, Cloudflare y aprobaciones H4</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>

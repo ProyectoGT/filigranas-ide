@@ -75,3 +75,108 @@
 .studio-brief{display:flex;flex-direction:column;gap:8px}
 .studio-brief textarea{min-height:72px;resize:vertical;padding:8px 10px;border-radius:8px;border:1px solid var(--line,rgba(0,0,0,.12));background:transparent;color:inherit;font:inherit}
 .flow-list.spec{overflow:auto}.spec-sum{padding:10px 14px;flex-wrap:wrap}
+
+/* ── Ventana: zona de arrastre y botones (Windows no tiene marco nativo) ── */
+:root{--wctl:0px;--lights:78px}
+html[data-platform=win]{--wctl:138px}
+html:not([data-platform=mac]){--lights:0px}
+.drag-strip{position:absolute;inset:0 0 auto;height:38px;z-index:0}
+.side-top{display:block;position:absolute;inset:0 0 auto;height:38px}
+.wctl{position:fixed;top:0;right:0;z-index:95;display:flex;height:38px}
+.wctl button{width:46px;height:38px;display:grid;place-items:center;color:var(--ink2);border-radius:0;transition:background .12s}
+.wctl svg{width:10px;height:10px;fill:none;stroke:currentColor;stroke-width:1}
+.wctl button:hover{background:color-mix(in srgb,var(--ink) 9%,transparent);color:var(--ink)}
+.wctl .x:hover{background:#c42b1c;color:#fff}
+.top .lights{width:var(--lights)}
+html:not([data-platform=mac]) .side:before{left:16px}
+.top{padding-right:calc(var(--wctl) + 10px)}
+.desk.pair .top{padding-right:calc(50vw + 10px)}
+html.term-bottom .desk .top{padding-right:calc(var(--wctl) + 10px)}
+.top>.ghost.sm:first-of-type{left:calc(max(var(--sidew,0px),var(--lights)) + 10px)}
+.top .ghost.sm{position:relative;flex:none}.top>.ghost.sm:first-of-type{position:absolute}
+.top .ghost.active{background:var(--tint);color:var(--ink)}
+.top .attn-list{right:calc(var(--wctl) + 12px)}
+.top .mini-search{flex:none}
+/* La cabecera de la conversación comparte la franja con los botones de la derecha. */
+.desk{--tools:300px}.desk:has(.top .attn-pill){--tools:470px}
+.desk:not(.pair) .ws-head{right:calc(var(--tools) + var(--wctl));padding-left:max(18px,calc(var(--lights) + 6px - var(--sidew,0px)))}
+.desk.pair{--tools:104px}.desk.pair:has(.top .attn-pill){--tools:150px}
+.desk.pair .ws-head{right:var(--tools);padding-left:max(18px,calc(var(--lights) + 6px - var(--sidew,0px)))}
+.desk.pair .mini-search{width:28px;padding:0 7px;margin:0;background:0 0}.desk.pair .mini-search>:not(.ico):not(svg){display:none}
+.desk.pair .attn-pill{font-size:0;gap:0;padding:0 9px}
+@media(max-width:1100px){.mini-search{width:28px;padding:0 7px;margin:0;background:0 0}.mini-search>:not(.ico):not(svg){display:none}.attn-pill{font-size:0;gap:0;padding:0 9px}.desk,.desk:has(.top .attn-pill){--tools:160px}}
+.toasts{right:14px!important}
+
+/* ── Herramientas ── */
+.desk.pair .sheet-head{padding-right:calc(var(--wctl) + 8px)}
+.tool-tabs{flex:none}
+.tool-tabs button{display:flex;align-items:center;justify-content:center;gap:7px;min-width:30px;width:auto;padding:0 7px;font-size:13px}
+.tool-tabs button.on{color:var(--ink);font-weight:500}.tool-tabs button.on .ico{color:var(--acc)}
+.desk.pair .sheet-slot>section{position:absolute}
+@media(max-width:1180px){.desk.pair .tool-tabs button{min-width:26px;padding:0 4px}.desk.pair .tool-tabs button>span{display:none}}
+
+/* ── Ajustes: toda el área central ── */
+.desk.settings main.center{padding:0}
+.desk.settings .sheet{border:0;border-radius:0;background:0 0}
+.desk.settings .sheet-head{border:0;height:44px;padding:0 14px 0 34px}
+.desk.settings .sheet-head h1{display:none}
+.desk.settings .ajustes{display:flex;flex-direction:row;width:100%;max-width:1120px;margin:0 auto;flex:1;min-height:0}
+@media(max-width:820px){.desk.settings .ajustes{flex-direction:column}}
+.acct{display:grid;gap:14px;margin-top:14px;padding:18px;border:1px solid var(--line);border-radius:10px;background:var(--raise)}
+.acct-row{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.acct-row>div{display:flex;flex-direction:column;flex:1 1 220px}.acct-row b{font-weight:500}.acct-row span{font-size:12.5px;color:var(--ink3)}.acct-row img{border-radius:50%}.acct-row>.grow{display:none}
+.gh-code{display:grid;gap:10px;justify-items:start;padding-top:14px;border-top:1px solid var(--line)}.gh-code p{margin:0}
+.gh-code output{font:500 30px/1.2 'Geist Mono',ui-monospace,monospace;letter-spacing:.08em;user-select:all;-webkit-user-select:all;color:var(--ink)}
+.card-err,.card-ok{margin:10px 0 0;font-size:13px;color:var(--bad);overflow-wrap:anywhere}.card-ok{color:var(--ok)}
+.set-row .field{height:30px;padding:0 9px;border:1px solid var(--line);border-radius:7px;background:var(--paper);color:var(--ink);font:inherit;font-size:13px;max-width:240px}
+.set-row.form{display:flex}.set-row.form>div{flex:1 1 100%}
+.set-row.form input[type=password]{flex:1 1 220px}
+.consent{display:flex;gap:10px;align-items:flex-start;padding:12px 0;font-size:12.5px;line-height:1.5;color:var(--ink2)}.consent input{margin-top:3px;flex:none}
+.set-body>.btn{margin-top:12px}
+.scrim.guard{z-index:94}.guard-box{align-self:flex-start;width:min(540px,92vw);padding:22px;border-radius:14px;background:var(--raise);box-shadow:var(--shadow)}
+.guard-box h2{margin:0 0 8px;font-size:26px}.guard-box ul{margin:0 0 10px;padding:0;list-style:none;max-height:30vh;overflow:auto;font-size:12.5px;overflow-wrap:anywhere}.guard-box .row{margin-top:16px}
+
+/* ── Barra de modelo, razonamiento y permisos ── */
+.sbar{position:relative;display:flex;align-items:center;gap:2px;padding:4px 0 0;font-size:12.5px;color:var(--ink2)}
+.sb{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 8px;border-radius:7px;white-space:nowrap;min-width:0;color:var(--ink2);transition:background .15s,color .15s}
+.sb:hover,.sb.on{background:var(--tint);color:var(--ink)}.sb b{font-weight:500;color:var(--ink)}.sb span{overflow:hidden;text-overflow:ellipsis}.sb .ico{flex:none;color:var(--ink3)}
+.sb-effort,.sb-perm{flex:none}.sb-model b{flex:none}.sb-model span{flex:0 1 auto;min-width:0}.composer.compact .sb-model b{display:none}.composer.compact .sb{padding:0 6px;gap:4px}.sb-perm.wide,.sb-perm.wide .ico{color:var(--warn)}
+.sb-branch{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--ink3);max-width:200px}.sb-branch i{font-style:normal;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sb-menu{position:absolute;left:0;bottom:calc(100% + 6px);z-index:40;width:min(340px,100%);max-height:min(420px,60vh);overflow:auto;padding:6px;border-radius:11px;background:var(--raise);box-shadow:var(--shadow),0 0 0 1px var(--line);color:var(--ink)}
+.sb-menu.m-effort{width:200px;left:min(150px,20%)}.sb-menu.m-perm{left:min(200px,12%)}
+.sb-engines{margin-bottom:6px}.sb-menu .sb-engines button{flex:1 1 auto;justify-content:center;white-space:nowrap}
+.sb-list{list-style:none;margin:0;padding:0}.sb-list button{display:grid;gap:1px;width:100%;padding:7px 10px;border-radius:7px;text-align:left}
+.sb-list button:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}.sb-list button.on{background:var(--tint)}
+.sb-list b{font-weight:500;font-size:13px}.sb-list span{font-size:12px;line-height:1.4;color:var(--ink3)}
+.sb-note{margin:0;padding:8px 10px;font-size:12.5px;line-height:1.45;color:var(--ink3)}.sb-note p{margin:0 0 8px}.sb-note.bad{color:var(--bad)}
+.ws .clip.on{background:var(--tint);color:var(--ink)}
+.focus .sbar{opacity:.35;transition:opacity .2s}.focus .sbar:hover,.focus .sbar:focus-within{opacity:1}
+
+/* ── Markdown en las respuestas ── */
+.msg-body:has(>.md){white-space:normal}
+.md>:first-child{margin-top:0}.md>:last-child{margin-bottom:0}
+.md p,.md ul,.md ol,.md pre,.md blockquote,.md table{margin:0 0 .75em}
+.md h1,.md h2,.md h3,.md h4{margin:1.1em 0 .4em;font:600 1.05em/1.35 Geist,system-ui,sans-serif}.md h1{font-size:1.25em}.md h2{font-size:1.15em}
+.md ul,.md ol{padding-left:1.4em}.md li{margin:.2em 0}
+.md code{padding:1px 5px;border-radius:5px;background:var(--tint);font:.87em 'Geist Mono',ui-monospace,monospace;overflow-wrap:anywhere}
+.md pre{padding:12px 14px;border-radius:8px;background:color-mix(in srgb,var(--ink) 4%,transparent);overflow:auto}.md pre code{padding:0;background:0 0;overflow-wrap:normal;white-space:pre}
+.md a{color:var(--acc);text-decoration:underline;text-underline-offset:2px}
+.md table{display:block;overflow:auto;border-collapse:collapse}.md th,.md td{padding:5px 10px;border-bottom:1px solid var(--line);text-align:left}
+
+/* ── Tema Codex (AMOLED) ── */
+[data-fil=codex]{--bg:#000;--paper:#050505;--raise:#111;--ink:#ededed;--ink2:#a6a6a6;--ink3:#757575;--line:#222;--tint:#1a1a1a;--me:#171717;--acc:#a9c6ae;--acc2:#b4a9e0;--warn:#e2b15c;--warn-bg:#2a2317;--bad:#ef8a7c;--bad-bg:#2d1a18;--ok:#95cf9f;--ok-bg:#18261b;--glass:rgba(17,17,17,.8);--glass-edge:rgba(255,255,255,.07);--glass-shade:rgba(0,0,0,.5);--shadow:0 0 0 1px rgba(255,255,255,.06),0 18px 44px -14px #000;--light:none;--dot:rgba(255,255,255,.035);--g-sat:26%;--g-lit:70%;color-scheme:dark}
+
+/* ── Herramientas en panel estrecho: una columna en vez de aplastar el contenido ── */
+@container (max-width:760px){
+  .studio-body,.browser-body{flex-direction:column;overflow:auto}
+  .studio-body>*,.browser-body>*{flex:none}
+  .studio-body .art-list{width:auto;max-height:130px}
+  .studio-body .insp{width:auto;border-left:0;border-top:1px solid var(--line);overflow:visible}
+  .browser-body .devtools{width:auto;overflow:visible}
+  .browser-body .viewport{min-height:min(420px,55vh)}
+  .split{grid-template-columns:minmax(0,1fr)}
+  .pipeline{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .set-row{gap:8px}
+}
+/* Sin ancho para dos columnas, la herramienta ocupa el centro y la conversación queda detrás. */
+@media(max-width:1100px){.desk.pair .sheet-slot{top:38px;width:calc(100vw - var(--sidew,0px));max-width:none}.desk.pair .top{padding-right:calc(var(--wctl) + 10px)}.desk.pair .sheet-head{padding-right:8px}.desk.pair{--tools:160px}.desk.pair .ws-head{right:calc(160px + var(--wctl))}}
+.files li.quiet{display:block}

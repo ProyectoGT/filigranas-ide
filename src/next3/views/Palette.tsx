@@ -4,6 +4,7 @@ import { controlActions, globallyPaused } from '../../app/control/controlStore';
 import type { App } from '../store';
 import type { ToolId } from '../types';
 import { Icon } from '../ui/Icon';
+import { combo } from '../ui/WindowChrome';
 
 type Cmd = { group: string; label: string; hint?: string; icon: string; run: () => void };
 const TOOLS: [ToolId, string, string][] = [['brain', 'Brain', 'brain'], ['flow', 'Flow', 'flow'], ['studio', 'Studio', 'studio'], ['entrega', 'Entrega', 'entrega'], ['browser', 'Browser', 'browse'], ['contenedores', 'Contenedores', 'contenedores'], ['terminal', 'Terminal', 'terminal'], ['archivos', 'Archivos', 'archivos'], ['observar', 'Observar', 'observar'], ['ajustes', 'Ajustes', 'ajustes']];
@@ -21,7 +22,7 @@ export function Palette(p: { app: App }) {
     ...a.w.notes.filter(n => n.projectId === a.projectId()).map(n => ({ group: 'Brain', label: n.title, icon: 'graph', run: () => { { const c = a.w.canvas[a.projectId()]?.cards.find(x => x.noteId === n.id); a.setModes('card', c?.id ?? ''); } a.openTool('brain'); } })),
     { group: 'Ir', label: 'Inicio', icon: 'inicio', run: () => a.goHome() },
     ...a.w.projects.map(pr => ({ group: 'Proyectos', label: pr.name, hint: pr.branch, icon: 'workspace', run: () => a.setProject(pr.id) })),
-    { group: 'Vista', label: a.focus() ? 'Salir de Focus' : 'Entrar en Focus', hint: '⌘.', icon: 'focus', run: () => a.setFocus(!a.focus()) },
+    { group: 'Vista', label: a.focus() ? 'Salir de Focus' : 'Entrar en Focus', hint: combo('.'), icon: 'focus', run: () => a.setFocus(!a.focus()) },
     { group: 'Vista', label: a.theme() === 'claro' ? 'Tema Noche' : 'Tema Claro', icon: 'theme', run: () => a.setTheme(a.theme() === 'claro' ? 'noche' : 'claro') },
     ...(a.real ? [
       { group: 'Vista', label: appState.theme === 'amoled' ? 'Desactivar tema Codex' : 'Tema Codex (AMOLED)', icon: 'theme', run: () => appActions.setTheme(appState.theme === 'amoled' ? 'dark' : 'amoled') },

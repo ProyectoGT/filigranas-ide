@@ -10,6 +10,7 @@ import { buildConsoleEquipoZone } from '../../ui/jevContracts';
 import { safeText } from '../../ui/sanitize';
 import type { App } from '../store';
 import { Mark } from './Sidebar';
+import { EXECUTION_PROVIDERS } from '../../providers';
 
 const SEC: [string, string][] = [['pulso', 'Pulso'], ['equipo', 'Equipo'], ['jev', 'Jev'], ['sesiones', 'Sesiones']];
 const POLICY: [keyof typeof appState.objectivePolicy, string, string[]][] = [
@@ -21,7 +22,8 @@ const POLICY: [keyof typeof appState.objectivePolicy, string, string[]][] = [
 
 export function ObservarReal(p: { app: App }) {
   const a = p.app;
-  const [sec, setSec] = createSignal('pulso');
+  const sec = () => a.modes.observar;
+  const setSec = (id: string) => a.setModes('observar', id);
   const [armed, setArmed] = createSignal(false);
   const [orq, setOrq] = createSignal<JevOrchestrationState | null>(null);
   const [pins, setPins] = createSignal<JevPinRecord[]>([]);
@@ -30,7 +32,7 @@ export function ObservarReal(p: { app: App }) {
   const perms = createMemo(() => Object.entries(appState.permissionsBySession).flatMap(([sid, list]) => (list ?? []).map(perm => ({ sid, perm }))));
   const waiting = () => perms().length + pendingAttention().length;
   const zone = createMemo(() => buildConsoleEquipoZone(appState.jevDecisions, appState.contextManifests));
-  const provider = (id: string) => appState.providersHealth.find(h => h.id.toLowerCase().includes(id))?.connected ?? null;
+  const provider = (id: string) => appState.providersHealth.find(h => h.id === id)?.connected ?? null;
 
   const refreshJev = async () => {
     const pr = appState.activeProject; if (!pr) return;
@@ -77,8 +79,8 @@ export function ObservarReal(p: { app: App }) {
           <div class="set-row"><div><b>Entorno</b><span>{appState.nativeRuntime ? 'Nativo Tauri' : 'Navegador'} · Git {appState.gitStatus?.branch ? `rama ${appState.gitStatus.branch}` : 'listo'} · {appState.localServices.length} servicios locales</span></div></div>
           <div class="set-row"><div><b>Sandboxes (sbx)</b><span>{appState.h3Supervision?.sandbox.available ? `disponible (${appState.h3Supervision.sandbox.version ?? 'sbx'})` : 'no disponible · capacidades sandbox bloqueadas sin fallback'}</span></div></div>
           <div class="set-row"><div><b>Autonomía Jev</b><span class="mono">{appState.h3Supervision?.jevAutonomyMode ?? 'observe_only'}</span></div></div>
-          <For each={['claude', 'codex', 'antigravity']}>{k => (
-            <div class="set-row"><div><b style={{ 'text-transform': 'capitalize' }}>{k}</b><span>Proveedor</span></div><span class="grow" /><span class={'tag ' + (provider(k) === true ? 'ok' : provider(k) === false ? 'bad' : '')}>{provider(k) === true ? 'OK' : provider(k) === false ? 'OFF' : '—'}</span></div>)}</For>
+          <For each={EXECUTION_PROVIDERS}>{({ value: k, label }) => (
+            <div class="set-row"><div><b>{label}</b><span>Proveedor</span></div><span class="grow" /><span class={'tag ' + (provider(k) === true ? 'ok' : provider(k) === false ? 'bad' : '')}>{provider(k) === true ? 'OK' : provider(k) === false ? 'OFF' : '—'}</span></div>)}</For>
         </div>
         <h3 class="hsec">En marcha en todos los proyectos · {running().length}</h3>
         <For each={running()} fallback={<p class="quiet">Ningún agente ejecutando ahora mismo.</p>}>{s => <button class="hrow" onClick={() => a.openSession(String(s.id))}><Mark state="running" /><b>{name(s)}</b><em>{s.engine}</em></button>}</For>
@@ -123,7 +125,7 @@ export function ObservarReal(p: { app: App }) {
             <div class="row">
               <button class="btn quiet" title="Pausar la sesión" onClick={() => void appActions.pauseSession(s.id)}>Pausar</button>
               <select class="btn quiet" aria-label="Traspasar a otro motor" onChange={e => { const v = e.currentTarget.value; e.currentTarget.value = ''; if (v) void appActions.handoffSession(s.id, v); }}>
-                <option value="">Traspasar…</option><For each={['claude', 'codex', 'antigravity', 'opencode'].filter(x => x !== s.agent)}>{x => <option value={x}>{x}</option>}</For>
+                <option value="">Traspasar…</option><For each={EXECUTION_PROVIDERS.filter(x => x.value !== s.agent)}>{x => <option value={x.value}>{x.label}</option>}</For>
               </select>
             </div></div>)}</For>
       </Show>

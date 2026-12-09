@@ -8,6 +8,9 @@ import type { App } from '../store';
 import type { Part, ToolId } from '../types';
 import { CIcon, Icon } from './Icon';
 import { FileTile } from './MessageView';
+import { SessionBar } from './SessionBar';
+import { combo } from './WindowChrome';
+import { createConfigured } from '../data/sessionConfig';
 
 const TOOLS: [ToolId, string, string][] = [
   ['flow', 'Flow', 'Plan y ejecución'], ['brain', 'Brain', 'Lienzo de conocimiento'], ['entrega', 'Entrega', 'Git, PR, releases'], ['studio', 'Studio', 'Diseño y artifacts'],
@@ -31,15 +34,17 @@ export function Composer(p: { app: App; compact?: boolean }) {
   const strip = () => setText(active(), cur().replace(/([@/])[^\s@/]{0,32}$/, ''));
   const insertRef = (v: string) => setText(active(), cur().replace(/@[^\s@/]{0,32}$/, v + ' '));
   const hooks: real.SlashHooks = {
-    openModel: () => (document.querySelector('.ws-head .mp-btn') as HTMLElement | null)?.click(),
-    openPerms: () => { a.setModes('settings', 'permisos'); a.openTool('ajustes'); },
+    openModel: () => (document.querySelector('section.ws .sb-model') as HTMLElement | null)?.click(),
+    openPerms: () => (document.querySelector('section.ws .sb-perm') as HTMLElement | null)?.click(),
     toggleFocus: () => a.setFocus(!a.focus()),
-    toggleConsole: () => (document.querySelector('.term-btn') as HTMLElement | null)?.click(),
+    toggleConsole: () => a.openTool('terminal'),
   };
+  // Escape cierra las sugerencias hasta que cambie lo escrito.
+  const [dismissed, setDismissed] = createSignal<string | null>(null);
   const items = createMemo(() => {
-    const t = trigger(); if (!t) return [];
+    const t = trigger(); if (!t || dismissed() === cur()) return [];
     if (a.real) {
-      const sid = a.sessionId()!;
+      const sid = a.sessionId() ?? '';
       const q = t.q;
       const refs = t.ch === '@' ? [
         ...appState.workspaceFiles.slice(0, 24).map(f => ({ label: f.name, hint: f.dir ? 'carpeta' : 'archivo', icon: 'archivos', run: () => insertRef('@' + f.name) })),
@@ -101,11 +106,23 @@ export function Composer(p: { app: App; compact?: boolean }) {
     });
     setActive(0);
   }
+  const [busy, setBusy] = createSignal(false);
   async function submit() {
     if (empty()) return;
     if (a.real) {
-      const sid = a.sessionId(); if (!sid) return;
-      const ok = await real.send(sid, parts().map(x => (x.kind === 'text' ? x : { kind: 'file' as const, name: x.name, ready: x.ready })), hooks);
+      if (busy()) return;
+      const saved = parts();
+      let sid = a.session() ? a.sessionId()! : '';
+      let ok = true;
+      if (!sid) {
+        // Primer mensaje sin conversación abierta: se crea con lo elegido en la barra.
+        setBusy(true);
+        const made = await createConfigured().finally(() => setBusy(false));
+        if (!made) return;
+        sid = made.sid; ok = made.ready;
+      }
+      ok = ok && await real.send(sid, saved.map(x => (x.kind === 'text' ? x : { kind: 'file' as const, name: x.name, ready: x.ready })), hooks);
+      if (!ok && a.sessionId() === sid) setParts(saved);
       if (ok) { adoptDraft(); queueMicrotask(() => { areas[0].style.height = 'auto'; areas[0].focus(); }); }
       return;
     }
@@ -118,6 +135,7 @@ export function Composer(p: { app: App; compact?: boolean }) {
   function key(e: KeyboardEvent, i: number) {
     const l = items();
     if (l.length) {
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setDismissed(cur()); return; }
       if (e.key === 'ArrowDown') { e.preventDefault(); setSel((sel() + 1) % l.length); return; }
       if (e.key === 'ArrowUp') { e.preventDefault(); setSel((sel() - 1 + l.length) % l.length); return; }
       if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); l[sel()].run(); setSel(0); return; }
@@ -160,7 +178,8 @@ export function Composer(p: { app: App; compact?: boolean }) {
         </ol>
       </Show>
       <div class="composer-box">
-        <button class="clip" onClick={() => fileInput.click()} aria-label="Adjuntar imágenes, documentos o archivos"><Icon name="clip" size={16} /></button>
+        <button class="clip" classList={{ on: a.tool() === 'terminal' }} title={'Terminal  ' + combo('7')} aria-label="Terminal" onClick={() => a.openTool('terminal')}><CIcon name="terminal" size={15} /></button>
+        <button class="clip" title="Adjuntar" onClick={() => fileInput.click()} aria-label="Adjuntar imágenes, documentos o archivos"><Icon name="clip" size={16} /></button>
         <input ref={fileInput} id="composer-files" type="file" multiple hidden onChange={e => { insertFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
         <div class="flowtext">
           <Show when={agent()}><button class="chip" onClick={() => setAgent(undefined)}>@{agent()}</button></Show>
@@ -174,18 +193,11 @@ export function Composer(p: { app: App; compact?: boolean }) {
                 onPaste={e => { const f = [...(e.clipboardData?.files ?? [])]; if (f.length) { e.preventDefault(); insertFiles(f); } }}
                 onKeyDown={e => key(e, i)} />}</Index>
         </div>
-        <Show when={running() && empty()} fallback={<button class="send" disabled={empty()} onClick={submit} aria-label="Enviar"><Icon name="send" size={16} /></button>}>
+        <Show when={running() && empty()} fallback={<button class="send" disabled={empty() || busy()} onClick={submit} aria-label="Enviar"><Icon name="send" size={16} /></button>}>
           <button class="send stop" aria-label="Detener" onClick={() => { if (a.real) { real.stop(a.sessionId()!); return; } a.toast({ tone: 'info', title: 'Detención solicitada', detail: a.session()?.agent + ' terminará el paso actual' }); }}><Icon name="stop" size={14} /></button>
         </Show>
       </div>
-      <Show when={!p.compact}>
-        <div class="composer-ctx">
-          <span><Icon name="branch" size={13} /> {a.project()?.branch}</span>
-          <span>{a.project()?.path}</span>
-          <span class="grow" />
-          <span>Suelta archivos aquí · <kbd>⇧⏎</kbd> salto</span>
-        </div>
-      </Show>
+      <Show when={a.real}><SessionBar app={a} compact={p.compact} /></Show>
     </div>
   );
 }

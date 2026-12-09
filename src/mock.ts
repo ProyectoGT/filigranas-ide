@@ -891,7 +891,7 @@ mockIPC(
         };
       }
       case 'session_list':
-        return mockSessions.filter((x) => x.project === a.project);
+        return mockSessions.filter((x) => x.project === a.project).map((x) => ({ ...x }));
       case 'session_create': {
         const used = mockSessions.filter((x) => x.project === a.project).map((x) => x.name);
         const name = Array.from({ length: 99 }, (_, i) => `sesión ${i + 1}`).find((n) => !used.includes(n))!;
@@ -922,9 +922,10 @@ mockIPC(
       case 'session_history':
         return [];
       case 'claude_chat_options':
-        return { models: [], pinnedModel: null };
+        return { models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }], pinnedModel: null };
       case 'session_send':
-        void demoSession(a.id);
+        if (mockSessions.find((x) => x.id === a.id)?.engine === 'codex') void demoTurn(a.text, a.id);
+        else void demoSession(a.id);
         return null;
       case 'session_respond':
         sessionAnswers.get(a.requestId)?.(a.decision);
@@ -1186,6 +1187,7 @@ mockIPC(
           return null;
         }
       case 'open_pr_url':
+      case 'open_external':
         return null;
       case 'brain_graph':
         return mockBrainGraph(a.filter);
@@ -1905,7 +1907,7 @@ mockIPC(
       case 'session_result':
         return null;
       case 'jev_test_connection':
-        return { ok: true, model: 'jev-mock', latencyMs: 12 };
+        return { authenticated: false, model: null, durationMs: 12, error: 'Núcleo simulado: sin credencial de TypeSafe' };
       case 'jev_euro_rate':
         return 1.08;
       case 'flow_enqueue':

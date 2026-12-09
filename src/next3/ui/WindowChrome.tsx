@@ -1,0 +1,76 @@
+// Ventana sin marco en Windows: botones propios. En macOS los pone el sistema (semáforo nativo).
+// Incluye el aviso de cierre con archivos sin guardar que el núcleo pide con `close-guard`.
+import { For, Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { getCurrentWindow } from '@tauri-apps/api/window';
+import { listen } from '@tauri-apps/api/event';
+import { api, closeConfirmed, editorUnsaved } from '../../ipc';
+import { dropDrafts, keepDrafts, localDraftStore, markClean, onPendingChange, pendingFiles, saveAll } from '../../drafts';
+import { appActions, appState } from '../../app/store';
+
+const mac = () => appState.platform === 'mac';
+/** Atajo con el modificador de la plataforma: ⌘K en macOS, Ctrl+K en el resto. */
+export const combo = (key: string) => (mac() ? '⌘' + key : 'Ctrl+' + key);
+
+export function WindowControls() {
+  const [max, setMax] = createSignal(false);
+  const win = getCurrentWindow();
+  const run = (fn: () => Promise<unknown>) => void fn().catch(e => appActions.pushToast(`La ventana no respondió: ${e}`, 'error'));
+  const sync = () => void win.isMaximized().then(v => setMax(!!v), () => {});
+  onMount(() => { sync(); addEventListener('resize', sync); onCleanup(() => removeEventListener('resize', sync)); });
+  return (
+    <div class="wctl" role="group" aria-label="Ventana">
+      <button title="Minimizar" aria-label="Minimizar" onClick={() => run(() => win.minimize())}><svg viewBox="0 0 10 10"><path d="M0 5h10" /></svg></button>
+      <button title={max() ? 'Restaurar' : 'Maximizar'} aria-label={max() ? 'Restaurar' : 'Maximizar'} onClick={() => run(() => win.toggleMaximize())}>
+        <svg viewBox="0 0 10 10"><path d={max() ? 'M.5 2.5h7v7h-7zM2.5 2.5v-2h7v7h-2' : 'M.5.5h9v9h-9z'} /></svg></button>
+      <button class="x" title="Cerrar" aria-label="Cerrar" onClick={() => run(() => win.close())}><svg viewBox="0 0 10 10"><path d="M0 0l10 10M10 0L0 10" /></svg></button>
+    </div>
+  );
+}
+
+export function CloseGuard() {
+  const [open, setOpen] = createSignal(false);
+  const [busy, setBusy] = createSignal(false);
+  const [error, setError] = createSignal('');
+  onMount(() => {
+    const report = (n: number) => void editorUnsaved(n).catch(() => {});
+    report(pendingFiles().length);
+    const off = onPendingChange(report);
+    const un = listen('close-guard', () => { setError(''); setOpen(true); });
+    onCleanup(() => { off(); void un.then(f => f()); });
+  });
+  const run = async (fn: () => Promise<boolean>) => {
+    setBusy(true);
+    try { if (await fn()) await closeConfirmed(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
+  };
+  const save = async () => {
+    const files = pendingFiles();
+    const failed = await saveAll(files, (p, c, s, d) => api.writeText(p, c, s, d));
+    dropDrafts(localDraftStore(), files.map(f => f.path).filter(p => !failed.some(x => x.path === p)));
+    if (failed.length) setError(`No se pudo guardar ${failed.map(f => f.path).join(', ')}: ${failed[0].error}`);
+    return !failed.length;
+  };
+  const discard = async () => {
+    const paths = pendingFiles().map(f => f.path);
+    // Marcar limpio evita que el guardado automático de borradores los recupere al cerrar.
+    paths.forEach(markClean); dropDrafts(localDraftStore(), paths);
+    return true;
+  };
+  return (
+    <Show when={open()}>
+      <div class="scrim guard" role="alertdialog" aria-modal="true" aria-label="Archivos sin guardar" onKeyDown={e => { if (e.key === 'Escape' && !busy()) { e.stopPropagation(); setOpen(false); } }}>
+        <div class="guard-box">
+          <h2 class="serif">Hay archivos sin guardar</h2>
+          <ul><For each={pendingFiles()}>{f => <li class="mono">{f.path}</li>}</For></ul>
+          <p class="quiet">Conservar el borrador no modifica los archivos: recuperas los cambios al volver a abrirlos.</p>
+          <Show when={error()}><p class="card-err" role="alert">{error()}</p></Show>
+          <div class="row">
+            <button class="btn quiet" disabled={busy()} onClick={() => setOpen(false)}>Cancelar</button><span class="grow" />
+            <button class="btn quiet" disabled={busy()} onClick={() => void run(discard)}>Descartar</button>
+            <button class="btn quiet" disabled={busy()} onClick={() => void run(async () => { keepDrafts(localDraftStore(), pendingFiles()); return true; })}>Conservar borrador</button>
+            <button class="btn solid" disabled={busy()} ref={el => queueMicrotask(() => el.focus())} onClick={() => void run(save)}>Guardar y cerrar</button>
+          </div>
+        </div>
+      </div>
+    </Show>
+  );
+}

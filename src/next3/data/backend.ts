@@ -53,12 +53,10 @@ export interface FiligranasBackend {
   larryPropose?(): Promise<void>;
   larryApply?(): Promise<void>;
   containerAction?(id: string, action: string): Promise<void>;
-  setSessionModel?(sid: string, model: string): void;
   /** Guarda la disposición del lienzo y sincroniza las relaciones entre notas con Brain. */
   saveCanvas?(projectId: string, canvas: World['canvas'][string]): Promise<void>;
   /** Avisos que esperan a una persona fuera de las conversaciones (aprobaciones H4). */
   externalAttention?(): { id: string; title: string; detail: string; open: () => void }[];
-  setSessionEffort?(sid: string, effort: string): void;
 }
 
 export class DemoBackend implements FiligranasBackend {

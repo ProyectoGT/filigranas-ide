@@ -6,6 +6,12 @@ import type { Session } from '../types';
 import { Glyph } from '../ui/Glyph';
 import { CIcon } from '../ui/Icon';
 import { restaurarSesion } from '../data/triage';
+import { engineLabel } from '../data/sessionConfig';
+import { api as ipcApi, projectClone } from '../../ipc';
+import { appActions, appState } from '../../app/store';
+
+/** `autofocus` no actúa en nodos insertados después de cargar la página. */
+const focusIn = (el: HTMLInputElement) => queueMicrotask(() => el.focus());
 
 const ago = (t: number) => { const m = Math.round((Date.now() - t) / 6e4); return m < 1 ? 'ahora' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d'; };
 
@@ -20,6 +26,20 @@ export function Sidebar(p: { app: App }) {
   const [menu, setMenu] = createSignal(false);
   const [newIn, setNewIn] = createSignal<string | null>(null);
   let dir!: HTMLInputElement;
+  // Los proyectos son las carpetas de una raíz: se elige la raíz, se clona dentro o se crea uno nuevo.
+  const pickRoot = async () => {
+    try {
+      const { open } = await import('@tauri-apps/plugin-dialog');
+      const path = await open({ directory: true, title: 'Carpeta que contiene tus proyectos', defaultPath: appState.root ?? undefined });
+      if (typeof path !== 'string') return;
+      await ipcApi.setRoot(path); await appActions.loadWorkspace();
+    } catch (e) { appActions.pushToast(String(e), 'error'); }
+  };
+  const clone = async (address: string) => {
+    appActions.pushToast('Clonando el repositorio…', 'info');
+    try { await projectClone(address); await appActions.loadWorkspace(); appActions.pushToast('Repositorio clonado', 'ok'); }
+    catch (e) { appActions.pushToast(`No se pudo clonar: ${e}`, 'error'); }
+  };
 
   // Modo real: triaje de sesiones. Lo que te espera primero; lo ya entregado, plegado en «Archivadas».
   const ORDER = { atencion: 0, trabajando: 1, reposo: 2, archivo: 3 } as const;
@@ -61,7 +81,7 @@ export function Sidebar(p: { app: App }) {
           <button class="srow-main" onClick={() => a.openSession(r.s.id)}>
             <Mark state={open() || !kids().length ? r.s.state : treeState(r.s)} />
             <span class="stitle" title={r.s.pending ?? undefined}>{r.s.title}</span>
-            <Show when={r.s.unread} fallback={<span class="smeta">{r.depth ? r.s.agent : r.s.state === 'idle' ? ago(r.s.updatedAt) : ''}</span>}>
+            <Show when={r.s.unread} fallback={<span class="smeta">{r.depth ? engineLabel(r.s.agent) : r.s.state === 'idle' ? ago(r.s.updatedAt) : ''}</span>}>
               <span class="unread">{r.s.unread}</span>
             </Show>
           </button>
@@ -88,7 +108,10 @@ export function Sidebar(p: { app: App }) {
               <Show when={menu()}>
                 <div class="dropdown" onMouseLeave={() => setMenu(false)}>
                   <button onClick={() => { setMenu(false); setNewIn('__project'); }}>Nuevo proyecto</button>
-                  <button onClick={() => { setMenu(false); dir.click(); }}>Importar carpeta…</button>
+                  <Show when={a.real} fallback={<button onClick={() => { setMenu(false); dir.click(); }}>Importar carpeta…</button>}>
+                    <button onClick={() => { setMenu(false); setNewIn('__clone'); }}>Clonar repositorio</button>
+                    <button onClick={() => { setMenu(false); void pickRoot(); }}>Elegir carpeta de proyectos…</button>
+                  </Show>
                 </div>
               </Show>
               <input ref={dir} id="side-import" type="file" hidden {...{ webkitdirectory: true } as any} onChange={e => { const f = e.currentTarget.files?.[0]; if (f) addProject((f as any).webkitRelativePath.split('/')[0] || f.name); }} />
@@ -96,11 +119,17 @@ export function Sidebar(p: { app: App }) {
           </div>
           <Show when={newIn() === '__project'}>
             <form class="inline-new" onSubmit={e => { e.preventDefault(); const v = (e.currentTarget.elements.namedItem('np') as HTMLInputElement).value.trim(); if (v) addProject(v); setNewIn(null); }}>
-              <input name="np" id="side-np" placeholder="Nombre del proyecto" autofocus onBlur={() => setNewIn(null)} />
+              <input name="np" id="side-np" placeholder="Nombre del proyecto" ref={focusIn} onBlur={() => setNewIn(null)} />
             </form>
           </Show>
+          <Show when={newIn() === '__clone'}>
+            <form class="inline-new" onSubmit={e => { e.preventDefault(); const v = (e.currentTarget.elements.namedItem('nc') as HTMLInputElement).value.trim(); if (v) void clone(v); setNewIn(null); }}>
+              <input name="nc" placeholder="dueño/repo o URL" ref={focusIn} onBlur={() => setNewIn(null)} />
+            </form>
+          </Show>
+          <Show when={a.real && !a.w.projects.length}><p class="side-empty">Sin proyectos. Usa + para elegir tu carpeta de proyectos.</p></Show>
           <For each={a.w.projects}>{pr => {
-            const open = () => openP()[pr.id] ?? false;
+            const open = () => openP()[pr.id] ?? (a.real && pr.id === a.projectId());
             return (
               <section class="proj">
                 <div class="prow" classList={{ cur: a.projectId() === pr.id && !a.home() }}>
@@ -116,10 +145,10 @@ export function Sidebar(p: { app: App }) {
                 <Show when={open()}>
                   <Show when={newIn() === pr.id}>
                     <form class="inline-new sub" onSubmit={e => { e.preventDefault(); const v = (e.currentTarget.elements.namedItem('ns') as HTMLInputElement).value.trim(); if (v) addSession(pr.id, v); setNewIn(null); }}>
-                      <input name="ns" id={'side-ns-' + pr.id} placeholder="Nueva sesión" autofocus onBlur={() => setNewIn(null)} />
+                      <input name="ns" id={'side-ns-' + pr.id} placeholder="Nombre de la sesión" ref={focusIn} onBlur={() => setNewIn(null)} />
                     </form>
                   </Show>
-                  <For each={roots(pr.id)} fallback={<p class="side-empty">Sin sesiones</p>}>{s => <Row s={s} depth={0} />}</For>
+                  <For each={roots(pr.id)} fallback={<p class="side-empty">{a.real && pr.id !== a.projectId() ? 'Abre el proyecto para ver sus sesiones' : 'Sin sesiones'}</p>}>{s => <Row s={s} depth={0} />}</For>
                   <Show when={archived(pr.id).length}>
                     <div class="srow"><span class="twisty" /><button class="srow-main" aria-expanded={!!showArch()[pr.id]} onClick={() => setShowArch(o => ({ ...o, [pr.id]: !o[pr.id] }))}>
                       <span class="stitle side-empty">Archivadas · {archived(pr.id).length}</span></button></div>

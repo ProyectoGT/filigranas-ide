@@ -5,6 +5,10 @@ import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, github
 import { appActions, appState } from '../../app/store';
 import { controlActions, pendingAttention } from '../../app/control/controlStore';
 import { startQuota } from './quota';
+import { createConfigured, effortOf, engineLabel } from './sessionConfig';
+import { EXECUTION_PROVIDERS } from '../../providers';
+import { EFFORT_MAP } from '../../app/domain/slashCommands';
+import { localMessageId } from '../../localMessages';
 import { queuedRefresh } from '../../queuedRefresh';
 import { registerSwitchGuard, switchBlockers } from '../../continuity';
 import { pendingFiles } from '../../drafts';
@@ -49,14 +53,15 @@ function buildWorld(): World {
   const ap = appState.activeProject ?? '';
   const now = Date.now();
   const projects: Project[] = appState.projects.filter(p => !p.archived).map(p => ({
-    id: p.path, name: p.name, path: p.path.replace(/^\/Users\/[^/]+/, '~'),
+    id: p.path, name: p.name, path: p.path.replace(/^(\/(Users|home)\/[^/]+|[A-Za-z]:[\\/]Users[\\/][^\\/]+)/, '~'),
     branch: p.path === appState.activeProject ? appState.gitStatus?.branch ?? '' : '',
     seed: hash(p.path) % 997, hue: hash(p.name) % 360, status: '', next: '', progress: 0,
   }));
   triageVersion();
   const active = (() => { const p = chatPanes(appState.chatLayout.root); return (p.find(x => x.key === appState.chatLayout.active) ?? p[0])?.session ?? null; })();
-  const core = Object.values(appState.sessions);
+  const core = Object.values(appState.sessions).filter(s => s.project === ap);
   const ids = new Set(core.map(s => String(s.id)));
+  const lastActive = new Map(appState.recentSessions.filter(r => r.sessionId !== null && r.lastActiveMs).map(r => [String(r.sessionId), r.lastActiveMs]));
   const sessions: Session[] = core.map(s => {
     const sid = String(s.id);
     const busy = state(sid, s);
@@ -64,16 +69,16 @@ function buildWorld(): World {
     return {
       group: tri.grupo, pending: tri.pendiente, archived: tri.archivada,
       id: sid, projectId: ap, title: s.title || s.name || `Sesión #${s.id}`,
-      agent: s.engine, model: appState.modelBySession?.[sid] ?? s.engine, effort: ({ Bajo: 'bajo', Medio: 'medio', Alto: 'alto', 'Máximo': 'max' } as Record<string, string>)[appState.effortBySession?.[sid] ?? 'Medio'], state: state(sid, s),
-      updatedAt: now, parentId: s.parentSession && ids.has(String(s.parentSession)) ? String(s.parentSession) : undefined,
+      agent: s.engine, model: appState.modelBySession?.[sid] ?? s.engine, state: state(sid, s),
+      updatedAt: lastActive.get(sid) ?? now, parentId: s.parentSession && ids.has(String(s.parentSession)) ? String(s.parentSession) : undefined,
       context: [s.branch, s.task].filter(Boolean) as string[],
     };
   });
-  const engines = [...new Set(core.map(s => s.engine))];
+  const engines = [...new Set([...EXECUTION_PROVIDERS.map(p => p.value as string), ...core.map(s => s.engine)])];
   const agents: Agent[] = engines.map(e => {
     const mine = sessions.filter(s => s.agent === e);
     const run = mine.find(s => s.state === 'running');
-    return { id: e, name: e, role: 'Proveedor de ejecución', model: e, state: run ? 'running' : mine.some(s => s.state === 'waiting') ? 'waiting' : 'idle', task: run?.title, projectId: ap };
+    return { id: e, name: engineLabel(e), role: 'Disponible', model: e, state: run ? 'running' : mine.some(s => s.state === 'waiting') ? 'waiting' : 'idle', task: run?.title, projectId: ap };
   });
   const notes: Note[] = appState.brainEntries.map((b: BrainEntry) => ({
     id: String(b.id), projectId: ap, title: b.title, kind: NOTE_KIND[b.kind] ?? 'doc',
@@ -103,10 +108,9 @@ function buildWorld(): World {
   const ahead = appState.gitStatus?.ahead ?? 0;
   const commits = ext.log.slice(0, 30).map((l, i) => ({ sha: l.hash.slice(0, 7), msg: l.subject, files: 0, add: 0, del: 0, state: i < ahead ? 'local' : 'pushed', author: l.author, date: l.date, refs: l.refs }));
   const changes = (appState.gitStatus?.changes ?? []).map(c => ({ path: c.path, add: c.adds ?? 0, del: c.dels ?? 0, st: (c.status || 'M').trim().slice(0, 1) || 'M' }));
-  const checkState = (p: PullSummary) => (p.checksFailed ? 'bad' : p.checksPending ? 'idle' : p.checksPassed ? 'ok' : 'idle');
   const prs = ext.pulls.map(p => ({ n: p.number, title: p.title, branch: p.branch, url: p.url,
     state: p.state === 'MERGED' ? 'merged' : p.state === 'CLOSED' ? 'closed' : p.isDraft ? 'draft' : 'open',
-    checks: [[`${p.checksPassed} ok`, p.checksPassed ? 'ok' : 'idle'], [`${p.checksFailed} fallos`, p.checksFailed ? 'bad' : 'idle'], [`${p.checksPending} pendientes`, 'idle'], ['CI', checkState(p)]] }));
+    checks: [[p.checksPassed, 'correctas', 'ok'], [p.checksFailed, 'con fallo', 'bad'], [p.checksPending, 'pendientes', 'idle']].filter(([n]) => n).map(([n, l, st]) => [`${n} ${l}`, st]) }));
   const containers = (ext.docker as any)?.containers?.map((c: any) => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped',
     cpu: [], mem: 0, memMax: 0, ports: c.ports ?? [], uptime: c.health ?? c.state })) ?? appState.dockerContainers.map(c => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped', cpu: [], mem: 0, memMax: 0, ports: c.ports, uptime: c.health ?? c.state }));
   const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision ? Array.from({ length: d.revision }, (_, k) => 'r' + (k + 1)) : ['r1'], updated: now, by: '', url: d.url }));
@@ -127,12 +131,12 @@ function buildWorld(): World {
 function buildMessages(sid: string): Message[] {
   const out: Message[] = (appState.turnsBySession[sid] ?? []).map((t, i) => ({
     id: t.id || `${sid}-${i}`, sessionId: sid, role: t.role === 'user' ? 'user' : 'agent',
-    author: t.role === 'user' ? 'Tú' : t.author || appState.sessions[sid]?.engine || 'Agente', at: t.timestamp ?? 0,
-    text: t.code ? `${t.text}\n\`${t.code}\`` : t.text,
+    author: t.role === 'user' ? 'Tú' : engineLabel(appState.sessions[sid]?.engine ?? t.author), at: t.timestamp ?? 0,
+    text: t.code ? `${t.text}\n\`${t.code}\`` : t.text, tools: t.tools,
   }));
   for (const p of appState.permissionsBySession[sid] ?? []) out.push({
-    id: `perm:${sid}:${p.requestId}`, sessionId: sid, role: 'agent', author: appState.sessions[sid]?.engine ?? 'Agente', at: Date.now(),
-    text: p.summary, permission: { id: p.requestId, action: `Autorizar ${p.toolName}`, target: p.summary, risk: 'medium', status: 'pending' },
+    id: `perm:${sid}:${p.requestId}`, sessionId: sid, role: 'agent', author: engineLabel(appState.sessions[sid]?.engine ?? 'Agente'), at: Date.now(),
+    text: '', permission: { id: p.requestId, action: `Autorizar ${p.toolName}`, target: p.summary, risk: 'medium', status: 'pending' },
   });
   return out;
 }
@@ -144,12 +148,14 @@ export class RealBackend implements FiligranasBackend {
     startQuota();
     createRoot(() => {
       createEffect(on(() => [appState.projects, appState.activeProject, appState.sessions, appState.permissionsBySession, appState.sendErrBySession,
-        appState.streamingBySession, appState.modelBySession, appState.effortBySession, appState.queuedBySession, appState.brainEntries, appState.brainInferences, appState.tasks, appState.jevDecisions, appState.studioScreens, appState.dockerContainers, appState.workspaceFiles, appState.openFile, appState.localServices, appState.activeDiffTexts, appState.activeDiffFile, appState.larryPlan, JSON.stringify(appState.gitStatus), appState.gitStatus?.branch,
-        JSON.stringify(Object.values(appState.sessions).map(s => [s.id, s.status, s.title, s.branch, s.integrated])), triageVersion(), appState.chatLayout.active], () => this.emit({ type: 'world', world: buildWorld(), active: appState.activeProject ?? '' }), { defer: true }));
+        appState.streamingBySession, appState.modelBySession, appState.recentSessions, appState.queuedBySession, appState.brainEntries, appState.brainInferences, appState.tasks, appState.jevDecisions, appState.studioScreens, appState.dockerContainers, appState.workspaceFiles, appState.openFile, appState.localServices, appState.activeDiffTexts, appState.activeDiffFile, appState.larryPlan, JSON.stringify(appState.gitStatus), appState.gitStatus?.branch,
+        JSON.stringify(Object.values(appState.sessions).map(s => [s.id, s.status, s.title, s.branch, s.integrated,
+          // Leer cada clave: el objeto del store no cambia de referencia cuando cambia una sesión.
+          appState.permissionsBySession[s.id]?.length, !!appState.streamingBySession[s.id], appState.sendErrBySession[s.id], appState.modelBySession[s.id], appState.queuedBySession[s.id]?.length])), triageVersion(), appState.chatLayout.active], () => this.emit({ type: 'world', world: buildWorld(), active: appState.activeProject ?? '' }), { defer: true }));
       createEffect(() => {
-        for (const sid of Object.keys(appState.turnsBySession)) {
+        for (const sid of new Set([...Object.keys(appState.turnsBySession), ...Object.keys(appState.permissionsBySession)])) {
           const list = appState.turnsBySession[sid];
-          void list?.length; void list?.[list.length - 1]?.text; void appState.permissionsBySession[sid]?.length;
+          void list?.length; void list?.[list.length - 1]?.text; void list?.map(t => t.tools); void appState.permissionsBySession[sid]?.length;
           this.emit({ type: 'messages', sessionId: sid, messages: buildMessages(sid), streaming: !!appState.streamingBySession[sid] });
         }
       });
@@ -224,15 +230,16 @@ export class RealBackend implements FiligranasBackend {
   async messages(sid: string) { await appActions.loadSessionHistory(sid); return buildMessages(sid); }
   async send(sid: string, parts: Part[]) {
     const text = parts.map(p => (p.kind === 'text' ? p.text : `[${p.name}]`)).join(' ').trim();
-    appActions.appendTurn(sid, { id: `u-${Date.now()}`, role: 'user', author: 'Tú', text, timestamp: Date.now() });
+    appActions.appendTurn(sid, { id: localMessageId(), role: 'user', author: 'Tú', text, timestamp: Date.now() });
     const num = Number(sid), s = appState.sessions[sid];
     if (!Number.isFinite(num) || !s) return;
     appActions.startStream(sid);
-    try { await ipcSessions.send(num, text, appState.effortBySession?.[sid] ?? 'Medio', null, [], s.engine, null); }
-    catch (err) { appActions.finishStream(sid); appActions.setSendError(sid, true); appActions.pushToast(String(err), 'error'); }
+    try { await ipcSessions.send(num, text, EFFORT_MAP[effortOf(sid)] ?? 'medium', null, [], s.engine, null); }
+    catch (err) { appActions.finishStream(sid, false); appActions.setSendError(sid, true); appActions.pushToast(String(err), 'error'); }
   }
   async respondPermission(messageId: string, allow: boolean, scope: 'once' | 'session' = 'once') {
-    const [, sid, req] = messageId.split(':');
+    const [, sid, ...rest] = messageId.split(':');
+    const req = rest.join(':');
     if (sid && req) await appActions.respondPermission(sid, req, allow, scope);
   }
   async selectProject(id: string) {
@@ -242,15 +249,17 @@ export class RealBackend implements FiligranasBackend {
     await appActions.selectProject(id);
   }
   async openSession(sid: string) { appActions.openSessionInWorkbench(sid); }
-  async createSession(_project: string, title: string) { await appActions.createSession('claude'); const sid = this.activeSession(); if (sid && title) await appActions.renameSession(sid, title); }
+  async createSession(project: string, title: string) {
+    if (project !== appState.activeProject) await this.selectProject(project);
+    const made = await createConfigured();
+    if (made && title) await appActions.renameSession(made.sid, title);
+  }
   async createThread(parentId: string, engine: string) { await appActions.createSubsession(parentId, engine); }
   async createProject(name: string) { await appActions.createProject(name); }
   externalAttention() {
     return pendingAttention().map(x => ({ id: 'h4-' + x.id, title: (x.status === 'uncertain' ? 'Reconcilia · ' : 'Aprueba · ') + x.effectLabel, detail: `${x.provider} · ${x.targetKey}`,
       open: () => controlActions.open(x.status === 'uncertain' ? 'killswitch' : 'aprobaciones', appState.activeProject) }));
   }
-  setSessionModel(sid: string, m: string) { appActions.setSessionModel(sid, m); }
-  setSessionEffort(sid: string, e: string) { appActions.setSessionEffort(sid, e); }
   setTheme(t: 'claro' | 'noche') { appActions.setTheme(t === 'claro' ? 'light' : 'dark'); }
   subscribe(fn: (e: LiveEvent) => void) { this.subs.add(fn); return () => { this.subs.delete(fn); }; }
 }
