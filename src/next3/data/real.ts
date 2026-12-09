@@ -3,7 +3,7 @@
 import { createEffect, createRoot, on } from 'solid-js';
 import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, type LogRow, type PullSummary, type DockerView, sessions as ipcSessions, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
 import { appActions, appState } from '../../app/store';
-import { controlActions, pendingAttention } from '../../app/control/controlStore';
+import { attentionProject, controlActions, pendingAttention } from '../../app/control/controlStore';
 import { startQuota } from './quota';
 import { createConfigured, effortOf, engineLabel } from './sessionConfig';
 import { EXECUTION_PROVIDERS } from '../../providers';
@@ -248,7 +248,11 @@ export class RealBackend implements FiligranasBackend {
     if (blockers.length) { persistDrafts(); appActions.pushToast(`Borradores conservados: ${blockers.join(' · ')}`, 'info'); }
     await appActions.selectProject(id);
   }
-  async openSession(sid: string) { appActions.openSessionInWorkbench(sid); }
+  async openSession(sid: string) {
+    const s = appState.sessions[sid];
+    if (!s) throw new Error(`La sesión ${sid} ya no existe.`);
+    appActions.openSessionInWorkbench(sid);
+  }
   async createSession(project: string, title: string) {
     if (project !== appState.activeProject) await this.selectProject(project);
     const made = await createConfigured();
@@ -257,8 +261,16 @@ export class RealBackend implements FiligranasBackend {
   async createThread(parentId: string, engine: string) { await appActions.createSubsession(parentId, engine); }
   async createProject(name: string) { await appActions.createProject(name); }
   externalAttention() {
-    return pendingAttention().map(x => ({ id: 'h4-' + x.id, title: (x.status === 'uncertain' ? 'Reconcilia · ' : 'Aprueba · ') + x.effectLabel, detail: `${x.provider} · ${x.targetKey}`,
-      open: () => controlActions.open(x.status === 'uncertain' ? 'killswitch' : 'aprobaciones', appState.activeProject) }));
+    const owner = attentionProject() ?? appState.activeProject ?? '';
+    const h4 = pendingAttention().map(x => ({ id: 'h4-' + x.id, projectId: owner, title: (x.status === 'uncertain' ? 'Reconcilia · ' : 'Aprueba · ') + x.effectLabel, detail: `${x.provider} · ${x.targetKey}`,
+      open: () => controlActions.open(x.status === 'uncertain' ? 'killswitch' : 'aprobaciones', owner) }));
+    // Índice global mínimo: permisos pendientes de sesiones de proyectos inactivos (los del activo ya salen de sus mensajes).
+    const perms = Object.entries(appState.permissionsBySession).flatMap(([sid, list]) => {
+      const s = appState.sessions[sid];
+      if (!s || s.project === appState.activeProject) return [];
+      return (list ?? []).map(p => ({ id: `perm:${sid}:${p.requestId}`, projectId: s.project, sessionId: sid, title: `Autorizar ${p.toolName}`, detail: `${engineLabel(s.engine)} · ${s.title || s.name || `Sesión #${s.id}`}` }));
+    });
+    return [...h4, ...perms];
   }
   setTheme(t: 'claro' | 'noche') { appActions.setTheme(t === 'claro' ? 'light' : 'dark'); }
   subscribe(fn: (e: LiveEvent) => void) { this.subs.add(fn); return () => { this.subs.delete(fn); }; }
