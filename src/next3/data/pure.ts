@@ -19,6 +19,16 @@ export function partsToDraft(parts: readonly InPart[]): { draft: string; chips: 
   return { draft: out.join(' ').replace(/\s+\n/g, '\n'), chips };
 }
 
+/**
+ * Borrador multimodal por sesión. El texto solo ya vive en el núcleo (`drafts`); aquí se guardan las partes que
+ * llevan adjuntos, que el núcleo no puede conservar. Al cambiar de sesión se guardan las de la que se deja y se
+ * devuelven las de la que se abre (o null si esa solo tiene texto).
+ */
+export function swapKeptParts<P extends { kind: string }>(kept: Map<string, P[]>, from: string | undefined, to: string, current: P[]): P[] | null {
+  if (from) { if (current.some(x => x.kind === 'file')) kept.set(from, current); else kept.delete(from); }
+  return kept.get(to) ?? null;
+}
+
 /** Las tarjetas de recuerdos del lienzo se llaman `c<id>`; cualquier otra es propia del usuario. */
 export const noteOf = (cardId: string) => (/^c\d+$/.test(cardId) ? Number(cardId.slice(1)) : null);
 

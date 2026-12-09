@@ -956,17 +956,19 @@ export const appActions = {
     }
   },
 
-  async createSubsession(parentSid: string, engine = 'claude') {
+  /** Devuelve el id de la subsesión creada o el error; quien delega envía solo a ese id. */
+  async createSubsession(parentSid: string, engine = 'claude'): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
     const numId = Number(parentSid);
-    if (!Number.isFinite(numId)) return;
+    if (!Number.isFinite(numId)) return { ok: false, error: 'Sesión padre no válida' };
     const res = await safeIpc(() => sessions.createSubsession(numId, engine, null, null));
     if (res.ok) {
       await this.refreshSessions();
       this.openSessionInWorkbench(String(res.data.id));
       this.pushToast('Subsesión creada', 'ok');
-    } else {
-      this.pushToast(res.error.message, 'error');
+      return { ok: true, id: String(res.data.id) };
     }
+    this.pushToast(res.error.message, 'error');
+    return { ok: false, error: res.error.message };
   },
 
   async handoffSession(sid: string, targetEngine: string) {

@@ -1,14 +1,12 @@
 // Backend real: proyecta el estado del núcleo (store de src/app sobre IPC Tauri) al contrato
 // del Artifact definitivo. La presentación del Artifact no cambia; sólo cambia la fuente de datos.
 import { createEffect, createRoot, on } from 'solid-js';
-import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, type LogRow, type PullSummary, type DockerView, sessions as ipcSessions, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
+import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, type LogRow, type PullSummary, type DockerView, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
 import { appActions, appState } from '../../app/store';
 import { controlActions, pendingAttention } from '../../app/control/controlStore';
 import { startQuota } from './quota';
-import { createConfigured, effortOf, engineLabel } from './sessionConfig';
+import { createConfigured, engineLabel } from './sessionConfig';
 import { EXECUTION_PROVIDERS } from '../../providers';
-import { EFFORT_MAP } from '../../app/domain/slashCommands';
-import { localMessageId } from '../../localMessages';
 import { queuedRefresh } from '../../queuedRefresh';
 import { registerSwitchGuard, switchBlockers } from '../../continuity';
 import { pendingFiles } from '../../drafts';
@@ -17,6 +15,7 @@ import { persistDrafts } from '../ui/editor';
 registerSwitchGuard(() => { const n = pendingFiles().length; return n ? `${n} archivo${n > 1 ? 's' : ''} sin guardar` : null; });
 import { chatPanes } from '../../chatPanels';
 import { unifiedDiff } from '../../unifiedDiff';
+import { send as sendParts } from './composer';
 import type { World, LiveEvent, FiligranasBackend } from './backend';
 import type { Agent, Busy, Message, Note, NoteKind, Part, Project, Session, Task } from '../types';
 
@@ -228,14 +227,10 @@ export class RealBackend implements FiligranasBackend {
   theme(): 'claro' | 'noche' { return appState.theme === 'light' ? 'claro' : 'noche'; }
   async world() { return buildWorld(); }
   async messages(sid: string) { await appActions.loadSessionHistory(sid); return buildMessages(sid); }
+  /** Mismo pipeline de bloques que el compositor (texto, imágenes y archivos en orden); los hilos no usan comandos de barra. */
   async send(sid: string, parts: Part[]) {
-    const text = parts.map(p => (p.kind === 'text' ? p.text : `[${p.name}]`)).join(' ').trim();
-    appActions.appendTurn(sid, { id: localMessageId(), role: 'user', author: 'Tú', text, timestamp: Date.now() });
-    const num = Number(sid), s = appState.sessions[sid];
-    if (!Number.isFinite(num) || !s) return;
-    appActions.startStream(sid);
-    try { await ipcSessions.send(num, text, EFFORT_MAP[effortOf(sid)] ?? 'medium', null, [], s.engine, null); }
-    catch (err) { appActions.finishStream(sid, false); appActions.setSendError(sid, true); appActions.pushToast(String(err), 'error'); }
+    const noop = () => {};
+    await sendParts(sid, parts.map(p => (p.kind === 'text' ? p : { kind: 'file' as const, name: p.name, ready: p.ready })), { openModel: noop, openPerms: noop, toggleFocus: noop, toggleConsole: noop });
   }
   async respondPermission(messageId: string, allow: boolean, scope: 'once' | 'session' = 'once') {
     const [, sid, ...rest] = messageId.split(':');
@@ -254,7 +249,7 @@ export class RealBackend implements FiligranasBackend {
     const made = await createConfigured();
     if (made && title) await appActions.renameSession(made.sid, title);
   }
-  async createThread(parentId: string, engine: string) { await appActions.createSubsession(parentId, engine); }
+  createThread(parentId: string, engine: string) { return appActions.createSubsession(parentId, engine); }
   async createProject(name: string) { await appActions.createProject(name); }
   externalAttention() {
     return pendingAttention().map(x => ({ id: 'h4-' + x.id, title: (x.status === 'uncertain' ? 'Reconcilia · ' : 'Aprueba · ') + x.effectLabel, detail: `${x.provider} · ${x.targetKey}`,
