@@ -1455,6 +1455,8 @@ export const pr = {
   status: (path: string, session: number | null, number: number) => invoke<PrInfo>('pr_status', { path, session, number }),
 };
 
+export const openExternal = (url: string) => invoke<void>('open_external', { url });
+
 // Gestión completa de Pull Requests, revisiones, checks y logs (sin acoplamiento a HEAD).
 export type CheckRunItem = {
   name: string;
