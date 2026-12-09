@@ -1,9 +1,10 @@
 // Arnés de tests/brainCanvasCarga.test.ts: se ejecuta con --conditions=browser para que Solid ejecute los efectos (autosave).
 import { registerHooks } from 'node:module';
 import { existsSync } from 'node:fs';
+import { relative, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
-const repo = fileURLToPath(new URL('..', import.meta.url)).replace(/\/$/, '');
+const repo = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
 const mem = new Map();
 globalThis.localStorage = { getItem:k=>mem.get(k)??null, setItem:(k,v)=>mem.set(k,v),removeItem:k=>mem.delete(k) };
 globalThis.window = globalThis;
@@ -44,7 +45,7 @@ registerHooks({resolve(spec,ctx,next){
    url=new URL(spec,ctx.parentURL);
    if(!existsSync(fileURLToPath(url)) && existsSync(fileURLToPath(url)+'.ts'))url=new URL(url.href+'.ts');
  }else if(spec.startsWith('file:')) url=new URL(spec);
- if(url){const p=fileURLToPath(url);const key=p.startsWith(repo+'/')?p.slice(repo.length+1):null;if(key&&stubs.has(key))return{url:'data:text/javascript,'+encodeURIComponent(stubs.get(key)),shortCircuit:true};if(p.endsWith('.ts'))return{url:url.href,shortCircuit:true};}
+ if(url){const p=fileURLToPath(url);const rel=relative(repo,p);const key=rel.startsWith('..')?null:rel.split(sep).join('/');if(key&&stubs.has(key))return{url:'data:text/javascript,'+encodeURIComponent(stubs.get(key)),shortCircuit:true};if(p.endsWith('.ts'))return{url:url.href,shortCircuit:true};}
  return next(spec,ctx);
 }});
 fixture.readFails=true; // la carga inicial del propio arnés también falla
