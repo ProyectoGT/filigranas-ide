@@ -50,6 +50,9 @@ export interface FiligranasBackend {
   archiveNote?(noteId: string): Promise<void>;
   referenceNote?(noteId: string): void;
   openFile?(path: string): Promise<void>;
+  /** Acepta (task_save → done) o reintenta (flow_enqueue) una tarea; informa del resultado real. */
+  acceptTask?(id: string): Promise<void>;
+  retryTask?(id: string): Promise<void>;
   larryPropose?(): Promise<void>;
   larryApply?(): Promise<void>;
   containerAction?(id: string, action: string): Promise<void>;

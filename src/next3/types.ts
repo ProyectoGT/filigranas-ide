@@ -31,7 +31,7 @@ export interface Note {
 export interface CanvasCard { id: string; noteId?: string; x: number; y: number; w: number; text?: string; title?: string; tone?: 'text' | 'image' | 'reference' | 'question'; proposed?: boolean; at?: number; kind?: string }
 export interface CanvasEdge { from: string; to: string; label?: string; proposed?: boolean }
 export interface CanvasGroup { id: string; label: string; x: number; y: number; w: number; h: number }
-export interface Task { id: string; title: string; lane: string; start: number; end?: number; state: 'done' | 'running' | 'waiting' | 'blocked' | 'error' | 'idle'; deps: string[]; sessionId?: string; model: string; evidence: { label: string; state: 'ok' | 'bad' | 'idle'; detail: string }[]; instructions: string; tools: string[]; result?: string }
+export interface Task { id: string; title: string; lane: string; start: number; end?: number; state: 'done' | 'running' | 'waiting' | 'blocked' | 'error' | 'idle'; deps: string[]; sessionId?: string; model: string; evidence: { label: string; state: 'ok' | 'bad' | 'idle'; detail: string }[]; instructions: string; tools: string[]; result?: string; phase?: string; criteria?: string; acceptBlock?: string; retryBlock?: string }
 
 export type NodeKind = 'trigger' | 'agent' | 'tool' | 'condition' | 'parallel' | 'human' | 'loop' | 'validate' | 'output';
 export interface FlowNode { id: string; kind: NodeKind; label: string; x: number; y: number; agent?: string; model?: string; instructions?: string; tools?: string[]; context?: string[]; criteria?: string[] }

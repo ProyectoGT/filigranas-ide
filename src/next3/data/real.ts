@@ -2,6 +2,8 @@
 // del Artifact definitivo. La presentación del Artifact no cambia; sólo cambia la fuente de datos.
 import { createEffect, createRoot, on } from 'solid-js';
 import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, type LogRow, type PullSummary, type DockerView, sessions as ipcSessions, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
+import { flowRuntime, tasks as ipcTasks } from '../../ipc';
+import { safeIpc } from '../../app/ipcTyped';
 import { appActions, appState } from '../../app/store';
 import { controlActions, pendingAttention } from '../../app/control/controlStore';
 import { startQuota } from './quota';
@@ -47,6 +49,7 @@ function phase(p: CoreTask['phase']): Task['state'] {
 const ext: { log: LogRow[]; pulls: PullSummary[]; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[] } = { log: [], pulls: [], docker: null, project: '', links: [], layout: null, deploys: [] };
 let freshCanvas = "";
 import { linkPlan, noteOf } from './pure';
+import { aceptarTarea, reintentarTarea, motivoAceptar, motivoReintentar, type AccionesDeps } from './taskActions';
 import { estadoDe, triageVersion, triar } from './triage';
 
 function buildWorld(): World {
@@ -101,7 +104,7 @@ function buildWorld(): World {
     id: 'T-' + t.id, title: t.title, lane: t.sessions[0]?.engine ?? 'tú', start: Math.max(-160, toMin(t.createdAt || t0)),
     end: phase(t.phase) === 'done' ? Math.min(0, toMin(t.updatedAt)) : undefined, state: phase(t.phase),
     deps: (t.waitingFor ?? []).map(d => 'T-' + d), sessionId: t.sessions[0] ? String(t.sessions[0].id) : undefined,
-    model: t.sessions[0]?.engine ?? '', evidence: [], instructions: t.goal || '', tools: [], result: t.criteria || undefined,
+    model: t.sessions[0]?.engine ?? '', evidence: [], instructions: t.goal || '', tools: [], criteria: t.criteria || undefined, phase: t.phase, acceptBlock: motivoAceptar(t) ?? undefined, retryBlock: motivoReintentar(t) ?? undefined,
   }));
   const jd = [...(appState.jevDecisions ?? [])].sort((x, y) => y.createdAt - x.createdAt)[0];
   const review = jd ? { verdict: jd.decisionKind.toUpperCase(), detail: `Jev · ${jd.reason}`, ok: !/rechaz|no_apto|deny|block/i.test(jd.decisionKind + jd.choiceJson) } : undefined;
@@ -113,7 +116,7 @@ function buildWorld(): World {
     checks: [[p.checksPassed, 'correctas', 'ok'], [p.checksFailed, 'con fallo', 'bad'], [p.checksPending, 'pendientes', 'idle']].filter(([n]) => n).map(([n, l, st]) => [`${n} ${l}`, st]) }));
   const containers = (ext.docker as any)?.containers?.map((c: any) => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped',
     cpu: [], mem: 0, memMax: 0, ports: c.ports ?? [], uptime: c.health ?? c.state })) ?? appState.dockerContainers.map(c => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped', cpu: [], mem: 0, memMax: 0, ports: c.ports, uptime: c.health ?? c.state }));
-  const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision ? Array.from({ length: d.revision }, (_, k) => 'r' + (k + 1)) : ['r1'], updated: now, by: '', url: d.url }));
+  const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision ? Array.from({ length: d.revision }, (_, k) => 'r' + (k + 1)) : [], updated: now, by: '', url: d.url }));
   // Releases: etiquetas del historial (git log). Despliegues: enlaces Coolify del proyecto y su último despliegue.
   const releases = ext.log.flatMap(l => (l.refs.match(/tag: ([^,)]+)/g) ?? []).map(t => ({ v: t.slice(5).trim(), notes: l.subject, state: ext.log.indexOf(l) < ahead ? 'local' : 'publicada', at: Date.parse(l.date) || now, sha: l.hash.slice(0, 7) })));
   const deploys = ext.deploys.map(d => ({ id: d.link.id, env: d.link.environment, app: d.link.appId, url: d.link.ingressHost || d.link.endpointUrl, policy: d.link.deployPolicy ?? 'manual',
@@ -127,6 +130,14 @@ function buildWorld(): World {
     services: appState.localServices.map(x => ({ id: x.id, name: x.name, state: x.state, port: x.port })),
   } as unknown as World;
 }
+
+const taskDeps = (): AccionesDeps => ({
+  save: (p, i) => safeIpc(() => ipcTasks.save(p, i)),
+  enqueue: (p, s, prompt) => safeIpc(() => flowRuntime.enqueue(p, s, prompt)),
+  runs: (p, t) => safeIpc(() => ipcTasks.runs(p, t)),
+  refresh: () => appActions.refreshTasks(),
+  notify: (m, k) => appActions.pushToast(m, k),
+});
 
 function buildMessages(sid: string): Message[] {
   const out: Message[] = (appState.turnsBySession[sid] ?? []).map((t, i) => ({
@@ -219,6 +230,8 @@ export class RealBackend implements FiligranasBackend {
   }
   async openDiff(path: string) { await appActions.openFileDiff(path); }
   async openFile(path: string) { await appActions.openFileInEditor(path); }
+  async acceptTask(id: string) { const t = appState.tasks.find(x => 'T-' + x.id === id); if (t && appState.activeProject) await aceptarTarea(taskDeps(), appState.activeProject, t); }
+  async retryTask(id: string) { const t = appState.tasks.find(x => 'T-' + x.id === id); if (t && appState.activeProject) await reintentarTarea(taskDeps(), appState.activeProject, t); }
   async larryPropose() { await appActions.proposeLarryCommits(); }
   async larryApply() { await appActions.applyLarryCommits(); }
   async containerAction(id: string, action: string) { if (appState.activeProject) await ipcDocker.action(appState.activeProject, id, action as any); await this.refreshExternal(appState.activeProject!); }
