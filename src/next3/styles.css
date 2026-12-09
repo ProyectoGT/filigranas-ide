@@ -535,7 +535,7 @@ kbd { font-size: 11px; color: var(--ink3); }
 .pr { padding: 14px 16px; border-radius: 13px; background: var(--raise); box-shadow: var(--shadow); }
 .pr header { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; } .pr header b { font-weight: 500; } .pr header code { margin-left: auto; font-size: 11.5px; }
 .prstate { font-size: 11.5px; padding: 1px 8px; border-radius: 99px; background: var(--tint); color: var(--ink2); }
-.prstate.open { background: var(--ok-bg); color: var(--ok); } .prstate.merged { background: color-mix(in srgb, var(--acc2) 14%, transparent); color: var(--acc2); }
+.prstate.open { background: var(--ok-bg); color: var(--ok); } .prstate.closed { background: var(--bad-bg, var(--tint)); color: var(--bad, var(--ink2)); } .prstate.merged { background: color-mix(in srgb, var(--acc2) 14%, transparent); color: var(--acc2); }
 .checks-row { display: flex; gap: 14px; margin-top: 10px; flex-wrap: wrap; }
 .chk { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink2); } .chk i { width: 8px; height: 8px; border-radius: 50%; background: var(--ink3); opacity: .4; }
 .chk.ok i { background: var(--ok); opacity: 1; } .chk.bad i { background: var(--bad); opacity: 1; } .chk.bad { color: var(--bad); }

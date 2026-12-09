@@ -34,7 +34,9 @@ const stubs = new Map([
  };
  export const dockerContainers={list:async(p)=>({status:'ok',message:null,engine:'docker',composeFiles:[],compose:[{id:'container-'+p,name:'container-'+p,image:'test',state:'running',ports:[],health:null,service:null}],linked:[],unlinked:[],images:[],stats:{}})};
  export const git={log:async(p)=>[{hash:p.repeat(40),subject:'commit-'+p,author:'author-'+p,date:'2026-12-09',refs:''}]};
- export const githubPr={listRepo:async(p)=>({pulls:[{number:p==='A'?101:201,title:'PR-'+p,branch:'same-branch',url:'https://example.test/'+p,state:'OPEN',isDraft:false,checksPassed:0,checksFailed:0,checksPending:0}]})};
+ export const githubPr={listRepo:async(p)=>({authenticated:true,error:null,pulls:[{number:p==='A'?101:201,title:'PR-'+p,branch:'same-branch',url:'https://example.test/'+p,state:'OPEN',isDraft:false,checksPassed:0,checksFailed:0,checksPending:0}]})};
+ export const pr={};
+ export const cancelReview=async()=>{};
  export const sessions={};
  export const coolify={listLinks:async()=>[]};
  `]
