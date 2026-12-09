@@ -1,0 +1,72 @@
+# Registro de recuperación (auditoría del 9-12-2026)
+
+Registro único de la recuperación: hallazgo → causa/estado → issue → PR/commit → prueba → resultado → pendiente.
+No sustituye al plan maestro ni a `docs/aceptacion-v1.md`; enlaza a ellos. Seguimiento en GitHub: #171 (correcciones),
+#172 (validación nativa), #173 (integraciones), #174 (Jev y gates), #175 (H5 y distribución), #176 (identidad), #170 (aceptación global).
+
+**Estados:** por contrastar · reproducido · corregido en rama · integrado · verificado · bloqueado · aceptado.
+«Verificado» indica la clase de prueba (Rust, controlada, nativa, externa). Nada figura como aceptado sin el recorrido nativo
+sobre un binario identificado.
+
+## Baseline
+
+| Campo | Valor |
+|---|---|
+| SHA auditado | `65b216eab024120d3fe0f7c21f93afc7ad7820a4` |
+| `main` al empezar (9-12-2026, 23:00) | `0f36471` (#178: `c036ffc`, B-01 para perfiles v8 Dokploy) |
+| Releases publicadas | 0.2.70 (SQLite v2, Dokploy) · 0.2.71–0.2.78 (v3, Dokploy) · 0.2.79 (`490e10d`, v8, Coolify, anterior a #168) |
+| Equipo de verificación | macOS 27.2.1 arm64 |
+| Toolchain | rustc/cargo 1.100.0 · Node 26.14.0 · pnpm 11.13.1 · SQLite CLI 3.54.0 · Python 3.15.2 |
+| CLIs de proveedor (sin actualizar durante las comparaciones) | Claude Code 2.1.339 · codex-cli 0.174.0 |
+| Paquete de la auditoría | `Filigranas_Evidencias_y_Ejecucion_2026-12-09.zip` (29 entradas FE/B/V/IN/O, probes y logs) |
+
+**Perfiles.** Desarrollo (`pnpm app`) y aplicación instalada comparten el identificador `com.filigranas.ide` y, por tanto,
+el perfil de `~/Library/Application Support/com.filigranas.ide`. Ninguna prueba de esta recuperación abre ese perfil: las
+migraciones se prueban con fixtures en directorios temporales; los recorridos nativos se ejecutarán con `HOME` aislado y
+credenciales sintéticas. Separar el perfil de desarrollo del de uso diario sigue pendiente en #171.
+
+## Perfiles históricos reales
+
+`src-tauri/tests/fixtures/perfiles-historicos/` contiene perfiles generados por el `db::open` **de cada revisión antigua**
+(`scripts/recuperacion/generar-perfil-historico.sh`), no por el esquema actual con columnas eliminadas (B-04). Datos sintéticos
+en `scripts/recuperacion/datos-sinteticos-perfil*.sql`.
+
+| Fixture | Revisión | SQLite | SHA-256 |
+|---|---|---|---|
+| `v0.2.78-dev.0-v3-dokploy.sql` | release 0.2.78 (`39f37c2`) | v3 | `8a0ae267460060c1fae3df6caf67cbcbc5fad78277ccae660d9cc67efe1317bd` |
+| `f75ece5-v8-dokploy.sql` | `f75ece5` (v8 de desarrollo con Dokploy) | v8 | `da7ad9879721cbc6f20fb419b1aea14b1e486746a60efb0982c979f2e9dd5daa` |
+| `v0.2.79-dev.0-v8-coolify.sql` | release 0.2.79 (`490e10d`) | v8 | `3ef3d574e15499a0cf59a5dfa85e86f6d5dc6ca2ce68195c29664d208295ef17` |
+
+Pendiente: perfiles de 0.2.70 (v2) y anteriores a la ruta `src-tauri/src/db.rs` actual.
+
+## Hallazgos
+
+| ID | Prio | Estado | Issue | PR / commit | Prueba y resultado | Pendiente |
+|---|---|---|---|---|---|---|
+| B-01 | P0 | integrado · verificado (Rust) | #171 | #178 `c036ffc` | `historical_profiles_upgrade_preserving_rows_cloudflare_writer_and_backup`: v3 y v8 Dokploy reales abren, conservan todas las filas, crean una copia y la restauran | Arranque nativo con copia de perfil (#172/#175) |
+| B-02 | P1 | reproducido · corregido en rama | #171 | rama `sesion/recuperacion-migraciones` | Antes: `CHECK constraint failed` al escribir `coolify_delegated` en v3 real. Después: CHECK ampliado sin mover filas; `dokploy_delegated` se conserva y sigue bloqueando la escritura directa; planes DNS intactos; fallo intermedio revierte todo | Revisión e integración |
+| B-02b | P2 | corregido en rama | #171 | rama `sesion/recuperacion-migraciones` | `dokploy_era_tokens_are_found_and_kept_under_dokploy_namespace`: claves Dokploy al llavero `dokploy/…`, nunca como Coolify | Integración |
+| B-03 | P1 | por contrastar | #173 | — | — | Adaptador fiel a una versión fijada de Coolify |
+| B-04 | P1 val. | en curso | #171/#173 | rama `sesion/recuperacion-migraciones` | Fixtures de migración independientes (arriba) | Fixtures HTTP independientes (B-03) |
+| B-05 | P2 | por contrastar | #173 | — | — | — |
+| B-06 | P1 | por contrastar | #171 | — | — | — |
+| B-07 | P2 cond. | por contrastar | #174 | — | — | — |
+| FE-01 | P1 | por contrastar | #171 | — | — | — |
+| FE-02 | P1 | por contrastar | #171 | — | — | — |
+| FE-03 | P1 | por contrastar | #171 | — | — | — |
+| FE-04 | P1 | por contrastar | #171 | — | — | — |
+| FE-05 | P1 | por contrastar | #171 | — | — | — |
+| FE-06…FE-14 | P2 | por contrastar | #171/#172 | — | — | — |
+| V-01 | P1 val. | por contrastar | #171 | — | — | Efectos Solid en condiciones cliente |
+| V-02 | P1 val. | por contrastar | #172 | — | — | Harness con controles visibles |
+| IN-01 | P1 acept. | por contrastar | #173 | — | — | — |
+| O-01 | P2 | por contrastar | #171 | — | — | — |
+| O-02 | P2 | riesgo no medido | #171 | — | — | Medir antes de afirmar fuga |
+| O-03 | P1 acept. | abierto | #175/#170 | — | — | Candidata posterior a #168 |
+| O-04 | P2 | abierto | #174 | — | — | Equivalencia y plantillas ligadas a SHA |
+
+## Decisiones pendientes de los responsables
+
+- Linux: #170 pide instaladores; #175 lo deja en evaluación.
+- Significado de «1.0»: la cadena de release valida `0.2.*`.
+- Nombre (Ravel, Jazari, mOma): #176. No bloquea las correcciones.
