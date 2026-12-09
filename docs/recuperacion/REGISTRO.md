@@ -56,7 +56,7 @@ Pendiente: perfiles de 0.2.70 (v2) y anteriores a la ruta `src-tauri/src/db.rs` 
 | B-04 | P1 val. | en curso | #171/#173 | #179 | Fixtures de migración independientes (arriba) | Fixtures HTTP independientes (B-03) |
 | B-05 | P2 | por contrastar | #173 | — | — | — |
 | B-06 | P1 | reproducido · corregido en rama | #171 | #180 | `paused_items_keep_no_capacity_and_survive_restart_and_provider_close`: antes, un pausado cuenta como activo; después, cupo 0, pausa conservada tras cierre de proveedor y reinicio, reanudar reclama la misma fila | Ensayo nativo pausa → cerrar → reabrir → reanudar |
-| B-07 | P2 cond. | por contrastar | #174 | — | — | — |
+| B-07 | P2 cond. | contrastado en HEAD (`jev/orquestacion.rs:260` pasa `tokens_t2_encargo: 0`) | #174 | — | — | Definir la identidad de «encargo» para el consumo acumulado antes de certificar T2 |
 | FE-01 | P1 | reproducido · corregido en rama | #171 | #182 | Arnés con `RealBackend`/`createApp` reales en condiciones cliente: antes escribe un lienzo vacío tras una lectura fallida; después cero escrituras y A→B→A sin duplicar tarjetas libres (defecto adicional corregido) | Autosave reescribe una vez el documento recién hidratado (idéntico); nativo |
 | FE-02 | P1 | reproducido · corregido en rama | #171 | #183 | `tests/terminalContext.test.ts`: 0/5 antes, 5/5 después (A→B→A mismo host sin cerrar PTY, retain por contexto, worktree de sesión, cwd visible, input al PTY correcto) | PTY nativo; colección por sesión (decisión de producto) |
 | FE-03 | P1 | reproducido · corregido en rama | #171 | #181 | `tests/editor-conflicto.test.ts`: 6/8 fallan antes, 8/8 después (Guardar, Guardar y cerrar, buffer limpio, navegación, recuperación) | Nativo; sin acción «Sobrescribir» |
@@ -65,16 +65,23 @@ Pendiente: perfiles de 0.2.70 (v2) y anteriores a la ruta `src-tauri/src/db.rs` 
 | FE-12 | P2 | corregido en rama | #171 | #182 | `confirmarNota`: la provisional se conserva si falla y un reintento no duplica | Nativo |
 | FE-06 | P2 | reproducido · corregido en rama | #171/#172 | #184 | Mismo payload de bloques en chat e hilo; partes con adjuntos por sesión | Persistencia del borrador multimodal tras reinicio |
 | FE-13 | P2 | corregido en rama | #171 | #185 | DTO `DockerView` real; estados leyendo/error/no disponible/vacío; aviso tras IPC | Docker real |
-| FE-07…FE-11, FE-14 | P2 | por contrastar | #171/#172 | — | — | — |
+| FE-07 | P2 | corregido en rama | #171 | #188 | Aceptar → `task_save` done; Reintentar → `flow_enqueue` del último prompt; éxito tras IPC y refresco (10 casos) | Nativo; Aceptar aparece en verificación |
+| FE-08 | P2 | corregido en rama | #171/#173 | #189 (apilada sobre #185) | Revisión → confirmación por SHA → publicación una vez; cerrada ≠ fusionada; fallo de lectura ≠ sin PR (6 tests) | GitHub real; merge sin conectar (decisión de alcance) |
+| FE-09 | P2 | corregido en rama | #171 | #188 | Sin demo ni versión/fecha inventadas en modo real | Conectar artifacts H4 |
+| FE-10 | P2 | corregido en rama | #171 | #187 (apilada sobre #184) | Inserción única en el compositor montado de la sesión, nunca en otra (4 tests) | Test de montaje real del Composer |
+| FE-11 | P2 | corregido en rama | #171 | #186 | Aviso de otro proyecto visible con su dueño; navegación cambia primero de proyecto | Índice H4 global |
+| FE-14 | P2 | corregido en rama | #171/#173 | #186 | URL completa conservada; allowlist por origen intacta; evidencia del runtime | Chromium real; imagen de captura |
 | V-01 | P1 val. | por contrastar | #171 | — | — | Efectos Solid en condiciones cliente |
 | V-02 | P1 val. | por contrastar | #172 | — | — | Harness con controles visibles |
 | IN-01 | P1 acept. | por contrastar | #173 | — | — | — |
-| O-01 | P2 | por contrastar | #171 | — | — | — |
+| O-01 | P2 | corregido en rama | #171 | #188 | Seguridad: comprobando / error / pendientes / validado | Nativo |
 | O-02 | P2 | riesgo no medido | #171 | — | — | Medir antes de afirmar fuga |
 | O-03 | P1 acept. | abierto | #175/#170 | — | — | Candidata posterior a #168 |
 | O-04 | P2 | abierto | #174 | — | — | Equivalencia y plantillas ligadas a SHA |
 
 ## Decisiones pendientes de los responsables
+
+- Diseño aprobado: falta recibir la referencia para revisar contra ella las vistas tocadas (Flow, Studio, Seguridad, Entrega, Browser QA).
 
 - Linux: #170 pide instaladores; #175 lo deja en evaluación.
 - Significado de «1.0»: la cadena de release valida `0.2.*`.
