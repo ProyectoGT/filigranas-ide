@@ -8,6 +8,9 @@ import { safeText } from '../sanitize.ts';
  * y contenedor imperativo con identidad DOM estable para `xterm.js` y Monaco.
  */
 
+/** Acción de un agente (leer, editar, ejecutar…) asociada a su turno. */
+export type TurnTool = { id: string; kind: 'read' | 'edit' | 'run' | 'search' | 'browse'; label: string; detail?: string; status: 'ok' | 'running' | 'failed' };
+
 export type StreamTurnItem = {
   id: string;
   role: 'user' | 'agent' | 'system';
@@ -15,6 +18,7 @@ export type StreamTurnItem = {
   text: string;
   code?: string;
   timestamp?: number;
+  tools?: TurnTool[];
 };
 
 function stripInlineTags(htmlLike: string): string {
