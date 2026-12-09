@@ -86,6 +86,7 @@ export const EFFORT_MAP: Record<string, string> = {
   Bajo: 'low',
   Medio: 'medium',
   Alto: 'high',
+  'Muy alto': 'xhigh',
   Máximo: 'max',
 };
 

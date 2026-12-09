@@ -10,7 +10,11 @@ const keep = (k: string, v: unknown) => { try { localStorage.setItem('fn3.' + k,
 /** Transición de vista nativa cuando existe (WebKit 18+, Chromium); si no, cambio directo. */
 export function vt(fn: () => void) {
   const d = typeof document !== 'undefined' ? (document as any) : null;
-  if (d?.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches && !d.documentElement.classList.contains('calm')) d.startViewTransition(fn);
+  if (d?.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches && !d.documentElement.classList.contains('calm')) {
+    // Cambiar de tamaño o de tema durante la transición la cancela: no es un error.
+    const t = d.startViewTransition(fn);
+    for (const k of ['ready', 'finished', 'updateCallbackDone']) t[k]?.catch?.(() => {});
+  }
   else fn();
 }
 
@@ -41,7 +45,7 @@ export function createApp(api: FiligranasBackend) {
     const [palette, setPalette] = createSignal(false);
     const [toasts, setToasts] = createStore<Toast[]>([]);
     const [now, setNow] = createSignal(0);
-    const [modes, setModes] = createStore({ task: 'T-15', flowView: 'flujo' as 'flujo' | 'lista' | 'spec', settings: 'modelos', studio: 'a1', entrega: 'cambios', container: 'k1', card: '' });
+    const [modes, setModes] = createStore({ task: 'T-15', flowView: 'flujo' as 'flujo' | 'lista' | 'spec', settings: 'modelos', observar: 'pulso', studio: 'a1', entrega: 'cambios', container: 'k1', card: '' });
 
     const project = createMemo(() => w.projects?.find(p => p.id === projectId()));
     const tool = () => ui[projectId()]?.tool ?? null;
@@ -54,11 +58,11 @@ export function createApp(api: FiligranasBackend) {
     const attention = createMemo(() => {
       const out: { id: string; sessionId: string; projectId: string; kind: 'permission' | 'error' | 'decision' | 'proposal'; title: string; detail: string }[] = [];
       for (const [sid, list] of Object.entries(msgs)) for (const m of list) if (m.permission?.status === 'pending') {
-        const s = w.sessions.find(x => x.id === sid)!;
+        const s = w.sessions.find(x => x.id === sid); if (!s) continue;
         out.push({ id: m.id, sessionId: sid, projectId: s.projectId, kind: 'permission', title: m.permission.action, detail: `${m.author} · ${s.title}` });
       }
       for (const s of w.sessions ?? []) {
-        if (s.state === 'error') out.push({ id: s.id, sessionId: s.id, projectId: s.projectId, kind: 'error', title: s.title, detail: `${s.agent} · CI fallido` });
+        if (s.state === 'error') out.push({ id: s.id, sessionId: s.id, projectId: s.projectId, kind: 'error', title: s.title, detail: real ? 'El último envío falló' : `${s.agent} · CI fallido` });
         if (s.state === 'waiting' && s.parentId) out.push({ id: s.id, sessionId: s.id, projectId: s.projectId, kind: 'decision', title: s.title, detail: `${s.agent} espera una decisión` });
       }
       for (const x of api.externalAttention?.() ?? []) out.push({ id: x.id, sessionId: '', projectId: projectId(), kind: 'decision', title: x.title, detail: x.detail, open: x.open } as any);
@@ -85,7 +89,8 @@ export function createApp(api: FiligranasBackend) {
     async function boot() {
       setW(await api.world());
       ensureUi(projectId());
-      await Promise.all(w.sessions.map(s => load(s.id)));
+      // En modo real cada conversación se carga al abrirla: no se arranca un proceso por sesión.
+      if (!real) await Promise.all(w.sessions.map(s => load(s.id)));
       setReady(true);
       api.subscribe(e => {
         if (e.type === 'stream') {
@@ -137,7 +142,7 @@ export function createApp(api: FiligranasBackend) {
     function openSession(sid: string) {
       if (real) void api.openSession!(sid);
       const s = w.sessions.find(x => x.id === sid); if (!s) return;
-      load(sid);
+      if (!real) load(sid);
       vt(() => batch(() => {
         setProjectId(s.projectId);
         setUi(s.projectId, 'session', sid);
@@ -147,7 +152,7 @@ export function createApp(api: FiligranasBackend) {
     }
     function openTool(t: ToolId | null) {
       vt(() => batch(() => {
-        if (t && tool() === t) t = null;
+        if (t && tool() === t && !home()) t = null;
         setUi(projectId(), 'tool', t);
         if (t) setHome(false);
         if (!t) setExpanded(false);
@@ -190,8 +195,8 @@ export function createApp(api: FiligranasBackend) {
     }
     async function respond(messageId: string, allow: boolean, scope: 'once' | 'session' = 'once') {
       await api.respondPermission(messageId, allow, scope);
+      if (real) return; // El núcleo retira la tarjeta y avisa del resultado.
       for (const sid of Object.keys(msgs)) setMsgs(sid, m => m.id === messageId, 'permission', 'status', allow ? 'allowed' : 'denied');
-      if (real) { toast({ tone: allow ? 'ok' : 'warn', title: allow ? 'Permiso concedido' : 'Permiso denegado' }); return; }
       if (allow) batch(() => {
         setW('sessions', s => s.id === 's1', 'state', 'running');
         setW('agents', a => a.id === 'rahul', produce(a => { a.state = 'running'; a.task = 'Ejecuta migración 0042'; }));
@@ -200,10 +205,6 @@ export function createApp(api: FiligranasBackend) {
       toast({ tone: allow ? 'ok' : 'warn', title: allow ? 'Permiso concedido' : 'Permiso denegado', detail: 'Ejecutar migración 0042 · sólo filigranas-ide',
         action: { label: 'Deshacer', run: () => { for (const sid of Object.keys(msgs)) setMsgs(sid, m => m.id === messageId, 'permission', 'status', 'pending'); setW('tasks', t => t.id === 'T-15', 'state', 'blocked'); } } });
     }
-    // Modelo y esfuerzo de sesión: en modo real los fija el núcleo (sesión .setOption).
-    const EFFORT: Record<string, string> = { bajo: 'Bajo', medio: 'Medio', alto: 'Alto', max: 'Máximo' };
-    const pickModel = real ? (sid: string, m: string) => { setW('sessions', s => s.id === sid, 'model', m); api.setSessionModel?.(sid, m); } : undefined;
-    const pickEffort = real ? (sid: string, e: string) => { setW('sessions', s => s.id === sid, 'effort' as any, e); api.setSessionEffort?.(sid, EFFORT[e] ?? 'Medio'); } : undefined;
     function setNote(id: string, patch: Partial<Note>) { setW('notes', n => n.id === id, patch); }
     function addNote(n: Note) { if (real) { void api.saveNote?.(n.title, n.body, n.kind); return; } setW('notes', l => [n, ...l]); }
 
@@ -213,7 +214,7 @@ export function createApp(api: FiligranasBackend) {
 
     return { w, setW, ready, msgs, streams, ui, projectId, project, tool, sessionId, session, parent, children, messages, attention, now,
       home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
-      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, send, respond, setNote, addNote, pickModel, pickEffort };
+      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, send, respond, setNote, addNote };
   });
 }
 export type App = ReturnType<typeof createApp>;

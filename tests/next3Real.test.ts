@@ -89,7 +89,8 @@ test('continuidad Next 3: streaming, permisos pendientes y remontaje de sesión 
     },
     async messages(sid: string) { return sid === 's1' ? [...history] : []; },
     subscribe(fn: (e: any) => void) { emit = fn; return () => { emit = null; }; },
-    async openSession() {},
+    // En modo real, abrir una sesión hace que el núcleo reenvíe su historial.
+    async openSession(sid: string) { emit?.({ type: 'messages', sessionId: sid, streaming: false, messages: [...history] }); },
   };
 
   const app = createApp(fakeBackend);
@@ -128,11 +129,9 @@ test('continuidad Next 3: streaming, permisos pendientes y remontaje de sesión 
     type: 'messages',
     sessionId: 's1',
     streaming: false,
-    messages: [
-      ...history,
-      { id: 'a2', sessionId: 's1', role: 'agent', author: 'Claude', at: 4, text: 'listo' },
-    ],
+    messages: [...history, { id: 'a2', sessionId: 's1', role: 'agent', author: 'Claude', at: 4, text: 'listo' }],
   });
+  history.push({ id: 'a2', sessionId: 's1', role: 'agent', author: 'Claude', at: 4, text: 'listo' } as any);
   app.goHome();
   app.openSession('s1');
   assert.equal(app.messages().length, 2);

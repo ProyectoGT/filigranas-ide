@@ -44,7 +44,8 @@ export function slashItems(sid: string, query: string, hooks: SlashHooks): Slash
 export function stop(sid: string) {
   const num = Number(sid);
   if (Number.isFinite(num)) void ipcSessions.interrupt(num).catch((e) => appActions.pushToast(String(e), 'error'));
-  appActions.finishStream(sid);
+  // La cola queda en espera: detener no debe lanzar el siguiente mensaje.
+  appActions.finishStream(sid, false);
 }
 
 /**
@@ -87,7 +88,7 @@ export async function send(sid: string, parts: readonly InPart[], hooks: SlashHo
       try {
         await ipcSessions.send(num, text, effort, null, attachments, appState.sessions[target]?.engine ?? 'claude', blocks.length ? blocks : null);
         return { ok: true };
-      } catch (e) { appActions.finishStream(target); appActions.removeTurn(target, local); return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
+      } catch (e) { appActions.finishStream(target, false); appActions.removeTurn(target, local); return { ok: false, error: e instanceof Error ? e.message : String(e) }; }
     },
     onToast: (m) => appActions.pushToast(m, 'warn'),
   });

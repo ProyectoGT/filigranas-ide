@@ -64,7 +64,7 @@ function RealArchivos(p: { app: App }) {
   return <div class="tool files"><ul><Tree list={appState.workspaceFiles} depth={0} /></ul>
     <div class="code-wrap">
       <Show when={appState.openFile} fallback={<pre class="code quiet">Elige un archivo del árbol.</pre>}>
-        <header class="code-head"><span class="mono">{path().replace(appState.activeProject ?? '', '').replace(/^\//, '')}</span><Show when={isDirty()}><span class="tag">sin guardar</span></Show><span class="grow" />
+        <header class="code-head"><span class="mono">{path().replace(appState.activeProject ?? '', '').replace(/^[\\/]+/, '')}</span><Show when={isDirty()}><span class="tag">sin guardar</span></Show><span class="grow" />
           <button class="btn quiet sm" classList={{ on: mode() === 'diff' }} onClick={() => void showDiff()}>{mode() === 'diff' ? 'Editar' : 'Cambios'}</button>
           <Show when={isDirty()}><button class="btn quiet sm" onClick={() => { ed.discard(path()); setRecovered(null); setRev(r => r + 1); handle?.show(path()); }}>Descartar</button><button class="btn solid sm" onClick={() => void save()}>Guardar</button></Show></header>
         <Show when={recovered()}>{r => <div class="callout settled editor-callout" classList={{ bad: r().conflict }}><Icon name="alert" size={16} /><div><strong>Borrador recuperado</strong><span>{r().conflict ? 'El archivo cambió en disco desde que guardaste el borrador. Revisa antes de guardar.' : 'Tenías cambios sin guardar en este archivo.'}</span></div></div>}</Show>

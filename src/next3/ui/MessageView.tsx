@@ -1,9 +1,21 @@
-import { For, Show, createSignal } from 'solid-js';
+import { For, Show, createMemo, createSignal } from 'solid-js';
+import { htmlDePartes, partesDeMarkdown } from '../../nucleo/markdown';
+import { appActions } from '../../app/store';
+import { openExternal } from '../../ipc';
 import type { Message, Part, Session } from '../types';
 import { Icon } from './Icon';
 
 export function Rich(p: { text: string }) {
   return <>{p.text.split(/(`[^`]+`)/).map(s => s.startsWith('`') ? <code>{s.slice(1, -1)}</code> : s)}</>;
+}
+
+/** Respuesta del agente en Markdown. `partesDeMarkdown` escapa el HTML del mensaje; aquí sólo se pinta su salida. */
+function Markdown(p: { text: string }) {
+  const html = createMemo(() => htmlDePartes(partesDeMarkdown(p.text)));
+  return <div class="md" innerHTML={html()} onClick={e => {
+    const link = (e.target as HTMLElement).closest<HTMLAnchorElement>('a[data-externo]'); if (!link) return;
+    e.preventDefault(); void openExternal(link.href).catch(err => appActions.pushToast(String(err), 'error'));
+  }} />;
 }
 
 export function FileTile(p: { part: Extract<Part, { kind: 'file' }>; onRemove?: () => void }) {
@@ -54,7 +66,7 @@ export function MessageView(p: { m: Message; onPermission: (allow: boolean, scop
           <Show when={m().brainRef}><button class="brain-ref" onClick={() => p.onBrain?.(m().brainRef!)} title="Guardado en Brain"><Icon name="graph" size={13} />Brain</button></Show>
         </header>
       </Show>
-      <Show when={m().parts} fallback={<div class="msg-body"><Rich text={m().text} /><Show when={p.streaming}><span class="caret" /></Show></div>}>
+      <Show when={m().parts} fallback={<Show when={m().text || p.streaming}><div class="msg-body"><Show when={m().role !== 'user'} fallback={<Rich text={m().text} />}><Markdown text={m().text} /></Show><Show when={p.streaming}><span class="caret" /></Show></div></Show>}>
         <div class="msg-body parts">
           <For each={m().parts}>{part => part.kind === 'text' ? <span>{part.text} </span> : <FileTile part={part} />}</For>
         </div>

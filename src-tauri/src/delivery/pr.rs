@@ -685,6 +685,16 @@ pub fn open_pr_url(url: String) -> CmdResult<()> {
     open_browser(&url)
 }
 
+/// Abre en el navegador un enlace web pulsado en la conversación.
+#[tauri::command]
+pub fn open_external(url: String) -> CmdResult<()> {
+    let web = url.starts_with("https://") || url.starts_with("http://");
+    if !web || url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"') {
+        return Err("solo se abren enlaces web".into());
+    }
+    open_browser(&url)
+}
+
 pub(crate) fn open_browser(url: &str) -> CmdResult<()> {
     #[cfg(target_os = "macos")]
     let status = crate::cli::command("open").arg(url).status();

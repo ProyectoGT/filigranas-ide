@@ -9,7 +9,7 @@ import { Mark } from './Sidebar';
 import { SpecView } from './Spec';
 
 const LANES: [string, string][] = [['pep', 'Pep'], ['steve', 'Steve'], ['luisito', 'Luisito'], ['rahul', 'Rahul'], ['dani', 'Dani'], ['jev', 'Jev'], ['larry', 'Larry']];
-const T_MIN = -160, T_MAX = 40, LANE_H = 44, LABEL_W = 150, TOP = 34;
+const T_MIN = -160, T_MAX = 40, LANE_H = 44, ROW_H = 34, LABEL_W = 150, TOP = 34;
 const ST: Record<Task['state'], string> = { done: 'cerrada', running: 'en marcha', waiting: 'te espera', blocked: 'bloqueada', error: 'error', idle: 'pendiente' };
 const hhmm = (min: number) => new Date(Date.now() + min * 6e4).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
 
@@ -18,14 +18,30 @@ export function Flow(p: { app: App }) {
   const [scale, setScale] = createSignal<number | 'fit'>('fit');
   const [W, setW] = createSignal(900);
   let box!: HTMLDivElement;
-  const tasks = createMemo(() => a.w.tasks.filter(t => (a.w.sessions.find(s => s.id === t.sessionId)?.projectId ?? 'fil') === a.projectId()));
-  const lanes = createMemo((): [string, string][] => a.real ? [...new Set(tasks().map(t => t.lane))].map(l => [l, a.w.agents.find(g => g.id === l)?.name ?? l]) : LANES.filter(([id]) => tasks().some(t => t.lane === id)));
-  const ppm = () => (scale() === 'fit' ? Math.max(2.4, (W() - LABEL_W - 30) / (T_MAX - T_MIN)) : (scale() as number) * 5);
+  const tasks = createMemo(() => a.w.tasks.filter(t => a.real || (a.w.sessions.find(s => s.id === t.sessionId)?.projectId ?? 'fil') === a.projectId()));
+  const lanes = createMemo((): [string, string][] => a.real ? [...new Set(tasks().map(t => t.lane))].map(l => [l, a.w.agents.find(g => g.id === l)?.name ?? 'Sin asignar']) : LANES.filter(([id]) => tasks().some(t => t.lane === id)));
+  const ppm = () => (scale() === 'fit' ? Math.max(1.2, (W() - LABEL_W - 30) / (T_MAX - T_MIN)) : (scale() as number) * 5);
   const x = (min: number) => LABEL_W + (min - T_MIN) * ppm();
   const nowMin = () => a.now() * (2.5 / 60);
   const end = (t: Task) => t.end ?? (t.state === 'running' || t.state === 'blocked' || t.state === 'waiting' ? nowMin() : t.start + 12);
-  const laneY = (lane: string) => TOP + LANE_H * (1 + lanes().findIndex(l => l[0] === lane)) + LANE_H / 2;
-  const gitY = () => TOP + LANE_H * (lanes().length + 1) + 34;
+  // Las tareas de un carril que coinciden en el tiempo se reparten en filas para que no se pisen.
+  const rows = createMemo(() => {
+    const row = new Map<string, number>(), count = new Map<string, number>();
+    for (const [lane] of lanes()) {
+      const until: number[] = [];
+      for (const t of tasks().filter(z => z.lane === lane).sort((m, n) => m.start - n.start)) {
+        let r = until.findIndex(u => u <= x(t.start)); if (r < 0) r = until.length;
+        until[r] = Math.max(x(end(t)), x(t.start) + (t.id.length + t.title.length) * 6.4) + 12;
+        row.set(t.id, r);
+      }
+      count.set(lane, Math.max(1, until.length));
+    }
+    return { row, count };
+  });
+  const lanesH = (n: number) => lanes().slice(0, n).reduce((h, [l]) => h + LANE_H + (rows().count.get(l)! - 1) * ROW_H, 0);
+  const laneY = (lane: string) => TOP + LANE_H + lanesH(lanes().findIndex(l => l[0] === lane)) + LANE_H / 2;
+  const taskY = (t: Task) => laneY(t.lane) + (rows().row.get(t.id) ?? 0) * ROW_H;
+  const gitY = () => TOP + LANE_H + lanesH(lanes().length) + 34;
   const sel = () => a.w.tasks.find(t => t.id === a.modes.task) ?? tasks()[0];
   const agent = (lane: string) => a.w.agents.find(g => g.id === lane);
   const count = (s: Task['state'][]) => tasks().filter(t => s.includes(t.state)).length;
@@ -33,14 +49,13 @@ export function Flow(p: { app: App }) {
   onMount(() => { if (!box) return; const ro = new ResizeObserver(() => setW(box.clientWidth)); ro.observe(box); onCleanup(() => ro.disconnect()); setTimeout(() => box.scrollTo({ left: x(nowMin()) - box.clientWidth * .7 }), 60); });
   const nowScroll = () => box.scrollTo({ left: x(nowMin()) - box.clientWidth / 2, behavior: 'smooth' });
 
-  const depPath = (d: Task, t: Task) => { const x1 = x(end(d)), y1 = laneY(d.lane), x2 = x(t.start), y2 = laneY(t.lane), m = Math.max(x1 + 14, (x1 + x2) / 2); return `M${x1} ${y1} C${m} ${y1} ${m} ${y2} ${x2} ${y2}`; };
-  const alt = (t: Task) => { const l = tasks().filter(z => z.lane === t.lane).sort((m, n) => m.start - n.start); return l.indexOf(t) % 2 === 1; };
+  const depPath = (d: Task, t: Task) => { const x1 = x(end(d)), y1 = taskY(d), x2 = x(t.start), y2 = taskY(t), m = Math.max(x1 + 14, (x1 + x2) / 2); return `M${x1} ${y1} C${m} ${y1} ${m} ${y2} ${x2} ${y2}`; };
   const decisions = () => tasks().filter(t => t.state === 'blocked' || t.state === 'waiting' || t.id === 'T-11' || t.id === 'T-14');
 
   return (
     <div class="tool flow">
       <header class="flow-head">
-        <div class="fh-title"><b>Plan · {a.project()?.name}</b><span>{tasks().length} tareas · {lanes().length} agentes</span></div>
+        <div class="fh-title"><b>Plan · {a.project()?.name}</b><span>{tasks().length} tareas · {(n => n + (n === 1 ? ' agente' : ' agentes'))(lanes().filter(([id]) => agent(id)).length)}</span></div>
         <div class="fh-counts">
           <span class="warn">◆ <b>{count(['blocked', 'waiting'])}</b> te esperan</span>
           <span><Mark state="running" /> <b>{count(['running'])}</b> en marcha</span>
@@ -81,15 +96,15 @@ export function Flow(p: { app: App }) {
                     </g>;
                   }}</For>
                   <For each={lanes()}>{([id, name]) => <>
-                    <text class="lane-l" x="14" y={laneY(id) + 0}>{name} · {agent(id)?.model.replace('claude-', '').replace(/-(\d)-(\d)/, ' $1.$2')}</text>
+                    <text class="lane-l" x="14" y={laneY(id) + 0}>{name}{a.real ? '' : ' · ' + agent(id)?.model.replace('claude-', '').replace(/-(\d)-(\d)/, ' $1.$2')}</text>
                     <text class="lane-s" x="14" y={laneY(id) + 12}>{agent(id)?.role}</text>
                     <line class="lane-line" x1={LABEL_W} x2={x(T_MAX)} y1={laneY(id)} y2={laneY(id)} />
                   </>}</For>
                   <For each={tasks()}>{t => <For each={t.deps}>{d => { const dt = a.w.tasks.find(z => z.id === d); return <Show when={dt}><path class="dep" classList={{ hot: sel()?.id === t.id || sel()?.id === d }} d={depPath(dt!, t)} /></Show>; }}</For>}</For>
                   <For each={tasks()}>{t => (
                     <g class={'task s-' + t.state} classList={{ sel: sel()?.id === t.id }} onClick={() => a.setModes('task', t.id)}>
-                      <rect x={x(t.start)} y={laneY(t.lane) - 5} width={Math.max(6, x(end(t)) - x(t.start))} height="10" rx="2" />
-                      <text class="task-l" x={x(t.start)} y={laneY(t.lane) + (alt(t) ? 18 : -10)}><tspan class="tid">{t.id}</tspan> {t.title}</text>
+                      <rect x={x(t.start)} y={taskY(t) - 5} width={Math.max(6, x(end(t)) - x(t.start))} height="10" rx="2" />
+                      <text class="task-l" x={x(t.start)} y={taskY(t) - 10}><tspan class="tid">{t.id}</tspan> {t.title}</text>
                     </g>
                   )}</For>
                   {/* Entrega · Git */}
@@ -121,7 +136,7 @@ export function Flow(p: { app: App }) {
                         <For each={commits()}>{c => <circle class="commit" cx={x(c.m)} cy={gitY() + (c.state === 'local' ? 34 : 0)} r="4"><title>{c.sha} {c.msg}</title></circle>}</For>
                         <Show when={pr()}>{p => <g class="pr-pill"><rect x={x(-20)} y={gitY() + 26} width="78" height="16" rx="8" /><text x={x(-20) + 39} y={gitY() + 38}>PR #{p().n}</text></g>}</Show>
                         <Show when={pr()}>{p => <For each={p().checks}>{([n, st], i) => <>
-                          <circle class={'ci ' + st} cx={x(-30) + i() * 46} cy={gitY() + 68} r="4" /><text class="ci-l" x={x(-30) + i() * 46} y={gitY() + 84}>{n}</text>
+                          <circle class={'ci ' + st} cx={x(-100) + i() * 76} cy={gitY() + 68} r="4" /><text class="ci-l" x={x(-100) + i() * 76} y={gitY() + 84}>{n}</text>
                         </>}</For>}</Show>
                       </>;
                     })()}

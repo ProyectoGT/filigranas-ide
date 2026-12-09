@@ -5,6 +5,7 @@ import type { App } from '../store';
 import { Glyph } from '../ui/Glyph';
 import { CIcon } from '../ui/Icon';
 import { Mark } from './Sidebar';
+import { engineLabel } from '../data/sessionConfig';
 
 const ago = (t: number) => { const m = Math.max(1, Math.round((Date.now() - t) / 6e4)); return m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d'; };
 
@@ -16,13 +17,13 @@ export function Home(p: { app: App }) {
   const recent = () => [...a.w.sessions].sort((x, y) => y.updatedAt - x.updatedAt).slice(0, 7);
   const proj = (id?: string) => a.w.projects.find(x => x.id === id);
   const [idea, setIdea] = createSignal('');
-  const open = (x: any) => { if (x.kind === 'proposal') { a.setProject(x.projectId); a.openTool('brain'); } else a.openSession(x.sessionId); };
+  const open = (x: any) => { if (x.open) x.open(); else if (x.kind === 'proposal') { a.setProject(x.projectId); a.openTool('brain'); } else a.openSession(x.sessionId); };
   return (
     <div class="home">
       <header class="home-head">
         <p class="dateline">{now.toLocaleDateString('es', { weekday: 'long', day: 'numeric', month: 'long' })}</p>
         <h1>{greet}.</h1>
-        <p class="lede">{live().length} agentes trabajando · {a.attention().length ? a.attention().length + ' cosas esperan tu decisión' : 'nada espera tu decisión'}.</p>
+        <p class="lede">{live().length === 0 ? 'Ningún agente trabajando' : live().length === 1 ? '1 agente trabajando' : live().length + ' agentes trabajando'} · {a.attention().length ? (a.attention().length === 1 ? '1 cosa espera' : a.attention().length + ' cosas esperan') + ' tu decisión' : 'nada espera tu decisión'}.</p>
       </header>
       <section class="home-projects">
         <For each={a.w.projects}>{pr => {
@@ -50,8 +51,8 @@ export function Home(p: { app: App }) {
         </section>
         <section>
           <h3>Sesiones recientes</h3>
-          <For each={recent()}>{s => (
-            <button class="hrow" onClick={() => a.openSession(s.id)}><Mark state={s.state} /><b>{s.parentId ? <><CIcon name="thread" size={11} /> </> : null}{s.title}</b><em>{proj(s.projectId)?.name} · {s.agent} · {ago(s.updatedAt)}</em><Show when={s.unread}><span class="unread">{s.unread}</span></Show></button>
+          <For each={recent()} fallback={<p class="quiet">Todavía no hay sesiones en este proyecto.</p>}>{s => (
+            <button class="hrow" onClick={() => a.openSession(s.id)}><Mark state={s.state} /><b>{s.parentId ? <><CIcon name="thread" size={11} /> </> : null}{s.title}</b><em>{proj(s.projectId)?.name} · {engineLabel(s.agent)} · {ago(s.updatedAt)}</em><Show when={s.unread}><span class="unread">{s.unread}</span></Show></button>
           )}</For>
         </section>
       </div>

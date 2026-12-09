@@ -627,6 +627,7 @@ pub fn run() {
             pr::pr_merge,
             pr::pr_review_merge,
             pr::open_pr_url,
+            pr::open_external,
             pr::pr_status,
             github_pr::pr_list_repo,
             github_pr::pr_detail,

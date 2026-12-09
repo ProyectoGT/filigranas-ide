@@ -1,6 +1,6 @@
 // Normalizador puro del protocolo real de Claude Code y ACP (Codex/Gemini/OpenCode)
 // emitido por `src-tauri/src/claude.rs` y `src-tauri/src/acp.rs`.
-import type { StreamTurnItem } from '../../ui/components/StreamTurnList.ts';
+import type { StreamTurnItem, TurnTool } from '../../ui/components/StreamTurnList.ts';
 
 export interface ParsedPermissionEvent {
   requestId: string;
@@ -10,7 +10,12 @@ export interface ParsedPermissionEvent {
 
 export type NormalizedSessionEvent =
   | { kind: 'delta'; text: string }
-  | { kind: 'assistant_final'; text: string }
+  | { kind: 'assistant_final'; text: string; tools?: TurnTool[] }
+  | { kind: 'tools'; tools: TurnTool[] }
+  | { kind: 'tool_result'; results: { id: string; ok: boolean }[] }
+  | { kind: 'user_chunk'; text: string }
+  | { kind: 'replay' }
+  | { kind: 'ready'; running: boolean }
   | { kind: 'permission'; perm: ParsedPermissionEvent }
   | { kind: 'turn_end'; reason: 'result' | 'turn_end' | 'done' | 'exit' | 'paused' | 'error'; error?: string }
   | { kind: 'ignore' };
@@ -40,6 +45,34 @@ function extractContentText(content: unknown): string {
   return '';
 }
 
+const brief = (input: any): string =>
+  String(input?.file_path ?? input?.notebook_path ?? input?.filePath ?? input?.path ?? input?.pattern ?? input?.url ?? input?.query ?? input?.description ?? input?.command ?? '');
+
+function toolKind(name: string): TurnTool['kind'] {
+  if (/^(write|edit|multiedit|notebookedit|delete|move)$/i.test(name)) return 'edit';
+  if (/^(bash|powershell|execute|bashoutput|killshell)$/i.test(name)) return 'run';
+  if (/^(grep|glob|search|toolsearch)$/i.test(name)) return 'search';
+  if (/^(webfetch|websearch|fetch)$/i.test(name)) return 'browse';
+  return /^read$/i.test(name) ? 'read' : 'run';
+}
+
+/** Acciones (`tool_use`) de un mensaje de Claude Code. */
+function claudeTools(content: unknown): TurnTool[] {
+  if (!Array.isArray(content)) return [];
+  return content.filter((b) => b?.type === 'tool_use').map((b) => {
+    const name = String(b.name ?? 'herramienta');
+    const run = /^(bash|powershell)$/i.test(name);
+    return { id: String(b.id), kind: toolKind(name), label: (run ? String(b.input?.command ?? '') : brief(b.input)) || name, detail: name, status: 'running' as const };
+  });
+}
+
+function toolResults(content: unknown): { id: string; ok: boolean }[] {
+  if (!Array.isArray(content)) return [];
+  return content.filter((b) => b?.type === 'tool_result').map((b) => ({ id: String(b.tool_use_id), ok: !b.is_error }));
+}
+
+const ACP_STATUS: Record<string, TurnTool['status']> = { completed: 'ok', failed: 'failed' };
+
 function summarizeInput(input: unknown): string {
   if (typeof input === 'string') return input;
   if (input == null) return '';
@@ -57,6 +90,11 @@ export function normalizeSessionMsg(raw: unknown): NormalizedSessionEvent {
   if (!raw || typeof raw !== 'object') return { kind: 'ignore' };
   const msg = raw as Record<string, unknown>;
   const type = typeof msg.type === 'string' ? msg.type : '';
+
+  // Los mensajes internos de un subagente no son la respuesta de esta conversación.
+  if (msg.parent_tool_use_id && type !== 'control_request') return { kind: 'ignore' };
+  if (type === 'replay') return { kind: 'replay' };
+  if (type === 'ready') return { kind: 'ready', running: msg.running === true };
 
   // 1. Claude Code: control_request { request_id, request: { tool_name, input } }
   if (type === 'control_request') {
@@ -98,6 +136,19 @@ export function normalizeSessionMsg(raw: unknown): NormalizedSessionEvent {
       const text = extractContentText(upd.content ?? upd.text ?? upd.delta);
       if (text) return { kind: 'delta', text };
     }
+    if (updateKind === 'user_message_chunk') {
+      const text = extractContentText(upd.content ?? upd.text);
+      if (text) return { kind: 'user_chunk', text };
+    }
+    if ((updateKind === 'tool_call' || updateKind === 'tool_call_update') && upd.toolCallId != null) {
+      const id = String(upd.toolCallId);
+      if (updateKind === 'tool_call') {
+        const name = String(upd.kind ?? 'execute');
+        return { kind: 'tools', tools: [{ id, kind: toolKind(name), label: String(upd.title ?? name), status: ACP_STATUS[String(upd.status)] ?? 'running' }] };
+      }
+      const status = ACP_STATUS[String(upd.status)];
+      if (status) return { kind: 'tool_result', results: [{ id, ok: status === 'ok' }] };
+    }
     return { kind: 'ignore' };
   }
 
@@ -114,7 +165,15 @@ export function normalizeSessionMsg(raw: unknown): NormalizedSessionEvent {
       : '';
     const flat = typeof msg.text === 'string' ? msg.text : extractContentText(msg.content);
     const text = nested || flat;
-    return text ? { kind: 'assistant_final', text } : { kind: 'ignore' };
+    const tools = claudeTools((msg.message as Record<string, unknown> | undefined)?.content);
+    if (text) return tools.length ? { kind: 'assistant_final', text, tools } : { kind: 'assistant_final', text };
+    return tools.length ? { kind: 'tools', tools } : { kind: 'ignore' };
+  }
+
+  // Resultado de las acciones: Claude Code lo devuelve como mensaje `user`.
+  if (type === 'user') {
+    const results = toolResults((msg.message as Record<string, unknown> | undefined)?.content);
+    return results.length ? { kind: 'tool_result', results } : { kind: 'ignore' };
   }
 
   // 7. Cierre de turno / salida / pausa / error
@@ -124,7 +183,9 @@ export function normalizeSessionMsg(raw: unknown): NormalizedSessionEvent {
         ? msg.error
         : typeof msg.message === 'string' && type === 'error'
           ? msg.message
-          : undefined;
+          : type === 'result' && msg.is_error === true && typeof msg.result === 'string' && msg.result
+            ? msg.result
+            : undefined;
     return { kind: 'turn_end', reason: type, error: errText };
   }
 
@@ -168,4 +229,31 @@ export function parseHistoryEntry(raw: unknown, sid: string, idx: number): Strea
     author: role === 'user' ? 'Tú' : role === 'system' ? 'Sistema' : 'Agente',
     text,
   };
+}
+
+/** Historial completo: textos y acciones agrupadas en el turno del agente que las pidió. */
+export function historyTurns(entries: readonly unknown[], sid: string): StreamTurnItem[] {
+  const turns: StreamTurnItem[] = [];
+  entries.forEach((raw, idx) => {
+    const parsed = parseHistoryEntry(raw, sid, idx);
+    if (parsed) turns.push(parsed);
+    const content = (raw as any)?.message?.content;
+    const tools = claudeTools(content);
+    if (tools.length) {
+      const last = turns[turns.length - 1];
+      if (last?.role === 'agent') last.tools = [...(last.tools ?? []), ...tools];
+      else turns.push({ id: `h-${sid}-${idx}`, role: 'agent', author: 'Agente', text: '', tools });
+    }
+    for (const r of toolResults(content)) applyToolResult(turns, r);
+  });
+  // Una acción del historial sin resultado ya no está en marcha.
+  for (const t of turns) t.tools?.forEach((x) => { if (x.status === 'running') x.status = 'failed'; });
+  return turns;
+}
+
+function applyToolResult(turns: StreamTurnItem[], r: { id: string; ok: boolean }) {
+  for (let i = turns.length - 1; i >= 0; i--) {
+    const tool = turns[i].tools?.find((t) => t.id === r.id);
+    if (tool) { tool.status = r.ok ? 'ok' : 'failed'; return; }
+  }
 }

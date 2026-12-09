@@ -3,7 +3,6 @@
 import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from 'solid-js';
 import type { App } from '../store';
 import { Composer } from '../ui/Composer';
-import { Icon } from '../ui/Icon';
 import { MessageView } from '../ui/MessageView';
 import { Navigator } from '../ui/Navigator';
 import { CIcon } from '../ui/Icon';
@@ -11,6 +10,7 @@ import { Mark } from './Sidebar';
 import { PERMISSION_KEYS } from '../../permissionKeys';
 import { foreignDialogOwnsKeys } from '../../shortcutScope';
 import { appActions, appState } from '../../app/store';
+import * as cfg from '../data/sessionConfig';
 
 export { Mark };
 
@@ -92,25 +92,30 @@ export function Workspace(p: { app: App; compact: boolean }) {
   });
 
   if (import.meta.env.DEV) (window as any).__fil = a;
+  // Nombres reales de proveedor, modelo y razonamiento para el panel de contexto (patches.ts).
+  (window as any).__mp = {
+    prov: (s: { agent: string }) => cfg.engineLabel(s.agent),
+    model: (s: { id: string; agent: string }) => cfg.modelLabel(s.id, s.agent),
+    effort: (s: { id: string }) => cfg.effortOf(s.id),
+  };
   const brain = (id: string) => { const c = a.w.canvas[a.projectId()]?.cards.find(x => x.noteId === id); a.setModes('card', c?.id ?? ''); a.openTool('brain'); };
 
   return (
     <section class="ws" classList={{ compact: p.compact }} style={{ 'view-transition-name': 'workspace' }}>
-      <header class="ws-head">
-        <div class="crumbs">
+      <header class="ws-head" data-tauri-drag-region>
+        <div class="crumbs" data-tauri-drag-region>
           <Show when={a.parent()}>{par => <>
             <button class="crumb-back" onClick={() => a.openSession(par().id)} title="Volver a la sesión principal"><CIcon name="thread" size={13} />{par().title}</button>
             <span class="crumb-sep">›</span>
           </>}</Show>
-          <span class="crumb-cur">{a.session()?.title}</span>
+          <span class="crumb-cur" data-tauri-drag-region>{a.session()?.title}</span>
           <Show when={a.session()}>{s => <span class="crumb-agent"><Mark state={s().state} />{s().agent}<Show when={!p.compact}><em>{s().model}</em></Show></span>}</Show>
         </div>
-        <span class="grow" />
+        <span class="grow" data-tauri-drag-region />
         <Show when={!p.compact && a.session()}>
           <button class="ghost-txt" onClick={() => setNewThread(!newThread())}><CIcon name="thread" size={13} />Nuevo hilo</button>
           <button class="ghost sm" classList={{ active: ctx() }} title="Contexto de la sesión" onClick={() => setCtx(!ctx())}><CIcon name="lens" size={14} /></button>
         </Show>
-        <Show when={p.compact}><button class="ghost sm" title="Ampliar la conversación" onClick={() => a.openTool(null)}><Icon name="expand" size={14} /></button></Show>
       </header>
       <Show when={newThread()}>
         <form class="thread-form" onSubmit={e => {
@@ -129,7 +134,7 @@ export function Workspace(p: { app: App; compact: boolean }) {
         <div class="reading">
           <div class="scroll" ref={scroller} onScroll={() => { measure(); if (a.real && a.sessionId()) appActions.setScrollPosition(a.sessionId()!, scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40 ? -1 : scroller.scrollTop); }}>
             <div class="column">
-              <Show when={a.session()} fallback={<div class="empty-state"><p class="serif">Ninguna conversación abierta</p><span>Elige una sesión arriba o empieza una nueva.</span></div>}>
+              <Show when={a.session()} fallback={<div class="empty-state"><p class="serif">Ninguna conversación abierta</p><span>{a.project() ? `Escribe abajo para empezar una en ${a.project()!.name}, o elige una de la izquierda.` : 'Elige o crea un proyecto en la columna izquierda.'}</span></div>}>
                 <div class="session-head">
                   <h1>{a.session()!.title}</h1>
                   <p>{a.project()?.name} · {a.messages().length} mensajes<Show when={a.children(a.sessionId()!).length}> · {a.children(a.sessionId()!).length} hilos</Show></p>
