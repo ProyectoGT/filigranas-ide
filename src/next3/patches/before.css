@@ -220,3 +220,4 @@ html.term-bottom .sheet-terminal .sheet-head{border:0}
 .top{position:relative}.top .attn-pill{position:static;margin-left:auto;margin-right:6px;order:0}.top .grow{flex:1}.top .attn-list{position:fixed;right:12px;left:auto;top:38px}
 /* ── no-box ── */
 .desk .ws-slot,.desk .home-slot,.desk .ws-slot>.ws{background:0 0!important;border:0!important;border-radius:0!important;box-shadow:none!important}.desk:not(.pair) main.center{padding:0}.desk.pair main.center{padding:0 50vw 0 0}
+.tt-cwd{flex:1;min-width:0;text-align:right;padding:0 8px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;direction:rtl;font:11px/1 'Geist Mono',ui-monospace,monospace;color:var(--ink3)}
