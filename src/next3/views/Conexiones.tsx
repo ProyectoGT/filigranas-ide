@@ -4,12 +4,13 @@
 import { For, Show, createSignal, onMount } from 'solid-js';
 import {
   cloudflare, coolify, legacyCredentials, remotePairing, sandboxes,
-  type DiscoveredCoolifyService, type CoolifyInstance, type LegacyCredentialsStatus,
+  type DiscoveredCoolifyService, type CoolifyInstance,
   type RemoteDevice, type RemoteServerStatus, type SandboxDiagnostics,
 } from '../../ipc';
 import { safeIpc } from '../../app/ipcTyped';
 import { appActions, appState, type TempoPref } from '../../app/store';
 import { controlActions } from '../../app/control/controlStore';
+import { credencialesVista, type EstadoCredenciales } from '../data/veracidad';
 
 const toast = (ok: boolean, m: string) => appActions.pushToast(m, ok ? 'ok' : 'error');
 
@@ -105,14 +106,19 @@ export function RealConexiones() {
 }
 
 export function RealSeguridad() {
-  const [legacy, setLegacy] = createSignal<LegacyCredentialsStatus | null>(null);
+  const [legacy, setLegacy] = createSignal<EstadoCredenciales>({ fase: 'cargando' });
   const [diag, setDiag] = createSignal<SandboxDiagnostics | null>(null);
-  onMount(async () => { const r = await safeIpc(() => legacyCredentials.status()); if (r.ok) setLegacy(r.data); });
-  const pending = () => legacy()?.pending.length ?? 0;
+  const comprobar = async () => {
+    setLegacy({ fase: 'cargando' });
+    const r = await safeIpc(() => legacyCredentials.status());
+    setLegacy(r.ok ? { fase: 'listo', pending: r.data.pending.length } : { fase: 'error', mensaje: r.error.message });
+  };
+  onMount(comprobar);
+  const cred = () => credencialesVista(legacy());
   return (
     <div class="set-rows">
       <div class="set-row"><div><b>Control H4</b><span>Aprobaciones, conexiones y políticas de despliegue</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
-      <div class="set-row"><div><b>Credenciales heredadas</b><span>{pending() === 0 ? 'Todas en el llavero' : `${pending()} pendientes de migrar`}</span></div><span class="grow" /><em class={pending() === 0 ? 'ok' : 'warn'}>{pending() === 0 ? 'ok' : 'revisar'}</em></div>
+      <div class="set-row"><div><b>Credenciales heredadas</b><span>{cred().detalle}</span></div><span class="grow" /><Show when={legacy().fase === 'error'}><button class="btn quiet" onClick={comprobar}>Reintentar</button></Show><em class={cred().clase}>{cred().etiqueta}</em></div>
       <div class="set-row"><div><b>Sandboxes (sbx)</b><span>{diag() ? `${diag()!.available ? 'Disponible' : 'No disponible'}${diag()!.version ? ' · ' + diag()!.version : ''} · ${diag()!.reason}` : 'Sin diagnosticar'}</span></div><span class="grow" />
         <button class="btn quiet" onClick={async () => { const r = await safeIpc(() => sandboxes.diagnostics()); if (r.ok) setDiag(r.data); else toast(false, r.error.message); }}>Diagnosticar</button></div>
     </div>
