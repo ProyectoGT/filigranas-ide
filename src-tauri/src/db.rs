@@ -1290,6 +1290,38 @@ mod schema_tests {
     }
 
     #[test]
+    fn v8_profile_from_dokploy_era_gets_coolify_tables_on_open() {
+        let f = Fixture::new();
+        let conn = open(&f.db()).unwrap();
+        // Perfil v8 de la época Dokploy: sin ninguna tabla de Coolify y con la marca anterior.
+        conn.execute_batch(
+            "PRAGMA foreign_keys=OFF;
+             DROP TABLE coolify_deployment_events;
+             DROP TABLE coolify_env_refs;
+             DROP TABLE coolify_approvals;
+             DROP TABLE coolify_deployments;
+             DROP TABLE coolify_links;
+             DROP TABLE coolify_instances;
+             UPDATE settings SET value = 'v8-h4:automation,sandbox-v2,remote,browser_qa,dokploy,cloudflare,studio'
+               WHERE key = 'db.h4_schema_rev';",
+        )
+        .unwrap();
+        drop(conn);
+
+        let completed = open(&f.db()).expect("un perfil v8 sin tablas de Coolify debe abrirse");
+        assert_eq!(version(&completed), SCHEMA_VERSION);
+        assert_eq!(f.backups().len(), 1, "debe crear copia previa antes de completar v8");
+        completed
+            .prepare("SELECT id, terminal_detected_at FROM coolify_deployments")
+            .expect("coolify_deployments debe crearse con las columnas H4");
+        completed.prepare("SELECT id FROM coolify_deployment_events").expect("coolify_deployment_events debe crearse");
+        assert_eq!(
+            get_setting(&completed, crate::integrations::migrations::H4_SCHEMA_REV_KEY).unwrap().as_deref(),
+            Some(crate::integrations::migrations::H4_SCHEMA_REV)
+        );
+    }
+
+    #[test]
     fn h4_intermediate_v8_database_is_completed_atomically_with_backup_and_passes_kill_switch() {
         let f = Fixture::new();
         let conn = open(&f.db()).unwrap();

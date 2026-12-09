@@ -46,8 +46,9 @@ pub fn run(conn: &Connection) -> rusqlite::Result<()> {
     crate::qa_policy::migrate_h4(conn)?;
     // H4.4 github
 
-    // H4.5 coolify
-    crate::coolify::migrate_h4(conn)?;
+    // H4.5 coolify: `migrate` crea también las tablas base, ausentes en perfiles v8
+    // que usaban Dokploy (sustituido por Coolify), y después aplica `migrate_h4`.
+    crate::coolify::migrate(conn)?;
 
     // H4.6 cloudflare
     crate::cloudflare::migrate_h4(conn)?;
