@@ -233,7 +233,7 @@ function RealBrowser(p: { app: App }) {
   const cur = () => url() || first();
   const [tab, setTab] = createSignal<'svc' | 'qa' | 'console' | 'dom'>('svc');
   let vp: HTMLDivElement | undefined;
-  const qa = createQa(a, () => { try { return new URL(cur()).origin; } catch { return ''; } });
+  const qa = createQa(a, cur);
   return (
     <div class="tool browser">
       <header class="tool-head">
@@ -245,6 +245,7 @@ function RealBrowser(p: { app: App }) {
       <div class="browser-body">
         <div class="viewport-wrap"><div class="viewport" classList={{ phone: device() === 'phone' }} ref={vp}>
           <Show when={cur()} fallback={<div class="empty-state center"><p>Nada que mostrar</p><span>Arranca un servicio local del proyecto o escribe una URL arriba.</span></div>}>
+            <Show when={qa.run()}><div class="qa-preview-note" role="status">Vista previa independiente: QA prueba su propio Chromium ({qa.run()!.url}); la evidencia es la del panel QA.</div></Show>
             <iframe class="browser-frame" src={cur()} title="Vista del navegador" sandbox="allow-scripts allow-same-origin allow-forms" />
           </Show>
           <QaGlove qa={qa} scale={() => (vp?.clientWidth ?? QA_VIEWPORT.w) / QA_VIEWPORT.w} />
