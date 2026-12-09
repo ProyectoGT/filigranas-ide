@@ -44,19 +44,20 @@ Pendiente: perfiles de 0.2.70 (v2) y anteriores a la ruta `src-tauri/src/db.rs` 
 | ID | Prio | Estado | Issue | PR / commit | Prueba y resultado | Pendiente |
 |---|---|---|---|---|---|---|
 | B-01 | P0 | integrado · verificado (Rust) | #171 | #178 `c036ffc` | `historical_profiles_upgrade_preserving_rows_cloudflare_writer_and_backup`: v3 y v8 Dokploy reales abren, conservan todas las filas, crean una copia y la restauran | Arranque nativo con copia de perfil (#172/#175) |
-| B-02 | P1 | reproducido · corregido en rama | #171 | rama `sesion/recuperacion-migraciones` | Antes: `CHECK constraint failed` al escribir `coolify_delegated` en v3 real. Después: CHECK ampliado sin mover filas; `dokploy_delegated` se conserva y sigue bloqueando la escritura directa; planes DNS intactos; fallo intermedio revierte todo | Revisión e integración |
-| B-02b | P2 | corregido en rama | #171 | rama `sesion/recuperacion-migraciones` | `dokploy_era_tokens_are_found_and_kept_under_dokploy_namespace`: claves Dokploy al llavero `dokploy/…`, nunca como Coolify | Integración |
+| B-02 | P1 | reproducido · corregido en rama | #171 | #179 | Antes: `CHECK constraint failed` al escribir `coolify_delegated` en v3 real. Después: CHECK ampliado sin mover filas; `dokploy_delegated` se conserva y sigue bloqueando la escritura directa; planes DNS intactos; fallo intermedio revierte todo | Revisión e integración |
+| B-02b | P2 | corregido en rama | #171 | #179 | `dokploy_era_tokens_are_found_and_kept_under_dokploy_namespace`: claves Dokploy al llavero `dokploy/…`, nunca como Coolify | Integración |
 | B-03 | P1 | por contrastar | #173 | — | — | Adaptador fiel a una versión fijada de Coolify |
-| B-04 | P1 val. | en curso | #171/#173 | rama `sesion/recuperacion-migraciones` | Fixtures de migración independientes (arriba) | Fixtures HTTP independientes (B-03) |
+| B-04 | P1 val. | en curso | #171/#173 | #179 | Fixtures de migración independientes (arriba) | Fixtures HTTP independientes (B-03) |
 | B-05 | P2 | por contrastar | #173 | — | — | — |
-| B-06 | P1 | por contrastar | #171 | — | — | — |
+| B-06 | P1 | reproducido · corregido en rama | #171 | #180 | `paused_items_keep_no_capacity_and_survive_restart_and_provider_close`: antes, un pausado cuenta como activo; después, cupo 0, pausa conservada tras cierre de proveedor y reinicio, reanudar reclama la misma fila | Ensayo nativo pausa → cerrar → reabrir → reanudar |
 | B-07 | P2 cond. | por contrastar | #174 | — | — | — |
-| FE-01 | P1 | por contrastar | #171 | — | — | — |
+| FE-01 | P1 | reproducido · corregido en rama | #171 | #182 | Arnés con `RealBackend`/`createApp` reales en condiciones cliente: antes escribe un lienzo vacío tras una lectura fallida; después cero escrituras y A→B→A sin duplicar tarjetas libres (defecto adicional corregido) | Autosave reescribe una vez el documento recién hidratado (idéntico); nativo |
 | FE-02 | P1 | por contrastar | #171 | — | — | — |
-| FE-03 | P1 | por contrastar | #171 | — | — | — |
+| FE-03 | P1 | reproducido · corregido en rama | #171 | #181 | `tests/editor-conflicto.test.ts`: 6/8 fallan antes, 8/8 después (Guardar, Guardar y cerrar, buffer limpio, navegación, recuperación) | Nativo; sin acción «Sobrescribir» |
 | FE-04 | P1 | por contrastar | #171 | — | — | — |
 | FE-05 | P1 | por contrastar | #171 | — | — | — |
-| FE-06…FE-14 | P2 | por contrastar | #171/#172 | — | — | — |
+| FE-12 | P2 | corregido en rama | #171 | #182 | `confirmarNota`: la provisional se conserva si falla y un reintento no duplica | Nativo |
+| FE-06…FE-11, FE-13, FE-14 | P2 | por contrastar | #171/#172 | — | — | — |
 | V-01 | P1 val. | por contrastar | #171 | — | — | Efectos Solid en condiciones cliente |
 | V-02 | P1 val. | por contrastar | #172 | — | — | Harness con controles visibles |
 | IN-01 | P1 acept. | por contrastar | #173 | — | — | — |
