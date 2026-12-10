@@ -58,7 +58,7 @@ export interface FiligranasBackend {
   /** Guarda la disposición del lienzo y sincroniza las relaciones entre notas con Brain. */
   saveCanvas?(projectId: string, canvas: World['canvas'][string]): Promise<void>;
   /** Avisos que esperan a una persona fuera de las conversaciones (aprobaciones H4). */
-  externalAttention?(): { id: string; title: string; detail: string; open: () => void }[];
+  externalAttention?(): { id: string; title: string; detail: string; projectId?: string; sessionId?: string; open?: () => void }[];
 }
 
 export class DemoBackend implements FiligranasBackend {

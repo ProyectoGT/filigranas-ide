@@ -5,7 +5,7 @@
 import { For, Show, createSignal, onCleanup } from 'solid-js';
 import { browserQa, qaPolicy, type QaRuntimeCommand, type QaSession } from '../../ipc';
 import { appState } from '../../app/store';
-import { QA_MUTATING } from '../data/pure';
+import { QA_MUTATING, qaTarget } from '../data/pure';
 import { cursorPositionForTarget, resolveQaCursorSpec, type QaCursorState } from '../../qaCursor';
 import type { App } from '../store';
 
@@ -21,9 +21,11 @@ const MUTATING = QA_MUTATING;
 
 export type QaStep = { seq: number; kind: string; label: string; status: 'ok' | 'running' | 'failed'; detail: string };
 
-export function createQa(a: App, origin: () => string) {
+/** `target` es la URL completa que se prueba; el origen de ese destino es lo único que entra en la allowlist. */
+export function createQa(a: App, target: () => string) {
   const [session, setSession] = createSignal<QaSession | null>(null);
-  const [run, setRun] = createSignal<{ runId: string; headSha: string; sequence: number } | null>(null);
+  const [run, setRun] = createSignal<{ runId: string; headSha: string; sequence: number; project: string; url: string } | null>(null);
+  const [capture, setCapture] = createSignal<{ sha: string; bytes: number; seq: number } | null>(null);
   const [steps, setSteps] = createSignal<QaStep[]>([]);
   const [logs, setLogs] = createSignal<{ kind: string; level?: string; cancelled?: boolean; type?: string }[]>([]);
   const [dom, setDom] = createSignal<{ role?: string; name?: string }[]>([]);
@@ -32,16 +34,17 @@ export function createQa(a: App, origin: () => string) {
   const fail = (e: unknown) => a.toast({ tone: 'bad', title: 'Browser QA', detail: String(e) });
 
   async function open() {
-    const project = appState.activeProject; const o = origin();
-    if (!project || !o) { a.toast({ tone: 'warn', title: 'Elige una URL local', detail: 'QA solo actúa sobre un origen autorizado.' }); return; }
+    const project = appState.activeProject; const t = qaTarget(target());
+    if (!project || !t) { a.toast({ tone: 'warn', title: 'Elige una URL local', detail: 'QA solo actúa sobre un origen autorizado.' }); return; }
     setBusy(true);
     try {
-      let s = await qaPolicy.openSession(project, 'filigranas', new URL(o).pathname || '/', [o]);
+      let s = await qaPolicy.openSession(project, 'filigranas', t.pageKey, [t.origin]);
       if (s.status !== 'running') s = await qaPolicy.control(s.id, 'resume');
       setSession(s);
-      setRun(await browserQa.start(s.id, ACTOR, `ui-${Date.now()}`));
-      setSteps([]); setLogs([]); setDom([]);
-      await exec({ kind: 'navigate', url: o });
+      const started = await browserQa.start(s.id, ACTOR, `ui-${Date.now()}`);
+      setRun({ ...started, project, url: t.url });
+      setSteps([]); setLogs([]); setDom([]); setCapture(null);
+      await exec({ kind: 'navigate', url: t.url });
     } catch (e) { fail(e); } finally { setBusy(false); }
   }
   async function control(action: 'take_control' | 'pause' | 'resume' | 'stop') {
@@ -60,6 +63,7 @@ export function createQa(a: App, origin: () => string) {
   /** Ejecuta un paso. Las mutaciones piden antes la concesión H4 (tu aprobación expresa). */
   async function exec(cmd: QaRuntimeCommand, approved = false): Promise<boolean> {
     const r = run(), s = session(); if (!r || !s) return false;
+    if (r.project !== appState.activeProject) { fail('Este run QA pertenece a otro proyecto: deténlo antes de usarlo aquí.'); return false; }
     let token: string | undefined;
     if (MUTATING.has(cmd.kind)) {
       if (!approved) return false;
@@ -74,11 +78,12 @@ export function createQa(a: App, origin: () => string) {
     if ('selector' in cmd) setCursor(c => ({ ...c, state: 'moving' }));
     try {
       const out = await browserQa.command(r.runId, ACTOR, seq, cmd, token);
-      setRun({ ...r, sequence: out.sequence, headSha: out.headSha });
+      setRun({ ...r, sequence: out.sequence, headSha: out.headSha, url: cmd.kind === 'navigate' ? cmd.url : r.url });
       const obs = ((out.result as any)?.observation ?? {}) as any;
       if (typeof obs.x === 'number' && typeof obs.y === 'number') { setCursor({ x: obs.x, y: obs.y, state: MUTATING.has(cmd.kind) ? 'clicking' : 'idle' }); setTimeout(() => setCursor(c => (c.state === 'clicking' ? { ...c, state: 'idle' } : c)), 320); }
       if (Array.isArray(obs.logs)) setLogs(l => [...l, ...obs.logs].slice(-200));
       if (Array.isArray(obs.nodes)) setDom(obs.nodes);
+      if (obs.artifact) setCapture({ sha: String(obs.sha256), bytes: Number(obs.bytes), seq });
       const detail = obs.artifact ? `captura ${String(obs.sha256).slice(0, 12)} · ${Math.round(obs.bytes / 1024)} KB` : obs.matched ? 'coincide' : obs.url ?? (out.result as any)?.status ?? 'observado';
       setSteps(l => l.map(x => (x.seq === seq ? { ...x, status: 'ok', detail } : x)));
       return true;
@@ -89,7 +94,7 @@ export function createQa(a: App, origin: () => string) {
     }
   }
   onCleanup(() => { const r = run(); if (r) void browserQa.stop(r.runId).catch(() => {}); });
-  return { session, run, steps, logs, dom, cursor, busy, open, control, finish, exec };
+  return { session, run, capture, steps, logs, dom, cursor, busy, open, control, finish, exec };
 }
 export type Qa = ReturnType<typeof createQa>;
 
@@ -140,6 +145,7 @@ export function QaPanel(p: { qa: Qa }) {
           </Show>
           <button class="btn quiet sm" onClick={() => void q.finish()}>Finalizar</button><button class="btn danger sm" onClick={() => void q.control('stop')}>Detener</button>
         </div>
+        <p class="quiet qa-evidence">Prueba en Chromium aislado (proyecto {q.run()!.project.split(/[\\/]/).pop()}): <code>{q.run()!.url}</code>. {q.capture() ? `Última captura del runtime: ${q.capture()!.sha.slice(0, 12)} · ${Math.round(q.capture()!.bytes / 1024)} KB (paso ${q.capture()!.seq}).` : 'Aún sin captura del runtime.'} La vista de la izquierda es una vista previa independiente, no la página probada.</p>
         <form class="qa-cmd" onSubmit={e => { e.preventDefault(); void submit(); }}>
           <select value={kind()} onChange={e => setKind(e.currentTarget.value as any)} aria-label="Acción">{KINDS.map(([k, l]) => <option value={k}>{l}</option>)}</select>
           <Show when={shape() !== 'none' && shape() !== 'key'}><input value={sel()} onInput={e => setSel(e.currentTarget.value)} placeholder={shape() === 'url' ? 'http://127.0.0.1:1420/…' : shape() === 'xy' ? 'x' : 'selector CSS'} aria-label="Destino" /></Show>
