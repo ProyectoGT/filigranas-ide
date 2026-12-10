@@ -1,0 +1,9 @@
+{
+ "deployments": [
+  {
+   "deployment_uuid": "dpl0uuid0000000000000001",
+   "message": "Application web-fixture deployment queued.",
+   "resource_uuid": "app0uuid0000000000000001"
+  }
+ ]
+}

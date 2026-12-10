@@ -1,0 +1,9 @@
+{
+ "deployments": [
+  {
+   "deployment_uuid": "dpl0uuid0000000000000009",
+   "message": "Application other deployment queued.",
+   "resource_uuid": "other0uuid000000000000009"
+  }
+ ]
+}
