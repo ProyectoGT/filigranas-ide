@@ -65,7 +65,7 @@ export function createApp(api: FiligranasBackend) {
         if (s.state === 'error') out.push({ id: s.id, sessionId: s.id, projectId: s.projectId, kind: 'error', title: s.title, detail: real ? 'El último envío falló' : `${s.agent} · CI fallido` });
         if (s.state === 'waiting' && s.parentId) out.push({ id: s.id, sessionId: s.id, projectId: s.projectId, kind: 'decision', title: s.title, detail: `${s.agent} espera una decisión` });
       }
-      for (const x of api.externalAttention?.() ?? []) out.push({ id: x.id, sessionId: '', projectId: projectId(), kind: 'decision', title: x.title, detail: x.detail, open: x.open } as any);
+      for (const x of api.externalAttention?.() ?? []) out.push({ id: x.id, sessionId: x.sessionId ?? '', projectId: x.projectId ?? projectId(), kind: x.sessionId ? 'permission' : 'decision', title: x.title, detail: x.detail, open: x.open } as any);
       for (const n of w.notes ?? []) if (n.status === 'proposal') out.push({ id: n.id, sessionId: n.source?.sessionId ?? '', projectId: n.projectId, kind: 'proposal', title: n.title, detail: `Propuesta a Brain · ${n.source?.author ?? ''}` });
       return out;
     });
@@ -113,8 +113,8 @@ export function createApp(api: FiligranasBackend) {
             if (!prev) continue;
             const notes = new Set(incoming[pid].cards.map(c => c.noteId));
             const kept = prev.cards.filter(c => !c.noteId || notes.has(c.noteId));
-            const have = new Set(kept.map(c => c.noteId).filter(Boolean));
-            incoming[pid] = { ...prev, cards: [...kept, ...incoming[pid].cards.filter(c => !have.has(c.noteId))] };
+            const have = new Set(kept.map(c => c.noteId ?? c.id));
+            incoming[pid] = { ...prev, cards: [...kept, ...incoming[pid].cards.filter(c => !have.has(c.noteId ?? c.id))] };
           }
           setW(reconcile({ ...e.world, canvas: incoming }, { key: 'id', merge: true }));
           if (e.active && e.active !== projectId()) setProjectId(e.active);
@@ -139,13 +139,18 @@ export function createApp(api: FiligranasBackend) {
 
     function goHome() { vt(() => { setHome(true); setFocus(false); }); }
     function setProject(id: string) { if (real && id !== projectId()) void api.selectProject!(id); vt(() => batch(() => { setProjectId(id); setHome(false); })); }
-    function openSession(sid: string) {
-      if (real) void api.openSession!(sid);
-      const s = w.sessions.find(x => x.id === sid); if (!s) return;
+    // `owner`: proyecto propietario cuando la sesión no está en el mundo local (aviso global de otro proyecto).
+    async function openSession(sid: string, owner?: string) {
+      const s = w.sessions.find(x => x.id === sid);
+      const pid = s?.projectId ?? owner; if (!pid) return;
+      if (real) {
+        try { if (pid !== projectId()) await api.selectProject!(pid); await api.openSession!(sid); }
+        catch (e) { toast({ tone: 'bad', title: 'No se pudo abrir la sesión', detail: String(e instanceof Error ? e.message : e) } as any); return; }
+      }
       if (!real) load(sid);
       vt(() => batch(() => {
-        setProjectId(s.projectId);
-        setUi(s.projectId, 'session', sid);
+        setProjectId(pid);
+        setUi(pid, 'session', sid);
         setW('sessions', x => x.id === sid, 'unread', 0);
         setHome(false);
       }));

@@ -1,0 +1,88 @@
+# Registro de recuperación (auditoría del 9-12-2026)
+
+Registro único de la recuperación: hallazgo → causa/estado → issue → PR/commit → prueba → resultado → pendiente.
+No sustituye al plan maestro ni a `docs/aceptacion-v1.md`; enlaza a ellos. Seguimiento en GitHub: #171 (correcciones),
+#172 (validación nativa), #173 (integraciones), #174 (Jev y gates), #175 (H5 y distribución), #176 (identidad), #170 (aceptación global).
+
+**Estados:** por contrastar · reproducido · corregido en rama · integrado · verificado · bloqueado · aceptado.
+«Verificado» indica la clase de prueba (Rust, controlada, nativa, externa). Nada figura como aceptado sin el recorrido nativo
+sobre un binario identificado.
+
+## Baseline
+
+| Campo | Valor |
+|---|---|
+| SHA auditado | `65b216eab024120d3fe0f7c21f93afc7ad7820a4` |
+| `main` al empezar (9-12-2026, 23:00) | `0f36471` (#178: `c036ffc`, B-01 para perfiles v8 Dokploy) |
+| Releases publicadas | 0.2.70 (SQLite v2, Dokploy) · 0.2.71–0.2.78 (v3, Dokploy) · 0.2.79 (`490e10d`, v8, Coolify, anterior a #168) |
+| Equipo de verificación | macOS 27.2.1 arm64 |
+| Toolchain | rustc/cargo 1.100.0 · Node 26.14.0 · pnpm 11.13.1 · SQLite CLI 3.54.0 · Python 3.15.2 |
+| CLIs de proveedor (sin actualizar durante las comparaciones) | Claude Code 2.1.339 · codex-cli 0.174.0 |
+| Paquete de la auditoría | `Filigranas_Evidencias_y_Ejecucion_2026-12-09.zip` (29 entradas FE/B/V/IN/O, probes y logs) |
+
+**Perfiles.** Desarrollo (`pnpm app`) y aplicación instalada comparten el identificador `com.filigranas.ide` y, por tanto,
+el perfil de `~/Library/Application Support/com.filigranas.ide`. Ninguna prueba de esta recuperación abre ese perfil: las
+migraciones se prueban con fixtures en directorios temporales; los recorridos nativos se ejecutarán con `HOME` aislado y
+credenciales sintéticas. Separar el perfil de desarrollo del de uso diario sigue pendiente en #171.
+
+**Procedimiento para ensayos nativos (preparado, no ejecutado).**
+- `HOME` apunta a un directorio temporal, lo que da un perfil propio en `$HOME/Library/Application Support/com.filigranas.ide`.
+- La base del perfil se genera con los fixtures históricos o se crea vacía.
+- Se preconfigura `settings.cli_auto_update = '0'`. Por defecto `tools::start_auto` actualiza las CLIs instaladas en el equipo, y eso rompería la estabilidad de versiones de la comparación y tocaría herramientas del usuario.
+- Solo se usan credenciales sintéticas: el llavero del sistema es compartido.
+
+## Perfiles históricos reales
+
+`src-tauri/tests/fixtures/perfiles-historicos/` contiene perfiles generados por el `db::open` **de cada revisión antigua**
+(`scripts/recuperacion/generar-perfil-historico.sh`), no por el esquema actual con columnas eliminadas (B-04). Datos sintéticos
+en `scripts/recuperacion/datos-sinteticos-perfil*.sql`.
+
+| Fixture | Revisión | SQLite | SHA-256 |
+|---|---|---|---|
+| `v0.2.78-dev.0-v3-dokploy.sql` | release 0.2.78 (`39f37c2`) | v3 | `8a0ae267460060c1fae3df6caf67cbcbc5fad78277ccae660d9cc67efe1317bd` |
+| `f75ece5-v8-dokploy.sql` | `f75ece5` (v8 de desarrollo con Dokploy) | v8 | `da7ad9879721cbc6f20fb419b1aea14b1e486746a60efb0982c979f2e9dd5daa` |
+| `v0.2.79-dev.0-v8-coolify.sql` | release 0.2.79 (`490e10d`) | v8 | `3ef3d574e15499a0cf59a5dfa85e86f6d5dc6ca2ce68195c29664d208295ef17` |
+
+Pendiente: perfiles de 0.2.70 (v2) y anteriores a la ruta `src-tauri/src/db.rs` actual.
+
+## Hallazgos
+
+| ID | Prio | Estado | Issue | PR / commit | Prueba y resultado | Pendiente |
+|---|---|---|---|---|---|---|
+| B-01 | P0 | integrado · verificado (Rust) | #171 | #178 `c036ffc` | `historical_profiles_upgrade_preserving_rows_cloudflare_writer_and_backup`: v3 y v8 Dokploy reales abren, conservan todas las filas, crean una copia y la restauran | Arranque nativo con copia de perfil (#172/#175) |
+| B-02 | P1 | reproducido · corregido en rama | #171 | #179 | Antes: `CHECK constraint failed` al escribir `coolify_delegated` en v3 real. Después: CHECK ampliado sin mover filas; `dokploy_delegated` se conserva y sigue bloqueando la escritura directa; planes DNS intactos; fallo intermedio revierte todo | Revisión e integración |
+| B-02b | P2 | corregido en rama | #171 | #179 | `dokploy_era_tokens_are_found_and_kept_under_dokploy_namespace`: claves Dokploy al llavero `dokploy/…`, nunca como Coolify | Integración |
+| B-03 | P1 | contrastado en HEAD · en curso | #173 | rama `sesion/b03-coolify` | El adaptador conserva la forma Dokploy (`deploymentId`, `applicationStatus`), lista con array raíz y envía el SHA en un cuerpo que Coolify ignora | DTOs de versión fijada; staging real |
+| B-04 | P1 val. | en curso | #171/#173 | #179 | Fixtures de migración independientes (arriba) | Fixtures HTTP independientes (B-03) |
+| B-05 | P2 | por contrastar | #173 | — | — | — |
+| B-06 | P1 | reproducido · corregido en rama | #171 | #180 | `paused_items_keep_no_capacity_and_survive_restart_and_provider_close`: antes, un pausado cuenta como activo; después, cupo 0, pausa conservada tras cierre de proveedor y reinicio, reanudar reclama la misma fila | Ensayo nativo pausa → cerrar → reabrir → reanudar |
+| B-07 | P2 cond. | contrastado en HEAD (`jev/orquestacion.rs:260` pasa `tokens_t2_encargo: 0`) | #174 | — | — | Definir la identidad de «encargo» para el consumo acumulado antes de certificar T2 |
+| FE-01 | P1 | reproducido · corregido en rama | #171 | #182 | Arnés con `RealBackend`/`createApp` reales en condiciones cliente: antes escribe un lienzo vacío tras una lectura fallida; después cero escrituras y A→B→A sin duplicar tarjetas libres (defecto adicional corregido) | Autosave reescribe una vez el documento recién hidratado (idéntico); nativo |
+| FE-02 | P1 | reproducido · corregido en rama | #171 | #183 | `tests/terminalContext.test.ts`: 0/5 antes, 5/5 después (A→B→A mismo host sin cerrar PTY, retain por contexto, worktree de sesión, cwd visible, input al PTY correcto) | PTY nativo; colección por sesión (decisión de producto) |
+| FE-03 | P1 | reproducido · corregido en rama | #171 | #181 | `tests/editor-conflicto.test.ts`: 6/8 fallan antes, 8/8 después (Guardar, Guardar y cerrar, buffer limpio, navegación, recuperación) | Nativo; sin acción «Sobrescribir» |
+| FE-04 | P1 | reproducido · corregido en rama | #171 | #185 (apilada sobre #182) | Arnés `contextoProyecto`: B lenta, endpoint fallido, A→B→A, refresco parcial; probe deja de mostrar PR/contenedor de A como B | `selectProject` sin test unitario (importa Tauri); estados de lecturas no Docker/PR sin pintar |
+| FE-05 | P1 | reproducido · corregido en rama | #171/#172 | #184 | Arnés `hilosEnvio`: fallo desde padre/hijo → 0 envíos; cambio de sesión durante la espera → envío solo al id nuevo | Nativo con proveedores |
+| FE-12 | P2 | corregido en rama | #171 | #182 | `confirmarNota`: la provisional se conserva si falla y un reintento no duplica | Nativo |
+| FE-06 | P2 | reproducido · corregido en rama | #171/#172 | #184 | Mismo payload de bloques en chat e hilo; partes con adjuntos por sesión | Persistencia del borrador multimodal tras reinicio |
+| FE-13 | P2 | corregido en rama | #171 | #185 | DTO `DockerView` real; estados leyendo/error/no disponible/vacío; aviso tras IPC | Docker real |
+| FE-07 | P2 | corregido en rama | #171 | #188 | Aceptar → `task_save` done; Reintentar → `flow_enqueue` del último prompt; éxito tras IPC y refresco (10 casos) | Nativo; Aceptar aparece en verificación |
+| FE-08 | P2 | corregido en rama | #171/#173 | #189 (apilada sobre #185) | Revisión → confirmación por SHA → publicación una vez; cerrada ≠ fusionada; fallo de lectura ≠ sin PR (6 tests) | GitHub real; merge sin conectar (decisión de alcance) |
+| FE-09 | P2 | corregido en rama | #171 | #188 | Sin demo ni versión/fecha inventadas en modo real | Conectar artifacts H4 |
+| FE-10 | P2 | corregido en rama | #171 | #187 (apilada sobre #184) | Inserción única en el compositor montado de la sesión, nunca en otra (4 tests) | Test de montaje real del Composer |
+| FE-11 | P2 | corregido en rama | #171 | #186 | Aviso de otro proyecto visible con su dueño; navegación cambia primero de proyecto | Índice H4 global |
+| FE-14 | P2 | corregido en rama | #171/#173 | #186 | URL completa conservada; allowlist por origen intacta; evidencia del runtime | Chromium real; imagen de captura |
+| V-01 | P1 val. | por contrastar | #171 | — | — | Efectos Solid en condiciones cliente |
+| V-02 | P1 val. | por contrastar | #172 | — | — | Harness con controles visibles |
+| IN-01 | P1 acept. | por contrastar | #173 | — | — | — |
+| O-01 | P2 | corregido en rama | #171 | #188 | Seguridad: comprobando / error / pendientes / validado | Nativo |
+| O-02 | P2 | riesgo no medido | #171 | — | — | Medir antes de afirmar fuga |
+| O-03 | P1 acept. | abierto | #175/#170 | — | — | Candidata posterior a #168 |
+| O-04 | P2 | abierto | #174 | — | — | Equivalencia y plantillas ligadas a SHA |
+
+## Decisiones pendientes de los responsables
+
+- Diseño aprobado: falta recibir la referencia para revisar contra ella las vistas tocadas (Flow, Studio, Seguridad, Entrega, Browser QA).
+
+- Linux: #170 pide instaladores; #175 lo deja en evaluación.
+- Significado de «1.0»: la cadena de release valida `0.2.*`.
+- Nombre (Ravel, Jazari, mOma): #176. No bloquea las correcciones.

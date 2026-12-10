@@ -14,6 +14,8 @@ export type World = {
   review?: { verdict: string; detail: string; ok: boolean };
   files?: { name: string; path: string; dir: boolean }[];
   openFile?: { path: string; content: string } | null;
+  /** Sólo con el backend real: propietario y estado de las lecturas del proyecto (FE-04/FE-13). */
+  sync?: { project: string; core: 'cargando' | 'ok' | 'error'; docker: 'cargando' | 'ok' | 'error'; pulls: 'cargando' | 'ok' | 'error'; dockerStatus: string | null; dockerMessage: string | null };
 };
 
 export type LiveEvent =
@@ -45,7 +47,7 @@ export interface FiligranasBackend {
   createProject?(name: string): Promise<void>;
   setTheme?(t: 'claro' | 'noche'): void;
   openDiff?(path: string): Promise<void>;
-  saveNote?(title: string, body: string, kind?: string): Promise<void>;
+  saveNote?(title: string, body: string, kind?: string): Promise<boolean>;
   decideProposal?(noteId: string, approve: boolean, share?: boolean): Promise<void>;
   archiveNote?(noteId: string): Promise<void>;
   referenceNote?(noteId: string): void;
@@ -59,7 +61,7 @@ export interface FiligranasBackend {
   /** Guarda la disposición del lienzo y sincroniza las relaciones entre notas con Brain. */
   saveCanvas?(projectId: string, canvas: World['canvas'][string]): Promise<void>;
   /** Avisos que esperan a una persona fuera de las conversaciones (aprobaciones H4). */
-  externalAttention?(): { id: string; title: string; detail: string; open: () => void }[];
+  externalAttention?(): { id: string; title: string; detail: string; projectId?: string; sessionId?: string; open?: () => void }[];
 }
 
 export class DemoBackend implements FiligranasBackend {
