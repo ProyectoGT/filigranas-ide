@@ -170,7 +170,7 @@ export function Brain(p: { app: App }) {
                 </header>
                 <Show when={cd.tone === 'image'}><div class="cv-img"><Icon name="image" size={20} /></div></Show>
                 <Show when={editing() === cd.id} fallback={<>
-                  <h4>{label(cd) || 'Sin título'}</h4>
+                  <h4>{label(cd) || (cd.noteId ? 'Recuerdo no disponible en esta consulta' : 'Sin título')}</h4>
                   <Show when={n()?.body ?? (cd.title ? cd.text : '')}><p>{n()?.body ?? cd.text}</p></Show>
                 </>}>
                   <h4 contentEditable ref={el => queueMicrotask(() => el.focus())} data-ph="Título" onBlur={e => setCards((x: CanvasCard) => x.id === cd.id, 'title', e.currentTarget.textContent ?? '')}>{cd.title}</h4>
