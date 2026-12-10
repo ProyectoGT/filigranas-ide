@@ -101,7 +101,9 @@ pnpm app
 
 Si utilizas Corepack, `corepack enable pnpm` activa el gestor declarado por el proyecto. `pnpm app` arranca Tauri con recarga en caliente: los cambios de interfaz se actualizan al guardar y los de Rust recompilan la aplicación.
 
-**El modo de desarrollo actual comparte el identificador `com.filigranas.ide` con la aplicación instalada.** Por tanto, puede utilizar los mismos datos locales; no es un perfil de pruebas separado. Evita ejecutarlos a la vez sobre esos datos.
+`pnpm app` usa el perfil de desarrollo `com.filigranas.ide.dev`. Su base SQLite, bloqueo de instancia y datos locales están separados del perfil instalado `com.filigranas.ide`; en macOS, la base de desarrollo queda en `~/Library/Application Support/com.filigranas.ide.dev/filigranas.db`. Empieza vacío: no se copian ni migran los datos de uso diario. Ejecuta las pruebas con datos sintéticos.
+
+En compilaciones de desarrollo, las actualizaciones automáticas de las CLI empiezan desactivadas; puedes activarlas expresamente en Ajustes. Las CLI instaladas, sus sesiones autenticadas y el llavero del sistema siguen compartidos: este perfil separado no es un sandbox de credenciales.
 
 Para explorar la interfaz en el navegador:
 

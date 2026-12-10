@@ -770,6 +770,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn development_profile_resolves_separate_data_and_lock_paths() {
+        let production: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let development: serde_json::Value = serde_json::from_str(include_str!("../tauri.dev.conf.json")).unwrap();
+        let package: serde_json::Value = serde_json::from_str(include_str!("../../package.json")).unwrap();
+        assert!(package["scripts"]["app"].as_str().unwrap().contains("--config src-tauri/tauri.dev.conf.json"));
+        let paths = |config| {
+            let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+            *context.config_mut() = serde_json::from_value(config).unwrap();
+            context.config_mut().app.windows.clear();
+            let app = tauri::test::mock_builder().build(context).unwrap();
+            // Resolver rutas no abre la base ni crea un perfil o una ventana nativa.
+            (app.path().app_data_dir().unwrap(), app.path().app_local_data_dir().unwrap())
+        };
+        let production_paths = paths(production.clone());
+        let mut merged = production;
+        merged["identifier"] = development["identifier"].clone();
+        let development_paths = paths(merged);
+        assert_ne!(development_paths.0, production_paths.0, "datos, SQLite y lock de desarrollo deben tener otro dueño");
+        assert_ne!(development_paths.1, production_paths.1, "el directorio local por aplicación debe quedar separado");
+        assert_ne!(development_paths.0.join("filigranas.db"), production_paths.0.join("filigranas.db"));
+    }
+
+    #[test]
     fn an_open_profile_cannot_be_recovered_by_another_instance() {
         let dir = std::env::temp_dir().join(format!("filigranas-profile-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir(&dir).unwrap();
