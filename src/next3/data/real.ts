@@ -122,9 +122,9 @@ function buildWorld(): World {
   const prs = (ext.project === ap ? ext.pulls : []).map(p => ({ n: p.number, title: p.title, branch: p.branch, url: p.url,
     state: estadoPr(p),
     checks: [[p.checksPassed, 'correctas', 'ok'], [p.checksFailed, 'con fallo', 'bad'], [p.checksPending, 'pendientes', 'idle']].filter(([n]) => n).map(([n, l, st]) => [`${n} ${l}`, st]) }));
-  // Lista de Docker del contrato real (DockerView): compose + vinculados + no vinculados, sólo si el snapshot es de este proyecto.
+  // Lista de Docker del contrato real (DockerView): compose + vinculados, sólo si el snapshot es de este proyecto.
   const dv = ext.project === ap ? ext.docker : null;
-  const containers = dv ? [...(dv.compose ?? []), ...(dv.linked ?? []), ...(dv.unlinked ?? [])].map(c => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped',
+  const containers = dv ? [...(dv.compose ?? []), ...(dv.linked ?? [])].map(c => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped',
     cpu: [], mem: 0, memMax: 0, ports: c.ports ?? [], uptime: c.health ?? c.state })) : [];
   const own = ext.project === ap;
   const sync = { project: ap, core: appState.contextLoad.project === ap ? (appState.contextLoad.loading ? 'cargando' : appState.contextLoad.failed.length ? 'error' : 'ok') : 'cargando',
@@ -268,7 +268,7 @@ export class RealBackend implements FiligranasBackend {
   async containerAction(id: string, action: string) {
     const project = appState.activeProject;
     // Sólo se actúa sobre un contenedor del contexto coherente: snapshot de este proyecto y leído sin error.
-    if (!project || ext.project !== project || ext.estado.docker !== 'ok' || ![...(ext.docker?.compose ?? []), ...(ext.docker?.linked ?? []), ...(ext.docker?.unlinked ?? [])].some(c => c.id === id)) throw new Error('El estado de Docker de este proyecto no está confirmado; vuelve a intentarlo cuando cargue.');
+    if (!project || ext.project !== project || ext.estado.docker !== 'ok' || ![...(ext.docker?.compose ?? []), ...(ext.docker?.linked ?? [])].some(c => c.id === id)) throw new Error('El estado de Docker de este proyecto no está confirmado; vuelve a intentarlo cuando cargue.');
     await ipcDocker.action(project, id, action as ContainerAction);
     await this.refreshExternal(project);
   }
