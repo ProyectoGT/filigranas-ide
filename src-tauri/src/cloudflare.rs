@@ -9,13 +9,19 @@ use crate::integrations::{http, secrets::{self, Secret}};
 
 const ALLOWED_DNS_TYPES: [&str; 3] = ["A", "AAAA", "CNAME"];
 
+/// Valores admitidos en `cloudflare_zones.dns_writer`. `dokploy_delegated` procede de los
+/// perfiles de 0.2.70–0.2.78 y del v8 previo a Coolify: se conserva tal cual y sigue
+/// bloqueando la escritura directa. Nunca se reinterpreta como `coolify_delegated`.
+const ZONES_DNS_WRITER_CHECK: &str = "dns_writer IN ('cloudflare_direct','coolify_delegated','dokploy_delegated')";
+
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
+    widen_zones_writer_check(conn)?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS cloudflare_zones (
            zone_id     TEXT PRIMARY KEY,
            project     TEXT NOT NULL,
            zone_name   TEXT NOT NULL,
-           dns_writer  TEXT NOT NULL CHECK(dns_writer IN ('cloudflare_direct','coolify_delegated')),
+           dns_writer  TEXT NOT NULL CHECK(dns_writer IN ('cloudflare_direct','coolify_delegated','dokploy_delegated')),
            tls_mode    TEXT NOT NULL DEFAULT 'full_strict' CHECK(tls_mode IN ('full_strict','full')),
            created_at  INTEGER NOT NULL DEFAULT (unixepoch())
          );
@@ -58,7 +64,42 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
             ("automation_owned", "INTEGER NOT NULL DEFAULT 1"),
             ("rollback_of_plan_id", "INTEGER"),
         ],
-    )
+    )?;
+    Ok(())
+}
+
+/// B-02: `CREATE TABLE IF NOT EXISTS` no cambia el CHECK de una tabla existente. Los perfiles
+/// Dokploy solo admiten `dokploy_delegated` y los de 0.2.79 solo `coolify_delegated`.
+/// Reconstruir la tabla no es seguro aquí: con `foreign_keys=ON` (no se puede desactivar dentro
+/// de la transacción de `db::open`) SQLite redirige las referencias de `cloudflare_dns_plans` y
+/// `cloudflare_domain_bindings` y su `ON DELETE CASCADE` borraría planes al eliminar la tabla vieja.
+/// Como solo se amplía un CHECK y ninguna fila cambia, se usa el procedimiento documentado de
+/// SQLite (<https://sqlite.org/lang_altertable.html#otheralter>): reescribir la definición en
+/// `sqlite_schema` y subir `schema_version`. `db::open` comprueba la integridad antes del commit.
+fn widen_zones_writer_check(conn: &Connection) -> rusqlite::Result<()> {
+    const LEGACY: [&str; 2] = [
+        "dns_writer IN ('cloudflare_direct','dokploy_delegated')",
+        "dns_writer IN ('cloudflare_direct','coolify_delegated')",
+    ];
+    let sql: Option<String> = conn
+        .query_row("SELECT sql FROM sqlite_master WHERE type='table' AND name='cloudflare_zones'", [], |r| r.get(0))
+        .optional()?;
+    let Some(sql) = sql.filter(|sql| !sql.contains(ZONES_DNS_WRITER_CHECK)) else { return Ok(()) };
+    let Some(legacy) = LEGACY.iter().find(|legacy| sql.contains(*legacy)) else {
+        return Err(rusqlite::Error::SqliteFailure(
+            rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_SCHEMA),
+            Some("cloudflare_zones: CHECK de dns_writer desconocido; no se modifica".into()),
+        ));
+    };
+    let schema_version: i64 = conn.query_row("PRAGMA schema_version", [], |r| r.get(0))?;
+    conn.execute_batch("PRAGMA writable_schema = ON;")?;
+    let updated = conn.execute(
+        "UPDATE sqlite_master SET sql = ?1 WHERE type='table' AND name='cloudflare_zones'",
+        [sql.replacen(legacy, ZONES_DNS_WRITER_CHECK, 1)],
+    );
+    conn.execute_batch(&format!("PRAGMA schema_version = {}; PRAGMA writable_schema = OFF;", schema_version + 1))?;
+    updated?;
+    Ok(())
 }
 
 pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> { migrate(conn) }

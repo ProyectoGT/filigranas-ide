@@ -8,7 +8,8 @@ use rusqlite::{Connection, OptionalExtension};
 /// Permite detectar y completar automáticamente perfiles v8 intermedios creados antes de
 /// integrar todas las capacidades de H4, con copia previa e integridad atómica.
 pub const H4_SCHEMA_REV_KEY: &str = "db.h4_schema_rev";
-pub const H4_SCHEMA_REV: &str = "v8-h4:automation,sandbox-v2,remote,browser_qa,coolify,cloudflare,studio";
+/// `cloudflare-writer-v2` (B-02): reconstruye el CHECK de `cloudflare_zones.dns_writer` en perfiles v8 ya marcados.
+pub const H4_SCHEMA_REV: &str = "v8-h4:automation,sandbox-v2,remote,browser_qa,coolify,cloudflare-writer-v2,studio";
 
 pub fn needs_h4_completion(conn: &Connection) -> rusqlite::Result<bool> {
     let has_settings: bool = conn.query_row(

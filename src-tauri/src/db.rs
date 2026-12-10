@@ -1321,6 +1321,112 @@ mod schema_tests {
         );
     }
 
+    /// Perfiles generados por el `db::open` real de releases y revisiones anteriores
+    /// (`scripts/recuperacion/generar-perfil-historico.sh`), no derivados del esquema actual.
+    const HISTORICAL: [(&str, &str, i64); 3] = [
+        ("v0.2.78-dev.0 v3 Dokploy", include_str!("../tests/fixtures/perfiles-historicos/v0.2.78-dev.0-v3-dokploy.sql"), 3),
+        ("f75ece5 v8 Dokploy", include_str!("../tests/fixtures/perfiles-historicos/f75ece5-v8-dokploy.sql"), 8),
+        ("v0.2.79-dev.0 v8 Coolify", include_str!("../tests/fixtures/perfiles-historicos/v0.2.79-dev.0-v8-coolify.sql"), 8),
+    ];
+
+    fn load_historical(path: &Path, sql: &str) {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(sql).unwrap();
+    }
+
+    /// Filas por tabla ordinaria (sin tablas internas de FTS ni de SQLite).
+    fn row_counts(conn: &Connection) -> Vec<(String, i64)> {
+        let names: Vec<String> = conn
+            .prepare("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'
+                      AND sql NOT LIKE 'CREATE VIRTUAL%' AND name NOT LIKE 'brain_search_%' ORDER BY name")
+            .unwrap()
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap();
+        names.into_iter().map(|n| { let c = conn.query_row(&format!("SELECT count(*) FROM \"{n}\""), [], |r| r.get(0)).unwrap(); (n, c) }).collect()
+    }
+
+    fn zone_writers(conn: &Connection) -> Vec<(String, String)> {
+        conn.prepare("SELECT zone_id, dns_writer FROM cloudflare_zones ORDER BY zone_id").unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+    }
+
+    #[test]
+    fn historical_profiles_upgrade_preserving_rows_cloudflare_writer_and_backup() {
+        for (label, sql, from) in HISTORICAL {
+            let f = Fixture::new();
+            load_historical(&f.db(), sql);
+            let (before, writers_before) = {
+                let old = Connection::open(f.db()).unwrap();
+                assert_eq!(version(&old), from, "{label}");
+                (row_counts(&old), zone_writers(&old))
+            };
+
+            let conn = open(&f.db()).unwrap_or_else(|e| panic!("{label}: el perfil histórico debe abrirse: {e}"));
+            assert_eq!(version(&conn), SCHEMA_VERSION, "{label}");
+            assert_eq!(
+                get_setting(&conn, crate::integrations::migrations::H4_SCHEMA_REV_KEY).unwrap().as_deref(),
+                Some(crate::integrations::migrations::H4_SCHEMA_REV),
+                "{label}"
+            );
+            assert_eq!(f.backups().len(), 1, "{label}: copia previa");
+            // Ninguna tabla ni fila histórica se pierde (incluidas las tablas Dokploy, que se conservan sin reinterpretar).
+            let after: std::collections::BTreeMap<_, _> = row_counts(&conn).into_iter().collect();
+            for (table, count) in &before {
+                // `settings` solo puede ganar la marca `db.h4_schema_rev`.
+                let added = i64::from(table == "settings" && from < SCHEMA_VERSION);
+                assert_eq!(after.get(table), Some(&(count + added)), "{label}: filas de {table}");
+            }
+            assert_eq!(get_setting(&conn, "ui.sintetico").unwrap().as_deref(), Some("conservar"), "{label}");
+            // B-02: el escritor DNS histórico se conserva y el CHECK admite el valor actual.
+            assert_eq!(zone_writers(&conn), writers_before, "{label}");
+            assert_eq!(conn.query_row("SELECT count(*) FROM cloudflare_dns_plans", [], |r| r.get::<_, i64>(0)).unwrap(), 2, "{label}");
+            conn.execute("UPDATE cloudflare_zones SET dns_writer='coolify_delegated' WHERE zone_id='zona-directa'", []).unwrap();
+            conn.execute("UPDATE cloudflare_zones SET dns_writer='cloudflare_direct' WHERE zone_id='zona-directa'", []).unwrap();
+            assert!(conn.execute("UPDATE cloudflare_zones SET dns_writer='otro' WHERE zone_id='zona-directa'", []).is_err(), "{label}");
+            assert!(!conn.prepare("PRAGMA foreign_key_check").unwrap().exists([]).unwrap(), "{label}");
+            conn.prepare("SELECT id, terminal_detected_at FROM coolify_deployments").expect("tablas Coolify H4");
+            drop(conn);
+
+            // Segundo arranque: idempotente, sin otra copia ni cambios.
+            let again = open(&f.db()).unwrap();
+            assert_eq!(f.backups().len(), 1, "{label}: sin copia redundante");
+            assert_eq!(row_counts(&again).into_iter().collect::<std::collections::BTreeMap<_, _>>(), after, "{label}");
+            drop(again);
+
+            // Restauración: la copia previa es el perfil original y vuelve a migrar.
+            let restored = f.0.join("restored.db");
+            std::fs::copy(&f.backups()[0], &restored).unwrap();
+            let copy = Connection::open(&restored).unwrap();
+            assert_eq!((version(&copy), row_counts(&copy)), (from, before.clone()), "{label}: copia previa");
+            drop(copy);
+            assert_eq!(version(&open(&restored).unwrap()), SCHEMA_VERSION, "{label}");
+        }
+    }
+
+    #[test]
+    fn historical_profile_failure_after_cloudflare_check_change_rolls_back_everything() {
+        let (label, sql, from) = HISTORICAL[0];
+        let f = Fixture::new();
+        load_historical(&f.db(), sql);
+        let schema = |conn: &Connection| -> Vec<(String, String)> {
+            conn.prepare("SELECT name, coalesce(sql,'') FROM sqlite_master ORDER BY name").unwrap()
+                .query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        let before = {
+            let old = Connection::open(f.db()).unwrap();
+            // Studio corre después de Cloudflare: este objeto hace fallar la migración a mitad.
+            old.execute_batch("CREATE TABLE idx_studio_artifacts_origin(sentinel TEXT);").unwrap();
+            (schema(&old), row_counts(&old))
+        };
+        assert!(open(&f.db()).is_err(), "{label}: la migración debe fallar");
+        let check = Connection::open(f.db()).unwrap();
+        assert_eq!(version(&check), from);
+        assert_eq!((schema(&check), row_counts(&check)), before, "{label}: rollback completo");
+        assert_eq!(zone_writers(&check)[0], ("zona-delegada".into(), "dokploy_delegated".into()));
+    }
+
     #[test]
     fn h4_intermediate_v8_database_is_completed_atomically_with_backup_and_passes_kill_switch() {
         let f = Fixture::new();

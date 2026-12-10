@@ -13,8 +13,11 @@ use crate::{db, err, CmdResult};
 const STATUS_KEY: &str = "credentials.legacy_status";
 /// La base viva se compactó después de retirar credenciales: sin restos en páginas libres.
 const CLEAN_KEY: &str = "credentials.live_clean";
-const KEYS: &str = "(key IN ('coolify.api_token','coolify_api_token','coolify.token','cloudflare.api_token')
-    OR key GLOB 'coolify.token.*') AND trim(value) <> ''";
+/// Incluye las claves de la época Dokploy (B-02b): se protegen en su propio espacio del llavero
+/// (`dokploy/…`) y nunca se reinterpretan como credenciales de Coolify.
+const KEYS: &str = "(key IN ('coolify.api_token','coolify_api_token','coolify.token',
+                             'dokploy.api_token','dokploy_api_token','dokploy.token','cloudflare.api_token')
+    OR key GLOB 'coolify.token.*' OR key GLOB 'dokploy.token.*') AND trim(value) <> ''";
 
 /// Conexión cuyo token estuvo en claro: hay que rotarlo. Nunca incluye el valor.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -65,8 +68,9 @@ fn find(conn: &Connection) -> CmdResult<Vec<Found>> {
     let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(err)?;
     rows.map(|row| {
         let (key, value) = row.map_err(err)?;
-        let connection = key.strip_prefix("coolify.token.").filter(|s| !s.trim().is_empty()).unwrap_or("default").to_owned();
-        let (integration, name) = if key.starts_with("cloudflare") { ("cloudflare", connection.clone()) } else { ("coolify", format!("inst-{connection}")) };
+        let integration = if key.starts_with("cloudflare") { "cloudflare" } else if key.starts_with("dokploy") { "dokploy" } else { "coolify" };
+        let connection = key.strip_prefix(&format!("{integration}.token.")).filter(|s| !s.trim().is_empty()).unwrap_or("default").to_owned();
+        let name = if integration == "cloudflare" { connection.clone() } else { format!("inst-{connection}") };
         Ok(Found { key, integration, connection, name, value })
     })
     .collect()
@@ -258,6 +262,33 @@ pub(crate) mod tests {
 
     fn contains(path: &Path, needle: &str) -> bool {
         std::fs::read(path).is_ok_and(|b| b.windows(needle.len()).any(|w| w == needle.as_bytes()))
+    }
+
+    /// B-02b: las claves de la época Dokploy se protegen en su propio espacio, sin pasar a Coolify.
+    #[test]
+    fn dokploy_era_tokens_are_found_and_kept_under_dokploy_namespace() {
+        let dir = std::env::temp_dir().join(format!("filigranas-legacy-dk-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("filigranas.db");
+        let conn = db::open(&path).unwrap();
+        for (k, v) in [("dokploy.api_token", "dk-sintetico-1"), ("dokploy.token.eu", "dk-sintetico-eu"), ("coolify.api_token", "co-sintetico-1")] {
+            db::set_setting(&conn, k, v).unwrap();
+        }
+        let found: Vec<_> = find(&conn).unwrap().into_iter().map(|f| (f.key, f.integration, f.name)).collect();
+        assert_eq!(found, vec![
+            ("coolify.api_token".into(), "coolify", "inst-default".into()),
+            ("dokploy.api_token".into(), "dokploy", "inst-default".into()),
+            ("dokploy.token.eu".into(), "dokploy", "inst-eu".into()),
+        ]);
+        let vault = Fake::default();
+        let status = protect_with(&conn, &path, &vault).unwrap();
+        assert_eq!(vault.value("dokploy/inst-default").as_deref(), Some("dk-sintetico-1"));
+        assert_eq!(vault.value("dokploy/inst-eu").as_deref(), Some("dk-sintetico-eu"));
+        assert_eq!(vault.value("coolify/inst-default").as_deref(), Some("co-sintetico-1"));
+        assert!(status.affected.iter().any(|a| a.integration == "dokploy"));
+        assert_eq!(db::get_setting(&conn, "dokploy.api_token").unwrap(), None);
+        drop(conn);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
