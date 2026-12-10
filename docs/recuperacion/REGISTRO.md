@@ -93,11 +93,11 @@ Pendiente: perfiles de 0.2.70 (v2) y anteriores a la ruta `src-tauri/src/db.rs` 
 
 ## Conjunto de ensayo, 10-12-2026
 
-La rama `sesion/recupera-conjunto` reúne #184 (con #187), #188, #190, #191 y #192. Se resolvieron conflictos conservando los contratos de todas las ramas y sin duplicar imports ni stubs. **Este conjunto no se ha fusionado en main, no se ha generado un instalador ni se ha declarado una candidata aceptada** (#188 sí lo fusionó otra acción, después de validarse).
+La rama `sesion/recupera-conjunto` reunió #184 (con #187), #188, #190, #191 y #192. Se resolvieron conflictos conservando los contratos de todas las ramas y sin duplicar imports ni stubs. **El conjunto no se ha fusionado en main, no se ha generado un instalador ni se ha declarado una candidata aceptada.** Las cinco PR de recuperación sí se integraron en main por otras acciones mientras se cerraba el relevo (ver abajo).
 
 ### Cierre del relevo, 10-12-2026
 
-`main` remoto pasó de `9a185db` a `5d81d5d` durante este cierre: otra acción fusionó #188 (`2cebbb3`) a las 21:58 UTC. El conjunto incorporó ese merge en `73fc882` sin cambio de contenido (mismo árbol que `2156eb7`). Cabezas definitivas de las ramas de recuperación:
+`main` pasó de `9a185db` a `bc0d70e` durante esta sesión por acciones externas: `5d81d5d` (#188), `1cac7b3` (#190), `6bcb885` (#191) y `bc0d70e` (#192). Ninguna de esas fusiones la hizo esta sesión. El conjunto incorporó cada avance de main sin revertir contenido; la última combinación (`2f97e66`) deja los subárboles `src`, `src-tauri` y `tests` idénticos al estado ya validado. PR del conjunto: #193 (solo documentación y evidencia). Cabezas definitivas de las ramas de recuperación:
 
 | PR | Rama remota | SHA | Estado de la rama |
 |---|---|---|---|
@@ -105,11 +105,11 @@ La rama `sesion/recupera-conjunto` reúne #184 (con #187), #188, #190, #191 y #1
 | #190 | `sesion/recupera-contexto` | `02cc214` | Publicada; combinación con main sin cambios locales |
 | #191 | `sesion/recupera-perfil-dev` | `0adabd6` | Publicada el 10-12 (antes el remoto estaba en `6980ea1`); resuelve stubs tras integrar hilos |
 | #192 | `sesion/recupera-coolify` | `3621d7e` | Combinación con main completada y publicada; dos padres `06a749c` + `9a185db`, sin force push |
-| — | `sesion/recupera-conjunto` | `f6ebc27` | Publicada; fusiona las cuatro cabezas definitivas |
+| — | `sesion/recupera-conjunto` | `2f97e66` | Publicada; fusiona las cuatro cabezas definitivas y `main@bc0d70e` |
 
 La combinación de #192 quedó interrumpida sin `MERGE_HEAD` pero con el índice resuelto. Se revisó el contenido staged (14 archivos, ninguno de `src-tauri` ni de la lógica Coolify), se comprobó que los dos arneses resueltos conservan ambas partes y que el árbol del índice era el resultado esperado; después se reconstruyó el estado de merge y se creó un commit de dos padres con los hooks activos. Las suites locales de esa rama siguen en 187 correctas, 0 fallos, 1 omitida, con build correcto.
 
-`sesion/recupera-conjunto@f6ebc27` incorpora `2cebbb3`, `02cc214`, `0adabd6` y `3621d7e` sin conflictos. **El árbol resultante es idéntico a `b74b72b`** (`98f67386ddf0b673901e813f963270d87c125bd4`), porque el código de esas cabezas ya estaba integrado; los merges no cambiaron `src`, `src-tauri` ni `tests`. Por eso siguen vigentes las suites completas ejecutadas sobre ese árbol: build correcto, 197 frontend correctas (0 fallos, 1 omitida), 643 Rust correctas (0 fallos, 34 ignoradas contando la integración updater) y Clippy `--all-targets -- -D warnings` correcto. Logs: `/tmp/filigranas-conjunto-final-{build,frontend,rust,clippy}.log`.
+`sesion/recupera-conjunto@2f97e66` incorpora `2cebbb3`, `02cc214`, `0adabd6`, `3621d7e` y `main@bc0d70e` sin conflictos. **Los subárboles `src`, `src-tauri` y `tests` son idénticos a los de `b74b72b`**, porque el código de esas cabezas ya estaba integrado; los merges no los cambiaron. Por eso siguen vigentes las suites completas ejecutadas sobre ese estado: build correcto, 197 frontend correctas (0 fallos, 1 omitida), 643 Rust correctas (0 fallos, 34 ignoradas contando la integración updater) y Clippy `--all-targets -- -D warnings` correcto. Logs: `/tmp/filigranas-conjunto-final-{build,frontend,rust,clippy}.log`.
 
 Los checks de #188/#190/#191/#192 se reejecutaron sobre estos SHA; no se reutilizan estados verdes de commits anteriores. Resultado final, 3/3 correctos en cada PR (macOS `macos-15`, Windows `windows-2025` y seguridad de dependencias):
 
@@ -120,7 +120,7 @@ Los checks de #188/#190/#191/#192 se reejecutaron sobre estos SHA; no se reutili
 | #191 | `0adabd6` | `48656597739` |
 | #192 | `3621d7e` | `48656601955` |
 
-El conjunto no tiene PR abierto y `ci.yml` solo se dispara en `pull_request` o push a `main`, así que su verificación es la local indicada; abrir un PR no se ha solicitado.
+El conjunto se publicó como PR #193 a petición expresa del usuario; `ci.yml` se dispara con `pull_request`, así que esa rama ya tiene CI remoto además de la verificación local. El PR no se fusiona sin autorización.
 
 Código comprobado en `db9dd495ad0c93c451a997755de2c35570974e17` (el commit posterior de este registro solo documenta resultados):
 
