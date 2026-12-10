@@ -12,7 +12,7 @@ globalThis.addEventListener=()=>{};
 const trueInterval=globalThis.setInterval;
 globalThis.setInterval=()=>0;
 const fixture = globalThis.fixture = {
- gates:{}, fails:new Set(), calls:[], docker:{},
+ gates:{}, fails:new Set(), calls:[], docker:{}, linked:{},
  appState: { activeProject:'A', projects:[{path:'A',name:'A'},{path:'B',name:'B'}],sessions:{},chatLayout:{root:{kind:'chat',key:'main',session:null},active:'main'},recentSessions:[], permissionsBySession:{},sendErrBySession:{},streamingBySession:{},modelBySession:{},queuedBySession:{},turnsBySession:{},brainEntries:[],brainInferences:[],tasks:[],jevDecisions:[],studioScreens:[],dockerContainers:[],workspaceFiles:[],localServices:[],gitStatus:null,theme:'dark',contextLoad:{project:'A',loading:false,failed:[]}},
  appActions:{pushToast:()=>{}},
 };
@@ -35,7 +35,7 @@ const stubs = new Map([
  saveCanvas:async()=>{},link:async()=>{},unlink:async()=>{}
  };
  export const dockerContainers={
-  list:(p)=>go('docker',p,{status:'ok',message:null,engine:'docker',composeFiles:[],compose:[c('compose-'+p)],linked:[c('linked-'+p)],unlinked:f.docker[p]??[c('unlinked-'+p)],images:[],stats:{}}),
+  list:(p)=>go('docker',p,{status:'ok',message:null,engine:'docker',composeFiles:[],compose:[c('compose-'+p)],linked:f.linked[p]??[c('linked-'+p)],unlinked:[c('global-daemon')],images:[],stats:{}}),
   action:async(p,id,a)=>{ f.calls.push([p,id,a]); if(f.fails.has('action'+p)) throw new Error('fallo accion'); }
  };
  export const git={log:(p)=>go('log',p,[{hash:p.repeat(40),subject:'commit-'+p,author:'a',date:'2026-12-09',refs:''}])};
@@ -65,7 +65,7 @@ const ids=w=>w.containers.map(c=>c.id).sort();
 const switchTo=async(p)=>{ fixture.appState.activeProject=p; return backend.loadExternal(p); };
 await switchTo('A');
 let w=await backend.world();
-assert.deepEqual(ids(w),['compose-A','linked-A','unlinked-A'],'DockerView real: compose+vinculados+no vinculados');
+assert.deepEqual(ids(w),['compose-A','linked-A'],'solo compose y vinculados pertenecen al proyecto');
 assert.equal(w.prs[0].title,'PR-A'); assert.equal(w.sync.docker,'ok');
 
 // 1. B lenta: durante la carga no hay nada de A y el estado es «cargando».
@@ -76,7 +76,7 @@ assert.deepEqual(w.containers,[],'B cargando: ningún contenedor de A'); assert.
 assert.equal(w.sync.docker,'cargando'); assert.equal(w.sync.project,'B');
 openDockerB(); openPullsB(); await pB;
 w=await backend.world();
-assert.deepEqual(ids(w),['compose-B','linked-B','unlinked-B']); assert.equal(w.prs[0].title,'PR-B');
+assert.deepEqual(ids(w),['compose-B','linked-B']); assert.equal(w.prs[0].title,'PR-B');
 
 // 2. Un endpoint de B falla al llegar de A: error explícito, sin datos de A ni lista vacía falsa.
 fixture.fails.add('dockerA'); fixture.fails.add('pullsA');
@@ -96,21 +96,25 @@ const pB2=switchTo('B'); await wait(10);
 await switchTo('A');
 openLogB(); openDocB(); await pB2; await wait(20);
 w=await backend.world();
-assert.equal(w.sync.project,'A'); assert.deepEqual(ids(w),['compose-A','linked-A','unlinked-A']); assert.equal(w.commits[0].msg,'commit-A'); assert.equal(w.prs[0].title,'PR-A');
+assert.equal(w.sync.project,'A'); assert.deepEqual(ids(w),['compose-A','linked-A']); assert.equal(w.commits[0].msg,'commit-A'); assert.equal(w.prs[0].title,'PR-A');
 
 // 4. Refresco parcial: un fallo del mismo proyecto marca error y conserva lo ya leído de ese proyecto.
 fixture.fails.add('dockerA'); await backend.loadExternal('A'); fixture.fails.clear();
 w=await backend.world();
-assert.equal(w.sync.docker,'error'); assert.deepEqual(ids(w),['compose-A','linked-A','unlinked-A']);
+assert.equal(w.sync.docker,'error'); assert.deepEqual(ids(w),['compose-A','linked-A']);
 await backend.loadExternal('A');
 
+// Un contenedor sin vincular es global: no se presenta como propio ni se envía al IPC.
+await assert.rejects(backend.containerAction('global-daemon','stop'),/no está confirmado/);
+assert.equal(fixture.calls.length,0);
+
 // 5. La acción refresca con el DTO real y refleja el resultado.
-fixture.docker.A=[{id:'unlinked-A',name:'unlinked-A',image:'img',state:'exited',ports:[],health:null,service:null}];
-await backend.containerAction('unlinked-A','stop');
-assert.deepEqual(fixture.calls.at(-1),['A','unlinked-A','stop']);
-w=await backend.world(); assert.equal(w.containers.find(c=>c.id==='unlinked-A').state,'stopped');
+fixture.linked.A=[{id:'linked-A',name:'linked-A',image:'img',state:'exited',ports:[],health:null,service:null}];
+await backend.containerAction('linked-A','stop');
+assert.deepEqual(fixture.calls.at(-1),['A','linked-A','stop']);
+w=await backend.world(); assert.equal(w.containers.find(c=>c.id==='linked-A').state,'stopped');
 fixture.fails.add('actionA');
-await assert.rejects(backend.containerAction('unlinked-A','start'),/fallo accion/);
+await assert.rejects(backend.containerAction('linked-A','start'),/fallo accion/);
 
 // 6. Una respuesta de GitHub con error o sin sesión (FE-08) es lectura fallida con su mensaje, no «sin PR».
 fixture.fails.add('pullserrA'); await backend.loadExternal('A'); w=await backend.world();
