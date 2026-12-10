@@ -44,9 +44,10 @@ function phase(p: CoreTask['phase']): Task['state'] {
 }
 
 // Datos de Git, GitHub y Docker que el núcleo no guarda en su store: se consultan aquí.
-const ext: { log: LogRow[]; pulls: PullSummary[]; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[] } = { log: [], pulls: [], docker: null, project: '', links: [], layout: null, deploys: [] };
+const ext: { log: LogRow[]; pulls: PullSummary[]; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; layoutOk: boolean; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[] } = { log: [], pulls: [], docker: null, project: '', links: [], layout: null, layoutOk: false, deploys: [] };
 let freshCanvas = "";
-import { linkPlan, noteOf } from './pure';
+const layoutFailed = new Set<string>();
+import { linkPlan, noteOf, parseLayout } from './pure';
 import { estadoDe, triageVersion, triar } from './triage';
 
 function buildWorld(): World {
@@ -174,24 +175,32 @@ export class RealBackend implements FiligranasBackend {
     if (project !== appState.activeProject) return;
     ext.links = links.status === 'fulfilled' ? links.value : [];
     ext.deploys = dep.status === 'fulfilled' ? dep.value : [];
-    if (ext.project !== project) { try { ext.layout = layout.status === 'fulfilled' && layout.value ? JSON.parse(layout.value) : null; } catch { ext.layout = null; } freshCanvas = project; }
+    // El lienzo sólo se hidrata con una lectura válida (ausente = vacío válido). Si falla o el JSON no es un
+    // documento, no hay hidratación: se conserva el último documento del proyecto, no se escribe nada y se reintenta.
+    if (ext.project !== project) { ext.layout = null; ext.layoutOk = false; layoutFailed.delete(project); }
     ext.project = project;
+    if (!ext.layoutOk) {
+      const doc = parseLayout(layout);
+      if (doc !== undefined) { ext.layout = doc; ext.layoutOk = true; freshCanvas = project; }
+      else if (!layoutFailed.has(project)) { layoutFailed.add(project); appActions.pushToast('No se pudo leer el lienzo de Brain; no se guardará hasta poder leerlo.', 'error'); }
+    }
     ext.log = log.status === 'fulfilled' ? log.value : [];
     ext.pulls = pulls.status === 'fulfilled' ? pulls.value.pulls : [];
     ext.docker = docker.status === 'fulfilled' ? docker.value : null;
     this.emit({ type: 'world', world: buildWorld(), active: project });
   }
-  async saveNote(title: string, body: string, kind = 'decision') {
-    if (!appState.activeProject || !title.trim()) return;
+  async saveNote(title: string, body: string, kind = 'decision'): Promise<boolean> {
+    if (!appState.activeProject || !title.trim()) return false;
     const k = (({ decision: 'decision', requirement: 'preference', constraint: 'constraint', learning: 'fact', reference: 'evidence' } as Record<string, string>)[kind] ?? 'fact') as any;
     try {
       await ipcBrain.save(appState.activeProject, { id: null, version: null, global: false, task: null, kind: k, title: title.trim(), body: body.trim(), source: 'lienzo', sourceTask: null, sourceRun: null, share: false, validUntil: null }, true);
-      await appActions.searchBrain(appState.brainQuery ?? '');
-    } catch (e) { appActions.pushToast(String(e), 'error'); }
+    } catch (e) { appActions.pushToast(String(e), 'error'); return false; }
+    try { await appActions.searchBrain(appState.brainQuery ?? ''); } catch (e) { appActions.pushToast(String(e), 'error'); }
+    return true;
   }
   async saveCanvas(pid: string, cv: World['canvas'][string]) {
     // Hasta haber leído la disposición guardada no se escribe nada: no se pisa lo que ya había.
-    if (!pid || pid !== appState.activeProject || ext.project !== pid) return;
+    if (!pid || pid !== appState.activeProject || ext.project !== pid || !ext.layoutOk) return;
     ext.layout = cv;
     try { await ipcBrain.saveCanvas(pid, JSON.stringify(cv)); } catch (e) { appActions.pushToast(`No se pudo guardar el lienzo: ${e}`, 'error'); }
     // Relaciones entre notas confirmadas: las que el usuario dibuja se crean en Brain; las que quita, se borran.
