@@ -7,8 +7,7 @@ import { Glyph } from '../ui/Glyph';
 import { CIcon } from '../ui/Icon';
 import { restaurarSesion } from '../data/triage';
 import { engineLabel } from '../data/sessionConfig';
-import { api as ipcApi, projectClone } from '../../ipc';
-import { appActions, appState } from '../../app/store';
+import { clonarProyecto, elegirRaizProyectos } from '../data/projects';
 
 /** `autofocus` no actúa en nodos insertados después de cargar la página. */
 const focusIn = (el: HTMLInputElement) => queueMicrotask(() => el.focus());
@@ -27,19 +26,8 @@ export function Sidebar(p: { app: App }) {
   const [newIn, setNewIn] = createSignal<string | null>(null);
   let dir!: HTMLInputElement;
   // Los proyectos son las carpetas de una raíz: se elige la raíz, se clona dentro o se crea uno nuevo.
-  const pickRoot = async () => {
-    try {
-      const { open } = await import('@tauri-apps/plugin-dialog');
-      const path = await open({ directory: true, title: 'Carpeta que contiene tus proyectos', defaultPath: appState.root ?? undefined });
-      if (typeof path !== 'string') return;
-      await ipcApi.setRoot(path); await appActions.loadWorkspace();
-    } catch (e) { appActions.pushToast(String(e), 'error'); }
-  };
-  const clone = async (address: string) => {
-    appActions.pushToast('Clonando el repositorio…', 'info');
-    try { await projectClone(address); await appActions.loadWorkspace(); appActions.pushToast('Repositorio clonado', 'ok'); }
-    catch (e) { appActions.pushToast(`No se pudo clonar: ${e}`, 'error'); }
-  };
+  const pickRoot = () => { void elegirRaizProyectos(); };
+  const clone = (address: string) => { void clonarProyecto(address); };
 
   // Modo real: triaje de sesiones. Lo que te espera primero; lo ya entregado, plegado en «Archivadas».
   const ORDER = { atencion: 0, trabajando: 1, reposo: 2, archivo: 3 } as const;
