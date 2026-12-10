@@ -38,7 +38,9 @@ const stubs = new Map([
   action:async(p,id,a)=>{ f.calls.push([p,id,a]); if(f.fails.has('action'+p)) throw new Error('fallo accion'); }
  };
  export const git={log:(p)=>go('log',p,[{hash:p.repeat(40),subject:'commit-'+p,author:'a',date:'2026-12-09',refs:''}])};
- export const githubPr={listRepo:(p)=>go('pulls',p,{pulls:[{number:p==='A'?101:201,title:'PR-'+p,branch:'same',url:'u',state:'OPEN',isDraft:false,checksPassed:0,checksFailed:0,checksPending:0}]})};
+ export const githubPr={listRepo:(p)=>go('pulls',p,{authenticated:!f.fails.has('noauth'+p),error:f.fails.has('pullserr'+p)?'gh: sin red':null,pulls:[{number:p==='A'?101:201,title:'PR-'+p,branch:'same',url:'u',state:'OPEN',isDraft:false,checksPassed:0,checksFailed:0,checksPending:0}]})};
+ export const pr={};
+ export const cancelReview=async()=>{};
  export const sessions={};
  export const coolify={listLinks:(p)=>go('deploys',p,[])};
  `]
@@ -107,4 +109,12 @@ assert.deepEqual(fixture.calls.at(-1),['A','unlinked-A','stop']);
 w=await backend.world(); assert.equal(w.containers.find(c=>c.id==='unlinked-A').state,'stopped');
 fixture.fails.add('actionA');
 await assert.rejects(backend.containerAction('unlinked-A','start'),/fallo accion/);
+
+// 6. Una respuesta de GitHub con error o sin sesión (FE-08) es lectura fallida con su mensaje, no «sin PR».
+fixture.fails.add('pullserrA'); await backend.loadExternal('A'); w=await backend.world();
+assert.equal(w.sync.pulls,'error'); assert.equal(w.sync.pullsMessage,'gh: sin red');
+fixture.fails.clear(); fixture.fails.add('noauthA'); await backend.loadExternal('A'); w=await backend.world();
+assert.equal(w.sync.pulls,'error'); assert.match(w.sync.pullsMessage,/no está conectado/);
+fixture.fails.clear(); await backend.loadExternal('A'); w=await backend.world();
+assert.equal(w.sync.pulls,'ok'); assert.equal(w.sync.pullsMessage,null); assert.equal(w.prs[0].title,'PR-A');
 console.log('ok'); process.exit(0);
