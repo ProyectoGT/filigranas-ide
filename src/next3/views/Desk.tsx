@@ -42,7 +42,7 @@ function Bell(p: { app: App }) {
           <For each={groups()} fallback={<li class="quiet">Todo en orden.</li>}>{g => <>
             <Show when={groups().length > 1}><li class="attn-group">{g.proyecto}</li></Show>
             <For each={g.items}>{y => { const x = (y as any).x as ReturnType<App['attention']>[number]; return (
-            <li onClick={() => { setOpen(false); if ((x as any).open) (x as any).open(); else if (x.kind === 'proposal') { a.setProject(x.projectId); a.openTool('brain'); } else a.openSession(x.sessionId); }}>
+            <li onClick={() => { setOpen(false); if ((x as any).open) (x as any).open(); else if (x.kind === 'proposal') { a.setProject(x.projectId); a.openTool('brain'); } else a.openSession(x.sessionId, x.projectId); }}>
               <span class={'dot ' + x.kind} /><div><b>{x.title}</b><span>{x.detail}</span></div>
             </li>); }}</For></>}</For>
         </ul>

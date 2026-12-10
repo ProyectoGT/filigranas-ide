@@ -49,6 +49,11 @@ export function linkPlan(edges: readonly Edge[], links: readonly Link[]): { crea
   return { create, remove };
 }
 
+/** Destino de QA: la URL completa va al runtime; la allowlist de la política solo recibe el origen. */
+export function qaTarget(raw: string): { url: string; origin: string; pageKey: string } | null {
+  try { const u = new URL(raw); return { url: u.href, origin: u.origin, pageKey: (u.pathname || '/') + u.search }; } catch { return null; }
+}
+
 /** Acciones de QA que cambian la página: necesitan concesión (qa_mutation_grant) antes de ejecutarse. */
 export const QA_MUTATING: ReadonlySet<string> = new Set(['click', 'fill', 'select', 'key', 'drag']);
 

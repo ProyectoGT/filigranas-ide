@@ -100,6 +100,8 @@ const initialState: ControlState = {
 const [controlState, setControlState] = createStore<ControlState>(initialState);
 
 export const pendingAttention = () => attentionActions(controlState.actions);
+/** Proyecto al que pertenecen las acciones de `pendingAttention` (el que cargó el panel de control). */
+export const attentionProject = () => controlState.project;
 export const globallyPaused = () => controlState.automationStatus?.globalPaused === true;
 
 let refreshSeq = 0;
