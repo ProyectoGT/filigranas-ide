@@ -18,7 +18,7 @@ const fixture = globalThis.fixture = {
 };
 const stubs = new Map([
  ['src/app/store.ts','export const appState=globalThis.fixture.appState; export const appActions=globalThis.fixture.appActions;'],
- ['src/app/control/controlStore.ts','export const controlActions={}; export const pendingAttention=()=>[];'],
+ ['src/app/control/controlStore.ts','export const controlActions={}; export const pendingAttention=()=>[]; export const attentionProject=()=>null;'],
  ['src/next3/data/quota.ts','export const startQuota=()=>{};'],
  ['src/next3/data/sessionConfig.ts','export const createConfigured=()=>{};export const effortOf=()=>"Medio";export const engineLabel=x=>x;'],
  ['src/app/domain/slashCommands.ts','export const EFFORT_MAP={Medio:"medium"};'],
