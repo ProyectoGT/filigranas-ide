@@ -1,10 +1,11 @@
 // Studio, Entrega, Browser, Contenedores y Ajustes: herramientas de trabajo completas.
-import { For, Show, createSignal, onMount } from 'solid-js';
+import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import type { App } from '../store';
 import { appActions, appState } from '../../app/store';
 import { PROVIDERS, quota } from '../data/quota';
 import { controlActions } from '../../app/control/controlStore';
 import { Icon } from '../ui/Icon';
+import { ETIQUETA_PR, estadoPr, type EstadoPublicacion, type Publicacion } from '../data/entrega';
 import { PERMS, engineLabel } from '../data/sessionConfig';
 import { GithubCuenta, JevAjustes } from './Cuentas';
 import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
@@ -143,11 +144,50 @@ function StudioView(p: { app: App }) {
 }
 
 /* ── Entrega ─────────────────────────────────── */
+// Publicar la rama y abrir la PR: revisión → confirmación (se escribe el código de la revisión) → publicación.
+function Publicar(p: { app: App }) {
+  const a = p.app;
+  const [s, setS] = createSignal<EstadoPublicacion>({ fase: 'inactiva', draft: null, review: null, info: null, error: null });
+  const pub = createMemo<Publicacion | null>(prev => { prev?.cancelar(); a.w.sync?.project; const next = a.api.publicacion?.(setS) ?? null; if (!next) setS({ fase: 'inactiva', draft: null, review: null, info: null, error: null }); return next; });
+  onCleanup(() => { void pub()?.cancelar(); });
+  const [title, setTitle] = createSignal(''); const [body, setBody] = createSignal(''); const [asDraft, setAsDraft] = createSignal(true); const [typed, setTyped] = createSignal('');
+  const abrir = async () => { await pub()?.cargar(); const d = s().draft; if (d) { setTitle(d.title); setBody(d.body); } };
+  const fase = () => s().fase;
+  const fijo = () => fase() !== 'edicion';
+  return (
+    <Show when={pub()}>
+      <div class="pr-publish">
+        <Show when={fase() === 'inactiva'} fallback={<>
+          <Show when={s().draft}>{d => <div class="quiet mono">{d().branch} → {d().base} · {d().head.slice(0, 7)}{d().dirty ? ' · hay cambios sin commit que quedan fuera' : ''}</div>}</Show>
+          <Show when={s().info}>{i => <div class="quiet">Ya existe la PR #{i().number} ({ETIQUETA_PR[estadoPr(i())]}); publicar sube los commits nuevos.</div>}</Show>
+          <Show when={s().draft?.blocked}><div class="callout bad"><Icon name="alert" size={16} /><div><strong>No se puede publicar</strong><span>{s().draft!.blocked}</span></div></div></Show>
+          <Show when={s().error}><div class="callout bad"><Icon name="alert" size={16} /><div><strong>La operación falló</strong><span>{s().error}</span></div></div></Show>
+          <Show when={fase() === 'publicada'}><div class="callout"><Icon name="check" size={16} /><div><strong>Publicada</strong><span>PR #{s().info?.number} · {s().info?.url}</span></div></div></Show>
+          <Show when={s().draft && fase() !== 'publicada' && !s().info}>
+            <input aria-label="Título de la PR" value={title()} disabled={fijo()} onInput={e => setTitle(e.currentTarget.value)} />
+            <textarea aria-label="Descripción de la PR" rows={6} value={body()} disabled={fijo()} onInput={e => setBody(e.currentTarget.value)} />
+            <label class="quiet"><input type="checkbox" checked={asDraft()} disabled={fijo()} onChange={e => setAsDraft(e.currentTarget.checked)} /> abrir como borrador</label>
+          </Show>
+          <Show when={fase() === 'confirmando' && s().review}>{r => <div class="callout perm"><Icon name="shield" size={16} /><div><strong>Revisa y confirma</strong><span>{r().message}</span>
+            <label class="quiet">Escribe <code>{r().code}</code> para confirmar <input aria-label="Código de confirmación" value={typed()} autocomplete="off" spellcheck={false} onInput={e => setTyped(e.currentTarget.value)} /></label></div>
+            <div class="perm-actions"><button class="btn quiet" onClick={() => { setTyped(''); void pub()?.cancelar(); }}>Cancelar</button><button class="btn solid" disabled={typed().trim() !== r().code} onClick={() => { const t = typed(); setTyped(''); void pub()?.confirmar(t); }}>Publicar</button></div></div>}</Show>
+          <Show when={fase() === 'edicion' && s().draft && !s().draft!.blocked && (s().info || title().trim())}>
+            <div class="row"><button class="btn solid" onClick={() => void pub()?.revisar({ title: title(), body: body(), asDraft: asDraft() })}>{s().info ? 'Revisar publicación de commits' : 'Revisar y publicar'}</button></div>
+          </Show>
+          <Show when={fase() === 'cargando' || fase() === 'revisando' || fase() === 'publicando'}><p class="quiet">{fase() === 'cargando' ? 'Preparando borrador…' : fase() === 'revisando' ? 'Preparando la revisión…' : 'Publicando…'}</p></Show>
+        </>}>
+          <div class="row"><button class="btn quiet" onClick={() => void abrir()}>Preparar publicación de la rama…</button></div>
+        </Show>
+      </div>
+    </Show>
+  );
+}
+
 export function Entrega(p: { app: App }) {
   const a = p.app;
   type Dep = { id: number; env: string; app: string; url: string; policy: string; status: string; sha: string; at: number; failure: string | null };
   const deploys = (): Dep[] => ((a.w as any).deploys ?? []) as Dep[];
-  const stages = (): [string, string, string][] => [['cambios', 'Cambios', a.w.changes.length ? 'warn' : 'ok'], ['commits', 'Commits', a.w.commits.some(c => c.state === 'local') ? 'warn' : 'ok'], ['pr', 'Pull requests', a.w.prs.some(p => p.state === 'draft' || p.state === 'open') ? 'warn' : 'idle'], ['checks', 'Auditoría y pruebas', a.w.prs.some(p => p.checks.some(c => c[1] === 'bad')) ? 'bad' : 'ok'], ['release', 'Release', a.w.releases.some(r => r.state === 'local') ? 'warn' : a.w.releases.length ? 'ok' : 'idle'], ['deploy', 'Despliegue', deploys().some(d => d.status === 'failed' || d.status === 'uncertain') ? 'bad' : deploys().some(d => d.status === 'running' || d.status === 'planned') ? 'warn' : deploys().some(d => d.status === 'verified') ? 'ok' : 'idle']];
+  const stages = (): [string, string, string][] => [['cambios', 'Cambios', a.w.changes.length ? 'warn' : 'ok'], ['commits', 'Commits', a.w.commits.some(c => c.state === 'local') ? 'warn' : 'ok'], ['pr', 'Pull requests', a.w.prs.some(p => p.state === 'draft' || p.state === 'open') ? 'warn' : 'idle'], ['checks', 'Auditoría y pruebas', a.w.prs.some(p => p.checks.some(c => c[1] === 'bad')) ? 'bad' : 'ok'], ['release', a.real ? 'Etiquetas' : 'Release', a.w.releases.some(r => r.state === 'local') ? 'warn' : a.real ? 'idle' : a.w.releases.length ? 'ok' : 'idle'], ['deploy', 'Despliegue', deploys().some(d => d.status === 'failed' || d.status === 'uncertain') ? 'bad' : deploys().some(d => d.status === 'running' || d.status === 'planned') ? 'warn' : deploys().some(d => d.status === 'verified') ? 'ok' : 'idle']];
   const st = () => a.modes.entrega;
   const [pushAsk, setPushAsk] = createSignal(false);
   return (
@@ -156,7 +196,7 @@ export function Entrega(p: { app: App }) {
         <For each={stages()}>{([id, l, s], i) => (
           <li classList={{ on: st() === id }} class={s} onClick={() => a.setModes('entrega', id)}>
             <span class="pip">{i() + 1}</span><b>{l}</b>
-            <span>{id === 'cambios' ? `${a.w.changes.length} archivos` : id === 'commits' ? `${a.w.commits.filter(c => c.state === 'local').length} locales` : id === 'pr' ? (a.w.prs[0] ? `#${a.w.prs[0].n} ${a.w.prs[0].state === 'draft' ? 'borrador' : a.w.prs[0].state}` : 'ninguna') : id === 'checks' ? `${a.w.prs.filter(p => p.checks.some(c => c[1] === 'bad')).length} con fallos` : id === 'release' ? (a.w.releases[0]?.v ?? '—') : a.real ? (deploys().length ? `${deploys().length} entorno${deploys().length > 1 ? 's' : ''}` : (a.w.git?.branch ?? '—')) : (a.w.git?.branch ?? '—')}</span>
+            <span>{id === 'cambios' ? `${a.w.changes.length} archivos` : id === 'commits' ? `${a.w.commits.filter(c => c.state === 'local').length} locales` : id === 'pr' ? (a.w.prs[0] ? `#${a.w.prs[0].n} ${ETIQUETA_PR[a.w.prs[0].state as keyof typeof ETIQUETA_PR]?.toLowerCase() ?? a.w.prs[0].state}` : 'ninguna') : id === 'checks' ? `${a.w.prs.filter(p => p.checks.some(c => c[1] === 'bad')).length} con fallos` : id === 'release' ? (a.w.releases[0]?.v ?? '—') : a.real ? (deploys().length ? `${deploys().length} entorno${deploys().length > 1 ? 's' : ''}` : (a.w.git?.branch ?? '—')) : (a.w.git?.branch ?? '—')}</span>
           </li>
         )}</For>
       </ol>
@@ -179,9 +219,11 @@ export function Entrega(p: { app: App }) {
         </Show>
         <Show when={st() === 'pr' || st() === 'checks'}>
           <div class="prs">
-            <For each={a.w.prs} fallback={<p class="quiet">No hay pull requests en este repositorio (o GitHub no está conectado).</p>}>{pr => (
+            <Show when={a.real && a.w.sync?.pulls === 'error'}><div class="callout bad"><Icon name="alert" size={16} /><div><strong>No se pudieron leer las pull requests</strong><span>{a.w.sync?.pullsMessage ?? 'Falló la lectura de GitHub'}. No es lo mismo que no tener ninguna; la lista puede estar desactualizada.</span></div></div></Show>
+            <Show when={a.real}><Publicar app={a} /></Show>
+            <For each={a.w.prs} fallback={<p class="quiet">{a.real && a.w.sync?.pulls !== 'ok' ? (a.w.sync?.pulls === 'cargando' ? 'Leyendo pull requests…' : 'Sin datos de pull requests.') : 'No hay pull requests en este repositorio.'}</p>}>{pr => (
               <article class="pr" classList={{ bad: pr.checks.some(c => c[1] === 'bad') }}>
-                <header><span class={'prstate ' + pr.state}>{pr.state === 'draft' ? 'Borrador' : pr.state === 'open' ? 'Abierta' : 'Fusionada'}</span><b>#{pr.n} {pr.title}</b><code>{pr.branch}</code></header>
+                <header><span class={'prstate ' + pr.state}>{ETIQUETA_PR[pr.state as keyof typeof ETIQUETA_PR] ?? pr.state}</span><b>#{pr.n} {pr.title}</b><code>{pr.branch}</code></header>
                 <div class="checks-row"><For each={pr.checks}>{([n, s]) => <span class={'chk ' + s}><i />{n}</span>}</For></div>
                 <Show when={!a.real && pr.checks.some(c => c[1] === 'bad')}>
                   <div class="callout bad"><Icon name="alert" size={16} /><div><strong>audit · cargo deny</strong><span>Licencia no permitida en crate «ring-compat 0.3». Hipótesis en Brain: sustituir por ring 0.17.</span></div>
@@ -194,7 +236,7 @@ export function Entrega(p: { app: App }) {
         <Show when={a.real && (st() === 'release' || st() === 'deploy')}>
           <div class="releases">
             <Show when={st() === 'release'}>
-              <For each={a.w.releases} fallback={<p class="quiet">Sin releases: ninguna etiqueta en el historial de {a.w.git?.branch || 'la rama'}.</p>}>{r => <div class="release"><b class="serif">{r.v}</b><span>{r.notes}</span><em>{r.state} · {(r as any).sha} · {ago(r.at)}</em></div>}</For>
+              <For each={a.w.releases} fallback={<p class="quiet">Sin etiquetas en el historial de {a.w.git?.branch || 'la rama'}. Esta vista no comprueba releases de GitHub.</p>}>{r => <div class="release"><b class="serif">{r.v}</b><span>{r.notes}</span><em>etiqueta {r.state === 'local' ? 'local' : 'en el historial'} · release sin confirmar · {(r as any).sha} · {ago(r.at)}</em></div>}</For>
             </Show>
             <div class="envs">
               <For each={[['Local', 'ok', a.w.git?.head ?? ''], ['Remoto', a.w.git?.ahead ? 'idle' : 'ok', a.w.git?.upstream ?? '']] as [string, string, string][]}>{([n, s2, v]) => <div class={'env ' + s2}><span class={'mark mark-' + (s2 === 'ok' ? 'done' : 'idle')} /><b>{n}</b><code>{v}</code></div>}</For>
