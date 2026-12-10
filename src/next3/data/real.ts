@@ -3,7 +3,6 @@
 import { createEffect, createRoot, on } from 'solid-js';
 import { flowRuntime, tasks as ipcTasks } from '../../ipc';
 import { safeIpc } from '../../app/ipcTyped';
-import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, pr as ipcPr, cancelReview, type LogRow, type PullSummary, type DockerView, type ContainerAction, sessions as ipcSessions, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
 import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, pr as ipcPr, cancelReview, type LogRow, type PullSummary, type DockerView, type ContainerAction, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
 import { appActions, appState } from '../../app/store';
 import { attentionProject, controlActions, pendingAttention } from '../../app/control/controlStore';
