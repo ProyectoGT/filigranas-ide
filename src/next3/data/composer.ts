@@ -10,6 +10,7 @@ import { dispatchComposerSend, getSlashItems, type SlashCommandItem } from '../.
 import { appActions, appState } from '../../app/store';
 import { localMessageId } from '../../localMessages';
 import { partsToDraft } from './pure';
+import { insertIntoComposer } from './inserts';
 
 /** Parte de adjunto ya leída y validada (sólo modo real). */
 export type ReadyFile = ArchivoAdjunto;
@@ -94,3 +95,7 @@ export async function send(sid: string, parts: readonly InPart[], hooks: SlashHo
   });
   return ok;
 }
+
+/** Inserta texto en el compositor de la sesión `sid` (ver `inserts.ts`). */
+export const insertInto = (sid: string, text: string, sep = ' ') =>
+  insertIntoComposer(sid, text, sep, { get: s => appState.drafts[s] ?? '', set: (s, t) => appActions.setDraft(s, t) });

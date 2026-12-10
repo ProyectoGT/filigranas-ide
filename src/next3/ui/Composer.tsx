@@ -1,9 +1,11 @@
 // Compositor por bloques: texto y adjuntos intercalados conservando su orden.
 // `@` llama a un agente, `/` abre herramientas. Pegar, soltar o el clip insertan
 // el adjunto justo donde está el cursor.
-import { For, Index, Show, createEffect, createMemo, createSignal, on } from 'solid-js';
+import { For, Index, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 import { appActions, appState } from '../../app/store';
 import * as real from '../data/composer';
+import { swapKeptParts } from '../data/pure';
+import { insertText, kept, registerComposer } from '../data/inserts';
 import type { App } from '../store';
 import type { Part, ToolId } from '../types';
 import { CIcon, Icon } from './Icon';
@@ -52,7 +54,7 @@ export function Composer(p: { app: App; compact?: boolean }) {
         ...(appState.engineeringSnapshot?.requirements ?? []).map(r => ({ label: r.title, hint: 'Spec', icon: 'flow', run: () => insertRef('@REQ-' + r.id) })),
       ].filter(i => !q || i.label.toLowerCase().includes(q)) : [
         ...real.slashItems(sid, q, hooks).filter(c => c.ok).map(c => ({ label: c.l.slice(1), hint: c.desc, icon: 'terminal', run: () => { strip(); c.fn(); queueMicrotask(adoptDraft); } })),
-        { label: 'hilo', hint: 'Delegar lo escrito en una subsesión', icon: 'thread', run: () => { strip(); const tt = parts().map(x => x.kind === 'text' ? x.text : '').join(' ').trim() || 'Nuevo hilo'; a.createThread(tt.slice(0, 48), session()?.agent ?? 'claude', parts().filter(x => x.kind === 'file' || x.text.trim())); reset(); } },
+        { label: 'hilo', hint: 'Delegar lo escrito en una subsesión', icon: 'thread', run: () => { strip(); delegate(); } },
         ...TOOLS.map(([id, label, hint]) => ({ label: label.toLowerCase(), hint, icon: id, run: () => { strip(); a.openTool(id); } })),
       ].filter(i => i.label.startsWith(q));
       return refs.slice(0, 8);
@@ -66,12 +68,37 @@ export function Composer(p: { app: App; compact?: boolean }) {
   const empty = () => parts().every(x => x.kind === 'text' && !x.text.trim());
   const running = () => !!a.streams[a.sessionId()!] || a.session()?.state === 'running';
   const session = () => a.session();
+  // El borrador se retira solo cuando el hilo existe: si la creación falla, texto y adjuntos siguen aquí.
+  async function delegate() {
+    const sid = a.sessionId(), snap = parts();
+    const title = snap.map(x => x.kind === 'text' ? x.text : '').join(' ').trim() || 'Nuevo hilo';
+    if (!sid || !(await a.delegateThread(title.slice(0, 48), session()?.agent ?? 'claude', snap.filter(x => x.kind === 'file' || x.text.trim())))) return;
+    kept.delete(sid); appActions.setDraft(sid, '');
+    if (a.sessionId() === sid && parts() === snap) reset();
+  }
   const reset = () => { setParts([{ kind: 'text', text: '' }]); setActive(0); setAgent(undefined); };
   // Borrador por sesión (modo real): se guarda en el núcleo y se recupera al volver o al reiniciar.
   const adoptDraft = () => { const sid = a.sessionId(); if (!sid) return; const d = appState.drafts[sid] ?? ''; setParts([{ kind: 'text', text: d }]); setActive(0);
     // La capa editable (patches) se redibuja al enfocar el textarea nativo.
     queueMicrotask(() => { const t = areas[0]; if (t && t.value !== d) t.value = d; if (t && (d || document.activeElement?.closest('.flowtext'))) t.focus(); }); };
-  if (a.real) createEffect(on(() => a.sessionId(), adoptDraft));
+  if (a.real) {
+    createEffect(on(() => a.sessionId(), (sid, from) => {
+      const back = sid ? swapKeptParts(kept, from, sid, parts()) : null;
+      if (!back) return adoptDraft();
+      setParts(back); setActive(0);
+    }));
+    onCleanup(() => { const sid = a.sessionId(); if (sid) swapKeptParts(kept, sid, '', parts()); });
+    // Studio y Brain insertan aquí, en el cursor, sin reemplazar el texto ni los adjuntos.
+    createEffect(on(() => a.sessionId(), sid => {
+      if (!sid) return;
+      onCleanup(registerComposer(sid, (text, sep) => {
+        const ta = areas[active()], focused = !!ta && document.activeElement === ta;
+        const r = insertText(parts(), active(), focused ? ta.selectionStart : null, text, sep);
+        setParts(r.parts); setActive(r.index); syncDraft();
+        queueMicrotask(() => { const t = areas[r.index]; if (!t) return; fit(t); if (focused) t.setSelectionRange(r.caret, r.caret); });
+      }));
+    }));
+  }
   const syncDraft = () => { if (!a.real) return; const sid = a.sessionId(); if (!sid || parts().some(x => x.kind === 'file')) return; appActions.setDraft(sid, parts().map(x => (x as any).text ?? '').join(' ')); };
   const queue = () => (a.real ? appState.queuedBySession[a.sessionId()!] ?? [] : []);
   const [editing, setEditing] = createSignal<string | null>(null);
@@ -123,7 +150,7 @@ export function Composer(p: { app: App; compact?: boolean }) {
       }
       ok = ok && await real.send(sid, saved.map(x => (x.kind === 'text' ? x : { kind: 'file' as const, name: x.name, ready: x.ready })), hooks);
       if (!ok && a.sessionId() === sid) setParts(saved);
-      if (ok) { adoptDraft(); queueMicrotask(() => { areas[0].style.height = 'auto'; areas[0].focus(); }); }
+      if (ok) { kept.delete(sid); adoptDraft(); queueMicrotask(() => { areas[0].style.height = 'auto'; areas[0].focus(); }); }
       return;
     }
     const clean = parts().filter(x => x.kind === 'file' || x.text.trim());
