@@ -356,10 +356,19 @@ fn update_all(app: &AppHandle, specs: Vec<&'static Spec>) -> Vec<(&'static str, 
     handles.into_iter().map(|(id, h)| (id, h.join().ok().flatten())).collect()
 }
 
+fn auto_update_setting(conn: &rusqlite::Connection, development: bool) -> CmdResult<bool> {
+    let value = db::get_setting(conn, AUTO_KEY).map_err(err)?;
+    // Las CLI pertenecen al equipo, no al perfil: un ensayo no las actualiza sin activación expresa.
+    Ok(match value.as_deref() {
+        Some("0") => false,
+        Some("1") => true,
+        _ => !development,
+    })
+}
+
 fn auto_enabled(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();
-    let value = state.db.lock().ok().and_then(|conn| db::get_setting(&conn, AUTO_KEY).ok().flatten());
-    value.as_deref() != Some("0")
+    state.db.lock().ok().and_then(|conn| auto_update_setting(&conn, cfg!(debug_assertions)).ok()).unwrap_or(false)
 }
 
 /// Bucle en segundo plano: al arrancar y cada [`RECHECK`] actualiza las CLI
@@ -421,12 +430,24 @@ pub fn tools_auto_update(state: tauri::State<AppState>, enabled: Option<bool>) -
     if let Some(on) = enabled {
         db::set_setting(&conn, AUTO_KEY, if on { "1" } else { "0" }).map_err(err)?;
     }
-    Ok(db::get_setting(&conn, AUTO_KEY).map_err(err)?.as_deref() != Some("0"))
+    auto_update_setting(&conn, cfg!(debug_assertions))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn development_profile_does_not_update_shared_clis_without_explicit_opt_in() {
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        assert!(!auto_update_setting(&conn, true).unwrap(), "un perfil de desarrollo nuevo no actualiza las CLI del equipo");
+        assert!(auto_update_setting(&conn, false).unwrap(), "release conserva el comportamiento anterior");
+        db::set_setting(&conn, AUTO_KEY, "1").unwrap();
+        assert!(auto_update_setting(&conn, true).unwrap(), "se respeta la activación explícita");
+        db::set_setting(&conn, AUTO_KEY, "0").unwrap();
+        assert!(!auto_update_setting(&conn, true).unwrap());
+        assert!(!auto_update_setting(&conn, false).unwrap());
+    }
 
     #[test]
     fn reads_each_cli_status() {
