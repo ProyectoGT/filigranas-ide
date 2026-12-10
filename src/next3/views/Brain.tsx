@@ -4,6 +4,7 @@ import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-j
 import type { App } from '../store';
 import type { CanvasCard, NoteKind, NoteStatus } from '../types';
 import { CIcon, Icon } from '../ui/Icon';
+import { confirmarNota } from '../data/pure';
 
 export const KIND: Record<NoteKind, string> = { decision: 'Decisión', requirement: 'Requisito', constraint: 'Restricción', learning: 'Aprendizaje', doc: 'Documento', idea: 'Idea', reference: 'Referencia' };
 export const STATUS: Record<NoteStatus, string> = { verified: 'Verificado', approved: 'Aprobado', hypothesis: 'Hipótesis', proposal: 'Propuesta' };
@@ -43,6 +44,11 @@ export function Brain(p: { app: App }) {
     setCards((l: CanvasCard[]) => [...l, { id, x: x - 110, y: y - 30, w: 220, tone, title: '', text: '', at: Date.now() }]);
     setSel(id); setEditing(id);
   }
+  // La tarjeta provisional sólo se retira cuando el núcleo confirma la nota; si falla, se conserva y se puede reintentar.
+  const saving = new Set<string>();
+  const persist = (ed: CanvasCard) => confirmarNota(ed.id, saving,
+    async () => (await a.api.saveNote?.(ed.title || (ed.text ?? '').split('\n')[0].slice(0, 120), ed.title ? ed.text ?? '' : '', ed.kind ?? (ed.tone === 'question' ? 'learning' : 'decision'))) ?? false,
+    id => setCards((l: CanvasCard[]) => l.filter(x => x.id !== id)));
   function ask() {
     setThinking(true);
     setTimeout(() => {
@@ -87,8 +93,7 @@ export function Brain(p: { app: App }) {
     }
     const ed = editing() && card(editing()!);
     if (a.real && ed && !ed.noteId && (ed.title || ed.text)) {
-      void a.api.saveNote?.(ed.title || (ed.text ?? '').split('\n')[0].slice(0, 120), ed.title ? ed.text ?? '' : '', ed.kind ?? (ed.tone === 'question' ? 'learning' : 'decision'));
-      setCards((l: CanvasCard[]) => l.filter(x => x.id !== ed.id));
+      void persist(ed);
     }
     setSel(''); setEditing(undefined);
     drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, ox: view().x, oy: view().y }; stage.setPointerCapture(e.pointerId);
@@ -221,6 +226,7 @@ export function Brain(p: { app: App }) {
               <span class="sep" />
               <button onClick={() => setLink(cd().id)}>Conectar</button>
               <Show when={!cd().noteId}><button onClick={() => setEditing(cd().id)}>Editar</button></Show>
+              <Show when={a.real && !cd().noteId && (cd().title || cd().text)}><button onClick={() => void persist(cd())}>Guardar</button></Show>
               <button class="danger" onClick={() => remove(cd())}>Quitar</button>
             </div>
           );

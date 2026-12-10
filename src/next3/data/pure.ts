@@ -51,3 +51,17 @@ export function linkPlan(edges: readonly Edge[], links: readonly Link[]): { crea
 
 /** Acciones de QA que cambian la página: necesitan concesión (qa_mutation_grant) antes de ejecutarse. */
 export const QA_MUTATING: ReadonlySet<string> = new Set(['click', 'fill', 'select', 'key', 'drag']);
+
+/** Documento del lienzo: `null` si no hay guardado (vacío válido), `undefined` si la lectura falló o no es un documento. */
+export function parseLayout(r: PromiseSettledResult<string | null | undefined>): Record<string, any> | null | undefined {
+  if (r.status !== 'fulfilled') return undefined;
+  if (!r.value) return null;
+  try { const d = JSON.parse(r.value); return d && typeof d === 'object' && !Array.isArray(d) ? d : undefined; } catch { return undefined; }
+}
+
+/** Guarda una nota provisional del lienzo: se retira sólo tras confirmar el guardado; un fallo la conserva y un reintento no la duplica. */
+export async function confirmarNota(id: string, enCurso: Set<string>, guardar: () => Promise<boolean>, retirar: (id: string) => void): Promise<boolean> {
+  if (enCurso.has(id)) return false;
+  enCurso.add(id);
+  try { const ok = await guardar(); if (ok) retirar(id); return ok; } catch { return false; } finally { enCurso.delete(id); }
+}

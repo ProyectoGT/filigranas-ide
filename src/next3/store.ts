@@ -113,8 +113,8 @@ export function createApp(api: FiligranasBackend) {
             if (!prev) continue;
             const notes = new Set(incoming[pid].cards.map(c => c.noteId));
             const kept = prev.cards.filter(c => !c.noteId || notes.has(c.noteId));
-            const have = new Set(kept.map(c => c.noteId).filter(Boolean));
-            incoming[pid] = { ...prev, cards: [...kept, ...incoming[pid].cards.filter(c => !have.has(c.noteId))] };
+            const have = new Set(kept.map(c => c.noteId ?? c.id));
+            incoming[pid] = { ...prev, cards: [...kept, ...incoming[pid].cards.filter(c => !have.has(c.noteId ?? c.id))] };
           }
           setW(reconcile({ ...e.world, canvas: incoming }, { key: 'id', merge: true }));
           if (e.active && e.active !== projectId()) setProjectId(e.active);

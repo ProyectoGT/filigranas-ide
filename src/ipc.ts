@@ -736,7 +736,8 @@ export type CloudflareZone = {
   connectionId: string;
   project: string;
   zoneName: string;
-  dnsWriter: 'cloudflare_direct' | 'coolify_delegated';
+  /** `dokploy_delegated`: zona de un perfil anterior a Coolify; se conserva y bloquea la escritura directa. */
+  dnsWriter: 'cloudflare_direct' | 'coolify_delegated' | 'dokploy_delegated';
   tlsMode: 'full_strict' | 'full';
   verifiedTlsMode?: string;
   createdAt: number;
