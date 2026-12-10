@@ -166,14 +166,24 @@ export function createApp(api: FiligranasBackend) {
     }
     const conversation = () => vt(() => batch(() => { setExpanded(false); setHome(false); }));
 
+    /**
+     * Delega en un hilo nuevo (modo real). Captura padre, agente y contenido al empezar y envía solo al id
+     * que devuelve la creación: si falla no se envía nada. Devuelve true si el hilo existe (el contenido ya es suyo).
+     */
+    async function delegateThread(title: string, agent: string, parts?: Part[]): Promise<boolean> {
+      const root = session()?.parentId ?? sessionId()!;
+      const engine = w.agents.find(a => a.name === agent)?.id ?? session()?.agent ?? 'claude';
+      const content = parts?.length ? parts : [{ kind: 'text' as const, text: title }];
+      const made = await api.createThread!(root, engine, title);
+      if (!made.ok) return false;
+      await api.send(made.id, content, agent);
+      return true;
+    }
+
     /** Crea un hilo (subsesión) bajo la sesión actual y le pasa la instrucción a su agente. */
     function createThread(title: string, agent: string, parts?: Part[]) {
       if (real) {
-        const root = session()?.parentId ?? sessionId()!;
-        void api.createThread!(root, w.agents.find(a => a.name === agent)?.id ?? session()?.agent ?? 'claude', title).then(() => {
-          const sid = api.activeSession?.();
-          if (sid && sid !== root) api.send(sid, parts?.length ? parts : [{ kind: 'text', text: title }], agent);
-        });
+        void delegateThread(title, agent, parts);
         return '';
       }
       const root = session()?.parentId ?? sessionId()!;
@@ -219,7 +229,7 @@ export function createApp(api: FiligranasBackend) {
 
     return { w, setW, ready, msgs, streams, ui, projectId, project, tool, sessionId, session, parent, children, messages, attention, now,
       home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
-      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, send, respond, setNote, addNote };
+      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote };
   });
 }
 export type App = ReturnType<typeof createApp>;
