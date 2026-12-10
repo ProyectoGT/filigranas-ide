@@ -93,11 +93,11 @@ Pendiente: perfiles de 0.2.70 (v2) y anteriores a la ruta `src-tauri/src/db.rs` 
 
 ## Conjunto de ensayo, 10-12-2026
 
-La rama `sesion/recupera-conjunto` reúne #184 (con #187), #188, #190, #191 y #192. Se resolvieron conflictos conservando los contratos de todas las ramas y sin duplicar imports ni stubs. **No se ha fusionado en main, generado un instalador ni declarado una candidata aceptada.**
+La rama `sesion/recupera-conjunto` reúne #184 (con #187), #188, #190, #191 y #192. Se resolvieron conflictos conservando los contratos de todas las ramas y sin duplicar imports ni stubs. **Este conjunto no se ha fusionado en main, no se ha generado un instalador ni se ha declarado una candidata aceptada** (#188 sí lo fusionó otra acción, después de validarse).
 
 ### Cierre del relevo, 10-12-2026
 
-`main` remoto sigue en `9a185db`. Cabezas definitivas de las ramas de recuperación:
+`main` remoto pasó de `9a185db` a `5d81d5d` durante este cierre: otra acción fusionó #188 (`2cebbb3`) a las 21:58 UTC. El conjunto incorporó ese merge en `73fc882` sin cambio de contenido (mismo árbol que `2156eb7`). Cabezas definitivas de las ramas de recuperación:
 
 | PR | Rama remota | SHA | Estado de la rama |
 |---|---|---|---|
