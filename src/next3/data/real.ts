@@ -16,7 +16,7 @@ import { persistDrafts } from '../ui/editor';
 registerSwitchGuard(() => { const n = pendingFiles().length; return n ? `${n} archivo${n > 1 ? 's' : ''} sin guardar` : null; });
 import { chatPanes } from '../../chatPanels';
 import { unifiedDiff } from '../../unifiedDiff';
-import { send as sendParts } from './composer';
+import { insertInto, send as sendParts } from './composer';
 import type { World, LiveEvent, FiligranasBackend } from './backend';
 import type { Agent, Busy, Message, Note, NoteKind, Part, Project, Session, Task } from '../types';
 
@@ -241,8 +241,7 @@ export class RealBackend implements FiligranasBackend {
   referenceNote(noteId: string) {
     const sid = this.activeSession();
     if (!sid) { appActions.pushToast('Abre una conversación para referenciar el recuerdo', 'warn'); return; }
-    const d = appState.drafts[sid] ?? '';
-    appActions.setDraft(sid, `${d}${d && !d.endsWith(' ') ? ' ' : ''}@BRAIN-${noteId} `);
+    insertInto(sid, `@BRAIN-${noteId} `);
     appActions.pushToast(`@BRAIN-${noteId} añadido al borrador`, 'info');
   }
   async openDiff(path: string) { await appActions.openFileDiff(path); }
