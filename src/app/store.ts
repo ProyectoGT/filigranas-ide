@@ -1256,10 +1256,11 @@ export const appActions = {
     setAppState('corredera', 'files');
   },
 
-  async saveOpenFile(content: string) {
+  /** `base`: disco sobre el que se editó; por omisión, el contenido cargado. */
+  async saveOpenFile(content: string, base?: string) {
     const current = appState.openFile;
     if (!current) return;
-    const res = await safeIpc(() => api.writeText(current.path, content, null, current.content));
+    const res = await safeIpc(() => api.writeText(current.path, content, null, base ?? current.content));
     if (!res.ok) {
       this.pushToast(`Error al guardar: ${res.error.message}`, 'error');
       return;
