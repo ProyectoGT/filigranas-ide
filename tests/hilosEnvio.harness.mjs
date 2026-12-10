@@ -33,7 +33,7 @@ const stubs = new Map([
     export const dockerContainers={list:async()=>({status:'ok',message:null,engine:'docker',composeFiles:[],compose:[],linked:[],unlinked:[],images:[],stats:{}})};
     export const git={log:none}; export const githubPr={listRepo:async()=>({pulls:[]})};
     export const sessions={send:async(...a)=>{f.sends.push(a)},interrupt:async()=>{}};
-    export const coolify={listLinks:none}; export const pr={}; export const cancelReview=async()=>{};`],
+    export const coolify={listLinks:none}; export const flowRuntime={}; export const tasks={}; export const pr={}; export const cancelReview=async()=>{};`],
 ]);
 registerHooks({ resolve(spec, ctx, next) {
   let url;
