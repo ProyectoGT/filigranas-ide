@@ -1,9 +1,7 @@
 // Backend real: proyecta el estado del núcleo (store de src/app sobre IPC Tauri) al contrato
 // del Artifact definitivo. La presentación del Artifact no cambia; sólo cambia la fuente de datos.
 import { createEffect, createRoot, on } from 'solid-js';
-import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, type LogRow, type PullSummary, type DockerView, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
-import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, type LogRow, type PullSummary, type DockerView, type ContainerAction, sessions as ipcSessions, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
-import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, pr as ipcPr, cancelReview, type LogRow, type PullSummary, type DockerView, type ContainerAction, sessions as ipcSessions, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
+import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, pr as ipcPr, cancelReview, type LogRow, type PullSummary, type DockerView, type ContainerAction, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
 import { appActions, appState } from '../../app/store';
 import { attentionProject, controlActions, pendingAttention } from '../../app/control/controlStore';
 import { startQuota } from './quota';

@@ -16,13 +16,13 @@ const fx = globalThis.fixture = {
   sends: [],
   appState: { activeProject: 'A', projects: [{ path: 'A', name: 'A' }], sessions: { '9': { id: 9, project: 'A', engine: 'claude' } }, chatLayout: { root: { kind: 'chat', key: 'main', session: null }, active: 'main' },
     recentSessions: [], permissionsBySession: {}, sendErrBySession: {}, streamingBySession: {}, modelBySession: {}, queuedBySession: {}, turnsBySession: {}, drafts: {}, chipsBySession: {}, effortBySession: {},
-    brainEntries: [], brainInferences: [], tasks: [], jevDecisions: [], studioScreens: [], dockerContainers: [], workspaceFiles: [], localServices: [], gitStatus: null, theme: 'dark' },
+    brainEntries: [], brainInferences: [], tasks: [], jevDecisions: [], studioScreens: [], dockerContainers: [], workspaceFiles: [], localServices: [], gitStatus: null, theme: 'dark', contextLoad: { project: 'A', loading: false, failed: [] } },
   appActions: { pushToast: () => {}, appendTurn: () => {}, startStream: () => {}, finishStream: () => {}, removeTurn: () => {}, setSendError: () => {},
     setDraft: (s, t) => { fx.appState.drafts[s] = t; }, setChips: (s, c) => { fx.appState.chipsBySession[s] = c; } },
 };
 const stubs = new Map([
   ['src/app/store.ts', 'export const appState=globalThis.fixture.appState; export const appActions=globalThis.fixture.appActions;'],
-  ['src/app/control/controlStore.ts', 'export const controlActions={}; export const pendingAttention=()=>[];'],
+  ['src/app/control/controlStore.ts', 'export const controlActions={}; export const pendingAttention=()=>[]; export const attentionProject=()=>null;'],
   ['src/next3/data/quota.ts', 'export const startQuota=()=>{};'],
   ['src/next3/data/sessionConfig.ts', 'export const createConfigured=()=>{};export const effortOf=()=>"Medio";export const engineLabel=x=>x;'],
   ['src/next3/ui/editor.ts', 'export const persistDrafts=()=>{};'],
@@ -33,7 +33,7 @@ const stubs = new Map([
     export const dockerContainers={list:async()=>({status:'ok',message:null,engine:'docker',composeFiles:[],compose:[],linked:[],unlinked:[],images:[],stats:{}})};
     export const git={log:none}; export const githubPr={listRepo:async()=>({pulls:[]})};
     export const sessions={send:async(...a)=>{f.sends.push(a)},interrupt:async()=>{}};
-    export const coolify={listLinks:none};`],
+    export const coolify={listLinks:none}; export const pr={}; export const cancelReview=async()=>{};`],
 ]);
 registerHooks({ resolve(spec, ctx, next) {
   let url;
