@@ -1,4 +1,4 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "identifier": "com.filigranas.ide"
+  "identifier": "com.filigranas.ide.dev"
 }
