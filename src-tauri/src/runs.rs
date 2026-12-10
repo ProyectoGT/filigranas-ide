@@ -74,17 +74,17 @@ pub fn prepare(conn: &Connection, project: &str, scope: &str, provider: &str, se
 /// Count executions, including unlinked sessions and several sessions of one task.
 pub fn technical_active(conn: &Connection, project: &str) -> rusqlite::Result<u32> {
     conn.query_row("SELECT count(*) FROM task_runs r WHERE project=?1 AND ended_ms IS NULL
-        AND outcome NOT IN ('preparing','queued') AND coordinator=0
+        AND outcome NOT IN ('preparing','queued','paused') AND coordinator=0
         AND NOT EXISTS(SELECT 1 FROM projects p WHERE p.path=r.project AND p.coordinator_thread=r.scope)
         AND NOT EXISTS(SELECT 1 FROM project_manager_claude p WHERE r.scope='session:'||p.session_id)",
         [project],|r|r.get(0))
 }
 
-/// Ejecuciones técnicas reales de un proveedor, en todos los proyectos. Las filas en cola o
-/// preparándose no ocupan cupo (F05): el despachador las reserva al pasar a `running`.
+/// Ejecuciones técnicas reales de un proveedor, en todos los proyectos. Las filas en cola,
+/// pausadas o preparándose no ocupan cupo (F05, B-06): el despachador las reserva al pasar a `running`.
 pub fn provider_active(conn: &Connection, provider: &str, except: Option<i64>) -> rusqlite::Result<u32> {
     conn.query_row("SELECT count(*) FROM task_runs WHERE provider=?1 AND ended_ms IS NULL
-        AND outcome NOT IN ('preparing','queued') AND coordinator=0 AND id IS NOT ?2",params![provider,except],|r|r.get(0))
+        AND outcome NOT IN ('preparing','queued','paused') AND coordinator=0 AND id IS NOT ?2",params![provider,except],|r|r.get(0))
 }
 
 pub fn fail_start(conn: &Connection, run: i64, error: &str) -> rusqlite::Result<()> {
@@ -254,15 +254,16 @@ pub fn finish(conn: &Connection, run: i64, outcome: &str) -> rusqlite::Result<()
 
 pub fn recovery(conn: &Connection) -> rusqlite::Result<()> {
     let tx = conn.unchecked_transaction()?;
-    tx.execute("UPDATE task_runs SET ended_ms=?1,outcome='interrupted',waiting_permissions=0 WHERE ended_ms IS NULL AND outcome!='queued'", [now()])?;
+    // Los pendientes (en cola o pausados) nunca arrancaron: siguen pendientes y una pausa no se reanuda sola (B-06).
+    tx.execute("UPDATE task_runs SET ended_ms=?1,outcome='interrupted',waiting_permissions=0 WHERE ended_ms IS NULL AND outcome NOT IN ('queued','paused')", [now()])?;
     tx.execute("UPDATE tasks SET status='ready',updated_at=unixepoch() WHERE status IN ('running','waiting_approval')", [])?;
     crate::writer_lease::mark_all_uncertain_on_recovery(&tx)?;
     tx.commit()
 }
 
 pub fn provider_closed(conn: &Connection, provider: &str) -> CmdResult<()> {
-    // Los intentos en cola nunca arrancaron: siguen esperando cupo, como tras un reinicio.
-    let mut stmt = conn.prepare("SELECT id FROM task_runs WHERE provider=?1 AND ended_ms IS NULL AND outcome!='queued'").map_err(err)?;
+    // Los intentos en cola o pausados nunca arrancaron: siguen pendientes, como tras un reinicio.
+    let mut stmt = conn.prepare("SELECT id FROM task_runs WHERE provider=?1 AND ended_ms IS NULL AND outcome NOT IN ('queued','paused')").map_err(err)?;
     let ids = stmt.query_map([provider], |row| row.get(0)).map_err(err)?.collect::<rusqlite::Result<Vec<i64>>>().map_err(err)?;
     drop(stmt);
     for run in ids {
@@ -422,7 +423,7 @@ pub fn record(app: &AppHandle, update: impl FnOnce(&Connection) -> CmdResult<()>
 /// usa el id del hilo y Claude/ACP `session:<id>` (F21). El PM Claude no guarda
 /// `session_id` en sus ejecuciones y se sigue resolviendo por su scope.
 pub fn dispatched_for_session(conn: &Connection, session: i64) -> rusqlite::Result<Option<i64>> {
-    conn.query_row("SELECT id FROM task_runs WHERE (session_id=?1 OR scope=?2) AND ended_ms IS NULL AND outcome NOT IN ('preparing','queued')
+    conn.query_row("SELECT id FROM task_runs WHERE (session_id=?1 OR scope=?2) AND ended_ms IS NULL AND outcome NOT IN ('preparing','queued','paused')
         ORDER BY id DESC LIMIT 1", params![session, session_scope(session)], |r| r.get(0)).optional()
 }
 
@@ -1348,6 +1349,58 @@ pub fn flow_queue_pause(app: AppHandle, project: String, run: i64, paused: bool)
 #[cfg(test)]
 mod queue_control_tests {
     use super::*;
+
+    /// B-06: un pendiente pausado no ocupa cupo ni deja de estar pendiente al reiniciar o
+    /// cerrarse su proveedor; al reanudarlo vuelve a la misma cola sin arrancar solo.
+    #[test]
+    fn paused_items_keep_no_capacity_and_survive_restart_and_provider_close() {
+        let file = std::env::temp_dir().join(format!("b06-paused-{}.sqlite", uuid::Uuid::new_v4()));
+        let conn = crate::db::open(&file).unwrap();
+        let s1 = crate::db::create_session(&conn, "/proj-a", "claude", "A", &["A"]).unwrap().id;
+        let s2 = crate::db::create_session(&conn, "/proj-a", "claude", "B", &["B"]).unwrap().id;
+        let s3 = crate::db::create_session(&conn, "/proj-a", "claude", "C", &["C"]).unwrap().id;
+        conn.execute_batch(
+            "INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES
+              (1,'/proj-a','T1','G1','C1','normal','low','ready'),
+              (2,'/proj-a','T2','G2','C2','normal','low','ready'),
+              (3,'/proj-a','T3','G3','C3','normal','low','ready');",
+        ).unwrap();
+        let paused = prepare(&conn, "/proj-a", &session_scope(s1), "claude", Some(s1), Some(1), "pausado", false).unwrap();
+        let queued = prepare(&conn, "/proj-a", &session_scope(s2), "claude", Some(s2), Some(2), "en cola", false).unwrap();
+        for run in [paused, queued] {
+            conn.execute("UPDATE task_runs SET outcome='queued' WHERE id=?1", [run]).unwrap();
+        }
+        set_queued_paused(&conn, "/proj-a", paused, true).unwrap();
+        assert_eq!(technical_active(&conn, "/proj-a").unwrap(), 0, "nada se está ejecutando");
+        assert_eq!(provider_active(&conn, "claude", None).unwrap(), 0, "un pausado no ocupa cupo del proveedor");
+        assert_eq!(dispatched_for_session(&conn, s1).unwrap(), None, "un pausado no está despachado");
+
+        // Cierre del proveedor: una ejecución real se interrumpe; los pendientes no.
+        let running = prepare(&conn, "/proj-a", &session_scope(s3), "claude", Some(s3), Some(3), "en marcha", false).unwrap();
+        conn.execute("UPDATE task_runs SET outcome='running' WHERE id=?1", [running]).unwrap();
+        provider_closed(&conn, "claude").unwrap();
+        let outcome = |c: &Connection, id: i64| c.query_row("SELECT outcome || ':' || (ended_ms IS NULL) FROM task_runs WHERE id=?1", [id], |r| r.get::<_, String>(0)).unwrap();
+        assert_eq!(outcome(&conn, running), "interrupted:0");
+        assert_eq!(outcome(&conn, paused), "paused:1");
+        assert_eq!(outcome(&conn, queued), "queued:1");
+        drop(conn);
+
+        // Reinicio: la recuperación conserva la pausa sin reanudarla.
+        let conn = crate::db::open(&file).unwrap();
+        recovery(&conn).unwrap();
+        assert_eq!(outcome(&conn, paused), "paused:1");
+        assert!(list_queued(&conn, "/proj-a", None).unwrap().iter().any(|i| i.id == paused), "sigue en la cola");
+        assert_eq!(claim_queued(&conn).unwrap().map(|c| c.0), Some(queued), "solo arranca lo que no está pausado");
+        finish(&conn, queued, "completed").unwrap();
+        assert_eq!(claim_queued(&conn).unwrap(), None, "el pausado no se reanuda solo");
+
+        // Reanudar actualiza la misma fila y vuelve a ser reclamable con su prompt.
+        set_queued_paused(&conn, "/proj-a", paused, false).unwrap();
+        let claimed = claim_queued(&conn).unwrap().unwrap();
+        assert_eq!((claimed.0, claimed.2.as_str()), (paused, "pausado"));
+        drop(conn);
+        let _ = std::fs::remove_file(&file);
+    }
 
     #[test]
     fn queued_items_can_be_listed_edited_paused_and_resumed_within_project_scope() {
