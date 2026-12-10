@@ -6,6 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { qaTarget } from '../src/next3/data/pure.ts';
 // The broker has no third-party JS dependencies.
 const { localTarget, networkGate, launch, probe } = await import('../src-tauri/src/browser/runtime.mjs');
 
@@ -36,12 +37,14 @@ test('QA proxy rejects metadata, DNS aliases, private addresses and unapproved p
 test('real Chromium: detect, correct and reverify a local application; capture glove and network errors',
   { skip: process.env.FILIGRANAS_REAL_BROWSER_QA !== '1' }, async () => {
     let broken = true;
+    const requestedTargets: string[] = [];
     const cookies: Array<string | undefined> = [];
     let forbiddenHits = 0;
     const forbidden = createServer((_, r) => { forbiddenHits++; r.end('must never be reached'); });
     await new Promise<void>(resolve => forbidden.listen(0, '127.0.0.1', resolve));
     const deniedPort = (forbidden.address() as {port:number}).port;
     const server = createServer((req, res) => {
+      requestedTargets.push(req.url ?? '');
       if (req.url === '/profile') {cookies.push(req.headers.cookie);res.setHeader('set-cookie','qa_profile=1; SameSite=Strict');}
       if (req.url === '/redirect') { res.writeHead(302,{location:`http://127.0.0.1:${deniedPort}/`}).end(); return; }
       if (req.url === '/missing') { res.writeHead(500).end('fixture error'); return; }
@@ -71,7 +74,9 @@ test('real Chromium: detect, correct and reverify a local application; capture g
         try { const r=await rt.command({sequence:seq,action});trace.push({sequence:seq,kind:action.kind,status:r.status});return r; }
         catch(e) {trace.push({sequence:seq,kind:action.kind,status:'failed',error:e.message});throw e;}
       };
-      await command({kind:'navigate',url:origin});
+      const fullTarget = qaTarget(origin + '/reserva/detalle?slot=pm&source=qa');
+      await command({kind:'navigate',url:fullTarget.url});
+      assert.ok(requestedTargets.includes('/reserva/detalle?slot=pm&source=qa'), 'FE-14: Chromium recibe ruta y query completas');
       await command({kind:'fill',selector:'#name',value:'Usuario QA'});
       await command({kind:'click',selector:'#save'});
       await assert.rejects(command({kind:'assertText',selector:'#result',expected:'Reserva confirmada'}),/qa_assertion_failed/);
@@ -116,6 +121,7 @@ test('real Chromium: detect, correct and reverify a local application; capture g
       await writeFile(join(evidenceDir,'activity-light.png'),await readFile(join(evidenceDir,after.observation.artifact)));
       await writeFile(join(evidenceDir,'activity-dark.png'),await readFile(join(evidenceDir,afterDark.observation.artifact)));
       await writeFile(join(evidenceDir,'local-cycle.json'),JSON.stringify({headSha,workingTreeDirty,runtimeSha256,fixture:'local synthetic booking application; real HTTP/CDP/PNG',
+        fullTargetVerified:fullTarget.url,
         before:before.observation,after:after.observation,afterDark:afterDark.observation,forbiddenHits,cookieIsolationVerified:true,photo:'activity-light.png',photoDark:'activity-dark.png',trace},null,2));
       console.log(JSON.stringify({evidenceDir,before:before.observation,after:after.observation,afterDark:afterDark.observation,forbiddenHits}));
     } finally { await rt?.close(); server.closeAllConnections();server.close();forbidden.closeAllConnections();forbidden.close(); }
