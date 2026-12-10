@@ -3,6 +3,9 @@
 import * as demo from './demo';
 import type { Message, Part } from '../types';
 
+/** Resultado de crear un hilo: el id nuevo o el motivo del fallo. */
+export type ThreadResult = { ok: true; id: string } | { ok: false; error: string };
+
 export type World = {
   projects: typeof demo.projects; sessions: typeof demo.sessions; agents: typeof demo.agents;
   notes: typeof demo.notes; canvas: typeof demo.canvas; tasks: typeof demo.tasks; flows: typeof demo.flows; runs: typeof demo.runs;
@@ -43,7 +46,7 @@ export interface FiligranasBackend {
   selectProject?(id: string): Promise<void>;
   openSession?(id: string): Promise<void>;
   createSession?(projectId: string, title: string): Promise<void>;
-  createThread?(parentId: string, agent: string, title: string): Promise<void>;
+  createThread?(parentId: string, agent: string, title: string): Promise<ThreadResult>;
   createProject?(name: string): Promise<void>;
   setTheme?(t: 'claro' | 'noche'): void;
   openDiff?(path: string): Promise<void>;
