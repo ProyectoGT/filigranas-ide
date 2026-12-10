@@ -43,6 +43,7 @@ const stubs = new Map([
  export const pr={};
  export const cancelReview=async()=>{};
  export const sessions={};
+ export const flowRuntime={}; export const tasks={};
  export const coolify={listLinks:(p)=>go('deploys',p,[])};
  `]
 ]);

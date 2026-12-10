@@ -33,6 +33,10 @@ function Mock(p: { v: string }) {
     </div>
   );
 }
+/** Modo real: una pantalla registrada sin URL no tiene nada que mostrar; no se sustituye por una demo. */
+function ScreenSinUrl(p: { name: string }) {
+  return <div class="empty-state center"><p>«{p.name}» no tiene una URL registrada</p><span>No hay vista que mostrar. La pantalla se registró sin dirección o el servicio que la servía ya no está disponible.</span></div>;
+}
 export function Studio(p: { app: App }) {
   return <Show when={p.app.w.artifacts.length} fallback={<div class="empty-state center"><p>Sin pantallas en Studio</p><span>Cuando un agente registre una pantalla del proyecto, aparecerá aquí para revisarla.</span></div>}><StudioView app={p.app} /></Show>;
 }
@@ -64,7 +68,7 @@ function StudioView(p: { app: App }) {
     <div class="tool studio">
       <header class="tool-head">
         <Segmented value={mode()} onChange={setMode} options={a.real ? [['compare', 'Pantalla', 'expand']] : [['canvas', 'Lienzo', 'canvas'], ['compare', 'Comparar', 'expand'], ['system', 'Sistema', 'studio']]} />
-        <span class="flow-name">{art().name} <em>{art().kind} · {art().by} · hace {ago(art().updated)}</em></span>
+        <span class="flow-name">{art().name} <em>{a.real ? art().kind : `${art().kind} · ${art().by} · hace ${ago(art().updated)}`}</em></span>
         <span class="grow" />
         <Show when={!a.real}><button class="btn quiet" onClick={() => a.toast({ tone: 'info', title: 'Steve prepara dos variantes', detail: art().name })}><Icon name="sparkle" size={14} />Variantes</button>
         <button class="btn solid" onClick={() => a.toast({ tone: 'ok', title: 'Artifact publicado', detail: art().name + ' · enlace privado' })}>Publicar</button></Show>
@@ -89,7 +93,7 @@ function StudioView(p: { app: App }) {
                 const r = box.getBoundingClientRect(); setSplit(Math.min(95, Math.max(5, ((e.clientX - r.left) / r.width) * 100)));
               }}>
               <Show when={a.real && region()}>{g => <div class="studio-region" style={{ left: g().x + 'px', top: g().y + 'px', width: g().w + 'px', height: g().h + 'px' }} />}</Show>
-              <Show when={(art() as any).url} fallback={<><div class="cmp-layer"><Mock v="v2" /><span class="cmp-tag l">v2</span></div>
+              <Show when={(art() as any).url} fallback={a.real ? <ScreenSinUrl name={art().name} /> : <><div class="cmp-layer"><Mock v="v2" /><span class="cmp-tag l">v2</span></div>
               <div class="cmp-layer top" style={{ 'clip-path': `inset(0 0 0 ${split()}%)` }}><Mock v="v3" /><span class="cmp-tag r">v3 · actual</span></div>
               <div class="cmp-handle" style={{ left: split() + '%' }}><span /></div></>}>
                 <iframe class="studio-frame" src={(art() as any).url} title={art().name} sandbox="allow-scripts allow-same-origin" />
@@ -126,7 +130,7 @@ function StudioView(p: { app: App }) {
             </form>
           </Show>
           <h4>Versiones</h4>
-          <ul class="rel"><For each={[...art().versions].reverse()}>{(v, i) => <li><span class={'dot ' + (i() === 0 ? 'approved' : 'verified')} />{v}{i() === 0 ? ' · actual' : ''}</li>}</For></ul>
+          <ul class="rel"><For each={[...art().versions].reverse()} fallback={<li class="quiet">Sin versiones registradas.</li>}>{(v, i) => <li><span class={'dot ' + (i() === 0 ? 'approved' : 'verified')} />{v}{i() === 0 ? ' · actual' : ''}</li>}</For></ul>
           <Show when={!a.real}>
           <h4>Usado en</h4>
           <ul class="rel"><li onClick={() => a.openSession('s1')}><Icon name="chat" size={13} />Permisos persistentes</li><li onClick={() => { a.openTool('brain'); }}><Icon name="canvas" size={13} />Canvas de Brain</li></ul>

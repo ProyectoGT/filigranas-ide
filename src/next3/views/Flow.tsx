@@ -7,6 +7,7 @@ import type { Task } from '../types';
 import { CIcon } from '../ui/Icon';
 import { Mark } from './Sidebar';
 import { SpecView } from './Spec';
+import { faseTarea } from '../data/veracidad';
 
 const LANES: [string, string][] = [['pep', 'Pep'], ['steve', 'Steve'], ['luisito', 'Luisito'], ['rahul', 'Rahul'], ['dani', 'Dani'], ['jev', 'Jev'], ['larry', 'Larry']];
 const T_MIN = -160, T_MAX = 40, LANE_H = 44, ROW_H = 34, LABEL_W = 150, TOP = 34;
@@ -168,25 +169,25 @@ export function Flow(p: { app: App }) {
                     <div class="row"><Show when={a.real} fallback={<><button class="btn solid" onClick={() => a.respond('m16', true)}>Permitir</button><button class="btn quiet" onClick={() => a.respond('m16', false)}>Denegar</button></>}><button class="btn solid" onClick={() => t().sessionId && a.openSession(t().sessionId!)}>Abrir conversación</button></Show></div>
                   </Show>
                   <Show when={t().state === 'waiting'}>
-                    <b>Espera una decisión tuya.</b><span>{a.real ? t().instructions : '¿Proxy completo de Cloudflare o sólo DNS?'}</span>
-                    <div class="row"><button class="btn solid" onClick={() => a.openSession(t().sessionId!)}>Responder en el hilo</button></div>
+                    <b>{a.real ? faseTarea(t().phase ?? 'blocked') + '.' : 'Espera una decisión tuya.'}</b><span>{a.real ? t().instructions : '¿Proxy completo de Cloudflare o sólo DNS?'}</span>
+                    <div class="row"><Show when={a.real && t().phase === 'paused_quota'}><button class="btn solid" disabled={!!t().retryBlock} title={t().retryBlock} onClick={() => void a.api.retryTask?.(t().id)}>Reintentar</button></Show><button class="btn solid" onClick={() => a.openSession(t().sessionId!)}>Responder en el hilo</button></div>
                   </Show>
                   <Show when={t().state === 'error'}>
-                    <b>La ejecución terminó con error.</b><span>{t().evidence[0]?.detail}</span>
-                    <div class="row"><button class="btn solid" onClick={() => a.toast({ tone: 'info', title: 'Reintentando ' + t().id, detail: agent(t().lane)?.name })}>Reintentar</button><button class="btn quiet" onClick={() => a.openSession(t().sessionId!)}>Abrir conversación</button></div>
+                    <b>La ejecución terminó con error.</b><span>{t().evidence[0]?.detail}</span><Show when={a.real && t().retryBlock}><span>{t().retryBlock}</span></Show>
+                    <div class="row"><Show when={a.real} fallback={<button class="btn solid" onClick={() => a.toast({ tone: 'info', title: 'Reintentando ' + t().id, detail: agent(t().lane)?.name })}>Reintentar</button>}><button class="btn solid" disabled={!!t().retryBlock} title={t().retryBlock} onClick={() => void a.api.retryTask?.(t().id)}>Reintentar</button></Show><button class="btn quiet" onClick={() => a.openSession(t().sessionId!)}>Abrir conversación</button></div>
                   </Show>
                   <Show when={t().state === 'running'}>
-                    <b>{agent(t().lane)?.name} está trabajando.</b><span>{t().evidence[0]?.detail}</span>
-                    <div class="row"><button class="btn quiet" onClick={() => a.openSession(t().sessionId!)}>Seguir en directo</button></div>
+                    <b>{agent(t().lane)?.name} está trabajando.</b><span>{t().evidence[0]?.detail}</span><Show when={a.real && t().phase === 'verifying' && t().acceptBlock}><span>{t().acceptBlock}</span></Show>
+                    <div class="row"><Show when={a.real && t().phase === 'verifying'}><button class="btn solid" disabled={!!t().acceptBlock} title={t().acceptBlock} onClick={() => void a.api.acceptTask?.(t().id)}>Aceptar</button></Show><button class="btn quiet" onClick={() => a.openSession(t().sessionId!)}>Seguir en directo</button></div>
                   </Show>
                   <Show when={t().state === 'done'}>
-                    <b>Ejecución terminada.</b><span>Resultado: {t().result}</span>
-                    <div class="row"><button class="btn solid" onClick={() => a.toast({ tone: 'ok', title: 'Revisión aceptada', detail: t().id })}>Aceptar</button><button class="btn quiet" onClick={() => a.openTool('entrega')}>Revisar evidencia</button><button class="btn quiet" onClick={() => a.openSession(t().sessionId ?? 's1')}>Pedir corrección</button></div>
+                    <b>Ejecución terminada.</b><span>{a.real ? 'Resultado de ejecución no consultado.' + (t().criteria ? ' Criterios: ' + t().criteria : '') : 'Resultado: ' + t().result}</span>
+                    <div class="row"><Show when={!a.real}><button class="btn solid" onClick={() => a.toast({ tone: 'ok', title: 'Revisión aceptada', detail: t().id })}>Aceptar</button></Show><button class="btn quiet" onClick={() => a.openTool('entrega')}>Revisar evidencia</button><button class="btn quiet" onClick={() => a.openSession(t().sessionId ?? 's1')}>Pedir corrección</button></div>
                   </Show>
                   <Show when={t().state === 'idle'}><b>Pendiente.</b><span>Empieza cuando terminen {t().deps.join(' y ')}.</span></Show>
                 </div>
                 <h4>Evidencias</h4>
-                <For each={t().evidence} fallback={<p class="quiet">Aún no hay evidencias.</p>}>{e => <div class="ev"><b class={e.state}>{e.state === 'ok' ? 'Verificada' : e.state === 'bad' ? 'Fallida' : 'Pendiente'}</b><span>{e.label}</span><em>{e.detail}</em></div>}</For>
+                <For each={t().evidence} fallback={<p class="quiet">{a.real ? 'Evidencia no consultada: esta vista aún no la carga del núcleo.' : 'Aún no hay evidencias.'}</p>}>{e => <div class="ev"><b class={e.state}>{e.state === 'ok' ? 'Verificada' : e.state === 'bad' ? 'Fallida' : 'Pendiente'}</b><span>{e.label}</span><em>{e.detail}</em></div>}</For>
                 <h4>Instrucciones</h4><p class="td-p">{t().instructions}</p>
                 <h4>Herramientas</h4><div class="chips"><For each={t().tools}>{x => <code>{x}</code>}</For></div>
                 <Show when={t().deps.length}><h4>Depende de</h4><div class="chips"><For each={t().deps}>{d => <button class="chip-soft" onClick={() => a.setModes('task', d)}>{d}</button>}</For></div></Show>
