@@ -1,7 +1,6 @@
 // Backend real: proyecta el estado del núcleo (store de src/app sobre IPC Tauri) al contrato
 // del Artifact definitivo. La presentación del Artifact no cambia; sólo cambia la fuente de datos.
 import { createEffect, createRoot, on } from 'solid-js';
-import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, type LogRow, type PullSummary, type DockerView, sessions as ipcSessions, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
 import { flowRuntime, tasks as ipcTasks } from '../../ipc';
 import { safeIpc } from '../../app/ipcTyped';
 import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, type LogRow, type PullSummary, type DockerView, type ContainerAction, sessions as ipcSessions, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
@@ -57,7 +56,6 @@ function resetExt(project: string) {
   layoutFailed.delete(project);
 }
 let freshCanvas = "";
-import { linkPlan, noteOf } from './pure';
 import { aceptarTarea, reintentarTarea, motivoAceptar, motivoReintentar, type AccionesDeps } from './taskActions';
 const layoutFailed = new Set<string>();
 import { linkPlan, noteOf, parseLayout } from './pure';
@@ -126,9 +124,6 @@ function buildWorld(): World {
   const prs = (ext.project === ap ? ext.pulls : []).map(p => ({ n: p.number, title: p.title, branch: p.branch, url: p.url,
     state: p.state === 'MERGED' ? 'merged' : p.state === 'CLOSED' ? 'closed' : p.isDraft ? 'draft' : 'open',
     checks: [[p.checksPassed, 'correctas', 'ok'], [p.checksFailed, 'con fallo', 'bad'], [p.checksPending, 'pendientes', 'idle']].filter(([n]) => n).map(([n, l, st]) => [`${n} ${l}`, st]) }));
-  const containers = (ext.docker as any)?.containers?.map((c: any) => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped',
-    cpu: [], mem: 0, memMax: 0, ports: c.ports ?? [], uptime: c.health ?? c.state })) ?? appState.dockerContainers.map(c => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped', cpu: [], mem: 0, memMax: 0, ports: c.ports, uptime: c.health ?? c.state }));
-  const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision ? Array.from({ length: d.revision }, (_, k) => 'r' + (k + 1)) : [], updated: now, by: '', url: d.url }));
   // Lista de Docker del contrato real (DockerView): compose + vinculados + no vinculados, sólo si el snapshot es de este proyecto.
   const dv = ext.project === ap ? ext.docker : null;
   const containers = dv ? [...(dv.compose ?? []), ...(dv.linked ?? []), ...(dv.unlinked ?? [])].map(c => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped',
@@ -136,7 +131,7 @@ function buildWorld(): World {
   const own = ext.project === ap;
   const sync = { project: ap, core: appState.contextLoad.project === ap ? (appState.contextLoad.loading ? 'cargando' : appState.contextLoad.failed.length ? 'error' : 'ok') : 'cargando',
     docker: own ? ext.estado.docker : 'cargando', pulls: own ? ext.estado.pulls : 'cargando', dockerStatus: own && dv ? dv.status : null, dockerMessage: own && dv ? dv.message : null } as NonNullable<World['sync']>;
-  const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision ? Array.from({ length: d.revision }, (_, k) => 'r' + (k + 1)) : ['r1'], updated: now, by: '', url: d.url }));
+  const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision ? Array.from({ length: d.revision }, (_, k) => 'r' + (k + 1)) : [], updated: now, by: '', url: d.url }));
   // Releases: etiquetas del historial (git log). Despliegues: enlaces Coolify del proyecto y su último despliegue.
   const releases = extLog.flatMap(l => (l.refs.match(/tag: ([^,)]+)/g) ?? []).map(t => ({ v: t.slice(5).trim(), notes: l.subject, state: extLog.indexOf(l) < ahead ? 'local' : 'publicada', at: Date.parse(l.date) || now, sha: l.hash.slice(0, 7) })));
   const deploys = (ext.project === ap ? ext.deploys : []).map(d => ({ id: d.link.id, env: d.link.environment, app: d.link.appId, url: d.link.ingressHost || d.link.endpointUrl, policy: d.link.deployPolicy ?? 'manual',

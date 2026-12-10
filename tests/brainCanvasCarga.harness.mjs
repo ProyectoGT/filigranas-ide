@@ -18,7 +18,7 @@ const fixture = globalThis.fixture = {
 };
 const stubs = new Map([
  ['src/app/store.ts','export const appState=globalThis.fixture.appState; export const appActions=globalThis.fixture.appActions;'],
- ['src/app/control/controlStore.ts','export const controlActions={}; export const pendingAttention=()=>[];'],
+ ['src/app/control/controlStore.ts','export const controlActions={}; export const pendingAttention=()=>[]; export const attentionProject=()=>null;'],
  ['src/next3/data/quota.ts','export const startQuota=()=>{};'],
  ['src/next3/data/sessionConfig.ts','export const createConfigured=()=>{};export const effortOf=()=>"Medio";export const engineLabel=x=>x;'],
  ['src/app/domain/slashCommands.ts','export const EFFORT_MAP={Medio:"medium"};'],
@@ -36,6 +36,7 @@ const stubs = new Map([
  export const git={log:async(p)=>[{hash:p.repeat(40),subject:'commit-'+p,author:'author-'+p,date:'2026-12-09',refs:''}]};
  export const githubPr={listRepo:async(p)=>({pulls:[{number:p==='A'?101:201,title:'PR-'+p,branch:'same-branch',url:'https://example.test/'+p,state:'OPEN',isDraft:false,checksPassed:0,checksFailed:0,checksPending:0}]})};
  export const sessions={};
+ export const flowRuntime={}; export const tasks={};
  export const coolify={listLinks:async()=>[]};
  `]
 ]);
