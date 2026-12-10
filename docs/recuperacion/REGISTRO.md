@@ -50,27 +50,27 @@ Pendiente: perfiles de 0.2.70 (v2) y anteriores a la ruta `src-tauri/src/db.rs` 
 | ID | Prio | Estado | Issue | PR / commit | Prueba y resultado | Pendiente |
 |---|---|---|---|---|---|---|
 | B-01 | P0 | integrado · verificado (Rust) | #171 | #178 `c036ffc` | `historical_profiles_upgrade_preserving_rows_cloudflare_writer_and_backup`: v3 y v8 Dokploy reales abren, conservan todas las filas, crean una copia y la restauran | Arranque nativo con copia de perfil (#172/#175) |
-| B-02 | P1 | reproducido · corregido en rama | #171 | #179 | Antes: `CHECK constraint failed` al escribir `coolify_delegated` en v3 real. Después: CHECK ampliado sin mover filas; `dokploy_delegated` se conserva y sigue bloqueando la escritura directa; planes DNS intactos; fallo intermedio revierte todo | Revisión e integración |
-| B-02b | P2 | corregido en rama | #171 | #179 | `dokploy_era_tokens_are_found_and_kept_under_dokploy_namespace`: claves Dokploy al llavero `dokploy/…`, nunca como Coolify | Integración |
+| B-02 | P1 | integrado; aceptación pendiente | #171 | #179 | Antes: `CHECK constraint failed` al escribir `coolify_delegated` en v3 real. Después: CHECK ampliado sin mover filas; `dokploy_delegated` se conserva y sigue bloqueando la escritura directa; planes DNS intactos; fallo intermedio revierte todo | Ensayo nativo con copia de perfil |
+| B-02b | P2 | integrado; aceptación pendiente | #171 | #179 | `dokploy_era_tokens_are_found_and_kept_under_dokploy_namespace`: claves Dokploy al llavero `dokploy/…`, nunca como Coolify | Ensayo nativo con copia de perfil |
 | B-03 | P1 | contrastado en HEAD · en curso | #173 | rama `sesion/b03-coolify` | El adaptador conserva la forma Dokploy (`deploymentId`, `applicationStatus`), lista con array raíz y envía el SHA en un cuerpo que Coolify ignora | DTOs de versión fijada; staging real |
 | B-04 | P1 val. | en curso | #171/#173 | #179 | Fixtures de migración independientes (arriba) | Fixtures HTTP independientes (B-03) |
 | B-05 | P2 | por contrastar | #173 | — | — | — |
-| B-06 | P1 | reproducido · corregido en rama | #171 | #180 | `paused_items_keep_no_capacity_and_survive_restart_and_provider_close`: antes, un pausado cuenta como activo; después, cupo 0, pausa conservada tras cierre de proveedor y reinicio, reanudar reclama la misma fila | Ensayo nativo pausa → cerrar → reabrir → reanudar |
+| B-06 | P1 | integrado; aceptación pendiente | #171 | #180 | `paused_items_keep_no_capacity_and_survive_restart_and_provider_close`: antes, un pausado cuenta como activo; después, cupo 0, pausa conservada tras cierre de proveedor y reinicio, reanudar reclama la misma fila | Ensayo nativo pausa → cerrar → reabrir → reanudar |
 | B-07 | P2 cond. | contrastado en HEAD (`jev/orquestacion.rs:260` pasa `tokens_t2_encargo: 0`) | #174 | — | — | Definir la identidad de «encargo» para el consumo acumulado antes de certificar T2 |
-| FE-01 | P1 | reproducido · corregido en rama | #171 | #182 | Arnés con `RealBackend`/`createApp` reales en condiciones cliente: antes escribe un lienzo vacío tras una lectura fallida; después cero escrituras y A→B→A sin duplicar tarjetas libres (defecto adicional corregido) | Autosave reescribe una vez el documento recién hidratado (idéntico); nativo |
-| FE-02 | P1 | reproducido · corregido en rama | #171 | #183 | `tests/terminalContext.test.ts`: 0/5 antes, 5/5 después (A→B→A mismo host sin cerrar PTY, retain por contexto, worktree de sesión, cwd visible, input al PTY correcto) | PTY nativo; colección por sesión (decisión de producto) |
-| FE-03 | P1 | reproducido · corregido en rama | #171 | #181 | `tests/editor-conflicto.test.ts`: 6/8 fallan antes, 8/8 después (Guardar, Guardar y cerrar, buffer limpio, navegación, recuperación) | Nativo; sin acción «Sobrescribir» |
-| FE-04 | P1 | reproducido · corregido en rama | #171 | #185 (apilada sobre #182) | Arnés `contextoProyecto`: B lenta, endpoint fallido, A→B→A, refresco parcial; probe deja de mostrar PR/contenedor de A como B | `selectProject` sin test unitario (importa Tauri); estados de lecturas no Docker/PR sin pintar |
+| FE-01 | P1 | integrado; aceptación pendiente | #171 | #182; seguimiento #190 `85be8b3` | Arnés con `RealBackend`/`createApp` reales en condiciones cliente: antes escribe un lienzo vacío tras una lectura fallida; después cero escrituras y A→B→A sin duplicar tarjetas libres (defecto adicional corregido)  Revisión: con notas pendientes se pierden tarjetas; regresión roja→verde en #190 (Solid cliente). | Autosave reescribe una vez el documento recién hidratado (idéntico); nativo |
+| FE-02 | P1 | integrado; aceptación pendiente | #171 | #183 | `tests/terminalContext.test.ts`: 0/5 antes, 5/5 después (A→B→A mismo host sin cerrar PTY, retain por contexto, worktree de sesión, cwd visible, input al PTY correcto) | PTY nativo; colección por sesión (decisión de producto) |
+| FE-03 | P1 | integrado; aceptación pendiente | #171 | #181 | `tests/editor-conflicto.test.ts`: 6/8 fallan antes, 8/8 después (Guardar, Guardar y cerrar, buffer limpio, navegación, recuperación) | Nativo; sin acción «Sobrescribir» |
+| FE-04 | P1 | integrado; aceptación pendiente | #171 | #185 (apilada sobre #182) ; seguimiento #190 `31db911` | Arnés `contextoProyecto`: B lenta, endpoint fallido, A→B→A, refresco parcial; probe deja de mostrar PR/contenedor de A como B  Revisión: unlinked son globales, no contenedores del proyecto; exclusión y rechazo antes de IPC, rojo→verde en #190. | `selectProject` sin test unitario (importa Tauri); estados de lecturas no Docker/PR sin pintar |
 | FE-05 | P1 | reproducido · corregido en rama | #171/#172 | #184 | Arnés `hilosEnvio`: fallo desde padre/hijo → 0 envíos; cambio de sesión durante la espera → envío solo al id nuevo | Nativo con proveedores |
-| FE-12 | P2 | corregido en rama | #171 | #182 | `confirmarNota`: la provisional se conserva si falla y un reintento no duplica | Nativo |
+| FE-12 | P2 | integrado; aceptación pendiente | #171 | #182 | `confirmarNota`: la provisional se conserva si falla y un reintento no duplica | Nativo |
 | FE-06 | P2 | reproducido · corregido en rama | #171/#172 | #184 | Mismo payload de bloques en chat e hilo; partes con adjuntos por sesión | Persistencia del borrador multimodal tras reinicio |
-| FE-13 | P2 | corregido en rama | #171 | #185 | DTO `DockerView` real; estados leyendo/error/no disponible/vacío; aviso tras IPC | Docker real |
+| FE-13 | P2 | integrado; aceptación pendiente | #171 | #185 ; seguimiento #190 `31db911` | DTO `DockerView` real; estados leyendo/error/no disponible/vacío; aviso tras IPC  Revisión: unlinked son globales, no contenedores del proyecto; exclusión y rechazo antes de IPC, rojo→verde en #190. | Docker real |
 | FE-07 | P2 | corregido en rama | #171 | #188 | Aceptar → `task_save` done; Reintentar → `flow_enqueue` del último prompt; éxito tras IPC y refresco (10 casos) | Nativo; Aceptar aparece en verificación |
-| FE-08 | P2 | corregido en rama | #171/#173 | #189 (apilada sobre #185) | Revisión → confirmación por SHA → publicación una vez; cerrada ≠ fusionada; fallo de lectura ≠ sin PR (6 tests) | GitHub real; merge sin conectar (decisión de alcance) |
+| FE-08 | P2 | integrado; aceptación pendiente | #171/#173 | #189 (apilada sobre #185) | Revisión → confirmación por SHA → publicación una vez; cerrada ≠ fusionada; fallo de lectura ≠ sin PR (6 tests) | GitHub real; merge sin conectar (decisión de alcance) |
 | FE-09 | P2 | corregido en rama | #171 | #188 | Sin demo ni versión/fecha inventadas en modo real | Conectar artifacts H4 |
-| FE-10 | P2 | corregido en rama | #171 | #187 (apilada sobre #184) | Inserción única en el compositor montado de la sesión, nunca en otra (4 tests) | Test de montaje real del Composer |
-| FE-11 | P2 | corregido en rama | #171 | #186 | Aviso de otro proyecto visible con su dueño; navegación cambia primero de proyecto | Índice H4 global |
-| FE-14 | P2 | corregido en rama | #171/#173 | #186 | URL completa conservada; allowlist por origen intacta; evidencia del runtime | Chromium real; imagen de captura |
+| FE-10 | P2 | corregido en rama; #187 fusionada solo en #184 | #171 | #187 (apilada sobre #184) | Inserción única en el compositor montado de la sesión, nunca en otra (4 tests) | Integrar #184 en main; test de montaje real del Composer |
+| FE-11 | P2 | integrado; aceptación pendiente | #171 | #186 | Aviso de otro proyecto visible con su dueño; navegación cambia primero de proyecto | Índice H4 global |
+| FE-14 | P2 | integrado; aceptación pendiente | #171/#173 | #186 | URL completa conservada; allowlist por origen intacta; evidencia del runtime | Chromium real; imagen de captura |
 | V-01 | P1 val. | por contrastar | #171 | — | — | Efectos Solid en condiciones cliente |
 | V-02 | P1 val. | por contrastar | #172 | — | — | Harness con controles visibles |
 | IN-01 | P1 acept. | por contrastar | #173 | — | — | — |
@@ -78,6 +78,15 @@ Pendiente: perfiles de 0.2.70 (v2) y anteriores a la ruta `src-tauri/src/db.rs` 
 | O-02 | P2 | riesgo no medido | #171 | — | — | Medir antes de afirmar fuga |
 | O-03 | P1 acept. | abierto | #175/#170 | — | — | Candidata posterior a #168 |
 | O-04 | P2 | abierto | #174 | — | — | Equivalencia y plantillas ligadas a SHA |
+
+## Reanudación del 10-12-2026: CI y revisión de integración
+
+- La captura recibida muestra las PR #184 y #188 con un solo check correcto de tres; es una captura de CI, no una referencia de diseño.
+- `main` remoto al reanudar: `3c05fea`. #179–#183, #185, #186 y #189 están integradas en main. #187 está fusionada en `sesion/fe05-hilos`, por lo que FE-10 espera a #184.
+- Causa de los fallos de build: imports y proyecciones duplicados en `real.ts` al combinar ramas. Reproducidos con instalación congelada y `pnpm build` antes de editar.
+- #184: corrección `1626278`; build correcto; 187 pruebas correctas, 0 fallos, 1 omitida. #188: `5a7e40f` + combinación con main `e54c3f0`; build correcto; 191 correctas, 0 fallos, 1 omitida. Se actualizaron los stubs de los arneses sin eliminar aserciones. CI remoto reanudado, todavía sin certificar.
+- #190: revisión adicional de FE-01/FE-04/FE-13, con dos commits por unidad funcional. Casos rojos antes de corregir: contenedor global atribuido al proyecto y tarjeta guardada eliminada durante carga de notas. Después: build y 181 pruebas correctas, 0 fallos, 1 omitida. Sin Docker real ni recorrido nativo.
+- Se preservan el checkout principal y los worktrees de la sesión anterior. Las correcciones se preparan en worktrees nuevos. No se ha instalado otra app ni modificado el perfil diario.
 
 ## Decisiones pendientes de los responsables
 

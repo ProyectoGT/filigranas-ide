@@ -106,13 +106,12 @@ export function createApp(api: FiligranasBackend) {
         else if (e.type === 'tick') setNow(n => n + 1);
         else if (e.type === 'world') batch(() => {
           // El lienzo es de quien lo ordena: se conservan posiciones, grupos y tarjetas propias,
-          // y sólo se añaden o retiran las tarjetas de notas que cambian en el núcleo.
+          // y se añaden las notas nuevas. Una búsqueda parcial no elimina tarjetas guardadas.
           const incoming = e.world.canvas ?? {};
           for (const pid of Object.keys(incoming)) {
             const prev = (e.world as any).canvasFresh === pid ? undefined : w.canvas?.[pid];
             if (!prev) continue;
-            const notes = new Set(incoming[pid].cards.map(c => c.noteId));
-            const kept = prev.cards.filter(c => !c.noteId || notes.has(c.noteId));
+            const kept = prev.cards;
             const have = new Set(kept.map(c => c.noteId ?? c.id));
             incoming[pid] = { ...prev, cards: [...kept, ...incoming[pid].cards.filter(c => !have.has(c.noteId ?? c.id))] };
           }
