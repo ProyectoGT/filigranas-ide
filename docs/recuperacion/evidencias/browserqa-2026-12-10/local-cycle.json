@@ -1,0 +1,161 @@
+{
+  "headSha": "cfe80c740d0b99b0dee88f54c6fe81c5114c0f10",
+  "workingTreeDirty": false,
+  "runtimeSha256": "e7d873ee828634c548203f6c970db887fe749c7aa2f8f9d569060e621a95163b",
+  "fixture": "local synthetic booking application; real HTTP/CDP/PNG",
+  "fullTargetVerified": "http://127.0.0.1:49346/reserva/detalle?slot=pm&source=qa",
+  "before": {
+    "artifact": "7c73867000801baf05678418c46e5ce8ee53b6bcd447f3bf2f88141a3dc4d7ee.png",
+    "sha256": "7c73867000801baf05678418c46e5ce8ee53b6bcd447f3bf2f88141a3dc4d7ee",
+    "bytes": 48190
+  },
+  "after": {
+    "artifact": "d34145ab897401120a392f289cbf2f0b28ec0ec67879d8d80215507b2552f3f2.png",
+    "sha256": "d34145ab897401120a392f289cbf2f0b28ec0ec67879d8d80215507b2552f3f2",
+    "bytes": 47774
+  },
+  "afterDark": {
+    "artifact": "80ca9739aed162779a51f00e7d2f90ebf50a0912fe042fda6829a87a4f3f0fb4.png",
+    "sha256": "80ca9739aed162779a51f00e7d2f90ebf50a0912fe042fda6829a87a4f3f0fb4",
+    "bytes": 47772
+  },
+  "forbiddenHits": 0,
+  "cookieIsolationVerified": true,
+  "photo": "activity-light.png",
+  "photoDark": "activity-dark.png",
+  "trace": [
+    {
+      "sequence": 1,
+      "kind": "navigate",
+      "status": "observed"
+    },
+    {
+      "sequence": 2,
+      "kind": "fill",
+      "status": "observed"
+    },
+    {
+      "sequence": 3,
+      "kind": "click",
+      "status": "observed"
+    },
+    {
+      "sequence": 4,
+      "kind": "assertText",
+      "status": "failed",
+      "error": "qa_assertion_failed"
+    },
+    {
+      "sequence": 5,
+      "kind": "capture",
+      "status": "observed"
+    },
+    {
+      "sequence": 6,
+      "kind": "navigate",
+      "status": "observed"
+    },
+    {
+      "sequence": 7,
+      "kind": "fill",
+      "status": "observed"
+    },
+    {
+      "sequence": 8,
+      "kind": "select",
+      "status": "observed"
+    },
+    {
+      "sequence": 9,
+      "kind": "click",
+      "status": "observed"
+    },
+    {
+      "sequence": 10,
+      "kind": "assertText",
+      "status": "observed"
+    },
+    {
+      "sequence": 11,
+      "kind": "capture",
+      "status": "observed"
+    },
+    {
+      "sequence": 12,
+      "kind": "logs",
+      "status": "observed"
+    },
+    {
+      "sequence": 13,
+      "kind": "capture",
+      "status": "observed"
+    },
+    {
+      "sequence": 14,
+      "kind": "assertVisual",
+      "status": "observed"
+    },
+    {
+      "sequence": 15,
+      "kind": "assertVisual",
+      "status": "failed",
+      "error": "qa_visual_assertion_failed"
+    },
+    {
+      "sequence": 16,
+      "kind": "navigate",
+      "status": "observed"
+    },
+    {
+      "sequence": 17,
+      "kind": "fill",
+      "status": "observed"
+    },
+    {
+      "sequence": 18,
+      "kind": "select",
+      "status": "observed"
+    },
+    {
+      "sequence": 19,
+      "kind": "click",
+      "status": "observed"
+    },
+    {
+      "sequence": 20,
+      "kind": "assertText",
+      "status": "observed"
+    },
+    {
+      "sequence": 21,
+      "kind": "capture",
+      "status": "observed"
+    },
+    {
+      "sequence": 22,
+      "kind": "capture",
+      "status": "observed"
+    },
+    {
+      "sequence": 23,
+      "kind": "assertVisual",
+      "status": "observed"
+    },
+    {
+      "sequence": 24,
+      "kind": "navigate",
+      "status": "observed"
+    },
+    {
+      "sequence": 25,
+      "kind": "navigate",
+      "status": "observed"
+    },
+    {
+      "sequence": 26,
+      "kind": "navigate",
+      "status": "failed",
+      "error": "qa_navigation_failed: net::ERR_BLOCKED_BY_CLIENT"
+    }
+  ]
+}

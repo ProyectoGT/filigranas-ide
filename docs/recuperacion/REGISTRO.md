@@ -70,7 +70,7 @@ Pendiente: perfiles de 0.2.70 (v2) y anteriores a la ruta `src-tauri/src/db.rs` 
 | FE-09 | P2 | corregido en rama | #171 | #188 | Sin demo ni versión/fecha inventadas en modo real | Conectar artifacts H4 |
 | FE-10 | P2 | corregido en rama; #187 fusionada solo en #184 | #171 | #187 (apilada sobre #184) | Inserción única en el compositor montado de la sesión, nunca en otra (4 tests) | Integrar #184 en main; test de montaje real del Composer |
 | FE-11 | P2 | integrado; aceptación pendiente | #171 | #186 | Aviso de otro proyecto visible con su dueño; navegación cambia primero de proyecto | Índice H4 global |
-| FE-14 | P2 | integrado; aceptación pendiente | #171/#173 | #186 | URL completa conservada; allowlist por origen intacta; evidencia del runtime | Chromium real; imagen de captura |
+| FE-14 | P2 | integrado; aceptación pendiente | #171/#173 | #186 | URL completa conservada; allowlist por origen intacta; evidencia del runtime | Runtime Chromium real verificado (abajo); panel nativo e imagen de captura pendientes |
 | V-01 | P1 val. | por contrastar | #171 | — | — | Efectos Solid en condiciones cliente |
 | V-02 | P1 val. | por contrastar | #172 | — | — | Harness con controles visibles |
 | IN-01 | P1 acept. | por contrastar | #173 | — | — | — |
@@ -84,9 +84,12 @@ Pendiente: perfiles de 0.2.70 (v2) y anteriores a la ruta `src-tauri/src/db.rs` 
 - La captura recibida muestra las PR #184 y #188 con un solo check correcto de tres; es una captura de CI, no una referencia de diseño.
 - `main` remoto al reanudar: `3c05fea`. #179–#183, #185, #186 y #189 están integradas en main. #187 está fusionada en `sesion/fe05-hilos`, por lo que FE-10 espera a #184.
 - Causa de los fallos de build: imports y proyecciones duplicados en `real.ts` al combinar ramas. Reproducidos con instalación congelada y `pnpm build` antes de editar.
-- #184: corrección `1626278`; build correcto; 187 pruebas correctas, 0 fallos, 1 omitida. #188: `5a7e40f` + combinación con main `e54c3f0`; build correcto; 191 correctas, 0 fallos, 1 omitida. Se actualizaron los stubs de los arneses sin eliminar aserciones. CI remoto reanudado, todavía sin certificar.
+- #184: corrección `1626278`; build correcto; 187 pruebas correctas, 0 fallos, 1 omitida. #188: `5a7e40f` + combinación con main `e54c3f0`; build correcto; 191 correctas, 0 fallos, 1 omitida. Se actualizaron los stubs de los arneses sin eliminar aserciones. CI remoto de ambas PR correcto en macOS, Windows y seguridad (runs `48649678201` y `48649762936`). Esto no sustituye la aceptación nativa de producto.
 - #190: revisión adicional de FE-01/FE-04/FE-13, con dos commits por unidad funcional. Casos rojos antes de corregir: contenedor global atribuido al proyecto y tarjeta guardada eliminada durante carga de notas. Después: build y 181 pruebas correctas, 0 fallos, 1 omitida. Sin Docker real ni recorrido nativo.
-- Se preservan el checkout principal y los worktrees de la sesión anterior. Las correcciones se preparan en worktrees nuevos. No se ha instalado otra app ni modificado el perfil diario.
+- Se preservan el checkout principal y los worktrees de la sesión anterior. Las correcciones se preparan en worktrees nuevos. No se ha instalado otra app ni usado el perfil diario en las pruebas.
+
+- #191 (`4b77862`, `6980ea1`): perfil de desarrollo `com.filigranas.ide.dev`, base y bloqueo separados. Autoactualización de CLI desactivada por defecto en debug, con ajustes explícitos respetados. Dos regresiones fallan antes y pasan después; build, 181 pruebas frontend y Clippy correctos. Tauri MockRuntime resuelve rutas: no se arrancó una ventana ni se abrió el perfil diario. Llavero y autenticaciones CLI siguen compartidos. Pendiente integración y ensayo nativo.
+- Browser QA real: `FILIGRANAS_REAL_BROWSER_QA=1` sobre `cfe80c7`, árbol limpio, 3/3 casos correctos. Chromium con perfil temporal ejecuta el ciclo de detección/corrección/verificación en página sintética, PNG claro/oscuro, ruta+query completas, cookies aisladas, redirect a puerto no autorizado bloqueado (0 accesos). Evidencia: [local-cycle.json](evidencias/browserqa-2026-12-10/local-cycle.json). Hash runtime `e7d873ee828634c548203f6c970db887fe749c7aa2f8f9d569060e621a95163b`. No acredita el panel nativo de QA ni staging.
 
 ## Decisiones pendientes de los responsables
 
