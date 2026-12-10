@@ -1,0 +1,27 @@
+[
+ {
+  "application_id": "12",
+  "application_name": "web-fixture",
+  "commit": "0123456789abcdef0123456789abcdef01234567",
+  "commit_message": "fixture commit",
+  "created_at": "2026-12-09T10:00:00.000000Z",
+  "deployment_url": "/project/p/environment/e/application/app0uuid0000000000000001/deployment/dpl0uuid0000000000000001",
+  "deployment_uuid": "dpl0uuid0000000000000001",
+  "destination_id": "1",
+  "force_rebuild": false,
+  "git_type": "commit_hash",
+  "id": 7,
+  "is_api": true,
+  "is_mcp": false,
+  "is_webhook": false,
+  "logs": "[]",
+  "only_this_server": false,
+  "pull_request_id": 0,
+  "restart_only": false,
+  "rollback": false,
+  "server_id": 1,
+  "server_name": "localhost",
+  "status": "in_progress",
+  "updated_at": "2026-12-09T10:00:00.000000Z"
+ }
+]

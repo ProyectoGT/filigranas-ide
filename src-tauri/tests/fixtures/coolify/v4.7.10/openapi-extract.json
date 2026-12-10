@@ -1,0 +1,576 @@
+{
+ "components": {
+  "schemas": {
+   "ApplicationDeploymentQueue": {
+    "description": "Application deployment model",
+    "properties": {
+     "application_id": {
+      "type": "string"
+     },
+     "application_name": {
+      "type": "string"
+     },
+     "commit": {
+      "type": "string"
+     },
+     "commit_message": {
+      "type": "string"
+     },
+     "configuration_diff": {
+      "nullable": true,
+      "type": "object"
+     },
+     "configuration_hash": {
+      "nullable": true,
+      "type": "string"
+     },
+     "configuration_snapshot": {
+      "nullable": true,
+      "type": "object"
+     },
+     "created_at": {
+      "type": "string"
+     },
+     "current_process_id": {
+      "type": "string"
+     },
+     "deployment_url": {
+      "type": "string"
+     },
+     "deployment_uuid": {
+      "type": "string"
+     },
+     "destination_id": {
+      "type": "string"
+     },
+     "docker_registry_image_tag": {
+      "nullable": true,
+      "type": "string"
+     },
+     "force_rebuild": {
+      "type": "boolean"
+     },
+     "git_type": {
+      "type": "string"
+     },
+     "id": {
+      "type": "integer"
+     },
+     "is_api": {
+      "type": "boolean"
+     },
+     "is_mcp": {
+      "type": "boolean"
+     },
+     "is_webhook": {
+      "type": "boolean"
+     },
+     "logs": {
+      "type": "string"
+     },
+     "only_this_server": {
+      "type": "boolean"
+     },
+     "parent_deployment_uuid": {
+      "nullable": true,
+      "type": "string"
+     },
+     "pull_request_id": {
+      "type": "integer"
+     },
+     "restart_only": {
+      "type": "boolean"
+     },
+     "rollback": {
+      "type": "boolean"
+     },
+     "server_id": {
+      "type": "integer"
+     },
+     "server_name": {
+      "type": "string"
+     },
+     "status": {
+      "type": "string"
+     },
+     "updated_at": {
+      "type": "string"
+     }
+    },
+    "type": "object"
+   }
+  }
+ },
+ "info": {
+  "title": "Coolify",
+  "version": "0.1"
+ },
+ "paths": {
+  "/applications/{uuid}": {
+   "patch": {
+    "operationId": "update-application-by-uuid",
+    "requestBody_properties_extract": {
+     "git_commit_sha": {
+      "description": "The git commit SHA.",
+      "type": "string"
+     }
+    }
+   }
+  },
+  "/applications/{uuid}/rollback": {
+   "post": {
+    "operationId": "rollback-application-by-uuid",
+    "parameters": [
+     {
+      "description": "UUID of the application.",
+      "in": "path",
+      "name": "uuid",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "requestBody": {
+     "content": {
+      "application/json": {
+       "schema": {
+        "properties": {
+         "commit": {
+          "description": "Image tag / commit to roll back to. Must be a tag from the rollback images list or the commit of a successful production deployment.",
+          "type": "string"
+         }
+        },
+        "required": [
+         "commit"
+        ],
+        "type": "object"
+       }
+      }
+     },
+     "required": true
+    },
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "deployment_uuid": {
+           "type": "string"
+          },
+          "message": {
+           "type": "string"
+          }
+         },
+         "type": "object"
+        }
+       }
+      },
+      "description": "Rollback deployment queued."
+     },
+     "400": {
+      "$ref": "#/components/responses/400"
+     },
+     "401": {
+      "$ref": "#/components/responses/401"
+     },
+     "404": {
+      "$ref": "#/components/responses/404"
+     },
+     "422": {
+      "$ref": "#/components/responses/422"
+     }
+    }
+   }
+  },
+  "/applications/{uuid}/rollback-images": {
+   "get": {
+    "operationId": "list-application-rollback-images",
+    "parameters": [
+     {
+      "description": "UUID of the application.",
+      "in": "path",
+      "name": "uuid",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "current": {
+           "type": [
+            "string",
+            "null"
+           ]
+          },
+          "images": {
+           "items": {
+            "properties": {
+             "created_at": {
+              "type": "string"
+             },
+             "is_current": {
+              "type": "boolean"
+             },
+             "source": {
+              "enum": [
+               "local",
+               "registry"
+              ],
+              "type": "string"
+             },
+             "tag": {
+              "type": "string"
+             }
+            },
+            "type": "object"
+           },
+           "type": "array"
+          }
+         },
+         "type": "object"
+        }
+       }
+      },
+      "description": "Rollback images."
+     },
+     "401": {
+      "$ref": "#/components/responses/401"
+     },
+     "404": {
+      "$ref": "#/components/responses/404"
+     }
+    }
+   }
+  },
+  "/deploy": {
+   "post": {
+    "operationId": "deploy-by-tag-or-uuid",
+    "parameters": [
+     {
+      "description": "Tag name(s). Comma separated list is also accepted.",
+      "in": "query",
+      "name": "tag",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Resource UUID(s). Comma separated list is also accepted.",
+      "in": "query",
+      "name": "uuid",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Force rebuild (without cache)",
+      "in": "query",
+      "name": "force",
+      "schema": {
+       "type": "boolean"
+      }
+     },
+     {
+      "description": "Pull Request Id for deploying specific PR builds. Cannot be used with tag parameter.",
+      "in": "query",
+      "name": "pr",
+      "schema": {
+       "maximum": 2147483647,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Preview deployment identifier. Alias of pr.",
+      "in": "query",
+      "name": "pull_request_id",
+      "schema": {
+       "maximum": 2147483647,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Docker image tag for Docker Image preview deployments. Requires pull_request_id. Opening a preview or changing its tag also needs the write permission.",
+      "in": "query",
+      "name": "docker_tag",
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Cancel the older webhook, API, and MCP deployments of the same application, pull request, and server. `queued` cancels the ones that wait in the queue. `building` also stops the ones that are still building; a deployment that already started to replace containers always finishes. Manual, restart, and rollback deployments are never cancelled. Default: `none`.",
+      "in": "query",
+      "name": "cancel_previous",
+      "schema": {
+       "default": "none",
+       "enum": [
+        "none",
+        "queued",
+        "building"
+       ],
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "deployments": {
+           "items": {
+            "properties": {
+             "deployment_uuid": {
+              "type": "string"
+             },
+             "message": {
+              "type": "string"
+             },
+             "resource_uuid": {
+              "type": "string"
+             }
+            },
+            "type": "object"
+           },
+           "type": "array"
+          }
+         },
+         "type": "object"
+        }
+       }
+      },
+      "description": "Get deployment(s) UUID's"
+     },
+     "400": {
+      "$ref": "#/components/responses/400"
+     },
+     "401": {
+      "$ref": "#/components/responses/401"
+     }
+    }
+   }
+  },
+  "/deployments": {
+   "get": {
+    "operationId": "list-deployments",
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "items": {
+          "$ref": "#/components/schemas/ApplicationDeploymentQueue"
+         },
+         "type": "array"
+        }
+       }
+      },
+      "description": "Get all currently running deployments."
+     },
+     "400": {
+      "$ref": "#/components/responses/400"
+     },
+     "401": {
+      "$ref": "#/components/responses/401"
+     }
+    }
+   }
+  },
+  "/deployments/applications/{uuid}": {
+   "get": {
+    "operationId": "list-deployments-by-app-uuid",
+    "parameters": [
+     {
+      "description": "UUID of the application.",
+      "in": "path",
+      "name": "uuid",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     },
+     {
+      "description": "Number of records to skip.",
+      "in": "query",
+      "name": "skip",
+      "required": false,
+      "schema": {
+       "default": 0,
+       "minimum": 0,
+       "type": "integer"
+      }
+     },
+     {
+      "description": "Number of records to take.",
+      "in": "query",
+      "name": "take",
+      "required": false,
+      "schema": {
+       "default": 10,
+       "minimum": 1,
+       "type": "integer"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "count": {
+           "description": "Total number of deployments of the application.",
+           "type": "integer"
+          },
+          "deployments": {
+           "items": {
+            "$ref": "#/components/schemas/ApplicationDeploymentQueue"
+           },
+           "type": "array"
+          }
+         },
+         "type": "object"
+        }
+       }
+      },
+      "description": "List application deployments by using the app uuid."
+     },
+     "400": {
+      "$ref": "#/components/responses/400"
+     },
+     "401": {
+      "$ref": "#/components/responses/401"
+     },
+     "404": {
+      "$ref": "#/components/responses/404"
+     }
+    }
+   }
+  },
+  "/deployments/{uuid}": {
+   "get": {
+    "operationId": "get-deployment-by-uuid",
+    "parameters": [
+     {
+      "description": "Deployment UUID",
+      "in": "path",
+      "name": "uuid",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "$ref": "#/components/schemas/ApplicationDeploymentQueue"
+        }
+       }
+      },
+      "description": "Get deployment by UUID."
+     },
+     "400": {
+      "$ref": "#/components/responses/400"
+     },
+     "401": {
+      "$ref": "#/components/responses/401"
+     },
+     "404": {
+      "$ref": "#/components/responses/404"
+     }
+    }
+   }
+  },
+  "/deployments/{uuid}/cancel": {
+   "post": {
+    "operationId": "cancel-deployment-by-uuid",
+    "parameters": [
+     {
+      "description": "Deployment UUID",
+      "in": "path",
+      "name": "uuid",
+      "required": true,
+      "schema": {
+       "type": "string"
+      }
+     }
+    ],
+    "responses": {
+     "200": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "deployment_uuid": {
+           "example": "cm37r6cqj000008jm0veg5tkm",
+           "type": "string"
+          },
+          "message": {
+           "example": "Deployment cancelled successfully.",
+           "type": "string"
+          },
+          "status": {
+           "example": "cancelled-by-user",
+           "type": "string"
+          }
+         },
+         "type": "object"
+        }
+       }
+      },
+      "description": "Deployment cancelled successfully."
+     },
+     "400": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "message": {
+           "example": "Deployment cannot be cancelled. Current status: finished",
+           "type": "string"
+          }
+         },
+         "type": "object"
+        }
+       }
+      },
+      "description": "Deployment cannot be cancelled (already finished/failed/cancelled)."
+     },
+     "401": {
+      "$ref": "#/components/responses/401"
+     },
+     "403": {
+      "content": {
+       "application/json": {
+        "schema": {
+         "properties": {
+          "message": {
+           "example": "You do not have permission to cancel this deployment.",
+           "type": "string"
+          }
+         },
+         "type": "object"
+        }
+       }
+      },
+      "description": "User doesn't have permission to cancel this deployment."
+     },
+     "404": {
+      "$ref": "#/components/responses/404"
+     }
+    }
+   }
+  }
+ }
+}

@@ -35,6 +35,7 @@ mod routing;
 mod delivery;
 pub(crate) use delivery::{delivery_auto, github, github_login, github_pr, health, larry, post_merge, pr};
 mod coolify;
+mod coolify_api;
 mod engineering;
 mod engineering_evidence;
 mod engineering_flow;

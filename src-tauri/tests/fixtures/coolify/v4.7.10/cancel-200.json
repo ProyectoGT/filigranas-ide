@@ -1,0 +1,5 @@
+{
+ "deployment_uuid": "dpl0uuid0000000000000001",
+ "message": "Deployment cancelled successfully.",
+ "status": "cancelled-by-user"
+}
