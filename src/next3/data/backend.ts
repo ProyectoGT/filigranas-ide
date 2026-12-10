@@ -14,6 +14,8 @@ export type World = {
   review?: { verdict: string; detail: string; ok: boolean };
   files?: { name: string; path: string; dir: boolean }[];
   openFile?: { path: string; content: string } | null;
+  /** Sólo con el backend real: propietario y estado de las lecturas del proyecto (FE-04/FE-13). */
+  sync?: { project: string; core: 'cargando' | 'ok' | 'error'; docker: 'cargando' | 'ok' | 'error'; pulls: 'cargando' | 'ok' | 'error'; dockerStatus: string | null; dockerMessage: string | null };
 };
 
 export type LiveEvent =

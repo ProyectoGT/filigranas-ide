@@ -306,10 +306,18 @@ export function Contenedores(p: { app: App }) {
   const [cmd, setCmd] = createSignal('');
   const [confirm, setConfirm] = createSignal(false);
   const spark = (v: number[]) => { if (!v.length) return ''; const m = Math.max(...v, 1); return v.map((x, i) => `${(i / (v.length - 1)) * 100},${30 - (x / m) * 28}`).join(' '); };
-  const set = (state: string) => { const id = cur()?.id; if (!id) return; if (a.real) void a.api.containerAction?.(id, state === 'running' ? 'start' : state === 'stopped' ? 'stop' : 'restart'); else a.setW('containers', c => c.id === id, 'state', state); };
+  const sync = () => (a.real ? a.w.sync : undefined);
+  const listo = () => !sync() || (sync()!.project === a.projectId() && sync()!.docker === 'ok');
+  // Acción sobre Docker: sólo se anuncia éxito tras confirmarlo el backend (que además refresca la lista).
+  const set = async (state: string, nombre: string, okTitle: string) => {
+    const id = cur()?.id; if (!id) return;
+    if (!a.real) { a.setW('containers', c => c.id === id, 'state', state); return; }
+    try { await a.api.containerAction?.(id, state === 'running' ? 'start' : state === 'stopped' ? 'stop' : 'restart'); a.toast({ tone: 'ok', title: nombre + okTitle }); }
+    catch (e) { a.toast({ tone: 'bad', title: 'No se pudo actuar sobre ' + nombre, detail: String(e) }); }
+  };
   return (
     <div class="tool cont">
-      <Show when={list().length} fallback={<div class="empty-state center"><p class="serif">Sin entornos en {a.project()?.name}</p><span>{a.real ? 'Aquí aparecen los contenedores de Docker de este proyecto.' : 'Crea un sandbox desde una imagen o desde el devcontainer del repositorio.'}</span><Show when={!a.real}><button class="btn solid" onClick={() => a.toast({ tone: 'info', title: 'Preparando sandbox', detail: 'node:24-bookworm' })}>Crear sandbox</button></Show></div>}>
+      <Show when={list().length} fallback={<div class="empty-state center"><p class="serif">{sync()?.docker === 'cargando' ? 'Leyendo Docker…' : sync()?.docker === 'error' ? 'No se pudo leer Docker' : sync() && sync()!.dockerStatus && sync()!.dockerStatus !== 'ok' ? 'Docker no disponible' : <>Sin entornos en {a.project()?.name}</>}</p><span>{sync()?.docker === 'error' ? 'Falló la lectura; no es lo mismo que no tener contenedores. Se reintenta en el siguiente refresco.' : sync()?.dockerMessage ? sync()!.dockerMessage : a.real ? 'Aquí aparecen los contenedores de Docker de este proyecto.' : 'Crea un sandbox desde una imagen o desde el devcontainer del repositorio.'}</span><Show when={!a.real}><button class="btn solid" onClick={() => a.toast({ tone: 'info', title: 'Preparando sandbox', detail: 'node:24-bookworm' })}>Crear sandbox</button></Show></div>}>
         <div class="cont-body">
           <nav class="cont-list">
             <For each={list()}>{c => (
@@ -325,9 +333,9 @@ export function Contenedores(p: { app: App }) {
               <header class="cont-head">
                 <div><h2 class="serif">{c().name}</h2><span>{c().image} · {c().ports.join(' · ') || 'sin puertos'} · {c().uptime}</span></div>
                 <span class="grow" />
-                <Show when={c().state === 'running'} fallback={<button class="btn solid" onClick={() => { set('running'); a.toast({ tone: 'ok', title: c().name + ' arrancado' }); }}>Arrancar</button>}>
+                <Show when={c().state === 'running'} fallback={<button class="btn solid" disabled={!listo()} onClick={() => void set('running', c().name, ' arrancado')}>Arrancar</button>}>
                   <Show when={confirm()} fallback={<button class="btn quiet" onClick={() => setConfirm(true)}>Detener</button>}>
-                    <span class="confirm">¿Detener {c().name}? <button class="btn quiet" onClick={() => setConfirm(false)}>No</button><button class="btn danger" onClick={() => { set('stopped'); setConfirm(false); }}>Detener</button></span>
+                    <span class="confirm">¿Detener {c().name}? <button class="btn quiet" onClick={() => setConfirm(false)}>No</button><button class="btn danger" disabled={!listo()} onClick={() => { void set('stopped', c().name, ' detenido'); setConfirm(false); }}>Detener</button></span>
                   </Show>
                 </Show>
               </header>

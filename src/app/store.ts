@@ -232,6 +232,8 @@ export interface AppState {
   remoteStatus: RemoteServerStatus | null;
   inboxItems: InboxItem[];
   larryPlan: LarryPlan | null;
+  /** Propietario y estado de las lecturas del proyecto activo (FE-04): `failed` lista las que no se pudieron leer. */
+  contextLoad: { project: string; loading: boolean; failed: string[] };
   updateInfo: Record<string, unknown> | null;
 
   // Superficies H3 Jev en modo estricto solo-lectura (`observe_only`)
@@ -355,6 +357,7 @@ function createInitialState(): AppState {
     remoteStatus: null,
     inboxItems: [],
     larryPlan: null,
+    contextLoad: { project: '', loading: false, failed: [] },
     updateInfo: null,
 
     jevMode: 'observe_only',
@@ -863,7 +866,7 @@ export const appActions = {
     const project = appState.activeProject;
     if (!project) return;
     const flowRes = await safeIpc(() => tasks.flow(project));
-    if (flowRes.ok) {
+    if (flowRes.ok && appState.activeProject === project) {
       batch(() => {
         setAppState('tasks', flowRes.data.tasks);
         setAppState('plans', flowRes.data.plans);
@@ -1096,7 +1099,20 @@ export const appActions = {
         setAppState('openFile', null);
         setAppState('activeDiffFile', null);
         setAppState('activeDiffTexts', null);
+        // Nada del proyecto anterior se muestra como del nuevo: las lecturas vuelven a cero hasta resolverse.
+        setAppState('gitStatus', null);
+        setAppState('tasks', []);
+        setAppState('plans', []);
+        setAppState('brainEntries', []);
+        setAppState('brainInferences', []);
+        setAppState('brainLinks', []);
+        setAppState('workspaceFiles', []);
+        setAppState('localServices', []);
+        setAppState('dockerContainers', []);
+        setAppState('jevDecisions', []);
+        setAppState('studioScreens', []);
       }
+      setAppState('contextLoad', { project: projectPath, loading: true, failed: changed ? [] : appState.contextLoad.failed });
     });
     persistPreferences();
 
@@ -1137,6 +1153,9 @@ export const appActions = {
     if (!token.isCurrent()) return;
 
     batch(() => {
+      const failed = Object.entries({ git: gitRes, tasks: flowRes, brain: brainRes, inferences: infRes, brainLinks: brainLinksRes, files: filesRes, services: svcRes, docker: dockerRes, jev: jevDecRes, studio: studioRes })
+        .filter(([, r]) => !r.ok).map(([k]) => k);
+      setAppState('contextLoad', { project: projectPath, loading: false, failed });
       if (sessRes.ok) {
         setProjectSessions(projectPath, sessRes.data);
         const validIds = new Set(sessRes.data.map((s) => String(s.id)));
@@ -1284,8 +1303,9 @@ export const appActions = {
 
   async searchBrain(query: string) {
     setAppState('brainQuery', query);
-    const res = await safeIpc(() => brain.search(appState.activeProject, query, null));
-    if (res.ok) setAppState('brainEntries', res.data);
+    const project = appState.activeProject;
+    const res = await safeIpc(() => brain.search(project, query, null));
+    if (res.ok && appState.activeProject === project) setAppState('brainEntries', res.data);
   },
 
   async decideBrainInference(id: number, approve: boolean, share: boolean) {
