@@ -98,8 +98,8 @@ function buildWorld(): World {
   const cols = 3;
   // Disposición guardada en el núcleo + tarjetas de notas nuevas en rejilla + relaciones reales.
   const lay = ext.project === ap ? ext.layout : null;
-  const noteIds = new Set(notes.map(n => n.id));
-  const kept = ((lay?.cards ?? []) as any[]).filter(c => !c.noteId || noteIds.has(c.noteId)).map(c => ({ ...c, proposed: c.noteId ? notes.find(n => n.id === c.noteId)?.status === 'proposal' : c.proposed }));
+  // La búsqueda de notas puede estar pendiente, fallar o estar filtrada: su ausencia no borra el lienzo.
+  const kept = ((lay?.cards ?? []) as any[]).map(c => { const n = notes.find(n => n.id === c.noteId); return { ...c, proposed: n ? n.status === 'proposal' : c.proposed }; });
   const placed = new Set(kept.map(c => c.noteId).filter(Boolean));
   const fresh = notes.filter(n => !placed.has(n.id)).map((n, i) => { const k = kept.length + i; return { id: 'c' + n.id, noteId: n.id, x: 40 + (k % cols) * 300, y: 40 + Math.floor(k / cols) * 200, w: 260, proposed: n.status === 'proposal' }; });
   const linkEdges = (ext.project === ap ? ext.links : []).map(l => ({ from: 'c' + l.from, to: 'c' + l.to, label: l.kind }));

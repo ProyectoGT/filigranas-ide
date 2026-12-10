@@ -18,7 +18,7 @@ const fixture = globalThis.fixture = {
 };
 const stubs = new Map([
  ['src/app/store.ts','export const appState=globalThis.fixture.appState; export const appActions=globalThis.fixture.appActions;'],
- ['src/app/control/controlStore.ts','export const controlActions={}; export const pendingAttention=()=>[];'],
+ ['src/app/control/controlStore.ts','export const controlActions={}; export const pendingAttention=()=>[]; export const attentionProject=()=>null;'],
  ['src/next3/data/quota.ts','export const startQuota=()=>{};'],
  ['src/next3/data/sessionConfig.ts','export const createConfigured=()=>{};export const effortOf=()=>"Medio";export const engineLabel=x=>x;'],
  ['src/app/domain/slashCommands.ts','export const EFFORT_MAP={Medio:"medium"};'],
@@ -94,4 +94,22 @@ fixture.writes.length=0; fixture.readFails=true;
 fixture.appState.activeProject='A'; await backend.loadExternal('A'); await wait(800);
 assert.equal(own('A').length,0,'error al volver a A: sin escrituras');
 assert.equal(JSON.parse(fixture.disk.A).cards.find(c=>c.id==='free-A').x,555,'el guardado en disco sigue intacto');
+// 7. El lienzo puede llegar antes que las notas: una ausencia transitoria no borra tarjetas guardadas.
+fixture.readFails=false;
+fixture.appState.activeProject='B'; await backend.loadExternal('B'); await wait(800);
+fixture.disk.A=JSON.stringify({cards:[{id:'c42',noteId:'42',x:777,y:888,w:260}],groups:[],edges:[]});
+fixture.appState.brainEntries=[];
+fixture.appState.contextLoad={project:'A',loading:true,failed:[]};
+fixture.writes.length=0; fixture.appState.activeProject='A'; await backend.loadExternal('A'); await wait(800);
+assert.ok(app.w.canvas.A.cards.some(c=>c.id==='c42'&&c.x===777),'nota aún sin cargar: la tarjeta conserva su posición');
+for(const w of own('A')) assert.ok(w.canvas.cards.some(c=>c.id==='c42'),'ningún autosave puede perder la tarjeta pendiente');
+fixture.appState.brainEntries=[{id:42,title:'Nota guardada',body:'Contenido',kind:'fact',updated:1}];
+fixture.appState.contextLoad={project:'A',loading:false,failed:[]};
+await backend.loadExternal('A'); await wait(800);
+assert.equal(app.w.canvas.A.cards.filter(c=>c.noteId==='42').length,1,'carga tardía: no duplica la tarjeta');
+assert.equal(app.w.canvas.A.cards.find(c=>c.noteId==='42').x,777);
+// Una búsqueda sin resultados tampoco demuestra que el recuerdo se haya borrado.
+fixture.appState.brainEntries=[]; await backend.loadExternal('A'); await wait(800);
+assert.equal(app.w.canvas.A.cards.find(c=>c.noteId==='42')?.x,777,'buscar no altera la disposición');
+assert.equal(JSON.parse(fixture.disk.A).cards.find(c=>c.noteId==='42')?.x,777,'posición intacta en disco');
 console.log('ok'); process.exit(0);
