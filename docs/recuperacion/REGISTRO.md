@@ -111,7 +111,16 @@ La combinación de #192 quedó interrumpida sin `MERGE_HEAD` pero con el índice
 
 `sesion/recupera-conjunto@f6ebc27` incorpora `2cebbb3`, `02cc214`, `0adabd6` y `3621d7e` sin conflictos. **El árbol resultante es idéntico a `b74b72b`** (`98f67386ddf0b673901e813f963270d87c125bd4`), porque el código de esas cabezas ya estaba integrado; los merges no cambiaron `src`, `src-tauri` ni `tests`. Por eso siguen vigentes las suites completas ejecutadas sobre ese árbol: build correcto, 197 frontend correctas (0 fallos, 1 omitida), 643 Rust correctas (0 fallos, 34 ignoradas contando la integración updater) y Clippy `--all-targets -- -D warnings` correcto. Logs: `/tmp/filigranas-conjunto-final-{build,frontend,rust,clippy}.log`.
 
-Los checks de #188/#190/#191/#192 se reejecutaron sobre estos SHA; no se reutilizan estados verdes de commits anteriores. El conjunto no tiene PR abierto y `ci.yml` solo se dispara en `pull_request` o push a `main`, así que su verificación es la local indicada; abrir un PR no se ha solicitado.
+Los checks de #188/#190/#191/#192 se reejecutaron sobre estos SHA; no se reutilizan estados verdes de commits anteriores. Resultado final, 3/3 correctos en cada PR (macOS `macos-15`, Windows `windows-2025` y seguridad de dependencias):
+
+| PR | SHA | Run de CI |
+|---|---|---|
+| #188 | `2cebbb3` | `48655290504` |
+| #190 | `02cc214` | `48654595433` |
+| #191 | `0adabd6` | `48656597739` |
+| #192 | `3621d7e` | `48656601955` |
+
+El conjunto no tiene PR abierto y `ci.yml` solo se dispara en `pull_request` o push a `main`, así que su verificación es la local indicada; abrir un PR no se ha solicitado.
 
 Código comprobado en `db9dd495ad0c93c451a997755de2c35570974e17` (el commit posterior de este registro solo documenta resultados):
 
