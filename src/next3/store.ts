@@ -45,7 +45,7 @@ export function createApp(api: FiligranasBackend) {
     const [palette, setPalette] = createSignal(false);
     const [toasts, setToasts] = createStore<Toast[]>([]);
     const [now, setNow] = createSignal(0);
-    const [modes, setModes] = createStore({ task: 'T-15', flowView: 'flujo' as 'flujo' | 'lista' | 'spec', settings: 'modelos', observar: 'pulso', studio: 'a1', entrega: 'cambios', container: 'k1', card: '' });
+    const [modes, setModes] = createStore({ task: 'T-15', flowView: 'flujo' as 'flujo' | 'lista' | 'spec', settings: 'modelos', observar: 'pulso', studio: 'a1', entrega: 'resumen', container: 'k1', card: '' });
 
     const project = createMemo(() => w.projects?.find(p => p.id === projectId()));
     const tool = () => ui[projectId()]?.tool ?? null;

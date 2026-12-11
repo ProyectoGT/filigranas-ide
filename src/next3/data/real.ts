@@ -3,7 +3,7 @@
 import { createEffect, createRoot, on } from 'solid-js';
 import { flowRuntime, tasks as ipcTasks } from '../../ipc';
 import { safeIpc } from '../../app/ipcTyped';
-import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, pr as ipcPr, cancelReview, type LogRow, type PullSummary, type DockerView, type ContainerAction, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
+import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, pr as ipcPr, cancelReview, api as ipcApi, type BranchInventory, type LogRow, type PullSummary, type DockerView, type ContainerAction, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
 import { appActions, appState } from '../../app/store';
 import { attentionProject, controlActions, pendingAttention } from '../../app/control/controlStore';
 import { startQuota } from './quota';
@@ -46,12 +46,12 @@ function phase(p: CoreTask['phase']): Task['state'] {
 
 // Datos de Git, GitHub y Docker que el núcleo no guarda en su store: se consultan aquí.
 type Lectura = 'cargando' | 'ok' | 'error';
-type Externo = 'log' | 'pulls' | 'docker' | 'links' | 'deploys';
+type Externo = 'log' | 'pulls' | 'branches' | 'docker' | 'links' | 'deploys';
 // Cada lectura pertenece a `project`: al cambiar de proyecto se vacía todo y nada de A se proyecta como de B.
-const ext: { log: LogRow[]; pulls: PullSummary[]; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; layoutOk: boolean; pullsMsg: string | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[]; estado: Record<Externo, Lectura> } = { log: [], pulls: [], docker: null, project: '', links: [], layout: null, layoutOk: false, pullsMsg: null, deploys: [], estado: { log: 'cargando', pulls: 'cargando', docker: 'cargando', links: 'cargando', deploys: 'cargando' } };
+const ext: { log: LogRow[]; pulls: PullSummary[]; inventory: BranchInventory | null; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; layoutOk: boolean; pullsMsg: string | null; branchesMsg: string | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[]; estado: Record<Externo, Lectura> } = { log: [], pulls: [], inventory: null, docker: null, project: '', links: [], layout: null, layoutOk: false, pullsMsg: null, branchesMsg: null, deploys: [], estado: { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', links: 'cargando', deploys: 'cargando' } };
 function resetExt(project: string) {
-  ext.project = project; ext.log = []; ext.pulls = []; ext.docker = null; ext.links = []; ext.layout = null; ext.layoutOk = false; ext.pullsMsg = null; ext.deploys = [];
-  ext.estado = { log: 'cargando', pulls: 'cargando', docker: 'cargando', links: 'cargando', deploys: 'cargando' };
+  ext.project = project; ext.log = []; ext.pulls = []; ext.inventory = null; ext.docker = null; ext.links = []; ext.layout = null; ext.layoutOk = false; ext.pullsMsg = null; ext.branchesMsg = null; ext.deploys = [];
+  ext.estado = { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', links: 'cargando', deploys: 'cargando' };
   layoutFailed.delete(project);
 }
 let freshCanvas = "";
@@ -60,6 +60,7 @@ const layoutFailed = new Set<string>();
 import { linkPlan, noteOf, parseLayout } from './pure';
 import { estadoDe, triageVersion, triar } from './triage';
 import { crearPublicacion, estadoPr, lecturaPulls, type EstadoPublicacion } from './entrega';
+import { contarCambios } from './larryResumen';
 
 function buildWorld(): World {
   const ap = appState.activeProject ?? '';
@@ -84,6 +85,7 @@ function buildWorld(): World {
       agent: s.engine, model: appState.modelBySession?.[sid] ?? s.engine, state: state(sid, s),
       updatedAt: lastActive.get(sid) ?? now, parentId: s.parentSession && ids.has(String(s.parentSession)) ? String(s.parentSession) : undefined,
       context: [s.branch, s.task].filter(Boolean) as string[],
+      branch: s.branch ?? null, base: s.base ?? null, worktree: s.worktree ?? null,
     };
   });
   const engines = [...new Set([...EXECUTION_PROVIDERS.map(p => p.value as string), ...core.map(s => s.engine)])];
@@ -117,10 +119,13 @@ function buildWorld(): World {
   }));
   const jd = [...(appState.jevDecisions ?? [])].sort((x, y) => y.createdAt - x.createdAt)[0];
   const review = jd ? { verdict: jd.decisionKind.toUpperCase(), detail: `Jev · ${jd.reason}`, ok: !/rechaz|no_apto|deny|block/i.test(jd.decisionKind + jd.choiceJson) } : undefined;
-  const ahead = appState.gitStatus?.ahead ?? 0;
+  const gs = appState.gitStatus;
+  const ahead = gs?.ahead ?? 0;
+  // Sin estado de Git no hay recuento: null significa «desconocido», no «limpio».
+  const cambios = gs ? contarCambios(gs.changes) : null;
   const extLog = ext.project === ap ? ext.log : [];
   const commits = extLog.slice(0, 30).map((l, i) => ({ sha: l.hash.slice(0, 7), msg: l.subject, files: 0, add: 0, del: 0, state: i < ahead ? 'local' : 'pushed', author: l.author, date: l.date, refs: l.refs }));
-  const changes = (appState.gitStatus?.changes ?? []).map(c => ({ path: c.path, add: c.adds ?? 0, del: c.dels ?? 0, st: (c.status || 'M').trim().slice(0, 1) || 'M' }));
+  const changes = (gs?.changes ?? []).map(c => ({ path: c.path, add: c.adds ?? 0, del: c.dels ?? 0, st: (c.status || 'M').trim().slice(0, 1) || 'M' }));
   const prs = (ext.project === ap ? ext.pulls : []).map(p => ({ n: p.number, title: p.title, branch: p.branch, url: p.url,
     state: estadoPr(p),
     checks: [[p.checksPassed, 'correctas', 'ok'], [p.checksFailed, 'con fallo', 'bad'], [p.checksPending, 'pendientes', 'idle']].filter(([n]) => n).map(([n, l, st]) => [`${n} ${l}`, st]) }));
@@ -130,17 +135,18 @@ function buildWorld(): World {
     cpu: [], mem: 0, memMax: 0, ports: c.ports ?? [], uptime: c.health ?? c.state })) : [];
   const own = ext.project === ap;
   const sync = { project: ap, core: appState.contextLoad.project === ap ? (appState.contextLoad.loading ? 'cargando' : appState.contextLoad.failed.length ? 'error' : 'ok') : 'cargando',
-    docker: own ? ext.estado.docker : 'cargando', pulls: own ? ext.estado.pulls : 'cargando', dockerStatus: own && dv ? dv.status : null, dockerMessage: own && dv ? dv.message : null, pullsMessage: own ? ext.pullsMsg : null } as NonNullable<World['sync']>;
+    docker: own ? ext.estado.docker : 'cargando', pulls: own ? ext.estado.pulls : 'cargando', branches: own ? ext.estado.branches : 'cargando', dockerStatus: own && dv ? dv.status : null, dockerMessage: own && dv ? dv.message : null, pullsMessage: own ? ext.pullsMsg : null, branchesMessage: own ? ext.branchesMsg : null } as NonNullable<World['sync']>;
   const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision ? Array.from({ length: d.revision }, (_, k) => 'r' + (k + 1)) : [], updated: now, by: '', url: d.url }));
   // Releases: etiquetas del historial (git log). Despliegues: enlaces Coolify del proyecto y su último despliegue.
   const releases = extLog.flatMap(l => (l.refs.match(/tag: ([^,)]+)/g) ?? []).map(t => ({ v: t.slice(5).trim(), notes: l.subject, state: extLog.indexOf(l) < ahead ? 'local' : 'etiqueta', at: Date.parse(l.date) || now, sha: l.hash.slice(0, 7) })));
   const deploys = (ext.project === ap ? ext.deploys : []).map(d => ({ id: d.link.id, env: d.link.environment, app: d.link.appId, url: d.link.ingressHost || d.link.endpointUrl, policy: d.link.deployPolicy ?? 'manual',
     status: d.last?.status ?? 'sin despliegues', sha: d.last?.revisionSha?.slice(0, 7) ?? '', at: d.last ? d.last.createdAt * (d.last.createdAt < 1e12 ? 1000 : 1) : 0, failure: d.last?.failureSummary ?? null }));
-  const git = { branch: appState.gitStatus?.branch ?? '', head: (appState.gitStatus?.headSha ?? appState.gitStatus?.head ?? '').slice(0, 7), upstream: appState.gitStatus?.upstream ?? '', ahead, behind: appState.gitStatus?.behind ?? 0 };
+  const git = { branch: gs?.branch ?? '', head: (gs?.headSha ?? gs?.head ?? '').slice(0, 7), upstream: gs?.upstream ?? '', ahead, behind: gs?.behind ?? 0, ...(gs ? { staged: cambios!.preparados, unstaged: cambios!.sinPreparar, conflicts: cambios!.conflictos } : {}) };
   const canvasFresh = freshCanvas === ap ? ap : undefined; if (canvasFresh) freshCanvas = "";
   return {
     sync, canvasFresh, git, review, projects, sessions, agents, notes, canvas, tasks, flows: [], runs: [],
     commits, changes, prs, releases, deploys, artifacts, containers, logs: [], qa: [], diff: appState.activeDiffTexts ? unifiedDiff(appState.activeDiffTexts.old, appState.activeDiffTexts.new).rows.map(r => (r.type === 'added' ? '+' : r.type === 'removed' ? '-' : ' ') + r.text).join('\n') : '', away: [],
+    branchInventory: own ? ext.inventory : null,
     files: appState.workspaceFiles, openFile: appState.openFile,
     services: appState.localServices.map(x => ({ id: x.id, name: x.name, state: x.state, port: x.port })),
   } as unknown as World;
@@ -198,7 +204,7 @@ export class RealBackend implements FiligranasBackend {
     // Cambio de proyecto: se descartan los snapshots del anterior antes de esperar nada.
     if (ext.project !== project) { resetExt(project); this.emit({ type: 'world', world: buildWorld(), active: project }); }
     const deploys = ipcCoolify.listLinks(project).then(ls => Promise.all(ls.map(async link => ({ link, last: (await ipcCoolify.listDeployments(link.id, 1).catch(() => []))[0] ?? null }))));
-    const [log, pulls, docker, links, layout, dep] = await Promise.allSettled([ipcGit.log(project), githubPr.listRepo(project), ipcDocker.list(project), ipcBrain.links(project), ipcBrain.canvas(project), deploys]);
+    const [log, pulls, branches, docker, links, layout, dep] = await Promise.allSettled([ipcGit.log(project), githubPr.listRepo(project), ipcGit.branchInventory(project), ipcDocker.list(project), ipcBrain.links(project), ipcBrain.canvas(project), deploys]);
     // Respuesta tardía: el proyecto activo cambió o el contexto ya es de otro dueño.
     if (project !== appState.activeProject || ext.project !== project) return;
     // Una lectura fallida marca «error»; los datos previos del mismo proyecto se conservan, nunca los de otro.
@@ -217,6 +223,9 @@ export class RealBackend implements FiligranasBackend {
     tomar('pulls', pulls, v => { const l = lecturaPulls(v); ext.pullsMsg = l.mensaje; if (l.ok) ext.pulls = v.pulls; });
     if (pulls.status === 'fulfilled' && !lecturaPulls(pulls.value).ok) ext.estado.pulls = 'error';
     if (pulls.status === 'rejected') ext.pullsMsg = String(pulls.reason);
+    // El inventario es la fuente de ramas, worktrees y agentes; un fallo no borra el del mismo proyecto.
+    tomar('branches', branches, v => { ext.inventory = v; ext.branchesMsg = null; });
+    if (branches.status === 'rejected') ext.branchesMsg = String(branches.reason);
     tomar('docker', docker, v => { ext.docker = v; });
     this.emit({ type: 'world', world: buildWorld(), active: project });
   }
@@ -263,6 +272,8 @@ export class RealBackend implements FiligranasBackend {
   async acceptTask(id: string) { const t = appState.tasks.find(x => 'T-' + x.id === id); if (t && appState.activeProject) await aceptarTarea(taskDeps(), appState.activeProject, t); }
   async retryTask(id: string) { const t = appState.tasks.find(x => 'T-' + x.id === id); if (t && appState.activeProject) await reintentarTarea(taskDeps(), appState.activeProject, t); }
   async larryPropose() { await appActions.proposeLarryCommits(); }
+  async larryRefresh() { await this.refreshExternal(appState.activeProject ?? ''); }
+  async openWorktree(path: string, editor: boolean) { await ipcApi.openWorktree(path, editor); }
   /** Publicación de la rama del proyecto y la sesión activos al crearla; la UI la descarta al cambiar de proyecto. */
   publicacion(onChange: (s: EstadoPublicacion) => void) {
     const project = appState.activeProject ?? '';

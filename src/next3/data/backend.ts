@@ -1,6 +1,7 @@
 // Adaptador de backend. DemoBackend fuera de Tauri; TauriBackend dentro.
 // Los nombres de comando de TauriBackend son provisionales: se alinearán con src/ipc.ts.
 import * as demo from './demo';
+import type { BranchInventory } from '../../ipc';
 import type { Message, Part } from '../types';
 
 /** Resultado de crear un hilo: el id nuevo o el motivo del fallo. */
@@ -13,12 +14,14 @@ export type World = {
   artifacts: typeof demo.artifacts; containers: typeof demo.containers; logs: string[]; qa: typeof demo.qaSteps;
   diff: string; away: typeof demo.away;
   /** Sólo con el backend real. */
-  git?: { branch: string; head: string; upstream: string; ahead: number; behind: number };
+  git?: { branch: string; head: string; upstream: string; ahead: number; behind: number; staged?: number; unstaged?: number; conflicts?: number };
+  /** Inventario de ramas, worktrees y agentes del proyecto activo. */
+  branchInventory?: BranchInventory | null;
   review?: { verdict: string; detail: string; ok: boolean };
   files?: { name: string; path: string; dir: boolean }[];
   openFile?: { path: string; content: string } | null;
   /** Sólo con el backend real: propietario y estado de las lecturas del proyecto (FE-04/FE-13). */
-  sync?: { project: string; core: 'cargando' | 'ok' | 'error'; docker: 'cargando' | 'ok' | 'error'; pulls: 'cargando' | 'ok' | 'error'; dockerStatus: string | null; dockerMessage: string | null; pullsMessage?: string | null };
+  sync?: { project: string; core: 'cargando' | 'ok' | 'error'; docker: 'cargando' | 'ok' | 'error'; pulls: 'cargando' | 'ok' | 'error'; dockerStatus: string | null; dockerMessage: string | null; pullsMessage?: string | null; branches?: 'cargando' | 'ok' | 'error'; branchesMessage?: string | null };
 };
 
 export type LiveEvent =
@@ -60,6 +63,10 @@ export interface FiligranasBackend {
   retryTask?(id: string): Promise<void>;
   larryPropose?(): Promise<void>;
   larryApply?(): Promise<void>;
+  /** Vuelve a leer el estado de Git/GitHub del proyecto activo (ramas, PR, checks). */
+  larryRefresh?(): Promise<void>;
+  /** Abre un worktree registrado; `editor` decide editor o gestor de archivos. */
+  openWorktree?(path: string, editor: boolean): Promise<void>;
   /** Recorrido de publicación de PR (revisión → confirmación → publicación) con los contratos `pr` de ipc.ts. */
   publicacion?(onChange: (s: import('./entrega').EstadoPublicacion) => void): import('./entrega').Publicacion;
   containerAction?(id: string, action: string): Promise<void>;

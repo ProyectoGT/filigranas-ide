@@ -38,13 +38,14 @@ const stubs = new Map([
   list:(p)=>go('docker',p,{status:'ok',message:null,engine:'docker',composeFiles:[],compose:[c('compose-'+p)],linked:f.linked[p]??[c('linked-'+p)],unlinked:[c('global-daemon')],images:[],stats:{}}),
   action:async(p,id,a)=>{ f.calls.push([p,id,a]); if(f.fails.has('action'+p)) throw new Error('fallo accion'); }
  };
- export const git={log:(p)=>go('log',p,[{hash:p.repeat(40),subject:'commit-'+p,author:'a',date:'2026-12-09',refs:''}])};
+ export const git={log:(p)=>go('log',p,[{hash:p.repeat(40),subject:'commit-'+p,author:'a',date:'2026-12-09',refs:''}]),branchInventory:(p)=>go('branches',p,null)};
  export const githubPr={listRepo:(p)=>go('pulls',p,{authenticated:!f.fails.has('noauth'+p),error:f.fails.has('pullserr'+p)?'gh: sin red':null,pulls:[{number:p==='A'?101:201,title:'PR-'+p,branch:'same',url:'u',state:'OPEN',isDraft:false,checksPassed:0,checksFailed:0,checksPending:0}]})};
  export const pr={};
  export const cancelReview=async()=>{};
  export const sessions={};
  export const flowRuntime={}; export const tasks={};
  export const coolify={listLinks:(p)=>go('deploys',p,[])};
+ export const api={openWorktree:async()=>{}};
  `]
 ]);
 registerHooks({resolve(spec,ctx,next){
