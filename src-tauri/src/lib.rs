@@ -609,6 +609,7 @@ pub fn run() {
             claude::session_set_option,
             claude::claude_chat_options,
             isolate::session_changes,
+            isolate::session_git_status,
             isolate::session_diff_texts,
             isolate::session_integrate,
             isolate::session_integrate_merging,

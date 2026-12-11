@@ -756,10 +756,9 @@ pub(crate) fn diff_ref_at(
             Ok(DiffTexts { old, new })
         }
         "unstaged" => {
-            let old = match git(repo, &["cat-file", "blob", &format!(":0:{before}")]) {
-                Ok(bytes) => files::text(bytes)?,
-                Err(_) => cat_blob_optional(repo, &format!("HEAD:{before}"))?,
-            };
+            // El árbol se compara con el índice actual: tras un rename preparado
+            // usa la ruta nueva; si se eliminó del índice no existe versión anterior.
+            let old = cat_blob_optional(repo, &format!(":0:{path}"))?;
             let file = repo.join(path);
             let new = if file.exists() {
                 files::read_file(&crate::paths::inside(repo, &file)?)?
@@ -945,6 +944,100 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc c.txt\0\
         assert_eq!(s.changes[2].unstaged, Some('D'));
         assert_eq!(s.changes[3].staged, None);
         assert_eq!(s.changes[3].unstaged, Some('U'));
+    }
+
+    #[test]
+    fn status_at_keeps_staged_and_worktree_changes_apart() {
+        let dir = std::env::temp_dir().join(format!("filigranas-status-at-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| git(&dir, args).unwrap();
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.email", "t@t"]);
+        run(&["config", "user.name", "t"]);
+        std::fs::write(dir.join("a.txt"), "uno\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "inicio"]);
+        std::fs::write(dir.join("a.txt"), "dos\n").unwrap();
+        run(&["add", "a.txt"]);
+        std::fs::write(dir.join("a.txt"), "tres\n").unwrap();
+        std::fs::write(dir.join("nuevo.txt"), "nuevo\n").unwrap();
+        let s = status_at(&dir, "HEAD").unwrap();
+        let summary: Vec<_> = s.changes.iter().map(|c| (c.path.as_str(), c.staged, c.unstaged)).collect();
+        assert_eq!(summary, vec![("a.txt", Some('M'), Some('M')), ("nuevo.txt", None, Some('U'))]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn diff_ref_keeps_the_index_and_the_worktree_apart() {
+        let dir = std::env::temp_dir().join(format!("filigranas-diff-ref-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| git(&dir, args).unwrap();
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.email", "t@t"]);
+        run(&["config", "user.name", "t"]);
+        std::fs::write(dir.join("a.txt"), "uno\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "inicio"]);
+        std::fs::write(dir.join("a.txt"), "dos\n").unwrap();
+        run(&["add", "a.txt"]);
+        std::fs::write(dir.join("a.txt"), "tres\n").unwrap();
+
+        let staged = diff_ref_at(&dir, "staged", "a.txt", None, None, None, None).unwrap();
+        assert_eq!(staged.old, "uno\n");
+        assert_eq!(staged.new, "dos\n");
+        let unstaged = diff_ref_at(&dir, "unstaged", "a.txt", None, None, None, None).unwrap();
+        assert_eq!(unstaged.old, "dos\n");
+        assert_eq!(unstaged.new, "tres\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn diff_ref_reads_a_staged_rename_from_its_original_path() {
+        let dir = std::env::temp_dir().join(format!("filigranas-diff-rename-{}", uuid::Uuid::new_v4()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| git(&dir, args).unwrap();
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.email", "t@t"]);
+        run(&["config", "user.name", "t"]);
+        std::fs::write(dir.join("viejo.txt"), "contenido\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "inicio"]);
+        run(&["mv", "viejo.txt", "nuevo.txt"]);
+        std::fs::write(dir.join("nuevo.txt"), "contenido\nmás\n").unwrap();
+        run(&["add", "nuevo.txt"]);
+
+        let d = diff_ref_at(&dir, "staged", "nuevo.txt", Some("viejo.txt"), None, None, None).unwrap();
+        assert_eq!(d.old, "contenido\n");
+        assert_eq!(d.new, "contenido\nmás\n");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn unstaged_diff_uses_renamed_index_and_not_head() {
+        let dir = std::env::temp_dir().join(format!("filigranas-index-diff-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let run = |args: &[&str]| git(&dir, args).unwrap();
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.email", "t@t"]);
+        run(&["config", "user.name", "t"]);
+        std::fs::write(dir.join("old.txt"), "base\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "base"]);
+        run(&["mv", "old.txt", "new.txt"]);
+        std::fs::write(dir.join("new.txt"), "base\nprepared\n").unwrap();
+        run(&["add", "new.txt"]);
+        std::fs::write(dir.join("new.txt"), "base\nprepared\nworking\n").unwrap();
+        let d = diff_ref_at(&dir, "unstaged", "new.txt", Some("old.txt"), None, None, None).unwrap();
+        assert_eq!(d.old, "base\nprepared\n");
+        assert_eq!(d.new, "base\nprepared\nworking\n");
+        run(&["rm", "-f", "--cached", "new.txt"]);
+        let d = diff_ref_at(&dir, "unstaged", "new.txt", Some("old.txt"), None, None, None).unwrap();
+        assert_eq!(d.old, "");
+        assert_eq!(d.new, "base\nprepared\nworking\n");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

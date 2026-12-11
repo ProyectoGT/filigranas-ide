@@ -329,7 +329,7 @@ pub fn cleanup(session: &db::Session) -> CmdResult<()> {
 
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::git::{diff_texts_at, status_since, DiffTexts, Status};
+use crate::git::{diff_texts_at, status_at, status_since, DiffTexts, Status};
 use crate::{err, AppState};
 
 /// Sesión abierta o cerrada: las ramas pendientes son de sesiones cerradas.
@@ -351,6 +351,16 @@ pub async fn session_changes(app: AppHandle, id: i64) -> CmdResult<Status> {
     crate::background_read(app, move |state| {
         let (_, wt, base) = isolated(state, id)?;
         status_since(&wt, &base)
+    }).await
+}
+
+/// Cambios pendientes del worktree de la sesión frente a su HEAD, con índice y árbol separados.
+/// No sustituye a `session_changes`, que compara contra el commit del que partió la sesión.
+#[tauri::command]
+pub async fn session_git_status(app: AppHandle, id: i64) -> CmdResult<Status> {
+    crate::background_read(app, move |state| {
+        let (_, wt, _) = isolated(state, id)?;
+        status_at(&wt, "HEAD")
     }).await
 }
 
