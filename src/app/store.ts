@@ -988,13 +988,15 @@ export const appActions = {
   },
 
   async createProject(name: string) {
-    if (!name.trim()) return;
+    if (!name.trim()) return false;
     const res = await safeIpc(() => api.createProject(name.trim()));
     if (res.ok) {
       await this.loadWorkspace();
       this.pushToast(`Proyecto «${name.trim()}» creado`, 'ok');
+      return true;
     } else {
       this.pushToast(res.error.message, 'error');
+      return false;
     }
   },
 
