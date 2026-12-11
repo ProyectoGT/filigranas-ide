@@ -469,11 +469,18 @@ function PanelCambios(p: { app: App }) {
     catch (e) { a.toast({ tone: 'bad', title: 'No se pudo abrir el archivo', detail: String(e) }); }
   };
 
+  const comparacion = createMemo(() => {
+    const d = diff();
+    return d?.fase === 'ok' ? unifiedDiff(d.old, d.new) : null;
+  });
   const filas = (): { texto: string; tipo: string }[] => {
     if (!a.real) return (a.w.diff || '').split('\n').map(l => ({ texto: l, tipo: l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : l.startsWith('@@') ? 'hunk' : '' }));
     const d = diff();
     if (!d || d.fase !== 'ok') return [];
-    return unifiedDiff(d.old, d.new).rows.map(r => ({ texto: r.text, tipo: r.type === 'added' ? 'add' : r.type === 'removed' ? 'del' : '' }));
+    const comparison = comparacion();
+    const result = (comparison?.rows ?? []).map(r => ({ texto: r.text, tipo: r.type === 'added' ? 'add' : r.type === 'removed' ? 'del' : '' }));
+    if (comparison?.noFinalNewline) result.push({ texto: `Sin salto de línea final en la versión ${comparison.noFinalNewline === 'original' ? 'anterior' : 'nueva'}.`, tipo: 'quiet' });
+    return result;
   };
 
   const cuerpoDiff = () => {
@@ -483,7 +490,7 @@ function PanelCambios(p: { app: App }) {
     if (a.real && d?.fase === 'error') return <div class="callout bad"><Icon name="alert" size={16} /><div><strong>No se puede mostrar el diff</strong><span>{d.error}</span></div></div>;
     const f = filas();
     if (!f.length) return <p class="quiet">Sin diferencias de texto en este lado.</p>;
-    return <div class="diffview-wrap"><pre class="diffview">{f.map(l => <span class={l.tipo}>{l.texto + '\n'}</span>)}</pre></div>;
+    return <><Show when={comparacion()?.limited}><p class="quiet">El cálculo alcanzó su límite de tiempo; la comparación puede agrupar cambios sin detalle.</p></Show><div class="diffview-wrap"><pre class="diffview">{f.map(l => <span class={l.tipo}>{l.texto + '\n'}</span>)}</pre></div></>;
   };
 
   createEffect(on(filtro, () => {
