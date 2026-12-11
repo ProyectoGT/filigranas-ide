@@ -7,6 +7,8 @@ import { insertInto } from '../data/composer';
 import { controlActions } from '../../app/control/controlStore';
 import { Icon } from '../ui/Icon';
 import { ETIQUETA_PR, estadoPr, type EstadoPublicacion, type Publicacion } from '../data/entrega';
+import { construirResumen, describirDivergencia, etiquetaIntegracion, type ConteoCambios, type ResumenLarry as ResumenVM } from '../data/larryResumen';
+import type { BranchEntry } from '../../ipc';
 import { PERMS, engineLabel } from '../data/sessionConfig';
 import { GithubCuenta, JevAjustes } from './Cuentas';
 import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
@@ -183,24 +185,271 @@ function Publicar(p: { app: App }) {
   );
 }
 
+const plural = (v: number, one: string, many: string) => `${v} ${v === 1 ? one : many}`;
+
+function PanelResumen(p: { app: App; resumen: () => ResumenVM }) {
+  const a = p.app;
+  const [busy, setBusy] = createSignal(false);
+  const r = () => p.resumen();
+  const inv = () => a.w.branchInventory ?? null;
+  const worktreeActual = () => inv()?.branches.find(b => b.active)?.worktreePath ?? null;
+  const refrescar = async () => {
+    setBusy(true);
+    try { await a.api.larryRefresh?.(); }
+    catch (e) { a.toast({ tone: 'bad', title: 'No se pudo actualizar Larry', detail: String(e) }); }
+    finally { setBusy(false); }
+  };
+  const abrir = async (path: string) => {
+    try { await a.api.openWorktree?.(path, false); }
+    catch (e) { a.toast({ tone: 'bad', title: 'No se pudo abrir el worktree', detail: String(e) }); }
+  };
+  const repo = () => {
+    const x = r();
+    if (x.remoto === 'sin-remoto') return 'Sin remoto configurado';
+    if (x.remoto === 'desconocido') return a.w.sync?.branches === 'error' ? 'No se pudo leer el repositorio' : 'Leyendo repositorio…';
+    return x.repo ? `GitHub · ${x.repo}` : 'Remoto configurado (no reconocido como GitHub)';
+  };
+  const github = () => r().github === 'ok' ? 'Conectado' : r().github === 'error' ? 'Sin conexión' : 'Comprobando…';
+  const arbol = () => {
+    const c = r().cambios;
+    switch (r().arbol) {
+      case 'limpio': return { tono: 'ok', titulo: 'Árbol limpio', detalle: 'No hay cambios en el índice ni en el árbol de trabajo.' };
+      case 'preparado': return { tono: 'ok', titulo: 'Todo preparado', detalle: `${plural(c?.preparados ?? 0, 'archivo', 'archivos')} en el índice; no queda nada fuera.` };
+      case 'sin-preparar': return { tono: 'warn', titulo: 'Cambios sin preparar', detalle: `${plural(c?.sinPreparar ?? 0, 'archivo', 'archivos')} fuera del índice.` };
+      case 'mixto': return { tono: 'warn', titulo: 'Índice y árbol con cambios', detalle: `${plural(c?.preparados ?? 0, 'archivo', 'archivos')} preparado${c?.preparados === 1 ? '' : 's'} · ${plural(c?.sinPreparar ?? 0, 'archivo', 'archivos')} sin preparar.` };
+      case 'conflictos': return { tono: 'bad', titulo: 'Conflictos sin resolver', detalle: `${plural(c?.conflictos ?? 0, 'archivo', 'archivos')}. Git no publicará hasta resolverlos.` };
+      default: return { tono: 'idle', titulo: 'Estado de Git sin confirmar', detalle: 'Esperando el estado del repositorio; no se supone que esté limpio.' };
+    }
+  };
+  return (
+    <div class="larry-summary">
+      <div class="larry-toolbar">
+        <span class="quiet">Repositorio activo · datos de Git {r().disponible ? 'y del inventario de ramas' : 'mientras se lee el inventario'}</span>
+        <span class="grow" />
+        <button class="btn quiet" disabled={busy()} onClick={() => void refrescar()}>{busy() ? 'Actualizando…' : 'Actualizar'}</button>
+      </div>
+      <Show when={a.w.sync?.branches === 'error'}>
+        <div class="callout bad"><Icon name="alert" size={16} /><div><strong>No se pudo leer el repositorio</strong><span>{a.w.sync?.branchesMessage ?? 'El inventario de ramas no está disponible.'} Los datos de Git que ya había se conservan; no se sustituyen por ceros.</span></div></div>
+      </Show>
+      <div class="summary-cols">
+        <section class="summary-card">
+          <h4>Repositorio y checkout</h4>
+          <dl class="facts">
+            <div class="fact"><dt>Repositorio</dt><dd classList={{ bad: r().remoto === 'sin-remoto' }}>{repo()}</dd></div>
+            <div class="fact"><dt>GitHub</dt><dd classList={{ bad: r().github === 'error' }}>{github()}</dd></div>
+            <div class="fact"><dt>Rama actual</dt><dd><code>{r().ramaActual ?? '—'}</code><Show when={r().head}><span class="quiet"> · {r().head}</span></Show></dd></div>
+            <div class="fact"><dt>{r().remoto === 'con-remoto' ? 'Base remota' : 'Base'}</dt><dd><code>{r().base ?? '—'}</code></dd></div>
+            <div class="fact"><dt>Divergencia</dt><dd>{r().divergencia}</dd></div>
+            <div class="fact"><dt>Checkout</dt><dd><code class="path">{r().checkout ?? '—'}</code><Show when={worktreeActual()}><button class="linkish" onClick={() => void abrir(worktreeActual()!)}>Abrir carpeta</button></Show></dd></div>
+          </dl>
+        </section>
+        <section class="summary-card">
+          <h4>Cambios y comprobaciones</h4>
+          <div class={'larry-state ' + arbol().tono}>
+            <span class="larry-dot" />
+            <div><b>{arbol().titulo}</b><span>{arbol().detalle}</span></div>
+          </div>
+          <Show when={r().cambios}>
+            {c => <div class="summary-stats">
+              <span><b>{c().preparados}</b> preparados</span>
+              <span><b>{c().sinPreparar}</b> sin preparar</span>
+              <span classList={{ bad: c().conflictos > 0 }}><b>{c().conflictos}</b> conflictos</span>
+            </div>}
+          </Show>
+          <Show when={r().pr} fallback={<p class="quiet summary-pr-empty">{r().github === 'error' ? 'No se pudieron leer las pull requests; no se puede afirmar que no haya ninguna.' : r().github === 'cargando' ? 'Leyendo pull requests…' : 'Sin pull request para esta rama.'}</p>}>
+            {pr => <div class="summary-pr">
+              <b>#{pr().n}</b>
+              <span class={'prstate ' + pr().estado}>{ETIQUETA_PR[pr().estado as keyof typeof ETIQUETA_PR] ?? pr().estado}</span>
+              <span>{pr().ok} correctas · {pr().mal} con fallo · {pr().pendientes} pendientes</span>
+            </div>}
+          </Show>
+          <Show when={r().github === 'error' && r().githubMensaje}><p class="summary-error">{r().githubMensaje}</p></Show>
+        </section>
+      </div>
+      <section class="summary-card task">
+        <h4>Rama de la tarea</h4>
+        <Show when={r().tarea} fallback={<p class="quiet">La sesión activa no tiene rama propia: los cambios se leen del checkout del proyecto. Las tareas que modifican código reciben rama y worktree al empezar.</p>}>
+          {t => <>
+            <div class="summary-task-head"><code>{t().rama}</code><Show when={t().base}><span class="quiet">base <code>{t().base}</code></span></Show>
+              <Show when={t().publicada === true}><span class="badge ok">Publicada</span></Show>
+              <Show when={t().publicada === false}><span class="badge warn">Sin publicar</span></Show>
+              <Show when={t().integrada === true}><span class="badge ok">Integrada en la base</span></Show>
+              <Show when={t().publicada === null}><span class="badge">No listada en el inventario</span></Show>
+            </div>
+            <div class="fact"><dt>Worktree</dt><dd><Show when={t().worktree} fallback={<span class="quiet">Sin worktree propio: checkout compartido del proyecto.</span>}><code class="path">{t().worktree}</code><button class="linkish" onClick={() => void abrir(t().worktree!)}>Abrir carpeta</button></Show></dd></div>
+            <Show when={r().prTarea}>
+              {pr => <div class="summary-pr">
+                <b>PR #{pr().n}</b>
+                <span class={'prstate ' + pr().estado}>{ETIQUETA_PR[pr().estado as keyof typeof ETIQUETA_PR] ?? pr().estado}</span>
+                <span>{pr().ok} correctas · {pr().mal} con fallo · {pr().pendientes} pendientes</span>
+              </div>}
+            </Show>
+          </>}
+        </Show>
+      </section>
+    </div>
+  );
+}
+
+function PanelRamas(p: { app: App }) {
+  const a = p.app;
+  const [q, setQ] = createSignal('');
+  const [busy, setBusy] = createSignal(false);
+  const inv = () => a.w.branchInventory;
+  // El estado de Git puede conocer el upstream de la rama activa aunque el inventario aún no lo traiga.
+  const gitRef = (b: BranchEntry) => b.active && !b.upstream && !b.remote && a.w.git?.upstream && a.w.git.branch === b.name ? a.w.git.upstream : null;
+  const divergenciaDe = (b: BranchEntry) => gitRef(b)
+    ? describirDivergencia(a.w.git!.ahead, a.w.git!.behind, true)
+    : describirDivergencia(b.ahead, b.behind, b.upstream !== null || b.remote);
+  const lista = createMemo(() => {
+    const t = q().trim().toLowerCase();
+    return (inv()?.branches ?? []).filter(b => !t || b.name.toLowerCase().includes(t) || (b.subject ?? '').toLowerCase().includes(t));
+  });
+  const refrescar = async () => {
+    setBusy(true);
+    try { await a.api.larryRefresh?.(); }
+    catch (e) { a.toast({ tone: 'bad', title: 'No se pudieron actualizar las ramas', detail: String(e) }); }
+    finally { setBusy(false); }
+  };
+  const abrir = async (path: string) => {
+    try { await a.api.openWorktree?.(path, false); }
+    catch (e) { a.toast({ tone: 'bad', title: 'No se pudo abrir el worktree', detail: String(e) }); }
+  };
+  return (
+    <div class="larry-branches">
+      <div class="larry-toolbar">
+        <input aria-label="Filtrar ramas" placeholder="Filtrar ramas…" value={q()} onInput={e => setQ(e.currentTarget.value)} />
+        <span class="quiet">{inv() ? `${lista().length} de ${inv()!.branches.length}` : a.w.sync?.branches === 'error' ? 'sin datos' : 'leyendo…'}</span>
+        <span class="grow" />
+        <button class="btn quiet" disabled={busy()} onClick={() => void refrescar()}>{busy() ? 'Actualizando…' : 'Actualizar'}</button>
+      </div>
+      <Show when={a.w.sync?.branches === 'error' && !inv()}>
+        <div class="callout bad"><Icon name="alert" size={16} /><div><strong>No se pudo leer el inventario de ramas</strong><span>{a.w.sync?.branchesMessage ?? 'El repositorio no respondió.'} No es lo mismo que un repositorio sin ramas.</span></div></div>
+      </Show>
+      <Show when={!inv() && a.w.sync?.branches !== 'error'}><p class="quiet">Leyendo ramas, worktrees y agentes…</p></Show>
+      <Show when={inv()}>
+        {i => <>
+          <div class="branch-defaults">
+            <span>Base: <code>{i().defaultBranch}</code></span>
+            <span><code>{i().defaultRef}</code></span>
+            <span>{i().hasRemote ? (i().repository ? `GitHub · ${i().repository}` : 'Remoto configurado') : 'Sin remoto'}</span>
+          </div>
+          <div class="branch-list">
+            <For each={lista()} fallback={<p class="quiet">{q().trim() ? 'Ninguna rama coincide con el filtro.' : 'El repositorio no tiene ramas locales ni remotas.'}</p>}>
+              {b => (
+                <article class="branch-card" classList={{ active: b.active, integrated: b.mergedIntoDefault }}>
+                  <header>
+                    <b>{b.name}</b>
+                    <Show when={b.active}><span class="badge on">Actual</span></Show>
+                    <Show when={b.isDefault}><span class="badge">Base</span></Show>
+                    <Show when={!b.local}><span class="badge">Sólo remota</span></Show>
+                    <Show when={b.local}><span class={'badge ' + (b.mergedIntoDefault ? 'ok' : !b.published ? 'warn' : '')}>{etiquetaIntegracion(b)}</span></Show>
+                    <Show when={b.worktreePath}><span class="badge">Worktree</span></Show>
+                  </header>
+                  <div class="branch-meta">
+                    <code>{b.shortOid}</code>
+                    <span class="branch-subject">{b.subject || 'Sin asunto'}</span>
+                    <span>{b.author || 'Autor desconocido'}</span>
+                    <Show when={b.committedAt}><span>{b.committedAt.slice(0, 10)}</span></Show>
+                  </div>
+                  <div class="branch-meta">
+                    <Show when={b.local}><span>{divergenciaDe(b)}</span></Show>
+                    <Show when={b.upstream ?? gitRef(b)}><code>{b.upstream ?? gitRef(b)}</code></Show>
+                    <Show when={!b.upstream && !gitRef(b) && b.remoteRef}><code>{b.remoteRef}</code></Show>
+                    <span class="grow" />
+                    <Show when={b.worktreePath}><button class="btn quiet" onClick={() => void abrir(b.worktreePath!)}>Abrir carpeta</button></Show>
+                  </div>
+                  <Show when={b.agents.length}>
+                    <div class="branch-agents">
+                      <For each={b.agents}>{ag => (
+                        <button class="branch-agent" title={`Abrir la sesión ${ag.sessionId}`} onClick={() => a.openSession(String(ag.sessionId))}>
+                          <span class={'mark mark-' + (ag.active ? 'running' : 'idle')} />
+                          <b>{ag.name}</b><span>{engineLabel(ag.engine)}</span>
+                        </button>
+                      )}</For>
+                    </div>
+                    <Show when={!b.worktreePath && b.agents.filter(x => x.active).length > 1}>
+                      <p class="quiet branch-shared">Varias sesiones activas comparten este checkout. Para escribir en paralelo, usa worktrees separados.</p>
+                    </Show>
+                  </Show>
+                </article>
+              )}
+            </For>
+          </div>
+        </>}
+      </Show>
+    </div>
+  );
+}
+
 export function Larry(p: { app: App }) {
   const a = p.app;
   type Dep = { id: number; env: string; app: string; url: string; policy: string; status: string; sha: string; at: number; failure: string | null };
   const deploys = (): Dep[] => ((a.w as any).deploys ?? []) as Dep[];
-  const stages = (): [string, string, string][] => [['cambios', 'Cambios', a.w.changes.length ? 'warn' : 'ok'], ['commits', 'Commits', a.w.commits.some(c => c.state === 'local') ? 'warn' : 'ok'], ['pr', 'Pull requests', a.w.prs.some(p => p.state === 'draft' || p.state === 'open') ? 'warn' : 'idle'], ['checks', 'Auditoría y pruebas', a.w.prs.some(p => p.checks.some(c => c[1] === 'bad')) ? 'bad' : 'ok'], ['release', a.real ? 'Etiquetas' : 'Release', a.w.releases.some(r => r.state === 'local') ? 'warn' : a.real ? 'idle' : a.w.releases.length ? 'ok' : 'idle'], ['deploy', 'Despliegue', deploys().some(d => d.status === 'failed' || d.status === 'uncertain') ? 'bad' : deploys().some(d => d.status === 'running' || d.status === 'planned') ? 'warn' : deploys().some(d => d.status === 'verified') ? 'ok' : 'idle']];
+  const inv = () => a.w.branchInventory ?? null;
+  const cambios = (): ConteoCambios | null => {
+    const g = a.w.git;
+    if (!g || (g.staged === undefined && g.unstaged === undefined)) return null;
+    return { total: a.w.changes.length, preparados: g.staged ?? 0, sinPreparar: g.unstaged ?? 0, conflictos: g.conflicts ?? 0 };
+  };
+  const resumen = createMemo(() => construirResumen({
+    inventory: inv(),
+    branch: a.w.git?.branch || null,
+    upstream: a.w.git?.upstream || null,
+    ahead: a.w.git?.ahead ?? 0,
+    behind: a.w.git?.behind ?? 0,
+    cambios: cambios(),
+    sessionBranch: a.session()?.branch ?? null,
+    sessionBase: a.session()?.base ?? null,
+    sessionWorktree: a.session()?.worktree ?? null,
+    checkout: a.project()?.path ?? null,
+    prs: a.w.prs,
+    github: a.w.sync?.pulls === 'error' ? 'error' : a.w.sync?.pulls === 'ok' ? 'ok' : 'cargando',
+    githubMensaje: a.w.sync?.pullsMessage ?? null,
+  }));
+  // La PR de la rama de tarea manda; si el checkout actual es otro, se usa la suya.
+  const prPrincipal = () => resumen().prTarea ?? resumen().pr;
+  const stages = (): [string, string, string][] => {
+    const r = resumen();
+    return [
+      ['resumen', 'Resumen', r.arbol === 'conflictos' ? 'bad' : r.arbol === 'limpio' || r.arbol === 'preparado' ? 'ok' : r.arbol === 'desconocido' ? 'idle' : 'warn'],
+      ['cambios', 'Cambios', cambios() === null ? 'idle' : a.w.changes.length ? 'warn' : 'ok'],
+      ['ramas', 'Ramas', inv()?.branches.some(b => b.agents.some(x => x.active)) ? 'warn' : 'idle'],
+      ['commits', 'Commits', a.w.commits.some(c => c.state === 'local') ? 'warn' : 'ok'],
+      ['pr', 'Pull requests', prPrincipal() ? (prPrincipal()!.estado === 'draft' || prPrincipal()!.estado === 'open' ? 'warn' : 'ok') : 'idle'],
+      ['checks', 'Auditoría y pruebas', prPrincipal()?.mal ? 'bad' : prPrincipal() ? 'ok' : 'idle'],
+      ['release', a.real ? 'Etiquetas' : 'Release', a.w.releases.some(r => r.state === 'local') ? 'warn' : a.real ? 'idle' : a.w.releases.length ? 'ok' : 'idle'],
+      ['deploy', 'Despliegue', deploys().some(d => d.status === 'failed' || d.status === 'uncertain') ? 'bad' : deploys().some(d => d.status === 'running' || d.status === 'planned') ? 'warn' : deploys().some(d => d.status === 'verified') ? 'ok' : 'idle'],
+    ];
+  };
+  const sub = (id: string): string => {
+    switch (id) {
+      case 'resumen': return resumen().ramaActual ?? 'sin datos';
+      case 'ramas': return inv() ? `${inv()!.branches.length} ramas` : a.w.sync?.branches === 'error' ? 'no disponible' : 'leyendo…';
+      case 'cambios': return cambios() === null ? 'sin datos' : `${a.w.changes.length} archivos`;
+      case 'commits': return `${a.w.commits.filter(c => c.state === 'local').length} locales`;
+      case 'pr': return prPrincipal() ? `#${prPrincipal()!.n} ${ETIQUETA_PR[prPrincipal()!.estado as keyof typeof ETIQUETA_PR]?.toLowerCase() ?? prPrincipal()!.estado}` : resumen().github === 'error' ? 'sin datos' : resumen().github === 'cargando' ? 'leyendo…' : 'ninguna';
+      case 'checks': return prPrincipal() ? `${prPrincipal()!.mal} con fallos` : 'sin datos';
+      case 'release': return a.w.releases[0]?.v ?? '—';
+      case 'deploy': return a.real ? (deploys().length ? `${deploys().length} entorno${deploys().length > 1 ? 's' : ''}` : (a.w.git?.branch ?? '—')) : (a.w.git?.branch ?? '—');
+      default: return '';
+    }
+  };
   const st = () => a.modes.entrega;
   const [pushAsk, setPushAsk] = createSignal(false);
   return (
     <div class="tool entrega">
-      <ol class="pipeline">
+      <ol class="pipeline" classList={{ wide: stages().length > 6 }}>
         <For each={stages()}>{([id, l, s], i) => (
           <li classList={{ on: st() === id }} class={s} onClick={() => a.setModes('entrega', id)}>
-            <span class="pip">{i() + 1}</span><b>{l}</b>
-            <span>{id === 'cambios' ? `${a.w.changes.length} archivos` : id === 'commits' ? `${a.w.commits.filter(c => c.state === 'local').length} locales` : id === 'pr' ? (a.w.prs[0] ? `#${a.w.prs[0].n} ${ETIQUETA_PR[a.w.prs[0].state as keyof typeof ETIQUETA_PR]?.toLowerCase() ?? a.w.prs[0].state}` : 'ninguna') : id === 'checks' ? `${a.w.prs.filter(p => p.checks.some(c => c[1] === 'bad')).length} con fallos` : id === 'release' ? (a.w.releases[0]?.v ?? '—') : a.real ? (deploys().length ? `${deploys().length} entorno${deploys().length > 1 ? 's' : ''}` : (a.w.git?.branch ?? '—')) : (a.w.git?.branch ?? '—')}</span>
+            <span class="pip">{i() + 1}</span><b title={l}>{l}</b>
+            <span>{sub(id)}</span>
           </li>
         )}</For>
       </ol>
       <div class="entrega-body">
+        <Show when={st() === 'resumen'}><PanelResumen app={a} resumen={resumen} /></Show>
+        <Show when={st() === 'ramas'}><PanelRamas app={a} /></Show>
         <Show when={st() === 'cambios'}>
           <div class="split">
             <ul class="files"><For each={a.w.changes} fallback={<li class="quiet">Sin cambios en el árbol de trabajo.</li>}>{c => <li classList={{ on: c.path === (a.w as any).diffPath }} onClick={() => { (a.w as any).diffPath = c.path; void a.api.openDiff?.(c.path); }}><span class={'st ' + c.st}>{c.st}</span><span class="path">{c.path}</span><span class="diff"><b>+{c.add}</b> <i>−{c.del}</i></span></li>}</For></ul>
