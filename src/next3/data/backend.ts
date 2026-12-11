@@ -4,8 +4,8 @@ import * as demo from './demo';
 import type { BranchInventory, GitStatus } from '../../ipc';
 import type { Message, Part } from '../types';
 
-/** Estado que Larry debe revisar: el worktree de la tarea si existe, si no el checkout del proyecto. */
-export type LarryStatus = { source: 'tarea' | 'proyecto'; sessionId: number | null; status: GitStatus };
+/** Estado que Larry debe revisar: el worktree de la sesión si existe, si no el checkout del proyecto. */
+export type LarryStatus = { project: string; checkout: string; source: 'tarea' | 'proyecto'; sessionId: number | null; tasks: { id: number; title: string }[]; status: GitStatus };
 export type LarryDiff = { ok: true; old: string; new: string } | { ok: false; error: string };
 
 /** Resultado de crear un hilo: el id nuevo o el motivo del fallo. */
@@ -71,6 +71,8 @@ export interface FiligranasBackend {
   larryRefresh?(): Promise<void>;
   /** Cambios pendientes del checkout que Larry debe revisar, con índice y árbol separados. */
   larryStatus?(): Promise<LarryStatus>;
+  /** Sólo archivos seleccionados del checkout que se revisó. */
+  larrySetStaged?(source: LarryStatus, selected: string[], action: import('./larryRevision').AccionIndice): Promise<void>;
   larryOpenFile?(path: string, sessionId: number | null): Promise<boolean>;
   /** Diff exacto del índice o del árbol de trabajo; `sessionId` lo lee del worktree de esa sesión. */
   larryDiff?(path: string, mode: 'staged' | 'unstaged', orig: string | null, sessionId: number | null): Promise<LarryDiff>;

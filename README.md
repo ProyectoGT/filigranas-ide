@@ -17,7 +17,7 @@ Está pensada para quienes trabajan con varios proyectos y quieren coordinar age
 | Trabajar con agentes en tu proyecto | Conversaciones con proveedores como Codex y Claude Code, adjuntos, respuestas en directo y solicitudes de permiso dentro de la aplicación. |
 | Organizar el trabajo | **PM & Flow** reúne planes, tareas y especificaciones. **Equipo** permite consultar las sesiones y los agentes que están trabajando. |
 | Revisar y modificar el código | **Workspace** integra archivos y editor Monaco; el terminal permite ejecutar las herramientas de tu proyecto. |
-| Preparar una entrega | **Larry** muestra el resumen del repositorio, las ramas y worktrees de las tareas, los diffs exactos del índice y del árbol de trabajo, y la preparación de commits. La integración con GitHub permite gestionar pull requests y consultar sus comprobaciones. |
+| Preparar una entrega | **Larry** muestra el resumen del repositorio, las ramas y worktrees de las tareas, los diffs exactos del índice y del árbol de trabajo, la selección por archivo para preparar o retirar del índice, y la preparación de commits. La integración con GitHub permite gestionar pull requests y consultar sus comprobaciones. |
 | Conservar el contexto | **Brain** guarda notas, decisiones y referencias del proyecto, con búsqueda y control sobre qué compartes con los agentes. |
 | Revisar una interfaz | **Studio** reúne pantallas, vistas previas y anotaciones. **Browser** incorpora herramientas de inspección y QA. |
 | Concentrarte en la conversación | Modo Focus, temas Claro, Noche y Codex, y una paleta para acceder a sesiones y herramientas con el teclado. |

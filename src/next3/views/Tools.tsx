@@ -10,6 +10,7 @@ import { ETIQUETA_PR, estadoPr, type EstadoPublicacion, type Publicacion } from 
 import { construirResumen, describirDivergencia, etiquetaIntegracion, type ConteoCambios, type ResumenLarry as ResumenVM } from '../data/larryResumen';
 import { cambiosVisibles, contarFuentes, estadoArchivo, existeEnDisco, ladoInicial, mensajeErrorDiff, resumenLineas, unirCambiosPorRuta, type FiltroCambios, type LadoDiff } from '../data/larryCambios';
 import type { LarryStatus } from '../data/backend';
+import { seleccionIndice, type AccionIndice } from '../data/larryRevision';
 import { unifiedDiff } from '../../unifiedDiff';
 import type { BranchEntry, Change } from '../../ipc';
 import { PERMS, engineLabel } from '../data/sessionConfig';
@@ -397,6 +398,11 @@ function PanelCambios(p: { app: App }) {
   const [version, setVersion] = createSignal(0);
   let pedidoStatus = 0;
   let pedidoDiff = 0;
+  let pedidoIndice = 0;
+  const [seleccion, setSeleccion] = createSignal<string[]>([]);
+  const [operacion, setOperacion] = createSignal<AccionIndice | null>(null);
+  const [falloIndice, setFalloIndice] = createSignal<string | null>(null);
+  const [resultadoIndice, setResultadoIndice] = createSignal<string | null>(null);
 
   // Demo: los cambios de ejemplo no tienen índice ni worktree reales; se muestran como árbol.
   const demoCambios = (): Change[] => (a.w.changes ?? []).map(c => ({ path: c.path, orig: null, status: c.st, staged: null, unstaged: c.st, adds: c.add, dels: c.del }));
@@ -405,8 +411,12 @@ function PanelCambios(p: { app: App }) {
   const conteo = createMemo(() => contarFuentes(cambios()));
   const cambioSel = createMemo(() => cambios().find(c => c.path === sel()?.path) ?? null);
 
+  const planPreparar = createMemo(() => seleccionIndice(cambios(), seleccion(), 'preparar'));
+  const planRetirar = createMemo(() => seleccionIndice(cambios(), seleccion(), 'retirar'));
+
   const cargar = async () => {
     const turno = ++pedidoStatus;
+    pedidoIndice++; setOperacion(null); setSeleccion([]); setFalloIndice(null); setResultadoIndice(null);
     const previousPath = sel()?.path;
     if (a.real && !a.api.larryStatus) { setSync('error'); setError('El backend no expone el estado de cambios.'); return; }
     if (!a.real || !a.api.larryStatus) {
@@ -460,6 +470,26 @@ function PanelCambios(p: { app: App }) {
     setLado((f === 'indice' || f === 'arbol') && estadoArchivo(c).lados.includes(f) ? f : ladoInicial(c));
   };
 
+  const cambiarIndice = async (action: AccionIndice) => {
+    const source = fuente();
+    if (!source || operacion() || sync() !== 'ok' || !a.api.larrySetStaged) return;
+    const selected = [...seleccion()];
+    const plan = action === 'preparar' ? planPreparar() : planRetirar();
+    if (!plan.archivos.length) return;
+    const request = ++pedidoIndice;
+    setOperacion(action); setFalloIndice(null); setResultadoIndice(null);
+    try {
+      await a.api.larrySetStaged(source, selected, action);
+      if (request !== pedidoIndice) return;
+      void cargar();
+      setResultadoIndice(`${plan.archivos.length} archivo${plan.archivos.length === 1 ? '' : 's'} ${action === 'preparar' ? 'en el índice' : 'retirado' + (plan.archivos.length === 1 ? '' : 's') + ' del índice'}.`);
+    } catch (e) {
+      if (request !== pedidoIndice) return;
+      setOperacion(null);
+      setFalloIndice(e instanceof Error ? e.message : String(e));
+    }
+  };
+
   const abrirEditor = async () => {
     const c = cambioSel();
     if (!c) return;
@@ -502,7 +532,7 @@ function PanelCambios(p: { app: App }) {
   createEffect(on(() => [a.project()?.id, a.session()?.id, a.session()?.worktree], () => { void cargar(); }, { defer: true }));
   createEffect(on(() => [sel()?.path, sel()?.orig, lado(), fuente()?.sessionId, version()], () => { void cargarDiff(); }, { defer: true }));
   onMount(() => { void cargar(); });
-  onCleanup(() => { pedidoStatus++; pedidoDiff++; });
+  onCleanup(() => { pedidoStatus++; pedidoDiff++; pedidoIndice++; });
 
   return (
     <div class="larry-changes">
@@ -515,17 +545,31 @@ function PanelCambios(p: { app: App }) {
         </div>
         <span class="quiet">
           {fuente()
-            ? (fuente()!.source === 'tarea' ? `Worktree de la tarea · ${fuente()!.status.branch ?? 'rama desconocida'}` : `Checkout del proyecto · ${fuente()!.status.branch ?? 'rama desconocida'}`)
+            ? (fuente()!.source === 'tarea' ? `Worktree de la sesión · ${fuente()!.status.branch ?? 'rama desconocida'}` : `Checkout del proyecto · ${fuente()!.status.branch ?? 'rama desconocida'}`)
             : a.real ? (sync() === 'error' ? 'Sin datos de Git' : 'Leyendo índice y árbol…') : 'Datos de ejemplo'}
         </span>
         <span class="grow" />
-        <button class="btn quiet" disabled={sync() === 'cargando'} onClick={() => void cargar()}>{sync() === 'cargando' ? 'Leyendo…' : 'Actualizar'}</button>
+        <button class="btn quiet" disabled={sync() === 'cargando' || !!operacion()} onClick={() => void cargar()}>{sync() === 'cargando' ? 'Leyendo…' : 'Actualizar'}</button>
       </div>
+      <Show when={a.real}>
+        <section class="larry-review" aria-label="Revisión por archivo">
+          <div class="review-context"><strong>Revisión por archivo</strong><span>Se prepara el archivo completo con su contenido actual. Procedencia de agentes: sin verificar.</span>
+            <Show when={fuente()}>{source => <span class="mono" title={source().checkout}>{source().checkout}{source().sessionId !== null ? ` · Sesión #${source().sessionId}` : ''}{source().tasks.length ? ` · ${source().tasks.map(t => `T-${t.id}: ${t.title}`).join(' · ')}` : ' · Tarea: sin vínculo confirmado'}</span>}</Show>
+          </div>
+          <div class="review-actions">
+            <span class="quiet">{seleccion().length} seleccionado{seleccion().length === 1 ? '' : 's'}</span>
+            <button class="btn solid" disabled={!a.api.larrySetStaged || sync() !== 'ok' || !!operacion() || !planPreparar().archivos.length} onClick={() => void cambiarIndice('preparar')}>{operacion() === 'preparar' ? 'Preparando…' : `Preparar (${planPreparar().archivos.length})`}</button>
+            <button class="btn quiet" disabled={!a.api.larrySetStaged || sync() !== 'ok' || !!operacion() || !planRetirar().archivos.length} onClick={() => void cambiarIndice('retirar')}>{operacion() === 'retirar' ? 'Retirando…' : `Retirar del índice (${planRetirar().archivos.length})`}</button>
+          </div>
+        </section>
+        <Show when={falloIndice()}><div class="callout bad" role="alert"><Icon name="alert" size={16} /><div><strong>No se pudo cambiar el índice</strong><span>{falloIndice()}</span></div></div></Show>
+        <Show when={resultadoIndice()}><p class="quiet" role="status">{resultadoIndice()}</p></Show>
+      </Show>
       <Show when={sync() === 'error'}>
         <div class="callout bad"><Icon name="alert" size={16} /><div><strong>No se pudo leer el estado de Git</strong><span>{error()}</span></div><button class="btn quiet" onClick={() => void cargar()}>Reintentar</button></div>
       </Show>
       <Show when={sync() === 'ok' && !cambios().length}>
-        <div class="empty-state center"><p>Sin cambios pendientes</p><span>El índice y el árbol de trabajo están limpios en {fuente()?.source === 'tarea' ? 'el worktree de la tarea' : 'el checkout del proyecto'}.</span></div>
+        <div class="empty-state center"><p>Sin cambios pendientes</p><span>El índice y el árbol de trabajo están limpios en {fuente()?.source === 'tarea' ? 'el worktree de la sesión' : 'el checkout del proyecto'}.</span></div>
       </Show>
       <Show when={cambios().length > 0}>
         <div class="cambios-split">
@@ -535,7 +579,8 @@ function PanelCambios(p: { app: App }) {
                 const e = estadoArchivo(c);
                 const l = resumenLineas(c);
                 return (
-                  <li classList={{ on: sel()?.path === c.path, conflict: c.status === '!' }} onClick={() => seleccionar(c)}>
+                  <li classList={{ on: sel()?.path === c.path, conflict: c.status === '!', reviewable: a.real }} onClick={() => seleccionar(c)}>
+                    <Show when={a.real}><input type="checkbox" aria-label={`Seleccionar ${c.path}`} checked={seleccion().includes(c.path)} disabled={sync() !== 'ok' || !!operacion() || c.status === '!'} onClick={e => e.stopPropagation()} onChange={e => setSeleccion(paths => e.currentTarget.checked ? [...paths, c.path] : paths.filter(path => path !== c.path))} /></Show>
                     <span class={'st ' + (c.status || 'M') + ' ' + e.tono}>{c.status || '?'}</span>
                     <div class="change-name">
                       <span class="path" title={c.path}>{c.path}</span>

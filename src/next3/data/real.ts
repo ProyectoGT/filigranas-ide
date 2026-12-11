@@ -1,7 +1,7 @@
 // Backend real: proyecta el estado del núcleo (store de src/app sobre IPC Tauri) al contrato
 // del Artifact definitivo. La presentación del Artifact no cambia; sólo cambia la fuente de datos.
 import { createEffect, createRoot, on } from 'solid-js';
-import { flowRuntime, tasks as ipcTasks, sessions as ipcSessions } from '../../ipc';
+import { flowRuntime, tasks as ipcTasks, sessions as ipcSessions, gitOps as ipcGitOps } from '../../ipc';
 import { safeIpc } from '../../app/ipcTyped';
 import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, pr as ipcPr, cancelReview, api as ipcApi, type BranchInventory, type LogRow, type PullSummary, type DockerView, type ContainerAction, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
 import { appActions, appState } from '../../app/store';
@@ -61,6 +61,8 @@ import { linkPlan, noteOf, parseLayout } from './pure';
 import { estadoDe, triageVersion, triar } from './triage';
 import { crearPublicacion, estadoPr, lecturaPulls, type EstadoPublicacion } from './entrega';
 import { contarCambios } from './larryResumen';
+import { unirCambiosPorRuta } from './larryCambios';
+import { seleccionIndice, type AccionIndice } from './larryRevision';
 
 function buildWorld(): World {
   const ap = appState.activeProject ?? '';
@@ -280,9 +282,22 @@ export class RealBackend implements FiligranasBackend {
     const id = sid === null ? NaN : Number(sid);
     const session = sid === null ? null : appState.sessions[sid];
     if (Number.isFinite(id) && session?.worktree) {
-      return { source: 'tarea', sessionId: id, status: await ipcSessions.gitStatus(id) };
+      return { project, checkout: session.worktree, source: 'tarea', sessionId: id, tasks: appState.tasks.filter(t => t.sessions.some(s => s.id === id)).map(t => ({ id: t.id, title: t.title })), status: await ipcSessions.gitStatus(id) };
     }
-    return { source: 'proyecto', sessionId: null, status: await ipcGit.status(project) };
+    return { project, checkout: project, source: 'proyecto', sessionId: null, tasks: [], status: await ipcGit.status(project) };
+  }
+  async larrySetStaged(source: LarryStatus, selected: string[], action: AccionIndice): Promise<void> {
+    const sid = this.activeSession();
+    const session = sid === null ? null : appState.sessions[sid];
+    const currentSession = session?.worktree ? Number(sid) : null;
+    const checkout = session?.worktree ?? appState.activeProject;
+    if (source.project !== appState.activeProject || source.sessionId !== currentSession || source.checkout !== checkout) {
+      throw new Error('El checkout activo cambió. Actualiza la selección antes de continuar.');
+    }
+    const plan = seleccionIndice(unirCambiosPorRuta(source.status.changes), selected, action);
+    if (!plan.rutas.length) throw new Error('No hay archivos seleccionados para esta acción.');
+    if (action === 'preparar') await ipcGitOps.stage(source.project, plan.rutas, source.sessionId);
+    else await ipcGitOps.unstage(source.project, plan.rutas, source.sessionId);
   }
   async larryOpenFile(path: string, sessionId: number | null): Promise<boolean> {
     const root = sessionId === null ? appState.activeProject : appState.sessions[String(sessionId)]?.worktree;

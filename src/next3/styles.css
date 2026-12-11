@@ -1046,3 +1046,11 @@ button.hrow:hover { background: var(--tint); }
   .hv-title { font-size: 38px; }
   .hv-board { grid-template-columns: repeat(4, minmax(160px, 1fr)); min-width: 660px; }
 }
+
+/* Revisión de archivos en el checkout mostrado por Larry. */
+.larry-review { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; padding: 12px; background: var(--tint); border-radius: 12px; }
+.review-context { display: grid; flex: 1 1 280px; min-width: 0; gap: 4px; font-size: 12px; }
+.review-context span { color: var(--ink3); overflow-wrap: anywhere; }
+.review-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.change-list li.reviewable { grid-template-columns: 16px 20px minmax(0, 1fr) auto auto; }
+.change-list input[type="checkbox"] { width: 14px; height: 14px; accent-color: var(--acc); cursor: pointer; }
