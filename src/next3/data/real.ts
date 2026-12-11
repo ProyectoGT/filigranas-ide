@@ -1,7 +1,7 @@
 // Backend real: proyecta el estado del núcleo (store de src/app sobre IPC Tauri) al contrato
 // del Artifact definitivo. La presentación del Artifact no cambia; sólo cambia la fuente de datos.
 import { createEffect, createRoot, on } from 'solid-js';
-import { flowRuntime, tasks as ipcTasks } from '../../ipc';
+import { flowRuntime, tasks as ipcTasks, sessions as ipcSessions } from '../../ipc';
 import { safeIpc } from '../../app/ipcTyped';
 import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, pr as ipcPr, cancelReview, api as ipcApi, type BranchInventory, type LogRow, type PullSummary, type DockerView, type ContainerAction, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
 import { appActions, appState } from '../../app/store';
@@ -18,7 +18,7 @@ registerSwitchGuard(() => { const n = pendingFiles().length; return n ? `${n} ar
 import { chatPanes } from '../../chatPanels';
 import { unifiedDiff } from '../../unifiedDiff';
 import { insertInto, send as sendParts } from './composer';
-import type { World, LiveEvent, FiligranasBackend } from './backend';
+import type { World, LiveEvent, FiligranasBackend, LarryStatus, LarryDiff } from './backend';
 import type { Agent, Busy, Message, Note, NoteKind, Part, Project, Session, Task } from '../types';
 
 const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
@@ -273,6 +273,30 @@ export class RealBackend implements FiligranasBackend {
   async retryTask(id: string) { const t = appState.tasks.find(x => 'T-' + x.id === id); if (t && appState.activeProject) await reintentarTarea(taskDeps(), appState.activeProject, t); }
   async larryPropose() { await appActions.proposeLarryCommits(); }
   async larryRefresh() { await this.refreshExternal(appState.activeProject ?? ''); }
+  /** Si la sesión activa tiene worktree propio, Larry revisa ese árbol; si no, el checkout del proyecto. */
+  async larryStatus(): Promise<LarryStatus> {
+    const project = appState.activeProject ?? '';
+    const sid = this.activeSession();
+    const id = sid === null ? NaN : Number(sid);
+    const session = sid === null ? null : appState.sessions[sid];
+    if (Number.isFinite(id) && session?.worktree) {
+      return { source: 'tarea', sessionId: id, status: await ipcSessions.gitStatus(id) };
+    }
+    return { source: 'proyecto', sessionId: null, status: await ipcGit.status(project) };
+  }
+  async larryOpenFile(path: string, sessionId: number | null): Promise<boolean> {
+    const root = sessionId === null ? appState.activeProject : appState.sessions[String(sessionId)]?.worktree;
+    if (!root) throw new Error('El checkout ya no está disponible. Actualiza los cambios.');
+    return appActions.openFileInEditor(`${root.replace(/[\\/]+$/, '')}/${path}`, sessionId, path);
+  }
+  async larryDiff(path: string, mode: 'staged' | 'unstaged', orig: string | null, sessionId: number | null): Promise<LarryDiff> {
+    try {
+      const t = await ipcGit.diffRef(appState.activeProject ?? '', mode, path, { orig, session: sessionId });
+      return { ok: true, old: t.old, new: t.new };
+    } catch (e) {
+      return { ok: false, error: e instanceof Error ? e.message : String(e) };
+    }
+  }
   async openWorktree(path: string, editor: boolean) { await ipcApi.openWorktree(path, editor); }
   /** Publicación de la rama del proyecto y la sesión activos al crearla; la UI la descarta al cambiar de proyecto. */
   publicacion(onChange: (s: EstadoPublicacion) => void) {

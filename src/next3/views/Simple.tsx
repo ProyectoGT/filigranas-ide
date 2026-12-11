@@ -51,7 +51,13 @@ function RealArchivos(p: { app: App }) {
   const showDiff = async () => {
     const f = path(); if (!f || !appState.activeProject) return;
     if (mode() === 'diff') { setMode('edit'); handle?.show(f); return; }
-    try { const d = await git.diffTexts(appState.activeProject, f, null); setMode('diff'); handle?.diff(f, d.old); }
+    try {
+      const current = appState.openFile;
+      const d = current?.gitPath
+        ? await git.diffRef(appState.activeProject, 'worktree', current.gitPath, { session: current.sessionId ?? null })
+        : await git.diffTexts(appState.activeProject, f, null);
+      setMode('diff'); handle?.diff(f, d.old);
+    }
     catch (e) { a.toast({ tone: 'bad', title: 'Sin diff', detail: String(e) }); }
   };
   const sorted = (l: Entry[]) => [...l].sort((x, y) => (x.dir === y.dir ? x.name.localeCompare(y.name) : x.dir ? -1 : 1));

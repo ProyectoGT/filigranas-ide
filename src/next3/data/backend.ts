@@ -1,8 +1,12 @@
 // Adaptador de backend. DemoBackend fuera de Tauri; TauriBackend dentro.
 // Los nombres de comando de TauriBackend son provisionales: se alinearán con src/ipc.ts.
 import * as demo from './demo';
-import type { BranchInventory } from '../../ipc';
+import type { BranchInventory, GitStatus } from '../../ipc';
 import type { Message, Part } from '../types';
+
+/** Estado que Larry debe revisar: el worktree de la tarea si existe, si no el checkout del proyecto. */
+export type LarryStatus = { source: 'tarea' | 'proyecto'; sessionId: number | null; status: GitStatus };
+export type LarryDiff = { ok: true; old: string; new: string } | { ok: false; error: string };
 
 /** Resultado de crear un hilo: el id nuevo o el motivo del fallo. */
 export type ThreadResult = { ok: true; id: string } | { ok: false; error: string };
@@ -65,6 +69,11 @@ export interface FiligranasBackend {
   larryApply?(): Promise<void>;
   /** Vuelve a leer el estado de Git/GitHub del proyecto activo (ramas, PR, checks). */
   larryRefresh?(): Promise<void>;
+  /** Cambios pendientes del checkout que Larry debe revisar, con índice y árbol separados. */
+  larryStatus?(): Promise<LarryStatus>;
+  larryOpenFile?(path: string, sessionId: number | null): Promise<boolean>;
+  /** Diff exacto del índice o del árbol de trabajo; `sessionId` lo lee del worktree de esa sesión. */
+  larryDiff?(path: string, mode: 'staged' | 'unstaged', orig: string | null, sessionId: number | null): Promise<LarryDiff>;
   /** Abre un worktree registrado; `editor` decide editor o gestor de archivos. */
   openWorktree?(path: string, editor: boolean): Promise<void>;
   /** Recorrido de publicación de PR (revisión → confirmación → publicación) con los contratos `pr` de ipc.ts. */

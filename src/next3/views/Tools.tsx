@@ -1,5 +1,5 @@
 // Studio, Larry, Browser, Contenedores y Ajustes: herramientas de trabajo completas.
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
 import type { App } from '../store';
 import { appActions, appState } from '../../app/store';
 import { PROVIDERS, quota } from '../data/quota';
@@ -8,7 +8,10 @@ import { controlActions } from '../../app/control/controlStore';
 import { Icon } from '../ui/Icon';
 import { ETIQUETA_PR, estadoPr, type EstadoPublicacion, type Publicacion } from '../data/entrega';
 import { construirResumen, describirDivergencia, etiquetaIntegracion, type ConteoCambios, type ResumenLarry as ResumenVM } from '../data/larryResumen';
-import type { BranchEntry } from '../../ipc';
+import { cambiosVisibles, contarFuentes, estadoArchivo, existeEnDisco, ladoInicial, mensajeErrorDiff, resumenLineas, unirCambiosPorRuta, type FiltroCambios, type LadoDiff } from '../data/larryCambios';
+import type { LarryStatus } from '../data/backend';
+import { unifiedDiff } from '../../unifiedDiff';
+import type { BranchEntry, Change } from '../../ipc';
 import { PERMS, engineLabel } from '../data/sessionConfig';
 import { GithubCuenta, JevAjustes } from './Cuentas';
 import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
@@ -382,6 +385,195 @@ function PanelRamas(p: { app: App }) {
   );
 }
 
+function PanelCambios(p: { app: App }) {
+  const a = p.app;
+  const [fuente, setFuente] = createSignal<LarryStatus | null>(null);
+  const [sync, setSync] = createSignal<'cargando' | 'ok' | 'error'>('cargando');
+  const [error, setError] = createSignal<string | null>(null);
+  const [filtro, setFiltro] = createSignal<FiltroCambios>('todos');
+  const [sel, setSel] = createSignal<{ path: string; orig: string | null } | null>(null);
+  const [lado, setLado] = createSignal<LadoDiff>('arbol');
+  const [diff, setDiff] = createSignal<{ fase: 'cargando' | 'ok' | 'error'; old: string; new: string; error: string | null } | null>(null);
+  const [version, setVersion] = createSignal(0);
+  let pedidoStatus = 0;
+  let pedidoDiff = 0;
+
+  // Demo: los cambios de ejemplo no tienen índice ni worktree reales; se muestran como árbol.
+  const demoCambios = (): Change[] => (a.w.changes ?? []).map(c => ({ path: c.path, orig: null, status: c.st, staged: null, unstaged: c.st, adds: c.add, dels: c.del }));
+  const cambios = createMemo(() => unirCambiosPorRuta(a.real ? (fuente()?.status.changes ?? []) : demoCambios()));
+  const lista = createMemo(() => cambiosVisibles(cambios(), filtro()));
+  const conteo = createMemo(() => contarFuentes(cambios()));
+  const cambioSel = createMemo(() => cambios().find(c => c.path === sel()?.path) ?? null);
+
+  const cargar = async () => {
+    const turno = ++pedidoStatus;
+    const previousPath = sel()?.path;
+    if (a.real && !a.api.larryStatus) { setSync('error'); setError('El backend no expone el estado de cambios.'); return; }
+    if (!a.real || !a.api.larryStatus) {
+      setSync('ok'); setError(null); setFuente(null);
+      const first = demoCambios()[0] ?? null;
+      setSel(first ? { path: first.path, orig: first.orig } : null);
+      if (first) setLado(ladoInicial(first));
+      setVersion(v => v + 1);
+      return;
+    }
+    setSync('cargando'); setError(null); setFuente(null); setSel(null); setDiff(null);
+    try {
+      const r = await a.api.larryStatus();
+      if (turno !== pedidoStatus) return;
+      setFuente(r);
+      const list = cambiosVisibles(unirCambiosPorRuta(r.status.changes ?? []), filtro());
+      const actual = list.find(c => c.path === previousPath) ?? list.find(c => c.status !== '!') ?? list[0] ?? null;
+      if (actual) seleccionar(actual);
+      else setSel(null);
+      setSync('ok');
+      setVersion(v => v + 1);
+    } catch (e) {
+      if (turno !== pedidoStatus) return;
+      setSync('error');
+      setError(e instanceof Error ? e.message : String(e));
+    }
+  };
+
+  const cargarDiff = async () => {
+    const actual = ++pedidoDiff;
+    const s = sel();
+    if (!s) { setDiff(null); return; }
+    if (cambioSel()?.status === '!') { setDiff({ fase: 'error', old: '', new: '', error: 'Archivo en conflicto: resuélvelo antes de revisar el diff.' }); return; }
+    if (!a.real) { setDiff({ fase: 'ok', old: '', new: '', error: null }); return; }
+    if (!a.api.larryDiff) { setDiff({ fase: 'error', old: '', new: '', error: 'El backend no expone los diffs.' }); return; }
+    setDiff({ fase: 'cargando', old: '', new: '', error: null });
+    try {
+      const r = await a.api.larryDiff(s.path, lado() === 'indice' ? 'staged' : 'unstaged', s.orig, fuente()?.sessionId ?? null);
+      if (actual !== pedidoDiff) return;
+      if (r.ok) setDiff({ fase: 'ok', old: r.old, new: r.new, error: null });
+      else setDiff({ fase: 'error', old: '', new: '', error: mensajeErrorDiff(r.error) });
+    } catch (e) {
+      if (actual !== pedidoDiff) return;
+      setDiff({ fase: 'error', old: '', new: '', error: mensajeErrorDiff(e instanceof Error ? e.message : String(e)) });
+    }
+  };
+
+  const seleccionar = (c: Change) => {
+    setSel({ path: c.path, orig: c.orig });
+    const f = filtro();
+    setLado((f === 'indice' || f === 'arbol') && estadoArchivo(c).lados.includes(f) ? f : ladoInicial(c));
+  };
+
+  const abrirEditor = async () => {
+    const c = cambioSel();
+    if (!c) return;
+    if (!existeEnDisco(c)) { a.toast({ tone: 'warn', title: 'No hay archivo en disco', detail: `${c.path} está marcado como eliminado.` }); return; }
+    if (!a.api.larryOpenFile) { a.toast({ tone: 'warn', title: 'El backend no permite abrir archivos', detail: 'Abre el archivo desde el workspace.' }); return; }
+    try { if (await a.api.larryOpenFile(c.path, fuente()?.sessionId ?? null)) a.openTool('archivos'); }
+    catch (e) { a.toast({ tone: 'bad', title: 'No se pudo abrir el archivo', detail: String(e) }); }
+  };
+
+  const filas = (): { texto: string; tipo: string }[] => {
+    if (!a.real) return (a.w.diff || '').split('\n').map(l => ({ texto: l, tipo: l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : l.startsWith('@@') ? 'hunk' : '' }));
+    const d = diff();
+    if (!d || d.fase !== 'ok') return [];
+    return unifiedDiff(d.old, d.new).rows.map(r => ({ texto: r.text, tipo: r.type === 'added' ? 'add' : r.type === 'removed' ? 'del' : '' }));
+  };
+
+  const cuerpoDiff = () => {
+    if (!sel()) return <p class="quiet">Elige un archivo de la lista para ver su diff exacto.</p>;
+    const d = diff();
+    if (a.real && (!d || d.fase === 'cargando')) return <p class="quiet">Cargando el diff…</p>;
+    if (a.real && d?.fase === 'error') return <div class="callout bad"><Icon name="alert" size={16} /><div><strong>No se puede mostrar el diff</strong><span>{d.error}</span></div></div>;
+    const f = filas();
+    if (!f.length) return <p class="quiet">Sin diferencias de texto en este lado.</p>;
+    return <div class="diffview-wrap"><pre class="diffview">{f.map(l => <span class={l.tipo}>{l.texto + '\n'}</span>)}</pre></div>;
+  };
+
+  createEffect(on(filtro, () => {
+    const list = lista();
+    const c = list.find(x => x.path === sel()?.path) ?? list[0];
+    if (c) seleccionar(c);
+    else setSel(null);
+  }, { defer: true }));
+  createEffect(on(() => [a.project()?.id, a.session()?.id, a.session()?.worktree], () => { void cargar(); }, { defer: true }));
+  createEffect(on(() => [sel()?.path, sel()?.orig, lado(), fuente()?.sessionId, version()], () => { void cargarDiff(); }, { defer: true }));
+  onMount(() => { void cargar(); });
+  onCleanup(() => { pedidoStatus++; pedidoDiff++; });
+
+  return (
+    <div class="larry-changes">
+      <div class="larry-toolbar">
+        <div class="seg-mini">
+          <button classList={{ on: filtro() === 'todos' }} onClick={() => setFiltro('todos')}>Todos <span class="cnt">{sync() === 'ok' ? conteo().total : '…'}</span></button>
+          <button classList={{ on: filtro() === 'indice' }} onClick={() => setFiltro('indice')}>Índice <span class="cnt">{sync() === 'ok' ? conteo().indice : '…'}</span></button>
+          <button classList={{ on: filtro() === 'arbol' }} onClick={() => setFiltro('arbol')}>Árbol <span class="cnt">{sync() === 'ok' ? conteo().arbol : '…'}</span></button>
+          <button classList={{ on: filtro() === 'conflictos' }} onClick={() => setFiltro('conflictos')}>Conflictos <span class="cnt">{sync() === 'ok' ? conteo().conflictos : '…'}</span></button>
+        </div>
+        <span class="quiet">
+          {fuente()
+            ? (fuente()!.source === 'tarea' ? `Worktree de la tarea · ${fuente()!.status.branch ?? 'rama desconocida'}` : `Checkout del proyecto · ${fuente()!.status.branch ?? 'rama desconocida'}`)
+            : a.real ? (sync() === 'error' ? 'Sin datos de Git' : 'Leyendo índice y árbol…') : 'Datos de ejemplo'}
+        </span>
+        <span class="grow" />
+        <button class="btn quiet" disabled={sync() === 'cargando'} onClick={() => void cargar()}>{sync() === 'cargando' ? 'Leyendo…' : 'Actualizar'}</button>
+      </div>
+      <Show when={sync() === 'error'}>
+        <div class="callout bad"><Icon name="alert" size={16} /><div><strong>No se pudo leer el estado de Git</strong><span>{error()}</span></div><button class="btn quiet" onClick={() => void cargar()}>Reintentar</button></div>
+      </Show>
+      <Show when={sync() === 'ok' && !cambios().length}>
+        <div class="empty-state center"><p>Sin cambios pendientes</p><span>El índice y el árbol de trabajo están limpios en {fuente()?.source === 'tarea' ? 'el worktree de la tarea' : 'el checkout del proyecto'}.</span></div>
+      </Show>
+      <Show when={cambios().length > 0}>
+        <div class="cambios-split">
+          <ul class="change-list">
+            <For each={lista()} fallback={<li class="quiet">{filtro() === 'todos' ? 'Sin cambios.' : 'Ningún archivo coincide con este filtro.'}</li>}>
+              {c => {
+                const e = estadoArchivo(c);
+                const l = resumenLineas(c);
+                return (
+                  <li classList={{ on: sel()?.path === c.path, conflict: c.status === '!' }} onClick={() => seleccionar(c)}>
+                    <span class={'st ' + (c.status || 'M') + ' ' + e.tono}>{c.status || '?'}</span>
+                    <div class="change-name">
+                      <span class="path" title={c.path}>{c.path}</span>
+                      <Show when={c.orig}><span class="change-orig">desde {c.orig}</span></Show>
+                      <span class="change-label">{e.etiqueta}</span>
+                    </div>
+                    <span class="change-sides"><For each={e.cambios}>{x => <span class="badge">{x.lado === 'indice' ? 'I' : 'A'} · {x.letra}</span>}</For></span>
+                    <span class={'diff ' + (l.conocido ? '' : 'unknown')}>{l.texto}</span>
+                  </li>
+                );
+              }}
+            </For>
+          </ul>
+          <section class="change-diff">
+            <Show when={sel()} fallback={<p class="quiet">Elige un archivo de la lista para ver su diff.</p>}>
+              <header class="diff-head">
+                <div>
+                  <b>{sel()!.path}</b>
+                  <Show when={sel()!.orig}><span class="quiet">desde {sel()!.orig}</span></Show>
+                </div>
+                <Show when={cambioSel()}>
+                  {c => <>
+                    <span class="badge">{estadoArchivo(c()).etiqueta}</span>
+                    <Show when={estadoArchivo(c()).lados.length > 1}>
+                      <div class="seg-mini">
+                        <button classList={{ on: lado() === 'indice' }} onClick={() => setLado('indice')}>Índice</button>
+                        <button classList={{ on: lado() === 'arbol' }} onClick={() => setLado('arbol')}>Árbol</button>
+                      </div>
+                    </Show>
+                    <Show when={estadoArchivo(c()).lados.length === 1}>
+                      <span class="badge">{estadoArchivo(c()).lados[0] === 'indice' ? 'Índice' : 'Árbol'}</span>
+                    </Show>
+                    <button class="btn quiet" onClick={() => void abrirEditor()}>Abrir en editor</button>
+                  </>}
+                </Show>
+              </header>
+              {cuerpoDiff()}
+            </Show>
+          </section>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
 export function Larry(p: { app: App }) {
   const a = p.app;
   type Dep = { id: number; env: string; app: string; url: string; policy: string; status: string; sha: string; at: number; failure: string | null };
@@ -450,12 +642,7 @@ export function Larry(p: { app: App }) {
       <div class="entrega-body">
         <Show when={st() === 'resumen'}><PanelResumen app={a} resumen={resumen} /></Show>
         <Show when={st() === 'ramas'}><PanelRamas app={a} /></Show>
-        <Show when={st() === 'cambios'}>
-          <div class="split">
-            <ul class="files"><For each={a.w.changes} fallback={<li class="quiet">Sin cambios en el árbol de trabajo.</li>}>{c => <li classList={{ on: c.path === (a.w as any).diffPath }} onClick={() => { (a.w as any).diffPath = c.path; void a.api.openDiff?.(c.path); }}><span class={'st ' + c.st}>{c.st}</span><span class="path">{c.path}</span><span class="diff"><b>+{c.add}</b> <i>−{c.del}</i></span></li>}</For></ul>
-            <pre class="diffview">{(a.w.diff || 'Elige un archivo para ver su diff.').split('\n').map(l => <span class={l[0] === '+' ? 'add' : l[0] === '-' ? 'del' : l.startsWith('@@') ? 'hunk' : ''}>{l + '\n'}</span>)}</pre>
-          </div>
-        </Show>
+        <Show when={st() === 'cambios'}><PanelCambios app={a} /></Show>
         <Show when={st() === 'commits'}>
           <div class="commits">
             <For each={a.w.commits} fallback={<p class="quiet">Sin commits.</p>}>{c => <div class="commit" classList={{ local: c.state === 'local' }}><code>{c.sha}</code><b>{c.msg}</b><Show when={a.real} fallback={<><span>{c.files} archivos</span><span class="diff"><b>+{c.add}</b> <i>−{c.del}</i></span></>}><span>{(c as any).author}</span></Show><em>{c.state === 'local' ? 'local' : 'publicado'}</em></div>}</For>

@@ -763,6 +763,7 @@ mockIPC(
           { hash: '6c4e902', parents: [], refs: '', subject: 'valida antes de encolar', author: 'Bilal', date: '2026-11-18T17:40:00+01:00' },
         ];
       case 'git_diff_ref':
+        if (a.path.endsWith('.png')) fail('archivo binario');
         return { old: 'fn encolar() {\n  enviar();\n}\n', new: 'fn encolar() {\n  validar()?;\n  enviar();\n}\n' };
       case 'pr_list_repo':
         if (escenarioSesiones && rel(a.project) === 'calaix') {
@@ -939,6 +940,13 @@ mockIPC(
         return a.mode;
       case 'session_changes':
         return { branch: 'ide/demo', head: '84ab176', upstream: null, ahead: 0, behind: 0, changes: [{ path: 'src/lib/autonomy.ts', orig: null, status: 'M', adds: 4, dels: 1 }] };
+      case 'session_git_status':
+        return { branch: 'ide/demo', head: '84ab176', upstream: null, ahead: 0, behind: 0, changes: [
+          { path: 'src/lib/autonomy.ts', orig: null, status: 'M', staged: 'M', unstaged: 'M', adds: 4, dels: 1 },
+          { path: 'src/lib/renombrado.ts', orig: 'src/lib/viejo.ts', status: 'R', staged: 'R', unstaged: null, adds: 1, dels: 0 },
+          { path: 'src/lib/sin-seguimiento.ts', orig: null, status: 'U', staged: null, unstaged: 'U', adds: 5, dels: 0 },
+          { path: 'assets/logo.png', orig: null, status: 'M', staged: null, unstaged: 'M', adds: null, dels: null },
+        ] };
       case 'session_diff_texts': {
         const now = files['bitacola/src/lib/autonomy.ts'] ?? '';
         return { old: now, new: now.replace('// valida antes de encolar\n', '// valida antes de encolar (política obligatoria)\n') };

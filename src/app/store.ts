@@ -135,6 +135,8 @@ export interface ToastNotice {
 }
 
 export interface OpenEditorFile {
+  sessionId?: number | null;
+  gitPath?: string;
   path: string;
   content: string;
   language: string;
@@ -1253,11 +1255,13 @@ export const appActions = {
     return sid;
   },
 
-  async openFileInEditor(filePath: string) {
-    const res = await safeIpc(() => api.readText(filePath, null));
+  async openFileInEditor(filePath: string, sessionId: number | null = null, gitPath?: string) {
+    const project = appState.activeProject;
+    const res = await safeIpc(() => api.readText(filePath, sessionId));
+    if (appState.activeProject !== project) return false;
     if (!res.ok) {
       this.pushToast(`No se pudo abrir archivo: ${res.error.message}`, 'error');
-      return;
+      return false;
     }
     const ext = filePath.split('.').pop()?.toLowerCase() ?? '';
     const langMap: Record<string, string> = {
@@ -1271,19 +1275,22 @@ export const appActions = {
       md: 'markdown',
     };
     setAppState('openFile', {
+      sessionId,
+      gitPath,
       path: filePath,
       content: res.data,
       language: langMap[ext] ?? 'plaintext',
       dirty: false,
     });
     setAppState('corredera', 'files');
+    return true;
   },
 
   /** `base`: disco sobre el que se editó; por omisión, el contenido cargado. */
   async saveOpenFile(content: string, base?: string) {
     const current = appState.openFile;
     if (!current) return;
-    const res = await safeIpc(() => api.writeText(current.path, content, null, base ?? current.content));
+    const res = await safeIpc(() => api.writeText(current.path, content, current.sessionId ?? null, base ?? current.content));
     if (!res.ok) {
       this.pushToast(`Error al guardar: ${res.error.message}`, 'error');
       return;

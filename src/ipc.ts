@@ -1235,6 +1235,8 @@ export const sessions = {
   close: (id: number) => invoke<void>('session_close', { id }),
   rename: (id: number, title: string) => invoke<void>('session_rename', { id, title }),
   changes: (id: number) => invoke<GitStatus>('session_changes', { id }),
+  /** Trabajo pendiente frente al HEAD del worktree, con índice y árbol separados. */
+  gitStatus: (id: number) => invoke<GitStatus>('session_git_status', { id }),
   diffTexts: (id: number, path: string, orig: string | null) => invoke<DiffTexts>('session_diff_texts', { id, path, orig }),
   integrate: (id: number) => invoke<string[]>('session_integrate', { id }),
   integrateMerging: (id: number) => invoke<{ files: string[]; conflicts: string[] }>('session_integrate_merging', { id }),
