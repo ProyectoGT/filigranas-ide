@@ -201,7 +201,7 @@ pub(crate) fn stage_paths(repo: &Path, paths: &[String]) -> Result<String, Strin
     if paths.is_empty() {
         return Err("indica al menos un archivo para preparar".into());
     }
-    let mut args = vec!["add", "--"];
+    let mut args = vec!["--literal-pathspecs", "add", "--"];
     for p in paths {
         args.push(crate::git::relative(p)?);
     }
@@ -212,8 +212,9 @@ pub(crate) fn unstage_paths(repo: &Path, paths: &[String]) -> Result<String, Str
     if paths.is_empty() {
         return Err("indica al menos un archivo para sacar de preparación".into());
     }
-    let has_head = crate::git::git(repo, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok();
-    let mut args = if has_head { vec!["reset", "HEAD", "--"] } else { vec!["rm", "--cached", "--"] };
+    // Sin revisión explícita, Git también admite una rama sin primer commit.
+    // Reset por rutas sólo cambia el índice; nunca borra la versión de disco.
+    let mut args = vec!["--literal-pathspecs", "reset", "--"];
     for p in paths {
         args.push(crate::git::relative(p)?);
     }
@@ -484,6 +485,52 @@ mod tests {
         let rest = String::from_utf8(crate::git::git(&dir, &["status", "--porcelain"]).unwrap()).unwrap();
         assert!(rest.contains("a.txt"));
         assert!(!rest.contains("b.txt"));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn selective_stage_and_unstage_treat_filenames_as_literals() {
+        let dir = fixture();
+        let p = dir.to_str().unwrap();
+        for name in ["name[1].txt", "name1.txt", "other.txt"] {
+            std::fs::write(dir.join(name), "base\n").unwrap();
+        }
+        run(p, &["add", "."]).unwrap();
+        run(p, &["commit", "-qm", "paths"]).unwrap();
+        for name in ["name[1].txt", "name1.txt", "other.txt"] {
+            std::fs::write(dir.join(name), "prepared\n").unwrap();
+        }
+        stage_paths(&dir, &["other.txt".into()]).unwrap();
+        std::fs::write(dir.join("other.txt"), "not prepared\n").unwrap();
+        stage_paths(&dir, &["name[1].txt".into()]).unwrap();
+        assert_eq!(run(p, &["show", ":name1.txt"]).unwrap(), "base");
+        assert_eq!(run(p, &["show", ":name[1].txt"]).unwrap(), "prepared");
+        assert_eq!(run(p, &["show", ":other.txt"]).unwrap(), "prepared");
+        stage_paths(&dir, &["name1.txt".into()]).unwrap();
+        unstage_paths(&dir, &["name[1].txt".into()]).unwrap();
+        assert_eq!(run(p, &["show", ":name1.txt"]).unwrap(), "prepared");
+        assert_eq!(run(p, &["show", ":name[1].txt"]).unwrap(), "base");
+        assert_eq!(run(p, &["show", ":other.txt"]).unwrap(), "prepared");
+        assert_eq!(std::fs::read_to_string(dir.join("name[1].txt")).unwrap(), "prepared\n");
+        assert_eq!(std::fs::read_to_string(dir.join("other.txt")).unwrap(), "not prepared\n");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn unstage_before_first_commit_keeps_newer_working_content_and_other_index_entries() {
+        let dir = std::env::temp_dir().join(format!("filigranas-unstage-unborn-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.to_str().unwrap();
+        assert!(crate::cli::command("git").args(["init", "-q"]).current_dir(&dir).status().unwrap().success());
+        for name in ["a.txt", "other.txt"] {
+            std::fs::write(dir.join(name), "prepared\n").unwrap();
+        }
+        stage_paths(&dir, &["a.txt".into(), "other.txt".into()]).unwrap();
+        std::fs::write(dir.join("a.txt"), "new working content\n").unwrap();
+        unstage_paths(&dir, &["a.txt".into()]).unwrap();
+        assert!(run(p, &["show", ":a.txt"]).is_err());
+        assert_eq!(run(p, &["show", ":other.txt"]).unwrap(), "prepared");
+        assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "new working content\n");
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
