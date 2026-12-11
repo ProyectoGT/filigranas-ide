@@ -7,7 +7,7 @@ import { Icon } from '../ui/Icon';
 import { combo } from '../ui/WindowChrome';
 
 type Cmd = { group: string; label: string; hint?: string; icon: string; run: () => void };
-const TOOLS: [ToolId, string, string][] = [['brain', 'Brain', 'brain'], ['flow', 'Flow', 'flow'], ['studio', 'Studio', 'studio'], ['entrega', 'Entrega', 'entrega'], ['browser', 'Browser', 'browse'], ['contenedores', 'Contenedores', 'contenedores'], ['terminal', 'Terminal', 'terminal'], ['archivos', 'Archivos', 'archivos'], ['observar', 'Observar', 'observar'], ['ajustes', 'Ajustes', 'ajustes']];
+const TOOLS: [ToolId, string, string][] = [['brain', 'Brain', 'brain'], ['flow', 'Flow', 'flow'], ['studio', 'Studio', 'studio'], ['entrega', 'Larry', 'entrega'], ['browser', 'Browser', 'browse'], ['contenedores', 'Contenedores', 'contenedores'], ['terminal', 'Terminal', 'terminal'], ['archivos', 'Archivos', 'archivos'], ['observar', 'Observar', 'observar'], ['ajustes', 'Ajustes', 'ajustes']];
 
 /** ⌘K: ir, buscar o ejecutar en todo el escritorio, incluido Brain. */
 export function Palette(p: { app: App }) {

@@ -17,7 +17,7 @@ Está pensada para quienes trabajan con varios proyectos y quieren coordinar age
 | Trabajar con agentes en tu proyecto | Conversaciones con proveedores como Codex y Claude Code, adjuntos, respuestas en directo y solicitudes de permiso dentro de la aplicación. |
 | Organizar el trabajo | **PM & Flow** reúne planes, tareas y especificaciones. **Equipo** permite consultar las sesiones y los agentes que están trabajando. |
 | Revisar y modificar el código | **Workspace** integra archivos y editor Monaco; el terminal permite ejecutar las herramientas de tu proyecto. |
-| Preparar una entrega | **Entrega** reúne Git, diffs y Larry para preparar commits. La integración con GitHub permite gestionar pull requests y consultar sus comprobaciones. |
+| Preparar una entrega | **Larry** reúne Git, diffs y la preparación de commits. La integración con GitHub permite gestionar pull requests y consultar sus comprobaciones. |
 | Conservar el contexto | **Brain** guarda notas, decisiones y referencias del proyecto, con búsqueda y control sobre qué compartes con los agentes. |
 | Revisar una interfaz | **Studio** reúne pantallas, vistas previas y anotaciones. **Browser** incorpora herramientas de inspección y QA. |
 | Concentrarte en la conversación | Modo Focus, temas Claro, Noche y Codex, y una paleta para acceder a sesiones y herramientas con el teclado. |
@@ -55,7 +55,7 @@ En **Ajustes → General → Actualizaciones**, pulsa **Comprobar**. La disponib
 2. **Selecciona tu proyecto** en el lateral. Las conversaciones y las herramientas utilizan el proyecto activo.
 3. **Abre una conversación** desde el botón **+**. En la interfaz actual, esta acción crea una sesión de Claude Code, por lo que necesitas su CLI autenticada para ese recorrido.
 4. **Describe un objetivo concreto.** Por ejemplo: «Revisa cómo se inicia este proyecto y explícame qué necesito para ejecutarlo». Revisa las solicitudes de permiso cuando aparezcan.
-5. **Inspecciona el resultado.** Abre **Workspace** para consultar los archivos, el terminal para ejecutar comprobaciones y **Entrega** para revisar los diffs antes de preparar commits o una PR.
+5. **Inspecciona el resultado.** Abre **Workspace** para consultar los archivos, el terminal para ejecutar comprobaciones y **Larry** para revisar los diffs antes de preparar commits o una PR.
 6. **Guarda las decisiones útiles en Brain** para recuperarlas en el siguiente trabajo.
 
 > **Límite del primer arranque en la interfaz actual:** el lateral muestra proyectos ya registrados, pero todavía no ofrece un selector para configurar la carpeta raíz desde una instalación vacía. Si aparece «Sin proyectos registrados todavía», el recorrido anterior no puede completarse desde esa pantalla. Es una carencia del onboarding pendiente de resolver antes de una distribución general.

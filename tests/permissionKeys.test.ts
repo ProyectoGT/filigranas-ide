@@ -15,4 +15,5 @@ test('F34: el aviso de rama conservada apunta a un destino de la navegación act
   const notice = closedBranchNotice('feature/x', 'Ana');
   assert.ok(!notice.includes('Trabajo'), notice);
   assert.match(notice, /Ramas sin integrar/);
+  assert.match(notice, /Larry/);
 });

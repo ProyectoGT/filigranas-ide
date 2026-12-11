@@ -1,5 +1,5 @@
 // Flow · recuperado de Contraluz VI: cronología por carriles (tú, cada agente y su modelo,
-// y debajo Entrega · Git). Tareas como trazos, dependencias punteadas, marca de «ahora»
+// y debajo Larry · Git). Tareas como trazos, dependencias punteadas, marca de «ahora»
 // y detalle contextual de la tarea con sus evidencias y la intervención que pide.
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import type { App } from '../store';
@@ -108,8 +108,8 @@ export function Flow(p: { app: App }) {
                       <text class="task-l" x={x(t.start)} y={taskY(t) - 10}><tspan class="tid">{t.id}</tspan> {t.title}</text>
                     </g>
                   )}</For>
-                  {/* Entrega · Git */}
-                  <text class="sec-l" x="14" y={gitY() - 20}>ENTREGA · GIT</text>
+                  {/* Larry · Git */}
+                  <text class="sec-l" x="14" y={gitY() - 20}>LARRY · GIT</text>
                   <Show when={a.real} fallback={<>
                   <For each={[['main', 'b8c2e01 → a41c9e2', 0], ['sesion/permisos', 'PR #147 · borrador', 1], ['CI', '4 comprobaciones', 2]] as const}>{([n, s, i]) => <>
                     <text class="lane-l" x="14" y={gitY() + i * 34 + 4}>{n}</text><text class="lane-s" x="14" y={gitY() + i * 34 + 15}>{s}</text>

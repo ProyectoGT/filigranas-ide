@@ -11,4 +11,4 @@ export const permissionKeysHelp = (show: (keys: string) => string = (k) => k) =>
 
 /** Dónde se recupera la rama de una sesión aislada cerrada (destino existente). */
 export const closedBranchNotice = (branch: string | null, name: string) =>
-  `La rama ${branch ?? "de trabajo"} de ${name} se conserva: está en Entrega, en la columna Ramas, y en ⌘K › «Ramas sin integrar».`;
+  `La rama ${branch ?? "de trabajo"} de ${name} se conserva: está en Larry, en la columna Ramas, y en ⌘K › «Ramas sin integrar».`;
