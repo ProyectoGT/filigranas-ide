@@ -1,4 +1,4 @@
-// Studio, Entrega, Browser, Contenedores y Ajustes: herramientas de trabajo completas.
+// Studio, Larry, Browser, Contenedores y Ajustes: herramientas de trabajo completas.
 import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
 import type { App } from '../store';
 import { appActions, appState } from '../../app/store';
@@ -143,7 +143,7 @@ function StudioView(p: { app: App }) {
   );
 }
 
-/* ── Entrega ─────────────────────────────────── */
+/* ── Larry ─────────────────────────────────── */
 // Publicar la rama y abrir la PR: revisión → confirmación (se escribe el código de la revisión) → publicación.
 function Publicar(p: { app: App }) {
   const a = p.app;
@@ -183,7 +183,7 @@ function Publicar(p: { app: App }) {
   );
 }
 
-export function Entrega(p: { app: App }) {
+export function Larry(p: { app: App }) {
   const a = p.app;
   type Dep = { id: number; env: string; app: string; url: string; policy: string; status: string; sha: string; at: number; failure: string | null };
   const deploys = (): Dep[] => ((a.w as any).deploys ?? []) as Dep[];

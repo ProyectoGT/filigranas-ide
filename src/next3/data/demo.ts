@@ -1,5 +1,5 @@
 // Datos de demostración conectados: las notas de Brain citan mensajes del Workspace,
-// el flujo usa los agentes reales, Entrega recoge los commits de la sesión de permisos.
+// el flujo usa los agentes reales, Larry recoge los commits de la sesión de permisos.
 // Ningún componente importa este archivo: sólo el adaptador de backend.
 import type { Agent, CanvasCard, CanvasEdge, CanvasGroup, Flow, Message, Note, Project, Run, Session, Task } from '../types';
 
@@ -207,7 +207,7 @@ export const flows: Flow[] = [{
     { id: 'j', kind: 'loop', label: 'Reintentar ≤ 3', x: 930, y: 300 },
     { id: 'k', kind: 'human', label: 'Aprobación', x: 480, y: 420, instructions: 'Revisa el diff y el veredicto de Jev.' },
     { id: 'l', kind: 'agent', label: 'Commits', agent: 'Larry', model: 'claude-haiku-5-5', x: 630, y: 420, instructions: 'Commits atómicos, Conventional Commits. Nunca push.', tools: ['git'] },
-    { id: 'm', kind: 'output', label: 'Entrega', x: 780, y: 420 },
+    { id: 'm', kind: 'output', label: 'Larry', x: 780, y: 420 },
   ],
   edges: [
     { from: 'a', to: 'b' }, { from: 'b', to: 'c' }, { from: 'c', to: 'd' }, { from: 'd', to: 'e' }, { from: 'd', to: 'f' },

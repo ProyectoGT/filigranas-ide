@@ -509,7 +509,7 @@ kbd { font-size: 11px; color: var(--ink3); }
 .mat.paper { background: var(--paper); box-shadow: var(--shadow); }
 .rows { list-style: none; margin: 0; padding: 0; } .rows li { display: flex; justify-content: space-between; gap: 14px; padding: 9px 0; font-size: 13.5px; border-top: 1px solid var(--line); } .rows li:first-child { border-top: 0; } .rows em { font-style: normal; color: var(--ink3); font-size: 12.5px; }
 
-/* ── Entrega ─────────────────────────────────── */
+/* ── Larry ───────────────────────────────────── */
 .pipeline { flex: none; list-style: none; margin: 0; padding: 0 20px 14px; display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
 .pipeline li { position: relative; display: grid; grid-template-columns: 22px 1fr; gap: 0 8px; padding: 10px; border-radius: 11px; cursor: pointer; transition: background var(--q); }
 .pipeline li:hover { background: var(--tint); } .pipeline li.on { background: var(--raise); box-shadow: var(--shadow); }

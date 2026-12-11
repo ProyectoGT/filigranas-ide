@@ -13,7 +13,7 @@ import { Palette } from './Palette';
 import { Sidebar } from './Sidebar';
 import { Archivos, Observar, Terminal } from './Simple';
 import { ObservarReal } from './Observar';
-import { Ajustes, Browser, Contenedores, Entrega, Studio } from './Tools';
+import { Ajustes, Browser, Contenedores, Larry, Studio } from './Tools';
 import { Workspace } from './Workspace';
 import { foreignDialogOwnsKeys } from '../../shortcutScope';
 import { CloseGuard, WindowControls, combo } from '../ui/WindowChrome';
@@ -21,11 +21,11 @@ import { agruparAvisos, etiquetaContador } from '../../notificaciones';
 
 export const TOOLS: { id: ToolId; label: string }[] = [
   { id: 'flow', label: 'Flow' }, { id: 'brain', label: 'Brain' }, { id: 'studio', label: 'Studio' }, { id: 'browser', label: 'Browser' },
-  { id: 'entrega', label: 'Entrega' }, { id: 'contenedores', label: 'Contenedores' }, { id: 'terminal', label: 'Terminal' },
+  { id: 'entrega', label: 'Larry' }, { id: 'contenedores', label: 'Contenedores' }, { id: 'terminal', label: 'Terminal' },
   { id: 'archivos', label: 'Archivos' }, { id: 'observar', label: 'Observar' },
 ];
 const ALL = [...TOOLS, { id: 'ajustes' as ToolId, label: 'Ajustes' }];
-const VIEWS: Record<ToolId, (p: { app: App }) => JSX.Element> = { flow: Flow, brain: Brain, studio: Studio, browser: Browser, entrega: Entrega, contenedores: Contenedores, terminal: Terminal, archivos: Archivos, observar: (q: { app: App }) => (q.app.real ? ObservarReal(q) : Observar(q)), ajustes: Ajustes };
+const VIEWS: Record<ToolId, (p: { app: App }) => JSX.Element> = { flow: Flow, brain: Brain, studio: Studio, browser: Browser, entrega: Larry, contenedores: Contenedores, terminal: Terminal, archivos: Archivos, observar: (q: { app: App }) => (q.app.real ? ObservarReal(q) : Observar(q)), ajustes: Ajustes };
 
 function Bell(p: { app: App }) {
   const a = p.app;

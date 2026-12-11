@@ -15,7 +15,7 @@ import { combo } from './WindowChrome';
 import { createConfigured } from '../data/sessionConfig';
 
 const TOOLS: [ToolId, string, string][] = [
-  ['flow', 'Flow', 'Plan y ejecución'], ['brain', 'Brain', 'Lienzo de conocimiento'], ['entrega', 'Entrega', 'Git, PR, releases'], ['studio', 'Studio', 'Diseño y artifacts'],
+  ['flow', 'Flow', 'Plan y ejecución'], ['brain', 'Brain', 'Lienzo de conocimiento'], ['entrega', 'Larry', 'Git, PR, releases'], ['studio', 'Studio', 'Diseño y artifacts'],
   ['browser', 'Browser', 'Navegador y QA'], ['contenedores', 'Contenedores', 'Entornos'], ['terminal', 'Terminal', 'PTY del worktree'], ['archivos', 'Archivos', 'Árbol y editor'],
 ];
 const kb = (n: number) => (n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB');

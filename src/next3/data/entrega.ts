@@ -1,4 +1,4 @@
-// Entrega en Next: estado preciso de una PR y recorrido revisión → confirmación → publicación, sin Solid ni IPC
+// Larry en Next: estado preciso de una PR y recorrido revisión → confirmación → publicación, sin Solid ni IPC
 // (los contratos de `pr` en ipc.ts llegan inyectados), para poder probarlo con node:test.
 import type { PrDraft, PrInfo, Proof, Review, RepoPulls } from '../../ipc';
 

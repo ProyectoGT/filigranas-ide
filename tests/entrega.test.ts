@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { ETIQUETA_PR, crearPublicacion, estadoPr, lecturaPulls } from '../src/next3/data/entrega.ts';
 
-test('Entrega: una PR cerrada sin merge no se muestra como fusionada (FE-08)', () => {
+test('Larry: una PR cerrada sin merge no se muestra como fusionada (FE-08)', () => {
   assert.equal(estadoPr({ state: 'CLOSED', isDraft: false }), 'closed');
   assert.equal(estadoPr({ state: 'MERGED', isDraft: false }), 'merged');
   assert.equal(estadoPr({ state: 'OPEN', isDraft: true }), 'draft');
@@ -14,7 +14,7 @@ test('Entrega: una PR cerrada sin merge no se muestra como fusionada (FE-08)', (
   assert.doesNotMatch(tools, /'Abierta' : 'Fusionada'/);
 });
 
-test('Entrega: un fallo de lectura de PR no es «sin PR»', () => {
+test('Larry: un fallo de lectura de PR no es «sin PR»', () => {
   assert.equal(lecturaPulls({ error: null, authenticated: true }).ok, true);
   assert.equal(lecturaPulls({ error: 'gh: timeout', authenticated: true }).ok, false);
   assert.equal(lecturaPulls({ error: null, authenticated: false }).ok, false);
@@ -35,7 +35,7 @@ function fx(over: Record<string, any> = {}) {
 }
 const ed = { title: 'Mi PR', body: 'cuerpo', asDraft: true };
 
-test('Entrega: cancelar la revisión no publica nada', async () => {
+test('Larry: cancelar la revisión no publica nada', async () => {
   const { calls, p } = fx();
   await p.cargar(); await p.revisar(ed);
   assert.equal(p.estado().fase, 'confirmando');
@@ -47,7 +47,7 @@ test('Entrega: cancelar la revisión no publica nada', async () => {
   assert.equal(calls.publish.length, 0);
 });
 
-test('Entrega: confirmar publica una vez, con lo revisado y su prueba; un código erróneo no publica', async () => {
+test('Larry: confirmar publica una vez, con lo revisado y su prueba; un código erróneo no publica', async () => {
   const { calls, p } = fx();
   await p.cargar(); await p.revisar(ed);
   await p.confirmar('zzz');
@@ -62,7 +62,7 @@ test('Entrega: confirmar publica una vez, con lo revisado y su prueba; un códig
   assert.equal(calls.publish.length, 1);
 });
 
-test('Entrega: la aprobación queda ligada a lo revisado; una nueva revisión descarta la anterior', async () => {
+test('Larry: la aprobación queda ligada a lo revisado; una nueva revisión descarta la anterior', async () => {
   const { calls, p } = fx();
   await p.cargar(); await p.revisar(ed);
   await p.revisar({ ...ed, title: 'Otro' });
@@ -72,7 +72,7 @@ test('Entrega: la aprobación queda ligada a lo revisado; una nueva revisión de
   assert.equal(calls.publish[0].proof.id, 'r2');
 });
 
-test('Entrega: tras un fallo hay que revisar de nuevo (no se reutiliza la prueba) y el reintento publica una vez más', async () => {
+test('Larry: tras un fallo hay que revisar de nuevo (no se reutiliza la prueba) y el reintento publica una vez más', async () => {
   let fallar = true;
   const { calls, p } = fx({ publish: async (d: any, e: any, proof: any) => { calls.publish.push({ d, e, proof }); if (fallar) { fallar = false; throw new Error('red caída'); } return { number: 7, state: 'OPEN', isDraft: true }; } });
   await p.cargar(); await p.revisar(ed); await p.confirmar('aaaaaaa');
@@ -85,7 +85,7 @@ test('Entrega: tras un fallo hay que revisar de nuevo (no se reutiliza la prueba
   assert.equal(p.estado().fase, 'publicada');
 });
 
-test('Entrega: una rama bloqueada no se puede revisar', async () => {
+test('Larry: una rama bloqueada no se puede revisar', async () => {
   const { calls, p } = fx({ draft: async () => ({ ...draft, blocked: 'sin remoto' }) });
   await p.cargar(); await p.revisar(ed);
   assert.equal(calls.review.length, 0);
