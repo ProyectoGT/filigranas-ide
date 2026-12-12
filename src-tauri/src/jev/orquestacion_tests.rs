@@ -143,7 +143,7 @@ fn rf06_presupuesto_t2_acumulado_con_esquema_real() {
         anotar(&c, &Decision { kind: "D-SUP", tier, mode: "actuar", project: P, run: Some(r), choice: json!({}), alternatives: json!([]),
             reason: String::new(), evidence: json!({"asesor": asesor}), cost_tokens: tokens, cost_ms: 0 });
     }
-    assert_eq!(asesor::tokens_t2_sesion(&c, s), 1_200, "aplicadas y no aplicadas; sin decisiones sin asesor");
-    assert_eq!(asesor::tokens_t2_sesion(&c, otra), 400);
+    assert_eq!(asesor::tokens_t2_sesion(&c, s), Ok(1_200), "aplicadas y no aplicadas; sin decisiones sin asesor");
+    assert_eq!(asesor::tokens_t2_sesion(&c, otra), Ok(400));
     let _ = std::fs::remove_file(path);
 }

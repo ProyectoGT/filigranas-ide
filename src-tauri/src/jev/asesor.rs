@@ -34,10 +34,23 @@ pub struct Consulta {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Respuesta { pub eleccion: String, pub confianza: f64, pub tokens: u64 }
 
+/// Fallo de una consulta. `tokens` conserva el consumo observado (p. ej. `usage` de una
+/// respuesta 200 inválida); 0 si no hubo respuesta o no informó consumo.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Fallo { pub motivo: String, pub tokens: u64 }
+
+impl From<String> for Fallo { fn from(motivo: String) -> Self { Self { motivo, tokens: 0 } } }
+impl From<&str> for Fallo { fn from(motivo: &str) -> Self { motivo.to_string().into() } }
+
+/// Motivo de T0 cuando no se puede leer el consumo T2 (error SQL, desbordamiento o suma ilegible).
+pub const CONTABILIDAD_ILEGIBLE: &str = "contabilidad T2 ilegible";
+
+fn confianza_valida(c: f64) -> bool { (0.0..=1.0).contains(&c) }
+
 pub trait Asesor {
     fn id(&self) -> &str;
     fn clase(&self) -> Clase;
-    fn consultar(&self, c: &Consulta) -> Result<Respuesta, String>;
+    fn consultar(&self, c: &Consulta) -> Result<Respuesta, Fallo>;
 }
 
 /// Estado de la decisión que pide asesoramiento (§8.2: a, b y c).
@@ -49,6 +62,8 @@ pub struct Necesidad {
     pub riesgo_alto: bool,
     pub tokens_encargo: u64,
     pub tokens_t2_encargo: u64,
+    /// Sesión del encargo: si se da, se suma su consumo T2 registrado (`tokens_t2_sesion`).
+    pub sesion: Option<i64>,
 }
 
 #[derive(Clone, Debug, Serialize, PartialEq)]
@@ -92,7 +107,7 @@ pub fn probar_contrato(a: &dyn Asesor, casos: &[Consulta]) -> (bool, Value) {
     let (mut validas, mut lento) = (0usize, false);
     for c in casos {
         let t = Instant::now();
-        let ok = a.consultar(c).is_ok_and(|r| c.opciones.contains(&r.eleccion) && (0.0..=1.0).contains(&r.confianza));
+        let ok = a.consultar(c).is_ok_and(|r| c.opciones.contains(&r.eleccion) && confianza_valida(r.confianza));
         lento |= t.elapsed().as_millis() > 5_000;
         validas += usize::from(ok);
     }
@@ -102,16 +117,19 @@ pub fn probar_contrato(a: &dyn Asesor, casos: &[Consulta]) -> (bool, Value) {
 
 /// Consultas T2 de las últimas 24 h: las aplicadas (`tier='T2'`) y también las hechas que
 /// volvieron a T0 (fallo, confianza baja o fuera de opciones), que llevan `evidence.asesor`.
-fn usadas_hoy(conn: &Connection, asesor: Option<&str>) -> u32 {
+fn usadas_hoy(conn: &Connection, asesor: Option<&str>) -> Result<u32, String> {
     conn.query_row("SELECT count(*) FROM jev_decisions WHERE (tier='T2' OR json_extract(evidence_json,'$.asesor') IS NOT NULL)
-        AND created_at > unixepoch()-86400 AND (?1 IS NULL OR json_extract(evidence_json,'$.asesor') = ?1)", params![asesor], |r| r.get(0)).unwrap_or(0)
+        AND created_at > unixepoch()-86400 AND (?1 IS NULL OR json_extract(evidence_json,'$.asesor') = ?1)", params![asesor], |r| r.get(0))
+        .map_err(|e| e.to_string())
 }
 
 /// Tokens T2 ya consumidos en el encargo (todos los turnos de la sesión), aplicados o no (OA-NF-05).
-pub fn tokens_t2_sesion(conn: &Connection, session: i64) -> u64 {
-    conn.query_row("SELECT coalesce(sum(d.cost_tokens),0) FROM jev_decisions d JOIN task_runs r ON r.id=d.run_id
-        WHERE r.session_id=?1 AND json_extract(d.evidence_json,'$.asesor') IS NOT NULL", [session], |r| r.get::<_, i64>(0))
-        .map_or(0, |t| t.max(0) as u64)
+/// Un error SQL, un desbordamiento, una suma no entera o negativa es un error, nunca 0.
+pub fn tokens_t2_sesion(conn: &Connection, session: i64) -> Result<u64, String> {
+    let t: i64 = conn.query_row("SELECT coalesce(sum(d.cost_tokens),0) FROM jev_decisions d JOIN task_runs r ON r.id=d.run_id
+        WHERE r.session_id=?1 AND json_extract(d.evidence_json,'$.asesor') IS NOT NULL", [session], |r| r.get(0))
+        .map_err(|e| e.to_string())?;
+    u64::try_from(t).map_err(|_| format!("suma negativa ({t})"))
 }
 
 /// Decide si se consulta a T2 y a cuál, y aplica la respuesta dentro de las
@@ -121,16 +139,34 @@ pub fn consultar(conn: &Connection, asesores: &[&dyn Asesor], n: &Necesidad, mut
     if !activo(conn, T2_ACTIVO) { return t0("T2 desactivado".into()); }
     if n.confianza_t01 >= CONFIANZA_UMBRAL { return t0("decisión no ambigua".into()); }
     if !(n.riesgo_alto || n.diferencia_coste > n.umbral_coste) { return t0("impacto por debajo del umbral".into()); }
+    let ilegible = |e: String| t0(format!("{CONTABILIDAD_ILEGIBLE} ({e}): se aplica T0/T1 sin consulta externa"));
     let tope = (n.tokens_encargo as f64 * FRACCION_ENCARGO) as u64;
-    if n.tokens_t2_encargo >= tope { return t0(format!("presupuesto de Jev agotado en el encargo ({tope} tokens)")); }
-    if usadas_hoy(conn, None) >= DIARIAS_MAX { return t0("límite diario de consultas T2 alcanzado".into()); }
+    let previos = match n.sesion.map(|s| tokens_t2_sesion(conn, s)).transpose() {
+        Ok(t) => n.tokens_t2_encargo.max(t.unwrap_or(0)),
+        Err(e) => return ilegible(e),
+    };
+    if previos >= tope { return t0(format!("presupuesto de Jev agotado en el encargo ({tope} tokens)")); }
+    match usadas_hoy(conn, None) {
+        Err(e) => return ilegible(e),
+        Ok(u) if u >= DIARIAS_MAX => return t0("límite diario de consultas T2 alcanzado".into()),
+        Ok(_) => {}
+    }
     let texto = activo(conn, CONSENTIMIENTO_TEXTO);
     // El primero disponible en el orden del usuario. Nunca un segundo si este falla.
-    let elegido = asesores.iter().find(|a| match a.clase() {
-        Clase::Senales => consentimiento_senales(conn),
-        Clase::ModeloPropio => true,
-        Clase::ModeloLocal => contrato_superado(conn, a.id()),
-    } && usadas_hoy(conn, Some(a.id())) < DIARIAS_MAX);
+    let mut elegido = None;
+    for a in asesores {
+        let permitido = match a.clase() {
+            Clase::Senales => consentimiento_senales(conn),
+            Clase::ModeloPropio => true,
+            Clase::ModeloLocal => contrato_superado(conn, a.id()),
+        };
+        if !permitido { continue; }
+        match usadas_hoy(conn, Some(a.id())) {
+            Err(e) => return ilegible(e),
+            Ok(u) if u < DIARIAS_MAX => { elegido = Some(a); break; }
+            Ok(_) => {}
+        }
+    }
     let Some(a) = elegido else { return t0("ningún asesor disponible con consentimiento y contrato".into()) };
     if a.clase() == Clase::Senales || !texto { c.objetivo = None; }
     if let Some(o) = c.objetivo.as_mut() { *o = o.chars().take(OBJETIVO_MAX).collect(); }
@@ -138,11 +174,14 @@ pub fn consultar(conn: &Connection, asesores: &[&dyn Asesor], n: &Necesidad, mut
     let r = a.consultar(&c);
     let ms = inicio.elapsed().as_millis() as u64;
     match r {
-        Ok(r) if c.opciones.contains(&r.eleccion) && r.confianza >= CONFIANZA_UMBRAL =>
+        Ok(r) if c.opciones.contains(&r.eleccion) && confianza_valida(r.confianza) && r.confianza >= CONFIANZA_UMBRAL =>
             Resultado { tier: "T2", asesor: Some(a.id().into()), eleccion: Some(r.eleccion), motivo: format!("confianza {:.2}", r.confianza), tokens: r.tokens, ms },
         Ok(r) => Resultado { tier: "T0", asesor: Some(a.id().into()), eleccion: None, tokens: r.tokens, ms,
-            motivo: if c.opciones.contains(&r.eleccion) { format!("confianza {:.2} insuficiente", r.confianza) } else { "respuesta fuera de las opciones".into() } },
-        Err(e) => Resultado { tier: "T0", asesor: Some(a.id().into()), eleccion: None, tokens: 0, ms, motivo: format!("asesor falló ({e}): se aplica T0/T1 sin otro asesor") },
+            motivo: if !c.opciones.contains(&r.eleccion) { "respuesta fuera de las opciones".into() }
+                else if !confianza_valida(r.confianza) { "confianza fuera de [0,1]".into() }
+                else { format!("confianza {:.2} insuficiente", r.confianza) } },
+        Err(e) => Resultado { tier: "T0", asesor: Some(a.id().into()), eleccion: None, tokens: e.tokens, ms,
+            motivo: format!("asesor falló ({}): se aplica T0/T1 sin otro asesor", e.motivo) },
     }
 }
 
@@ -153,7 +192,7 @@ pub struct TypeSafe { pub modelo: String }
 impl Asesor for TypeSafe {
     fn id(&self) -> &str { "typesafe" }
     fn clase(&self) -> Clase { Clase::Senales }
-    fn consultar(&self, c: &Consulta) -> Result<Respuesta, String> {
+    fn consultar(&self, c: &Consulta) -> Result<Respuesta, Fallo> {
         let key = super::credential::read().ok_or("sin llave o llave bloqueada")?;
         let criterios: serde_json::Map<String, Value> = c.opciones.iter().map(|o| (o.clone(), json!(o))).collect();
         let body = json!({"model": self.modelo, "state": c.senales, "questions": {"choice": {"type": "choice",
@@ -162,11 +201,16 @@ impl Asesor for TypeSafe {
     }
 }
 
-/// Respuesta de `/v1/systemone`: sin elección es un fallo; sin confianza, 0 (no se aplica).
-fn interpretar(a: &Value) -> Result<Respuesta, String> {
+/// Respuesta de `/v1/systemone`. El consumo de `usage` se conserva también si la respuesta es
+/// inválida (sin elección o confianza fuera de [0,1]); sin `usage`, 0. Sin confianza: 0 (no se aplica).
+fn interpretar(a: &Value) -> Result<Respuesta, Fallo> {
+    let tokens = a["usage"]["input_tokens"].as_u64().unwrap_or(0).saturating_add(a["usage"]["output_tokens"].as_u64().unwrap_or(0));
     let ans = &a["answers"]["choice"];
-    Ok(Respuesta { eleccion: ans["choice"].as_str().ok_or("sin elección")?.into(), confianza: ans["confidence"].as_f64().unwrap_or(0.0),
-        tokens: a["usage"]["input_tokens"].as_u64().unwrap_or(0) + a["usage"]["output_tokens"].as_u64().unwrap_or(0) })
+    let fallo = |motivo: &str| Fallo { motivo: motivo.into(), tokens };
+    let eleccion = ans["choice"].as_str().ok_or_else(|| fallo("sin elección"))?;
+    let confianza = ans["confidence"].as_f64().unwrap_or(0.0);
+    if !confianza_valida(confianza) { return Err(fallo("confianza fuera de [0,1]")); }
+    Ok(Respuesta { eleccion: eleccion.into(), confianza, tokens })
 }
 
 /// Modelo propio o local a través de una función de salida estructurada
@@ -178,12 +222,16 @@ pub struct Estructurado<F: Fn(&str, &Value) -> Result<(Value, u64), String>> { p
 impl<F: Fn(&str, &Value) -> Result<(Value, u64), String>> Asesor for Estructurado<F> {
     fn id(&self) -> &str { &self.id }
     fn clase(&self) -> Clase { self.clase }
-    fn consultar(&self, c: &Consulta) -> Result<Respuesta, String> {
+    fn consultar(&self, c: &Consulta) -> Result<Respuesta, Fallo> {
         let schema = json!({"type": "object", "additionalProperties": false, "required": ["eleccion", "confianza"],
             "properties": {"eleccion": {"type": "string", "enum": c.opciones}, "confianza": {"type": "number", "minimum": 0, "maximum": 1}}});
         let prompt = json!({"decision": c.decision, "opciones": c.opciones, "senales": c.senales, "objetivo": c.objetivo}).to_string();
         let (v, tokens) = (self.llamar)(&prompt, &schema)?;
-        Ok(Respuesta { eleccion: v["eleccion"].as_str().ok_or("sin elección")?.into(), confianza: v["confianza"].as_f64().ok_or("sin confianza")?, tokens })
+        let fallo = |motivo: &str| Fallo { motivo: motivo.into(), tokens };
+        let eleccion = v["eleccion"].as_str().ok_or_else(|| fallo("sin elección"))?;
+        let confianza = v["confianza"].as_f64().ok_or_else(|| fallo("sin confianza"))?;
+        if !confianza_valida(confianza) { return Err(fallo("confianza fuera de [0,1]")); }
+        Ok(Respuesta { eleccion: eleccion.into(), confianza, tokens })
     }
 }
 

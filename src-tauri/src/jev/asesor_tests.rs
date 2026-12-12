@@ -2,10 +2,10 @@ use std::cell::{Cell, RefCell};
 
 use super::*;
 
-struct Falso { id: &'static str, clase: Clase, r: Result<Respuesta, String>, llamadas: Cell<u32>, visto: RefCell<Option<Consulta>> }
+struct Falso { id: &'static str, clase: Clase, r: Result<Respuesta, Fallo>, llamadas: Cell<u32>, visto: RefCell<Option<Consulta>> }
 
 impl Falso {
-    fn new(id: &'static str, clase: Clase, r: Result<Respuesta, String>) -> Self {
+    fn new(id: &'static str, clase: Clase, r: Result<Respuesta, Fallo>) -> Self {
         Self { id, clase, r, llamadas: Cell::new(0), visto: RefCell::new(None) }
     }
 }
@@ -13,7 +13,7 @@ impl Falso {
 impl Asesor for Falso {
     fn id(&self) -> &str { self.id }
     fn clase(&self) -> Clase { self.clase }
-    fn consultar(&self, c: &Consulta) -> Result<Respuesta, String> {
+    fn consultar(&self, c: &Consulta) -> Result<Respuesta, Fallo> {
         self.llamadas.set(self.llamadas.get() + 1);
         *self.visto.borrow_mut() = Some(c.clone());
         self.r.clone()
@@ -35,7 +35,7 @@ fn consulta() -> Consulta {
         objetivo: Some("x".repeat(500)) }
 }
 
-fn ok(e: &str, conf: f64) -> Result<Respuesta, String> { Ok(Respuesta { eleccion: e.into(), confianza: conf, tokens: 300 }) }
+fn ok(e: &str, conf: f64) -> Result<Respuesta, Fallo> { Ok(Respuesta { eleccion: e.into(), confianza: conf, tokens: 300 }) }
 
 #[test]
 fn sin_activar_sin_ambiguedad_o_sin_impacto_no_consulta() {
@@ -162,18 +162,16 @@ fn rf06_presupuesto_acumulado_por_sesion() {
     let a = Falso::new("p", Clase::ModeloPropio, ok("high", 0.9));
     let duda = Falso::new("p", Clase::ModeloPropio, ok("high", 0.5));
     let mut n = necesidad(); // tope: 2 % de 100 000 = 2 000 tokens
+    n.sesion = Some(7);
     for (run, asesor) in [(1, &a), (2, &duda), (1, &a), (2, &duda), (1, &a), (2, &duda)] {
-        n.tokens_t2_encargo = tokens_t2_sesion(&c, 7);
         let r = consultar(&c, &[asesor], &n, consulta());
         anotar_consulta(&c, run, &r);
     }
-    assert_eq!(tokens_t2_sesion(&c, 7), 1_800);
-    assert_eq!(tokens_t2_sesion(&c, 8), 0, "otra sesión no comparte presupuesto");
-    n.tokens_t2_encargo = tokens_t2_sesion(&c, 7);
+    assert_eq!(tokens_t2_sesion(&c, 7), Ok(1_800));
+    assert_eq!(tokens_t2_sesion(&c, 8), Ok(0), "otra sesión no comparte presupuesto");
     let r = consultar(&c, &[&a], &n, consulta());
     anotar_consulta(&c, 1, &r);
-    n.tokens_t2_encargo = tokens_t2_sesion(&c, 7);
-    assert_eq!(n.tokens_t2_encargo, 2_100);
+    assert_eq!(tokens_t2_sesion(&c, 7), Ok(2_100));
     let antes = a.llamadas.get();
     let r = consultar(&c, &[&a], &n, consulta());
     assert!(r.motivo.contains("presupuesto de Jev agotado"), "{}", r.motivo);
@@ -215,13 +213,79 @@ fn rf06_red_caida_y_respuesta_incompleta_degradan_a_t0() {
         assert!(r.motivo.contains(fallo) && r.motivo.contains("sin otro asesor"), "{}", r.motivo);
         assert_eq!((caido.llamadas.get(), otro.llamadas.get()), (1, 0));
     }
-    // Respuesta HTTP 200 incompleta de TypeSafe.
-    assert!(interpretar(&json!({})).is_err());
-    assert!(interpretar(&json!({"answers": {"choice": {"confidence": 0.9}}})).is_err());
+    // Respuesta HTTP 200 incompleta de TypeSafe: sin `usage` no se inventa consumo.
+    assert_eq!(interpretar(&json!({})).unwrap_err().tokens, 0);
+    assert_eq!(interpretar(&json!({"answers": {"choice": {"confidence": 0.9}}})).unwrap_err().tokens, 0);
     let sin_conf = interpretar(&json!({"answers": {"choice": {"choice": "high"}}, "usage": {"input_tokens": 10}})).unwrap();
     assert_eq!((sin_conf.confianza, sin_conf.tokens), (0.0, 10));
     let t = Falso::new("t", Clase::ModeloPropio, Ok(sin_conf));
     assert_eq!(consultar(&c, &[&t], &necesidad(), consulta()).motivo, "confianza 0.00 insuficiente");
     let completa = interpretar(&json!({"answers": {"choice": {"choice": "high", "confidence": 0.8}}, "usage": {"input_tokens": 200, "output_tokens": 9}})).unwrap();
     assert_eq!(completa, Respuesta { eleccion: "high".into(), confianza: 0.8, tokens: 209 });
+}
+
+/// RF-06: una respuesta 200 inválida con `usage` conserva el consumo observado al degradar a T0,
+/// y ese consumo cuenta para el presupuesto acumulado de la sesión.
+#[test]
+fn rf06_respuesta_invalida_conserva_consumo() {
+    let f = interpretar(&json!({"answers": {}, "usage": {"input_tokens": 120, "output_tokens": 5}})).unwrap_err();
+    assert_eq!(f, Fallo { motivo: "sin elección".into(), tokens: 125 });
+    let c = conn_runs(&[T2_ACTIVO]);
+    c.execute("INSERT INTO task_runs VALUES (1, 7)", []).unwrap();
+    let t = Falso::new("typesafe", Clase::ModeloPropio, Err(f));
+    let mut n = necesidad();
+    n.sesion = Some(7);
+    let r = consultar(&c, &[&t], &n, consulta());
+    assert_eq!((r.tier, r.eleccion.as_deref(), r.tokens), ("T0", None, 125));
+    assert!(r.motivo.contains("sin elección"), "{}", r.motivo);
+    anotar_consulta(&c, 1, &r);
+    assert_eq!(tokens_t2_sesion(&c, 7), Ok(125));
+    // Adaptador estructurado: salida inválida con tokens informados.
+    let e = Estructurado { id: "l".into(), clase: Clase::ModeloLocal, llamar: |_: &str, _: &Value| Ok((json!({"eleccion": "high"}), 40)) };
+    assert_eq!(e.consultar(&consulta()).unwrap_err().tokens, 40);
+}
+
+/// RF-06: una confianza fuera de [0,1] (o no finita) es una respuesta inválida, nunca T2.
+#[test]
+fn rf06_confianza_fuera_de_rango_no_se_aplica() {
+    for conf in [7.0, 1.0001, -0.2] {
+        let f = interpretar(&json!({"answers": {"choice": {"choice": "high", "confidence": conf}}, "usage": {"output_tokens": 3}})).unwrap_err();
+        assert_eq!(f, Fallo { motivo: "confianza fuera de [0,1]".into(), tokens: 3 });
+        let e = Estructurado { id: "l".into(), clase: Clase::ModeloLocal, llamar: move |_: &str, _: &Value| Ok((json!({"eleccion": "high", "confianza": conf}), 8)) };
+        assert_eq!(e.consultar(&consulta()).unwrap_err().motivo, "confianza fuera de [0,1]");
+    }
+    let c = conn(&[T2_ACTIVO]);
+    for conf in [7.0, f64::NAN, f64::INFINITY] {
+        let a = Falso::new("p", Clase::ModeloPropio, ok("high", conf));
+        let r = consultar(&c, &[&a], &necesidad(), consulta());
+        assert_eq!((r.tier, r.eleccion, r.motivo.as_str()), ("T0", None, "confianza fuera de [0,1]"));
+    }
+}
+
+/// RF-06: si la contabilidad T2 no se puede leer (error SQL, desbordamiento, suma no entera o
+/// negativa), T0/T1 con motivo explícito y cero llamadas externas.
+#[test]
+fn rf06_contabilidad_ilegible_no_consulta() {
+    let a = Falso::new("p", Clase::ModeloPropio, ok("high", 0.9));
+    let mut n = necesidad();
+    n.sesion = Some(7);
+    let casos = [
+        ("sin task_runs", "", false),
+        ("desbordamiento", "INSERT INTO jev_decisions(run_id,tier,evidence_json,cost_tokens) VALUES (1,'T0','{\"asesor\":\"p\"}',9223372036854775807),(1,'T0','{\"asesor\":\"p\"}',9223372036854775807);", true),
+        ("no entera", "INSERT INTO jev_decisions(run_id,tier,evidence_json,cost_tokens) VALUES (1,'T0','{\"asesor\":\"p\"}','abc');", true),
+        ("negativa", "INSERT INTO jev_decisions(run_id,tier,evidence_json,cost_tokens) VALUES (1,'T0','{\"asesor\":\"p\"}',-5);", true),
+    ];
+    for (caso, sql, con_runs) in casos {
+        let c = if con_runs { conn_runs(&[T2_ACTIVO]) } else { conn(&[T2_ACTIVO]) };
+        if con_runs { c.execute_batch(&format!("INSERT INTO task_runs VALUES (1, 7); {sql}")).unwrap(); }
+        assert!(tokens_t2_sesion(&c, 7).is_err(), "{caso}");
+        let r = consultar(&c, &[&a], &n, consulta());
+        assert_eq!((r.tier, r.asesor.as_deref()), ("T0", None), "{caso}");
+        assert!(r.motivo.starts_with(CONTABILIDAD_ILEGIBLE) && r.motivo.contains("sin consulta externa"), "{caso}: {}", r.motivo);
+    }
+    // Límite diario ilegible: sin tabla `jev_decisions`.
+    let c = Connection::open_in_memory().unwrap();
+    c.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO settings VALUES ('jev.t2','1');").unwrap();
+    assert!(consultar(&c, &[&a], &necesidad(), consulta()).motivo.starts_with(CONTABILIDAD_ILEGIBLE));
+    assert_eq!(a.llamadas.get(), 0, "ninguna llamada externa con la contabilidad desconocida");
 }

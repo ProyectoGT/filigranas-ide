@@ -257,9 +257,10 @@ fn turno(conn: &Connection, project: &str, session: i64, engine: &str, run: i64,
                     let consulta = asesor::Consulta { decision: "D-SUP", opciones: vec!["inspect".into(), "retry_after_checks".into(), "ask_user".into()],
                         senales: json!({"riesgo": plan.riesgo, "patrones": patrones.len(), "peldano": inter.peldano}), objetivo: None };
                     let n = asesor::Necesidad { confianza_t01: 0.5, riesgo_alto: plan.riesgo >= planner::Riesgo::High,
-                        diferencia_coste: 0.0, umbral_coste: 0.0, tokens_encargo: plan.estimacion_tokens, tokens_t2_encargo: asesor::tokens_t2_sesion(conn, session) };
+                        diferencia_coste: 0.0, umbral_coste: 0.0, tokens_encargo: plan.estimacion_tokens, tokens_t2_encargo: 0, sesion: Some(session) };
                     let r = asesor::consultar(conn, &[&ts], &n, consulta);
-                    if r.asesor.is_some() {
+                    // También se registra el rechazo por contabilidad ilegible, sin `asesor` (no cuenta como consulta).
+                    if r.asesor.is_some() || r.motivo.starts_with(asesor::CONTABILIDAD_ILEGIBLE) {
                         anotar(conn, &Decision { kind: "D-SUP", tier: r.tier, mode: "actuar", project, run: Some(run),
                             choice: json!({"diagnostico": r.eleccion}), alternatives: json!(["inspect", "retry_after_checks", "ask_user"]),
                             reason: r.motivo.clone(), evidence: json!({"asesor": r.asesor}), cost_tokens: r.tokens as i64, cost_ms: r.ms as i64 });
