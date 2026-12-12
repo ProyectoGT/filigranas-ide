@@ -36,7 +36,7 @@ Contrato, compatible con los llamadores existentes:
 
 ### Proyección canónica
 
-`appActions.refreshLocalServices(project)` en `store.ts` relee los servicios y escribe `appState.localServices` solo si se cumplen tres condiciones: el proyecto sigue activo, la generación de `projectLoadGuard` es la misma y la lectura es la más reciente según el contador `servicesRead`. `selectProject` comparte ese contador, de modo que una carga más antigua no pisa una relectura posterior. Quick Run la llama tras cada acción y tras guardar. Browser y Observar ya derivan de `appState.localServices` a través de `real.ts`, así que `Tools.tsx` y `real.ts` no cambian.
+`appActions.refreshLocalServices(project)` en `store.ts` relee los servicios y escribe `appState.localServices` solo si se cumplen tres condiciones: el proyecto sigue activo, la generación de `projectLoadGuard` es la misma y la lectura es la más reciente según el contador `servicesRead`. `selectProject` comparte ese contador, de modo que una carga más antigua no pisa una relectura posterior. Un refresco pedido para un proyecto que ya no está activo se descarta antes de tocar el contador. Si lo tocara, invalidaría la carga en vuelo del proyecto vigente y la dejaría sin sustituto (A termina una acción mientras `selectProject(B)` lee). Quick Run la llama tras cada acción y tras guardar. Browser y Observar ya derivan de `appState.localServices` a través de `real.ts`, así que `Tools.tsx` y `real.ts` no cambian.
 
 ## Browser
 
@@ -66,6 +66,7 @@ El Browser real (`Tools.tsx`) mantiene su URL en un estado local y elige el prim
 | Stop y Restart en lote envían `expectedRun` | Pasa |
 | `appState.localServices` refleja el inicio y la parada de Quick Run | Pasa |
 | A→B→A: una relectura de la primera visita no sobrescribe la proyección; una carga de proyecto más antigua no pisa una relectura posterior | Pasa |
+| Refresco de A, ya inactivo, durante la carga diferida de B: se descarta y la carga de B se aplica (falló antes de la corrección) | Pasa |
 | Rust `control_requires_the_expected_run_and_reports_who_started_it`: `started` y `already_running` con el mismo run y PID; run ajeno rechazado sin señal (PID y nieto vivos); restart sin identidad produce otro run; el run viejo no controla el nuevo; stop con su run; `not_running`; Restart sin ejecución devuelve `started`; `removed` | Pasa |
 
 Mutaciones ejecutadas y revertidas:

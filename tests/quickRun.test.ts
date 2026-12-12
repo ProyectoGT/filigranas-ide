@@ -78,7 +78,7 @@ const db: Record<string, any[]> = {
   D: [mk('d-web', 5174)],
 };
 const calls: { cmd: string; project: string; id?: string; action?: string; expectedRun?: string | null; form?: any }[] = [];
-const ctl = { hold: null as D<void> | null, holdNext: false, failStart: new Set<string>(), failRestart: new Set<string>(), dieOnStart: new Set<string>(), failList: false, holdList: null as null | { project: string; gate: D<void> }, before: null as null | ((a: any) => void) };
+const ctl = { hold: null as D<void> | null, holdNext: false, failStart: new Set<string>(), failRestart: new Set<string>(), dieOnStart: new Set<string>(), failList: false, holdList: null as null | { project: string; gate: D<void>; all?: boolean }, before: null as null | ((a: any) => void) };
 let cb = 0;
 (window as any).__TAURI_INTERNALS__ = {
   transformCallback: () => ++cb,
@@ -89,7 +89,7 @@ let cb = 0;
         // La foto se toma al recibir la orden; holdList retrasa solo la respuesta.
         const foto = (db[args.project] ?? []).map(s => ({ ...s, logs: args.logsFor === s.id ? 'log de ' + args.project + '/' + s.id : null }));
         const h = ctl.holdList;
-        if (h && h.project === args.project) { ctl.holdList = null; await h.gate.promise; }
+        if (h && h.project === args.project) { if (!h.all) ctl.holdList = null; await h.gate.promise; }
         return foto;
       }
       case 'service_action': {
@@ -278,6 +278,14 @@ const actions = (p?: string) => calls.filter(c => c.cmd === 'service_action' && 
     gate2.resolve(); await carga;
     ok(canon('a-api')?.name === 'api-fresca', 'la carga más antigua no pisa la relectura más reciente');
     db.A[1].name = 'a-api';
+    // Un refresco de un proyecto inactivo no invalida la carga vigente de otro.
+    const gate3 = defer<void>();
+    ctl.holdList = { project: 'B', gate: gate3, all: true };
+    const cargaB = appActions.selectProject('B');
+    await wait(20);
+    ok((await appActions.refreshLocalServices('A')) === false, 'el refresco de A, ya inactivo, se descarta');
+    ctl.holdList = null; gate3.resolve(); await cargaB;
+    ok(appState.activeProject === 'B' && !!canon('b-web') && !canon('a-web'), 'la carga de B sigue aplicándose tras el refresco de A');
 
     out.textContent = 'PASS';
     await fetch('${REPORT}', { method: 'POST', body: 'PASS' }).catch(() => {});

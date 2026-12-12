@@ -1318,6 +1318,8 @@ export const appActions = {
   /** Relee la proyección canónica de servicios tras una acción. Una lectura de otro proyecto, de otra
    *  carga (A→B→A) o superada por otra más reciente no escribe nada. */
   async refreshLocalServices(project: string): Promise<boolean> {
+    // Un proyecto inactivo no consume el contador: invalidaría la lectura vigente de otro.
+    if (appState.activeProject !== project) return false;
     const gen = projectLoadGuard.currentGeneration();
     const seq = ++servicesRead;
     const res = await safeIpc(() => localServices.list(project, null));
