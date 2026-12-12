@@ -1,10 +1,10 @@
 // Brain: un único lienzo infinito. Tarjetas, grupos y conexiones; los agentes proponen,
 // el usuario acepta. Cada tarjeta conserva su procedencia.
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
 import type { App } from '../store';
-import type { CanvasCard, NoteKind, NoteStatus } from '../types';
+import type { CanvasCard, CanvasEdge, NoteKind, NoteStatus } from '../types';
 import { CIcon, Icon } from '../ui/Icon';
-import { confirmarNota } from '../data/pure';
+import { aplicarDecisionArista, createBrainContextTracker, decidirPropuestaCanvas, isProposalCard, persistirNotaProvisional, provisionalesObsoletas } from '../../brainCanvasModel';
 
 export const KIND: Record<NoteKind, string> = { decision: 'Decisión', requirement: 'Requisito', constraint: 'Restricción', learning: 'Aprendizaje', doc: 'Documento', idea: 'Idea', reference: 'Referencia' };
 export const STATUS: Record<NoteStatus, string> = { verified: 'Verificado', approved: 'Aprobado', hypothesis: 'Hipótesis', proposal: 'Propuesta' };
@@ -44,39 +44,120 @@ export function Brain(p: { app: App }) {
     setCards((l: CanvasCard[]) => [...l, { id, x: x - 110, y: y - 30, w: 220, tone, title: '', text: '', at: Date.now() }]);
     setSel(id); setEditing(id);
   }
-  // La tarjeta provisional sólo se retira cuando el núcleo confirma la nota; si falla, se conserva y se puede reintentar.
+  // La tarjeta provisional sólo se retira de su proyecto de origen cuando el núcleo confirma la nota.
+  const brainCtx = createBrainContextTracker(pid());
   const saving = new Set<string>();
-  const persist = (ed: CanvasCard) => confirmarNota(ed.id, saving,
-    async () => (await a.api.saveNote?.(ed.title || (ed.text ?? '').split('\n')[0].slice(0, 120), ed.title ? ed.text ?? '' : '', ed.kind ?? (ed.tone === 'question' ? 'learning' : 'decision'))) ?? false,
-    id => setCards((l: CanvasCard[]) => l.filter(x => x.id !== id)));
+  const confirmedProvisionals = new Map<string, Set<string>>();
+  const deciding = new Set<string>();
+  const archiving = new Set<string>();
+  let askTimer: ReturnType<typeof setTimeout> | undefined;
+
+  createEffect(on(pid, (nextPid) => {
+    brainCtx.sync(nextPid);
+    setLink(undefined);
+    setEditing(undefined);
+    drag = null;
+  }));
+
+  createEffect(() => {
+    const curPid = pid();
+    const stale = provisionalesObsoletas(curPid, c().cards, confirmedProvisionals);
+    if (stale.length && a.w.canvas[curPid]) {
+      const drop = new Set(stale);
+      (a.setW as any)('canvas', curPid, 'cards', (l: CanvasCard[]) => l.filter(x => !drop.has(x.id)));
+    }
+  });
+
+  const persist = (ed: CanvasCard) => {
+    const originPid = pid();
+    return persistirNotaProvisional(
+      ed.id,
+      originPid,
+      saving,
+      async () => (await a.api.saveNote?.(ed.title || (ed.text ?? '').split('\n')[0].slice(0, 120), ed.title ? ed.text ?? '' : '', ed.kind ?? (ed.tone === 'question' ? 'learning' : 'decision'))) ?? false,
+      (targetPid, id) => { if (a.w.canvas[targetPid]) (a.setW as any)('canvas', targetPid, 'cards', (l: CanvasCard[]) => l.filter(x => x.id !== id)); },
+      confirmedProvisionals,
+    );
+  };
   function ask() {
+    const snap = brainCtx.snapshot();
     setThinking(true);
-    setTimeout(() => {
+    clearTimeout(askTimer);
+    askTimer = setTimeout(() => {
+      askTimer = undefined;
+      setThinking(false);
+      if (!brainCtx.isCurrent(snap)) return;
       const id = 'n' + Date.now(), cid = 'c' + Date.now();
-      a.addNote({ id, projectId: pid(), title: 'Mostrar el origen de cada permiso en Ajustes', kind: 'idea', status: 'proposal', tags: ['permisos', 'ui'], at: Date.now(), links: ['n1'],
+      a.addNote({ id, projectId: snap.projectId, title: 'Mostrar el origen de cada permiso en Ajustes', kind: 'idea', status: 'proposal', tags: ['permisos', 'ui'], at: Date.now(), links: ['n1'],
         body: 'Enlazar cada concesión con la conversación donde se concedió, usando la procedencia que ya guarda Brain.', source: { sessionId: 's1', messageId: 'm14', author: 'Steve' } });
       const anchor = card('c3') ?? c().cards[0];
-      setCards((l: CanvasCard[]) => [...l, { id: cid, noteId: id, x: (anchor?.x ?? 200) + 300, y: (anchor?.y ?? 200) + 20, w: 240, proposed: true }]);
-      if (anchor) a.setW('canvas', pid(), 'edges', l => [...l, { from: anchor.id, to: cid, label: 'responde', proposed: true }]);
-      setThinking(false); setSel(cid);
+      (a.setW as any)('canvas', snap.projectId, 'cards', (l: CanvasCard[]) => [...l, { id: cid, noteId: id, x: (anchor?.x ?? 200) + 300, y: (anchor?.y ?? 200) + 20, w: 240, proposed: true }]);
+      if (anchor) a.setW('canvas', snap.projectId, 'edges', l => [...l, { from: anchor.id, to: cid, label: 'responde', proposed: true }]);
+      setSel(cid);
       a.toast({ tone: 'info', title: 'Steve propone una tarjeta', detail: 'Acéptala o descártala en el lienzo' });
     }, 1400);
   }
-  function accept(cd: CanvasCard) {
-    setCards((x: CanvasCard) => x.id === cd.id, 'proposed', false);
-    if (cd.noteId) { a.setNote(cd.noteId, { status: 'approved' }); if (a.real) void a.api.decideProposal?.(cd.noteId, true); }
-    a.setW('canvas', pid(), 'edges', e => e.to === cd.id || e.from === cd.id, 'proposed', false);
-    a.toast({ tone: 'ok', title: 'Incorporado a Brain', detail: label(cd) });
+  async function accept(cd: CanvasCard, share = false) {
+    const noteStatus = note(cd.noteId)?.status;
+    const title = label(cd);
+    const needsConfirm = a.real && isProposalCard(cd, noteStatus);
+    await decidirPropuestaCanvas({
+      card: cd,
+      approve: true,
+      share,
+      real: needsConfirm,
+      inFlight: deciding,
+      context: brainCtx,
+      decideApi: a.api.decideProposal ? (id, ok, sh) => a.api.decideProposal!(id, ok, sh) : undefined,
+      onConfirmed: (snap) => {
+        if (a.w.canvas[snap.projectId]) {
+          (a.setW as any)('canvas', snap.projectId, 'cards', (x: CanvasCard) => x.id === cd.id, 'proposed', false);
+          a.setW('canvas', snap.projectId, 'edges', e => e.to === cd.id || e.from === cd.id, 'proposed', false);
+        }
+        if (cd.noteId) a.setNote(cd.noteId, { status: 'approved' });
+        if (!a.real) a.toast({ tone: 'ok', title: 'Incorporado a Brain', detail: title });
+      },
+    });
   }
-  function acceptEdge(i: number, ok: boolean) {
-    if (ok) a.setW('canvas', pid(), 'edges', i, 'proposed', false);
-    else a.setW('canvas', pid(), 'edges', l => l.filter((_, j) => j !== i));
+  function acceptEdge(edge: CanvasEdge, ok: boolean) {
+    const originPid = pid();
+    if (!a.w.canvas[originPid]) return;
+    a.setW('canvas', originPid, 'edges', l => aplicarDecisionArista(l, edge, ok));
   }
-  function remove(cd: CanvasCard) {
-    setCards((l: CanvasCard[]) => l.filter(x => x.id !== cd.id));
-    a.setW('canvas', pid(), 'edges', l => l.filter(e => e.from !== cd.id && e.to !== cd.id));
-    if (cd.noteId && note(cd.noteId)?.status === 'proposal') { if (a.real) void a.api.decideProposal?.(cd.noteId, false); a.setW('notes', l => l.filter(n => n.id !== cd.noteId)); }
-    setSel('');
+  async function remove(cd: CanvasCard) {
+    const noteStatus = note(cd.noteId)?.status;
+    const proposal = isProposalCard(cd, noteStatus);
+    if (proposal) {
+      await decidirPropuestaCanvas({
+        card: cd,
+        approve: false,
+        share: false,
+        real: a.real,
+        inFlight: deciding,
+        context: brainCtx,
+        decideApi: a.api.decideProposal ? (id, ok, sh) => a.api.decideProposal!(id, ok, sh) : undefined,
+        onConfirmed: (snap) => {
+          if (a.w.canvas[snap.projectId]) {
+            (a.setW as any)('canvas', snap.projectId, 'cards', (l: CanvasCard[]) => l.filter(x => x.id !== cd.id));
+            a.setW('canvas', snap.projectId, 'edges', l => l.filter(e => e.from !== cd.id && e.to !== cd.id));
+          }
+          if (cd.noteId) a.setW('notes', l => l.filter(n => n.id !== cd.noteId));
+          if (sel() === cd.id) setSel('');
+        },
+      });
+      return;
+    }
+    const originPid = pid();
+    if (a.w.canvas[originPid]) {
+      (a.setW as any)('canvas', originPid, 'cards', (l: CanvasCard[]) => l.filter(x => x.id !== cd.id));
+      a.setW('canvas', originPid, 'edges', l => l.filter(e => e.from !== cd.id && e.to !== cd.id));
+    }
+    if (sel() === cd.id) setSel('');
+  }
+  async function archive(noteId: string) {
+    if (!a.api.archiveNote || archiving.has(noteId)) return;
+    archiving.add(noteId);
+    try { await a.api.archiveNote(noteId); } finally { archiving.delete(noteId); }
   }
 
   let drag: { kind: 'pan' | 'card' | 'group'; id?: string; sx: number; sy: number; ox: number; oy: number; kids?: { id: string; x: number; y: number }[] } | null = null;
@@ -124,7 +205,7 @@ export function Brain(p: { app: App }) {
     stage.addEventListener('wheel', wheel, { passive: false });
     const ro = new ResizeObserver(() => { if (!fitted && stage.clientWidth) { fitted = true; const s = card(sel()); s ? center(s) : fit(); } });
     let fitted = false; ro.observe(stage);
-    onCleanup(() => { stage.removeEventListener('wheel', wheel); ro.disconnect(); });
+    onCleanup(() => { clearTimeout(askTimer); stage.removeEventListener('wheel', wheel); ro.disconnect(); });
   });
   const selCard = () => card(sel());
 
@@ -143,10 +224,10 @@ export function Brain(p: { app: App }) {
           <svg class="cv-edges">
             <For each={c().edges}>{e => <path classList={{ proposed: e.proposed, hot: sel() === e.from || sel() === e.to }} d={edgePath(e.from, e.to)} />}</For>
           </svg>
-          <For each={c().edges}>{(e, i) => (
+          <For each={c().edges}>{e => (
             <Show when={e.proposed && card(e.from) && card(e.to) && !card(e.to)?.proposed}>
               <div class="cv-edge-prop" style={{ left: ((card(e.from)!.x + card(e.from)!.w / 2 + card(e.to)!.x + card(e.to)!.w / 2) / 2) + 'px', top: ((card(e.from)!.y + card(e.to)!.y) / 2 + 120) + 'px' }}>
-                <span>{e.label ?? 'Relación propuesta'}</span><button onClick={() => acceptEdge(i(), true)}>Aceptar</button><button onClick={() => acceptEdge(i(), false)}>No</button>
+                <span>{e.label ?? 'Relación propuesta'}</span><button onClick={() => acceptEdge(e, true)}>Aceptar</button><button onClick={() => acceptEdge(e, false)}>No</button>
               </div>
             </Show>
           )}</For>
@@ -179,7 +260,7 @@ export function Brain(p: { app: App }) {
                 <Show when={n()?.tags.length}><footer class="cv-tags"><For each={n()!.tags}>{t => <span>#{t}</span>}</For></footer></Show>
                 <Show when={cd.proposed}>
                   <div class="cv-propose"><span>{n()?.source?.author ?? 'Agente'} propone</span>
-                    <button onClick={e => { e.stopPropagation(); accept(cd); }}>Aceptar</button><button onClick={e => { e.stopPropagation(); remove(cd); }}>Descartar</button></div>
+                    <button onClick={e => { e.stopPropagation(); void accept(cd); }}>Aceptar</button><button onClick={e => { e.stopPropagation(); void remove(cd); }}>Descartar</button></div>
                 </Show>
               </article>
             );
@@ -212,10 +293,10 @@ export function Brain(p: { app: App }) {
                   <button class="prov" onClick={() => a.openSession(n()!.source!.sessionId)}><CIcon name="thread" size={12} />{a.w.sessions.find(s => s.id === n()!.source!.sessionId)?.title} · {n()!.source!.author}</button>
                 </Show>
                 <Show when={n()!.status === 'hypothesis'}><button onClick={() => a.setNote(n()!.id, { status: 'verified' })}>Verificar</button></Show>
-                <Show when={a.real && n()!.status === 'proposal'}><button onClick={() => { void a.api.decideProposal?.(n()!.id, true, true); setCards((x: CanvasCard) => x.id === cd().id, 'proposed', false); }}>Aprobar y compartir</button></Show>
+                <Show when={a.real && n()!.status === 'proposal'}><button onClick={() => void accept(cd(), true)}>Aprobar y compartir</button></Show>
                 <Show when={a.real && n()!.status !== 'proposal'}>
                   <button onClick={() => a.api.referenceNote?.(n()!.id)}>@Referenciar</button>
-                  <button onClick={() => void a.api.archiveNote?.(n()!.id)}>Archivar</button>
+                  <button onClick={() => void archive(n()!.id)}>Archivar</button>
                 </Show>
               </Show>
               <Show when={a.real && !cd().noteId}>
@@ -227,7 +308,7 @@ export function Brain(p: { app: App }) {
               <button onClick={() => setLink(cd().id)}>Conectar</button>
               <Show when={!cd().noteId}><button onClick={() => setEditing(cd().id)}>Editar</button></Show>
               <Show when={a.real && !cd().noteId && (cd().title || cd().text)}><button onClick={() => void persist(cd())}>Guardar</button></Show>
-              <button class="danger" onClick={() => remove(cd())}>Quitar</button>
+              <button class="danger" onClick={() => void remove(cd())}>Quitar</button>
             </div>
           );
         }}</Show>

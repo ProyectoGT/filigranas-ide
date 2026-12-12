@@ -1331,21 +1331,29 @@ export const appActions = {
   async searchBrain(query: string) {
     setAppState('brainQuery', query);
     const project = appState.activeProject;
+    const gen = projectLoadGuard.currentGeneration();
     const res = await safeIpc(() => brain.search(project, query, null));
-    if (res.ok && appState.activeProject === project) setAppState('brainEntries', res.data);
+    if (res.ok && appState.activeProject === project && projectLoadGuard.currentGeneration() === gen) {
+      setAppState('brainEntries', res.data);
+    }
   },
 
-  async decideBrainInference(id: number, approve: boolean, share: boolean) {
+  async decideBrainInference(id: number, approve: boolean, share: boolean): Promise<boolean> {
     const project = appState.activeProject;
-    if (!project) return;
+    if (!project) return false;
+    const gen = projectLoadGuard.currentGeneration();
     const res = await safeIpc(() => brain.decide(project, id, approve, share));
+    const isCurrent = () => appState.activeProject === project && projectLoadGuard.currentGeneration() === gen;
     if (res.ok) {
-      setAppState('brainInferences', (prev) => prev.filter((i) => i.id !== id));
-      await this.searchBrain(appState.brainQuery);
-      this.pushToast(approve ? 'Inferencia aprobada en Brain' : 'Inferencia descartada', 'ok');
-    } else {
-      this.pushToast(res.error.message, 'error');
+      if (isCurrent()) {
+        setAppState('brainInferences', (prev) => prev.filter((i) => i.id !== id));
+        await this.searchBrain(appState.brainQuery);
+        if (isCurrent()) this.pushToast(approve ? 'Inferencia aprobada en Brain' : 'Inferencia descartada', 'ok');
+      }
+      return true;
     }
+    if (isCurrent()) this.pushToast(res.error.message, 'error');
+    return false;
   },
 
   setTempoPref(pref: TempoPref) {

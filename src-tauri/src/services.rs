@@ -210,60 +210,68 @@ fn write(conn: &rusqlite::Connection, project: &str, services: &[Service]) -> Cm
 pub async fn services_list(app: AppHandle, project: String, logs_for: Option<String>) -> CmdResult<Vec<ServiceView>> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let (project, services) = {
-            let conn = state.db.lock().map_err(err)?;
-            let project = project_path(&conn, &project)?;
-            let services = read(&conn, &project)?;
-            (project, services)
-        };
-        let registry = state.services.projects.lock().map_err(err)?;
-        let processes = registry.get(&project);
-        services.into_iter().map(|service| {
-            let show_logs = logs_for.as_deref() == Some(&service.id);
-            let mut view = ServiceView { service, state: "stopped", pid: None, exit_code: None, logs: None };
-            if let Some(process) = processes.and_then(|p| p.get(&view.service.id)) {
-                let process = process.lock().map_err(err)?;
-                view.state = process.state;
-                view.pid = process.child.as_ref().map(Child::id);
-                view.exit_code = process.exit_code;
-                if show_logs {
-                    let mut logs = process.logs.lock().map_err(err)?;
-                    view.logs = Some(String::from_utf8_lossy(logs.make_contiguous()).into_owned());
-                }
-            }
-            Ok(view)
-        }).collect()
+        list(&state.db, &state.services, &project, logs_for.as_deref())
     }).await.map_err(err)?
+}
+
+fn list(db: &Mutex<rusqlite::Connection>, runtime: &ServiceProcesses, project: &str, logs_for: Option<&str>) -> CmdResult<Vec<ServiceView>> {
+    let (project, services) = {
+        let conn = db.lock().map_err(err)?;
+        let project = project_path(&conn, project)?;
+        let services = read(&conn, &project)?;
+        (project, services)
+    };
+    let registry = runtime.projects.lock().map_err(err)?;
+    let processes = registry.get(&project);
+    services.into_iter().map(|service| {
+        let show_logs = logs_for == Some(service.id.as_str());
+        let mut view = ServiceView { service, state: "stopped", pid: None, exit_code: None, logs: None };
+        if let Some(process) = processes.and_then(|p| p.get(&view.service.id)) {
+            let process = process.lock().map_err(err)?;
+            view.state = process.state;
+            view.pid = process.child.as_ref().map(Child::id);
+            view.exit_code = process.exit_code;
+            if show_logs {
+                let mut logs = process.logs.lock().map_err(err)?;
+                view.logs = Some(String::from_utf8_lossy(logs.make_contiguous()).into_owned());
+            }
+        }
+        Ok(view)
+    }).collect()
 }
 
 #[tauri::command]
 pub async fn service_save(app: AppHandle, project: String, form: ServiceForm) -> CmdResult<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        let project = project_path(&conn, &project)?;
-        let mut services = read(&conn, &project)?;
-        let name = form.name.trim();
-        let command = form.command.trim();
-        if name.is_empty() || name.len() > 120 || command.is_empty() || command.len() > 8192 || form.port == Some(0) {
-            return Err("Comprueba el nombre, el comando y el puerto.".into());
-        }
-        if services.iter().any(|s| Some(&s.id) != form.id.as_ref() && s.name.to_lowercase() == name.to_lowercase()) {
-            return Err("Ya existe un servicio con ese nombre.".into());
-        }
-        let registry = state.services.projects.lock().map_err(err)?;
-        let id = form.id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
-        let service = Service { id: id.clone(), name: name.into(), command: command.into(), port: form.port };
-        if form.id.is_some() {
-            let existing = services.iter_mut().find(|s| s.id == id).ok_or("Servicio desconocido")?;
-            require_stopped(registry.get(&project), &id)?;
-            *existing = service;
-        } else {
-            services.push(service);
-        }
-        write(&conn, &project, &services)?;
-        Ok(id)
+        save(&state.db, &state.services, &project, form)
     }).await.map_err(err)?
+}
+
+fn save(db: &Mutex<rusqlite::Connection>, runtime: &ServiceProcesses, project: &str, form: ServiceForm) -> CmdResult<String> {
+    let conn = db.lock().map_err(err)?;
+    let project = project_path(&conn, project)?;
+    let mut services = read(&conn, &project)?;
+    let name = form.name.trim();
+    let command = form.command.trim();
+    if name.is_empty() || name.len() > 120 || command.is_empty() || command.len() > 8192 || form.port == Some(0) {
+        return Err("Comprueba el nombre, el comando y el puerto.".into());
+    }
+    if services.iter().any(|s| Some(&s.id) != form.id.as_ref() && s.name.to_lowercase() == name.to_lowercase()) {
+        return Err("Ya existe un servicio con ese nombre.".into());
+    }
+    let registry = runtime.projects.lock().map_err(err)?;
+    let id = form.id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+    let service = Service { id: id.clone(), name: name.into(), command: command.into(), port: form.port };
+    if form.id.is_some() {
+        let existing = services.iter_mut().find(|s| s.id == id).ok_or("Servicio desconocido")?;
+        require_stopped(registry.get(&project), &id)?;
+        *existing = service;
+    } else {
+        services.push(service);
+    }
+    write(&conn, &project, &services)?;
+    Ok(id)
 }
 
 fn require_stopped(processes: Option<&HashMap<String, ProcessRef>>, id: &str) -> CmdResult<()> {
@@ -284,37 +292,41 @@ pub enum ServiceAction { Start, Stop, Restart, Remove }
 #[tauri::command]
 pub async fn service_action(app: AppHandle, project: String, id: String, action: ServiceAction) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
-        let _update = crate::updates::PROCESS_GATE.lock().map_err(err)?;
-        if crate::updates::INSTALLING.load(std::sync::atomic::Ordering::SeqCst) { return Err("instalando actualización".into()); }
         let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        let project = project_path(&conn, &project)?;
-        let mut services = read(&conn, &project)?;
-        let index = services.iter().position(|s| s.id == id).ok_or("Servicio desconocido")?;
-        let mut registry = state.services.projects.lock().map_err(err)?;
-        let processes = registry.entry(project.clone()).or_default();
-        if matches!(action, ServiceAction::Remove) {
-            require_stopped(Some(processes), &id)?;
-            services.remove(index);
-            write(&conn, &project, &services)?;
-            processes.remove(&id);
-            return Ok(());
-        }
-        drop(conn);
-        if let Some(process) = processes.get(&id) {
-            let mut process = process.lock().map_err(err)?;
-            process.refresh()?;
-            match action {
-                ServiceAction::Start if process.child.is_some() => return Ok(()),
-                ServiceAction::Stop | ServiceAction::Restart => process.stop()?,
-                _ => {}
-            }
-        }
-        if matches!(action, ServiceAction::Start | ServiceAction::Restart) {
-            processes.insert(id, start(&project, &services[index])?);
-        }
-        Ok(())
+        act(&state.db, &state.services, &project, id, action)
     }).await.map_err(err)?
+}
+
+fn act(db: &Mutex<rusqlite::Connection>, runtime: &ServiceProcesses, project: &str, id: String, action: ServiceAction) -> CmdResult<()> {
+    let _update = crate::updates::PROCESS_GATE.lock().map_err(err)?;
+    if crate::updates::INSTALLING.load(std::sync::atomic::Ordering::SeqCst) { return Err("instalando actualización".into()); }
+    let conn = db.lock().map_err(err)?;
+    let project = project_path(&conn, project)?;
+    let mut services = read(&conn, &project)?;
+    let index = services.iter().position(|s| s.id == id).ok_or("Servicio desconocido")?;
+    let mut registry = runtime.projects.lock().map_err(err)?;
+    let processes = registry.entry(project.clone()).or_default();
+    if matches!(action, ServiceAction::Remove) {
+        require_stopped(Some(processes), &id)?;
+        services.remove(index);
+        write(&conn, &project, &services)?;
+        processes.remove(&id);
+        return Ok(());
+    }
+    drop(conn);
+    if let Some(process) = processes.get(&id) {
+        let mut process = process.lock().map_err(err)?;
+        process.refresh()?;
+        match action {
+            ServiceAction::Start if process.child.is_some() => return Ok(()),
+            ServiceAction::Stop | ServiceAction::Restart => process.stop()?,
+            _ => {}
+        }
+    }
+    if matches!(action, ServiceAction::Start | ServiceAction::Restart) {
+        processes.insert(id, start(&project, &services[index])?);
+    }
+    Ok(())
 }
 
 #[cfg(all(test, unix))]
@@ -343,5 +355,178 @@ mod tests {
         assert!(output.contains("service:4321"));
         assert!(process.child.is_none());
         assert_eq!(process.state, "stopped");
+    }
+
+    struct Fixture {
+        root: std::path::PathBuf,
+        db: Mutex<rusqlite::Connection>,
+        runtime: ServiceProcesses,
+    }
+
+    impl Drop for Fixture {
+        fn drop(&mut self) {
+            self.runtime.shutdown();
+            let _ = std::fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn fixture(projects: &[&str]) -> (Fixture, Vec<String>) {
+        let root = std::env::temp_dir().join(format!("fili-services-{}", uuid::Uuid::new_v4()));
+        for name in projects {
+            std::fs::create_dir_all(root.join(name)).unwrap();
+        }
+        let root = std::fs::canonicalize(&root).unwrap();
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        db::set_setting(&conn, "root", &root.to_string_lossy()).unwrap();
+        let paths = projects.iter().map(|name| root.join(name).to_string_lossy().into_owned()).collect();
+        (Fixture { root, db: Mutex::new(conn), runtime: ServiceProcesses::default() }, paths)
+    }
+
+    impl Fixture {
+        fn save(&self, project: &str, id: Option<&str>, name: &str, command: &str) -> CmdResult<String> {
+            let form = ServiceForm { id: id.map(Into::into), name: name.into(), command: command.into(), port: Some(41_000) };
+            save(&self.db, &self.runtime, project, form)
+        }
+
+        fn act(&self, project: &str, id: &str, action: ServiceAction) -> CmdResult<()> {
+            act(&self.db, &self.runtime, project, id.into(), action)
+        }
+
+        fn view(&self, project: &str, id: &str) -> ServiceView {
+            list(&self.db, &self.runtime, project, Some(id)).unwrap().into_iter().find(|v| v.service.id == id).unwrap()
+        }
+
+        /// Espera a que el servicio escriba su grupo y el PID del nieto que deja vivo.
+        fn running(&self, project: &str, id: &str) -> (u32, u32, String) {
+            let mut view = self.view(project, id);
+            for _ in 0..500 {
+                let logs = view.logs.clone().unwrap_or_default();
+                if let Some(line) = logs.lines().find(|l| l.contains(" child:")) {
+                    let child = line.rsplit("child:").next().unwrap().trim().parse().unwrap();
+                    assert_eq!(view.state, "running");
+                    return (view.pid.unwrap(), child, logs);
+                }
+                thread::sleep(Duration::from_millis(10));
+                view = self.view(project, id);
+            }
+            panic!("el servicio {id} no arrancó: {:?}", view.logs);
+        }
+    }
+
+    fn alive(pid: u32) -> bool {
+        // SAFETY: señal 0 solo comprueba la existencia del proceso.
+        unsafe { libc::kill(pid as i32, 0) == 0 }
+    }
+
+    fn gone(pid: u32) -> bool {
+        (0..500).any(|_| {
+            let dead = !alive(pid);
+            if !dead { thread::sleep(Duration::from_millis(10)); }
+            dead
+        })
+    }
+
+    /// Servicio que imprime su dueño y deja un nieto en su grupo de procesos.
+    fn command(owner: &str) -> String {
+        format!("sleep 300 & echo \"{owner}:$PORT child:$!\"; wait")
+    }
+
+    #[test]
+    fn lifecycle_stays_with_the_owning_project_and_service() {
+        let (fx, projects) = fixture(&["alpha", "beta"]);
+        struct Foreign(std::process::Child);
+        impl Drop for Foreign {
+            fn drop(&mut self) {
+                let _ = self.0.kill();
+                let _ = self.0.wait();
+            }
+        }
+        let foreign = Foreign(crate::cli::command("/bin/sleep").arg("300").spawn().unwrap());
+        let mut ids = Vec::new();
+        for (project, tag) in projects.iter().zip(["A", "B"]) {
+            for kind in ["web", "api"] {
+                let id = fx.save(project, None, kind, &command(&format!("{kind}-{tag}"))).unwrap();
+                fx.act(project, &id, ServiceAction::Start).unwrap();
+                ids.push((project.clone(), id, format!("{kind}-{tag}")));
+            }
+        }
+        let started: Vec<_> = ids.iter().map(|(p, id, _)| fx.running(p, id)).collect();
+        for ((_, _, owner), (_, _, logs)) in ids.iter().zip(&started) {
+            assert_eq!(logs.lines().count(), 1, "{owner}: {logs}");
+            assert!(logs.starts_with(&format!("{owner}:41000 child:")), "{owner}: {logs}");
+        }
+
+        // Arrancar otra vez no crea otro proceso.
+        let (alpha, web_a, _) = &ids[0];
+        fx.act(alpha, web_a, ServiceAction::Start).unwrap();
+        fx.act(alpha, web_a, ServiceAction::Start).unwrap();
+        assert_eq!(fx.running(alpha, web_a), started[0]);
+
+        // Detener web de alpha no toca su API ni beta.
+        fx.act(alpha, web_a, ServiceAction::Stop).unwrap();
+        let view = fx.view(alpha, web_a);
+        assert_eq!((view.state, view.pid), ("stopped", None));
+        assert!(gone(started[0].0) && gone(started[0].1));
+        for (i, (p, id, _)) in ids.iter().enumerate().skip(1) {
+            assert_eq!(fx.running(p, id), started[i]);
+            assert!(alive(started[i].1));
+        }
+
+        // Reiniciar la API de beta solo sustituye ese proceso y sus registros.
+        let (beta, api_b, _) = &ids[3];
+        fx.act(beta, api_b, ServiceAction::Restart).unwrap();
+        let restarted = fx.running(beta, api_b);
+        assert_ne!(restarted.0, started[3].0);
+        assert!(restarted.2.starts_with("api-B:41000 child:") && restarted.2.lines().count() == 1);
+        assert!(gone(started[3].0) && gone(started[3].1));
+        for i in 1..3 {
+            let (p, id, _) = &ids[i];
+            assert_eq!(fx.running(p, id), started[i]);
+        }
+
+        // Un proyecto no ve ni controla servicios de otro.
+        assert!(fx.act(beta, web_a, ServiceAction::Stop).is_err());
+        assert!(list(&fx.db, &fx.runtime, beta, None).unwrap().iter().all(|v| v.service.id != *web_a));
+
+        // Cerrar la aplicación limpia todo lo propio y nada ajeno.
+        fx.runtime.shutdown();
+        assert!(!fx.runtime.has_running().unwrap());
+        for (pid, child, _) in started.iter().skip(1).chain([&restarted]) {
+            assert!(gone(*pid) && gone(*child));
+        }
+        assert!(alive(foreign.0.id()));
+    }
+
+    #[test]
+    fn configuration_is_locked_while_running_and_failures_are_reported() {
+        let (fx, projects) = fixture(&["alpha"]);
+        let project = &projects[0];
+        let id = fx.save(project, None, "web", &command("web")).unwrap();
+        fx.act(project, &id, ServiceAction::Start).unwrap();
+        let (pid, child, _) = fx.running(project, &id);
+
+        assert_eq!(fx.save(project, Some(&id), "web", "echo cambiado").unwrap_err(), "Detén el servicio primero.");
+        assert_eq!(fx.act(project, &id, ServiceAction::Remove).unwrap_err(), "Detén el servicio primero.");
+        let view = fx.view(project, &id);
+        assert_eq!((view.service.command.as_str(), view.pid), (command("web").as_str(), Some(pid)));
+
+        fx.act(project, &id, ServiceAction::Stop).unwrap();
+        assert!(gone(pid) && gone(child));
+        fx.save(project, Some(&id), "web", "echo arranque; exit 7").unwrap();
+        fx.act(project, &id, ServiceAction::Start).unwrap();
+        let mut view = fx.view(project, &id);
+        for _ in 0..500 {
+            if view.state != "running" { break; }
+            thread::sleep(Duration::from_millis(10));
+            view = fx.view(project, &id);
+        }
+        assert_eq!((view.state, view.exit_code, view.pid), ("failed", Some(7), None));
+        assert_eq!(view.logs.as_deref(), Some("arranque\n"));
+
+        assert!(fx.act(project, "desconocido", ServiceAction::Start).is_err());
+        let missing = fx.root.join("missing").to_string_lossy().into_owned();
+        assert!(fx.act(&missing, &id, ServiceAction::Start).is_err());
+        fx.act(project, &id, ServiceAction::Remove).unwrap();
+        assert!(list(&fx.db, &fx.runtime, project, None).unwrap().is_empty());
     }
 }

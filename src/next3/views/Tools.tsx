@@ -17,6 +17,19 @@ import { PERMS, engineLabel } from '../data/sessionConfig';
 import { GithubCuenta, JevAjustes } from './Cuentas';
 import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
 import { QA_VIEWPORT, QaConsole, QaDom, QaGlove, QaPanel, createQa } from './BrowserQa';
+import {
+  STUDIO_VIEWPORTS,
+  clearStudioDraftContent,
+  describeStudioVersions,
+  formatStudioBrief,
+  normalizeScreenUrl,
+  readStudioDraft,
+  rememberStudioArtifact,
+  rememberedStudioArtifact,
+  resolveStudioTarget,
+  writeStudioDraft,
+  type StudioDraft,
+} from '../data/studioIdentidad';
 import type { JSX } from 'solid-js';
 function Segmented<T extends string>(p: { value: T; onChange: (v: T) => void; options: [T, string, string][] }): JSX.Element {
   return <div class="seg-mini">{p.options.map(([v, l]) => <button classList={{ on: p.value === v }} onClick={() => p.onChange(v)}>{l}</button>)}</div>;
@@ -44,31 +57,93 @@ function ScreenSinUrl(p: { name: string }) {
   return <div class="empty-state center"><p>«{p.name}» no tiene una URL registrada</p><span>No hay vista que mostrar. La pantalla se registró sin dirección o el servicio que la servía ya no está disponible.</span></div>;
 }
 export function Studio(p: { app: App }) {
-  return <Show when={p.app.w.artifacts.length} fallback={<div class="empty-state center"><p>Sin pantallas en Studio</p><span>Cuando un agente registre una pantalla del proyecto, aparecerá aquí para revisarla.</span></div>}><StudioView app={p.app} /></Show>;
+  const loading = () => p.app.real && appState.contextLoad.project === p.app.projectId() && appState.contextLoad.loading;
+  const failed = () => p.app.real && appState.contextLoad.project === p.app.projectId() && appState.contextLoad.failed.includes('studio');
+  return (
+    <Show
+      when={p.app.w.artifacts.length}
+      fallback={
+        <Show when={!loading()} fallback={<div class="empty-state center"><p>Cargando pantallas de Studio…</p><span>Sincronizando el proyecto activo.</span></div>}>
+          <Show when={!failed()} fallback={<div class="empty-state center"><p>No se pudieron cargar las pantallas de Studio</p><span>Reintenta la carga del proyecto para consultar sus pantallas registradas.</span></div>}>
+            <div class="empty-state center"><p>Sin pantallas en Studio</p><span>Cuando un agente registre una pantalla del proyecto, aparecerá aquí para revisarla.</span></div>
+          </Show>
+        </Show>
+      }
+    >
+      <StudioView app={p.app} />
+    </Show>
+  );
 }
 function StudioView(p: { app: App }) {
   const a = p.app;
   const [split, setSplit] = createSignal(50);
   const [mode, setMode] = createSignal<'canvas' | 'compare' | 'system'>('compare');
-  const art = () => a.w.artifacts.find(x => x.id === a.modes.studio) ?? a.w.artifacts[0];
+  const [selRev, setSelRev] = createSignal(0);
+  const art = createMemo(() => {
+    selRev();
+    const list = a.w.artifacts;
+    const modeId = a.modes.studio;
+    const wanted = a.real ? (rememberedStudioArtifact(a.projectId()) ?? modeId) : modeId;
+    return list.find(x => x.id === wanted) ?? list[0];
+  });
   let box!: HTMLDivElement;
-  // Modo real: anotar una región de la pantalla y mandar el brief al borrador de la conversación activa.
-  const VPS = ['1440×900', '960×700', '390×844'] as const;
-  const [vp, setVp] = createSignal<(typeof VPS)[number]>('1440×900');
-  const [region, setRegion] = createSignal<{ x: number; y: number; w: number; h: number } | null>(null);
-  const [brief, setBrief] = createSignal('');
-  let origin: { x: number; y: number } | null = null;
+  // Modo real: borrador, región y viewport aislados por dueño (proyecto + artifact).
+  const owner = createMemo(() => ({ projectId: a.projectId(), artifactId: art().id }));
+  const [draftRev, setDraftRev] = createSignal(0);
+  const draft = createMemo(() => { draftRev(); const o = owner(); return readStudioDraft(o.projectId, o.artifactId); });
+  const vp = () => draft().vp;
+  const region = () => draft().region;
+  const brief = () => draft().text;
+  const updateDraft = (patch: Partial<StudioDraft>) => {
+    const o = owner();
+    writeStudioDraft(o.projectId, o.artifactId, patch);
+    setDraftRev(n => n + 1);
+  };
+  const screenUrl = () => normalizeScreenUrl((art() as any).url);
+  const screenMeta = createMemo(() => {
+    if (!a.real) return undefined;
+    const id = art().id;
+    return appState.studioScreens.find((d, i) => String(d.id ?? 'scr' + i) === id);
+  });
+  const versionItems = createMemo(() => describeStudioVersions(art().versions, {
+    real: a.real,
+    screenApproved: screenMeta()?.approved,
+  }));
+  const target = createMemo(() => resolveStudioTarget({
+    real: a.real,
+    projectId: a.projectId(),
+    projectName: a.project()?.name,
+    activeProject: a.real ? appState.activeProject : a.projectId(),
+    syncProject: a.w.sync?.project,
+    contextLoading: a.real ? (appState.contextLoad.project === a.projectId() && appState.contextLoad.loading) : false,
+    activeSessionId: a.api.activeSession?.() || a.sessionId() || null,
+    worldSessions: a.w.sessions,
+    coreSessions: a.real ? appState.sessions : undefined,
+  }));
+  const blockedTarget = createMemo(() => { const t = target(); return t.ok ? null : t; });
+  let drag: { projectId: string; artifactId: string; x: number; y: number } | null = null;
+  createEffect(on(owner, () => { drag = null; }));
   const at = (e: PointerEvent) => { const r = box.getBoundingClientRect(); return { x: Math.round(e.clientX - r.left), y: Math.round(e.clientY - r.top) }; };
   const sendBrief = (e: Event) => {
     e.preventDefault();
-    const t = brief().trim(); if (!t) return;
-    const g = region();
-    const note = g ? `[Studio ${vp()} · ${art().name} · región ${g.x},${g.y} ${g.w}×${g.h}]: ${t}` : `[Studio ${vp()} · ${art().name}]: ${t}`;
-    const sid = a.api.activeSession?.();
-    if (!sid) { a.toast({ tone: 'warn', title: 'Abre una conversación para enviar el brief' }); return; }
-    insertInto(sid, note, '\n');
-    setBrief(''); setRegion(null);
-    a.toast({ tone: 'ok', title: 'Brief visual en el compositor', detail: art().name });
+    const o = owner();
+    const cur = art();
+    const d = readStudioDraft(o.projectId, o.artifactId);
+    const t = d.text.trim(); if (!t) return;
+    const res = target();
+    if (!res.ok) { a.toast({ tone: 'warn', title: 'Brief no enviado', detail: res.reason }); return; }
+    const note = formatStudioBrief({
+      projectId: o.projectId,
+      projectName: a.project()?.name,
+      artifactName: cur.name,
+      vp: d.vp,
+      region: d.region,
+      text: t,
+    });
+    insertInto(res.sessionId, note, '\n');
+    clearStudioDraftContent(o.projectId, o.artifactId);
+    setDraftRev(n => n + 1);
+    a.toast({ tone: 'ok', title: 'Brief visual en el compositor', detail: cur.name });
   };
   return (
     <div class="tool studio">
@@ -82,27 +157,49 @@ function StudioView(p: { app: App }) {
       <div class="studio-body">
         <nav class="art-list">
           <For each={a.w.artifacts}>{x => (
-            <button classList={{ on: x.id === art().id }} onClick={() => a.setModes('studio', x.id)}>
+            <button classList={{ on: x.id === art().id }} onClick={() => { rememberStudioArtifact(a.projectId(), x.id); a.setModes('studio', x.id); setSelRev(n => n + 1); }}>
               <span class="thumb"><i /><i /><i /></span><b>{x.name}</b><span>{x.kind} · {x.versions.length} versiones</span>
             </button>
           )}</For>
         </nav>
         <div class="art-stage">
           <Show when={mode() === 'compare'}>
-            <div class="compare" ref={box} classList={{ annotating: a.real }}
+            <div class="compare" ref={box} classList={{ annotating: a.real && !!screenUrl() }}
               style={a.real ? { 'max-width': vp().split('×')[0] + 'px' } : undefined}
-              onPointerDown={e => { if (!a.real) return; origin = at(e); setRegion({ ...origin, w: 0, h: 0 }); box.setPointerCapture(e.pointerId); }}
-              onPointerUp={() => { origin = null; const g = region(); if (g && g.w < 4 && g.h < 4) setRegion(null); }}
+              onPointerDown={e => {
+                if (!a.real || !screenUrl()) return;
+                const o = owner();
+                const pt = at(e);
+                drag = { projectId: o.projectId, artifactId: o.artifactId, x: pt.x, y: pt.y };
+                updateDraft({ region: { ...pt, w: 0, h: 0 } });
+                box.setPointerCapture?.(e.pointerId);
+              }}
+              onPointerUp={() => {
+                if (!drag) return;
+                const o = owner();
+                const same = drag.projectId === o.projectId && drag.artifactId === o.artifactId;
+                drag = null;
+                if (!same) return;
+                const g = region();
+                if (g && g.w < 4 && g.h < 4) updateDraft({ region: null });
+              }}
               onPointerMove={e => {
                 if (e.buttons !== 1) return;
-                if (a.real) { if (!origin) return; const p = at(e); setRegion({ x: Math.min(origin.x, p.x), y: Math.min(origin.y, p.y), w: Math.abs(p.x - origin.x), h: Math.abs(p.y - origin.y) }); return; }
+                if (a.real) {
+                  if (!drag) return;
+                  const o = owner();
+                  if (drag.projectId !== o.projectId || drag.artifactId !== o.artifactId) { drag = null; return; }
+                  const pt = at(e);
+                  updateDraft({ region: { x: Math.min(drag.x, pt.x), y: Math.min(drag.y, pt.y), w: Math.abs(pt.x - drag.x), h: Math.abs(pt.y - drag.y) } });
+                  return;
+                }
                 const r = box.getBoundingClientRect(); setSplit(Math.min(95, Math.max(5, ((e.clientX - r.left) / r.width) * 100)));
               }}>
-              <Show when={a.real && region()}>{g => <div class="studio-region" style={{ left: g().x + 'px', top: g().y + 'px', width: g().w + 'px', height: g().h + 'px' }} />}</Show>
-              <Show when={(art() as any).url} fallback={a.real ? <ScreenSinUrl name={art().name} /> : <><div class="cmp-layer"><Mock v="v2" /><span class="cmp-tag l">v2</span></div>
+              <Show when={a.real && !!screenUrl() ? region() : null}>{g => <div class="studio-region" style={{ left: g().x + 'px', top: g().y + 'px', width: g().w + 'px', height: g().h + 'px' }} />}</Show>
+              <Show when={screenUrl()} fallback={a.real ? <ScreenSinUrl name={art().name} /> : <><div class="cmp-layer"><Mock v="v2" /><span class="cmp-tag l">v2</span></div>
               <div class="cmp-layer top" style={{ 'clip-path': `inset(0 0 0 ${split()}%)` }}><Mock v="v3" /><span class="cmp-tag r">v3 · actual</span></div>
               <div class="cmp-handle" style={{ left: split() + '%' }}><span /></div></>}>
-                <iframe class="studio-frame" src={(art() as any).url} title={art().name} sandbox="allow-scripts allow-same-origin" />
+                <iframe class="studio-frame" src={screenUrl()} title={art().name} sandbox="allow-scripts allow-same-origin" />
               </Show>
             </div>
             <Show when={!a.real}><p class="cmp-note">v3 quita el párrafo explicativo y muestra el alcance del permiso. Arrastra para comparar.</p></Show>
@@ -127,16 +224,17 @@ function StudioView(p: { app: App }) {
         <aside class="insp">
           <Show when={a.real}>
             <h4>Viewport</h4>
-            <div class="seg-mini"><For each={VPS}>{v => <button classList={{ on: vp() === v }} onClick={() => setVp(v)}>{v}</button>}</For></div>
+            <div class="seg-mini"><For each={STUDIO_VIEWPORTS}>{v => <button classList={{ on: vp() === v }} onClick={() => updateDraft({ vp: v })}>{v}</button>}</For></div>
             <h4>Brief visual</h4>
-            <p class="quiet">{region() ? `Región ${region()!.x},${region()!.y} · ${region()!.w}×${region()!.h}` : 'Arrastra sobre la pantalla para acotar una región.'}</p>
+            <p class="quiet">{region() ? `Región ${region()!.x},${region()!.y} · ${region()!.w}×${region()!.h}` : screenUrl() ? 'Arrastra sobre la pantalla para acotar una región.' : 'Sin vista previa para acotar región.'}</p>
+            <Show when={blockedTarget()}>{t => <p class="quiet" role="status" data-studio-target-state={t().state}>{t().reason}</p>}</Show>
             <form class="studio-brief" onSubmit={sendBrief}>
-              <textarea aria-label="Brief visual" placeholder="Indica el ajuste visual…" value={brief()} onInput={e => setBrief(e.currentTarget.value)} />
+              <textarea aria-label="Brief visual" placeholder="Indica el ajuste visual…" value={brief()} onInput={e => updateDraft({ text: e.currentTarget.value })} />
               <button class="btn solid" type="submit" disabled={!brief().trim()}>Enviar al compositor</button>
             </form>
           </Show>
           <h4>Versiones</h4>
-          <ul class="rel"><For each={[...art().versions].reverse()} fallback={<li class="quiet">Sin versiones registradas.</li>}>{(v, i) => <li><span class={'dot ' + (i() === 0 ? 'approved' : 'verified')} />{v}{i() === 0 ? ' · actual' : ''}</li>}</For></ul>
+          <ul class="rel"><For each={versionItems()} fallback={<li class="quiet">Sin versiones registradas.</li>}>{item => <li data-version-approval={item.approval}><span class={item.dotClass} />{item.text}</li>}</For></ul>
           <Show when={!a.real}>
           <h4>Usado en</h4>
           <ul class="rel"><li onClick={() => a.openSession('s1')}><Icon name="chat" size={13} />Permisos persistentes</li><li onClick={() => { a.openTool('brain'); }}><Icon name="canvas" size={13} />Canvas de Brain</li></ul>
