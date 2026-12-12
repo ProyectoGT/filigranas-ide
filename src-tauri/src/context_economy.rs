@@ -274,6 +274,10 @@ pub fn context_compactions_list(
 }
 
 #[cfg(test)]
+#[path = "../tests/contexto_ahorro/rf07.rs"]
+mod rf07;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
