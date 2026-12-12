@@ -8,6 +8,7 @@ import { CIcon } from '../ui/Icon';
 import { restaurarSesion } from '../data/triage';
 import { engineLabel } from '../data/sessionConfig';
 import { clonarProyecto, elegirRaizProyectos } from '../data/projects';
+import { Pulso } from './Pulso';
 
 /** `autofocus` no actúa en nodos insertados después de cargar la página. */
 const focusIn = (el: HTMLInputElement) => queueMicrotask(() => el.focus());
@@ -161,6 +162,8 @@ export function Sidebar(p: { app: App }) {
           )}</For>
         </Show>
       </div>
+
+      <Pulso app={a} />
 
       <div class="side-foot">
         <button class="nav-item" classList={{ on: a.tool() === 'ajustes' && !a.home() }} onClick={() => a.openTool('ajustes')}><CIcon name="ajustes" size={15} /><span>Ajustes</span></button>
