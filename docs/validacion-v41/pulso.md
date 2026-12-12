@@ -8,7 +8,8 @@
 
 | Archivo | Propósito |
 | --- | --- |
-| `src/next3/data/pulso.ts` | Helper puro `projectPulso` que proyecta actividad y solicitudes reales desde las fuentes canónicas existentes sin crear store de tareas ni polling nuevo. |
+| `src/next3/store.ts` | Expone el `requestId` canónico (`m.permission.id`) en los avisos de permiso de `attention` para deduplicar permisos activos entre `attention` y `permissionsBySession` sin fusionar dos permisos distintos de la misma sesión. |
+| `src/next3/data/pulso.ts` | Helper puro `projectPulso` que proyecta actividad y solicitudes reales desde las fuentes canónicas existentes sin crear store de tareas ni polling nuevo, dando prioridad a `core`/`world` frente a snapshots antiguos de `recentSessions`. |
 | `src/next3/views/Pulso.tsx` | Componente compacto de Pulso global en el lateral izquierdo, reutilizando `app.attention()`, `app.w.sessions`, `app.w.projects`, `appState` (solo lectura) y `globallyPaused()` (solo lectura). |
 | `src/next3/views/Pulso.css` | Estilos acotados importados desde `Pulso.tsx` sobre tokens existentes (`--line`, `--ink`, `--ink2`, `--ink3`, `--tint`, `--acc`, `--warn`, `--bad`, `--acc2`), sin tocar `styles.css`. |
 | `src/next3/views/Sidebar.tsx` | Monta `<Pulso app={a} />` directamente encima de `.side-foot` (Ajustes), preservando la cabecera y el semáforo macOS. |
@@ -23,7 +24,8 @@
 3. **Distinción semántica sin depender solo del color (UX-43, CA-04):** permiso (`Permiso`), aprobación H4 (`Aprobación`), incierto (`Incierto`), error (`Error`), pausa (`Pausada`), decisión (`Decisión`), propuesta (`Propuesta`) y ejecución (`Ejecutando`) llevan indicador visual y etiqueta textual propios. Una sesión bloqueada por permiso, en error o en pausa nunca se contabiliza como en ejecución. `Detenido` (`appState.halt`) y `Automatizaciones en pausa` (`globallyPaused()`) se distinguen explícitamente de la ejecución y del vacío válido (`Sin actividad`).
 4. **Navegación segura al dueño (CA-02, CA-04):** al pulsar un permiso de `/repo/beta`, Pulso llama a `openSession(sid, projectId)` -> selecciona `/repo/beta` y abre la sesión `201` (`session_list` + `session_history`), seleccionándola en el lateral **sin** invocar `session_respond`, `permission_respond` ni `session_send`, y manteniendo el permiso pendiente hasta decisión explícita del usuario.
 5. **Actualización sin recargar:** emitir un evento Tauri real `'session'` (`control_request`) para `/repo/beta` actualiza `section.pulso` y el contador (`3 pendientes`) en vivo sin recargar ni añadir polling.
-6. **Accesibilidad y ancho reducido:** botones nativos (`<button type="button">`), `aria-label` descriptivo por elemento, `role="list"` / `role="listitem"`, `aria-live="polite"`, soporte de `prefers-reduced-motion: reduce` / `.calm`, y verificación en Chromium al ancho mínimo del lateral (`200px`) sin desbordamiento horizontal (`scrollWidth <= clientWidth`).
+6. **Accesibilidad y ancho reducido:** lista semántica `<ul>` con elementos `<li>` conteniendo botones nativos (`<button type="button">` sin sobrescribir `role`), activación real por teclado (`Enter`), `aria-label` descriptivo por elemento, `aria-live="polite"`, soporte de `prefers-reduced-motion: reduce` / `.calm`, y verificación en Chromium al ancho mínimo del lateral (`200px`) sin desbordamiento horizontal (`scrollWidth <= clientWidth`).
+7. **Deduplicación de permisos activos y precedencia de fuente vigente:** un permiso activo presente en `attention` y `permissionsBySession` se proyecta una sola vez por su `requestId` canónico, conservando separados dos permisos distintos de la misma sesión; `recentSessions` no resucita ejecución ni pausa sobre sesiones ya presentes como `idle`/`done` en `core`/`world`.
 
 ## Límites y trabajo pendiente para cerrar RF-10
 
@@ -32,5 +34,6 @@
   - **Jev:** modo por proyecto (`off`/`sombra`/`on`), congelar/olvidar aprendizaje T1, fijaciones activas y política de objetivo.
   - **Sesiones:** acciones directas de pausa y traspaso entre motores (`handoffSession`).
   - **Controles globales de parada:** botones `Detener todo` (`toggleHalt`) y `Pausar/Reanudar automatizaciones` (`controlActions.togglePause`) y acciones de aprobación directa desde el panel.
-- **No se modificaron contratos compartidos:** `src/app/store.ts`, `src/next3/data/real.ts`, `src/next3/types.ts` y `src/next3/styles.css` permanecieron intactos.
+- **Clasificación H4 por texto traducido:** la distinción entre `Incierto` y `Aprobación` en avisos externos H4 (`h4-*`) depende actualmente del prefijo textual (`Reconcilia`) que emite `RealBackend.externalAttention()`; queda registrado como límite sin ampliar contratos H4 en este encargo.
+- **Contratos compartidos acotados:** `src/app/store.ts`, `src/next3/data/real.ts`, `src/next3/types.ts` y `src/next3/styles.css` permanecieron intactos; en `src/next3/store.ts` solo se añadió `requestId` en la proyección local de `attention`.
 - **Validación nativa macOS/Windows (.app):** esta entrega verifica compilación (`pnpm build`), pruebas Node y recorrido en Chromium con IPC controlado; no crea ni reemplaza la aplicación `.app` instalada.
