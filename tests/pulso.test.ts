@@ -98,6 +98,64 @@ test('projectPulso: proyecta actividad, pausa y error del proyecto inactivo desd
   assert.equal(res.requests.some(r => r.sessionId === '99'), false);
 });
 
+// RF-10 / CA-02: mismo permiso activo en attention (id de mensaje) y permissionsBySession no se duplica;
+// dos permisos distintos de la misma sesión sí se conservan separados.
+test('projectPulso: deduplica permiso activo por requestId canónico sin fusionar dos permisos distintos de la misma sesión', () => {
+  const res = projectPulso({
+    projects: PROJECTS,
+    activeProject: '/repo/alfa',
+    sessions: [
+      { id: '10', projectId: '/repo/alfa', title: 'Alfa API', agent: 'claude', state: 'waiting' },
+    ],
+    attention: [
+      { id: 'msg-uuid-1', sessionId: '10', projectId: '/repo/alfa', kind: 'permission', title: 'Autorizar Bash', detail: 'Claude · Alfa API', requestId: 'req-1' },
+      { id: 'msg-uuid-2', sessionId: '10', projectId: '/repo/alfa', kind: 'permission', title: 'Autorizar Write', detail: 'Claude · Alfa API', requestId: 'req-2' },
+    ],
+    coreSessions: [
+      { id: 10, project: '/repo/alfa', engine: 'claude', title: 'Alfa API', status: 'esperando', paused: null },
+    ],
+    permissionsBySession: {
+      '10': [
+        { requestId: 'req-1', toolName: 'Bash', summary: 'pnpm test' },
+        { requestId: 'req-2', toolName: 'Write', summary: 'src/index.ts' },
+      ],
+    },
+  });
+
+  const perms = res.requests.filter(r => r.kind === 'permission' && r.sessionId === '10');
+  assert.equal(perms.length, 2, 'exactamente dos permisos distintos, sin duplicar por doble fuente');
+  assert.deepEqual(perms.map(p => p.key).sort(), ['perm:10:req-1', 'perm:10:req-2']);
+  assert.equal(res.pendingCount, 2);
+});
+
+// RF-10 / CA-04: la fuente canónica vigente (core/world) manda sobre snapshots antiguos de recentSessions.
+test('projectPulso: recentSessions con running/paused antiguo no resucita sesiones ya idle o done en core/world', () => {
+  const res = projectPulso({
+    projects: PROJECTS,
+    activeProject: '/repo/alfa',
+    sessions: [
+      { id: '10', projectId: '/repo/alfa', title: 'Alfa terminada', agent: 'claude', state: 'done' },
+      { id: '11', projectId: '/repo/alfa', title: 'Alfa reposo', agent: 'codex', state: 'idle' },
+    ],
+    attention: [],
+    coreSessions: [
+      { id: 10, project: '/repo/alfa', engine: 'claude', title: 'Alfa terminada', status: 'terminada', paused: null },
+      { id: 20, project: '/repo/beta', engine: 'claude', title: 'Beta reposo', status: null, paused: null },
+    ],
+    recentSessions: [
+      { project: '/repo/alfa', sessionId: 10, isPm: false, name: 'Alfa terminada', engine: 'claude', closed: false, running: true },
+      { project: '/repo/alfa', sessionId: 11, isPm: false, name: 'Alfa reposo', engine: 'codex', closed: false, running: true, paused: true },
+      { project: '/repo/beta', sessionId: 20, isPm: false, name: 'Beta reposo', engine: 'claude', closed: false, running: true },
+      { project: '/repo/beta', sessionId: 25, isPm: false, name: 'Beta no cargada', engine: 'claude', closed: false, running: true },
+    ],
+    streamingBySession: { '10': false, '11': false, '20': false },
+  });
+
+  assert.deepEqual(res.activity.map(a => a.sessionId), ['25'], 'solo la sesión no cargada usa recentSessions');
+  assert.equal(res.runningCount, 1);
+  assert.equal(res.requests.length, 0, 'no resucita pausa antigua de sesión 11 ya en reposo');
+});
+
 // UX-43 / CA-04: vacío válido y estados globales de detención/pausa sin inventar entradas.
 test('projectPulso: vacío válido, detenido y automatizaciones en pausa no inventan métricas ni filas', () => {
   const empty = projectPulso({

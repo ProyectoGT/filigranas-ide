@@ -267,7 +267,35 @@ try {
   assert.match(layout.footText, /2 en ejecución · 2 proyectos/);
   assert.equal(layout.badgeText, '2 pendientes');
 
-  // 3. Emitir un permiso real por evento Tauri para la sesión 201 de Beta (proyecto inactivo) SIN recargar.
+  // 3. Permiso activo en Alfa (presente en msgs/attention Y en permissionsBySession): una sola entrada,
+  //    y un segundo permiso distinto de la misma sesión 101 aparece como segunda solicitud sin fusionarse.
+  await evalJs(`window.__pulsoEmit('session', {
+    id: 101,
+    msg: { type: 'control_request', request_id: 'req-alfa-1', request: { tool_name: 'Bash', input: { command: 'pnpm test' } } }
+  })`);
+  await waitFor(`document.querySelectorAll('.pulso-item[data-pulso-kind="permission"][data-pulso-session="101"]').length === 1`);
+
+  const activePerm1 = await evalJs(`({
+    count101: document.querySelectorAll('.pulso-item[data-pulso-kind="permission"][data-pulso-session="101"]').length,
+    badge: document.querySelector('.pulso-badge')?.textContent?.trim(),
+  })`);
+  assert.equal(activePerm1.count101, 1, 'el mismo permiso activo no se duplica entre attention y permissionsBySession');
+  assert.equal(activePerm1.badge, '3 pendientes');
+
+  await evalJs(`window.__pulsoEmit('session', {
+    id: 101,
+    msg: { type: 'control_request', request_id: 'req-alfa-2', request: { tool_name: 'Write', input: { path: 'README.md' } } }
+  })`);
+  await waitFor(`document.querySelectorAll('.pulso-item[data-pulso-kind="permission"][data-pulso-session="101"]').length === 2`);
+
+  const activePerm2 = await evalJs(`({
+    count101: document.querySelectorAll('.pulso-item[data-pulso-kind="permission"][data-pulso-session="101"]').length,
+    badge: document.querySelector('.pulso-badge')?.textContent?.trim(),
+  })`);
+  assert.equal(activePerm2.count101, 2, 'dos permisos distintos de la misma sesión activa se mantienen separados');
+  assert.equal(activePerm2.badge, '4 pendientes');
+
+  // 4. Emitir un permiso real por evento Tauri para la sesión 201 de Beta (proyecto inactivo) SIN recargar.
   await evalJs(`window.__pulsoEmit('session', {
     id: 201,
     msg: { type: 'control_request', request_id: 'req-beta-live', request: { tool_name: 'Bash', input: { command: 'pnpm deploy' } } }
@@ -287,10 +315,29 @@ try {
   assert.equal(afterPerm.project, '/repo/beta');
   assert.match(afterPerm.text, /Beta/);
   assert.match(afterPerm.text, /Permiso/);
-  assert.equal(afterPerm.badge, '3 pendientes');
+  assert.equal(afterPerm.badge, '5 pendientes');
 
-  // 4. Hacer clic en el permiso de Beta: navega a Beta y sesión 201 SIN llamar permission_respond ni mutar Alfa.
-  await evalJs(`document.querySelector('.pulso-item[data-pulso-kind="permission"][data-pulso-session="201"]').click()`);
+  // 5. Verificar estructura accesible ul > li > button (sin role="listitem" sobre el button) y navegación por teclado (Enter).
+  const a11y = await evalJs(`(() => {
+    const list = document.querySelector('section.pulso ul.pulso-list');
+    const items = [...document.querySelectorAll('section.pulso button.pulso-item')];
+    return {
+      isUl: list?.tagName === 'UL',
+      allInsideLi: items.every(b => b.parentElement?.tagName === 'LI'),
+      noneOverridesRole: items.every(b => b.getAttribute('role') === null),
+      allNativeButtons: items.every(b => b.tagName === 'BUTTON' && b.type === 'button'),
+    };
+  })()`);
+  assert.equal(a11y.isUl, true, 'la lista de Pulso es un <ul> semántico');
+  assert.equal(a11y.allInsideLi, true, 'cada botón vive dentro de un <li>');
+  assert.equal(a11y.noneOverridesRole, true, 'ningún botón sustituye su rol accesible nativo');
+  assert.equal(a11y.allNativeButtons, true, 'todos los elementos interactivos son botones nativos');
+
+  // Enfocar el permiso de Beta y activarlo con Enter (teclado real via CDP Input.dispatchKeyEvent).
+  await evalJs(`document.querySelector('.pulso-item[data-pulso-kind="permission"][data-pulso-session="201"]').focus()`);
+  await cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+  await cdp('Input.dispatchKeyEvent', { type: 'char', text: '\r', unmodifiedText: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
+  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
   await waitFor(`window.__pulsoIpcLog.some(([c, a]) => c === 'session_history' && Number(a.id) === 201)`);
   await waitFor(`document.querySelector('.srow.on .stitle')?.textContent?.trim() === 'Beta Despliegue'`);
 
