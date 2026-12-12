@@ -1,31 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createServer as createViteServer } from 'vite';
-import solid from 'vite-plugin-solid';
-
-const { launch, probe } = await import('../src-tauri/src/browser/runtime.mjs');
-
-function hasChromium(): boolean {
-  try {
-    probe();
-    return true;
-  } catch {
-    return false;
-  }
-}
-
-const VIRTUAL_HTML = '/__brain_ui_test__.html';
-const VIRTUAL_ENTRY = '/__brain_ui_test__.tsx';
-
-const HARNESS_HTML = `<!doctype html>
-<html lang="es">
-  <head><meta charset="utf-8" /><title>Brain UI Mount Harness</title></head>
-  <body>
-    <div id="root" style="width:1000px;height:700px;position:relative"></div>
-    <pre id="test-result">RUNNING</pre>
-    <script type="module" src="${VIRTUAL_ENTRY}"></script>
-  </body>
-</html>`;
+import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './brainUiMontaje.harness.ts';
 
 const HARNESS_TSX = `
 // Monta el componente real Brain.tsx + createApp + RealBackend + appActions con IPC Tauri controlado.
@@ -191,24 +166,46 @@ function findButton(scope: ParentNode, text: string): HTMLButtonElement {
 
 const resultEl = document.getElementById('test-result')!;
 
+const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
+const sendReport = async (outcome: string) => {
+  if (typeof (window as any).__brainReport === 'function') {
+    await (window as any).__brainReport(outcome);
+    return;
+  }
+  resultEl.textContent = outcome;
+  await fetch('/__brain_ui_report__', { method: 'POST', body: outcome }).catch(() => {});
+};
+
 (async () => {
   try {
-    const { render } = await import('solid-js/web');
-    const { appState, appActions } = await import('/src/app/store.ts');
-    const { RealBackend } = await import('/src/next3/data/real.ts');
-    const { createApp } = await import('/src/next3/store.ts');
-    const { Brain } = await import('/src/next3/views/Brain.tsx');
+    reportPhase('entry_started');
+    const [
+      { render },
+      { appState, appActions },
+      { RealBackend },
+      { createApp },
+      { Brain },
+    ] = await Promise.all([
+      import('solid-js/web'),
+      import('/src/app/store.ts'),
+      import('/src/next3/data/real.ts'),
+      import('/src/next3/store.ts'),
+      import('/src/next3/views/Brain.tsx'),
+    ]);
+    reportPhase('imports_done');
 
     const backend = new RealBackend();
     const app = createApp(backend);
     await app.boot();
     await appActions.selectProject('A');
+    reportPhase('boot_done');
 
     const root = document.getElementById('root')!;
     render(() => <Brain app={app} />, root);
 
     await waitUntil(() => !!root.querySelector('.cv-card[data-id="cinf-1"]'), 'cinf-1 montada en DOM');
     await waitUntil(() => !!root.querySelector('.cv-card[data-id="c-tmp"]'), 'c-tmp montada en DOM');
+    reportPhase('mounted');
 
     // --- 1. ACEPTAR: fallo conserva tarjeta y relación; doble clic en vuelo no duplica; reintento confirma una vez ---
     state.decideMode = 'fail';
@@ -317,82 +314,21 @@ const resultEl = document.getElementById('test-result')!;
     assert(Boolean(matchesInStore[0].noteId), 'la tarjeta conservada debe ser la confirmada con noteId');
     assert(!root.querySelector('.cv-card[data-id="c-tmp"]'), 'la provisional obsoleta c-tmp no debe reaparecer en DOM');
 
-    resultEl.textContent = 'PASS';
-    await fetch('/__brain_ui_report__', { method: 'POST', body: 'PASS' }).catch(() => {});
+    reportPhase('cases_done');
+    await sendReport('PASS');
   } catch (err: any) {
     const msg = 'FAIL: ' + (err?.stack || err?.message || String(err));
-    resultEl.textContent = msg;
-    await fetch('/__brain_ui_report__', { method: 'POST', body: msg }).catch(() => {});
+    reportPhase('cases_failed', err?.message || String(err));
+    await sendReport(msg);
   }
 })();
 `;
 
 test('Brain.tsx montado en Chromium real: Aceptar, Descartar, Aprobar y compartir, A->B->A y provisional en cambio de proyecto',
   { skip: !hasChromium(), timeout: 30_000 }, async () => {
-    let report = 'NO_REPORT';
-    let reportResolve!: (v: string) => void;
-    const reportDone = new Promise<string>(r => { reportResolve = r; });
-
-    const server = await createViteServer({
-      configFile: false,
-      root: process.cwd(),
-      logLevel: 'silent',
-      plugins: [
-        solid(),
-        {
-          name: 'brain-ui-mount-harness',
-          configureServer(srv) {
-            srv.middlewares.use((req, res, next) => {
-              if (req.url === VIRTUAL_HTML) {
-                res.setHeader('content-type', 'text/html; charset=utf-8');
-                res.end(HARNESS_HTML);
-                return;
-              }
-              if (req.url === '/__brain_ui_report__' && req.method === 'POST') {
-                let body = '';
-                req.on('data', chunk => { body += chunk; });
-                req.on('end', () => {
-                  report = body;
-                  reportResolve(body);
-                  res.writeHead(200).end('ok');
-                });
-                return;
-              }
-              next();
-            });
-          },
-          resolveId(id) {
-            if (id === VIRTUAL_ENTRY) return VIRTUAL_ENTRY;
-            return null;
-          },
-          load(id) {
-            if (id === VIRTUAL_ENTRY) return HARNESS_TSX;
-            return null;
-          },
-        },
-      ],
-      server: { host: '127.0.0.1', port: 0, strictPort: false, watch: null },
+    const result = await runBrainMountHarness({
+      entrySource: HARNESS_TSX,
+      reportTimeoutMs: 12_000,
     });
-
-    await server.listen();
-    const addr = server.httpServer?.address();
-    assert.ok(addr && typeof addr === 'object');
-    const origin = `http://127.0.0.1:${addr.port}`;
-    const browser = await launch({ origins: [origin] });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + VIRTUAL_HTML } });
-      const outcome = await Promise.race([
-        reportDone,
-        new Promise<string>((_, rej) => {
-          timer = setTimeout(() => rej(new Error('Timeout esperando resultado de Brain.tsx (último: ' + report + ')')), 12_000);
-          timer.unref?.();
-        }),
-      ]);
-      assert.equal(outcome, 'PASS', outcome);
-    } finally {
-      clearTimeout(timer);
-      await browser.close();
-      await server.close();
-    }
+    assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));
   });
