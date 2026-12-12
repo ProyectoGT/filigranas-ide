@@ -2,32 +2,42 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { createServer as createViteServer } from 'vite';
 import solid from 'vite-plugin-solid';
-import { confirmar, paraIniciar, propiedad, propiosEnMarcha, puerto, resumen } from '../src/next3/ui/quickRunCiclo.ts';
+import { confirmar, esPropio, paraIniciar, propiedad, propiosEnMarcha, puerto, resumen, soltar } from '../src/next3/ui/quickRunCiclo.ts';
 
 const svc = (id: string, state: 'stopped' | 'running' | 'exited' | 'failed', extra: Record<string, unknown> = {}) =>
-  ({ id, name: id, command: 'cmd ' + id, port: null, state, pid: state === 'running' ? 1 : null, exitCode: null, logs: null, ...extra }) as any;
+  ({ id, name: id, command: 'cmd ' + id, port: null, state, pid: state === 'running' ? 1 : null, exitCode: null, logs: null, run: state === 'stopped' ? null : 'r-' + id, ...extra }) as any;
+const out = (outcome: string, run: string | null = null) => ({ outcome, run, pid: null }) as any;
 
-test('ciclo: solo se arranca lo parado y solo se controla lo propio', () => {
+test('ciclo: solo se arranca lo parado y solo se controla la ejecución propia', () => {
   const lista = [svc('web', 'stopped'), svc('api', 'running'), svc('job', 'failed')];
   assert.deepEqual(paraIniciar(lista), ['web', 'job']);
-  assert.deepEqual(propiosEnMarcha(lista, ['web']), []);
-  assert.deepEqual(propiosEnMarcha([svc('web', 'running'), svc('api', 'running')], ['web']), ['web']);
-  assert.deepEqual(propiedad(['web'], 'api', 'start'), ['web', 'api']);
-  assert.deepEqual(propiedad(['web', 'api'], 'web', 'stop'), ['api']);
-  assert.deepEqual(propiedad(['web'], 'web', 'restart'), ['web']);
+  assert.deepEqual(propiosEnMarcha(lista, { web: 'r-web' }), []);
+  assert.deepEqual(propiosEnMarcha([svc('web', 'running'), svc('api', 'running')], { web: 'r-web' }), ['web']);
+  // Mismo serviceId, otra ejecución: ya no es propio.
+  assert.deepEqual(propiosEnMarcha([svc('web', 'running', { run: 'otra' })], { web: 'r-web' }), []);
+  assert.equal(esPropio(svc('web', 'running'), { web: 'r-web' }), true);
+  assert.equal(esPropio(svc('web', 'running', { run: null }), { web: 'r-web' }), false);
+  assert.deepEqual(propiedad({ web: 'r1' }, 'api', out('started', 'r2')), { web: 'r1', api: 'r2' });
+  assert.deepEqual(propiedad({ web: 'r1' }, 'web', out('restarted', 'r3')), { web: 'r3' });
+  assert.deepEqual(propiedad({}, 'web', out('already_running', 'ajeno')), {}, 'already_running no da propiedad');
+  assert.deepEqual(propiedad({ web: 'r1', api: 'r2' }, 'web', out('stopped', 'r1')), { api: 'r2' });
+  assert.deepEqual(propiedad({ web: 'r1' }, 'web', out('not_running')), {});
+  assert.deepEqual(propiedad({ web: 'r1' }, 'web', out('removed')), {});
+  assert.deepEqual(soltar({ web: 'r1', api: 'r2' }, 'web'), { api: 'r2' });
 });
 
 test('ciclo: estados diferenciados y confirmación por estado real', () => {
-  const base = { propios: [] as string[], fallos: 0, ocupado: false };
+  const base = { propios: {} as Record<string, string>, fallos: 0, ocupado: false };
   assert.equal(resumen({ ...base, carga: 'cargando', servicios: [] }).estado, 'cargando');
   assert.equal(resumen({ ...base, carga: 'error', servicios: [svc('web', 'running')] }).estado, 'desconocido');
   assert.equal(resumen({ ...base, carga: 'ok', servicios: [] }).estado, 'vacio');
   const ajeno = resumen({ ...base, carga: 'ok', servicios: [svc('api', 'running')] });
   assert.equal(ajeno.estado, 'parado', 'un servicio ya activo no convierte Quick Run en «en marcha»');
   assert.equal(ajeno.ajenos, 1);
-  assert.equal(resumen({ ...base, carga: 'ok', propios: ['web'], servicios: [svc('web', 'running')] }).estado, 'enMarcha');
-  assert.equal(resumen({ ...base, carga: 'ok', propios: ['web'], fallos: 1, servicios: [svc('web', 'running'), svc('api', 'stopped')] }).estado, 'parcial');
-  assert.equal(resumen({ ...base, carga: 'ok', propios: ['web'], servicios: [svc('web', 'failed')] }).estado, 'fallo');
+  assert.equal(resumen({ ...base, carga: 'ok', propios: { web: 'r-web' }, servicios: [svc('web', 'running')] }).estado, 'enMarcha');
+  assert.equal(resumen({ ...base, carga: 'ok', propios: { web: 'viejo' }, servicios: [svc('web', 'running')] }).estado, 'parado', 'otra ejecución del mismo servicio es ajena');
+  assert.equal(resumen({ ...base, carga: 'ok', propios: { web: 'r-web' }, fallos: 1, servicios: [svc('web', 'running'), svc('api', 'stopped')] }).estado, 'parcial');
+  assert.equal(resumen({ ...base, carga: 'ok', propios: { web: 'r-web' }, servicios: [svc('web', 'failed')] }).estado, 'fallo');
   assert.equal(resumen({ ...base, ocupado: true, carga: 'ok', servicios: [] }).estado, 'ocupado');
   assert.equal(confirmar('start', svc('web', 'running')), 'ok');
   assert.equal(confirmar('start', svc('web', 'failed')), 'fallo');
@@ -57,15 +67,18 @@ const HARNESS_HTML = `<!doctype html><html lang="es"><head><meta charset="utf-8"
 const HARNESS_TSX = `
 type D<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 const defer = <T,>(): D<T> => { let resolve!: (v: T) => void; let reject!: (e: unknown) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
-const mk = (id: string, port: number | null, state = 'stopped') => ({ id, name: id, command: 'pnpm dev:' + id, port, state, pid: state === 'running' ? 4242 : null, exitCode: null, logs: null as string | null });
+const mk = (id: string, port: number | null, state = 'stopped') => ({ id, name: id, command: 'pnpm dev:' + id, port, state, pid: state === 'running' ? 4242 : null, exitCode: null, logs: null as string | null, run: state === 'running' ? 'previo-' + id : null as string | null });
+let runs = 0;
+/** Ejecuciones a las que el runtime simulado envió una señal de parada. */
+const killed: string[] = [];
 const db: Record<string, any[]> = {
   A: [mk('a-web', 5173), mk('a-api', 8080, 'running')],
   B: [mk('b-web', 3000), mk('b-api', 4000)],
   C: [],
   D: [mk('d-web', 5174)],
 };
-const calls: { cmd: string; project: string; id?: string; action?: string; form?: any }[] = [];
-const ctl = { hold: null as D<void> | null, holdNext: false, failStart: new Set<string>(), failRestart: new Set<string>(), dieOnStart: new Set<string>(), failList: false, before: null as null | ((a: any) => void) };
+const calls: { cmd: string; project: string; id?: string; action?: string; expectedRun?: string | null; form?: any }[] = [];
+const ctl = { hold: null as D<void> | null, holdNext: false, failStart: new Set<string>(), failRestart: new Set<string>(), dieOnStart: new Set<string>(), failList: false, holdList: null as null | { project: string; gate: D<void> }, before: null as null | ((a: any) => void) };
 let cb = 0;
 (window as any).__TAURI_INTERNALS__ = {
   transformCallback: () => ++cb,
@@ -73,10 +86,14 @@ let cb = 0;
     switch (cmd) {
       case 'services_list': {
         if (ctl.failList) throw new Error('lectura caída');
-        return (db[args.project] ?? []).map(s => ({ ...s, logs: args.logsFor === s.id ? 'log de ' + args.project + '/' + s.id : null }));
+        // La foto se toma al recibir la orden; holdList retrasa solo la respuesta.
+        const foto = (db[args.project] ?? []).map(s => ({ ...s, logs: args.logsFor === s.id ? 'log de ' + args.project + '/' + s.id : null }));
+        const h = ctl.holdList;
+        if (h && h.project === args.project) { ctl.holdList = null; await h.gate.promise; }
+        return foto;
       }
       case 'service_action': {
-        calls.push({ cmd, project: args.project, id: args.id, action: args.action });
+        calls.push({ cmd, project: args.project, id: args.id, action: args.action, expectedRun: args.expectedRun ?? null });
         ctl.before?.(args);
         if (ctl.holdNext) { ctl.holdNext = false; ctl.hold = defer<void>(); }
         if (ctl.hold) await ctl.hold.promise;
@@ -84,11 +101,16 @@ let cb = 0;
         const s = (db[args.project] ?? []).find(x => x.id === args.id);
         if (!s) throw 'Servicio desconocido';
         if (args.action === 'restart' && ctl.failRestart.has(args.id)) throw 'No se pudo reiniciar ' + args.id;
-        // Como services.rs: Start sobre un servicio ya en marcha no hace nada y responde igual.
-        if (args.action === 'start' && s.state === 'running') return null;
-        if (args.action === 'stop') { s.state = 'stopped'; s.pid = null; }
-        else { s.state = ctl.dieOnStart.has(args.id) ? 'failed' : 'running'; s.exitCode = ctl.dieOnStart.has(args.id) ? 1 : null; s.pid = s.state === 'running' ? 5000 + calls.length : null; }
-        return null;
+        // Contrato de services.rs: comprobación de la ejecución esperada antes de cualquier señal.
+        const alive = s.state === 'running';
+        if (args.expectedRun && (args.action === 'stop' || args.action === 'restart') && (!alive || s.run !== args.expectedRun)) throw 'La ejecución cambió.';
+        if (args.action === 'start' && alive) return { outcome: 'already_running', run: s.run, pid: s.pid };
+        if (alive && (args.action === 'stop' || args.action === 'restart')) killed.push(s.run);
+        if (args.action === 'stop') { const run = alive ? s.run : null; s.state = 'stopped'; s.pid = null; return { outcome: alive ? 'stopped' : 'not_running', run, pid: null }; }
+        s.run = 'run-' + ++runs;
+        s.state = ctl.dieOnStart.has(args.id) ? 'failed' : 'running'; s.exitCode = ctl.dieOnStart.has(args.id) ? 1 : null; s.pid = 5000 + calls.length;
+        const pid = s.pid; if (s.state !== 'running') s.pid = null;
+        return { outcome: alive ? 'restarted' : 'started', run: s.run, pid };
       }
       case 'service_save': {
         calls.push({ cmd, project: args.project, form: args.form });
@@ -213,11 +235,49 @@ const actions = (p?: string) => calls.filter(c => c.cmd === 'service_action' && 
     ok(save.project === 'C' && save.form.command === 'pnpm dev' && save.form.port === 5173 && save.form.id === null, 'alta con los datos escritos en C');
     ok(actions().length === n, 'guardar no ejecuta el servicio');
 
+    // 9b. Las paradas en lote envían la ejecución propia esperada.
+    ok(actions('B').filter(c => c.action === 'stop').every(c => !!c.expectedRun), 'stop en lote con expectedRun');
+    ok(actions('A').filter(c => c.action === 'restart').every(c => !!c.expectedRun), 'restart en lote con expectedRun');
+
     // 9. Lectura fallida: estado desconocido, distinto de parado.
     ctl.failList = true;
     (root.querySelector('.qr-pop [aria-label="Actualizar estado"]') as HTMLButtonElement).click();
     await until(() => estado() === 'desconocido', 'estado desconocido si no se puede leer');
     ctl.failList = false;
+
+    // 10. Proyección canónica appState.localServices tras las acciones y frente a lecturas viejas.
+    const canon = (id: string) => appState.localServices.find(s => s.id === id);
+    await appActions.selectProject('B');
+    await until(() => estado() === 'parado', 'B parado otra vez');
+    run().click();
+    await until(() => canon('b-web')?.state === 'running' && canon('b-api')?.state === 'running', 'Browser y Observar ven lo que inició Quick Run');
+    run().click();
+    await until(() => canon('b-web')?.state === 'stopped', 'y lo que detuvo');
+    // A→B→A: una relectura de la primera visita a A no escribe en la segunda.
+    await appActions.selectProject('A');
+    await until(() => estado() !== 'cargando' && !!canon('a-web'), 'A cargado');
+    const gate = defer<void>();
+    ctl.holdList = { project: 'A', gate };
+    const vieja = appActions.refreshLocalServices('A');
+    await wait(20);
+    await appActions.selectProject('B');
+    await appActions.selectProject('A');
+    db.A[1].name = 'api-renombrada';
+    await appActions.refreshLocalServices('A');
+    ok(canon('a-api')?.name === 'api-renombrada', 'lectura vigente aplicada');
+    db.A[1].name = 'a-api';
+    gate.resolve();
+    ok((await vieja) === false && canon('a-api')?.name === 'api-renombrada', 'la lectura de otra carga no sobrescribe la proyección');
+    // Una carga de proyecto más antigua que una relectura posterior tampoco la pisa.
+    const gate2 = defer<void>();
+    ctl.holdList = { project: 'A', gate: gate2 };
+    const carga = appActions.selectProject('A');
+    await wait(20);
+    db.A[1].name = 'api-fresca';
+    ok(await appActions.refreshLocalServices('A'), 'relectura posterior aplicada');
+    gate2.resolve(); await carga;
+    ok(canon('a-api')?.name === 'api-fresca', 'la carga más antigua no pisa la relectura más reciente');
+    db.A[1].name = 'a-api';
 
     out.textContent = 'PASS';
     await fetch('${REPORT}', { method: 'POST', body: 'PASS' }).catch(() => {});
@@ -267,8 +327,7 @@ async function harness(tsx: string, report: string) {
   }
 }
 
-// Reproducción de la revisión de #207: la propiedad por serviceId no distingue ejecuciones.
-// Hoy falla (todo); pasará cuando la propiedad sea por ejecución confirmada.
+// Regresiones de la revisión de #207: la propiedad es por ejecución confirmada (run), no por serviceId.
 const HARNESS_REPRO = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {')) + `
 (async () => {
   const res: Record<string, string> = {};
@@ -293,7 +352,7 @@ const HARNESS_REPRO = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {')
       run().click();
       await until(() => estado() === 'enMarcha', 'a-web iniciado por Quick Run');
       // Otra vista para y vuelve a arrancar a-web: misma id, otra ejecución.
-      db.A[0].pid = 9001;
+      killed.push(db.A[0].run); db.A[0].pid = 9001; db.A[0].run = 'externo-a';
       await actualizar();
       const n = actions('A').length;
       const det = btn(pop()!, 'Detener iniciados');
@@ -307,7 +366,7 @@ const HARNESS_REPRO = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {')
       await appActions.selectProject('B');
       await until(() => estado() === 'parado', 'B parado');
       // Otro actor arranca b-web entre la lectura y la orden: Start responde igual (void).
-      ctl.before = a => { if (a.action === 'start' && a.id === 'b-web') { const s = db.B[0]; s.state = 'running'; s.pid = 7777; } };
+      ctl.before = a => { if (a.action === 'start' && a.id === 'b-web') { const s = db.B[0]; s.state = 'running'; s.pid = 7777; s.run = 'externo-b'; } };
       run().click();
       await until(() => actions('B').length === 2 && estado() !== 'ocupado', 'lote de B');
       ctl.before = null;
@@ -330,11 +389,14 @@ const HARNESS_REPRO = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {')
       await until(() => !!root.querySelector('[data-fallo="d-web"]'), 'fallo de reinicio con reintento');
       ctl.failRestart.delete('d-web');
       // Otro actor reinicia d-web antes del reintento.
-      db.D[0].pid = 9100;
-      const n = actions('D').length;
+      killed.push(db.D[0].run); db.D[0].pid = 9100; db.D[0].run = 'externo-d';
       btn(root.querySelector('[data-fallo="d-web"]')!, 'Reintentar')!.click();
-      await wait(80);
-      ok(actions('D').length === n, 'Reintentar reinicia una ejecución que ya no es de Quick Run');
+      await until(() => estado() !== 'ocupado', 'reintento resuelto');
+      await wait(40);
+      ok(!killed.includes('externo-d') && db.D[0].run === 'externo-d' && db.D[0].pid === 9100, 'Reintentar reinicia una ejecución que ya no es de Quick Run');
+      ok(actions('D').at(-1)!.expectedRun === 'run-' + runs, 'el reintento envía la ejecución que creía propia');
+      ok(!root.querySelector('[data-fallo="d-web"]') && root.querySelector('.qr-note')?.textContent?.includes('Quick Run ya no la controla'), 'el reintento rechazado explica que la ejecución cambió');
+      ok(estado() === 'parado', 'd-web ya no cuenta como propio');
     });
   } catch (e: any) { res.harness = 'FAIL: ' + (e?.message ?? String(e)); }
   await fetch('${REPORT}', { method: 'POST', body: JSON.stringify(res) }).catch(() => {});
@@ -345,7 +407,7 @@ test('revisión #207: la propiedad debe ser por ejecución, no por serviceId', {
   const res = JSON.parse(await harness(HARNESS_REPRO, 'repro')) as Record<string, string>;
   assert.equal(res.harness, undefined, res.harness);
   for (const k of ['reinicioAjeno', 'inicioIdempotente', 'reintentoSinPropiedad'])
-    await t.test(k, { todo: 'pendiente del contrato de ejecución en services.rs' }, () => assert.equal(res[k], 'PASS', res[k]));
+    await t.test(k, () => assert.equal(res[k], 'PASS', res[k]));
 });
 
 test('QuickRun.tsx montado en Chromium: lote, ajenos intactos, doble clic, fallo parcial, A→B→A y cierre del detalle',

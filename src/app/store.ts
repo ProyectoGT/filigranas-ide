@@ -374,6 +374,8 @@ function createInitialState(): AppState {
 
 const [appState, setAppState] = createStore<AppState>(createInitialState());
 const projectLoadGuard = createAsyncLoadGuard();
+/** Lecturas de servicios locales: solo la más reciente puede escribir appState.localServices. */
+let servicesRead = 0;
 const historyLoadGuards = new Map<string, ReturnType<typeof createAsyncLoadGuard>>();
 /** Turno del agente que aún recibe fragmentos, por sesión. */
 const liveTurn = new Map<string, string>();
@@ -1122,6 +1124,7 @@ export const appActions = {
     });
     persistPreferences();
 
+    const svcSeq = ++servicesRead;
     const [
       sessRes,
       gitRes,
@@ -1181,7 +1184,7 @@ export const appActions = {
       if (infRes.ok) setAppState('brainInferences', infRes.data);
       if (brainLinksRes.ok) setAppState('brainLinks', brainLinksRes.data);
       if (filesRes.ok) setAppState('workspaceFiles', filesRes.data);
-      if (svcRes.ok) setAppState('localServices', svcRes.data);
+      if (svcRes.ok && svcSeq === servicesRead) setAppState('localServices', svcRes.data);
       if (dockerRes.ok) {
         setAppState('dockerContainers', [
           ...(dockerRes.data.compose ?? []),
@@ -1310,6 +1313,17 @@ export const appActions = {
     setAppState('activeDiffFile', filePath);
     setAppState('activeDiffTexts', res.data);
     setAppState('corredera', 'diff');
+  },
+
+  /** Relee la proyección canónica de servicios tras una acción. Una lectura de otro proyecto, de otra
+   *  carga (A→B→A) o superada por otra más reciente no escribe nada. */
+  async refreshLocalServices(project: string): Promise<boolean> {
+    const gen = projectLoadGuard.currentGeneration();
+    const seq = ++servicesRead;
+    const res = await safeIpc(() => localServices.list(project, null));
+    if (!res.ok || appState.activeProject !== project || projectLoadGuard.currentGeneration() !== gen || seq !== servicesRead) return false;
+    setAppState('localServices', res.data);
+    return true;
   },
 
   async searchBrain(query: string) {

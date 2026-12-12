@@ -1,6 +1,11 @@
 // Ciclo de Quick Run sin dependencias de interfaz: qué arrancar, qué es propio y qué estado mostrar.
 // Solo se controla en lote lo que este recorrido inició; los servicios ya activos se respetan.
-import type { LocalService, ServiceAction } from '../../ipc';
+import type { LocalService, ServiceAction, ServiceOutcome } from '../../ipc';
+
+/** Propiedad por proyecto: serviceId → run de la ejecución que inició Quick Run. */
+export type QrPropios = Readonly<Record<string, string>>;
+/** Un servicio es propio solo mientras su ejecución leída sea la que inició Quick Run. */
+export const esPropio = (s: LocalService, propios: QrPropios) => !!s.run && propios[s.id] === s.run;
 
 export type QrCarga = 'cargando' | 'ok' | 'error';
 export type QrEstado = 'ocupado' | 'cargando' | 'desconocido' | 'vacio' | 'parado' | 'enMarcha' | 'parcial' | 'fallo';
@@ -18,10 +23,10 @@ export const ETIQUETA: Record<QrEstado, string> = {
   fallo: 'Fallo',
 };
 
-export function resumen(o: { carga: QrCarga; servicios: LocalService[]; propios: readonly string[]; fallos: number; ocupado: boolean }) {
-  const propios = o.servicios.filter(s => o.propios.includes(s.id));
+export function resumen(o: { carga: QrCarga; servicios: LocalService[]; propios: QrPropios; fallos: number; ocupado: boolean }) {
+  const propios = o.servicios.filter(s => esPropio(s, o.propios));
   const enMarcha = propios.filter(s => s.state === 'running');
-  const ajenos = o.servicios.filter(s => s.state === 'running' && !o.propios.includes(s.id));
+  const ajenos = o.servicios.filter(s => s.state === 'running' && !esPropio(s, o.propios));
   const caidos = propios.filter(s => s.state === 'failed').length + o.fallos;
   const estado: QrEstado = o.ocupado ? 'ocupado'
     : o.carga === 'cargando' ? 'cargando'
@@ -35,9 +40,9 @@ export function resumen(o: { carga: QrCarga; servicios: LocalService[]; propios:
 
 /** Arrancar: todo lo configurado que no esté en marcha. Lo que ya corría no se toca ni pasa a ser propio. */
 export const paraIniciar = (servicios: LocalService[]) => servicios.filter(s => s.state !== 'running').map(s => s.id);
-/** Parar o reiniciar en lote: solo lo propio que sigue en marcha. */
-export const propiosEnMarcha = (servicios: LocalService[], propios: readonly string[]) =>
-  servicios.filter(s => s.state === 'running' && propios.includes(s.id)).map(s => s.id);
+/** Parar o reiniciar en lote: solo la ejecución propia que sigue en marcha. */
+export const propiosEnMarcha = (servicios: LocalService[], propios: QrPropios) =>
+  servicios.filter(s => s.state === 'running' && esPropio(s, propios)).map(s => s.id);
 
 /** El efecto se confirma con el estado real leído después de la acción, no con la respuesta de la orden. */
 export function confirmar(action: ServiceAction, s: LocalService | undefined): QrConfirmacion {
@@ -47,11 +52,19 @@ export function confirmar(action: ServiceAction, s: LocalService | undefined): Q
   return s.state === 'failed' || s.state === 'exited' ? 'fallo' : 'desconocido';
 }
 
-/** Propiedad tras una acción aceptada por el runtime: arrancar la adquiere, parar la suelta. */
-export function propiedad(propios: readonly string[], id: string, action: ServiceAction): string[] {
-  const sin = propios.filter(x => x !== id);
-  return action === 'start' || action === 'restart' ? [...sin, id] : sin;
+/** Propiedad según el resultado del runtime: solo started y restarted la adquieren, con su run;
+ *  already_running no la da; parar o eliminar la sueltan. */
+export function propiedad(propios: QrPropios, id: string, r: ServiceOutcome): Record<string, string> {
+  const { [id]: _, ...sin } = propios;
+  if ((r.outcome === 'started' || r.outcome === 'restarted') && r.run) return { ...sin, [id]: r.run };
+  return r.outcome === 'already_running' ? { ...propios } : sin;
 }
+/** Suelta la propiedad cuando el runtime confirma que la ejecución ya es otra. */
+export function soltar(propios: QrPropios, id: string): Record<string, string> {
+  const { [id]: _, ...sin } = propios;
+  return sin;
+}
+export const RUN_CAMBIADO = 'La ejecución cambió.';
 
 export function puerto(texto: string): number | null | undefined {
   const t = texto.trim();

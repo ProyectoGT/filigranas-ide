@@ -3,17 +3,17 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { localServices, type LocalService, type ServiceAction } from '../../ipc';
-import { appState } from '../../app/store';
+import { appActions, appState } from '../../app/store';
 import { Icon } from './Icon';
-import { ETIQUETA, confirmar, estadoServicio, nombreProyecto, paraIniciar, propiedad, propiosEnMarcha, puerto, resumen, type QrCarga, type QrFallo } from './quickRunCiclo';
+import { ETIQUETA, RUN_CAMBIADO, confirmar, esPropio, estadoServicio, nombreProyecto, paraIniciar, propiedad, propiosEnMarcha, puerto, resumen, soltar, type QrCarga, type QrFallo } from './quickRunCiclo';
 import './QuickRun.css';
 
 const VERBO: Record<ServiceAction, string> = { start: 'iniciar', stop: 'detener', restart: 'reiniciar', remove: 'eliminar' };
 const mensaje = (e: unknown) => (e instanceof Error ? e.message : typeof e === 'string' ? e : 'Error desconocido');
 
-// Propiedad y operaciones en vuelo por proyecto: sobreviven a cambiar de proyecto y volver,
-// porque describen procesos reales, no la visita.
-const [propios, setPropios] = createStore<Record<string, string[]>>({});
+// Propiedad (serviceId → run confirmado) y operaciones en vuelo por proyecto: sobreviven a cambiar
+// de proyecto y volver, porque describen ejecuciones reales, no la visita.
+const [propios, setPropios] = createStore<Record<string, Record<string, string>>>({});
 const [enVuelo, setEnVuelo] = createStore<Record<string, string | null>>({});
 
 export function QuickRun() {
@@ -63,29 +63,55 @@ export function QuickRun() {
   }
 
   const ocupado = () => { const p = proyecto(); return !!p && !!enVuelo[p]; };
-  const mios = () => propios[proyecto() ?? ''] ?? [];
+  const mios = () => propios[proyecto() ?? ''] ?? {};
   const r = createMemo(() => resumen({ carga: carga(), servicios: servicios(), propios: mios(), fallos: fallos().length, ocupado: ocupado() }));
 
   async function ejecutar(ids: string[], action: ServiceAction) {
     const v = visita();
     const project = v.project;
     if (!project || enVuelo[project] || !ids.length) return;
-    setEnVuelo(project, action);
-    setAviso('');
     const nombres = new Map(servicios().map(s => [s.id, s.name]));
-    const res = await Promise.allSettled(ids.map(id => localServices.action(project, id, action)));
-    // La propiedad es del proceso real: se registra aunque el usuario ya esté en otra visita.
-    res.forEach((x, i) => { if (x.status === 'fulfilled') setPropios(project, l => propiedad(l ?? [], ids[i], action)); });
-    let lista: LocalService[] | null = null;
-    try { lista = await localServices.list(project, null); } catch { lista = null; }
+    const nombre = (id: string) => nombres.get(id) ?? id;
+    // Parar y reiniciar (también desde Reintentar) exigen la ejecución propia leída y la envían
+    // como expectedRun: el runtime la comprueba bajo bloqueo y rechaza si ya es otra.
+    const controla = action === 'stop' || action === 'restart';
+    const ajenas: string[] = [];
+    const objetivos = ids.flatMap(id => {
+      if (!controla) return [{ id, run: null as string | null }];
+      const s = servicios().find(x => x.id === id);
+      if (s && s.state === 'running' && esPropio(s, mios())) return [{ id, run: s.run }];
+      ajenas.push(id);
+      return [];
+    });
+    if (ajenas.length) {
+      setPropios(project, l => ajenas.reduce(soltar, l ?? {}));
+      setFallos(l => l.filter(f => !ajenas.includes(f.id)));
+    }
+    const avisos = ajenas.map(id => `${nombre(id)} ya no es una ejecución iniciada por Quick Run; no se toca.`);
+    setAviso(avisos.join(' '));
+    if (!objetivos.length) { setAbierto(true); return; }
+    setEnVuelo(project, action);
+    const res = await Promise.allSettled(objetivos.map(o => localServices.action(project, o.id, action, o.run)));
+    // La propiedad es de la ejecución real: se registra aunque el usuario ya esté en otra visita.
+    res.forEach((x, i) => {
+      const id = objetivos[i].id;
+      if (x.status === 'fulfilled') setPropios(project, l => propiedad(l ?? {}, id, x.value));
+      else if (mensaje(x.reason) === RUN_CAMBIADO) setPropios(project, l => soltar(l ?? {}, id));
+    });
+    const [lista] = await Promise.all([localServices.list(project, null).catch(() => null), appActions.refreshLocalServices(project)]);
     setEnVuelo(project, null);
     if (!vigente(v)) { if (project === proyecto()) void cargar(); return; }
     lectura++;
     const nuevos: QrFallo[] = [];
     res.forEach((x, i) => {
-      const id = ids[i];
-      const base = { id, nombre: nombres.get(id) ?? id, action };
-      if (x.status === 'rejected') { nuevos.push({ ...base, mensaje: mensaje(x.reason) }); return; }
+      const id = objetivos[i].id;
+      const base = { id, nombre: nombre(id), action };
+      if (x.status === 'rejected') {
+        if (mensaje(x.reason) === RUN_CAMBIADO) avisos.push(`Otra vista cambió la ejecución de ${nombre(id)}; Quick Run ya no la controla.`);
+        else nuevos.push({ ...base, mensaje: mensaje(x.reason) });
+        return;
+      }
+      if (x.value.outcome === 'already_running') { avisos.push(`${nombre(id)} ya estaba en marcha por otra vía; no se toma como propio.`); return; }
       if (!lista) return;
       const s = lista.find(y => y.id === id);
       const c = confirmar(action, s);
@@ -93,8 +119,9 @@ export function QuickRun() {
       else if (c === 'desconocido') nuevos.push({ ...base, mensaje: 'El estado leído no confirma el efecto' });
     });
     setFallos(l => [...l.filter(f => !ids.includes(f.id)), ...nuevos]);
+    setAviso(avisos.join(' '));
     if (lista) { setServicios(lista); setCarga('ok'); } else setCarga('error');
-    if (nuevos.length) setAbierto(true);
+    if (nuevos.length || avisos.length) setAbierto(true);
     // Una sola relectura para ver un arranque que muere al instante; sin sondeo continuo.
     if (action !== 'stop' && action !== 'remove') { clearTimeout(recheck); recheck = setTimeout(() => { if (vigente(v)) void cargar(); }, 900); }
   }
@@ -135,7 +162,7 @@ export function QuickRun() {
       setEnVuelo(project, null);
       if (!vigente(v)) return;
       setForm({ nombre: '', comando: '', puerto: '', error: '' });
-      await cargar();
+      await Promise.all([cargar(), appActions.refreshLocalServices(project)]);
     } catch (err) {
       setEnVuelo(project, null);
       if (vigente(v)) setForm('error', mensaje(err));
@@ -182,7 +209,7 @@ export function QuickRun() {
             )}</For>
             <ul class="qr-list">
               <For each={servicios()}>{s => {
-                const mio = () => mios().includes(s.id);
+                const mio = () => esPropio(s, mios());
                 return (
                   <li data-servicio={s.id} data-estado={s.state}>
                     <div class="qr-row">
