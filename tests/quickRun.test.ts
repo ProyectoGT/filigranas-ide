@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { createServer as createViteServer } from 'vite';
-import solid from 'vite-plugin-solid';
+import { hasChromium, page, REPORT, runHarness } from './quickRun.harness.ts';
 import { confirmar, esPropio, paraIniciar, propiedad, propiosEnMarcha, puerto, resumen, soltar } from '../src/next3/ui/quickRunCiclo.ts';
 
 const svc = (id: string, state: 'stopped' | 'running' | 'exited' | 'failed', extra: Record<string, unknown> = {}) =>
@@ -50,18 +49,6 @@ test('ciclo: estados diferenciados y confirmación por estado real', () => {
   assert.equal(puerto('70000'), undefined);
   assert.equal(puerto('3.5'), undefined);
 });
-
-const { launch, probe } = await import('../src-tauri/src/browser/runtime.mjs');
-function hasChromium(): boolean {
-  try { probe(); return true; } catch { return false; }
-}
-
-const VIRTUAL_HTML = '/__quick_run_test__.html';
-const VIRTUAL_ENTRY = '/__quick_run_test__.tsx';
-const REPORT = '/__quick_run_report__';
-const HARNESS_HTML = `<!doctype html><html lang="es"><head><meta charset="utf-8" /><title>Quick Run</title></head>
-<body><div class="top"><div id="root" style="position:relative;width:600px;margin-left:400px"></div></div><pre id="test-result">RUNNING</pre>
-<script type="module" src="${VIRTUAL_ENTRY}"></script></body></html>`;
 
 // Monta el QuickRun.tsx real con appActions reales y el IPC de Tauri controlado: dos proyectos con web y API.
 const HARNESS_TSX = `
@@ -297,42 +284,12 @@ const actions = (p?: string) => calls.filter(c => c.cmd === 'service_action' && 
 })();
 `;
 
-async function harness(tsx: string, report: string) {
-  const html = HARNESS_HTML.replace(VIRTUAL_ENTRY, VIRTUAL_ENTRY + '?' + report);
-  let resolveReport!: (v: string) => void;
-  const done = new Promise<string>(r => { resolveReport = r; });
-  const server = await createViteServer({
-    configFile: false, root: process.cwd(), logLevel: 'silent',
-    plugins: [solid(), {
-      name: 'quick-run-harness-' + report,
-      configureServer(srv) {
-        srv.middlewares.use((req, res, next) => {
-          if (req.url === VIRTUAL_HTML) { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(html); return; }
-          if (req.url === REPORT && req.method === 'POST') {
-            let body = ''; req.on('data', c => { body += c; }); req.on('end', () => { resolveReport(body); res.writeHead(200).end('ok'); }); return;
-          }
-          next();
-        });
-      },
-      resolveId: id => (id.startsWith(VIRTUAL_ENTRY) ? VIRTUAL_ENTRY : null),
-      load: id => (id === VIRTUAL_ENTRY ? tsx : null),
-    }],
-    server: { host: '127.0.0.1', port: 0, strictPort: false, watch: null },
+async function harness(tsx: string, name: string) {
+  const { report } = await runHarness({
+    pages: { '/q.html': page('/q.tsx', '<div class="top"><div id="root" style="position:relative;width:600px;margin-left:400px"></div></div>') },
+    modules: { '/q.tsx': tsx }, start: '/q.html',
   });
-  await server.listen();
-  const addr = server.httpServer?.address();
-  assert.ok(addr && typeof addr === 'object');
-  const origin = `http://127.0.0.1:${addr.port}`;
-  const browser = await launch({ origins: [origin] });
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  try {
-    await browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + VIRTUAL_HTML } });
-    return await Promise.race([done, new Promise<string>((_, rej) => { timer = setTimeout(() => rej(new Error('Timeout esperando QuickRun.tsx')), 15_000); timer.unref?.(); })]);
-  } finally {
-    clearTimeout(timer);
-    await browser.close();
-    await server.close();
-  }
+  return report;
 }
 
 // Regresiones de la revisión de #207: la propiedad es por ejecución confirmada (run), no por serviceId.
