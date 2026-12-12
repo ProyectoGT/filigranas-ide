@@ -1,0 +1,318 @@
+<!DOCTYPE html>
+<!-- Arnés de medición del terminal ACTUAL de Filigranas (RF-16 · CA-10 · DEC-01).
+     Renderer real: el mismo build @xterm/xterm 6.0.0 + addon-fit 0.11.0 y la misma
+     fuente embebida (src/styles/fonts.css) que usa `src/next3/ui/terminals.ts`.
+     Transporte controlado y etiquetado: este arnés inyecta los bytes directamente
+     (fase «directo») o a través de un PTY real del anfitrión vía el relé HTTP local
+     (fase «vivo»), en lugar del canal IPC de Tauri. No sustituye al emulador.
+     Óptico: node terminal-medir.mjs (arranca relé + Chrome headless y recoge
+     window.__resultado + captura). -->
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<title>arnez-terminal</title>
+<link rel="stylesheet" href="../../node_modules/@xterm/xterm/css/xterm.css">
+<link rel="stylesheet" href="../../src/styles/fonts.css">
+<script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
+<script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+<style>
+  html,body{margin:0;background:#f4f0e8;font:12px/1.4 sans-serif}
+  #zona{width:620px;height:340px;padding:6px;background:#fff;border:1px solid #ccc}
+  .tt-xterm{width:100%;height:100%}
+  #estado{padding:4px 8px;color:#555}
+</style>
+</head>
+<body>
+<div id="zona"><div id="host" class="tt-xterm"></div></div>
+<div id="estado">arnez v4.1</div>
+<script>
+/* global Terminal, FitAddon */
+const q = new URLSearchParams(location.search);
+const RELE = q.get('rele');
+const REPO = q.get('repo') || '../..';
+const ESC = '\x1b';
+const log = [];
+const resultado = { arnez: 'terminal-protocolos-v41', fases: {} };
+const esc = s => s.replace(/[^\x20-\x7e]/g, m => '\\x' + m.charCodeAt(0).toString(16).padStart(2, '0'));
+
+function apunte(msg) { log.push(msg); document.getElementById('estado').textContent = msg; }
+function espera(ms) { return new Promise(r => setTimeout(r, ms)); }
+const b64de = s => { const b = atob(s); let o = ''; for (let i = 0; i < b.length; i++) o += String.fromCharCode(b.charCodeAt(i) & 0xff); return o; };
+
+/* --- relay ------------------------------------------------------- */
+async function relePost(ruta, json) {
+  const r = await fetch(`${RELE}${ruta}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(json || {}) });
+  return r.json();
+}
+async function relePoll() {
+  const j = await (await fetch(`${RELE}/poll`)).json();
+  return (j.datos || []).map(b64de).join('');
+}
+
+/* --- terminal idéntico al de la app ------------------------------- */
+const host = document.getElementById('host');
+const cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+let term, fit;
+try {
+  term = new Terminal({
+    fontFamily: 'Geist Mono, ui-monospace, Menlo, monospace', fontSize: 12.5, cursorBlink: true,
+    theme: { background: '#00000000', foreground: cssVar('--ink') || '#1c1b19', cursor: cssVar('--acc') || '#3d43b8', selectionBackground: cssVar('--tint') || '#ebe7df' },
+    allowTransparency: true,
+  });
+  fit = new (window.FitAddon && window.FitAddon.FitAddon ? window.FitAddon.FitAddon : window.FitAddon)();
+  term.loadAddon(fit);
+  term.open(host);
+  fit.fit();
+} catch (e) {
+  window.__resultado = JSON.stringify({ errorTop: String(e && e.stack || e) });
+  document.title = 'ERROR-TOPE';
+  throw e;
+}
+term.write(`\r\narnés v4.1 · ${term.cols}x${term.rows}\r\n`);
+
+/* respuestas que genera el emulador (mismo canal que la app: onData → pty_write) */
+const onData = [];
+term.onData(d => onData.push(d));
+
+function escribe(datos) { return new Promise(r => term.write(datos, r)); }
+async function manda(f, nombre, bytes, esperaMs = 1000) {
+  onData.length = 0;
+  await escribe(bytes);
+  const t0 = Date.now();
+  while (Date.now() - t0 < esperaMs) {
+    if (onData.length) { await espera(180); break; }
+    await espera(50);
+  }
+  f[nombre] = { enviado: esc(bytes), respuesta: onData.length ? onData.map(esc).join('') : null };
+}
+function lineaTexto(y) {
+  const l = term.buffer.active.getLine(y); let s = '';
+  if (!l) return s;
+  for (let x = 0; x < term.cols; x++) { const c = l.getCell(x); if (!c) break; s += c.getChars() || (c.getWidth() === 0 ? '' : ' '); }
+  return s;
+}
+function celdas(y, n) {
+  const l = term.buffer.active.getLine(y); const out = [];
+  for (let x = 0; x < n; x++) { const c = l && l.getCell(x); out.push(c ? { chars: c.getChars(), ancho: c.getWidth(), bgRGB: c.isBgRGB(), bg: c.isBgRGB() ? (c.getBgColor() & 0xffffff) : null } : null); }
+  return out;
+}
+function pantalla() { const s = []; for (let y = 0; y < term.rows; y++) s.push(lineaTexto(y)); return s; }
+function inventarioDOM() {
+  return {
+    filasDiv: host.querySelectorAll('.xterm-rows div').length,
+    spans: host.querySelectorAll('.xterm-rows span').length,
+    lienzos: [...host.querySelectorAll('canvas')].map(c => ({ w: c.width, h: c.height, clases: c.className || '' })),
+    imgs: host.querySelectorAll('img').length,
+  };
+}
+
+/* imagen kitty 8x8 magenta en RGBA, base64 */
+const magenta = new Uint8Array(8 * 8 * 4);
+for (let i = 0; i < magenta.length; i += 4) { magenta[i] = 255; magenta[i + 3] = 255; }
+let KITTY_B64 = ''; for (let i = 0; i < magenta.length; i++) KITTY_B64 += String.fromCharCode(magenta[i]);
+KITTY_B64 = btoa(KITTY_B64);
+
+/* ================================================================= */
+async function faseRenderer() {
+  try { await document.fonts.load('12.5px "Geist Mono"'); await document.fonts.load('12.5px Menlo'); } catch { }
+  let webgl = null;
+  try {
+    const c = document.createElement('canvas');
+    const gl = c.getContext('webgl2') || c.getContext('webgl');
+    if (gl) {
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      webgl = { version: gl.getParameter(gl.VERSION), renderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null };
+    } else webgl = { version: null, renderer: null, error: 'sin contexto' };
+  } catch (e) { webgl = { error: String(e) }; }
+  const fuentes = [];
+  try { document.fonts.forEach(f => fuentes.push(`${f.family}:${f.status}`)); } catch { }
+  /* ¿contiene la fuente embebida los puntos de código PUA de Nerd Fonts?
+     Si el raster de '\ue0b0' con 'Geist Mono' es idéntico al de la fuente por
+     defecto del canvas (serif), el glifo vino de la reserva del sistema, no de
+     Geist Mono: la fuente embebida no lo tiene. El control 'A' debe diferir. */
+  function raster(texto, fuente) {
+    const c = document.createElement('canvas'); c.width = 24; c.height = 24;
+    const g = c.getContext('2d', { willReadFrequently: true });
+    g.font = `16px ${fuente}`; g.textBaseline = 'top'; g.fillText(texto, 2, 2);
+    return g.getImageData(0, 0, 24, 24).data.join(',');
+  }
+  let pua;
+  try {
+    const puaDeReserva = raster('\ue0b0', '"Geist Mono"') === raster('\ue0b0', 'serif');
+    const controlDifiere = raster('A', '"Geist Mono"') !== raster('A', 'serif');
+    pua = {
+      e0b0_igual_a_reserva_serif: puaDeReserva,
+      control_A_difiere: controlDifiere,
+      veredicto: puaDeReserva && controlDifiere ? 'Geist Mono embebida no cubre U+E0B0; el glifo visible es la reserva del sistema' : 'indeterminado',
+    };
+  } catch (e) { pua = { error: String(e) }; }
+  resultado.fases.renderer = {
+    userAgent: navigator.userAgent,
+    devicePixelRatio: devicePixelRatio,
+    dom: inventarioDOM(),
+    webglEntorno: webgl, // condición del navegador del arnés, no el renderer del terminal
+    geistMonoCargada: document.fonts.check('12.5px "Geist Mono"'),
+    fuentes: fuentes,
+    nerdFontPua: pua,
+  };
+}
+
+/* ================================================================= */
+async function faseDirecto() {
+  const f = {};
+
+  /* consultas que una herramienta real negocia antes de usar un protocolo */
+  await manda(f, 'cpr', `${ESC}[6n`);
+  await manda(f, 'da1', `${ESC}[c`);
+  await manda(f, 'da2', `${ESC}[>c`);
+  await manda(f, 'xtsmgraphics_sixel', `${ESC}[?2;1;0S`);
+  await manda(f, 'decrqm_2026', `${ESC}[?2026$p`);
+  await manda(f, 'csi_18t_celdas', `${ESC}[18t`);
+  await manda(f, 'csi_14t_pixeles', `${ESC}[14t`);
+
+  /* Kitty Graphics: consulta de soporte y transmisión de imagen con q=1 */
+  await escribe(`${ESC}[2J${ESC}[H`);
+  await manda(f, 'kitty_query', `${ESC}_Gi=31,q=1,a=T,t=d,f=24,s=1,v=1,m=1;AAAA${ESC}\\`);
+  f.kitty_query_pantalla = pantalla().filter(s => s.trim()).slice(0, 2);
+  await escribe(`${ESC}[2J${ESC}[H`);
+  await manda(f, 'kitty_imagen', `${ESC}_Gf=24,s=8,v=8,i=33,q=1,a=T;${KITTY_B64}${ESC}\\`);
+  f.kitty_imagen_pantalla = pantalla().filter(s => s.trim()).slice(0, 2);
+  f.kitty_dom = inventarioDOM();
+  await escribe(`${ESC}[2J${ESC}[H`);
+
+  /* Sixel: imagen real 8x8 (dos bandas de 6 filas) */
+  await manda(f, 'sixel_imagen', `${ESC}Pq"1;1;8;8#0;2;100;0;100#0!8~-!8~${ESC}\\`);
+  f.sixel_pantalla = pantalla().filter(s => s.trim()).slice(0, 2);
+  f.sixel_dom = inventarioDOM();
+  await escribe(`${ESC}[2J${ESC}[H`);
+
+  /* true color 24 bits + 256 colores de contraste */
+  await escribe(`RGB:\r\n${ESC}[48;2;255;0;255m    ${ESC}[48;2;10;20;30m    ${ESC}[48;2;0;255;0m    ${ESC}[0m 24 bits\r\n${ESC}[48;5;201m      ${ESC}[0m 256 (201)\r\n`);
+  await espera(150);
+  f.truecolor_celdas = { fila1: celdas(1, 14), fila2_256: celdas(2, 8) };
+  const div = host.querySelectorAll('.xterm-rows div')[1];
+  const span = div && div.querySelector('span');
+  f.truecolor_dom = span ? (span.style.backgroundColor || getComputedStyle(span).backgroundColor) : null;
+
+  /* unicode / ancho de celda / nerd fonts (PUA) */
+  await escribe(`${ESC}[2J${ESC}[H`);
+  f.unicode = [];
+  for (const [nombre, s] of [['ascii_x', 'x'], ['latin_enhe', 'ñ'], ['cjk', '你'], ['emoji', '👍'], ['zwj_familia', '👨‍👩‍👧‍👦'], ['combining', 'e\u0301'], ['pua_powerline', '\ue0b0'], ['nerd_md', '󰊙']]) {
+    await escribe(`${ESC}[G`);
+    const cy = term.buffer.active.cursorY;
+    const cx0 = term.buffer.active.cursorX;
+    await escribe(s);
+    const cx1 = term.buffer.active.cursorX;
+    f.unicode.push({ nombre, ancho: cx1 - cx0, celdas: celdas(cy, Math.max(3, cx1 - cx0 + 1)) });
+    await escribe(' ·');
+  }
+
+  /* pantalla alternativa y vuelta */
+  await escribe(`${ESC}c${ESC}[2J${ESC}[H`);
+  await escribe('PLANO');
+  await escribe(`${ESC}[?1049h`);
+  const altTipo = term.buffer.active.type;
+  await escribe(`${ESC}[2J${ESC}[H${ESC}[1;1H╔═ TUI ╗`);
+  const alt = { tipo: altTipo, en: pantalla().map(s => s.trim()).filter(Boolean).slice(0, 1) };
+  await escribe(`${ESC}[?1049l`);
+  f.pantalla_alternativa = { ...alt, tras_salir_primera_fila: lineaTexto(0).trim() };
+
+  /* reflow al redimensionar (buffer principal) */
+  await escribe(`${ESC}c${ESC}[2J${ESC}[H`);
+  await escribe('A'.repeat(80) + '\r\n' + 'B'.repeat(40));
+  const cols0 = term.cols, filas0 = term.rows;
+  term.resize(40, 10); await espera(150);
+  f.reflow = {
+    cols0, filas0, cols1: term.cols, filas1: term.rows,
+    largos: [lineaTexto(0).length, lineaTexto(1).length, lineaTexto(2).length],
+    fila2_ini: lineaTexto(2).slice(0, 5),
+  };
+  term.resize(cols0, filas0); await espera(150);
+  await escribe(`${ESC}c`);
+
+  f.dom_final = inventarioDOM();
+  resultado.fases.directo = f;
+}
+
+/* ================================================================= */
+async function faseVivo() {
+  const f = { transporte: 'PTY real macOS vía relé HTTP (etiqueta: sustituye IPC de Tauri)' };
+  let flujo = '';
+  term.onData(d => { let b = ''; for (let i = 0; i < d.length; i++) b += String.fromCharCode(d.charCodeAt(i) & 0xff); void relePost('/write', { b64: btoa(b) }); });
+  /* como la app (terminalHost: ev.data → term.write): el flujo del PTY se pinta y también se parsea */
+  const bombea = (async () => { for (;;) { const trozo = await relePoll(); flujo += trozo; if (trozo) term.write(trozo); await espera(30); } })();
+  async function esperaMarca(re, ms) {
+    const t0 = Date.now();
+    while (Date.now() - t0 < ms) {
+      const m = flujo.match(re);
+      if (m) return m;
+      await espera(60);
+    }
+    return null;
+  }
+
+  /* 1) sonda de negociación dentro del PTY real */
+  await relePost('/spawn', { cols: term.cols, rows: term.rows, argv: ['python3', `${REPO}/scripts/validacion-v41/terminal-sonda.py`] });
+  const sonda = await esperaMarca(/SONDA (\{[^\n\r]*\})/, 30000);
+  f.sonda = null;
+  if (sonda) { try { f.sonda = JSON.parse(sonda[1]); } catch { f.sonda_json = sonda[1]; } }
+  await relePost('/kill');
+
+  /* 2) TUI real (ncurses) con redibujo por SIGWINCH a través del PTY */
+  flujo = '';
+  await relePost('/spawn', { cols: term.cols, rows: term.rows, argv: ['python3', `${REPO}/scripts/validacion-v41/terminal-tui.py`] });
+  const listo = await esperaMarca(/TUI-LISTO (\d+)x(\d+)/, 20000);
+  await espera(250);
+  f.tui_listo = listo ? { cols: Number(listo[1]), rows: Number(listo[2]) } : null;
+  f.tui_en_listo = {
+    tipo: term.buffer.active.type,
+    fila0: lineaTexto(0).slice(0, 14),
+    borde: ['─', '│', '╔', '┌'].some(c => lineaTexto(0).includes(c) || lineaTexto(Math.min(1, term.rows - 1)).includes(c)),
+  };
+  /* lo que hace la app al redimensionar: term.resize (fit) y luego pty.resize */
+  term.resize(46, 14);
+  await relePost('/resize', { cols: 46, rows: 14 });
+  const redim = await esperaMarca(/TUI-REDIM (\d+)x(\d+)/, 15000);
+  await espera(250);
+  f.tui_redim = redim ? { cols: Number(redim[1]), rows: Number(redim[2]) } : null;
+  f.tui_tras_redim = { colsTerm: term.cols, rowsTerm: term.rows, fila0: lineaTexto(0).slice(0, 14) };
+  f.tui_fin = !!(await esperaMarca(/TUI-FIN/, 8000));
+  await relePost('/kill');
+  resultado.fases.vivo = f;
+}
+
+/* ---- muro final para la captura ---------------------------------- */
+function muro() {
+  term.write(`${ESC}[2J${ESC}[H`);
+  term.write('RF-16 · muro de evidencia del terminal actual\r\n');
+  term.write(`${ESC}[48;2;255;0;255m magenta ${ESC}[48;2;10;20;30m oscuro ${ESC}[48;2;34;139;34m verde ${ESC}[48;5;201m 256 ${ESC}[0m · color 24 bits y paleta\r\n`);
+  term.write(`kitty 8x8 → ${ESC}_Gf=24,s=8,v=8,a=T;${KITTY_B64}${ESC}\\ (nada arriba = sin soporte)\r\n`);
+  term.write(`sixel 8x8 → ${ESC}Pq"1;1;8;8#0;2;100;0;100#0!8~-!8~${ESC}\\ (nada arriba = sin soporte)\r\n`);
+  term.write('PUA nerd: \ue0b0 \ue0b2 󰊙 · CJK: 你好 · emoji: 👍 👨‍👩‍👧‍👦\r\n');
+  term.write('borde TUI: ╔═╗║╚╝─│ (ncurses por PTY)\r\n');
+}
+
+/* ================================================================= */
+(async () => {
+  try {
+    apunte('fase renderer');
+    await faseRenderer();
+    apunte('fase directo');
+    await faseDirecto();
+    apunte('fase vivo (PTY real)');
+    await faseVivo();
+    apunte('muro');
+    muro();
+    resultado.log = log;
+    window.__resultado = JSON.stringify(resultado);
+    document.title = 'LISTO';
+  } catch (e) {
+    resultado.log = log;
+    resultado.error = String(e && e.stack || e);
+    window.__resultado = JSON.stringify(resultado);
+    document.title = 'ERROR';
+  }
+})();
+</script>
+</body>
+</html>

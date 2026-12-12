@@ -1574,6 +1574,70 @@ export const githubPr = {
     invoke<Record<string, unknown>>('pr_merge_number', { project, number, method, proof }),
 };
 
+// Consulta de solo lectura de issues del repositorio del proyecto (LAR-07, Refs #173 #170).
+// `id` es el Node ID textual de GraphQL (p. ej. `I_kwDO…`), no un databaseId;
+// `canonical` observa el nombre real del repositorio cuando `origin` es un alias.
+export type IssueSummary = {
+  id: string;
+  number: number;
+  title: string;
+  state: string;
+  stateReason: string | null;
+  url: string;
+  author: string | null;
+  labels: string[];
+  createdAt: string;
+  updatedAt: string;
+  closedAt: string | null;
+  commentsCount: number;
+};
+export type IssueDetail = {
+  id: string;
+  number: number;
+  title: string;
+  state: string;
+  stateReason: string | null;
+  url: string;
+  author: string | null;
+  body: string | null;
+  labels: string[];
+  milestone: string | null;
+  commentsCount: number;
+  createdAt: string;
+  updatedAt: string;
+  closedAt: string | null;
+};
+export type RepoIssues = {
+  project: string;
+  repository: string | null;
+  owner: string | null;
+  repo: string | null;
+  canonical: string | null;
+  authenticated: boolean | null;
+  stateFilter: string;
+  limit: number;
+  limitReached: boolean;
+  error: string | null;
+  errorKind: string | null;
+  fetchedAt: number;
+  issues: IssueSummary[];
+};
+export type RepoIssue = {
+  project: string;
+  repository: string;
+  owner: string;
+  repo: string;
+  canonical: string | null;
+  issue: IssueDetail;
+  fetchedAt: number;
+};
+
+export const githubIssues = {
+  listRepo: (project: string, state?: string, limit?: number) =>
+    invoke<RepoIssues>('issues_list_repo', { project, state, limit }),
+  detail: (project: string, number: number) => invoke<RepoIssue>('issues_detail', { project, number }),
+};
+
 // Política de automatización (F3) y limpieza post-merge segura (F4).
 export type AutomationPolicy = {
   mode: 'manual' | 'assisted' | 'auto';

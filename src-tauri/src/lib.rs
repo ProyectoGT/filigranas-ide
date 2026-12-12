@@ -33,7 +33,7 @@ mod diag;
 mod delegate;
 mod routing;
 mod delivery;
-pub(crate) use delivery::{delivery_auto, github, github_login, github_pr, health, larry, post_merge, pr};
+pub(crate) use delivery::{delivery_auto, github, github_issues, github_login, github_pr, health, larry, post_merge, pr};
 mod coolify;
 mod coolify_api;
 mod engineering;
@@ -645,6 +645,8 @@ pub fn run() {
             github_pr::pr_check_log,
             github_pr::pr_review_merge_number,
             github_pr::pr_merge_number,
+            github_issues::issues_list_repo,
+            github_issues::issues_detail,
             delivery_auto::delivery_auto_status,
             delivery_auto::delivery_policy_save,
             delivery_auto::delivery_request_autofix,
