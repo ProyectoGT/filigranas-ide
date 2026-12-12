@@ -59,8 +59,15 @@ export const baseOf = (path: string) => disk.get(path) ?? '';
 
 export function edited(path: string, text: string) { live.set(path, text); track(path); }
 
-/** Tras guardar en disco: la base pasa a ser lo guardado y se retira el borrador. */
-export function saved(path: string, text: string) { disk.set(path, text); observed.set(path, text); live.set(path, text); markClean(path); dropDrafts(store, [path]); }
+/** Tras guardar en disco: la base pasa a ser lo guardado. El borrador solo se retira si el
+ * buffer no siguió editándose mientras el guardado estaba en vuelo; lo tecleado durante la
+ * espera queda sucio sobre la base nueva, como hace `saveAll` al cerrar. */
+export function saved(path: string, text: string) {
+  disk.set(path, text); observed.set(path, text);
+  const liveNow = live.get(path);
+  if (liveNow === undefined || liveNow === text) { markClean(path); dropDrafts(store, [path]); return; }
+  schedulePersist();
+}
 
 /** Descarta el borrador y vuelve al contenido del disco. */
 export function discard(path: string) {
