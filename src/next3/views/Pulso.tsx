@@ -26,6 +26,7 @@ export function Pulso(p: { app: App }) {
       kind: x.kind,
       title: x.title,
       detail: x.detail,
+      requestId: x.requestId,
       hasCustomOpen: typeof (x as { open?: unknown }).open === 'function',
     }));
 
@@ -204,43 +205,45 @@ export function Pulso(p: { app: App }) {
       </div>
 
       <Show when={visibleRequests().length > 0 || visibleActivity().length > 0}>
-        <div class="pulso-list" role="list" aria-label="Actividad y solicitudes de Pulso">
+        <ul class="pulso-list" aria-label="Actividad y solicitudes de Pulso">
           <For each={visibleRequests()}>{item => (
-            <button
-              type="button"
-              role="listitem"
-              class="pulso-item"
-              data-pulso-kind={item.kind}
-              data-pulso-project={item.projectId}
-              data-pulso-session={item.sessionId ?? ''}
-              title={`${item.projectName} · ${item.kindLabel}: ${item.title}${item.detail ? ` (${item.detail})` : ''}`}
-              aria-label={`${item.projectName}, ${item.kindLabel}: ${item.title}`}
-              onClick={() => openRequest(item)}
-            >
-              <span class={`pulso-dot ${item.tone}`} aria-hidden="true" />
-              <span class="pulso-item-text">{item.projectName} · {item.title}</span>
-              <span class={`pulso-item-kind ${item.tone}`}>{item.kindLabel}</span>
-            </button>
+            <li class="pulso-li">
+              <button
+                type="button"
+                class="pulso-item"
+                data-pulso-kind={item.kind}
+                data-pulso-project={item.projectId}
+                data-pulso-session={item.sessionId ?? ''}
+                title={`${item.projectName} · ${item.kindLabel}: ${item.title}${item.detail ? ` (${item.detail})` : ''}`}
+                aria-label={`${item.projectName}, ${item.kindLabel}: ${item.title}`}
+                onClick={() => openRequest(item)}
+              >
+                <span class={`pulso-dot ${item.tone}`} aria-hidden="true" />
+                <span class="pulso-item-text">{item.projectName} · {item.title}</span>
+                <span class={`pulso-item-kind ${item.tone}`}>{item.kindLabel}</span>
+              </button>
+            </li>
           )}</For>
 
           <For each={visibleActivity()}>{item => (
-            <button
-              type="button"
-              role="listitem"
-              class="pulso-item"
-              data-pulso-kind="running"
-              data-pulso-project={item.projectId}
-              data-pulso-session={item.sessionId}
-              title={`${item.projectName} · En ejecución: ${item.title}`}
-              aria-label={`${item.projectName}, En ejecución: ${item.title}`}
-              onClick={() => openActivity(item)}
-            >
-              <span class="pulso-dot running" aria-hidden="true" />
-              <span class="pulso-item-text">{item.projectName} · {item.title}</span>
-              <span class="pulso-item-kind running">Ejecutando</span>
-            </button>
+            <li class="pulso-li">
+              <button
+                type="button"
+                class="pulso-item"
+                data-pulso-kind="running"
+                data-pulso-project={item.projectId}
+                data-pulso-session={item.sessionId}
+                title={`${item.projectName} · En ejecución: ${item.title}`}
+                aria-label={`${item.projectName}, En ejecución: ${item.title}`}
+                onClick={() => openActivity(item)}
+              >
+                <span class="pulso-dot running" aria-hidden="true" />
+                <span class="pulso-item-text">{item.projectName} · {item.title}</span>
+                <span class="pulso-item-kind running">Ejecutando</span>
+              </button>
+            </li>
           )}</For>
-        </div>
+        </ul>
       </Show>
 
       <div class="pulso-foot" aria-live="polite">

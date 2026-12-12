@@ -65,6 +65,7 @@ export type PulsoAttentionInput = {
   kind: 'permission' | 'error' | 'decision' | 'proposal' | string;
   title: string;
   detail: string;
+  requestId?: string;
   hasCustomOpen?: boolean;
 };
 
@@ -207,7 +208,7 @@ export function projectPulso(input: PulsoInput): PulsoProjection {
     const kind = classifyAttention(item);
     const sid = item.sessionId || null;
     const key = kind === 'permission'
-      ? item.id
+      ? (sid && item.requestId ? `perm:${sid}:${item.requestId}` : item.id)
       : sid
         ? `${kind}:${sid}`
         : `attn:${item.id}`;
@@ -291,7 +292,7 @@ export function projectPulso(input: PulsoInput): PulsoProjection {
 
   // 5. Sesiones recientes globales (cubre proyectos inactivos no cargados todavía en `coreSessions`).
   for (const [sid, r] of recentById) {
-    const knownInCore = coreById.has(sid) || worldById.has(sid);
+    if (coreById.has(sid) || worldById.has(sid)) continue;
     if (r.paused && !seenRequestKeys.has(`paused:${sid}`)) {
       pushRequest({
         key: `paused:${sid}`,
@@ -302,7 +303,7 @@ export function projectPulso(input: PulsoInput): PulsoProjection {
         title: r.name || `Sesión #${sid}`,
         detail: 'Sesión en pausa',
       });
-    } else if (!knownInCore && isFailedOutcome(r.lastOutcome) && !seenRequestKeys.has(`error:${sid}`)) {
+    } else if (isFailedOutcome(r.lastOutcome) && !seenRequestKeys.has(`error:${sid}`)) {
       pushRequest({
         key: `error:${sid}`,
         kind: 'error',
@@ -354,6 +355,7 @@ export function projectPulso(input: PulsoInput): PulsoProjection {
   }
 
   for (const [sid, r] of recentById) {
+    if (coreById.has(sid) || worldById.has(sid)) continue;
     if (r.running && !r.paused && !r.closed && !isFailedOutcome(r.lastOutcome)) {
       pushActivity(sid, r.project, r.name || `Sesión #${sid}`, r.engine);
     }
