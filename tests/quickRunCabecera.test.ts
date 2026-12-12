@@ -32,8 +32,13 @@ function medir(win, caso) {
   const tr = top.getBoundingClientRect();
   if (tr.height > 48.5) fallos.push('la cabecera supera la reserva de 48 pt: ' + tr.height);
   const lights = top.querySelector('.lights')?.getBoundingClientRect();
-  if (d.documentElement.dataset.platform !== 'mac') fallos.push('plataforma ' + d.documentElement.dataset.platform);
-  if (!lights || Math.round(lights.width) !== 78) fallos.push('reserva de semáforo ' + lights?.width);
+  // La norma del semáforo (48 pt, reserva de 78 px) es de macOS; en Windows y Linux no debe haber
+  // una reserva falsa. detectPlatform() etiqueta Linux como 'other'. Cualquier otro valor es un fallo.
+  const plataforma = d.documentElement.dataset.platform;
+  const mac = plataforma === 'mac';
+  if (mac) { if (!lights || Math.round(lights.width) !== 78) fallos.push('reserva de semáforo ' + lights?.width); }
+  else if (plataforma === 'win' || plataforma === 'linux' || plataforma === 'other') { if (lights && Math.round(lights.width) !== 0) fallos.push('reserva de semáforo macOS falsa en ' + plataforma + ': ' + lights.width); }
+  else fallos.push('plataforma desconocida ' + plataforma);
   // Zona del semáforo (norma 48 pt: margen 16, tres botones de 14 a 23 entre centros): ningún control encima.
   const semaforo = { left: 0, top: 0, right: 16 + 7 + 46 + 7 + 6, bottom: 48 };
   const visibles = [...d.querySelectorAll('header.top button, header.top .qr, .ws-head button')].filter(e => { const r = e.getBoundingClientRect(); return r.width && r.height && getComputedStyle(e).visibility !== 'hidden'; });
@@ -41,7 +46,7 @@ function medir(win, caso) {
   for (const b of botones) {
     const r = b.getBoundingClientRect();
     const name = (b.getAttribute('aria-label') || b.title || b.className).slice(0, 40);
-    if (cortan(r, semaforo)) fallos.push('control sobre el semáforo: ' + name);
+    if (mac && cortan(r, semaforo)) fallos.push('control sobre el semáforo: ' + name);
     if (r.right > win.innerWidth + 0.5 || r.left < -0.5) fallos.push('fuera de la ventana: ' + name);
     const hit = d.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
     if (!hit || !(b === hit || b.contains(hit))) fallos.push('oculto: ' + name + ' bajo ' + (hit?.className || hit?.tagName));
