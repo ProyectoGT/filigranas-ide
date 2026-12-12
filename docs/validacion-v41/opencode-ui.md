@@ -21,7 +21,9 @@
 - **Resolución de esfuerzo real en envío normal y cola (`slashCommands.ts`, `store.ts`, `composer.ts`):**
   - Función compartida `resolveEffortForSend` / `resolveSessionEffort` en `src/app/domain/slashCommands.ts` consumida por `dispatchComposerSend` y `appActions.finishStream` (`src/app/store.ts`).
   - Para OpenCode resuelve el `value` ACP real (incluyendo `default`, `none` y variantes cuyo `name` visible difiere de su `value`) sin sustituir silenciosamente a `medium`, devuelve `null` si el esfuerzo es `Desconocido`/no revelado, y reevalúa el esfuerzo tras `ensureSession` para no enviar un `Medio` provisional capturado antes de resolver la sesión.
-  - Conserva intacto el comportamiento previo para `claude`, `codex` y `agy`.
+- **Validación backend de variantes en `claude.rs`:**
+  - `src-tauri/src/claude.rs`: `validate_effort` mantiene la validación estricta de `EFFORTS`/`"auto"` para `claude`/`codex`/`agy` y permite para sesiones `opencode` variantes ACP reales válidas (`default`, `none`, `deep_think`, etc., no vacías, sin caracteres de control/espacios y longitud ≤ 64), delegando la comprobación frente al catálogo efectivo a `acp.rs::apply_effort` tanto en `send_content` como en `send_prepared_content`.
+  - Verificado que `routing::prepare` (`src-tauri/src/routing.rs`) devuelve `Ok(effort)` sin alterar variantes de sesiones directas de OpenCode en cola.
 
 ## Comprobaciones ejecutadas
 
@@ -30,13 +32,11 @@
 | `pnpm install --frozen-lockfile` | Correcto |
 | `pnpm build` (`tsc --noEmit && vite build`) | Correcto (sin errores) |
 | `node --experimental-strip-types --test tests/opencodeUi.test.ts` | 4/4 pasan (identidad, resolución compartida `resolveEffortForSend`, reevaluación tras `ensureSession`, y montaje real de `Composer.tsx` + `SessionBar.tsx` + cola `finishStream` en Chromium: descubrimiento sin prompts, variantes reales sin `EFFORTS`, creación y bloqueo de doble envío, variante ausente, envío real y cola con `default`, `none`/`Sin razonamiento` y `deep_think`/`Profundo`, esfuerzo `Desconocido`→`null`, modelo retirado conservando borrador y corrección, respuesta tardía A→B→A, preservación de `claude`) |
-| `pnpm test` | 254 pasan, 0 fallan, 1 omitida preexistente |
+| `pnpm test` | 259 pasan, 0 fallan, 1 omitida preexistente |
 | `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | Sin avisos |
-| `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib opencode` | 11 pasan, 0 fallan, 1 ignorada (`real_opencode_turn`) |
-| `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib` | 671 pasan, 0 fallan, 33 ignoradas |
+| `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib` (`claude::`, `acp::`, `providers::`, `routing::`) | `claude::` 8/0 (1 ign.), `acp::` 22/0 (1 ign.), `providers::` 2/0, `routing::` 3/0 |
 
 ## Límites y pendiente
 
 - **Turno real desde la app nativa:** no se consumió un turno real adicional en esta PR porque el protocolo ACP real con OpenCode 2.4.6 ya quedó verificado en PR #205 (`docs/validacion-v41/opencode-acp.md`). Queda pendiente la verificación interactiva en ventana nativa macOS/Windows con un modelo autorizado (p. ej. GLM 5.3).
 - **Imágenes en OpenCode:** siguen deshabilitadas a propósito hasta implementar y probar el transporte de imágenes en `acp.rs`; la UI muestra el aviso explícito.
-- **Validación backend de variantes en `claude.rs::session_send`:** en Rust, `src-tauri/src/claude.rs` (fuera de la reserva de esta PR) valida el argumento `effort` contra `EFFORTS` (`low..max`/`auto`) antes de delegar a `acp.rs`; permitir valores arbitrarios de OpenCode (`default`/`none`) directamente en `claude.rs::session_send` queda fuera del alcance de esta PR.
