@@ -1288,14 +1288,22 @@ export const appActions = {
 
   /** `base`: disco sobre el que se editó; por omisión, el contenido cargado. */
   async saveOpenFile(content: string, base?: string) {
-    const current = appState.openFile;
-    if (!current) return;
-    const res = await safeIpc(() => api.writeText(current.path, content, current.sessionId ?? null, base ?? current.content));
+    // Identidad y generación de la entrada abierta, capturadas antes de la espera (como el
+    // guard de proyecto de `openFileInEditor`): una escritura confirmada del archivo de
+    // origen no autoriza a tocar la entrada vigente si el usuario cambió de archivo o lo
+    // reabrió durante el vuelo (A→B, A→B→A). El editor conserva su propio estado por ruta.
+    const captura = appState.openFile ? { ...appState.openFile } : null;
+    if (!captura) return;
+    const res = await safeIpc(() => api.writeText(captura.path, content, captura.sessionId ?? null, base ?? captura.content));
     if (!res.ok) {
       this.pushToast(`Error al guardar: ${res.error.message}`, 'error');
       return;
     }
-    setAppState('openFile', { ...current, content, dirty: false });
+    const abierto = appState.openFile;
+    const vigente = !!abierto && abierto.path === captura.path && (abierto.sessionId ?? null) === (captura.sessionId ?? null)
+      && abierto.gitPath === captura.gitPath && abierto.language === captura.language
+      && abierto.content === captura.content && abierto.dirty === captura.dirty;
+    if (vigente) setAppState('openFile', { ...abierto, content, dirty: false });
     this.pushToast('Archivo guardado', 'ok');
   },
 
