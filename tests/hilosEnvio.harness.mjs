@@ -31,7 +31,7 @@ const stubs = new Map([
     const none=async()=>[];
     export const brain={links:none,canvas:async()=>null,saveCanvas:async()=>{},link:async()=>{},unlink:async()=>{}};
     export const dockerContainers={list:async()=>({status:'ok',message:null,engine:'docker',composeFiles:[],compose:[],linked:[],unlinked:[],images:[],stats:{}})};
-    export const git={log:none,branchInventory:none}; export const githubPr={listRepo:async()=>({pulls:[]})};
+    export const gitOps={}; export const git={log:none,branchInventory:none}; export const githubPr={listRepo:async()=>({pulls:[]})};
     export const sessions={send:async(...a)=>{f.sends.push(a)},interrupt:async()=>{}};
     export const coolify={listLinks:none}; export const flowRuntime={}; export const tasks={}; export const pr={}; export const cancelReview=async()=>{};
     export const api={openWorktree:async()=>{}};`],

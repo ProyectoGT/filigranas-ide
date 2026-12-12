@@ -42,6 +42,7 @@ const stubs = new Map([
  export const githubPr={listRepo:(p)=>go('pulls',p,{authenticated:!f.fails.has('noauth'+p),error:f.fails.has('pullserr'+p)?'gh: sin red':null,pulls:[{number:p==='A'?101:201,title:'PR-'+p,branch:'same',url:'u',state:'OPEN',isDraft:false,checksPassed:0,checksFailed:0,checksPending:0}]})};
  export const pr={};
  export const cancelReview=async()=>{};
+ export const gitOps={stage:async(...args)=>{f.calls.push(['stage',...args]);if(f.fails.has('stage'))throw new Error('stage failed');},unstage:async(...args)=>{f.calls.push(['unstage',...args]);}};
  export const sessions={gitStatus:async(id)=>{f.calls.push(['session-status',id]);return {branch:'task',changes:[]};}};
  export const flowRuntime={}; export const tasks={};
  export const coolify={listLinks:(p)=>go('deploys',p,[])};
@@ -147,4 +148,27 @@ fixture.appActions.openFileInEditor=async()=>false;
 assert.equal(await backend.larryOpenFile('src/a.ts',42),false);
 delete fixture.appState.sessions['42'];
 await assert.rejects(backend.larryOpenFile('src/a.ts',42),/checkout/);
+// La mutación conserva el snapshot revisado y sólo prepara los archivos seleccionados.
+fixture.appState.sessions['42']={id:42,project:'A',worktree:'/tmp/task-42/'};
+const reviewed={project:'A',checkout:'/tmp/task-42/',source:'tarea',sessionId:42,tasks:[],status:{branch:'task',changes:[
+ {path:'new.txt',orig:'old.txt',status:'R',staged:'R',unstaged:'M'},
+ {path:'other.txt',orig:null,status:'M',staged:null,unstaged:'M'},
+]}};
+await backend.larrySetStaged(reviewed,['new.txt'],'preparar');
+assert.deepEqual(fixture.calls.at(-1),['stage','A',['new.txt'],42]);
+await backend.larrySetStaged(reviewed,['new.txt'],'retirar');
+assert.deepEqual(fixture.calls.at(-1),['unstage','A',['old.txt','new.txt'],42]);
+fixture.fails.add('stage');
+await assert.rejects(backend.larrySetStaged(reviewed,['new.txt'],'preparar'),/stage failed/);
+fixture.fails.clear();
+const count=fixture.calls.length;
+fixture.appState.activeProject='B';
+await assert.rejects(backend.larrySetStaged(reviewed,['new.txt'],'preparar'),/checkout activo/);
+fixture.appState.activeProject='A';
+fixture.appState.chatLayout.root.session=null;
+await assert.rejects(backend.larrySetStaged(reviewed,['new.txt'],'preparar'),/checkout activo/);
+fixture.appState.chatLayout.root.session='42';
+fixture.appState.sessions['42'].worktree='/tmp/moved';
+await assert.rejects(backend.larrySetStaged(reviewed,['new.txt'],'preparar'),/checkout activo/);
+assert.equal(fixture.calls.length,count,'un contexto obsoleto no llega al IPC de escritura');
 console.log('ok'); process.exit(0);
