@@ -254,7 +254,12 @@ export class RealBackend implements FiligranasBackend {
     for (const id of plan.remove) { try { await ipcBrain.unlink(pid, id); changed = true; } catch (e) { appActions.pushToast(String(e), 'error'); } }
     if (changed) { try { const l = await ipcBrain.links(pid); if (ext.project === pid) ext.links = l; } catch { /* se recarga en el siguiente refresco */ } }
   }
-  async decideProposal(noteId: string, approve: boolean, share = false) { if (noteId.startsWith('inf-')) await appActions.decideBrainInference(Number(noteId.slice(4)), approve, share); }
+  async decideProposal(noteId: string, approve: boolean, share = false): Promise<boolean> {
+    if (!noteId.startsWith('inf-')) return false;
+    const id = Number(noteId.slice(4));
+    if (!Number.isFinite(id)) return false;
+    return appActions.decideBrainInference(id, approve, share);
+  }
   /** Archiva (olvida) un recuerdo con control de versión: si otro lo cambió, el núcleo lo rechaza. */
   async archiveNote(noteId: string) {
     const e = appState.brainEntries.find(b => String(b.id) === noteId);

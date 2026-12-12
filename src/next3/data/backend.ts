@@ -58,7 +58,7 @@ export interface FiligranasBackend {
   setTheme?(t: 'claro' | 'noche'): void;
   openDiff?(path: string): Promise<void>;
   saveNote?(title: string, body: string, kind?: string): Promise<boolean>;
-  decideProposal?(noteId: string, approve: boolean, share?: boolean): Promise<void>;
+  decideProposal?(noteId: string, approve: boolean, share?: boolean): Promise<boolean>;
   archiveNote?(noteId: string): Promise<void>;
   referenceNote?(noteId: string): void;
   openFile?(path: string): Promise<void>;
