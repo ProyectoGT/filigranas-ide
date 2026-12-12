@@ -1,6 +1,6 @@
 // Workspace: el espacio persistente. Nunca se desmonta; cuando se abre una herramienta
 // se estrecha a columna y los agentes siguen trabajando.
-import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
 import type { App } from '../store';
 import { Composer } from '../ui/Composer';
 import { MessageView } from '../ui/MessageView';
@@ -11,15 +11,28 @@ import { PERMISSION_KEYS } from '../../permissionKeys';
 import { foreignDialogOwnsKeys } from '../../shortcutScope';
 import { appActions, appState } from '../../app/store';
 import * as cfg from '../data/sessionConfig';
+import { buildContextoDemoVista, buildContextoRealVista, type ContextoPmVista } from '../data/contextoReal';
 
 export { Mark };
 
-function Context(p: { app: App }) {
+export function Context(p: { app: App }) {
   const a = p.app;
-  const agents = () => a.w.agents.filter(g => g.projectId === a.projectId() || g.id === 'jev' || g.id === 'pep');
+  const view = createMemo(() => {
+    const base = {
+      projectId: a.projectId(),
+      session: a.session(),
+      tasks: a.w.tasks,
+      review: a.w.review,
+      sync: a.w.sync,
+      agents: a.w.agents,
+    };
+    return import.meta.env.DEV && !a.real ? buildContextoDemoVista(base) : buildContextoRealVista(base);
+  });
+  const pmStatus = () => view().pm as Extract<ContextoPmVista, { mode: 'status' }>;
+  const pmTasks = () => view().pm as Extract<ContextoPmVista, { mode: 'tasks' }>;
   return (
     <aside class="ctx">
-      <Show when={a.session()}>{s => <>
+      <Show when={view().session}>{s => <>
         <h3>Sesión</h3>
         <dl class="kv"><dt>Agente</dt><dd>{s().agent}</dd><dt>Modelo</dt><dd class="mono">{s().model}</dd><dt>Estado</dt><dd><Mark state={s().state} /> {s().state}</dd>
           <Show when={s().context?.length}><dt>Contexto</dt><dd>{s().context!.join(', ')}</dd></Show></dl>
@@ -29,16 +42,24 @@ function Context(p: { app: App }) {
         </Show>
       </>}</Show>
       <h3>PM</h3>
-      <ul class="checks">
-        <li class="done">Definir esquema de permisos</li><li class="done">Persistir en SQLite</li>
-        <li class="done">Pruebas con dos proyectos</li><li>Migración en base local</li>
-      </ul>
+      <Show when={view().pm.mode === 'tasks'} fallback={<p class="verdict">{pmStatus().titulo} <span>{pmStatus().detalle}</span></p>}>
+        <ul class="checks">
+          <For each={pmTasks().items}>{item => (
+            <li classList={{ done: item.done }}>
+              {item.title}{!view().demo ? ` · ${item.statusLabel}` : ''}
+              <Show when={item.criteria}><br /><span>Criterios: {item.criteria}</span></Show>
+            </li>
+          )}</For>
+        </ul>
+      </Show>
       <h3>Jev</h3>
-      <p class="verdict ok">APTO <span>1 nota baja · índice en permission_grants</span></p>
+      <p class="verdict" classList={{ ok: view().jev.ok }}>{view().jev.titulo} <span>{view().jev.detalle}</span></p>
       <h3>Equipo</h3>
-      <ul class="team">
-        <For each={agents()}>{g => <li><Mark state={g.state} /><b>{g.name}</b><span>{g.task ?? g.role}</span></li>}</For>
-      </ul>
+      <Show when={view().agents.length} fallback={<p class="verdict"><span>{view().agentsEmpty}</span></p>}>
+        <ul class="team">
+          <For each={view().agents}>{g => <li><Mark state={g.state} /><b>{g.name}</b><span>{g.task ?? g.role}</span></li>}</For>
+        </ul>
+      </Show>
     </aside>
   );
 }
