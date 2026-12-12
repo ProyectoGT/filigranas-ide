@@ -7,8 +7,12 @@
 //! Incremento acotado: sin crear ni editar issues reales, sin mutaciones,
 //! sin esquema ni almacenamiento paralelo y sin UI; la vinculación a tareas
 //! queda pendiente. `gh issue list`/`gh issue view` nunca devuelven Pull
-//! Requests, y el contrato lo verifica defensivamente para no presentar PRs
-//! disfrazadas de issues.
+//! Requests, y el contrato lo verifica explícitamente para no presentar PRs
+//! disfrazadas de issues. La identidad de cada issue es su Node ID textual de
+//! GraphQL (p. ej. `I_kwDOVvsjHc8AAAABmvF6Bw`); una respuesta no vacía con
+//! entradas mal formadas es un error explícito, nunca un listado vacío. La
+//! identidad canónica del repositorio se observa con `gh repo view` cuando
+//! `origin` es un alias (redirección/fork), conservando el slug pedido.
 
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -111,12 +115,36 @@ fn local_resolution_kind(message: &str) -> &'static str {
     }
 }
 
+/// Sesión observada tras el transporte real: `Some(false)` solo cuando el
+/// proveedor rechazó por credenciales; `None` (desconocido) en fallos de
+/// red/CLI donde no se pudo observar nada. Nunca se infiere `true` por
+/// descarte: el éxito observa `Some(true)` en el comando.
+fn observed_auth(kind: &ApiErrorKind) -> Option<bool> {
+    match kind {
+        ApiErrorKind::AuthRequired => Some(false),
+        _ => None,
+    }
+}
+
+/// Observa el nombre canónico del repositorio (`owner/name`) con una lectura
+/// `gh repo view --json nameWithOwner` a través de `gh_checked`, para expresar
+/// la identidad real cuando `origin` es un alias (redirección/fork). Es un
+/// dato de identidad best-effort: si la observación falla devuelve `None`
+/// (desconocido), sin inventar datos ni afectar a la consulta de issues; el
+/// slug pedido/origin se conserva en `repository`.
+fn fetch_canonical_name(gh: &GhExec<'_>, slug: &str) -> Option<String> {
+    let raw = gh(&["repo", "view", slug, "--json", "nameWithOwner"]).ok()?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    v["nameWithOwner"].as_str().filter(|s| !s.is_empty()).map(str::to_string)
+}
+
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct IssueSummary {
-    /// Id de base de datos de GitHub: estable entre consultas y distinto del
-    /// `number`, que es secuencial por repositorio.
-    pub id: u64,
+    /// Id de nodo de GraphQL (textual, p. ej. `I_kwDOVvsjHc8AAAABmvF6Bw`),
+    /// estable entre consultas y distinto del `number`, secuencial por
+    /// repositorio.
+    pub id: String,
     pub number: u64,
     pub title: String,
     pub state: String,
@@ -134,7 +162,8 @@ pub struct IssueSummary {
 #[derive(Serialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct IssueDetail {
-    pub id: u64,
+    /// Id de nodo de GraphQL (textual), igual que en el listado.
+    pub id: String,
     pub number: u64,
     pub title: String,
     pub state: String,
@@ -159,11 +188,18 @@ pub struct IssueDetail {
 #[serde(rename_all = "camelCase")]
 pub struct RepoIssues {
     pub project: String,
-    /// Slug `owner/name` en minúsculas; `None` si no hay remoto o no es GitHub.
+    /// Slug `owner/name` en minúsculas pedido desde `origin`; `None` si no hay remoto o no es GitHub.
     pub repository: Option<String>,
     pub owner: Option<String>,
     pub repo: Option<String>,
-    pub authenticated: bool,
+    /// Nombre canónico observado vía `gh repo view --json nameWithOwner` cuando
+    /// `origin` es un alias (redirección/fork); `None` si no se pudo observar.
+    /// El slug pedido se conserva en `repository`.
+    pub canonical: Option<String>,
+    /// Sesión observada: `Some(true)` solo cuando el transporte funcionó,
+    /// `Some(false)` cuando el proveedor rechazó por credenciales y `None`
+    /// (desconocido) en fallos de red/CLI donde no se pudo observar nada.
+    pub authenticated: Option<bool>,
     /// Filtro aplicado: `open`, `closed` o `all`.
     pub state_filter: String,
     /// Límite explícito aplicado; `gh` pagina internamente hasta este tope.
@@ -185,9 +221,12 @@ pub struct RepoIssues {
 #[serde(rename_all = "camelCase")]
 pub struct RepoIssue {
     pub project: String,
+    /// Slug `owner/name` pedido desde `origin`.
     pub repository: String,
     pub owner: String,
     pub repo: String,
+    /// Nombre canónico observado vía `gh repo view`; `None` si no se pudo observar.
+    pub canonical: Option<String>,
     pub issue: IssueDetail,
     pub fetched_at: i64,
 }
@@ -229,25 +268,26 @@ fn is_disguised_pull(v: &Value) -> bool {
     v["pullRequest"].is_object() || v["url"].as_str().is_some_and(|u| u.contains("/pull/"))
 }
 
-/// Analiza una entrada del listado. Requiere identidad completa (id, número,
-/// título, estado conocido y url); las entradas mal formadas se descartan y no
-/// se contabilizan como issues.
-fn parse_issue_summary(v: &Value) -> Option<IssueSummary> {
+/// Analiza una entrada del listado con identidad completa (id de nodo, número,
+/// título, estado conocido y url). Una entrada mal formada o una PR disfrazada
+/// es un error explícito: nunca se descarta en silencio ni se declara vacío.
+fn parse_issue_summary(v: &Value) -> Result<IssueSummary, ApiError> {
     if is_disguised_pull(v) {
-        return None;
+        return Err(rejected("el listado de issues incluye una Pull Request disfrazada de issue".into()));
     }
-    let id = v["id"].as_u64()?;
-    let number = v["number"].as_u64().filter(|n| *n > 0)?;
-    let title = v["title"].as_str()?.to_string();
-    let url = v["url"].as_str()?.to_string();
-    let state = normalize_state(v["state"].as_str()?)?;
-    Some(IssueSummary {
-        id,
+    let missing = |field: &str| invalid_response(&format!("GitHub no devolvió {field} en una issue del listado"));
+    let id = v["id"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| missing("el id de nodo"))?;
+    let number = v["number"].as_u64().filter(|n| *n > 0).ok_or_else(|| missing("el número"))?;
+    let title = v["title"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| missing("el título"))?;
+    let url = v["url"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| missing("la url"))?;
+    let state = normalize_state(v["state"].as_str().unwrap_or("")).ok_or_else(|| missing("un estado conocido"))?;
+    Ok(IssueSummary {
+        id: id.into(),
         number,
-        title,
+        title: title.into(),
         state: state.into(),
         state_reason: optional_text(v["stateReason"].as_str()),
-        url,
+        url: url.into(),
         author: v["author"]["login"].as_str().map(str::to_string),
         labels: label_names(&v["labels"]),
         created_at: v["createdAt"].as_str().unwrap_or("").into(),
@@ -269,13 +309,13 @@ fn rejected(message: String) -> ApiError {
 /// respuesta incompleta es un error, no un éxito parcial.
 fn parse_issue_detail(v: &Value) -> Result<IssueDetail, ApiError> {
     let missing = |field: &str| invalid_response(&format!("GitHub no devolvió {field}"));
-    let id = v["id"].as_u64().filter(|i| *i > 0).ok_or_else(|| missing("el id de la issue"))?;
+    let id = v["id"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| missing("el id de nodo de la issue"))?;
     let number = v["number"].as_u64().filter(|n| *n > 0).ok_or_else(|| missing("el número de issue"))?;
     let title = v["title"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| missing("el título de la issue"))?;
     let state = normalize_state(v["state"].as_str().unwrap_or("")).ok_or_else(|| missing("un estado de issue conocido"))?;
     let url = v["url"].as_str().filter(|s| !s.is_empty()).ok_or_else(|| missing("la url de la issue"))?;
     Ok(IssueDetail {
-        id,
+        id: id.into(),
         number,
         title: title.into(),
         state: state.into(),
@@ -317,7 +357,14 @@ fn fetch_issue_summaries(
     let items = v
         .as_array()
         .ok_or_else(|| invalid_response("GitHub devolvió un listado de issues no válido"))?;
-    Ok(items.iter().filter_map(parse_issue_summary).collect())
+    // Parsing estricto: una respuesta no vacía con entradas mal formadas o PRs
+    // disfrazadas es un error explícito; solo un array vacío real es un
+    // listado vacío, y nunca se declara vacío lo que no se pudo analizar.
+    let mut issues = Vec::with_capacity(items.len());
+    for item in items {
+        issues.push(parse_issue_summary(item)?);
+    }
+    Ok(issues)
 }
 
 /// LEER una issue concreta en una sola llamada a `gh issue view`, verificando
@@ -371,7 +418,8 @@ pub async fn issues_list_repo(
                     repository: None,
                     owner: None,
                     repo: None,
-                    authenticated: crate::github_login::authenticated(),
+                    canonical: None,
+                    authenticated: Some(crate::github_login::authenticated()),
                     state_filter: filter.as_gh().into(),
                     limit,
                     limit_reached: false,
@@ -384,13 +432,18 @@ pub async fn issues_list_repo(
         };
         let (owner, repo) = owner_repo(&slug);
         let gh = |args: &[&str]| super::api::gh_checked(dir, args);
+        // Identidad canónica observada: `origin` puede ser un alias del
+        // repositorio real (redirección/fork); el slug pedido se conserva.
+        let canonical = fetch_canonical_name(&gh, &slug);
         match fetch_issue_summaries(&gh, &slug, filter, limit) {
             Ok(issues) => Ok(RepoIssues {
                 project,
                 repository: Some(slug),
                 owner: Some(owner),
                 repo: Some(repo),
-                authenticated: true,
+                canonical,
+                // El transporte funcionó: sesión realmente observada.
+                authenticated: Some(true),
                 state_filter: filter.as_gh().into(),
                 limit,
                 limit_reached: issues.len() == limit as usize,
@@ -400,12 +453,15 @@ pub async fn issues_list_repo(
                 issues,
             }),
             Err(api_err) => {
-                let authenticated = api_err.kind != ApiErrorKind::AuthRequired;
+                // En fallos de red/CLI no se pudo observar la sesión: se
+                // declara desconocido (`None`) en lugar de inferirla.
+                let authenticated = observed_auth(&api_err.kind);
                 Ok(RepoIssues {
                     project,
                     repository: Some(slug),
                     owner: Some(owner),
                     repo: Some(repo),
+                    canonical,
                     authenticated,
                     state_filter: filter.as_gh().into(),
                     limit,
@@ -434,9 +490,11 @@ pub async fn issues_detail(app: AppHandle, project: String, number: u64) -> CmdR
         let dir = Path::new(&dir_str);
         let slug = super::github_pr::repo_slug(dir)?;
         let gh = |args: &[&str]| super::api::gh_checked(dir, args);
+        // Identidad canónica observada; el slug pedido se conserva en `repository`.
+        let canonical = fetch_canonical_name(&gh, &slug);
         let issue = super::api::into_cmd(fetch_issue_detail(&gh, &slug, number))?;
         let (owner, repo) = owner_repo(&slug);
-        Ok(RepoIssue { project, repository: slug, owner, repo, issue, fetched_at: now_ts() })
+        Ok(RepoIssue { project, repository: slug, owner, repo, canonical, issue, fetched_at: now_ts() })
     })
     .await
 }
@@ -453,29 +511,28 @@ mod tests {
     }
 
     #[test]
-    fn lists_issues_with_explicit_state_and_limit_and_drops_disguised_prs() {
+    fn lists_issues_with_real_node_ids_and_faithful_payload() {
         let seen: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        // Payload real capturado de `gh issue list --repo ProyectoGT/filigranas-ide
+        // --state all --limit 1 --json id,number,title`:
+        // [{"id":"I_kwDOVvsjHc8AAAABmvF6Bw","number":176,"title":"Nueva identidad de Filigranas"}]
+        // `id` es el Node ID textual de GraphQL, no un databaseId numérico.
         let raw = serde_json::json!([
             {
-                "id": 9001, "number": 173, "title": "Consulta de issues", "state": "OPEN",
-                "stateReason": "", "url": "https://github.com/o/r/issues/173",
+                "id": "I_kwDOVvsjHc8AAAABmvF6Bw", "number": 176,
+                "title": "Nueva identidad de Filigranas", "state": "OPEN",
+                "stateReason": "", "url": "https://github.com/ProyectoGT/filigranas-ide/issues/176",
                 "author": { "login": "bilal" }, "labels": [ { "name": "delivery" }, { "name": "v4.1" } ],
                 "createdAt": "2026-12-01T10:00:00Z", "updatedAt": "2026-12-02T10:00:00Z",
                 "closedAt": null, "comments": [ { "body": "uno" }, { "body": "dos" } ]
             },
             {
-                "id": 9002, "number": 170, "title": "Antigua", "state": "CLOSED",
-                "stateReason": "completed", "url": "https://github.com/o/r/issues/170",
+                "id": "I_kwDOABcDEf8AAAAexample00", "number": 170, "title": "Antigua", "state": "CLOSED",
+                "stateReason": "completed", "url": "https://github.com/ProyectoGT/filigranas-ide/issues/170",
                 "author": null, "labels": [],
                 "createdAt": "2026-11-01T10:00:00Z", "updatedAt": "2026-11-02T10:00:00Z",
                 "closedAt": "2026-11-03T10:00:00Z", "comments": 7
-            },
-            {
-                "id": 9003, "number": 9, "title": "PR disfrazada", "state": "OPEN",
-                "url": "https://github.com/o/r/pull/9",
-                "pullRequest": { "url": "https://github.com/o/r/pull/9" }
-            },
-            { "title": "entrada mal formada sin id ni número" }
+            }
         ])
         .to_string();
         let gh = |args: &[&str]| {
@@ -495,21 +552,59 @@ mod tests {
         assert!(cmd.contains("stateReason"));
 
         assert_eq!(issues.len(), 2);
-        assert_eq!(issues[0].id, 9001);
-        assert_eq!(issues[0].number, 173);
-        assert_eq!(issues[0].title, "Consulta de issues");
+        assert_eq!(issues[0].id, "I_kwDOVvsjHc8AAAABmvF6Bw");
+        assert_eq!(issues[0].number, 176);
+        assert_eq!(issues[0].title, "Nueva identidad de Filigranas");
         assert_eq!(issues[0].state, "OPEN");
         assert_eq!(issues[0].state_reason, None);
         assert_eq!(issues[0].author.as_deref(), Some("bilal"));
         assert_eq!(issues[0].labels, vec!["delivery".to_string(), "v4.1".to_string()]);
         assert_eq!(issues[0].comments_count, 2);
         assert_eq!(issues[0].closed_at, None);
-        assert_eq!(issues[1].id, 9002);
+        assert_eq!(issues[1].id, "I_kwDOABcDEf8AAAAexample00");
         assert_eq!(issues[1].state, "CLOSED");
         assert_eq!(issues[1].state_reason.as_deref(), Some("completed"));
         assert_eq!(issues[1].author, None);
         assert_eq!(issues[1].comments_count, 7);
         assert_eq!(issues[1].closed_at.as_deref(), Some("2026-11-03T10:00:00Z"));
+    }
+
+    #[test]
+    fn nonempty_listing_with_malformed_issue_is_an_explicit_error() {
+        let raw = serde_json::json!([
+            {
+                "id": "I_kwDOVvsjHc8AAAABmvF6Bw", "number": 176,
+                "title": "Nueva identidad de Filigranas", "state": "OPEN",
+                "url": "https://github.com/o/r/issues/176",
+                "createdAt": "2026-12-01T10:00:00Z", "updatedAt": "2026-12-02T10:00:00Z"
+            },
+            { "id": "I_kwDOmalformed000000000", "title": "sin número ni estado" }
+        ])
+        .to_string();
+        let err = fetch_issue_summaries(&gh_returning(raw), "o/r", IssueStateFilter::All, 40).unwrap_err();
+        assert_eq!(error_kind_id(&err.kind), "unknown");
+        assert!(err.message.contains("GitHub no devolvió"));
+    }
+
+    #[test]
+    fn nonempty_listing_with_disguised_pr_is_an_explicit_rejection() {
+        let raw = serde_json::json!([
+            {
+                "id": "I_kwDOVvsjHc8AAAABmvF6Bw", "number": 176,
+                "title": "Nueva identidad de Filigranas", "state": "OPEN",
+                "url": "https://github.com/o/r/issues/176",
+                "createdAt": "2026-12-01T10:00:00Z", "updatedAt": "2026-12-02T10:00:00Z"
+            },
+            {
+                "id": "PR_kwDODisguised000000000", "number": 9, "title": "PR disfrazada", "state": "OPEN",
+                "url": "https://github.com/o/r/pull/9",
+                "pullRequest": { "url": "https://github.com/o/r/pull/9" }
+            }
+        ])
+        .to_string();
+        let err = fetch_issue_summaries(&gh_returning(raw), "o/r", IssueStateFilter::All, 40).unwrap_err();
+        assert_eq!(error_kind_id(&err.kind), "validation_or_conflict");
+        assert!(err.message.contains("Pull Request"));
     }
 
     #[test]
@@ -557,7 +652,7 @@ mod tests {
     fn detail_parses_body_labels_and_milestone_and_verifies_number() {
         let seen: RefCell<Vec<String>> = RefCell::new(Vec::new());
         let raw = serde_json::json!({
-            "id": 9001, "number": 173, "title": "Consulta de issues", "state": "OPEN",
+            "id": "I_kwDOVvsjHc8AAAABmvF6Bw", "number": 173, "title": "Consulta de issues", "state": "OPEN",
             "stateReason": "", "body": "Descripción de la issue",
             "url": "https://github.com/o/r/issues/173", "author": { "login": "bilal" },
             "labels": [ { "name": "delivery" } ], "milestone": { "title": "v4.1" },
@@ -577,7 +672,7 @@ mod tests {
         assert!(cmd.contains("--json"));
         assert!(cmd.contains("milestone"));
 
-        assert_eq!(issue.id, 9001);
+        assert_eq!(issue.id, "I_kwDOVvsjHc8AAAABmvF6Bw");
         assert_eq!(issue.number, 173);
         assert_eq!(issue.body.as_deref(), Some("Descripción de la issue"));
         assert_eq!(issue.milestone.as_deref(), Some("v4.1"));
@@ -588,7 +683,7 @@ mod tests {
     #[test]
     fn detail_rejects_prs_disguised_as_issues() {
         let raw = serde_json::json!({
-            "id": 9003, "number": 9, "title": "PR", "state": "OPEN",
+            "id": "PR_kwDODisguised000000000", "number": 9, "title": "PR", "state": "OPEN",
             "url": "https://github.com/o/r/pull/9",
             "pullRequest": { "url": "https://github.com/o/r/pull/9" },
             "createdAt": "2026-12-01T10:00:00Z", "updatedAt": "2026-12-02T10:00:00Z"
@@ -602,7 +697,7 @@ mod tests {
     #[test]
     fn detail_rejects_number_mismatch_and_incomplete_payload() {
         let other = serde_json::json!({
-            "id": 9002, "number": 170, "title": "Otra", "state": "CLOSED",
+            "id": "I_kwDOABcDEf8AAAAexample00", "number": 170, "title": "Otra", "state": "CLOSED",
             "url": "https://github.com/o/r/issues/170",
             "createdAt": "2026-11-01T10:00:00Z", "updatedAt": "2026-11-02T10:00:00Z"
         })
@@ -640,25 +735,81 @@ mod tests {
         assert_eq!(local_resolution_kind("otro fallo de resolución"), "resolution_failed");
     }
 
+    #[test]
+    fn observed_auth_distinguishes_rejection_from_unknown() {
+        // Solo el rechazo por credenciales observa `false`; los fallos de
+        // red/CLI declaran desconocido y nunca infieren sesión activa.
+        assert_eq!(observed_auth(&ApiErrorKind::AuthRequired), Some(false));
+        let net = classify_cli_error("Post https://api.github.com/repos/o/r/issues: dial tcp: i/o timeout");
+        assert_eq!(observed_auth(&net.kind), None);
+        assert_eq!(
+            observed_auth(&ApiErrorKind::RateLimited { retry_after_secs: 60, reset_at: None, secondary: false }),
+            None
+        );
+        assert_eq!(observed_auth(&ApiErrorKind::CliUnavailable), None);
+        assert_eq!(observed_auth(&ApiErrorKind::Unknown), None);
+    }
+
+    #[test]
+    fn canonical_name_resolved_via_repo_view_or_unknown() {
+        let raw = serde_json::json!({ "nameWithOwner": "ProyectoGT/filigranas-ide" }).to_string();
+        let seen: RefCell<Vec<String>> = RefCell::new(Vec::new());
+        let gh = |args: &[&str]| {
+            seen.borrow_mut().push(args.join(" "));
+            Ok(raw.clone())
+        };
+        let canonical = fetch_canonical_name(&gh, "bilalgates/filigranas-ide");
+        assert_eq!(canonical.as_deref(), Some("ProyectoGT/filigranas-ide"));
+        let cmd = seen.borrow()[0].clone();
+        assert!(cmd.contains("repo view"));
+        assert!(cmd.contains("bilalgates/filigranas-ide"));
+        assert!(cmd.contains("nameWithOwner"));
+
+        // Observación fallida o ilegible: desconocido explícito, sin inventar.
+        assert_eq!(fetch_canonical_name(&gh_returning("no es json".into()), "o/r"), None);
+        let failing = |_args: &[&str]| -> Result<String, ApiError> {
+            Err(classify_cli_error("HTTP 404: Not Found"))
+        };
+        assert_eq!(fetch_canonical_name(&failing, "o/r"), None);
+    }
+
     /// Verificación real en modo solo lectura contra el repositorio del propio
-    /// proyecto con una única consulta `gh issue list` usando la sesión activa de
-    /// `gh`. Nunca realiza mutaciones ni consume cuota de IA.
+    /// proyecto con la sesión activa de `gh`: alias canónico (`gh repo view`),
+    /// listado completo y detalle de la primera issue. Nunca realiza
+    /// mutaciones ni consume cuota de IA.
     #[test]
     #[ignore]
     fn real_github_issues_read_only() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let slug = super::super::github_pr::repo_slug(repo).unwrap();
         let gh = |args: &[&str]| super::super::api::gh_checked(repo, args);
+
+        let canonical = fetch_canonical_name(&gh, &slug);
+        println!(
+            "REPO_ALIAS: pedido={slug} canonico={}",
+            canonical.as_deref().unwrap_or("<desconocido>")
+        );
+
         let issues = fetch_issue_summaries(&gh, &slug, IssueStateFilter::All, 100).unwrap();
         println!("ISSUES_REAL: repo={slug} count={}", issues.len());
         for i in issues.iter().take(5) {
             println!("  #{} [{}] {} ({})", i.number, i.state, i.title, i.url);
         }
+        // Este repositorio tiene issues reales: un listado vacío sería un
+        // defecto de parsing, no un estado legítimo que declarar.
+        assert!(!issues.is_empty());
         for i in &issues {
-            assert!(i.id > 0);
+            assert!(!i.id.is_empty());
             assert!(i.number > 0);
             assert!(matches!(i.state.as_str(), "OPEN" | "CLOSED"));
             assert!(i.url.contains("/issues/"));
         }
+
+        let first = &issues[0];
+        let detail = fetch_issue_detail(&gh, &slug, first.number).unwrap();
+        println!("DETAIL_REAL: #{} id={} titulo={}", detail.number, detail.id, detail.title);
+        assert_eq!(detail.id, first.id);
+        assert_eq!(detail.number, first.number);
+        assert_eq!(detail.title, first.title);
     }
 }
