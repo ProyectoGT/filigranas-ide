@@ -7,6 +7,7 @@ pub mod capability;
 pub mod ci;
 pub mod delivery_auto;
 pub mod github;
+pub mod github_issues;
 pub mod github_login;
 pub mod github_pr;
 pub mod health;
