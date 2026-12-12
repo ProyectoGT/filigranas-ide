@@ -1049,6 +1049,20 @@ pub async fn session_history_delete(app: AppHandle, id: i64) -> CmdResult<()> {
     }).await.map_err(err)?
 }
 
+fn validate_effort(engine: &str, effort: Option<&str>) -> CmdResult<()> {
+    let Some(value) = effort else { return Ok(()) };
+    if engine == "opencode" {
+        let valid = !value.is_empty()
+            && value.len() <= 64
+            && !value.chars().any(|c| c.is_control() || c.is_whitespace());
+        return if valid { Ok(()) } else { Err("nivel de esfuerzo no válido".into()) };
+    }
+    if !EFFORTS.contains(&value) && value != "auto" {
+        return Err("nivel de esfuerzo no válido".into());
+    }
+    Ok(())
+}
+
 #[tauri::command]
 #[allow(clippy::too_many_arguments)]
 pub async fn session_send(app: AppHandle, id: i64, text: String, effort: Option<String>, task: Option<i64>,
@@ -1059,9 +1073,6 @@ pub async fn session_send(app: AppHandle, id: i64, text: String, effort: Option<
     let has_blocks = blocks.as_ref().is_some_and(|b| !b.is_empty());
     if !has_blocks && text.trim().is_empty() && attachments.is_empty() {
         return Err("mensaje vacío".into());
-    }
-    if effort.as_deref().is_some_and(|e| !EFFORTS.contains(&e) && e != "auto") {
-        return Err("nivel de esfuerzo no válido".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
         let root = app.path().app_data_dir().map_err(err)?;
@@ -1089,6 +1100,7 @@ fn send_content(app: &AppHandle, id: i64, message: crate::attachments::Message, 
     let state=app.state::<AppState>();
     let session=open_session(&state,id)?;
     if expected_engine.is_some_and(|engine|engine!=session.engine) { return Err("La sesión ha cambiado de proveedor. Vuelve a enviar desde la sesión actual.".into()); }
+    validate_effort(&session.engine, effort.as_deref())?;
     if !images.is_empty() && session.engine!="claude" { return Err("la sesión no admite capturas de diseño".into()); }
     if session.engine=="codex" { return crate::codex::send_turn(app,&session.project,Some(&session),None,message,effort); }
     let run={
@@ -1120,6 +1132,7 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
     if expected_engine.is_some_and(|engine| engine != session.engine) {
         return Err("La sesión ha cambiado de proveedor. Vuelve a enviar desde la sesión actual.".into());
     }
+    validate_effort(&session.engine, effort.as_deref())?;
     if !images.is_empty() && session.engine != "claude" {
         return Err("la sesión no admite capturas de diseño".into());
     }
@@ -1471,6 +1484,29 @@ mod tests {
     /// Contra Claude Code real: gasta un turno corto. Comprueba que un
     /// permiso rechazado no crea el archivo y que la sesión se reanuda.
     /// `cargo test -- --ignored real_claude_permission`
+    #[test]
+    fn validate_effort_allows_real_opencode_variants_and_keeps_strict_check_for_other_engines() {
+        for variant in ["default", "none", "deep_think", "low", "high", "max", "auto"] {
+            assert!(validate_effort("opencode", Some(variant)).is_ok(), "opencode debe aceptar {variant}");
+        }
+        assert!(validate_effort("opencode", None).is_ok());
+
+        let too_long = "a".repeat(65);
+        for bad in ["", " ", "default ", "low high", "none\n", "bad\0val", too_long.as_str()] {
+            assert_eq!(validate_effort("opencode", Some(bad)).unwrap_err(), "nivel de esfuerzo no válido", "opencode debe rechazar {bad:?}");
+        }
+
+        for engine in ["claude", "codex", "agy"] {
+            for ok in ["low", "medium", "high", "xhigh", "max", "auto"] {
+                assert!(validate_effort(engine, Some(ok)).is_ok(), "{engine} debe aceptar {ok}");
+            }
+            assert!(validate_effort(engine, None).is_ok());
+            for bad in ["default", "none", "deep_think", ""] {
+                assert_eq!(validate_effort(engine, Some(bad)).unwrap_err(), "nivel de esfuerzo no válido", "{engine} debe rechazar {bad:?}");
+            }
+        }
+    }
+
     #[test]
     #[ignore]
     fn real_claude_permission() {
