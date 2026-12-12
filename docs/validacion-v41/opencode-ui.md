@@ -18,7 +18,10 @@
   - Modelo o variante no revelados se etiquetan explícitamente como `Desconocido`.
   - Elección no disponible (modelo retirado o variante ausente) se muestra explícitamente; permite corregir el modelo retirado sin perder la conversación y bloquea `ready` en `createConfigured` para evitar envíos silenciosos o dobles creaciones concurrentes.
   - Guardia de identidad por proyecto/sesión y época (`contextEpoch` + secuencia por sesión) contra respuestas tardías A→B→A.
-  - Limitación de imágenes conservada (`composer.ts` / `claude.rs` siguen bloqueando imágenes para OpenCode) e indicada explícitamente en el selector.
+- **Resolución de esfuerzo real en envío normal y cola (`slashCommands.ts`, `store.ts`, `composer.ts`):**
+  - Función compartida `resolveEffortForSend` / `resolveSessionEffort` en `src/app/domain/slashCommands.ts` consumida por `dispatchComposerSend` y `appActions.finishStream` (`src/app/store.ts`).
+  - Para OpenCode resuelve el `value` ACP real (incluyendo `default`, `none` y variantes cuyo `name` visible difiere de su `value`) sin sustituir silenciosamente a `medium`, devuelve `null` si el esfuerzo es `Desconocido`/no revelado, y reevalúa el esfuerzo tras `ensureSession` para no enviar un `Medio` provisional capturado antes de resolver la sesión.
+  - Conserva intacto el comportamiento previo para `claude`, `codex` y `agy`.
 
 ## Comprobaciones ejecutadas
 
@@ -26,8 +29,8 @@
 |---|---|
 | `pnpm install --frozen-lockfile` | Correcto |
 | `pnpm build` (`tsc --noEmit && vite build`) | Correcto (sin errores) |
-| `node --experimental-strip-types --test tests/opencodeUi.test.ts` | 2/2 pasan (identidad + montaje real de `SessionBar.tsx` en Chromium: descubrimiento sin prompts, variantes reales sin `EFFORTS`, cambio de modelo con variantes desconocidas, creación y bloqueo de doble envío concurrente, variante ausente, modelo retirado y corrección, respuesta tardía A→B→A, etiqueta `Desconocido`, aviso de imágenes) |
-| `pnpm test` | 252 pasan, 0 fallan, 1 omitida preexistente |
+| `node --experimental-strip-types --test tests/opencodeUi.test.ts` | 4/4 pasan (identidad, resolución compartida `resolveEffortForSend`, reevaluación tras `ensureSession`, y montaje real de `Composer.tsx` + `SessionBar.tsx` + cola `finishStream` en Chromium: descubrimiento sin prompts, variantes reales sin `EFFORTS`, creación y bloqueo de doble envío, variante ausente, envío real y cola con `default`, `none`/`Sin razonamiento` y `deep_think`/`Profundo`, esfuerzo `Desconocido`→`null`, modelo retirado conservando borrador y corrección, respuesta tardía A→B→A, preservación de `claude`) |
+| `pnpm test` | 254 pasan, 0 fallan, 1 omitida preexistente |
 | `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` | Sin avisos |
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib opencode` | 11 pasan, 0 fallan, 1 ignorada (`real_opencode_turn`) |
 | `cargo test --locked --manifest-path src-tauri/Cargo.toml --lib` | 671 pasan, 0 fallan, 33 ignoradas |
@@ -36,4 +39,4 @@
 
 - **Turno real desde la app nativa:** no se consumió un turno real adicional en esta PR porque el protocolo ACP real con OpenCode 2.4.6 ya quedó verificado en PR #205 (`docs/validacion-v41/opencode-acp.md`). Queda pendiente la verificación interactiva en ventana nativa macOS/Windows con un modelo autorizado (p. ej. GLM 5.3).
 - **Imágenes en OpenCode:** siguen deshabilitadas a propósito hasta implementar y probar el transporte de imágenes en `acp.rs`; la UI muestra el aviso explícito.
-- **Mapeo de variantes en `Composer` (`slashCommands.ts`):** fuera de la reserva de archivos de esta PR, `dispatchComposerSend` traduce etiquetas no presentes en `EFFORT_MAP` (como `default` o `none`) a `'medium'` en `session_send`. Las variantes estándar (`Bajo`/`Alto`/`Máximo`) y `session_set_option` funcionan directamente; alinear `composer.ts`/`slashCommands.ts` para omitir `effort` delegado cuando el usuario mantiene `default`/`none` queda para su propia PR acotada.
+- **Validación backend de variantes en `claude.rs::session_send`:** en Rust, `src-tauri/src/claude.rs` (fuera de la reserva de esta PR) valida el argumento `effort` contra `EFFORTS` (`low..max`/`auto`) antes de delegar a `acp.rs`; permitir valores arbitrarios de OpenCode (`default`/`none`) directamente en `claude.rs::session_send` queda fuera del alcance de esta PR.
