@@ -1,7 +1,8 @@
 {
   "schema": 1,
+  "revision": 2,
   "title": "Estado de requisitos v4.1 — evidencia local",
-  "generated_at": "2026-12-12T22:30:00Z",
+  "generated_at": "2026-12-12T22:36:00Z",
   "base": {
     "repository": "ProyectoGT/filigranas-ide",
     "remote": "https://github.com/BilalGates/filigranas-ide.git",
@@ -61,21 +62,50 @@
     "parcial": "Hay una parte comprobada y una carencia concreta: subconjunto, presentación divergente o recorrido sin cubrir.",
     "no-verificado": "No se reunió evidencia local suficiente en esta sesión. No equivale a demostrar ausencia."
   },
+  "coordination": {
+    "baseline_note": "La base es main@8026266. Las PR #199..#202 están abiertas y no integradas; no forman parte de esta base.",
+    "open_prs_not_in_baseline": [
+      {"pr": 199, "scope": "RF-06 TypeSafe", "head": "f6946a2cc929e0cacbb2b055bd3d631bcaec68a4", "ci": "pendiente", "reading": "revisado; no integrado"},
+      {"pr": 200, "scope": "RF-12 Brain", "head": "cb1268b23f91c02d63ec0425b5c3cc0542b39d84", "ci": "pendiente", "reading": "prueba real del componente en Chromium con IPC controlado; no integrado"},
+      {"pr": 201, "scope": "RF-17 Editor", "head": "92ae4d54af9addfdbd664d7f99bed0b9297df08f", "ci": "pendiente", "reading": "correcciones adicionales en curso; verde solo del SHA previo; no integrado"},
+      {"pr": 202, "scope": "RF-15 servicios", "head": "1fa9837704369efa5ffad17847f67d4e55d2a361", "ci": "pendiente", "reading": "valida servicios reales Unix, no Quick Run completo; no integrado"}
+    ],
+    "assignments": {
+      "RF-10": "Pulso asignado a Neon; no duplicar",
+      "RF-15": "runtime de servicios terminado en #202; Quick Run completo sigue pendiente",
+      "RF-04": "OpenCode ACP asignado a Opus; no duplicar"
+    },
+    "macos_traffic_light": "La norma obligatoria del semáforo macOS (48 pt de cabecera, trafficLightPosition 16/16 y 23 pt entre centros) prevalece sobre la referencia visual ajustable de 38 px. No se declara incumplimiento sin separar plataformas.",
+    "commit_authorship": "Decisión operativa vigente (2026-12-12): los commits del equipo usan solo la cuenta del usuario, sin Co-authored-by. Se anota como práctica actual; no se infiere que haya cambiado el requisito de producto LAR-CA.",
+    "github_scope": "No se validó el recorrido de GitHub dentro de la app. Esta entrega sí creó la PR #203 usando gh por CLI."
+  },
   "summary": {
     "total_rows": 78,
     "accepted_rf": 0,
     "rf_total": 30,
     "rf_progress": "0/30",
+    "accepted_rows": 0,
+    "accepted_rows_total": 78,
     "groups": {
       "RF": {"total": 30, "verificado": 0, "implementado": 5, "parcial": 22, "no-verificado": 3},
       "UX": {"total": 14, "verificado": 0, "implementado": 6, "parcial": 7, "no-verificado": 1},
       "LAR": {"total": 12, "verificado": 0, "implementado": 7, "parcial": 5, "no-verificado": 0},
       "LAR-CA": {"total": 10, "verificado": 0, "implementado": 0, "parcial": 10, "no-verificado": 0},
-      "CA": {"total": 12, "verificado": 1, "implementado": 3, "parcial": 6, "no-verificado": 2}
+      "CA": {"total": 12, "verificado": 0, "implementado": 3, "parcial": 7, "no-verificado": 2}
     },
-    "totals": {"verificado": 1, "implementado": 21, "parcial": 50, "no-verificado": 6},
-    "implementation_coverage_note": "implementado + parcial describen cobertura local de código y contrato; no son aceptación. La aceptación RF se cuenta solo con filas verificadas de extremo a extremo.",
-    "pending_workers": ["RF-06 TypeSafe", "RF-12 Brain", "RF-17 Editor"]
+    "totals": {"verificado": 0, "implementado": 21, "parcial": 51, "no-verificado": 6},
+    "presence_note": "implementado + parcial solo indican presencia de implementación o evidencia local en 27/30 filas RF; no son cobertura de implementación, no ponderan y no miden desarrollo completado. La aceptación se cuenta solo con filas verificadas de extremo a extremo.",
+    "percentages": {
+      "rf_acceptance": "0/30 = 0,0%",
+      "rf_implementado": "5/30 = 16,7% de las filas, sin ponderar",
+      "rf_parcial": "22/30 = 73,3% de las filas, sin ponderar",
+      "rf_pending_workers": "3/30 = 10,0%",
+      "rf_rows_with_some_local_implementation": "27/30 = 90,0% de las filas; presencia, no cobertura ni desarrollo",
+      "accepted_rows": "0/78 = 0,0%",
+      "rows_with_some_local_evidence": "72/78 = 92,3% de las filas; presencia, no aceptación",
+      "unverified_rows": "6/78 = 7,7%"
+    },
+    "pending_workers": ["RF-06 TypeSafe (#199)", "RF-12 Brain (#200)", "RF-17 Editor (#201)"]
   },
   "rows": [
     {
@@ -150,7 +180,7 @@
       "tests": ["cargo test → acp::tests (8)", "cargo test → handoff", "El test acp::tests::real_opencode_turn está ignored"],
       "observed": "Las pruebas de contrato ACP pasan; el turno real de OpenCode no se ejecutó.",
       "platform": "macOS arm64; CLI autenticadas no usadas",
-      "notes": "OpenCode no figura como proveedor de ejecución en la lista de la UI; solo CLI/ACP y relevo. La compatibilidad real y el catálogo de modelos no se verificaron."
+      "notes": "OpenCode no figura como proveedor de ejecución en la lista de la UI; solo CLI/ACP y relevo. La compatibilidad real y el catálogo de modelos no se verificaron. El ACP de OpenCode está asignado a Opus; no se duplica ese encargo."
     },
     {
       "id": "RF-05",
@@ -183,12 +213,13 @@
       "state": "no-verificado",
       "evidence": [
         "Existe la ruta de asesor en src-tauri/src/jev/asesor.rs",
-        "src-tauri/src/capabilities.rs:1670 settings de capacidades"
+        "src-tauri/src/capabilities.rs:1670 settings de capacidades",
+        "PR #199, SHA f6946a2cc929e0cacbb2b055bd3d631bcaec68a4: revisada, CI pendiente, no integrada en main"
       ],
       "tests": [],
-      "observed": "No se duplican pruebas: la aceptación corresponde al worker paralelo de RF-06.",
+      "observed": "No se duplican pruebas: la aceptación corresponde al worker paralelo de RF-06 y a la PR #199, no integrada.",
       "platform": "macOS arm64",
-      "notes": "Pendiente de worker. Solo se cita la existencia; no se declara aceptado ni inexistente."
+      "notes": "Pendiente de worker/PR #199; CI pendiente. Solo se cita la existencia; no se declara aceptado ni inexistente."
     },
     {
       "id": "RF-07",
@@ -255,7 +286,7 @@
       "tests": ["pnpm test → tests/next3AtencionQa.test.ts (3)", "pnpm test → tests/sessionTriage.test.ts"],
       "observed": "Las pruebas de atención y triaje pasan; la proyección de Pulso no se prueba como navegación.",
       "platform": "macOS arm64",
-      "notes": "La capacidad existe en Observar y en la campana, pero no se trasladó a un Pulso compacto sobre Ajustes ni se retiró la pantalla Observar. Desviación de presentación/navegación."
+      "notes": "La capacidad existe en Observar y en la campana, pero no se trasladó a un Pulso compacto sobre Ajustes ni se retiró la pantalla Observar. Desviación de presentación/navegación. Pulso RF-10 está asignado a Neon; no se duplica ese encargo."
     },
     {
       "id": "RF-11",
@@ -283,12 +314,13 @@
         "src-tauri/src/brain.rs",
         "src-tauri/src/brain_canvas.rs",
         "src-tauri/src/brain_graph.rs",
-        "src-tauri/src/brain_links.rs"
+        "src-tauri/src/brain_links.rs",
+        "PR #200, SHA cb1268b23f91c02d63ec0425b5c3cc0542b39d84: prueba real del componente en Chromium con IPC controlado; CI pendiente; no integrada en main"
       ],
       "tests": [],
-      "observed": "No se duplican pruebas: la aceptación corresponde al worker paralelo de RF-12.",
+      "observed": "No se duplican pruebas: la aceptación corresponde al worker paralelo de RF-12 y a la PR #200, no integrada.",
       "platform": "macOS arm64",
-      "notes": "Pendiente de worker. Solo se cita la existencia; no se declara aceptado ni inexistente."
+      "notes": "Pendiente de worker/PR #200; CI pendiente. Solo se cita la existencia; no se declara aceptado ni inexistente."
     },
     {
       "id": "RF-13",
@@ -332,12 +364,13 @@
       "evidence": [
         "src-tauri/src/services.rs:240 y :285 servicios de proyecto y start/stop",
         "src-tauri/src/pty.rs PTY para procesos",
-        "No se localiza Quick Run: grep de quick.run/quick_run/Quick Run/quickrun sin resultados"
+        "No se localiza Quick Run: grep de quick.run/quick_run/Quick Run/quickrun sin resultados",
+        "PR #202, SHA 1fa9837704369efa5ffad17847f67d4e55d2a361: valida servicios reales Unix, no Quick Run completo; CI pendiente; no integrada en main"
       ],
       "tests": ["cargo test → services", "cargo test → pty (4)"],
-      "observed": "Las piezas de servicios y PTY pasan sus pruebas; no existe el recorrido unificado de un botón.",
+      "observed": "Las piezas de servicios y PTY pasan sus pruebas; PR #202 valida servicios reales Unix, pero no existe el recorrido unificado de un botón.",
       "platform": "macOS arm64",
-      "notes": "Carencia concreta: Quick Run integral no localizado. Servicios y terminal existen por separado; no se declara inexistente la capacidad futura."
+      "notes": "Carencia concreta: Quick Run integral no localizado. El runtime de servicios está terminado en #202, no así el recorrido Quick Run. No se declara inexistente la capacidad futura."
     },
     {
       "id": "RF-16",
@@ -362,12 +395,13 @@
       "evidence": [
         "src/next3/views/Simple.tsx editor Monaco",
         "src-tauri/src/files.rs",
-        "tests/editor-conflicto.test.ts (8)"
+        "tests/editor-conflicto.test.ts (8)",
+        "PR #201, SHA 92ae4d54af9addfdbd664d7f99bed0b9297df08f: correcciones adicionales en curso; verde solo del SHA previo; CI pendiente; no integrada en main"
       ],
       "tests": [],
-      "observed": "No se duplican pruebas: la aceptación corresponde al worker paralelo de RF-17.",
+      "observed": "No se duplican pruebas: la aceptación corresponde al worker paralelo de RF-17 y a la PR #201, no integrada.",
       "platform": "macOS arm64",
-      "notes": "Pendiente de worker. Solo se cita la existencia; no se declara aceptado ni inexistente."
+      "notes": "Pendiente de worker/PR #201; correcciones en curso y CI pendiente. Solo se cita la existencia; no se declara aceptado ni inexistente."
     },
     {
       "id": "RF-18",
@@ -384,7 +418,7 @@
       "tests": ["pnpm test → larry-resumen (10), larry-cambios (9), larry-revision (4), entrega (7)", "cargo test → delivery::larry (6), delivery::pr (10)"],
       "observed": "46 pruebas frontend y 16 Rust de Larry/PR pasan.",
       "platform": "macOS arm64",
-      "notes": "La sección se renombró a Larry y cubre estado, cambios, revisión y PR. La coautoría por modelo y los trailers no existen: el commit es git commit -m sin trailer."
+      "notes": "La sección se renombró a Larry y cubre estado, cambios, revisión y PR. La coautoría por modelo y los trailers no existen: el commit es git commit -m sin trailer. Decisión operativa vigente: los commits del equipo usan solo la cuenta del usuario, sin Co-authored-by; no se infiere que el requisito de producto haya cambiado."
     },
     {
       "id": "RF-19",
@@ -777,12 +811,14 @@
         "src/next3/styles.css:760 .top height 38 px en otro contexto",
         "src/next3/styles.css:63 botón 30 px",
         "src/next3/styles.css:139 pestaña 28 px",
-        "src/next3/styles.css:216 peek 300 px y :291 inspector 320 px"
+        "src/next3/styles.css:216 peek 300 px y :291 inspector 320 px",
+        "src-tauri/resources/skills/design-loop/references/semaforo-macos.md:5-7 norma macOS: 48 pt de cabecera, trafficLightPosition 16/16 y 23 pt entre centros",
+        "src-tauri/src/window.rs:20 16 + 23 * i para el grupo de semáforos"
       ],
       "tests": ["Inspección de CSS; sin prueba de resize"],
-      "observed": "Botones 30 y filas 28 cumplen; la barra superior de la vista principal mide 52 px, no 38 px.",
+      "observed": "Botones 30 y filas 28 cumplen. La barra principal mide 52 px y la referencia visual es 38 px; en macOS la norma obligatoria del semáforo reserva 48 pt y prevalece sobre esa referencia ajustable.",
       "platform": "macOS arm64",
-      "notes": "Desviación medible en la barra. No se probaron distintos tamaños/densidades ni los límites variables de paneles."
+      "notes": "La referencia de 38 px es ajustable: no se propone corregir a 38 como obligación ni se declara incumplimiento sin separar plataformas. Falta la auditoría por plataforma y las pruebas de resize/densidad."
     },
     {
       "id": "UX-43",
@@ -897,7 +933,7 @@
       "tests": ["cargo test → delivery::larry (6)"],
       "observed": "Las pruebas de commit pasan: índice exacto, hook que falla o modifica archivos y registro del commit.",
       "platform": "macOS arm64",
-      "notes": "Carencia concreta: el commit se crea con git commit -m sin trailers de coautoría ni modelos contribuyentes. La vista previa editable del mensaje existe en la agrupación, no la coautoría."
+      "notes": "Carencia concreta: el commit se crea con git commit -m sin trailers de coautoría ni modelos contribuyentes. La vista previa editable del mensaje existe en la agrupación, no la coautoría. Decisión operativa vigente: los commits del equipo usan solo la cuenta del usuario, sin Co-authored-by; se anota sin inferir un cambio del contrato de producto."
     },
     {
       "id": "LAR-06",
@@ -1034,7 +1070,7 @@
       "tests": ["cargo test → delivery::larry (6)"],
       "observed": "Las pruebas confirman el commit, pero el objeto Git no recibe trailers de coautoría.",
       "platform": "macOS arm64",
-      "notes": "Gap confirmado. El autor humano/técnico se conserva; falta el trailer por modelo. No se prueba la inexistencia futura de la función."
+      "notes": "Gap de producto: el autor humano/técnico se conserva, pero falta el trailer por modelo. Decisión operativa vigente: los commits del equipo usan solo la cuenta del usuario, sin Co-authored-by; no se infiere por ello que el requisito de producto LAR-CA haya cambiado. No se prueba la inexistencia futura de la función."
     },
     {
       "id": "LAR-CA-03",
@@ -1156,19 +1192,20 @@
       "id": "CA-01",
       "group": "CA",
       "title": "Build reproducible: install frozen, build, test, cargo test y Clippy",
-      "state": "verificado",
+      "state": "parcial",
       "evidence": [
         "pnpm install --frozen-lockfile exit 0",
         "pnpm build exit 0",
         "pnpm test 225 pass / 1 skip / 0 fail",
         "cargo test 649 pass / 33 ignored / 0 fail",
         "cargo clippy --all-targets -- -D warnings exit 0",
-        ".github/workflows/ci.yml"
+        ".github/workflows/ci.yml",
+        "CI del SHA candidato no consultada"
       ],
-      "tests": ["Los cinco comandos del README ejecutados en esta sesión"],
-      "observed": "Todo pasa en macOS arm64; el único skip frontend y los 33 ignored quedan explicitados en las limitaciones.",
+      "tests": ["Los cinco comandos del README ejecutados en esta sesión; CI del SHA candidato no consultada"],
+      "observed": "Comprobaciones locales correctas en macOS arm64: install, build, test, cargo test y Clippy en verde. El único skip frontend y los 33 ignored quedan explicitados. La CI del SHA candidato no se consultó, así que no se declara la aceptación completa.",
       "platform": "macOS arm64",
-      "notes": "CA-01 es la única fila con aceptación verificada en esta sesión. La CI del SHA candidato no se esperó ni consultó."
+      "notes": "CA-01 queda parcial: lo local está comprobado; la CI del SHA candidato sigue pendiente. No se esperó CI. No se presenta el verde local como aceptación total."
     },
     {
       "id": "CA-02",
