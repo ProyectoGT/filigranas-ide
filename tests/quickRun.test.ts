@@ -62,9 +62,10 @@ const db: Record<string, any[]> = {
   A: [mk('a-web', 5173), mk('a-api', 8080, 'running')],
   B: [mk('b-web', 3000), mk('b-api', 4000)],
   C: [],
+  D: [mk('d-web', 5174)],
 };
 const calls: { cmd: string; project: string; id?: string; action?: string; form?: any }[] = [];
-const ctl = { hold: null as D<void> | null, holdNext: false, failStart: new Set<string>(), dieOnStart: new Set<string>(), failList: false };
+const ctl = { hold: null as D<void> | null, holdNext: false, failStart: new Set<string>(), failRestart: new Set<string>(), dieOnStart: new Set<string>(), failList: false, before: null as null | ((a: any) => void) };
 let cb = 0;
 (window as any).__TAURI_INTERNALS__ = {
   transformCallback: () => ++cb,
@@ -76,11 +77,15 @@ let cb = 0;
       }
       case 'service_action': {
         calls.push({ cmd, project: args.project, id: args.id, action: args.action });
+        ctl.before?.(args);
         if (ctl.holdNext) { ctl.holdNext = false; ctl.hold = defer<void>(); }
         if (ctl.hold) await ctl.hold.promise;
         if (args.action === 'start' && ctl.failStart.has(args.id)) throw 'No se pudo iniciar ' + args.id;
         const s = (db[args.project] ?? []).find(x => x.id === args.id);
         if (!s) throw 'Servicio desconocido';
+        if (args.action === 'restart' && ctl.failRestart.has(args.id)) throw 'No se pudo reiniciar ' + args.id;
+        // Como services.rs: Start sobre un servicio ya en marcha no hace nada y responde igual.
+        if (args.action === 'start' && s.state === 'running') return null;
         if (args.action === 'stop') { s.state = 'stopped'; s.pid = null; }
         else { s.state = ctl.dieOnStart.has(args.id) ? 'failed' : 'running'; s.exitCode = ctl.dieOnStart.has(args.id) ? 1 : null; s.pid = s.state === 'running' ? 5000 + calls.length : null; }
         return null;
@@ -224,41 +229,127 @@ const actions = (p?: string) => calls.filter(c => c.cmd === 'service_action' && 
 })();
 `;
 
+async function harness(tsx: string, report: string) {
+  const html = HARNESS_HTML.replace(VIRTUAL_ENTRY, VIRTUAL_ENTRY + '?' + report);
+  let resolveReport!: (v: string) => void;
+  const done = new Promise<string>(r => { resolveReport = r; });
+  const server = await createViteServer({
+    configFile: false, root: process.cwd(), logLevel: 'silent',
+    plugins: [solid(), {
+      name: 'quick-run-harness-' + report,
+      configureServer(srv) {
+        srv.middlewares.use((req, res, next) => {
+          if (req.url === VIRTUAL_HTML) { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(html); return; }
+          if (req.url === REPORT && req.method === 'POST') {
+            let body = ''; req.on('data', c => { body += c; }); req.on('end', () => { resolveReport(body); res.writeHead(200).end('ok'); }); return;
+          }
+          next();
+        });
+      },
+      resolveId: id => (id.startsWith(VIRTUAL_ENTRY) ? VIRTUAL_ENTRY : null),
+      load: id => (id === VIRTUAL_ENTRY ? tsx : null),
+    }],
+    server: { host: '127.0.0.1', port: 0, strictPort: false, watch: null },
+  });
+  await server.listen();
+  const addr = server.httpServer?.address();
+  assert.ok(addr && typeof addr === 'object');
+  const origin = `http://127.0.0.1:${addr.port}`;
+  const browser = await launch({ origins: [origin] });
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + VIRTUAL_HTML } });
+    return await Promise.race([done, new Promise<string>((_, rej) => { timer = setTimeout(() => rej(new Error('Timeout esperando QuickRun.tsx')), 15_000); timer.unref?.(); })]);
+  } finally {
+    clearTimeout(timer);
+    await browser.close();
+    await server.close();
+  }
+}
+
+// Reproducción de la revisión de #207: la propiedad por serviceId no distingue ejecuciones.
+// Hoy falla (todo); pasará cuando la propiedad sea por ejecución confirmada.
+const HARNESS_REPRO = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {')) + `
+(async () => {
+  const res: Record<string, string> = {};
+  try {
+    const { render } = await import('solid-js/web');
+    const { appActions } = await import('/src/app/store.ts');
+    const { QuickRun } = await import('/src/next3/ui/QuickRun.tsx');
+    const root = document.getElementById('root')!;
+    await appActions.selectProject('A');
+    render(() => <QuickRun />, root);
+    const estado = () => (root.querySelector('.qr') as HTMLElement)?.dataset.estado;
+    const run = () => root.querySelector('.qr-run') as HTMLButtonElement;
+    const pop = () => root.querySelector('.qr-pop');
+    const abrir = async () => { if (!pop()) (root.querySelector('.qr-more') as HTMLButtonElement).click(); await until(() => !!pop(), 'detalle'); };
+    const actualizar = async () => { await abrir(); (root.querySelector('.qr-pop [aria-label="Actualizar estado"]') as HTMLButtonElement).click(); await wait(80); };
+    const btn = (scope: ParentNode, text: string) => [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
+    const row = (id: string) => root.querySelector('li[data-servicio="' + id + '"]') as HTMLElement | null;
+    const escenario = async (k: string, fn: () => Promise<void>) => { try { await fn(); res[k] = 'PASS'; } catch (e: any) { res[k] = 'FAIL: ' + (e?.message ?? String(e)); } };
+
+    await escenario('reinicioAjeno', async () => {
+      await until(() => estado() === 'parado', 'A parado');
+      run().click();
+      await until(() => estado() === 'enMarcha', 'a-web iniciado por Quick Run');
+      // Otra vista para y vuelve a arrancar a-web: misma id, otra ejecución.
+      db.A[0].pid = 9001;
+      await actualizar();
+      const n = actions('A').length;
+      const det = btn(pop()!, 'Detener iniciados');
+      if (det && !det.disabled) det.click();
+      await wait(80);
+      ok(!actions('A').slice(n).some(c => c.id === 'a-web' && c.action === 'stop'), 'Detener iniciados mató la ejecución nueva de a-web que inició otro actor');
+      ok(estado() !== 'enMarcha', 'Quick Run sigue considerando suya la ejecución nueva');
+    });
+
+    await escenario('inicioIdempotente', async () => {
+      await appActions.selectProject('B');
+      await until(() => estado() === 'parado', 'B parado');
+      // Otro actor arranca b-web entre la lectura y la orden: Start responde igual (void).
+      ctl.before = a => { if (a.action === 'start' && a.id === 'b-web') { const s = db.B[0]; s.state = 'running'; s.pid = 7777; } };
+      run().click();
+      await until(() => actions('B').length === 2 && estado() !== 'ocupado', 'lote de B');
+      ctl.before = null;
+      await abrir();
+      ok(!row('b-web')!.textContent!.includes('iniciado aquí'), 'b-web arrancado por otro actor se marca como iniciado aquí');
+      const n = actions('B').length;
+      btn(pop()!, 'Detener iniciados')?.click();
+      await wait(80);
+      ok(!actions('B').slice(n).some(c => c.id === 'b-web'), 'Detener iniciados detiene b-web, que no inició Quick Run');
+    });
+
+    await escenario('reintentoSinPropiedad', async () => {
+      await appActions.selectProject('D');
+      await until(() => estado() === 'parado', 'D parado');
+      run().click();
+      await until(() => estado() === 'enMarcha', 'd-web iniciado');
+      ctl.failRestart.add('d-web');
+      await abrir();
+      btn(pop()!, 'Reiniciar iniciados')!.click();
+      await until(() => !!root.querySelector('[data-fallo="d-web"]'), 'fallo de reinicio con reintento');
+      ctl.failRestart.delete('d-web');
+      // Otro actor reinicia d-web antes del reintento.
+      db.D[0].pid = 9100;
+      const n = actions('D').length;
+      btn(root.querySelector('[data-fallo="d-web"]')!, 'Reintentar')!.click();
+      await wait(80);
+      ok(actions('D').length === n, 'Reintentar reinicia una ejecución que ya no es de Quick Run');
+    });
+  } catch (e: any) { res.harness = 'FAIL: ' + (e?.message ?? String(e)); }
+  await fetch('${REPORT}', { method: 'POST', body: JSON.stringify(res) }).catch(() => {});
+})();
+`;
+
+test('revisión #207: la propiedad debe ser por ejecución, no por serviceId', { skip: !hasChromium(), timeout: 30_000 }, async t => {
+  const res = JSON.parse(await harness(HARNESS_REPRO, 'repro')) as Record<string, string>;
+  assert.equal(res.harness, undefined, res.harness);
+  for (const k of ['reinicioAjeno', 'inicioIdempotente', 'reintentoSinPropiedad'])
+    await t.test(k, { todo: 'pendiente del contrato de ejecución en services.rs' }, () => assert.equal(res[k], 'PASS', res[k]));
+});
+
 test('QuickRun.tsx montado en Chromium: lote, ajenos intactos, doble clic, fallo parcial, A→B→A y cierre del detalle',
   { skip: !hasChromium(), timeout: 30_000 }, async () => {
-    let resolveReport!: (v: string) => void;
-    const report = new Promise<string>(r => { resolveReport = r; });
-    const server = await createViteServer({
-      configFile: false, root: process.cwd(), logLevel: 'silent',
-      plugins: [solid(), {
-        name: 'quick-run-harness',
-        configureServer(srv) {
-          srv.middlewares.use((req, res, next) => {
-            if (req.url === VIRTUAL_HTML) { res.setHeader('content-type', 'text/html; charset=utf-8'); res.end(HARNESS_HTML); return; }
-            if (req.url === REPORT && req.method === 'POST') {
-              let body = ''; req.on('data', c => { body += c; }); req.on('end', () => { resolveReport(body); res.writeHead(200).end('ok'); }); return;
-            }
-            next();
-          });
-        },
-        resolveId: id => (id === VIRTUAL_ENTRY ? VIRTUAL_ENTRY : null),
-        load: id => (id === VIRTUAL_ENTRY ? HARNESS_TSX : null),
-      }],
-      server: { host: '127.0.0.1', port: 0, strictPort: false, watch: null },
-    });
-    await server.listen();
-    const addr = server.httpServer?.address();
-    assert.ok(addr && typeof addr === 'object');
-    const origin = `http://127.0.0.1:${addr.port}`;
-    const browser = await launch({ origins: [origin] });
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    try {
-      await browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + VIRTUAL_HTML } });
-      const outcome = await Promise.race([report, new Promise<string>((_, rej) => { timer = setTimeout(() => rej(new Error('Timeout esperando QuickRun.tsx')), 15_000); timer.unref?.(); })]);
-      assert.equal(outcome, 'PASS', outcome);
-    } finally {
-      clearTimeout(timer);
-      await browser.close();
-      await server.close();
-    }
+    const outcome = await harness(HARNESS_TSX, 'base');
+    assert.equal(outcome, 'PASS', outcome);
   });
