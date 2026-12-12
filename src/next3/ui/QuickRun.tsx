@@ -6,6 +6,8 @@ import { localServices, type LocalService, type ServiceAction } from '../../ipc'
 import { appActions, appState } from '../../app/store';
 import { Icon } from './Icon';
 import { ETIQUETA, RUN_CAMBIADO, confirmar, esPropio, estadoServicio, nombreProyecto, paraIniciar, propiedad, propiosEnMarcha, puerto, resumen, soltar, type QrCarga, type QrFallo } from './quickRunCiclo';
+import { pedirPreview } from './previewIntent';
+import type { App } from '../store';
 import './QuickRun.css';
 
 const VERBO: Record<ServiceAction, string> = { start: 'iniciar', stop: 'detener', restart: 'reiniciar', remove: 'eliminar' };
@@ -16,7 +18,8 @@ const mensaje = (e: unknown) => (e instanceof Error ? e.message : typeof e === '
 const [propios, setPropios] = createStore<Record<string, Record<string, string>>>({});
 const [enVuelo, setEnVuelo] = createStore<Record<string, string | null>>({});
 
-export function QuickRun() {
+/** Sin `app` no hay a qué Browser enviar la preview: solo se ofrece copiar la URL. */
+export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 'home'> } = {}) {
   const proyecto = () => appState.activeProject;
   const [abierto, setAbierto] = createSignal(false);
   const [carga, setCarga] = createSignal<QrCarga>('cargando');
@@ -178,6 +181,16 @@ export function QuickRun() {
   const marca = () => ({ ocupado: '…', cargando: '…', desconocido: '?', parcial: '!', fallo: '!', enMarcha: String(r().enMarcha), vacio: '', parado: '' }[r().estado]);
   const url = (s: LocalService) => (s.port ? `http://127.0.0.1:${s.port}/` : '');
   const copiar = (t: string) => { void navigator.clipboard?.writeText(t).catch(() => {}); };
+  // Abre la URL elegida en el Browser del mismo proyecto y visita. No comprueba el puerto ni lo da por listo.
+  function abrirPreview(s: LocalService) {
+    const project = proyecto();
+    if (!project || !p.app) return;
+    const r = pedirPreview({ project, session: p.app.session()?.id ?? null, serviceId: s.id, serviceName: s.name, url: url(s) });
+    if (typeof r === 'string') { setAviso(r); return; }
+    setAviso('');
+    // openTool alterna: si el Browser ya está abierto, no se toca para no cerrarlo.
+    if (p.app.tool() !== 'browser' || p.app.home()) p.app.openTool('browser');
+  }
 
   return (
     <Show when={proyecto()}>
@@ -226,7 +239,7 @@ export function QuickRun() {
                     </div>
                     <code class="qr-cmd">{s.command}</code>
                     <Show when={s.port}>
-                      <div class="qr-port"><span>Puerto {s.port} configurado · no comprobado</span><code>{url(s)}</code><button class="btn quiet" onClick={() => copiar(url(s))}>Copiar URL</button></div>
+                      <div class="qr-port"><span>Puerto {s.port} configurado · no comprobado</span><code>{url(s)}</code><button class="btn quiet" onClick={() => copiar(url(s))}>Copiar URL</button><Show when={p.app}><button class="btn quiet" data-preview={s.id} onClick={() => abrirPreview(s)}>Abrir preview</button></Show></div>
                     </Show>
                     <Show when={registro()?.id === s.id}>
                       <pre class="qr-log">{registro()!.texto ?? (carga() === 'error' ? 'Registro no disponible.' : 'Sin salida registrada.')}</pre>

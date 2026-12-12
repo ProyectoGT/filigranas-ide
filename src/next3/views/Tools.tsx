@@ -17,6 +17,7 @@ import { PERMS, engineLabel } from '../data/sessionConfig';
 import { GithubCuenta, JevAjustes } from './Cuentas';
 import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
 import { QA_VIEWPORT, QaConsole, QaDom, QaGlove, QaPanel, createQa } from './BrowserQa';
+import { previewPendiente, tomarPreview, visita, type PreviewIntent } from '../ui/previewIntent';
 import type { JSX } from 'solid-js';
 function Segmented<T extends string>(p: { value: T; onChange: (v: T) => void; options: [T, string, string][] }): JSX.Element {
   return <div class="seg-mini">{p.options.map(([v, l]) => <button classList={{ on: p.value === v }} onClick={() => p.onChange(v)}>{l}</button>)}</div>;
@@ -762,7 +763,13 @@ function RealBrowser(p: { app: App }) {
   const a = p.app;
   const svc = () => (a.w as any).services as { id: string; name: string; state: string; port: number | null }[] ?? [];
   const first = () => { const s = svc().find(x => x.state === 'running' && x.port); return s ? `http://127.0.0.1:${s.port}/` : ''; };
-  const [url, setUrl] = createSignal('');
+  // La URL elegida (a mano o pedida por Quick Run) vale solo en la visita al proyecto en que se eligió.
+  const [nav, setNav] = createSignal<{ visita: number; url: string; origen: PreviewIntent | null } | null>(null);
+  const vigente = () => { const n = nav(); return n && n.visita === visita() ? n : null; };
+  const url = () => vigente()?.url ?? '';
+  const origen = () => vigente()?.origen ?? null;
+  const setUrl = (u: string) => setNav({ visita: visita(), url: u, origen: null });
+  createEffect(() => { if (!previewPendiente()) return; const t = tomarPreview(appState.activeProject); if (t) setNav({ visita: t.visita, url: t.url, origen: t }); });
   const [device, setDevice] = createSignal<'desk' | 'phone'>('desk');
   const cur = () => url() || first();
   const [tab, setTab] = createSignal<'svc' | 'qa' | 'console' | 'dom'>('svc');
@@ -779,6 +786,7 @@ function RealBrowser(p: { app: App }) {
       <div class="browser-body">
         <div class="viewport-wrap"><div class="viewport" classList={{ phone: device() === 'phone' }} ref={vp}>
           <Show when={cur()} fallback={<div class="empty-state center"><p>Nada que mostrar</p><span>Arranca un servicio local del proyecto o escribe una URL arriba.</span></div>}>
+            <Show when={origen()}>{o => <div class="qa-preview-note" role="status" data-preview={o().serviceId}>Preview de {o().serviceName} pedida desde Quick Run · puerto configurado, no comprobado</div>}</Show>
             <Show when={qa.run()}><div class="qa-preview-note" role="status">Vista previa independiente: QA prueba su propio Chromium ({qa.run()!.url}); la evidencia es la del panel QA.</div></Show>
             <iframe class="browser-frame" src={cur()} title="Vista del navegador" sandbox="allow-scripts allow-same-origin allow-forms" />
           </Show>

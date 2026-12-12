@@ -100,7 +100,7 @@ export function Desk(p: { app: App }) {
         <span class="lights" aria-hidden="true" />
         <button class="ghost sm" title={'Columna  ' + combo('\\')} onClick={() => a.setSideOpen(!a.sideOpen())}><CIcon name="side" size={15} /></button>
         <span class="grow" data-tauri-drag-region />
-        <Show when={a.real}><QuickRun /></Show>
+        <Show when={a.real}><QuickRun app={a} /></Show>
         <Bell app={a} />
         <button class="mini-search" aria-label="Buscar" onClick={() => a.setPalette(true)}><CIcon name="search" size={13} /><span>Buscar</span><kbd>{combo('K')}</kbd></button>
         <Show when={a.session() && (layout() === 'solo' || layout() === 'bottom')}><button class="ghost sm hilos-btn" title="Contexto e hilos" aria-label="Contexto e hilos" onClick={toggleContext}><CIcon name="thread" size={15} /></button></Show>
