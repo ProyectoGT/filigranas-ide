@@ -63,8 +63,10 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
 
 if (nativo) {
   void arrancar();
-} else {
-  // Fuera de Tauri (desarrollo o verificación en navegador): usar el núcleo simulado tipado (`src/mock.ts`).
+} else if (import.meta.env.DEV) {
+  // Fuera de Tauri en desarrollo o verificación en navegador: usar el núcleo
+  // simulado tipado (`src/mock.ts`). La barrera `import.meta.env.DEV` se
+  // sustituye en compilación: el build de producción no empaqueta el mock.
   void (async () => {
     const { mockWindows } = await import('@tauri-apps/api/mocks');
     await import('./mock');
@@ -72,4 +74,11 @@ if (nativo) {
     await api.setRoot('/Users/demo/repositorios');
     await arrancar();
   })();
+} else {
+  // Producción fuera de Tauri: sin núcleo real no se simula nada ni se crea
+  // estado ficticio (CA-12, #171). Mensaje mínimo, sin pantallas ni diseño.
+  const mensaje = 'Esta compilación de Filigranas necesita la aplicación nativa; el navegador solo se usa en desarrollo.';
+  console.error(`[Filigranas] ${mensaje}`);
+  const root = document.getElementById('app');
+  if (root) root.textContent = mensaje;
 }
