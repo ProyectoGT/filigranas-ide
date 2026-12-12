@@ -778,6 +778,41 @@ mockIPC(
           reviewDecision: 'REVIEW_REQUIRED', requestedReviewers: [], checksPassed: 2, checksFailed: 0, checksPending: 1, checksState: 'pending',
           checks: [{ name: 'build (macos)', status: 'completed', conclusion: 'success', workflow: 'ci', url: null, jobId: 1, runId: 1 }, { name: 'lint', status: 'completed', conclusion: 'success', workflow: 'ci', url: null, jobId: 2, runId: 1 }, { name: 'build (windows)', status: 'in_progress', conclusion: null, workflow: 'ci', url: null, jobId: 3, runId: 1 }],
           files: [], commits: [], comments: [], reviewThreads: [], mergeSettings: { allowMerge: true, allowSquash: true, allowRebase: true, deleteBranchOnMerge: true, defaultBranch: 'main', canPush: true }, triggersRelease: false, localAhead: 0, localBehind: 0, localExists: true };
+      case 'issues_list_repo': {
+        // Paridad con el DTO corregido: `id` textual de GraphQL, repositorio
+        // canónico observado y errores distinguibles sin falso vacío.
+        const state = typeof a.state === 'string' ? a.state : 'open';
+        const limit = typeof a.limit === 'number' && a.limit > 0 ? a.limit : 40;
+        const issue = (id: string, number: number, title: string, st: 'OPEN' | 'CLOSED') => ({
+          id, number, title, state: st, stateReason: st === 'CLOSED' ? 'completed' : null,
+          url: `https://github.com/demo/bitacola/issues/${number}`, author: 'Bilal', labels: ['delivery'],
+          createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-02T10:00:00Z',
+          closedAt: st === 'CLOSED' ? '2026-12-03T10:00:00Z' : null, commentsCount: 2,
+        });
+        const all = [
+          issue('I_kwDOmockBitacolaAissue08', 8, 'Cola de reintentos', 'OPEN'),
+          issue('I_kwDOmockBitacolaAissue05', 5, 'Ajustes de cuota', 'CLOSED'),
+        ];
+        const filtered = state === 'all' ? all : all.filter((i) => i.state === (state === 'closed' ? 'CLOSED' : 'OPEN'));
+        const issues = filtered.slice(0, limit);
+        return {
+          project: a.project, repository: 'demo/bitacola', owner: 'demo', repo: 'bitacola',
+          canonical: 'demo/bitacola', authenticated: true, stateFilter: state, limit,
+          limitReached: issues.length === limit, error: null, errorKind: null,
+          fetchedAt: Date.now() / 1000, issues,
+        };
+      }
+      case 'issues_detail':
+        return {
+          project: a.project, repository: 'demo/bitacola', owner: 'demo', repo: 'bitacola', canonical: 'demo/bitacola',
+          issue: {
+            id: 'I_kwDOmockBitacolaAissue08', number: a.number, title: 'Cola de reintentos', state: 'OPEN', stateReason: null,
+            url: `https://github.com/demo/bitacola/issues/${a.number}`, author: 'Bilal', body: 'Descripción simulada de la issue.',
+            labels: ['delivery'], milestone: 'v4.1', commentsCount: 2,
+            createdAt: '2026-12-01T10:00:00Z', updatedAt: '2026-12-02T10:00:00Z', closedAt: null,
+          },
+          fetchedAt: Date.now() / 1000,
+        };
       case 'git_diff_texts': {
         const now = files[`${rel(a.project)}/${a.path}`] ?? '';
         return { old: now.replace('// valida antes de encolar\n', ''), new: now };
