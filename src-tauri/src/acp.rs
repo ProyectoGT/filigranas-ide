@@ -174,6 +174,26 @@ fn set_config(p: &mut Proc, conn: &rusqlite::Connection, id: i64, key: &str, val
     }
 }
 
+/// Recupera una sesión OpenCode cuyo modelo guardado fue retirado: valida y
+/// aplica el nuevo modelo sin persistir ningún valor provisional si falla o no
+/// se confirma como efectivo.
+fn recover_model_option(p: &mut Proc, conn: &rusqlite::Connection, id: i64, key: &str, value: &str) -> CmdResult<Value> {
+    if !allowed(&p.config, key, value) {
+        return Err("esa opción no está disponible en este agente".into());
+    }
+    let r = p.rpc.request("session/set_config_option", json!({ "sessionId": p.session_id, "configId": key, "value": value }), INIT)?;
+    if r["configOptions"].is_array() {
+        p.config = r["configOptions"].clone();
+    }
+    match current_value(&p.config, key) {
+        Some(current) if current == value => {
+            persist_effective(conn, id, &p.config)?;
+            Ok(editable(&p.config))
+        }
+        current => Err(format!("OpenCode no aplicó {key}={value} (efectivo: {})", current.unwrap_or("desconocido"))),
+    }
+}
+
 /// Razonamiento delegado explícito (Antigravity y OpenCode): si el modelo no
 /// lo ofrece, falla antes del prompt.
 fn apply_effort(p: &mut Proc, conn: &rusqlite::Connection, id: i64, value: &str) -> CmdResult<()> {
@@ -349,6 +369,10 @@ impl Acp {
     /// Proceso y sesión del agente, arrancándolo y cargando la sesión si hace
     /// falta. La carga reproduce el historial como `session/update`.
     fn ensure(&self, app: &AppHandle, state: &AppState, session: &db::Session) -> CmdResult<(Arc<Rpc>, String)> {
+        self.ensure_inner(app, state, session, None).map(|(rpc, sid, _)| (rpc, sid))
+    }
+
+    fn ensure_inner(&self, app: &AppHandle, state: &AppState, session: &db::Session, recover_model: Option<(&str, &str)>) -> CmdResult<(Arc<Rpc>, String, Option<Value>)> {
         // Projection admission is optional; failed scope/budget never blocks ACP.
         let scope = state.db.lock().ok().and_then(|conn| projection_scope(&conn, session).ok());
         let slot = self.slot(session.id)?;
@@ -356,7 +380,7 @@ impl Acp {
         if let Some(p) = guard.as_mut() {
             if p.rpc.alive() {
                 p.last_used = std::time::Instant::now();
-                return Ok((p.rpc.clone(), p.session_id.clone()));
+                return Ok((p.rpc.clone(), p.session_id.clone(), None));
             }
         }
         *guard = None;
@@ -525,6 +549,47 @@ impl Acp {
             }
             (sid.to_string(), res)
         };
+        // Recuperación explícita de `set_option(model)` en OpenCode: arranca/carga
+        // sin reaplicar el modelo retirado y solo confirma, persiste y conserva el
+        // proceso si el nuevo modelo es válido y queda aplicado como efectivo.
+        if let (true, Some((key, value))) = (engine == "opencode", recover_model) {
+            let mut proc = Proc {
+                rpc: rpc.clone(),
+                _child: child,
+                engine: engine.to_string(),
+                session_id: session_id.clone(),
+                config: res["configOptions"].clone(),
+                history,
+                last_used: std::time::Instant::now(),
+                cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                prompting,
+                projection,
+            };
+            let opts = recover_model_option(&mut proc, &*state.db.lock().map_err(err)?, session.id, key, value)?;
+            let old = crate::providers::health(&*state.db.lock().map_err(err)?, engine);
+            crate::providers::observe(app, crate::providers::Health {
+                id: engine.into(),
+                connected: Some(true),
+                observed_at: crate::providers::now(),
+                message: "Cuenta conectada mediante ACP".into(),
+                config: proc.config.clone(),
+                capabilities: init["agentCapabilities"].clone(),
+                ..old
+            })?;
+            let model = proc.config
+                .as_array()
+                .and_then(|opts| opts.iter().find(|o| o["category"] == json!("model")))
+                .and_then(|o| {
+                    let current = o["currentValue"].as_str()?;
+                    let name = o["options"].as_array()?.iter().find(|x| x["value"].as_str() == Some(current)).and_then(|x| x["name"].as_str());
+                    Some(name.unwrap_or(current).to_string())
+                })
+                .or_else(|| res.pointer("/models/currentModelId").and_then(Value::as_str).map(str::to_string));
+            emit(json!({ "type": "ready", "model": model, "options": opts }));
+            store_history(state, session.id, &proc.history, &proc.config)?;
+            *guard = Some(proc);
+            return Ok((rpc, session_id, Some(opts)));
+        }
         // Reaplicar lo elegido antes en el IDE (sobrevive a reinicios).
         let chosen = db::session_options(&*state.db.lock().map_err(err)?, session.id).map_err(err)?;
         let config = match reapply(&rpc, &session_id, res["configOptions"].clone(), chosen, engine) {
@@ -540,7 +605,7 @@ impl Acp {
                 return Err(fail(&mut child, format!("no se pudo fijar el modo seguro: {e}")));
             }
         }
-        if engine == "agy" {
+        if engine == "agy" || engine == "opencode" {
             let old = crate::providers::health(&*state.db.lock().map_err(err)?,engine);
             crate::providers::observe(app, crate::providers::Health {id:engine.into(),connected:Some(true),observed_at:crate::providers::now(),message:"Cuenta conectada mediante ACP".into(),config:config.clone(),capabilities:init["agentCapabilities"].clone(),..old})?;
         }
@@ -558,7 +623,7 @@ impl Acp {
 
         store_history(state, session.id, &history, &config)?;
         *guard = Some(Proc { rpc: rpc.clone(), _child: child, engine: engine.to_string(), session_id: session_id.clone(), config, history, last_used: std::time::Instant::now(), cancelled: Arc::new(std::sync::atomic::AtomicBool::new(false)), prompting, projection });
-        Ok((rpc, session_id))
+        Ok((rpc, session_id, None))
     }
 
     /// Arranca (o reanuda) la sesión para pintar su historial.
@@ -739,7 +804,10 @@ impl Acp {
         if crate::runs::session_active(&*state.db.lock().map_err(err)?,session.id).map_err(err)? {
             return Err("espera a que termine el turno para cambiar sus opciones".into());
         }
-        self.ensure(app, state, session)?;
+        let recover = (session.engine == "opencode" && key == "model").then_some((key, value));
+        if let (_, _, Some(opts)) = self.ensure_inner(app, state, session, recover)? {
+            return Ok(opts);
+        }
         let slot = self.slot(session.id)?;
         let mut guard = slot.lock().map_err(err)?;
         let p = guard.as_mut().ok_or("la sesión no está en marcha")?;
@@ -1101,6 +1169,76 @@ mod tests {
         assert!(reapply(&rpc, "ses_1", no_model.clone(), chosen, "opencode").unwrap_err().contains("efectivo: desconocido"));
         // Sin modelo guardado no hay nada que exigir: se usa el que informe el agente.
         assert!(reapply(&rpc, "ses_1", no_model, serde_json::Map::new(), "opencode").is_ok());
+    }
+
+    #[test]
+    fn opencode_recover_model_option_replaces_retired_model_without_losing_session() {
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let s = db::create_session(&conn, "/synthetic", "opencode", "ses_keep", &["test"]).unwrap();
+        db::set_session_option(&conn, s.id, "model", "opencode/retirado-free").unwrap();
+        db::set_session_option(&conn, s.id, "effort", "max").unwrap();
+
+        // Antes de corregir, el arranque estricto (`reapply`) sigue bloqueado.
+        let strict_rpc = opencode_fake(Arc::default(), ("opencode/deepseek-v4.1-flash-free", "default"));
+        assert!(reapply(&strict_rpc, "ses_keep", opencode_config("opencode/deepseek-v4.1-flash-free", "default"), db::session_options(&conn, s.id).unwrap(), "opencode").is_err());
+
+        // Recuperación explícita con reemplazo válido: aplica y persiste modelo y variante efectivos.
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let rpc = opencode_fake(seen.clone(), ("opencode/deepseek-v4.1-flash-free", "default"));
+        let mut p = test_proc(rpc, "opencode", opencode_config("opencode/deepseek-v4.1-flash-free", "default"));
+        p.session_id = "ses_keep".into();
+        let opts = recover_model_option(&mut p, &conn, s.id, "model", "opencode/hy4-flash-free").unwrap();
+        assert_eq!(current_value(&opts, "model"), Some("opencode/hy4-flash-free"));
+        assert_eq!(current_value(&opts, "effort"), Some("default"));
+        assert_eq!(stored(&conn, s.id), json!({ "model": "opencode/hy4-flash-free", "effort": "default" }));
+        assert_eq!(db::session(&conn, s.id).unwrap().unwrap().provider_session, "ses_keep");
+        // No se envía ningún prompt ni `mode`.
+        assert!(seen.lock().unwrap().iter().all(|m| m["method"] == "session/set_config_option" && m["params"]["configId"] == "model"));
+        // Tras resolverlo, `reapply` estricto vuelve a pasar para `send`/`attach`.
+        let reopened = opencode_fake(Arc::default(), ("opencode/deepseek-v4.1-flash-free", "default"));
+        let config = reapply(&reopened, "ses_keep", opencode_config("opencode/deepseek-v4.1-flash-free", "default"), db::session_options(&conn, s.id).unwrap(), "opencode").unwrap();
+        assert_eq!(current_value(&config, "model"), Some("opencode/hy4-flash-free"));
+    }
+
+    #[test]
+    fn opencode_recover_model_option_failed_attempts_preserve_retired_state_and_keep_strict_block() {
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let s = db::create_session(&conn, "/synthetic", "opencode", "ses_keep", &["test"]).unwrap();
+        db::set_session_option(&conn, s.id, "model", "opencode/retirado-free").unwrap();
+
+        // 1. Reemplazo inválido (fuera de catálogo): se rechaza antes de enviar RPC.
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let rpc = opencode_fake(seen.clone(), ("opencode/deepseek-v4.1-flash-free", "default"));
+        let mut p = test_proc(rpc, "opencode", opencode_config("opencode/deepseek-v4.1-flash-free", "default"));
+        assert!(recover_model_option(&mut p, &conn, s.id, "model", "opencode/inexistente").unwrap_err().contains("no está disponible"));
+        assert!(seen.lock().unwrap().is_empty());
+        assert_eq!(stored(&conn, s.id), json!({ "model": "opencode/retirado-free" }));
+
+        // 2. Fallo RPC al aplicar: conserva la elección anterior y sigue bloqueado.
+        let (r_err, w_err) = crate::rpc::tests::fake(|msg, w| {
+            crate::rpc::tests::write(w, json!({ "jsonrpc": "2.0", "id": msg["id"], "error": { "code": -32603, "message": "backend down" } }));
+        });
+        let rpc_err = Rpc::start_with(r_err, w_err, |_, _| {}, true);
+        let mut p_err = test_proc(rpc_err, "opencode", opencode_config("opencode/deepseek-v4.1-flash-free", "default"));
+        assert!(recover_model_option(&mut p_err, &conn, s.id, "model", "opencode/hy4-flash-free").is_err());
+        assert_eq!(stored(&conn, s.id), json!({ "model": "opencode/retirado-free" }));
+
+        // 3. El agente responde sin aplicar el modelo pedido (`currentValue` sigue siendo otro): no persiste el provisional.
+        let (r_un, w_un) = crate::rpc::tests::fake(|msg, w| {
+            crate::rpc::tests::write(w, json!({
+                "jsonrpc": "2.0", "id": msg["id"],
+                "result": { "configOptions": opencode_config("opencode/deepseek-v4.1-flash-free", "default") }
+            }));
+        });
+        let rpc_unapplied = Rpc::start_with(r_un, w_un, |_, _| {}, true);
+        let mut p_unapplied = test_proc(rpc_unapplied, "opencode", opencode_config("opencode/deepseek-v4.1-flash-free", "default"));
+        let err = recover_model_option(&mut p_unapplied, &conn, s.id, "model", "opencode/hy4-flash-free").unwrap_err();
+        assert!(err.contains("no aplicó model=opencode/hy4-flash-free"), "{err}");
+        assert_eq!(stored(&conn, s.id), json!({ "model": "opencode/retirado-free" }));
+
+        // Tras los tres fallos, `send`/`attach` (vía `reapply`) siguen bloqueados.
+        let check_rpc = opencode_fake(Arc::default(), ("opencode/deepseek-v4.1-flash-free", "default"));
+        assert!(reapply(&check_rpc, "ses_keep", opencode_config("opencode/deepseek-v4.1-flash-free", "default"), db::session_options(&conn, s.id).unwrap(), "opencode").is_err());
     }
 
     #[test]
