@@ -56,10 +56,10 @@ export function createApp(api: FiligranasBackend) {
     const children = (id: string) => (w.sessions ?? []).filter(s => s.parentId === id);
 
     const attention = createMemo(() => {
-      const out: { id: string; sessionId: string; projectId: string; kind: 'permission' | 'error' | 'decision' | 'proposal'; title: string; detail: string }[] = [];
+      const out: { id: string; sessionId: string; projectId: string; kind: 'permission' | 'error' | 'decision' | 'proposal'; title: string; detail: string; requestId?: string }[] = [];
       for (const [sid, list] of Object.entries(msgs)) for (const m of list) if (m.permission?.status === 'pending') {
         const s = w.sessions.find(x => x.id === sid); if (!s) continue;
-        out.push({ id: m.id, sessionId: sid, projectId: s.projectId, kind: 'permission', title: m.permission.action, detail: `${m.author} · ${s.title}` });
+        out.push({ id: m.id, sessionId: sid, projectId: s.projectId, kind: 'permission', title: m.permission.action, detail: `${m.author} · ${s.title}`, requestId: m.permission.id });
       }
       for (const s of w.sessions ?? []) {
         if (s.state === 'error') out.push({ id: s.id, sessionId: s.id, projectId: s.projectId, kind: 'error', title: s.title, detail: real ? 'El último envío falló' : `${s.agent} · CI fallido` });
