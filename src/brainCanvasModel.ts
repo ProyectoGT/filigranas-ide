@@ -118,17 +118,36 @@ export async function persistirNotaProvisional(
   saving: Set<string>,
   guardar: () => Promise<boolean>,
   retirarEnProyecto: (projectId: string, id: string) => void,
+  confirmadas?: Map<string, Set<string>>,
 ): Promise<boolean> {
   const key = `${originProjectId}::${cardId}`;
   if (saving.has(key)) return false;
   saving.add(key);
   try {
     const ok = await guardar();
-    if (ok) retirarEnProyecto(originProjectId, cardId);
+    if (ok) {
+      if (confirmadas) {
+        let ids = confirmadas.get(originProjectId);
+        if (!ids) { ids = new Set(); confirmadas.set(originProjectId, ids); }
+        ids.add(cardId);
+      }
+      retirarEnProyecto(originProjectId, cardId);
+    }
     return ok;
   } catch {
     return false;
   } finally {
     saving.delete(key);
   }
+}
+
+/** Devuelve los IDs de tarjetas provisionales ya confirmadas que reaparecen en un snapshot rehidratado. */
+export function provisionalesObsoletas(
+  projectId: string,
+  cards: readonly Pick<CanvasCard, 'id' | 'noteId'>[],
+  confirmadas: ReadonlyMap<string, ReadonlySet<string>>,
+): string[] {
+  const ids = confirmadas.get(projectId);
+  if (!ids || !ids.size) return [];
+  return cards.filter(c => !c.noteId && ids.has(c.id)).map(c => c.id);
 }

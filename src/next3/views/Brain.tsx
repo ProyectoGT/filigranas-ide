@@ -4,7 +4,7 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMou
 import type { App } from '../store';
 import type { CanvasCard, CanvasEdge, NoteKind, NoteStatus } from '../types';
 import { CIcon, Icon } from '../ui/Icon';
-import { aplicarDecisionArista, createBrainContextTracker, decidirPropuestaCanvas, isProposalCard, persistirNotaProvisional } from '../../brainCanvasModel';
+import { aplicarDecisionArista, createBrainContextTracker, decidirPropuestaCanvas, isProposalCard, persistirNotaProvisional, provisionalesObsoletas } from '../../brainCanvasModel';
 
 export const KIND: Record<NoteKind, string> = { decision: 'Decisión', requirement: 'Requisito', constraint: 'Restricción', learning: 'Aprendizaje', doc: 'Documento', idea: 'Idea', reference: 'Referencia' };
 export const STATUS: Record<NoteStatus, string> = { verified: 'Verificado', approved: 'Aprobado', hypothesis: 'Hipótesis', proposal: 'Propuesta' };
@@ -47,6 +47,7 @@ export function Brain(p: { app: App }) {
   // La tarjeta provisional sólo se retira de su proyecto de origen cuando el núcleo confirma la nota.
   const brainCtx = createBrainContextTracker(pid());
   const saving = new Set<string>();
+  const confirmedProvisionals = new Map<string, Set<string>>();
   const deciding = new Set<string>();
   const archiving = new Set<string>();
   let askTimer: ReturnType<typeof setTimeout> | undefined;
@@ -58,6 +59,15 @@ export function Brain(p: { app: App }) {
     drag = null;
   }));
 
+  createEffect(() => {
+    const curPid = pid();
+    const stale = provisionalesObsoletas(curPid, c().cards, confirmedProvisionals);
+    if (stale.length && a.w.canvas[curPid]) {
+      const drop = new Set(stale);
+      (a.setW as any)('canvas', curPid, 'cards', (l: CanvasCard[]) => l.filter(x => !drop.has(x.id)));
+    }
+  });
+
   const persist = (ed: CanvasCard) => {
     const originPid = pid();
     return persistirNotaProvisional(
@@ -66,6 +76,7 @@ export function Brain(p: { app: App }) {
       saving,
       async () => (await a.api.saveNote?.(ed.title || (ed.text ?? '').split('\n')[0].slice(0, 120), ed.title ? ed.text ?? '' : '', ed.kind ?? (ed.tone === 'question' ? 'learning' : 'decision'))) ?? false,
       (targetPid, id) => { if (a.w.canvas[targetPid]) (a.setW as any)('canvas', targetPid, 'cards', (l: CanvasCard[]) => l.filter(x => x.id !== id)); },
+      confirmedProvisionals,
     );
   };
   function ask() {
