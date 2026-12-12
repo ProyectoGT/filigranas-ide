@@ -90,6 +90,62 @@ export const EFFORT_MAP: Record<string, string> = {
   Máximo: 'max',
 };
 
+export interface AcpEffortOption {
+  category?: string;
+  currentValue?: string;
+  options?: readonly { value: string; name?: string }[];
+}
+
+type AcpOptionsLookup = (sid: string) => readonly AcpEffortOption[] | null | undefined;
+let acpOptionsLookup: AcpOptionsLookup | null = null;
+
+/** Registra el lector vivo de opciones ACP por sesión (evita ciclos de importación). */
+export function registerAcpOptionsLookup(fn: AcpOptionsLookup | null): void {
+  acpOptionsLookup = fn;
+}
+
+/**
+ * Resuelve el valor de esfuerzo a enviar por IPC sin sustituciones silenciosas:
+ * - Para otros proveedores conserva el mapeo existente (`EFFORT_MAP[k] ?? 'medium'`).
+ * - Para OpenCode resuelve el `value` ACP real (por `value`, `name` o etiqueta estándar),
+ *   conserva valores como `default`/`none` sin convertirlos a `medium`, y devuelve `null`
+ *   si el esfuerzo es desconocido/no revelado.
+ */
+export function resolveEffortForSend(
+  engine: string,
+  effortKey: string | null | undefined,
+  acpOptions?: readonly AcpEffortOption[] | null,
+): string | null {
+  if (engine !== 'opencode') {
+    return EFFORT_MAP[effortKey ?? 'Medio'] ?? 'medium';
+  }
+  const trimmed = effortKey?.trim() ?? '';
+  if (trimmed === 'Desconocido') return null;
+  const thought = acpOptions?.find((o) => o.category === 'thought_level');
+  if (!trimmed) {
+    const current = thought?.currentValue?.trim();
+    return current || null;
+  }
+  const mapped = EFFORT_MAP[trimmed];
+  if (thought?.options?.length) {
+    const match = thought.options.find(
+      (o) => o.value === trimmed || o.name === trimmed || (mapped !== undefined && o.value === mapped),
+    );
+    if (match) return match.value;
+  }
+  return mapped ?? trimmed;
+}
+
+export function resolveSessionEffort(
+  sid: string,
+  engine: string,
+  effortKey: string | null | undefined,
+  fallbackOptions?: readonly AcpEffortOption[] | null,
+): string | null {
+  const live = engine === 'opencode' ? acpOptionsLookup?.(sid) : undefined;
+  return resolveEffortForSend(engine, effortKey, live ?? fallbackOptions);
+}
+
 export interface ComposerChip {
   label: string;
   path?: string;
@@ -167,8 +223,6 @@ export async function dispatchComposerSend(deps: SendPipelineDeps): Promise<bool
   const metaBefore = deps.getSessionMeta(sid);
   const modelBefore = metaBefore?.model;
   const engineBefore = metaBefore?.engine ?? 'claude';
-  const effortKey = metaBefore?.effort ?? 'Medio';
-  const effort = EFFORT_MAP[effortKey] ?? 'medium';
 
   try {
     // 3. Validación de visión para adaptadores sin soporte de imágenes
@@ -207,6 +261,11 @@ export async function dispatchComposerSend(deps: SendPipelineDeps): Promise<bool
       }
       targetSid = resolved;
     }
+
+    // Resolver motor y esfuerzo tras asegurar la sesión real (evita enviar el 'Medio' provisional previo).
+    const metaAfter = deps.getSessionMeta(targetSid) ?? metaBefore;
+    const engineAfter = metaAfter?.engine ?? engineBefore;
+    const effort = resolveSessionEffort(targetSid, engineAfter, metaAfter?.effort);
 
     // 5. Limpiar borrador del panel de origen (sin afectar al panel activo si cambió)
     deps.setDraft(sid, '');

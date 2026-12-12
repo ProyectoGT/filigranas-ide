@@ -71,7 +71,10 @@ export async function send(sid: string, parts: readonly InPart[], hooks: SlashHo
     setDraft: (s, t) => appActions.setDraft(s, t),
     getChips: (s) => appState.chipsBySession[s] ?? [],
     setChips: (s, c) => appActions.setChips(s, c),
-    getSessionMeta: (s) => ({ effort: appState.effortBySession[s] ?? 'Medio', engine: appState.sessions[s]?.engine ?? 'claude', model: appState.modelBySession[s] }),
+    getSessionMeta: (s) => {
+      const engine = appState.sessions[s]?.engine ?? 'claude';
+      return { effort: appState.effortBySession[s] ?? (engine === 'opencode' ? undefined : 'Medio'), engine, model: appState.modelBySession[s] };
+    },
     setSendError: (s, e) => appActions.setSendError(s, e),
     pendingSends,
     getSlashItems: (q) => slashItems(sid, q, hooks),

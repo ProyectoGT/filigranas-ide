@@ -5,7 +5,7 @@ import { createStore } from 'solid-js/store';
 import { coordinator, providers, sessions, type AcpOption, type ProviderHealth } from '../../ipc';
 import { EXECUTION_PROVIDERS, type ExecutionProvider } from '../../providers';
 import { codexInfo, openCodexSession } from '../../app/codexSessions';
-import { EFFORT_MAP } from '../../app/domain/slashCommands';
+import { EFFORT_MAP, registerAcpOptionsLookup } from '../../app/domain/slashCommands';
 import { appActions, appState } from '../../app/store';
 
 export type PermMode = 'readonly' | 'ask' | 'auto' | 'full';
@@ -81,6 +81,11 @@ const providerConfig = (engine: string): AcpOption[] => {
 };
 
 const agyModel = () => providerConfig('agy').find((o) => o.category === 'model');
+
+registerAcpOptionsLookup((sid) => {
+  const thought = opencodeThoughtFor(sid);
+  return thought ? [{ category: 'thought_level', currentValue: thought.current ?? '', options: thought.options }] : null;
+});
 
 function opencodeModelOpt(sid: string | null): AcpOption | undefined {
   if (sid) {

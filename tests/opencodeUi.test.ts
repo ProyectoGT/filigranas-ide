@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import { createServer as createViteServer } from 'vite';
 import solid from 'vite-plugin-solid';
 import { EXECUTION_PROVIDERS } from '../src/providers.ts';
+import { dispatchComposerSend, resolveEffortForSend } from '../src/app/domain/slashCommands.ts';
 
 const { launch, probe } = await import('../src-tauri/src/browser/runtime.mjs');
 
@@ -22,6 +23,60 @@ test('OpenCode está registrado como ejecutor y no como director/PM', () => {
   assert.ok(oc, 'OpenCode debe existir en EXECUTION_PROVIDERS');
   assert.equal(oc.label, 'OpenCode');
   assert.equal(oc.projectManager, false);
+});
+
+test('resolveEffortForSend resuelve valor ACP real para OpenCode sin sustituir a medium y preserva otros proveedores', () => {
+  const opts = [{
+    category: 'thought_level',
+    currentValue: 'default',
+    options: [
+      { value: 'none', name: 'Sin razonamiento' },
+      { value: 'default', name: 'Predeterminado' },
+      { value: 'deep_think', name: 'Profundo' },
+      { value: 'high', name: 'Alto' },
+    ],
+  }];
+  assert.equal(resolveEffortForSend('opencode', 'default', opts), 'default');
+  assert.equal(resolveEffortForSend('opencode', 'Predeterminado', opts), 'default');
+  assert.equal(resolveEffortForSend('opencode', 'none', opts), 'none');
+  assert.equal(resolveEffortForSend('opencode', 'Sin razonamiento', opts), 'none');
+  assert.equal(resolveEffortForSend('opencode', 'Profundo', opts), 'deep_think');
+  assert.equal(resolveEffortForSend('opencode', 'Alto', opts), 'high');
+  assert.equal(resolveEffortForSend('opencode', 'Desconocido', opts), null);
+  assert.equal(resolveEffortForSend('opencode', undefined, [{ category: 'thought_level', currentValue: '', options: [] }]), null);
+
+  // Otros proveedores conservan el mapeo anterior
+  assert.equal(resolveEffortForSend('claude', 'Medio', opts), 'medium');
+  assert.equal(resolveEffortForSend('claude', 'default', opts), 'medium');
+  assert.equal(resolveEffortForSend('codex', 'Alto', opts), 'high');
+  assert.equal(resolveEffortForSend('agy', undefined, opts), 'medium');
+});
+
+test('dispatchComposerSend reevalúa esfuerzo tras ensureSession y no envía el Medio provisional previo', async () => {
+  const drafts: Record<string, string> = { draft1: 'hola mundo' };
+  const meta: Record<string, { effort?: string; engine?: string; model?: string }> = {
+    draft1: { engine: 'claude', effort: 'Medio' },
+    real42: { engine: 'opencode', effort: 'none', model: 'opencode/hy4-flash-free' },
+  };
+  const sent: { target: string; effort: string | null }[] = [];
+  const ok = await dispatchComposerSend({
+    sessionId: 'draft1',
+    getDraft: (s) => drafts[s] ?? '',
+    setDraft: (s, t) => { drafts[s] = t; },
+    getChips: () => [],
+    setChips: () => {},
+    getSessionMeta: (s) => meta[s],
+    setSendError: () => {},
+    pendingSends: new Set(),
+    ensureSession: async () => 'real42',
+    sendToBackend: async (target, _text, effort) => {
+      sent.push({ target, effort });
+      return { ok: true };
+    },
+    onToast: () => {},
+  });
+  assert.equal(ok, true);
+  assert.deepEqual(sent, [{ target: 'real42', effort: 'none' }]);
 });
 
 const VIRTUAL_HTML = '/__opencode_ui_test__.html';
@@ -66,7 +121,7 @@ const configFor = (model: string, effort: string) => [
     category: 'thought_level',
     currentValue: effort,
     options: model === 'opencode/hy4-flash-free'
-      ? [{ value: 'none', name: 'none' }, { value: 'high', name: 'high' }, { value: 'default', name: 'default' }]
+      ? [{ value: 'none', name: 'Sin razonamiento' }, { value: 'deep_think', name: 'Profundo' }, { value: 'high', name: 'high' }, { value: 'default', name: 'default' }]
       : [{ value: 'low', name: 'low' }, { value: 'high', name: 'high' }, { value: 'max', name: 'max' }, { value: 'default', name: 'default' }],
   },
 ];
@@ -75,7 +130,8 @@ const ipcLog = {
   probes: [] as string[],
   creates: [] as { project: string; engine: string }[],
   setOptions: [] as { id: number; key: string; value: string }[],
-  sends: 0,
+  sends: [] as { id: number; text: string; effort: string | null; engine: string }[],
+  retiredSessions: new Set<number>(),
   nextId: 100,
   sessionsByProject: {
     '/proj-a': [] as any[],
@@ -153,10 +209,11 @@ let cbId = 0;
           cur.model = args.value;
           cur.effort = 'default';
         } else if (args.key === 'effort') {
-          const allowed = cur.model === 'opencode/hy4-flash-free' ? ['none', 'high', 'default'] : ['low', 'high', 'max', 'default'];
+          const allowed = cur.model === 'opencode/hy4-flash-free' ? ['none', 'deep_think', 'high', 'default'] : ['low', 'high', 'max', 'default'];
           if (!allowed.includes(args.value)) throw new Error('variante no disponible');
           cur.effort = args.value;
         }
+        if (args.key === 'model') ipcLog.retiredSessions.delete(args.id);
         ipcLog.sessionState[args.id] = cur;
         return configFor(cur.model, cur.effort);
       }
@@ -190,7 +247,10 @@ let cbId = 0;
       case 'session_history':
         return [];
       case 'session_send':
-        ipcLog.sends += 1;
+        if (ipcLog.retiredSessions.has(args.id)) {
+          throw new Error('OpenCode no ofrece el modelo guardado opencode/retirado-free; no se envía el turno a otro modelo');
+        }
+        ipcLog.sends.push({ id: args.id, text: args.text, effort: args.effort ?? null, engine: args.expectedEngine });
         return null;
       default:
         return null;
@@ -209,20 +269,39 @@ const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
     localStorage.clear();
     const { appActions, appState } = await import('/src/app/store.ts');
     const cfg = await import('/src/next3/data/sessionConfig.ts');
-    const { SessionBar } = await import('/src/next3/ui/SessionBar.tsx');
+    const { Composer } = await import('/src/next3/ui/Composer.tsx');
 
     await appActions.selectProject('/proj-a');
 
     const [activeSid, setActiveSid] = createSignal<string | null>(null);
     const fakeApp: any = {
+      real: true,
+      streams: {},
+      focus: () => false,
+      setFocus: () => {},
+      tool: () => null,
+      openTool: () => {},
+      toast: () => {},
       sessionId: () => activeSid(),
-      session: () => (activeSid() ? { id: activeSid(), agent: appState.sessions[activeSid()!]?.engine ?? 'opencode' } : null),
+      session: () => (activeSid() ? { id: activeSid(), agent: appState.sessions[activeSid()!]?.engine ?? 'opencode', state: appState.streamingBySession[activeSid()!] ? 'running' : 'idle' } : null),
       project: () => ({ id: appState.activeProject, path: appState.activeProject, branch: 'main' }),
     };
 
     const root = document.getElementById('root')!;
-    render(() => <SessionBar app={fakeApp} />, root);
+    render(() => <Composer app={fakeApp} />, root);
     await tick();
+
+    async function typeAndSend(text: string) {
+      const ta = root.querySelector('#composer-0') as HTMLTextAreaElement;
+      ok(ta, 'Textarea del Composer debe existir');
+      ta.value = text;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      await tick(15);
+      const btn = root.querySelector('button.send:not(.stop)') as HTMLButtonElement;
+      ok(btn && !btn.disabled, 'Botón Enviar debe estar habilitado');
+      btn.click();
+      await tick(60);
+    }
 
     // 1. Elegir OpenCode en SessionBar descubre catálogo y variantes reales sin consumir prompts.
     (root.querySelector('.sb-model') as HTMLButtonElement).click();
@@ -233,7 +312,7 @@ const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
     await tick(60);
 
     ok(ipcLog.probes.includes('opencode'), 'Debe sondear OpenCode por ACP sin prompt');
-    ok(ipcLog.sends === 0, 'El descubrimiento no debe enviar ningún prompt');
+    ok(ipcLog.sends.length === 0, 'El descubrimiento no debe enviar ningún prompt');
     const modelTexts = [...root.querySelectorAll('.sb-list button')].map((b) => b.textContent?.trim() ?? '');
     ok(modelTexts.some((t) => t.includes('GLM 5.3')), 'Debe listar GLM 5.3 del proveedor');
     ok(modelTexts.some((t) => t.includes('HY4 Flash Free')), 'Debe listar HY4 Flash Free del proveedor');
@@ -288,9 +367,10 @@ const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
     const badVariant = await cfg.createConfigured();
     ok(badVariant && badVariant.ready === false, 'Variante ausente (max en hy4) debe devolver ready=false');
 
-    // 5. Modelo retirado en sesión existente: aviso explícito y corrección sin perder conversación.
+    // 5. Modelo retirado en sesión existente: envío desde Composer falla conservando borrador, y corregir en SessionBar permite enviar sin perder conversación.
     const retiredId = 777;
     const retiredSid = String(retiredId);
+    ipcLog.retiredSessions.add(retiredId);
     ipcLog.sessionState[retiredId] = { model: 'opencode/glm-5.3', effort: 'default' };
     ipcLog.sessionsByProject['/proj-a'] = [
       ...ipcLog.sessionsByProject['/proj-a'],
@@ -302,6 +382,10 @@ const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
     await tick(40);
 
     ok((root.querySelector('.sb-model span') as HTMLElement).textContent?.includes('no disponible'), 'La barra debe marcar el modelo retirado como no disponible');
+    // Intentar enviar desde Composer con modelo retirado: falla y conserva el borrador.
+    await typeAndSend('mensaje con modelo retirado');
+    ok((root.querySelector('#composer-0') as HTMLTextAreaElement).value === 'mensaje con modelo retirado', 'El borrador debe conservarse tras error por modelo retirado');
+
     (root.querySelector('.sb-model') as HTMLButtonElement).click();
     await tick();
     ok(root.textContent?.includes('ya no está disponible'), 'El menú debe mostrar aviso explícito de modelo retirado');
@@ -313,6 +397,91 @@ const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
     ok(appState.modelBySession[retiredSid] === 'opencode/hy4-flash-free', 'Modelo efectivo actualizado a HY4 Flash Free');
     ok(!cfg.isModelUnavailable(retiredSid, 'opencode'), 'El aviso de no disponible desaparece tras corregir');
     ok((root.querySelector('.sb-effort span') as HTMLElement).textContent === 'default', 'Esfuerzo efectivo sincronizado a default tras cambiar de modelo');
+
+    // 5b. Envío real desde Composer y cola con default, Sin razonamiento (value=none) y Profundo (value=deep_think).
+    await typeAndSend('turno con default');
+    const sentDefault = ipcLog.sends[ipcLog.sends.length - 1];
+    ok(sentDefault && sentDefault.text === 'turno con default' && sentDefault.effort === 'default', 'Composer debe enviar effort=default sin convertirlo a medium: ' + JSON.stringify(sentDefault));
+
+    // Encolar mientras responde con default y vaciar cola -> sigue enviando effort=default.
+    await typeAndSend('cola con default');
+    appActions.finishStream(retiredSid, true);
+    await tick(60);
+    const queuedDefault = ipcLog.sends[ipcLog.sends.length - 1];
+    ok(queuedDefault && queuedDefault.text === 'cola con default' && queuedDefault.effort === 'default', 'Cola debe enviar effort=default: ' + JSON.stringify(queuedDefault));
+    appActions.finishStream(retiredSid, false);
+    await tick(20);
+
+    // Elegir variante 'Sin razonamiento' (name != value 'none') y enviar normal + en cola.
+    (root.querySelector('.sb-effort') as HTMLButtonElement).click();
+    await tick();
+    const noneBtn = [...root.querySelectorAll('.sb-list button')].find((b) => b.textContent?.trim() === 'Sin razonamiento') as HTMLButtonElement;
+    ok(noneBtn, 'Variante Sin razonamiento debe aparecer');
+    noneBtn.click();
+    await tick(40);
+    await typeAndSend('turno con none');
+    const sentNone = ipcLog.sends[ipcLog.sends.length - 1];
+    ok(sentNone && sentNone.text === 'turno con none' && sentNone.effort === 'none', 'Composer debe resolver Sin razonamiento -> none: ' + JSON.stringify(sentNone));
+    await typeAndSend('cola con none');
+    appActions.finishStream(retiredSid, true);
+    await tick(60);
+    const queuedNone = ipcLog.sends[ipcLog.sends.length - 1];
+    ok(queuedNone && queuedNone.text === 'cola con none' && queuedNone.effort === 'none', 'Cola debe resolver Sin razonamiento -> none: ' + JSON.stringify(queuedNone));
+    appActions.finishStream(retiredSid, false);
+    await tick(20);
+
+    // Elegir variante 'Profundo' (name != value 'deep_think') y enviar desde Composer.
+    (root.querySelector('.sb-effort') as HTMLButtonElement).click();
+    await tick();
+    const deepBtn = [...root.querySelectorAll('.sb-list button')].find((b) => b.textContent?.trim() === 'Profundo') as HTMLButtonElement;
+    ok(deepBtn, 'Variante Profundo debe aparecer');
+    deepBtn.click();
+    await tick(40);
+    await typeAndSend('turno con deep_think');
+    const sentDeep = ipcLog.sends[ipcLog.sends.length - 1];
+    ok(sentDeep && sentDeep.text === 'turno con deep_think' && sentDeep.effort === 'deep_think', 'Composer debe resolver Profundo -> deep_think: ' + JSON.stringify(sentDeep));
+    appActions.finishStream(retiredSid, false);
+    await tick(20);
+
+    // 5c. Esfuerzo desconocido en OpenCode envía effort=null (nunca medium) desde Composer y cola.
+    const unknownId = 778;
+    const unknownSid = String(unknownId);
+    ipcLog.sessionsByProject['/proj-a'] = [
+      ...ipcLog.sessionsByProject['/proj-a'],
+      { id: unknownId, project: '/proj-a', engine: 'opencode', name: 'desc', title: 'Sin variante', providerSession: 'ses_778' },
+    ];
+    await appActions.selectProject('/proj-a');
+    appActions.noteSessionModel(unknownSid, 'opencode/sin-variantes-aun');
+    appActions.setSessionEffort(unknownSid, 'Desconocido');
+    setActiveSid(unknownSid);
+    await tick(30);
+    await typeAndSend('turno desconocido');
+    const sentUnknown = ipcLog.sends[ipcLog.sends.length - 1];
+    ok(sentUnknown && sentUnknown.effort === null, 'Esfuerzo Desconocido en OpenCode debe enviar null, nunca medium: ' + JSON.stringify(sentUnknown));
+    appActions.finishStream(unknownSid, false);
+    await tick(20);
+
+    // 5d. Otros proveedores (Claude) preservan su mapeo Medio -> medium en Composer y cola.
+    const claudeId = 779;
+    const claudeSid = String(claudeId);
+    ipcLog.sessionsByProject['/proj-a'] = [
+      ...ipcLog.sessionsByProject['/proj-a'],
+      { id: claudeId, project: '/proj-a', engine: 'claude', name: 'claude-1', title: 'Claude', providerSession: 'c_779' },
+    ];
+    await appActions.selectProject('/proj-a');
+    setActiveSid(claudeSid);
+    await tick(30);
+    await typeAndSend('turno claude');
+    const sentClaude = ipcLog.sends[ipcLog.sends.length - 1];
+    ok(sentClaude && sentClaude.engine === 'claude' && sentClaude.effort === 'medium', 'Claude debe conservar effort=medium: ' + JSON.stringify(sentClaude));
+    await typeAndSend('cola claude');
+    appActions.finishStream(claudeSid, true);
+    await tick(60);
+    const queuedClaude = ipcLog.sends[ipcLog.sends.length - 1];
+    ok(queuedClaude && queuedClaude.engine === 'claude' && queuedClaude.effort === 'medium', 'Cola Claude debe conservar effort=medium: ' + JSON.stringify(queuedClaude));
+    appActions.finishStream(claudeSid, false);
+    setActiveSid(retiredSid);
+    await tick(30);
 
     // 6. Respuesta tardía A -> B -> A no sobrescribe la identidad ni el estado nuevo.
     ipcLog.deferNextSetOption = true;
