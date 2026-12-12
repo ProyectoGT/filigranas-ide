@@ -1,0 +1,205 @@
+/* Pulso global compacto en la columna izquierda, encima de Ajustes (RF-10, UX-35, UX-43). */
+
+.pulso {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 6px 7px;
+  margin-top: 6px;
+  border-top: 1px solid var(--line);
+  min-width: 0;
+}
+
+.pulso-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.pulso-ico {
+  flex: none;
+  color: var(--ink2);
+}
+
+.pulso-title {
+  flex: none;
+}
+
+.pulso-spacer {
+  flex: 1;
+  min-width: 4px;
+}
+
+.pulso-badge {
+  flex: none;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  padding: 2px 5px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.pulso-badge.warn {
+  background: var(--warn-bg);
+  color: var(--warn);
+}
+
+.pulso-badge.bad {
+  background: var(--bad-bg);
+  color: var(--bad);
+}
+
+.pulso-badge.paused {
+  background: var(--tint);
+  color: var(--ink2);
+}
+
+.pulso-list {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  max-height: 132px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  margin: 1px -2px 0;
+  padding: 0 2px;
+}
+
+.pulso-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  min-width: 0;
+  min-height: 24px;
+  padding: 2px 4px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--ink2);
+  text-align: left;
+  transition: background var(--q), color var(--q);
+}
+
+.pulso-item:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.pulso-item:focus-visible {
+  outline: 1.5px solid var(--acc);
+  outline-offset: 1px;
+}
+
+.pulso-item-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pulso-item-kind {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.pulso-item-kind.warn { color: var(--warn); }
+.pulso-item-kind.bad { color: var(--bad); }
+.pulso-item-kind.paused { color: var(--ink2); }
+.pulso-item-kind.proposal { color: var(--acc2); }
+.pulso-item-kind.running { color: var(--acc); }
+
+.pulso-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex: none;
+  display: inline-block;
+  background: var(--ink3);
+  opacity: .55;
+}
+
+.pulso-dot.running {
+  background: var(--acc);
+  opacity: 1;
+  animation: pulso-breathe 2.4s ease-in-out infinite;
+}
+
+.pulso-dot.warn {
+  background: var(--warn);
+  opacity: 1;
+}
+
+.pulso-dot.bad {
+  background: var(--bad);
+  opacity: 1;
+}
+
+.pulso-dot.paused {
+  background: transparent;
+  border: 1.5px solid var(--warn);
+  opacity: 1;
+}
+
+.pulso-dot.proposal {
+  background: var(--acc2);
+  opacity: 1;
+}
+
+.pulso-foot {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  margin-top: 2px;
+  padding: 0 2px;
+  font-size: 11.5px;
+  line-height: 1.3;
+  color: var(--ink3);
+}
+
+.pulso-foot-text {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.pulso-toggle {
+  flex: none;
+  font-size: 11px;
+  color: var(--ink2);
+  padding: 1px 4px;
+  border-radius: 4px;
+  white-space: nowrap;
+}
+
+.pulso-toggle:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+@keyframes pulso-breathe {
+  50% { opacity: .35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pulso-dot.running {
+    animation: none;
+  }
+}
+
+.calm .pulso-dot.running {
+  animation: none;
+}
