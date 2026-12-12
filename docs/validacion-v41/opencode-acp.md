@@ -28,6 +28,17 @@ Corrección mínima: `reapply()` aplica primero la opción de categoría `model`
 
 `opencode_saved_variant_survives_reopening_because_model_is_applied_first` falla sin el cambio (`left: "default"`, `right: "max"`) y pasa con él.
 
+## Persistencia efectiva, variante delegada y modelo ausente
+
+Segundo cambio, autorizado por el coordinador sobre la misma PR. Solo afecta a las ramas de OpenCode; Antigravity conserva su contrato y se comprueba en `antigravity_keeps_storing_the_requested_value`.
+
+- **Cambio de modelo (`set_option` y modelo delegado):** `set_config()` guarda el `currentValue` efectivo de `model` y `effort` que devuelve OpenCode. Si el usuario cambia de modelo y ve `default`, eso es lo que se guarda. Al reabrir no reaparece la variante vieja. Antes se guardaba solo el valor pedido.
+- **Variante delegada explícita:** `send` aplica el esfuerzo delegado (distinto de `auto`) también a OpenCode con `apply_effort()`, antes del prompt. Antes se ignoraba. Si el modelo no ofrece esa variante, devuelve un error sin llamar al proveedor. Si el agente responde pero el `currentValue` no coincide, devuelve el error «OpenCode no aplicó effort=… (efectivo: …)» y guarda lo efectivo; nunca se da por aplicada.
+- **Modelo guardado ausente:** al reabrir, `reapply()` falla si el modelo efectivo no es el guardado, porque ya no está en el catálogo, no se pudo aplicar o el agente dejó de informar el modelo («efectivo: desconocido»). El proceso se cierra y no se envía el prompt a otro modelo. Sin modelo guardado, se usa el que informe el agente y la cabecera lo muestra.
+- **Portabilidad:** el proceso hijo de las pruebas es el propio ejecutable de pruebas con `--list`, en vez de `true`. Existe en macOS, Linux y Windows, así que no depende de ejecutables Unix.
+
+Las pruebas fallan con la mutación «guardar el valor pedido» (`left: {"effort":"max"}` frente a `right: {"effort":"max","model":…}`). No se repitió el turno real: el contrato reproducido es el observado en la CLI real.
+
 ## Pruebas
 
 | Prueba | Tipo | Resultado |
@@ -36,9 +47,13 @@ Corrección mínima: `reapply()` aplica primero la opción de categoría `model`
 | `opencode_unavailable_saved_variant_is_skipped_without_inventing_one` | Ídem; variante ausente en el modelo, `mode` no enviado, modo estricto | Pasa |
 | `opencode_permission_options_map_decisions_and_cancel_rejects` | Opciones literales de OpenCode 2.4.6 | Pasa |
 | `opencode_interrupt_answers_pending_permission_and_cancels_the_turn` | `Acp::interrupt` real contra servidor controlado: `cancelled` al permiso, un solo `session/cancel` y la otra sesión intacta | Pasa |
+| `opencode_persists_the_effective_variant_so_reopening_does_not_revive_an_old_one` | `set_config` + `reapply` reales, SQLite en memoria | Pasa |
+| `opencode_delegated_variant_is_applied_or_fails_explicitly_before_the_prompt` | `apply_effort` real: aplicada, no disponible (sin llamada) y no aplicada | Pasa |
+| `opencode_missing_saved_model_fails_instead_of_using_another_model` | `reapply`: modelo retirado y modelo no informado | Pasa |
+| `antigravity_keeps_storing_the_requested_value` | Contrato Antigravity sin cambios | Pasa |
 | `real_opencode_turn` (ignorada) | Proveedor real, un turno trivial de solo lectura | Pasa (abajo) |
-| `cargo test --locked --lib` | Suite completa | 653 pasan, 33 ignoradas |
-| `cargo clippy --locked --all-targets` | — | Sin avisos |
+| `cargo test --locked --lib` | Suite completa | 657 pasan, 33 ignoradas |
+| `cargo clippy --locked --all-targets -- -D warnings` | — | Sin avisos |
 | `pnpm install --frozen-lockfile`, `pnpm build` | — | Correctos |
 
 ### Proveedor real
@@ -59,13 +74,14 @@ Corrección mínima: `reapply()` aplica primero la opción de categoría `model`
 |---|---|---|
 | Selección de proveedor | — | `src/providers.ts` no incluye OpenCode: **no se puede elegir en la interfaz** |
 | Imágenes | `promptCapabilities.image: true` | El compositor la desactiva para `opencode` (`composer.ts`) y el adaptador solo envía texto |
-| Variante en delegación | `effort` por sesión | `send` solo aplica el `effort` delegado a `agy`; con OpenCode se ignora |
+| Variante en delegación | `effort` por sesión | Se aplica y se comprueba antes del prompt (segundo cambio) |
 | `config_option_update` | Lo emite durante el turno | Se reenvía como `update`, pero no actualiza `Proc.config` |
 | `mode` (`build`/`plan`) | Editable | Excluido a propósito (puede saltarse permisos) |
 
 ## Pendiente
 
 - Recorrido en la interfaz: habilitar OpenCode exige ampliar `providers.ts`/`providers.rs`, revisar el IPC y obtener la autorización del coordinador. Sin ese recorrido, RF-04 no está completo para OpenCode.
-- `set_option` guarda `effort` aunque un cambio de modelo posterior lo devuelva a `default`. Al reabrir, se reaplicará el valor guardado si el nuevo modelo lo admite, aunque la interfaz mostrara `default`. Corregirlo toca el flujo compartido de opciones; queda para coordinar.
+- Si el modelo guardado desaparece del catálogo, la sesión no arranca: el error lo explica, pero la interfaz no ofrece elegir otro modelo sin arrancar. Hacerlo requiere un cambio de contrato.
+- `send` aplica el esfuerzo delegado dentro de una función que necesita `AppHandle`. Está probado `apply_effort`, pero no la condición de `send` ni un recorrido de delegación real con OpenCode.
 - Permiso real y cancelación de un turno real: verificados solo contra el contrato (servidor controlado y cadenas del binario). Requieren un turno con herramienta, que queda fuera del límite de un turno trivial.
-- Variante delegada para OpenCode e imágenes: diferencias de interfaz descritas arriba, sin cambios.
+- Imágenes: diferencia de interfaz descrita arriba, sin cambios.
