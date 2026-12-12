@@ -257,7 +257,7 @@ fn turno(conn: &Connection, project: &str, session: i64, engine: &str, run: i64,
                     let consulta = asesor::Consulta { decision: "D-SUP", opciones: vec!["inspect".into(), "retry_after_checks".into(), "ask_user".into()],
                         senales: json!({"riesgo": plan.riesgo, "patrones": patrones.len(), "peldano": inter.peldano}), objetivo: None };
                     let n = asesor::Necesidad { confianza_t01: 0.5, riesgo_alto: plan.riesgo >= planner::Riesgo::High,
-                        diferencia_coste: 0.0, umbral_coste: 0.0, tokens_encargo: plan.estimacion_tokens, tokens_t2_encargo: 0 };
+                        diferencia_coste: 0.0, umbral_coste: 0.0, tokens_encargo: plan.estimacion_tokens, tokens_t2_encargo: asesor::tokens_t2_sesion(conn, session) };
                     let r = asesor::consultar(conn, &[&ts], &n, consulta);
                     if r.asesor.is_some() {
                         anotar(conn, &Decision { kind: "D-SUP", tier: r.tier, mode: "actuar", project, run: Some(run),

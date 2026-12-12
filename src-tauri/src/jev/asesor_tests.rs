@@ -122,3 +122,106 @@ fn prueba_de_contrato_y_adaptador_estructurado() {
     assert!(!ok);
     assert_eq!(ev["validas"], 0);
 }
+
+/// Registra una consulta como lo hace `orquestacion::turno` (D-SUP con `evidence.asesor`).
+fn anotar_consulta(c: &Connection, run: i64, r: &Resultado) {
+    c.execute("INSERT INTO jev_decisions (run_id, tier, evidence_json, cost_tokens) VALUES (?1, ?2, ?3, ?4)",
+        params![run, r.tier, json!({"asesor": r.asesor}).to_string(), r.tokens as i64]).unwrap();
+}
+
+fn conn_runs(ajustes: &[&str]) -> Connection {
+    let c = conn(ajustes);
+    c.execute_batch("ALTER TABLE jev_decisions ADD COLUMN run_id INTEGER; ALTER TABLE jev_decisions ADD COLUMN cost_tokens INTEGER NOT NULL DEFAULT 0;
+        CREATE TABLE task_runs (id INTEGER PRIMARY KEY, session_id INTEGER);").unwrap();
+    c
+}
+
+/// RF-06: el límite diario cuenta las consultas hechas, también las que no se aplicaron
+/// (confianza baja, fuera de opciones o fallo); si no, los reintentos fallidos lo esquivan.
+#[test]
+fn rf06_limite_diario_cuenta_intentos_no_aplicados() {
+    let c = conn_runs(&[T2_ACTIVO]);
+    let duda = Falso::new("p", Clase::ModeloPropio, ok("high", 0.5));
+    for _ in 0..DIARIAS_MAX {
+        let r = consultar(&c, &[&duda], &necesidad(), consulta());
+        assert_eq!((r.tier, r.tokens), ("T0", 300));
+        anotar_consulta(&c, 1, &r);
+    }
+    assert_eq!(duda.llamadas.get(), DIARIAS_MAX);
+    let r = consultar(&c, &[&duda], &necesidad(), consulta());
+    assert!(r.motivo.contains("límite diario"), "{}", r.motivo);
+    assert_eq!(duda.llamadas.get(), DIARIAS_MAX, "rechazo antes de consultar");
+}
+
+/// RF-06 / OA-NF-05: el presupuesto del encargo es acumulado: suma los tokens T2 de todos los
+/// turnos de la sesión, con o sin respuesta aplicada, y al agotarse se rechaza antes de consultar.
+#[test]
+fn rf06_presupuesto_acumulado_por_sesion() {
+    let c = conn_runs(&[T2_ACTIVO]);
+    c.execute_batch("INSERT INTO task_runs VALUES (1, 7), (2, 7), (3, 8);").unwrap();
+    let a = Falso::new("p", Clase::ModeloPropio, ok("high", 0.9));
+    let duda = Falso::new("p", Clase::ModeloPropio, ok("high", 0.5));
+    let mut n = necesidad(); // tope: 2 % de 100 000 = 2 000 tokens
+    for (run, asesor) in [(1, &a), (2, &duda), (1, &a), (2, &duda), (1, &a), (2, &duda)] {
+        n.tokens_t2_encargo = tokens_t2_sesion(&c, 7);
+        let r = consultar(&c, &[asesor], &n, consulta());
+        anotar_consulta(&c, run, &r);
+    }
+    assert_eq!(tokens_t2_sesion(&c, 7), 1_800);
+    assert_eq!(tokens_t2_sesion(&c, 8), 0, "otra sesión no comparte presupuesto");
+    n.tokens_t2_encargo = tokens_t2_sesion(&c, 7);
+    let r = consultar(&c, &[&a], &n, consulta());
+    anotar_consulta(&c, 1, &r);
+    n.tokens_t2_encargo = tokens_t2_sesion(&c, 7);
+    assert_eq!(n.tokens_t2_encargo, 2_100);
+    let antes = a.llamadas.get();
+    let r = consultar(&c, &[&a], &n, consulta());
+    assert!(r.motivo.contains("presupuesto de Jev agotado"), "{}", r.motivo);
+    assert_eq!((r.tier, r.asesor, a.llamadas.get()), ("T0", None, antes), "sin consulta externa");
+}
+
+/// RF-06: revocar el consentimiento de H1 (modo `local` o sin modelo) o desactivar T2 impide la
+/// consulta a TypeSafe en la siguiente decisión, sin bloquear: T0.
+#[test]
+fn rf06_consentimiento_revocado_no_consulta() {
+    let c = conn(&[T2_ACTIVO]);
+    let fijar = |modo: &str, modelo: Option<&str>| c.execute("INSERT INTO settings VALUES ('jev.routing.v2', ?1) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        [json!({"mode": modo, "policy": "balanced", "timeoutSecs": 3, "model": modelo, "lightModel": null}).to_string()]).unwrap();
+    fijar("active", Some("m"));
+    let ts = Falso::new("typesafe", Clase::Senales, ok("high", 0.9));
+    assert!(typesafe(&c).is_some());
+    assert_eq!(consultar(&c, &[&ts], &necesidad(), consulta()).tier, "T2");
+    fijar("local", Some("m"));
+    assert!(typesafe(&c).is_none() && !consentimiento_senales(&c));
+    assert!(consultar(&c, &[&ts], &necesidad(), consulta()).motivo.contains("ningún asesor"));
+    fijar("active", None);
+    assert!(typesafe(&c).is_none());
+    assert!(consultar(&c, &[&ts], &necesidad(), consulta()).motivo.contains("ningún asesor"));
+    fijar("active", Some("m"));
+    c.execute("UPDATE settings SET value='0' WHERE key=?1", [T2_ACTIVO]).unwrap();
+    assert_eq!(consultar(&c, &[&ts], &necesidad(), consulta()).motivo, "T2 desactivado");
+    assert_eq!(ts.llamadas.get(), 1, "solo la consulta autorizada");
+}
+
+/// RF-06: red caída, llave bloqueada o respuesta incompleta → T0/T1 sin otro asesor ni bloqueo.
+#[test]
+fn rf06_red_caida_y_respuesta_incompleta_degradan_a_t0() {
+    let c = conn(&[T2_ACTIVO]);
+    for fallo in ["unavailable", "timeout", "credential", "rate_limit", "invalid_response"] {
+        let caido = Falso::new("typesafe", Clase::ModeloPropio, Err(fallo.into()));
+        let otro = Falso::new("otro", Clase::ModeloPropio, ok("high", 0.9));
+        let r = consultar(&c, &[&caido, &otro], &necesidad(), consulta());
+        assert_eq!((r.tier, r.eleccion, r.tokens), ("T0", None, 0));
+        assert!(r.motivo.contains(fallo) && r.motivo.contains("sin otro asesor"), "{}", r.motivo);
+        assert_eq!((caido.llamadas.get(), otro.llamadas.get()), (1, 0));
+    }
+    // Respuesta HTTP 200 incompleta de TypeSafe.
+    assert!(interpretar(&json!({})).is_err());
+    assert!(interpretar(&json!({"answers": {"choice": {"confidence": 0.9}}})).is_err());
+    let sin_conf = interpretar(&json!({"answers": {"choice": {"choice": "high"}}, "usage": {"input_tokens": 10}})).unwrap();
+    assert_eq!((sin_conf.confianza, sin_conf.tokens), (0.0, 10));
+    let t = Falso::new("t", Clase::ModeloPropio, Ok(sin_conf));
+    assert_eq!(consultar(&c, &[&t], &necesidad(), consulta()).motivo, "confianza 0.00 insuficiente");
+    let completa = interpretar(&json!({"answers": {"choice": {"choice": "high", "confidence": 0.8}}, "usage": {"input_tokens": 200, "output_tokens": 9}})).unwrap();
+    assert_eq!(completa, Respuesta { eleccion: "high".into(), confianza: 0.8, tokens: 209 });
+}

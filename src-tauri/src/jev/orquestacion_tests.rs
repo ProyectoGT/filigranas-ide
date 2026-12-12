@@ -130,3 +130,20 @@ fn oa_t34_pm_recibe_resumen_en_su_primer_turno() {
     assert!(!en_turno(&c, P, s, "claude", r2, "sigue", None, "pm").iter().any(|x| x.id == "S5.jev.resumen"), "solo al empezar");
     let _ = std::fs::remove_file(path);
 }
+
+/// RF-06: el presupuesto T2 que pasa el peldaño 2 es el acumulado de la sesión sobre el esquema real.
+#[test]
+fn rf06_presupuesto_t2_acumulado_con_esquema_real() {
+    let (c, path, s) = open();
+    let r1 = run(&c, s, "completed", None, true);
+    let r2 = run(&c, s, "running", None, false);
+    let otra = crate::db::create_session(&c, P, "codex", "thread-2", &["Rahul"]).unwrap().id;
+    let r3 = run(&c, otra, "running", None, false);
+    for (r, tier, asesor, tokens) in [(r1, "T2", json!("typesafe"), 700), (r2, "T0", json!("typesafe"), 500), (r2, "T0", Value::Null, 9_000), (r3, "T2", json!("typesafe"), 400)] {
+        anotar(&c, &Decision { kind: "D-SUP", tier, mode: "actuar", project: P, run: Some(r), choice: json!({}), alternatives: json!([]),
+            reason: String::new(), evidence: json!({"asesor": asesor}), cost_tokens: tokens, cost_ms: 0 });
+    }
+    assert_eq!(asesor::tokens_t2_sesion(&c, s), 1_200, "aplicadas y no aplicadas; sin decisiones sin asesor");
+    assert_eq!(asesor::tokens_t2_sesion(&c, otra), 400);
+    let _ = std::fs::remove_file(path);
+}

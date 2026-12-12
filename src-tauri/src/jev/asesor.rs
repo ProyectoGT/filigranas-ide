@@ -100,9 +100,18 @@ pub fn probar_contrato(a: &dyn Asesor, casos: &[Consulta]) -> (bool, Value) {
     (!casos.is_empty() && !lento && tasa >= 0.95, json!({"casos": casos.len(), "validas": validas, "tasa": tasa, "lento": lento}))
 }
 
+/// Consultas T2 de las últimas 24 h: las aplicadas (`tier='T2'`) y también las hechas que
+/// volvieron a T0 (fallo, confianza baja o fuera de opciones), que llevan `evidence.asesor`.
 fn usadas_hoy(conn: &Connection, asesor: Option<&str>) -> u32 {
-    conn.query_row("SELECT count(*) FROM jev_decisions WHERE tier='T2' AND created_at > unixepoch()-86400
-        AND (?1 IS NULL OR json_extract(evidence_json,'$.asesor') = ?1)", params![asesor], |r| r.get(0)).unwrap_or(0)
+    conn.query_row("SELECT count(*) FROM jev_decisions WHERE (tier='T2' OR json_extract(evidence_json,'$.asesor') IS NOT NULL)
+        AND created_at > unixepoch()-86400 AND (?1 IS NULL OR json_extract(evidence_json,'$.asesor') = ?1)", params![asesor], |r| r.get(0)).unwrap_or(0)
+}
+
+/// Tokens T2 ya consumidos en el encargo (todos los turnos de la sesión), aplicados o no (OA-NF-05).
+pub fn tokens_t2_sesion(conn: &Connection, session: i64) -> u64 {
+    conn.query_row("SELECT coalesce(sum(d.cost_tokens),0) FROM jev_decisions d JOIN task_runs r ON r.id=d.run_id
+        WHERE r.session_id=?1 AND json_extract(d.evidence_json,'$.asesor') IS NOT NULL", [session], |r| r.get::<_, i64>(0))
+        .map_or(0, |t| t.max(0) as u64)
 }
 
 /// Decide si se consulta a T2 y a cuál, y aplica la respuesta dentro de las
@@ -149,11 +158,15 @@ impl Asesor for TypeSafe {
         let criterios: serde_json::Map<String, Value> = c.opciones.iter().map(|o| (o.clone(), json!(o))).collect();
         let body = json!({"model": self.modelo, "state": c.senales, "questions": {"choice": {"type": "choice",
             "instructions": format!("Choose the option for decision {} using only these categorical signals.", c.decision), "criteria": criterios}}});
-        let a = super::typesafe::evaluate(&key, 10, &body).map_err(|f| f.code().to_string())?;
-        let ans = &a["answers"]["choice"];
-        Ok(Respuesta { eleccion: ans["choice"].as_str().ok_or("sin elección")?.into(), confianza: ans["confidence"].as_f64().unwrap_or(0.0),
-            tokens: a["usage"]["input_tokens"].as_u64().unwrap_or(0) + a["usage"]["output_tokens"].as_u64().unwrap_or(0) })
+        interpretar(&super::typesafe::evaluate(&key, 10, &body).map_err(|f| f.code().to_string())?)
     }
+}
+
+/// Respuesta de `/v1/systemone`: sin elección es un fallo; sin confianza, 0 (no se aplica).
+fn interpretar(a: &Value) -> Result<Respuesta, String> {
+    let ans = &a["answers"]["choice"];
+    Ok(Respuesta { eleccion: ans["choice"].as_str().ok_or("sin elección")?.into(), confianza: ans["confidence"].as_f64().unwrap_or(0.0),
+        tokens: a["usage"]["input_tokens"].as_u64().unwrap_or(0) + a["usage"]["output_tokens"].as_u64().unwrap_or(0) })
 }
 
 /// Modelo propio o local a través de una función de salida estructurada
