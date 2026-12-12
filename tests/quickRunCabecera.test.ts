@@ -56,7 +56,9 @@ function medir(win, caso) {
   else { const q = qr.getBoundingClientRect(); if (q.top < tr.top - 0.5 || q.bottom > tr.bottom + 0.5) fallos.push('Quick Run sale de la cabecera'); }
   return fallos;
 }
-(async () => {
+// Los iframes se añaden después del load del documento padre: si no, Page.loadEventFired espera
+// a que cargue la primera app completa y la navegación del arnés puede agotar su tope (Windows CI).
+const run = async () => {
   const out = {};
   try {
     for (const c of CASOS) {
@@ -89,7 +91,9 @@ function medir(win, caso) {
     const malos = Object.entries(out).filter(([, v]) => v.length);
     await report(malos.length ? 'FAIL: ' + JSON.stringify(Object.fromEntries(malos)) : 'PASS ' + JSON.stringify(out));
   } catch (e) { await report('FAIL: ' + (e?.stack || e)); }
-})();
+};
+if (document.readyState === 'complete') setTimeout(run, 0);
+else window.addEventListener('load', () => setTimeout(run, 0), { once: true });
 </script></body></html>`;
 
 test('cabecera completa de Desk con Quick Run: sin solapes, sin controles ocultos y reserva del semáforo intacta',

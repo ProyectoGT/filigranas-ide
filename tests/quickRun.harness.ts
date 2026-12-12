@@ -49,7 +49,7 @@ export async function runHarness(h: Harness): Promise<{ report: string; png: Buf
       resolveId: id => (h.modules[id] !== undefined ? id : null),
       load: id => h.modules[id] ?? null,
     }],
-    server: { host: '127.0.0.1', port: 0, strictPort: false, watch: null },
+    server: { host: '127.0.0.1', port: 0, strictPort: false, watch: null, hmr: false },
   });
   let browser: Awaited<ReturnType<typeof launch>> | undefined;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -72,8 +72,9 @@ export async function runHarness(h: Harness): Promise<{ report: string; png: Buf
     clearTimeout(timer);
     await browser?.close();
     await server.close();
-    await rm(cacheDir, { recursive: true, force: true });
-    await rm(evidenceDir, { recursive: true, force: true });
+    // Windows puede retener ficheros unos instantes tras cerrar Chromium y Vite.
+    await rm(cacheDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+    await rm(evidenceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
   }
 }
 
