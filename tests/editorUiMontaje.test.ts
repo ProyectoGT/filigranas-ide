@@ -475,6 +475,37 @@ const resultEl = document.getElementById('test-result')!;
       assert2(drafts.recovery(drafts.storedDraft(localStorage, '/p/desc.txt'), 'original') === null, 'tras reiniciar nada reaparece');
     }
 
+    // 14. Cambio real de proyecto A→B→A con la misma ruta y contenido coincidente: la
+    // escritura del origen no autoriza a marcar limpia la nueva visita.
+    {
+      limpiar();
+      escribirDisco('/p/mismo.txt', 'c0');
+      await abrir('/p/mismo.txt');
+      await waitUntil(() => ed.dirty('/p/mismo.txt') === false, 'abierto en el proyecto A');
+      editar('v1');
+      state.writeMode = 'defer';
+      guardar();
+      await waitUntil(() => state.writeDeferreds.length === 1, 'guardado en vuelo');
+      await appActions.selectProject('/q'); // cambio real de proyecto: generación y entrada abierta cambian
+      await appActions.selectProject('/p'); // vuelta a A: otra generación de carga
+      await abrir('/p/mismo.txt'); // nueva visita: misma ruta, misma sesión nula y mismo contenido
+      await waitUntil(() => appState.openFile?.path === '/p/mismo.txt', 'reabierta en la nueva visita');
+      assert2(appState.openFile?.content === 'c0', 'la nueva visita lee el disco actual');
+      for (const d of state.writeDeferreds) d.resolve();
+      state.writeDeferreds = [];
+      state.writeMode = 'ok';
+      await waitUntil(() => state.disk['/p/mismo.txt'] === 'v1', 'la escritura del origen llegó');
+      // Los valores de la entrada coinciden con los capturados, pero la visita es de otra
+      // generación del proyecto: la confirmación del origen no la toca ni la marca limpia.
+      assert2(appState.openFile?.content === 'c0', 'la entrada de la nueva visita no se toca');
+      assert2(ed.dirty('/p/mismo.txt') === true, 'la nueva visita no se marca limpia');
+      assert2(ed.content('/p/mismo.txt') === 'v1', 'el buffer conserva lo tecleado en vuelo');
+      assert2(pendientes().includes('/p/mismo.txt'), 'la edición sigue registrada');
+      guardar(); // el reintento desde la visita vigente completa sin pérdida
+      await waitUntil(() => state.disk['/p/mismo.txt'] === 'v1' && ed.dirty('/p/mismo.txt') === false, 'el reintento limpia la visita actual');
+      assert2(appState.openFile?.content === 'v1', 'y sí confirma la entrada de la visita donde se pidió');
+    }
+
     resultEl.textContent = 'PASS';
     await fetch('/__editor_ui_report__', { method: 'POST', body: 'PASS' }).catch(() => {});
   } catch (err: any) {

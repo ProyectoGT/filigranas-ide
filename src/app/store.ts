@@ -1288,10 +1288,14 @@ export const appActions = {
 
   /** `base`: disco sobre el que se editó; por omisión, el contenido cargado. */
   async saveOpenFile(content: string, base?: string) {
-    // Identidad y generación de la entrada abierta, capturadas antes de la espera (como el
-    // guard de proyecto de `openFileInEditor`): una escritura confirmada del archivo de
-    // origen no autoriza a tocar la entrada vigente si el usuario cambió de archivo o lo
-    // reabrió durante el vuelo (A→B, A→B→A). El editor conserva su propio estado por ruta.
+    // Propietario del proyecto y generación de carga vigentes, capturados antes de la espera
+    // (como el guard de proyecto de `openFileInEditor`), junto con una copia estable de la
+    // entrada abierta: una escritura confirmada del archivo de origen no autoriza a tocar
+    // la entrada vigente si el usuario cambió de archivo o de proyecto durante el vuelo
+    // (A→B, A→B→A, incluso con ruta y contenido coincidentes en la nueva visita). El editor
+    // conserva su propio estado por ruta.
+    const proyecto = appState.activeProject;
+    const generacion = projectLoadGuard.currentGeneration();
     const captura = appState.openFile ? { ...appState.openFile } : null;
     if (!captura) return;
     const res = await safeIpc(() => api.writeText(captura.path, content, captura.sessionId ?? null, base ?? captura.content));
@@ -1299,8 +1303,12 @@ export const appActions = {
       this.pushToast(`Error al guardar: ${res.error.message}`, 'error');
       return;
     }
+    // La comparación de la entrada es un snapshot optimista de valores (no existe token de
+    // generación por archivo): se confirma solo si el proyecto y su generación de carga no
+    // cambiaron y todos los valores de la entrada siguen siendo los capturados.
     const abierto = appState.openFile;
-    const vigente = !!abierto && abierto.path === captura.path && (abierto.sessionId ?? null) === (captura.sessionId ?? null)
+    const vigente = !!abierto && appState.activeProject === proyecto && projectLoadGuard.currentGeneration() === generacion
+      && abierto.path === captura.path && (abierto.sessionId ?? null) === (captura.sessionId ?? null)
       && abierto.gitPath === captura.gitPath && abierto.language === captura.language
       && abierto.content === captura.content && abierto.dirty === captura.dirty;
     if (vigente) setAppState('openFile', { ...abierto, content, dirty: false });
