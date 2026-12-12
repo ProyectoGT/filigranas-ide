@@ -6,7 +6,7 @@ import type { World } from './backend';
 import type { Agent, Session, Task } from '../types';
 import { faseTarea } from './veracidad.ts';
 
-export type ContextoEstado = 'demo' | 'ok' | 'sin_datos' | 'cargando' | 'error' | 'no_verificable' | 'no_aprobada';
+export type ContextoEstado = 'demo' | 'registrada' | 'atencion' | 'sin_datos' | 'cargando' | 'error' | 'no_verificable';
 
 export interface ContextoTareaItem {
   id: string;
@@ -157,12 +157,11 @@ export function buildContextoRealVista(input: Omit<ContextoInput, 'real' | 'dev'
     const rawDetail = input.review.detail?.trim() || '';
     const scope = 'Última decisión registrada del proyecto';
     const detalle = rawDetail ? `${scope} · ${rawDetail}` : scope;
-    if (input.review.ok) {
-      jev = { ok: true, demo: false, estado: 'ok', titulo: verdict, detalle };
-    } else {
-      const titulo = input.review.verdict?.trim() ? `${verdict} · No aprobada` : 'No aprobada';
-      jev = { ok: false, demo: false, estado: 'no_aprobada', titulo, detalle };
-    }
+    // real.ts deriva review.ok por regex negativa sobre decisionKind+choiceJson; no es una
+    // aprobación formal ni certificación, así que en modo real se presenta con tono neutral.
+    jev = input.review.ok
+      ? { ok: false, demo: false, estado: 'registrada', titulo: verdict, detalle }
+      : { ok: false, demo: false, estado: 'atencion', titulo: `${verdict} · Revisar detalle`, detalle };
   }
 
   const agents = (input.agents ?? []).filter(g => g.projectId === input.projectId);

@@ -106,22 +106,40 @@ test('tareas y criterios vinculados a la sesión activa se muestran con su estad
   }
 });
 
-test('w.review registrada (aprobada y no aprobada) se acota a última decisión del proyecto', () => {
-  const ok = buildContextoVista(baseInput({
-    review: { verdict: 'ROUTE', detail: 'Jev · ruta validada', ok: true },
+test('w.review con D-ROUTE y D-SUP (ok true/false) se presenta neutral sin inferir APTO, aprobada ni rechazada', () => {
+  const routeTrue = buildContextoVista(baseInput({
+    review: { verdict: 'D-ROUTE', detail: 'Jev · enrutado a T1 local', ok: true },
   }));
-  assert.equal(ok.jev.ok, true);
-  assert.equal(ok.jev.estado, 'ok');
-  assert.equal(ok.jev.titulo, 'ROUTE');
-  assert.equal(ok.jev.detalle, 'Última decisión registrada del proyecto · Jev · ruta validada');
+  assert.equal(routeTrue.jev.ok, false);
+  assert.equal(routeTrue.jev.estado, 'registrada');
+  assert.equal(routeTrue.jev.titulo, 'D-ROUTE');
+  assert.equal(routeTrue.jev.detalle, 'Última decisión registrada del proyecto · Jev · enrutado a T1 local');
+  assert.doesNotMatch(routeTrue.jev.titulo + routeTrue.jev.detalle, /APTO|aprobad|rechazad/i);
 
-  const bad = buildContextoVista(baseInput({
-    review: { verdict: 'NO_APTO', detail: 'Jev · faltan pruebas', ok: false },
+  const routeFalse = buildContextoVista(baseInput({
+    review: { verdict: 'D-ROUTE', detail: 'Jev · opción con block en choiceJson', ok: false },
   }));
-  assert.equal(bad.jev.ok, false);
-  assert.equal(bad.jev.estado, 'no_aprobada');
-  assert.equal(bad.jev.titulo, 'NO_APTO · No aprobada');
-  assert.equal(bad.jev.detalle, 'Última decisión registrada del proyecto · Jev · faltan pruebas');
+  assert.equal(routeFalse.jev.ok, false);
+  assert.equal(routeFalse.jev.estado, 'atencion');
+  assert.equal(routeFalse.jev.titulo, 'D-ROUTE · Revisar detalle');
+  assert.equal(routeFalse.jev.detalle, 'Última decisión registrada del proyecto · Jev · opción con block en choiceJson');
+  assert.doesNotMatch(routeFalse.jev.titulo + routeFalse.jev.detalle, /APTO|aprobad|rechazad/i);
+
+  const supTrue = buildContextoVista(baseInput({
+    review: { verdict: 'D-SUP', detail: 'Jev · supervisión sin incidencias', ok: true },
+  }));
+  assert.equal(supTrue.jev.ok, false);
+  assert.equal(supTrue.jev.estado, 'registrada');
+  assert.equal(supTrue.jev.titulo, 'D-SUP');
+  assert.doesNotMatch(supTrue.jev.titulo + supTrue.jev.detalle, /APTO|aprobad|rechazad/i);
+
+  const supFalse = buildContextoVista(baseInput({
+    review: { verdict: 'D-SUP', detail: 'Jev · requiere revisión manual', ok: false },
+  }));
+  assert.equal(supFalse.jev.ok, false);
+  assert.equal(supFalse.jev.estado, 'atencion');
+  assert.equal(supFalse.jev.titulo, 'D-SUP · Revisar detalle');
+  assert.doesNotMatch(supFalse.jev.titulo + supFalse.jev.detalle, /APTO|aprobad|rechazad/i);
 });
 
 test('propiedad del snapshot: ajeno, ausente, cargando o error nunca reutilizan datos ni aprueban', () => {
@@ -181,7 +199,7 @@ function findChromium(): string | null {
 
 const chromiumBin = findChromium();
 
-test('componente real Context en Chromium+Vite: vacío, A/B/A, decisión no aprobada, registrada y sin vínculo',
+test('componente real Context en Chromium+Vite: vacío, A/B/A, D-ROUTE/D-SUP neutrales y sin vínculo',
   { skip: !chromiumBin && process.env.FILIGRANAS_REQUIRE_CHROMIUM !== '1' }, async () => {
     assert.ok(chromiumBin, 'Chromium requerido para prueba de componente real');
 
@@ -264,7 +282,7 @@ function snapshot(root) {
         { id: 'T-10', title: 'Blindar contexto', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sA', model: 'claude', evidence: [], instructions: '', tools: [], criteria: 'Sin datos inventados' },
         { id: 'T-99', title: 'Tarea de otra sesión', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sOtra', model: 'claude', evidence: [], instructions: '', tools: [] },
       ],
-      review: { verdict: 'ROUTE', detail: 'Jev · ruta validada en A', ok: true },
+      review: { verdict: 'D-ROUTE', detail: 'Jev · ruta en A', ok: true },
       sync: sync('/proj-a', 'ok'),
     }),
   });
@@ -276,7 +294,7 @@ function snapshot(root) {
   await wait();
   report.cambio_A_a_B_stale = snapshot(root);
 
-  // Snapshot de Proyecto B con decisión no aprobada y tarea sin vínculo de sesión
+  // Snapshot de Proyecto B con D-ROUTE (ok=false heurístico) y tarea sin vínculo de sesión
   currentProject = '/proj-b';
   currentSession = 'sB';
   emit({
@@ -288,14 +306,14 @@ function snapshot(root) {
       tasks: [
         { id: 'T-20', title: 'Tarea sin vínculo', lane: 'codex', start: -3, state: 'running', phase: 'running', deps: [], sessionId: undefined, model: 'codex', evidence: [], instructions: '', tools: [] },
       ],
-      review: { verdict: 'NO_APTO', detail: 'Jev · falta verificación en B', ok: false },
+      review: { verdict: 'D-ROUTE', detail: 'Jev · opción block en B', ok: false },
       sync: sync('/proj-b', 'ok'),
     }),
   });
   await wait();
-  report.proyectoB_no_aprobada_sin_vinculo = snapshot(root);
+  report.proyectoB_atencion_sin_vinculo = snapshot(root);
 
-  // Regreso B -> A con snapshot de A
+  // Regreso B -> A con D-SUP (ok=true) en A
   currentProject = '/proj-a';
   currentSession = 'sA';
   emit({
@@ -307,7 +325,7 @@ function snapshot(root) {
       tasks: [
         { id: 'T-10', title: 'Blindar contexto', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sA', model: 'claude', evidence: [], instructions: '', tools: [], criteria: 'Sin datos inventados' },
       ],
-      review: { verdict: 'ROUTE', detail: 'Jev · ruta validada en A', ok: true },
+      review: { verdict: 'D-SUP', detail: 'Jev · supervisión en A', ok: true },
       sync: sync('/proj-a', 'ok'),
     }),
   });
@@ -321,7 +339,7 @@ function snapshot(root) {
     world: makeWorld({
       sessions: [{ id: 'sA', projectId: '/proj-a', title: 'Sesión A', agent: 'claude', model: 'sonnet', state: 'idle', updatedAt: 1 }],
       tasks: [{ id: 'T-10', title: 'Blindar contexto', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sA', model: 'claude', evidence: [], instructions: '', tools: [] }],
-      review: { verdict: 'ROUTE', detail: 'Jev · ruta validada en A', ok: true },
+      review: { verdict: 'D-SUP', detail: 'Jev · supervisión en A', ok: true },
       sync: sync('/proj-a', 'error'),
     }),
   });
@@ -335,7 +353,7 @@ function snapshot(root) {
     world: makeWorld({
       sessions: [{ id: 'sA', projectId: '/proj-a', title: 'Sesión A', agent: 'claude', model: 'sonnet', state: 'idle', updatedAt: 1 }],
       tasks: [{ id: 'T-10', title: 'Blindar contexto', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sA', model: 'claude', evidence: [], instructions: '', tools: [] }],
-      review: { verdict: 'ROUTE', detail: 'Jev · ruta validada en A', ok: true },
+      review: { verdict: 'D-SUP', detail: 'Jev · supervisión en A', ok: true },
       sync: undefined,
     }),
   });
@@ -425,44 +443,48 @@ function snapshot(root) {
       assert.doesNotMatch(r.vacio.text, /APTO|permission_grants|Definir esquema/);
       assert.equal(r.vacio.verdicts.some((v: any) => v.ok), false);
 
-      // 2. Proyecto A: tarea vinculada con criterio, otra sesión excluida, decisión registrada del proyecto
+      // 2. Proyecto A: tarea vinculada con criterio, otra sesión excluida, D-ROUTE (ok=true) neutral sin .ok ni certificación
       assert.deepEqual(r.proyectoA_registrada.checks, [
         { text: 'Blindar contexto · TerminadaCriterios: Sin datos inventados', done: true },
       ]);
       assert.doesNotMatch(r.proyectoA_registrada.text, /Tarea de otra sesión/);
-      assert.ok(r.proyectoA_registrada.verdicts.some((v: any) => v.ok && /ROUTE/.test(v.text) && /Última decisión registrada del proyecto · Jev · ruta validada en A/.test(v.text)));
+      assert.ok(r.proyectoA_registrada.verdicts.some((v: any) => !v.ok && /D-ROUTE/.test(v.text) && /Última decisión registrada del proyecto · Jev · ruta en A/.test(v.text)));
+      assert.equal(r.proyectoA_registrada.verdicts.some((v: any) => v.ok), false);
+      assert.doesNotMatch(r.proyectoA_registrada.text, /APTO|aprobad|rechazad/i);
 
       // 3. Cambio A -> B con snapshot todavía de A: no verificable, nada de A visible
       assert.equal(r.cambio_A_a_B_stale.checks.length, 0);
       assert.match(r.cambio_A_a_B_stale.text, /No verificable/);
       assert.match(r.cambio_A_a_B_stale.text, /otro proyecto/);
-      assert.doesNotMatch(r.cambio_A_a_B_stale.text, /ROUTE|Blindar contexto/);
+      assert.doesNotMatch(r.cambio_A_a_B_stale.text, /D-ROUTE|Blindar contexto/);
       assert.equal(r.cambio_A_a_B_stale.verdicts.some((v: any) => v.ok), false);
 
-      // 4. Proyecto B: decisión no aprobada y ausencia de vínculo de tarea
-      assert.equal(r.proyectoB_no_aprobada_sin_vinculo.checks.length, 0);
-      assert.match(r.proyectoB_no_aprobada_sin_vinculo.text, /Sin tareas vinculadas/);
-      assert.doesNotMatch(r.proyectoB_no_aprobada_sin_vinculo.text, /Tarea sin vínculo/);
-      assert.ok(r.proyectoB_no_aprobada_sin_vinculo.verdicts.some((v: any) => !v.ok && /NO_APTO · No aprobada/.test(v.text) && /Última decisión registrada del proyecto · Jev · falta verificación en B/.test(v.text)));
-      assert.equal(r.proyectoB_no_aprobada_sin_vinculo.verdicts.some((v: any) => v.ok), false);
+      // 4. Proyecto B: D-ROUTE con ok=false heurístico (revisar detalle, nunca "No aprobada") y ausencia de vínculo de tarea
+      assert.equal(r.proyectoB_atencion_sin_vinculo.checks.length, 0);
+      assert.match(r.proyectoB_atencion_sin_vinculo.text, /Sin tareas vinculadas/);
+      assert.doesNotMatch(r.proyectoB_atencion_sin_vinculo.text, /Tarea sin vínculo/);
+      assert.ok(r.proyectoB_atencion_sin_vinculo.verdicts.some((v: any) => !v.ok && /D-ROUTE · Revisar detalle/.test(v.text) && /Última decisión registrada del proyecto · Jev · opción block en B/.test(v.text)));
+      assert.doesNotMatch(r.proyectoB_atencion_sin_vinculo.text, /APTO|aprobad|rechazad/i);
+      assert.equal(r.proyectoB_atencion_sin_vinculo.verdicts.some((v: any) => v.ok), false);
 
-      // 5. Regreso B -> A: recupera A sin restos de B
+      // 5. Regreso B -> A: recupera A con D-SUP neutral sin restos de B ni .ok
       assert.equal(r.regreso_A.checks.length, 1);
       assert.match(r.regreso_A.text, /Blindar contexto/);
-      assert.match(r.regreso_A.text, /ROUTE/);
-      assert.doesNotMatch(r.regreso_A.text, /NO_APTO/);
+      assert.match(r.regreso_A.text, /D-SUP/);
+      assert.doesNotMatch(r.regreso_A.text, /opción block en B|APTO|aprobad|rechazad/i);
+      assert.equal(r.regreso_A.verdicts.some((v: any) => v.ok), false);
 
       // 6. Error de carga: no disponible, no muestra datos previos ni .ok
       assert.equal(r.error_carga.checks.length, 0);
       assert.match(r.error_carga.text, /No disponible/);
-      assert.doesNotMatch(r.error_carga.text, /ROUTE|Blindar contexto/);
+      assert.doesNotMatch(r.error_carga.text, /D-SUP|Blindar contexto/);
       assert.equal(r.error_carga.verdicts.some((v: any) => v.ok), false);
 
       // 7. Sin dato de propiedad (sync ausente): no verificable, no muestra datos ni .ok
       assert.equal(r.sin_propiedad.checks.length, 0);
       assert.match(r.sin_propiedad.text, /No verificable/);
       assert.match(r.sin_propiedad.text, /propiedad del snapshot/);
-      assert.doesNotMatch(r.sin_propiedad.text, /ROUTE|Blindar contexto/);
+      assert.doesNotMatch(r.sin_propiedad.text, /D-SUP|Blindar contexto/);
       assert.equal(r.sin_propiedad.verdicts.some((v: any) => v.ok), false);
 
       // 8. Modo demo explícito en DEV
