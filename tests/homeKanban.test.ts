@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { activeAgents, buildKanban, filterKanban, kanbanCounts } from '../src/next3/data/homeKanban.ts';
+import { activeAgents, attentionText, buildKanban, filterKanban, kanbanCounts } from '../src/next3/data/homeKanban.ts';
 
 const canonical = (over: Record<string, unknown> = {}) => ({
   id: 's1', projectId: 'A', title: 'Sesión', agent: 'claude', state: 'idle',
@@ -115,4 +115,33 @@ test('Kanban: filtros por proyecto, agente y estado, contadores y agentes activo
   assert.deepEqual(filterKanban(cards, { project: 'all', agent: 'all', column: 'running' }).map(c => c.key), ['a']);
   assert.deepEqual(kanbanCounts(cards), { pending: 1, running: 1, attention: 0, done: 1 });
   assert.equal(activeAgents(cards), 1);
+});
+
+// RF-01/UX-36: la búsqueda combina con los filtros y encuentra por título, motivo o carpeta del proyecto.
+test('Kanban: la búsqueda filtra por título, motivo y proyecto sin distinguir acentos', () => {
+  const cards = buildKanban({
+    sessions: [
+      canonical({ id: 'a', projectId: '/p/alfa', title: 'Migración de índices', state: 'running', group: 'trabajando' }),
+      canonical({ id: 'b', projectId: '/p/alfa', title: 'Revisar login', state: 'error', group: 'atencion' }),
+    ],
+    recents: [recent({ project: '/p/beta', sessionId: 7, name: 'Caché', paused: true })],
+    attention: [],
+  });
+  const q = (query: string, project = 'all') => filterKanban(cards, { project, agent: 'all', column: 'all', query }).map(c => c.key).sort();
+  assert.deepEqual(q('migracion'), ['a']);
+  assert.deepEqual(q('ERROR'), ['b']);
+  assert.deepEqual(q('beta'), ['7']);
+  assert.deepEqual(q('pausa', '/p/alfa'), []);
+  assert.deepEqual(q('  '), ['7', 'a', 'b']);
+});
+
+// UX-43: error, permiso, pausa y revisión comparten columna pero se leen sin depender del color.
+test('Kanban: el motivo de atención nombra su tipo sin repetirlo', () => {
+  assert.equal(attentionText({ attentionKind: 'error', reason: 'Error en el último envío' }), 'Error en el último envío');
+  assert.equal(attentionText({ attentionKind: 'error', reason: 'La última ejecución falló' }), 'Error · La última ejecución falló');
+  assert.equal(attentionText({ attentionKind: 'permiso', reason: 'Espera tu permiso' }), 'Espera tu permiso');
+  assert.equal(attentionText({ attentionKind: 'pausa', reason: 'Pausada' }), 'Pausada');
+  assert.equal(attentionText({ attentionKind: 'pausa', reason: 'En espera' }), 'Pausa · En espera');
+  assert.equal(attentionText({ attentionKind: 'revision', reason: 'Propuesta para Brain' }), 'Revisión · Propuesta para Brain');
+  assert.equal(attentionText({ attentionKind: null, reason: null }), null);
 });
