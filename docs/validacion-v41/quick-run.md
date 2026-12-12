@@ -6,7 +6,7 @@ Fecha: 12 de diciembre de 2026. Base: `origin/main` en `e4bb212`, con #199, #200
 
 Botón Quick Run en la cabecera de Desk, junto a notificaciones, sobre la API existente `localServices` (`list`, `save` y `action`). No usa IA ni otro runtime. El ciclo de procesos ya quedó probado en [servicios.md](servicios.md). La revisión de #207 amplió el contrato de forma compatible para que la propiedad sea por ejecución. Los cambios están en [Revisión: propiedad por ejecución](#revisión-propiedad-por-ejecución).
 
-RF-15 no está completo. Siguen pendientes la detección automática de comandos y puertos, la comprobación de que un puerto responde, la vista previa enlazada al servicio elegido, la recarga en caliente y el envío de errores al chat.
+RF-15 no está completo. Siguen pendientes la detección automática de comandos y puertos, la comprobación de que un puerto responde, la recarga en caliente y el envío de errores al chat.
 
 ## Comportamiento
 
@@ -38,9 +38,29 @@ Contrato, compatible con los llamadores existentes:
 
 `appActions.refreshLocalServices(project)` en `store.ts` relee los servicios y escribe `appState.localServices` solo si se cumplen tres condiciones: el proyecto sigue activo, la generación de `projectLoadGuard` es la misma y la lectura es la más reciente según el contador `servicesRead`. `selectProject` comparte ese contador, de modo que una carga más antigua no pisa una relectura posterior. Un refresco pedido para un proyecto que ya no está activo se descarta antes de tocar el contador. Si lo tocara, invalidaría la carga en vuelo del proyecto vigente y la dejaría sin sustituto (A termina una acción mientras `selectProject(B)` lee). Quick Run la llama tras cada acción y tras guardar. Browser y Observar ya derivan de `appState.localServices` a través de `real.ts`, así que `Tools.tsx` y `real.ts` no cambian.
 
-## Browser
+## Preview en el Browser
 
-El Browser real (`Tools.tsx`) mantiene su URL en un estado local y elige el primer servicio en marcha de `appState.localServices`. Ahora esa proyección se actualiza tras las acciones de Quick Run. Abrir una URL concreta exigiría tocar `Tools.tsx`, que está fuera de esta reserva, así que el detalle muestra la URL configurada con un botón para copiarla. **Pendiente:** una entrada para abrir en el Browser del proyecto la URL elegida, comprobando que el proyecto coincide.
+Cada servicio con puerto tiene «Abrir preview», además de «Copiar URL». La petición abre en el Browser real del mismo proyecto la URL `http://127.0.0.1:PUERTO/`, sin sesión ni navegador nuevos y sin otro runtime.
+
+- **Intención de UI** (`src/next3/ui/previewIntent.ts`). Registra la URL completa (ruta, query y fragmento incluidos), el proyecto dueño, la visita y la sesión activa si existe, sin crear ninguna. Solo admite `http` y `https`. Se deniega, con el motivo visible, si el proyecto ya no es el activo o si la URL no es válida. Al cambiar de proyecto, la intención pendiente se descarta.
+- **Browser** (`RealBrowser` en `Tools.tsx`). Consume la intención solo si coincide con el proyecto y la visita actuales. La URL elegida, ya venga de Quick Run o de la barra manual, vale solo para la visita en que se eligió: en B y en una nueva visita a A el Browser vuelve a su URL por defecto. Antes de este cambio, la URL manual se heredaba entre proyectos. Una preview pedida desde Quick Run lleva el aviso «puerto configurado, no comprobado»; no se afirma que el puerto responda ni se abre sola. Navegar a mano retira ese aviso. QA, su Chromium propio y sus evidencias no cambian.
+- **Quick Run.** No cierra el Browser si ya está abierto (`openTool` alterna) y no ejecuta ninguna orden de servicio.
+- Sin cambios en `store.ts`, IPC, el broker del navegador ni el backend.
+
+**Pendiente:** el servicio solo guarda el puerto, así que Quick Run ofrece la URL raíz. La intención y el Browser sí admiten una URL completa, y está probado.
+
+## Cabecera completa
+
+`tests/quickRunCabecera.test.ts` carga la app completa con el núcleo simulado de desarrollo (`index.html` → `src/main.ts` → `src/mock.ts`, plataforma `mac`) en iframes de 1440, 1280, 1100 y 960 px de ancho, y repite 1440 y 1100 con el panel de herramientas abierto. En cada caso inicia un servicio desde Quick Run, para que la marca numérica cuente en la medida, y comprueba:
+
+- la cabecera mide 48 pt como máximo;
+- la reserva de 78 px del semáforo se mantiene y ningún control invade su zona (margen 16, botones de 14 y 23 entre centros);
+- ningún control se solapa con otro, queda oculto (`elementFromPoint`) o sale de la ventana;
+- Quick Run queda dentro de la cabecera.
+
+Pasa en los seis casos. Captura de las franjas de cabecera: [quick-run/cabecera.png](quick-run/cabecera.png), regenerable con `QUICK_RUN_CAPTURA=1`.
+
+Los tres arneses de Quick Run usan `tests/quickRun.harness.ts` con el patrón de #210: Chromium headless, `cacheDir` temporal único por arnés y `optimizeDeps` sin descubrimiento en vuelo. `tests/brainUiMontaje*` no cambia.
 
 ## Evidencia
 
@@ -69,6 +89,14 @@ El Browser real (`Tools.tsx`) mantiene su URL en un estado local y elige el prim
 | Refresco de A, ya inactivo, durante la carga diferida de B: se descarta y la carga de B se aplica (falló antes de la corrección) | Pasa |
 | Rust `control_requires_the_expected_run_and_reports_who_started_it`: `started` y `already_running` con el mismo run y PID; run ajeno rechazado sin señal (PID y nieto vivos); restart sin identidad produce otro run; el run viejo no controla el nuevo; stop con su run; `not_running`; Restart sin ejecución devuelve `started`; `removed` | Pasa |
 
+| Preview: petición en vuelo con el Browser sin montar y cambio de proyecto; no se abre en B ni al volver a A | Pasa |
+| Preview: URL exacta por servicio (5173, 8080, 3000), aviso «no comprobado» sin afirmar que responde, el Browser abierto no se cierra | Pasa |
+| Preview: A→B→A no hereda la URL elegida ni el aviso; B muestra la suya | Pasa |
+| Preview: URL completa con ruta, query y fragmento abierta tal cual | Pasa |
+| Preview: proyecto no activo, esquema `javascript:` y URL inválida se deniegan sin cambiar la vista | Pasa |
+| Preview: la navegación manual se conserva y no se atribuye a Quick Run; ninguna orden de servicio | Pasa |
+| Cabecera completa en 6 tamaños: reserva del semáforo, sin solapes ni controles ocultos | Pasa |
+
 Mutaciones ejecutadas y revertidas:
 
 - Iniciar también lo que ya está en marcha: falla.
@@ -78,6 +106,10 @@ Mutaciones ejecutadas y revertidas:
 - `already_running` adquiere la propiedad: falla la regresión 2.
 - Quick Run sin `expectedRun`: falla la regresión 3.
 - `selectProject` sin contador de lectura: falla la prueba de carga antigua.
+- El Browser sin comprobar la visita: falla A→B→A.
+- `openTool` sin comprobar si el Browser ya está abierto: falla «no lo cierra».
+- Sin filtrar el esquema de la URL: falla la denegación de `javascript:`.
+- `tomarPreview` sin comprobar proyecto ni visita: las pruebas siguen pasando, porque cambiar de proyecto ya descarta la intención. Esa comprobación queda como defensa adicional.
 - `refreshLocalServices` sin la generación: las pruebas siguen pasando. Toda carga de proyecto incrementa también el contador, así que esa comprobación es redundante y queda como defensa exigida.
 
 Las pruebas de procesos reales (PID, nietos, `shutdown`, propiedad entre proyectos) son las de #202 y no se repitieron.
@@ -87,13 +119,14 @@ Las pruebas de procesos reales (PID, nietos, `shutdown`, propiedad entre proyect
 - `pnpm install --frozen-lockfile`
 - `pnpm build` (`tsc --noEmit` y `vite build`): correcto
 - `node --experimental-strip-types --test tests/quickRun.test.ts`: 7 de 7 (incluye las tres subpruebas de la revisión)
+- `tests/quickRunPreview.test.ts`: 1 de 1; `tests/quickRunCabecera.test.ts`: 1 de 1
 - `cargo test --locked --lib services::`: 4 de 4
 - `cargo clippy --locked --all-targets`: sin avisos
-- `pnpm test`: 239 pasan, 1 omitida. Antes de la revisión, `brainUiMontaje.test.ts` falló una vez de forma intermitente bajo carga; no cambia en este incremento.
+- `pnpm test`: 241 pasan, 1 omitida. Antes de la revisión, `brainUiMontaje.test.ts` falló una vez de forma intermitente bajo carga; no cambia en este incremento.
 
 ## Límites
 
-- Sin aplicación nativa ni `.app`. La cabecera completa de Desk no se capturó visualmente. El grupo añade unos 44 px a la derecha y `--tools` se amplía lo mismo en el CSS propio. La norma del semáforo (48 pt, `trafficLightPosition`) no cambia.
+- Sin aplicación nativa ni `.app`. La cabecera se midió y se capturó en Chromium headless con el núcleo simulado, no en la ventana Tauri. El semáforo nativo no aparece en la captura, pero sí la reserva medida. `trafficLightPosition` no cambia.
 - En modo demostración (sin proyecto real) el botón no se muestra.
 - Las acciones de otras vistas no notifican a Quick Run. Su estado se corrige al abrir el detalle, al pulsar Actualizar o tras la siguiente acción, y el runtime rechaza en cualquier caso el control de una ejecución ajena.
 - La revisión no repitió procesos reales con la interfaz. El rechazo atómico se prueba con procesos reales en Rust, y el componente con IPC controlado que reproduce el mismo contrato.
