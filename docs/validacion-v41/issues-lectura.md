@@ -13,6 +13,10 @@ La revisión con datos reales detectó un defecto en la primera versión del mó
 1. **Rojo** (fixtures fieles al payload capturado, contra el parser original): `lists_issues_with_real_node_ids_and_faithful_payload` fallaba con `left: 0, right: 2` (listado real declarado vacío); `nonempty_listing_with_malformed_issue_is_an_explicit_error` y `nonempty_listing_with_disguised_pr_is_an_explicit_rejection` fallaban con ``called `unwrap_err()` on an `Ok` value: []`` (pérdida silenciosa); el detalle fallaba con `GitHub no devolvió el id de la issue`. Antes de eso, el propio compilador ya mostraba el defecto de tipo: `can't compare u64 with &str` — el DTO ni siquiera podía expresar la identidad real.
 2. **Verde** (tras la corrección): 13/13 pruebas del módulo en verde, incluidas las nuevas de identidad, y la verificación real con las consultas autorizadas.
 
+## Paridad IPC (ADR-T03), corregida con autorización
+
+El CI del SHA `5fe9efc` (run 49039088442) falló en `tests/ipcParity.test.ts:25`: «Comandos Rust sin wrapper en src/ipc.ts: issues_list_repo, issues_detail». La paridad ADR-T03 exige que todo comando registrado en `generate_handler!` tenga wrapper en `src/ipc.ts` y simulador en `src/mock.ts`. El coordinador autorizó la ampliación mínima imprescindible — solo el grupo/tipos `githubIssues` de esos dos comandos en `src/ipc.ts` y solo sus dos handlers en `src/mock.ts` — sin tocar `localServices` (Opus #207), otros comandos ni relajar el test. Los wrappers y mocks se alinearon con los DTO corregidos (`id` String Node ID textual, repositorio canónico, `authenticated` nullable, errores distinguibles sin falso vacío). Verificación real de este cambio de registro: `node --experimental-strip-types --test tests/ipcParity.test.ts tests/ipcContract.test.ts` → 4/4 en verde, incluida la prueba de paridad que falló en CI; además `pnpm build` re-ejecutado y Rust en verde (62/0/4 ignoradas en `delivery::`). Sin UI todavía.
+
 ## Alcance implementado
 
 | Archivo | Propósito |
@@ -20,6 +24,8 @@ La revisión con datos reales detectó un defecto en la primera versión del mó
 | `src-tauri/src/delivery/github_issues.rs` | Módulo nuevo y exclusivo: comandos `issues_list_repo` (LISTAR vía `gh issue list --state open\|closed\|all --limit <1..100>`) e `issues_detail` (LEER vía `gh issue view`), DTOs propios con `id` String (Node ID textual), clasificación de errores distinguible, identidad canónica observada, pruebas con transporte controlado (fixtures fieles al payload real capturado) y una prueba real `#[ignore]` de solo lectura (listado + detalle + alias). Sin mutaciones, sin esquema ni almacenamiento paralelo. |
 | `src-tauri/src/delivery/mod.rs` | Solo la declaración `pub mod github_issues;`. |
 | `src-tauri/src/lib.rs` | Solo el import del módulo y el registro de los dos comandos junto a los de `github_pr` (ámbito `main_webview_only`). |
+| `src/ipc.ts` | Solo el grupo nuevo `githubIssues` con los wrappers `listRepo`/`detail` y los tipos `IssueSummary`/`IssueDetail`/`RepoIssues`/`RepoIssue` alineados con los DTO corregidos (`id` String, `canonical`, `authenticated` nullable). Añadido con autorización expresa del coordinador tras el fallo de paridad ADR-T03 en CI; `localServices` (Opus #207), otros comandos y el resto del archivo quedaron intactos. |
+| `src/mock.ts` | Solo los handlers `issues_list_repo` e `issues_detail` en paridad con los DTO corregidos (Node ID textual, repositorio canónico, errores distinguibles sin falso vacío). |
 | `docs/validacion-v41/issues-lectura.md` | Esta evidencia. |
 
 Reutilizado sin modificar: `api::gh_checked` (timeout 90 s, límite 8 MiB, cooldown de rate-limit y clasificación de errores), `pr::run` (argumentos vectoriales, sin shell interpolado, `GH_PROMPT_DISABLED`, `GIT_TERMINAL_PROMPT=0`), `github_pr::repo_slug` (resolución `owner/name` desde `origin`), `github_login::authenticated()`, `background_read` y `workspace::project_path`.
@@ -52,12 +58,13 @@ Reutilizado sin modificar: `api::gh_checked` (timeout 90 s, límite 8 MiB, coold
 - `cargo test --locked --offline --manifest-path src-tauri/Cargo.toml --lib delivery::` → 62 pasadas, 0 fallidas, 4 ignoradas (subsistema tocado, sin repetir la suite completa).
 - `cargo clippy --locked --offline --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings` → sin avisos.
 - `cargo build --locked --offline --manifest-path src-tauri/Cargo.toml` → correcto.
-- `pnpm install --frozen-lockfile` + `pnpm build` (raíz) → correcto en la primera versión del incremento; el frontend no se volvió a tocar en la corrección.
+- `node --experimental-strip-types --test tests/ipcParity.test.ts tests/ipcContract.test.ts` → **4/4 pasadas**, incluida la paridad ADR-T03 que falló en CI en `5fe9efc`.
+- `pnpm install --frozen-lockfile` + `pnpm build` (raíz) → correcto; el build se re-ejecutó tras añadir el registro IPC.
 
 ## Límites y trabajo pendiente para cerrar LAR-07
 
 - **LAR-07 incompleto por diseño de este encargo:** falta crear/actualizar issues (mutaciones), vincular issues a tareas/sesión/rama y toda la UI. Este incremento solo entrega LISTAR/LEER de solo lectura; no se declara LAR-07 completo.
-- **Frontend omitido:** no se añadió módulo cliente porque `src/ipc.ts` está reservado a otro escritor (Opus localServices) y la UI queda pendiente; los DTO se serializan en camelCase listos para el consumidor futuro.
+- **Frontend limitado al registro IPC:** `src/ipc.ts` y `src/mock.ts` solo recibieron el grupo `githubIssues` y sus dos handlers (autorización expresa del coordinador tras el fallo de paridad ADR-T03 en CI); `localServices` (Opus #207), `app/store.ts`, `Tools.tsx`, proveedores y otros comandos quedaron intactos. La UI y los consumidores visuales siguen pendientes; los DTO están listos en camelCase.
 - **Comentarios:** solo se expone `commentsCount`; listar cuerpos de comentarios queda para un incremento posterior.
 - **Paginación:** `gh issue list` pagina internamente hasta el `limit` explícito; no hay parámetro de página (el CLI no lo ofrece) y `limitReached` es la señal disponible de que puede haber más.
 - **Identidad canónica best-effort:** las consultas usan el slug resuelto de `origin` (el alias funciona: mismo listado en ambos slugs, confirmado por el revisor y por la lectura real) y `canonical` expresa el nombre observado; si la observación falla se declara `None`, nunca se inventa. No se modifica el remoto Git ni el `repo_slug` común.
