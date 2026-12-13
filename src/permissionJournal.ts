@@ -11,17 +11,32 @@ type Msg = { type?: string; request_id?: unknown; requestId?: unknown; [k: strin
 
 const bySession = new Map<number, Map<string, Msg>>();
 
+/** Mismos campos que acepta `normalizeSessionMsg`, para no perder ni inventar peticiones. */
 const requestIdOf = (msg: Msg): string | null => {
-  const id = msg.type === 'control_request' ? msg.request_id : msg.type === 'permission' ? msg.requestId : null;
-  return id == null ? null : String(id);
+  if (msg.type === 'control_request' || msg.type === 'control_cancel_request') {
+    const id = typeof msg.request_id === 'string' ? msg.request_id : typeof msg.requestId === 'string' ? msg.requestId : '';
+    return id || null;
+  }
+  if (msg.type === 'permission') return String(msg.requestId ?? msg.request_id ?? '') || null;
+  return null;
 };
+
+/** Fin de turno o de proceso: el backend ya retiró sus peticiones (`claude.rs` en `result`, `acp.rs` al cerrar). */
+const ENDS = new Set(['result', 'turn_end', 'done', 'exit', 'paused', 'error']);
 
 export const permissionJournal = {
   /** Registra un evento de sesión. Devuelve true si cambió el diario. */
   record(session: number, msg: Msg): boolean {
-    if (msg.type === 'paused' || msg.type === 'exit') return bySession.delete(session);
+    if (!msg || typeof msg !== 'object') return false;
+    if (ENDS.has(String(msg.type)) && !msg.parent_tool_use_id) return bySession.delete(session);
     const id = requestIdOf(msg);
     if (!id) return false;
+    if (msg.type === 'control_cancel_request') {
+      const list = bySession.get(session);
+      const removed = !!list?.delete(id);
+      if (list && !list.size) bySession.delete(session);
+      return removed;
+    }
     let list = bySession.get(session);
     if (!list) bySession.set(session, (list = new Map()));
     list.set(id, msg);
