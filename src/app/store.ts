@@ -75,7 +75,7 @@ import type { JevSurfaceMode } from '../ui/jevContracts';
 import { permissionJournal } from '../permissionJournal';
 import { codexRespond, isCodexRequest, openCodexSession } from './codexSessions';
 import { historyTurns, normalizeSessionMsg } from './domain/sessionProtocol';
-import { EFFORT_MAP, type ComposerChip } from './domain/slashCommands';
+import { resolveSessionEffort, type ComposerChip } from './domain/slashCommands';
 import { hhmm } from './domain/formatters';
 import { safeIpc } from './ipcTyped';
 
@@ -774,7 +774,7 @@ export const appActions = {
         timestamp: Date.now(),
       });
       if (Number.isFinite(num)) {
-        const effort = EFFORT_MAP[appState.effortBySession[sid] ?? 'Medio'] ?? 'medium';
+        const effort = resolveSessionEffort(sid, engine, appState.effortBySession[sid], appState.providersHealth.find((h) => h.id === engine)?.config);
         this.startStream(sid);
         void safeIpc(() => sessions.send(num, next.text, effort, null, [], engine, null)).then((res) => {
           if (res.ok) return;

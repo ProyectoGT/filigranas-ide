@@ -240,7 +240,7 @@ pub(crate) fn probe_provider(id: &str) -> Option<ProviderProbe> {
 pub async fn tools_status(app: AppHandle) -> CmdResult<Vec<Tool>> {
     tauri::async_runtime::spawn_blocking(move || {
         let handles: Vec<_> = SPECS.iter()
-            .filter(|s| matches!(s.id, "codex" | "claude" | "agy" | "gh"))
+            .filter(|s| matches!(s.id, "codex" | "claude" | "opencode" | "agy" | "gh"))
             .map(|s| { let app = app.clone(); std::thread::spawn(move || {
                 if matches!(s.id, "claude" | "codex") {
                     let mut tool = check(s);
@@ -268,6 +268,11 @@ pub async fn tools_status(app: AppHandle) -> CmdResult<Vec<Tool>> {
                 } else if s.id == "agy" {
                     let old = crate::providers::health(&*app.state::<AppState>().db.lock().map_err(err)?,s.id);
                     let _ = crate::providers::observe(&app,crate::providers::Health{id:s.id.into(),connected:Some(false),observed_at:crate::providers::now(),message:"No se encontró la CLI de Antigravity en este equipo".into(),quota_model:None,quota_observed_at:None,account_id:None,..old});
+                } else if s.id == "opencode" && tool.installed {
+                    if let Ok(health) = crate::providers::diagnose_opencode(&app) { tool.logged_in = health.connected; tool.detail = format!("{} · {}",tool.detail,health.message); }
+                } else if s.id == "opencode" {
+                    let old = crate::providers::health(&*app.state::<AppState>().db.lock().map_err(err)?,s.id);
+                    let _ = crate::providers::observe(&app,crate::providers::Health{id:s.id.into(),connected:Some(false),observed_at:crate::providers::now(),message:"No se encontró la CLI de OpenCode en este equipo".into(),quota_model:None,quota_observed_at:None,account_id:None,..old});
                 }
                 Ok::<_,String>(tool)
             }) })
