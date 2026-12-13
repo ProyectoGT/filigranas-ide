@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
 
 const channel = process.env.CHANNEL;
-const sequence = Number(process.env.RELEASE_SEQUENCE || process.env.GITHUB_RUN_NUMBER);
-if (!['stable', 'development'].includes(channel) || !Number.isSafeInteger(sequence) || sequence < 1) throw Error('Invalid release inputs');
+// Only canonical decimal run numbers: `1e3`, `0x10` or `014` would forge another version.
+const rawSequence = process.env.RELEASE_SEQUENCE || process.env.GITHUB_RUN_NUMBER || '';
+const sequence = Number(rawSequence);
+if (!['stable', 'development'].includes(channel) || !/^[1-9][0-9]*$/.test(rawSequence) || !Number.isSafeInteger(sequence)) throw Error('Invalid release inputs');
 const sha = process.env.RELEASE_SOURCE_SHA || execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
 if (!/^[0-9a-f]{40}$/.test(sha)) throw Error('Invalid source SHA');
 const version = `0.2.${sequence}${channel === 'development' ? '-dev.0' : ''}`;
