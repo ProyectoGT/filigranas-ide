@@ -1,0 +1,342 @@
+{
+  "protocolo": 1,
+  "generadoISO": "2026-12-12T23:52:38.489Z",
+  "arnes": "scripts/validacion-v41/rendimiento-medir.mjs",
+  "etiquetaNavegador": "Chromium headless por CDP sirviendo dist/ por HTTP local; no es WKWebView nativo ni la .app firmada",
+  "fasesEjecutadas": [
+    "build",
+    "cargo",
+    "navegador",
+    "interaccion",
+    "inactividad",
+    "limpieza"
+  ],
+  "base": {
+    "sha": "f70e954744029cf7d6c451841893c5f4a4035234",
+    "rama": "sesion/v41-rendimiento-ca10",
+    "arbolLimpioAlArrancar": false
+  },
+  "equipo": {
+    "modelo": "Mac16,10",
+    "chip": "Apple M4",
+    "ramBytes": 17179869184,
+    "macos": "27.2.1 (26B131)"
+  },
+  "herramientas": {
+    "node": "v26.14.0",
+    "pnpm": "11.13.1",
+    "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)",
+    "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)",
+    "chrome": "Google Chrome 159.0.8154.59"
+  },
+  "build": {
+    "comando": "pnpm build (tsc --noEmit && vite build)",
+    "duracionMs": 6013,
+    "distTotalBytes": 15464269,
+    "distArchivos": 104,
+    "chunksJs": [
+      {
+        "ruta": "assets/ts.worker-CUR_zL4j.js",
+        "bytes": 6928424
+      },
+      {
+        "ruta": "assets/editor.api-BjTVKqK2.js",
+        "bytes": 2553735
+      },
+      {
+        "ruta": "assets/monaco-CORkcCZR.js",
+        "bytes": 1609070
+      },
+      {
+        "ruta": "assets/css.worker-C5TGqYcS.js",
+        "bytes": 1078865
+      },
+      {
+        "ruta": "assets/html.worker-DthhmbAk.js",
+        "bytes": 744002
+      },
+      {
+        "ruta": "assets/index-EX9qZI0K.js",
+        "bytes": 706150
+      },
+      {
+        "ruta": "assets/json.worker-BGaEIa3n.js",
+        "bytes": 433749
+      },
+      {
+        "ruta": "assets/xterm-BMsy1fDS.js",
+        "bytes": 330929
+      },
+      {
+        "ruta": "assets/lspLanguageFeatures-Bi1xk2c7.js",
+        "bytes": 28224
+      },
+      {
+        "ruta": "assets/tsMode-RLJzLF8y.js",
+        "bytes": 21846
+      },
+      {
+        "ruta": "assets/solidity-BEEn4gHE.js",
+        "bytes": 15992
+      },
+      {
+        "ruta": "assets/freemarker2-D1959gBG.js",
+        "bytes": 15548
+      }
+    ],
+    "chunksCss": [
+      {
+        "ruta": "assets/index-DLTLlDKQ.css",
+        "bytes": 278500
+      },
+      {
+        "ruta": "assets/editor-DjpsE8to.css",
+        "bytes": 99095
+      },
+      {
+        "ruta": "assets/monaco-n7clI0si.css",
+        "bytes": 86925
+      }
+    ],
+    "chunkMock": {
+      "patron": "^mocks?-*.js|css",
+      "encontrados": [],
+      "ausente": true
+    }
+  },
+  "binario": {
+    "comando": "cargo build --locked --release --manifest-path src-tauri/Cargo.toml",
+    "targetPreexistente": false,
+    "duracionMs": 206292,
+    "ruta": "src-tauri/target/release/filigranas",
+    "bytes": 13553248,
+    "sha256": "efe5079b19057262e565418a822d3f0d7e4a03c85b40666789cb702bee44a3c2",
+    "nota": "Compilación de Cargo sin empaquetar .app/.dmg. targetPreexistente=false significa compilación fría completa (dependencias incluidas); una recompilación incremental sería más corta. Higiene: ejecuta `cargo clean --manifest-path src-tauri/Cargo.toml` cuando la cifra ya esté registrada."
+  },
+  "navegador": {
+    "etiqueta": "Chromium headless (perfil temporal propio) · CDP · HTTP local de dist/ · NO WKWebView nativo",
+    "servidor": {
+      "raiz": "dist/",
+      "puerto": 51821,
+      "cache": "public, max-age=3600"
+    },
+    "ventana": "1440x900 lógicos",
+    "frio": {
+      "domContentLoadedMs": 50.2,
+      "loadMs": 62.9,
+      "respuestaMs": 4.2,
+      "transferBytes": 748,
+      "firstPaintMs": 64,
+      "fcpMs": 80,
+      "heap": {
+        "usadosBytes": 2577439,
+        "totalBytes": 3327795
+      },
+      "nodos": 10,
+      "titulo": "Filigranas",
+      "mensajeProduccion": "Esta compilación de Filigranas necesita la aplicación nativa; el navegador solo se usa en desarrollo.",
+      "recursos": [
+        {
+          "archivo": "index-EX9qZI0K.js",
+          "duracionMs": 15.4,
+          "transferBytes": 706450
+        },
+        {
+          "archivo": "index-DLTLlDKQ.css",
+          "duracionMs": 15,
+          "transferBytes": 278800
+        }
+      ],
+      "metricas": {
+        "documentos": 4,
+        "marcos": 4,
+        "nodos": 39,
+        "oyentesEventosJs": 11,
+        "layouts": 3,
+        "recalculosEstilo": 4,
+        "duracionLayoutMs": 8.927,
+        "duracionRecalculoMs": 4.279,
+        "duracionScriptMs": 19.43,
+        "duracionTareasMs": 50.073,
+        "jsHeapUsadosBytes": 1875492,
+        "jsHeapTotalBytes": 2621440
+      }
+    },
+    "caliente": [
+      {
+        "domContentLoadedMs": 8.1,
+        "loadMs": 8.6,
+        "respuestaMs": 2.4,
+        "transferBytes": 0,
+        "firstPaintMs": 32,
+        "fcpMs": 32,
+        "heap": {
+          "usadosBytes": 3311002,
+          "totalBytes": 4180378
+        },
+        "nodos": 10,
+        "titulo": "Filigranas",
+        "mensajeProduccion": "Esta compilación de Filigranas necesita la aplicación nativa; el navegador solo se usa en desarrollo.",
+        "recursos": [
+          {
+            "archivo": "index-EX9qZI0K.js",
+            "duracionMs": 0,
+            "transferBytes": 0
+          },
+          {
+            "archivo": "index-DLTLlDKQ.css",
+            "duracionMs": 0,
+            "transferBytes": 0
+          }
+        ]
+      },
+      {
+        "domContentLoadedMs": 6,
+        "loadMs": 6.6,
+        "respuestaMs": 1.4,
+        "transferBytes": 0,
+        "firstPaintMs": 20,
+        "fcpMs": 20,
+        "heap": {
+          "usadosBytes": 3602238,
+          "totalBytes": 6474458
+        },
+        "nodos": 10,
+        "titulo": "Filigranas",
+        "mensajeProduccion": "Esta compilación de Filigranas necesita la aplicación nativa; el navegador solo se usa en desarrollo.",
+        "recursos": [
+          {
+            "archivo": "index-EX9qZI0K.js",
+            "duracionMs": 0,
+            "transferBytes": 0
+          },
+          {
+            "archivo": "index-DLTLlDKQ.css",
+            "duracionMs": 0,
+            "transferBytes": 0
+          }
+        ]
+      },
+      {
+        "domContentLoadedMs": 6,
+        "loadMs": 6.8,
+        "respuestaMs": 1.2,
+        "transferBytes": 0,
+        "firstPaintMs": 12,
+        "fcpMs": 12,
+        "heap": {
+          "usadosBytes": 4321438,
+          "totalBytes": 6474778
+        },
+        "nodos": 10,
+        "titulo": "Filigranas",
+        "mensajeProduccion": "Esta compilación de Filigranas necesita la aplicación nativa; el navegador solo se usa en desarrollo.",
+        "recursos": [
+          {
+            "archivo": "index-EX9qZI0K.js",
+            "duracionMs": 0,
+            "transferBytes": 0
+          },
+          {
+            "archivo": "index-DLTLlDKQ.css",
+            "duracionMs": 0,
+            "transferBytes": 0
+          }
+        ]
+      }
+    ],
+    "calienteMediana": {
+      "domContentLoadedMs": 6,
+      "loadMs": 6.8,
+      "fcpMs": 20,
+      "transferBytes": 0
+    },
+    "metricasFinales": {
+      "documentos": 10,
+      "marcos": 13,
+      "nodos": 132,
+      "oyentesEventosJs": 44,
+      "layouts": 1,
+      "recalculosEstilo": 3,
+      "duracionLayoutMs": 0.189,
+      "duracionRecalculoMs": 0.363,
+      "duracionScriptMs": 1.22,
+      "duracionTareasMs": 5.585,
+      "jsHeapUsadosBytes": 3616412,
+      "jsHeapTotalBytes": 5767168
+    },
+    "consola": [
+      "[Filigranas] Esta compilación de Filigranas necesita la aplicación nativa; el navegador solo se usa en desarrollo.",
+      "[Filigranas] Esta compilación de Filigranas necesita la aplicación nativa; el navegador solo se usa en desarrollo.",
+      "[Filigranas] Esta compilación de Filigranas necesita la aplicación nativa; el navegador solo se usa en desarrollo.",
+      "[Filigranas] Esta compilación de Filigranas necesita la aplicación nativa; el navegador solo se usa en desarrollo."
+    ],
+    "rssFrio": {
+      "rendererBytes": 609927168,
+      "instanciaBytes": 1037090816
+    },
+    "rssTrasCargas": {
+      "rendererBytes": 536952832,
+      "instanciaBytes": 928268288
+    }
+  },
+  "interaccion": {
+    "metodo": "Input.dispatchMouseEvent (pointerdown sintético) → siguiente requestAnimationFrame",
+    "repeticiones": 12,
+    "latenciasMs": [
+      4.9,
+      0.1,
+      0.1,
+      0.1,
+      0.2,
+      0.2,
+      0.1,
+      0.2,
+      0.1,
+      0.2,
+      0.1,
+      0
+    ],
+    "resumen": {
+      "min": 0,
+      "mediana": 0.1,
+      "max": 4.9
+    },
+    "nota": "Entrada sintética sobre la página de producción servida (mensaje mínimo CA-12); no mide interacción con widgets del Desk."
+  },
+  "inactividad": {
+    "ventanaS": 12,
+    "muestrasRss": [
+      {
+        "rendererRssBytes": 525615104,
+        "instanciaRssBytes": 955629568
+      },
+      {
+        "rendererRssBytes": 701956096,
+        "instanciaRssBytes": 1090715648
+      },
+      {
+        "rendererRssBytes": 675381248,
+        "instanciaRssBytes": 1031995392
+      },
+      {
+        "rendererRssBytes": 667123712,
+        "instanciaRssBytes": 1027670016
+      }
+    ],
+    "cpuInstanciaPorCiento": 12.25,
+    "cpuRendererPorCiento": 1.58,
+    "jsHeapUsadosInicialBytes": 3678728,
+    "jsHeapUsadosFinalBytes": 3679344,
+    "nota": "Reposo breve con la página cargada y quieta; no sustituye actividad multi-hora (N/V)."
+  },
+  "limpieza": {
+    "procesosInstanciaRestantes": 0,
+    "detalleRestantes": [],
+    "procesosMatadosAFuerza": 0,
+    "perfilTemporalEliminado": true,
+    "servidorCerrado": true,
+    "forzoCierre": false,
+    "metodo": "Browser.close por CDP; verificación con ps de la descendencia del PID de Chrome y del perfil temporal; SIGKILL solo si algo sobrevive"
+  }
+}
