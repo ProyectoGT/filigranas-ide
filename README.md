@@ -22,7 +22,7 @@ Está pensada para quienes trabajan con varios proyectos y quieren coordinar age
 | Revisar una interfaz | **Studio** reúne pantallas, vistas previas y anotaciones. **Browser** incorpora herramientas de inspección y QA. |
 | Concentrarte en la conversación | Modo Focus, temas Claro, Noche y Codex, y una paleta para acceder a sesiones y herramientas con el teclado. |
 
-Filigranas también incluye módulos para Jev (coordinación de agentes), contenedores y sandboxes, dispositivos remotos y conexiones con Dokploy y Cloudflare. Son capacidades avanzadas que requieren configuración e infraestructura propias; su validación por plataforma y servicio sigue en curso. Consulta el [estado de las integraciones](docs/transformacion/H4_DOCUMENTO_MAESTRO.md) y el [recorrido de certificación](docs/transformacion/h4/CERTIFICACION_REAL.md).
+Filigranas también incluye módulos para Jev (coordinación de agentes), contenedores y sandboxes, dispositivos remotos y conexiones con **Coolify** y **Cloudflare**. Coolify es la integración de despliegues vigente y Cloudflare cubre DNS. Son capacidades avanzadas que requieren configuración e infraestructura propias; su validación por plataforma y servicio sigue en curso y no se presentan como certificadas de forma nativa. Los perfiles SQLite y las credenciales de la época Dokploy se conservan como legado y se migran sin reinterpretarse como Coolify. Consulta el [estado de las integraciones](docs/transformacion/H4_DOCUMENTO_MAESTRO.md) y el [recorrido de certificación](docs/transformacion/h4/CERTIFICACION_REAL.md).
 
 ## Instalar
 
