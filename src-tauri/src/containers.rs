@@ -797,3 +797,7 @@ invalid json line
         assert_eq!(view.status, "ok");
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/contenedores_rf21/containers.rs"]
+mod contenedores_rf21_containers;
