@@ -7,19 +7,49 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 
 const root = fileURLToPath(new URL('..', import.meta.url));
-const f: any = (globalThis as any).fixture = { appState: { sessions: {} as any }, opens: [] as any[], writes: [] as any[], closes: [] as number[], inputs: [] as ((d: string) => void)[] };
+const f: any = (globalThis as any).fixture = {
+  appState: { sessions: {} as any },
+  opens: [] as any[],
+  writes: [] as any[],
+  resizes: [] as any[],
+  closes: [] as number[],
+  inputs: [] as ((d: string) => void)[],
+  channels: [] as any[],
+  writelns: [] as string[],
+  terms: [] as any[],
+  roDisconnects: 0,
+  subDisposes: 0,
+  termDisposes: 0,
+  cssVars: {} as Record<string, string>,
+  nextOpenPromise: null as Promise<number> | null,
+  rejectWrite: false,
+  rejectResize: false,
+  rejectClose: false,
+};
 const g: any = globalThis;
 g.window = globalThis;
 g.document = { createElement: () => ({ className: '', clientWidth: 100, clientHeight: 100 }), documentElement: {} };
-g.getComputedStyle = () => ({ getPropertyValue: () => '' });
-g.ResizeObserver = class { observe() {} disconnect() {} };
+g.getComputedStyle = () => ({ getPropertyValue: (name: string) => f.cssVars[name] ?? '' });
+g.ResizeObserver = class { observe() {} disconnect() { f.roDisconnects++; } };
 g.requestAnimationFrame = () => 0;
 const stub = new Map<string, string>([
   ['src/app/store.ts', 'export const appState=globalThis.fixture.appState;'],
-  ['src/ipc.ts', 'const f=globalThis.fixture;export const pty={open:async(p,s)=>{f.opens.push({project:p,session:s});return f.opens.length;},close:async(id)=>{f.closes.push(id)},resize:async()=>{},write:async(id,data)=>f.writes.push({id,data})};'],
-  ['@tauri-apps/api/core', 'export class Channel{}'],
+  ['src/ipc.ts', `const f=globalThis.fixture;export const pty={
+    open:async(p,s,_cols,_rows,ch)=>{f.opens.push({project:p,session:s});f.channels.push(ch);if(f.nextOpenPromise){const pr=f.nextOpenPromise;f.nextOpenPromise=null;return await pr;}return f.opens.length;},
+    close:async(id)=>{f.closes.push(id);if(f.rejectClose)throw new Error('close failed');},
+    resize:async(id,cols,rows)=>{f.resizes.push({id,cols,rows});if(f.rejectResize)throw new Error('resize failed');},
+    write:async(id,data)=>{f.writes.push({id,data});if(f.rejectWrite)throw new Error('write failed');}
+  };`],
+  ['@tauri-apps/api/core', 'export class Channel{onmessage=null;}'],
   ['@xterm/addon-fit', 'export class FitAddon{fit(){}}'],
-  ['@xterm/xterm', 'export class Terminal{cols=80;rows=24;loadAddon(){}open(){}write(){}writeln(){}onData(cb){globalThis.fixture.inputs.push(cb);return{dispose(){}};}dispose(){}}'],
+  ['@xterm/xterm', `export class Terminal{
+    cols=80;rows=24;options;
+    constructor(opts){this.options={...(opts||{})};globalThis.fixture.terms.push(this);}
+    loadAddon(){}open(){}write(){}
+    writeln(line){globalThis.fixture.writelns.push(String(line));}
+    onData(cb){globalThis.fixture.inputs.push(cb);return{dispose(){globalThis.fixture.subDisposes++;}};}
+    dispose(){globalThis.fixture.termDisposes++;}
+  }`],
 ]);
 registerHooks({ resolve(spec, ctx, next) {
   if (spec.endsWith('.css')) return { url: 'data:text/javascript,export{}', shortCircuit: true };
@@ -83,4 +113,110 @@ test('el parche pasa el contexto (proyecto + sesión) al registro y no comparte 
   assert.match(src, /__filTerm\.retain\(C\.project,C\.session,/);
   assert.match(src, /function S\(\)/);
   assert.equal(/\bst\./.test(src.replace(/var st=S\(\)/, '')), false);
+});
+
+test('CA-10: retain durante pty.open en vuelo cierra PTY tardío, desconecta ResizeObserver y desecha Terminal sin registrar onData', async () => {
+  let resolveOpen!: (id: number) => void;
+  f.nextOpenPromise = new Promise<number>((r) => { resolveOpen = r; });
+  const roBefore = f.roDisconnects;
+  const termBefore = f.termDisposes;
+  const inputsBefore = f.inputs.length;
+  f.closes.length = 0;
+
+  T.host('/p/INFLIGHT', '', 'p1');
+  await tick();
+  // pty.open sigue pendiente; eliminamos el panel ahora
+  T.retain('/p/INFLIGHT', '', []);
+  assert.equal(f.roDisconnects, roBefore + 1, 'ResizeObserver debe desconectarse al desechar durante pty.open');
+  assert.equal(f.termDisposes, termBefore + 1, 'Terminal debe desecharse al cerrar durante pty.open');
+
+  // Resuelve pty.open tarde
+  resolveOpen(777);
+  await tick();
+  assert.deepEqual(f.closes, [777], 'PTY tardío debe cerrarse al resolver');
+  assert.equal(f.inputs.length, inputsBefore, 'no debe registrar term.onData tras disposed');
+});
+
+test('RF-16: evento exit del canal limpia ptyId, avisa en terminal, bloquea pty.write y evita doble pty.close', async () => {
+  f.channels.length = 0;
+  f.writelns.length = 0;
+  f.writes.length = 0;
+  f.closes.length = 0;
+  f.inputs.length = 0;
+
+  T.host('/p/EXIT', '', 'e1');
+  await tick();
+  const ch = f.channels[f.channels.length - 1];
+  const onData = f.inputs[f.inputs.length - 1];
+  assert.ok(ch && typeof ch.onmessage === 'function');
+
+  ch.onmessage({ kind: 'exit', code: 137 });
+  assert.ok(f.writelns.some((l: string) => /termin/i.test(l) && /137/.test(l)), 'debe informar del fin de proceso con código');
+
+  onData('echo dead');
+  assert.deepEqual(f.writes, [], 'no debe escribir a un PTY ya terminado');
+
+  T.retain('/p/EXIT', '', []);
+  await tick();
+  assert.deepEqual(f.closes, [], 'no debe llamar pty.close sobre un PTY ya cerrado por exit');
+});
+
+test('UX-34: cambios en data-theme/data-fil actualizan term.options.theme y desconectan MutationObserver al desechar', async () => {
+  let moCb: (() => void) | null = null;
+  let moDisconnected = 0;
+  let moObservedOpts: any = null;
+  g.MutationObserver = class {
+    constructor(cb: () => void) { moCb = cb; }
+    observe(_target: any, opts: any) { moObservedOpts = opts; }
+    disconnect() { moDisconnected++; }
+  };
+  try {
+    f.cssVars = { '--ink': '#1c1b19', '--acc': '#3d43b8', '--tint': '#ebe7df' };
+    T.host('/p/THEME', '', 't1');
+    await tick();
+    const term = f.terms[f.terms.length - 1];
+    assert.equal(term.options.theme.foreground, '#1c1b19');
+    assert.ok(moCb, 'debe registrar MutationObserver cuando está disponible');
+    assert.deepEqual(moObservedOpts?.attributeFilter?.slice().sort(), ['data-fil', 'data-theme']);
+
+    f.cssVars = { '--ink': '#ededed', '--acc': '#a9c6ae', '--tint': '#1a1a1a' };
+    moCb!();
+    assert.deepEqual(term.options.theme, {
+      background: '#00000000',
+      foreground: '#ededed',
+      cursor: '#a9c6ae',
+      selectionBackground: '#1a1a1a',
+    });
+
+    T.retain('/p/THEME', '', []);
+    assert.equal(moDisconnected, 1, 'MutationObserver debe desconectarse al desechar');
+  } finally {
+    delete g.MutationObserver;
+    f.cssVars = {};
+  }
+});
+
+test('robustez: sesión no numérica con worktree pasa null, resincroniza resize tras abrir y absorbe rechazos IPC', async () => {
+  f.appState.sessions['bad-id'] = { worktree: '/wt/bad' };
+  f.opens.length = 0;
+  f.resizes.length = 0;
+  f.inputs.length = 0;
+
+  T.host('/p/ROBUST', 'bad-id', 'r1');
+  await tick();
+  assert.equal(f.opens[0].session, null, 'sesión no finita debe pasar null en lugar de NaN');
+  assert.ok(f.resizes.length >= 1, 'debe resincronizar pty.resize tras obtener ptyId');
+
+  // Rechazos IPC en write/close no deben generar unhandledRejection
+  f.rejectWrite = true;
+  f.rejectClose = true;
+  try {
+    const onData = f.inputs[f.inputs.length - 1];
+    onData('ls');
+    T.retain('/p/ROBUST', 'bad-id', []);
+    await tick();
+  } finally {
+    f.rejectWrite = false;
+    f.rejectClose = false;
+  }
 });

@@ -18,33 +18,148 @@ function css(name: string, fb: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb;
 }
 
+function readTheme() {
+  return {
+    background: '#00000000',
+    foreground: css('--ink', '#1c1b19'),
+    cursor: css('--acc', '#3d43b8'),
+    selectionBackground: css('--tint', '#ebe7df'),
+  };
+}
+
+function parseSessionId(ctx: Ctx): number | null {
+  if (!worktreeOf(ctx) || !ctx.session || !ctx.session.trim()) return null;
+  const n = Number(ctx.session);
+  return Number.isFinite(n) ? n : null;
+}
+
+function swallow(p: Promise<unknown> | void) {
+  void Promise.resolve(p).catch(() => {});
+}
+
 function create(ctx: Ctx): T {
   const host = document.createElement('div');
   host.className = 'tt-xterm';
-  let disposed = false, ptyId: number | null = null, cleanup = () => {};
+  let disposed = false;
+  let ptyId: number | null = null;
+  const cleanups: (() => void)[] = [];
+  const addCleanup = (fn: () => void) => {
+    if (disposed) {
+      try { fn(); } catch { /* ya cerrado */ }
+      return;
+    }
+    cleanups.push(fn);
+  };
+  const closePty = () => {
+    if (ptyId === null) return;
+    const id = ptyId;
+    ptyId = null;
+    swallow(pty.close(id));
+  };
+  const runCleanups = () => {
+    while (cleanups.length > 0) {
+      const fn = cleanups.pop()!;
+      try { fn(); } catch { /* limpieza tolerante */ }
+    }
+    closePty();
+  };
+
   void (async () => {
     const [{ Terminal }, { FitAddon }] = await Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')]);
     if (disposed) return;
-    const term = new Terminal({ fontFamily: 'Geist Mono, ui-monospace, Menlo, monospace', fontSize: 12.5, cursorBlink: true,
-      theme: { background: '#00000000', foreground: css('--ink', '#1c1b19'), cursor: css('--acc', '#3d43b8'), selectionBackground: css('--tint', '#ebe7df') }, allowTransparency: true });
+
+    const term = new Terminal({
+      fontFamily: 'Geist Mono, ui-monospace, Menlo, monospace',
+      fontSize: 12.5,
+      cursorBlink: true,
+      theme: readTheme(),
+      allowTransparency: true,
+    });
+    addCleanup(() => term.dispose());
+
     const fit = new FitAddon();
     term.loadAddon(fit);
     term.open(host);
-    const doFit = () => { if (host.clientWidth > 40 && host.clientHeight > 30) { try { fit.fit(); if (ptyId !== null) void pty.resize(ptyId, term.cols, term.rows); } catch { /* oculto */ } } };
-    const ro = new ResizeObserver(doFit); ro.observe(host);
-    requestAnimationFrame(doFit);
+
+    const doFit = () => {
+      if (disposed) return;
+      if (host.clientWidth > 40 && host.clientHeight > 30) {
+        try {
+          fit.fit();
+          if (ptyId !== null) swallow(pty.resize(ptyId, term.cols, term.rows));
+        } catch { /* oculto */ }
+      }
+    };
+
+    const ro = new ResizeObserver(doFit);
+    ro.observe(host);
+    addCleanup(() => ro.disconnect());
+
+    if (typeof MutationObserver !== 'undefined' && document.documentElement) {
+      try {
+        const mo = new MutationObserver(() => {
+          if (disposed) return;
+          if (term.options) term.options.theme = readTheme();
+        });
+        mo.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-fil'] });
+        addCleanup(() => mo.disconnect());
+      } catch { /* entorno sin DOM completo */ }
+    }
+
+    const rafId = requestAnimationFrame(doFit);
+    if (typeof cancelAnimationFrame === 'function') addCleanup(() => cancelAnimationFrame(rafId));
+
     if (ctx.project) {
       try {
         const ch = new Channel<PtyEvent>();
-        ch.onmessage = (ev) => { if (ev.kind === 'data') term.write(ev.data); };
-        const opened = await pty.open(ctx.project, worktreeOf(ctx) ? Number(ctx.session) : null, Math.max(20, term.cols), Math.max(5, term.rows), ch);
-        if (disposed) void pty.close(opened); else ptyId = opened;
-      } catch (e) { term.writeln(`No se pudo abrir la terminal: ${String(e)}`); }
-    } else term.writeln('Elige un proyecto para abrir su terminal.');
-    const sub = term.onData((d) => { if (ptyId !== null) void pty.write(ptyId, d); });
-    cleanup = () => { ro.disconnect(); sub.dispose(); if (ptyId !== null) void pty.close(ptyId); term.dispose(); };
+        ch.onmessage = (ev) => {
+          if (disposed) return;
+          if (ev.kind === 'data') {
+            term.write(ev.data);
+          } else if (ev.kind === 'exit') {
+            ptyId = null;
+            const code = (ev as { code?: unknown }).code;
+            const suffix = typeof code === 'number' && Number.isFinite(code) ? ` (código ${code})` : '';
+            term.writeln(`\r\n[Proceso terminado${suffix}]`);
+          }
+        };
+        const opened = await pty.open(
+          ctx.project,
+          parseSessionId(ctx),
+          Math.max(20, term.cols),
+          Math.max(5, term.rows),
+          ch,
+        );
+        if (disposed) {
+          swallow(pty.close(opened));
+          return;
+        }
+        ptyId = opened;
+        doFit();
+      } catch (e) {
+        if (disposed) return;
+        term.writeln(`No se pudo abrir la terminal: ${String(e)}`);
+      }
+    } else {
+      term.writeln('Elige un proyecto para abrir su terminal.');
+    }
+
+    if (disposed) return;
+    const sub = term.onData((d) => {
+      if (disposed || ptyId === null) return;
+      swallow(pty.write(ptyId, d));
+    });
+    addCleanup(() => sub.dispose());
   })();
-  return { host, dispose: () => { disposed = true; cleanup(); } };
+
+  return {
+    host,
+    dispose: () => {
+      if (disposed) return;
+      disposed = true;
+      runCleanups();
+    },
+  };
 }
 
 export function installTerminals() {
