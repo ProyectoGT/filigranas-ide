@@ -174,6 +174,9 @@ pub struct PullDetail {
     pub local_ahead: u32,
     pub local_behind: u32,
     pub local_exists: bool,
+    /// `false` cuando el `headRefOid` no está disponible en el clon local:
+    /// la divergencia es desconocida, nunca cero.
+    pub local_divergence_known: bool,
 }
 
 #[derive(Serialize, Clone, Debug)]
@@ -182,6 +185,40 @@ pub struct CheckLog {
     pub content: String,
     pub truncated: bool,
     pub untrusted: bool,
+}
+
+/// Divergencia de la rama local homónima respecto al `headRefOid` de la PR.
+/// `known` indica si `ahead`/`behind` se calcularon de verdad sobre el SHA
+/// exacto; cuando el SHA no está disponible localmente la divergencia es
+/// desconocida y no se inventan ceros (LAR-11 / CA-04).
+pub(crate) struct LocalDivergence {
+    pub exists: bool,
+    pub ahead: u32,
+    pub behind: u32,
+    pub known: bool,
+}
+
+pub(crate) fn local_divergence(dir: &Path, branch: &str, head_oid: &str) -> LocalDivergence {
+    if branch.is_empty()
+        || git(dir, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_err()
+    {
+        return LocalDivergence { exists: false, ahead: 0, behind: 0, known: false };
+    }
+    if head_oid.is_empty() || git(dir, &["cat-file", "-e", &format!("{head_oid}^{{commit}}")]).is_err() {
+        // El SHA de la PR no está disponible en el clon local (hace falta fetch):
+        // la divergencia es desconocida, nunca cero.
+        return LocalDivergence { exists: true, ahead: 0, behind: 0, known: false };
+    }
+    let Some(out) = git(dir, &["rev-list", "--left-right", "--count", &format!("{head_oid}...refs/heads/{branch}")])
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).trim().to_string())
+    else {
+        return LocalDivergence { exists: true, ahead: 0, behind: 0, known: false };
+    };
+    let mut parts = out.split_whitespace().map(|n| n.parse::<u32>().unwrap_or(0));
+    let behind = parts.next().unwrap_or(0);
+    let ahead = parts.next().unwrap_or(0);
+    LocalDivergence { exists: true, ahead, behind, known: true }
 }
 
 /// Extrae `run_id` y `job_id` desde una URL de GitHub Actions
@@ -290,7 +327,9 @@ pub(crate) fn redact_log(input: &str, max_bytes: usize) -> (String, bool) {
         let lower = line.to_ascii_lowercase();
         let has_token = line.contains("ghp_")
             || line.contains("gho_")
+            || line.contains("ghu_")
             || line.contains("ghs_")
+            || line.contains("ghr_")
             || line.contains("github_pat_")
             || line.contains("AKIA")
             || line.contains("-----BEGIN ")
@@ -572,23 +611,7 @@ pub async fn pr_detail(app: AppHandle, project: String, number: u64) -> CmdResul
         let base = v["baseRefName"].as_str().unwrap_or("").to_string();
         let head_oid = v["headRefOid"].as_str().unwrap_or("").to_string();
 
-        let (local_exists, local_ahead, local_behind) = if !branch.is_empty()
-            && git(dir, &["rev-parse", "--verify", "--quiet", &format!("refs/heads/{branch}")]).is_ok()
-        {
-            if !head_oid.is_empty() && git(dir, &["cat-file", "-e", &format!("{head_oid}^{{commit}}")]).is_ok() {
-                let out = git(dir, &["rev-list", "--left-right", "--count", &format!("{head_oid}...refs/heads/{branch}")])
-                    .map(|b| String::from_utf8_lossy(&b).trim().to_string())
-                    .unwrap_or_default();
-                let mut parts = out.split_whitespace().map(|n| n.parse::<u32>().unwrap_or(0));
-                let behind = parts.next().unwrap_or(0);
-                let ahead = parts.next().unwrap_or(0);
-                (true, ahead, behind)
-            } else {
-                (true, 0, 0)
-            }
-        } else {
-            (false, 0, 0)
-        };
+        let local = local_divergence(dir, &branch, &head_oid);
 
         let review_threads = fetch_review_threads(dir, &slug, number);
         let merge_settings = fetch_merge_settings(dir, &slug);
@@ -625,9 +648,10 @@ pub async fn pr_detail(app: AppHandle, project: String, number: u64) -> CmdResul
             review_threads,
             merge_settings,
             triggers_release,
-            local_ahead,
-            local_behind,
-            local_exists,
+            local_ahead: local.ahead,
+            local_behind: local.behind,
+            local_exists: local.exists,
+            local_divergence_known: local.known,
         })
     })
     .await
@@ -1342,3 +1366,8 @@ mod tests {
         assert_eq!(*put_calls.borrow(), 1);
     }
 }
+
+/// RF-18 / LAR-09, LAR-11 / CA-08: redacción de logs y divergencia sin inventar ceros.
+#[cfg(test)]
+#[path = "../../tests/delivery_rf18/github_pr_ci.rs"]
+mod github_pr_ci;
