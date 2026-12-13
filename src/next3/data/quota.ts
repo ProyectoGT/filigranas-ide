@@ -7,7 +7,8 @@ import { appState } from '../../app/store';
 import { CLAUDE_QUOTA_STORAGE_KEY, QuotaSyncStore, type ProviderKey, type QuotaSummary } from '../../quotaSync';
 
 const storage = (() => { try { return localStorage; } catch { return null; } })();
-const store = new QuotaSyncStore(storage?.getItem(CLAUDE_QUOTA_STORAGE_KEY) ?? null);
+const initialClaudeRaw = (() => { try { return storage?.getItem(CLAUDE_QUOTA_STORAGE_KEY) ?? null; } catch { return null; } })();
+const store = new QuotaSyncStore(initialClaudeRaw);
 const [version, bump] = createSignal(0);
 const changed = () => { bump(v => v + 1); try { storage?.setItem(CLAUDE_QUOTA_STORAGE_KEY, store.exportClaudeCache()); } catch { /* sin almacenamiento */ } };
 
@@ -15,7 +16,14 @@ let started = false;
 export function startQuota() {
   if (started) return; started = true;
   createRoot(() => createEffect(() => { for (const h of appState.providersHealth) store.applyHealth(h); changed(); }));
-  addEventListener('filigranas:codex-rate-limits', (e) => { store.applyCodexRateLimits((e as CustomEvent<RateLimits>).detail, { source: 'coordinador' }); changed(); });
+  if (typeof addEventListener === 'function') {
+    addEventListener('filigranas:codex-rate-limits', (e) => {
+      const detail = (e as CustomEvent<RateLimits | null | undefined>)?.detail;
+      if (!detail || typeof detail !== 'object') return;
+      store.applyCodexRateLimits(detail, { source: 'coordinador' });
+      changed();
+    });
+  }
   void import('@tauri-apps/api/event').then(({ listen }) => listen<{ id: number; msg: any }>('session', (ev) => {
     const m = ev.payload?.msg;
     if (m?.type === 'rate_limit_event' && m.rate_limit_info) { store.applyClaudeRateLimit(m.rate_limit_info); changed(); }
