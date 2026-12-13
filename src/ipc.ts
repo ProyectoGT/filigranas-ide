@@ -1903,11 +1903,20 @@ export type LocalService = Omit<ServiceForm, 'id'> & {
   pid: number | null;
   exitCode: number | null;
   logs: string | null;
+  /** Identidad de la última ejecución, independiente del PID. */
+  run: string | null;
+};
+/** Con `expectedRun`, Stop y Restart se rechazan («La ejecución cambió.») si la ejecución viva es otra. */
+export type ServiceOutcome = {
+  outcome: 'started' | 'already_running' | 'stopped' | 'restarted' | 'not_running' | 'removed';
+  run: string | null;
+  pid: number | null;
 };
 export const localServices = {
   list: (project: string, logsFor: string | null) => invoke<LocalService[]>('services_list', { project, logsFor }),
   save: (project: string, form: ServiceForm) => invoke<string>('service_save', { project, form }),
-  action: (project: string, id: string, action: ServiceAction) => invoke<void>('service_action', { project, id, action }),
+  action: (project: string, id: string, action: ServiceAction, expectedRun: string | null = null) =>
+    invoke<ServiceOutcome>('service_action', { project, id, action, expectedRun }),
 };
 
 export type DockerContainer = {

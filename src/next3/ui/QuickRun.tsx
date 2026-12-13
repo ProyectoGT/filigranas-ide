@@ -1,0 +1,266 @@
+// Quick Run en la cabecera: arranca los servicios locales configurados del proyecto activo
+// sobre el runtime existente (localServices) y controla en lote solo los que inició él mismo.
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
+import { createStore } from 'solid-js/store';
+import { localServices, type LocalService, type ServiceAction } from '../../ipc';
+import { appActions, appState } from '../../app/store';
+import { Icon } from './Icon';
+import { ETIQUETA, RUN_CAMBIADO, confirmar, esPropio, estadoServicio, nombreProyecto, paraIniciar, propiedad, propiosEnMarcha, puerto, resumen, soltar, type QrCarga, type QrFallo } from './quickRunCiclo';
+import { pedirPreview } from './previewIntent';
+import type { App } from '../store';
+import './QuickRun.css';
+
+const VERBO: Record<ServiceAction, string> = { start: 'iniciar', stop: 'detener', restart: 'reiniciar', remove: 'eliminar' };
+const mensaje = (e: unknown) => (e instanceof Error ? e.message : typeof e === 'string' ? e : 'Error desconocido');
+
+// Propiedad (serviceId → run confirmado) y operaciones en vuelo por proyecto: sobreviven a cambiar
+// de proyecto y volver, porque describen ejecuciones reales, no la visita.
+const [propios, setPropios] = createStore<Record<string, Record<string, string>>>({});
+const [enVuelo, setEnVuelo] = createStore<Record<string, string | null>>({});
+
+/** Sin `app` no hay a qué Browser enviar la preview: solo se ofrece copiar la URL. */
+export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 'home'> } = {}) {
+  const proyecto = () => appState.activeProject;
+  const [abierto, setAbierto] = createSignal(false);
+  const [carga, setCarga] = createSignal<QrCarga>('cargando');
+  const [servicios, setServicios] = createSignal<LocalService[]>([]);
+  const [fallos, setFallos] = createSignal<QrFallo[]>([]);
+  const [registro, setRegistro] = createSignal<{ id: string; texto: string | null } | null>(null);
+  const [aviso, setAviso] = createSignal('');
+  const [form, setForm] = createStore({ nombre: '', comando: '', puerto: '', error: '' });
+
+  // Cada visita a un proyecto tiene su generación; una respuesta de otra visita no toca estos controles.
+  let generacion = 0;
+  let lectura = 0;
+  let recheck: ReturnType<typeof setTimeout> | undefined;
+  const visita = () => ({ project: proyecto(), gen: generacion });
+  const vigente = (v: { project: string | null; gen: number }) => v.gen === generacion && v.project === proyecto();
+  onCleanup(() => { generacion++; clearTimeout(recheck); });
+
+  async function cargar(logsFor: string | null = registro()?.id ?? null) {
+    const v = visita();
+    if (!v.project) return;
+    const n = ++lectura;
+    if (!servicios().length) setCarga('cargando');
+    try {
+      const lista = await localServices.list(v.project, logsFor);
+      if (!vigente(v) || n !== lectura) return;
+      setServicios(lista);
+      setCarga('ok');
+      const r = registro();
+      if (r && logsFor === r.id) setRegistro({ id: r.id, texto: lista.find(s => s.id === r.id)?.logs ?? null });
+    } catch {
+      if (vigente(v) && n === lectura) setCarga('error');
+    }
+  }
+
+  createEffect(on(proyecto, () => {
+    generacion++;
+    clearTimeout(recheck);
+    reiniciarVisita();
+    void cargar(null);
+  }));
+  function reiniciarVisita() {
+    setAbierto(false); setServicios([]); setFallos([]); setRegistro(null); setAviso(''); setCarga('cargando');
+    setForm({ nombre: '', comando: '', puerto: '', error: '' });
+  }
+
+  const ocupado = () => { const p = proyecto(); return !!p && !!enVuelo[p]; };
+  const mios = () => propios[proyecto() ?? ''] ?? {};
+  const r = createMemo(() => resumen({ carga: carga(), servicios: servicios(), propios: mios(), fallos: fallos().length, ocupado: ocupado() }));
+
+  async function ejecutar(ids: string[], action: ServiceAction) {
+    const v = visita();
+    const project = v.project;
+    if (!project || enVuelo[project] || !ids.length) return;
+    const nombres = new Map(servicios().map(s => [s.id, s.name]));
+    const nombre = (id: string) => nombres.get(id) ?? id;
+    // Parar y reiniciar (también desde Reintentar) exigen la ejecución propia leída y la envían
+    // como expectedRun: el runtime la comprueba bajo bloqueo y rechaza si ya es otra.
+    const controla = action === 'stop' || action === 'restart';
+    const ajenas: string[] = [];
+    const objetivos = ids.flatMap(id => {
+      if (!controla) return [{ id, run: null as string | null }];
+      const s = servicios().find(x => x.id === id);
+      if (s && s.state === 'running' && esPropio(s, mios())) return [{ id, run: s.run }];
+      ajenas.push(id);
+      return [];
+    });
+    if (ajenas.length) {
+      setPropios(project, l => ajenas.reduce(soltar, l ?? {}));
+      setFallos(l => l.filter(f => !ajenas.includes(f.id)));
+    }
+    const avisos = ajenas.map(id => `${nombre(id)} ya no es una ejecución iniciada por Quick Run; no se toca.`);
+    setAviso(avisos.join(' '));
+    if (!objetivos.length) { setAbierto(true); return; }
+    setEnVuelo(project, action);
+    const res = await Promise.allSettled(objetivos.map(o => localServices.action(project, o.id, action, o.run)));
+    // La propiedad es de la ejecución real: se registra aunque el usuario ya esté en otra visita.
+    res.forEach((x, i) => {
+      const id = objetivos[i].id;
+      if (x.status === 'fulfilled') setPropios(project, l => propiedad(l ?? {}, id, x.value));
+      else if (mensaje(x.reason) === RUN_CAMBIADO) setPropios(project, l => soltar(l ?? {}, id));
+    });
+    const [lista] = await Promise.all([localServices.list(project, null).catch(() => null), appActions.refreshLocalServices(project)]);
+    setEnVuelo(project, null);
+    if (!vigente(v)) { if (project === proyecto()) void cargar(); return; }
+    lectura++;
+    const nuevos: QrFallo[] = [];
+    res.forEach((x, i) => {
+      const id = objetivos[i].id;
+      const base = { id, nombre: nombre(id), action };
+      if (x.status === 'rejected') {
+        if (mensaje(x.reason) === RUN_CAMBIADO) avisos.push(`Otra vista cambió la ejecución de ${nombre(id)}; Quick Run ya no la controla.`);
+        else nuevos.push({ ...base, mensaje: mensaje(x.reason) });
+        return;
+      }
+      if (x.value.outcome === 'already_running') { avisos.push(`${nombre(id)} ya estaba en marcha por otra vía; no se toma como propio.`); return; }
+      if (!lista) return;
+      const s = lista.find(y => y.id === id);
+      const c = confirmar(action, s);
+      if (c === 'fallo') nuevos.push({ ...base, mensaje: s ? estadoServicio(s) : 'Sin estado' });
+      else if (c === 'desconocido') nuevos.push({ ...base, mensaje: 'El estado leído no confirma el efecto' });
+    });
+    setFallos(l => [...l.filter(f => !ids.includes(f.id)), ...nuevos]);
+    setAviso(avisos.join(' '));
+    if (lista) { setServicios(lista); setCarga('ok'); } else setCarga('error');
+    if (nuevos.length || avisos.length) setAbierto(true);
+    // Una sola relectura para ver un arranque que muere al instante; sin sondeo continuo.
+    if (action !== 'stop' && action !== 'remove') { clearTimeout(recheck); recheck = setTimeout(() => { if (vigente(v)) void cargar(); }, 900); }
+  }
+
+  const iniciar = () => {
+    const ids = paraIniciar(servicios());
+    if (!ids.length) { setAviso('Todo lo configurado ya estaba en marcha fuera de Quick Run; no se toca.'); setAbierto(true); return; }
+    void ejecutar(ids, 'start');
+  };
+  const detener = () => void ejecutar(propiosEnMarcha(servicios(), mios()), 'stop');
+  const reiniciar = () => void ejecutar(propiosEnMarcha(servicios(), mios()), 'restart');
+
+  function principal() {
+    const e = r().estado;
+    if (e === 'parado') iniciar();
+    else if (e === 'enMarcha') detener();
+    else if (e !== 'ocupado') setAbierto(!abierto());
+  }
+
+  async function verRegistro(id: string) {
+    if (registro()?.id === id) { setRegistro(null); return; }
+    setRegistro({ id, texto: null });
+    await cargar(id);
+  }
+
+  async function guardar(e: Event) {
+    e.preventDefault();
+    const v = visita();
+    const project = v.project;
+    if (!project || enVuelo[project]) return;
+    const port = puerto(form.puerto);
+    if (!form.nombre.trim() || !form.comando.trim()) { setForm('error', 'Escribe el nombre y el comando que ya usas para arrancarlo.'); return; }
+    if (port === undefined) { setForm('error', 'El puerto debe ser un número entre 1 y 65535, o quedar vacío.'); return; }
+    setEnVuelo(project, 'save');
+    try {
+      // Guardar solo configura: no arranca nada.
+      await localServices.save(project, { id: null, name: form.nombre.trim(), command: form.comando.trim(), port });
+      setEnVuelo(project, null);
+      if (!vigente(v)) return;
+      setForm({ nombre: '', comando: '', puerto: '', error: '' });
+      await Promise.all([cargar(), appActions.refreshLocalServices(project)]);
+    } catch (err) {
+      setEnVuelo(project, null);
+      if (vigente(v)) setForm('error', mensaje(err));
+    }
+  }
+
+  const titulo = () => {
+    const x = r();
+    if (x.estado === 'parado') return 'Quick Run: iniciar servicios del proyecto';
+    if (x.estado === 'enMarcha') return `Quick Run: detener ${x.enMarcha === 1 ? 'el servicio iniciado' : `los ${x.enMarcha} servicios iniciados`} aquí`;
+    return 'Quick Run · ' + ETIQUETA[x.estado];
+  };
+  const marca = () => ({ ocupado: '…', cargando: '…', desconocido: '?', parcial: '!', fallo: '!', enMarcha: String(r().enMarcha), vacio: '', parado: '' }[r().estado]);
+  const url = (s: LocalService) => (s.port ? `http://127.0.0.1:${s.port}/` : '');
+  const copiar = (t: string) => { void navigator.clipboard?.writeText(t).catch(() => {}); };
+  // Abre la URL elegida en el Browser del mismo proyecto y visita. No comprueba el puerto ni lo da por listo.
+  function abrirPreview(s: LocalService) {
+    const project = proyecto();
+    if (!project || !p.app) return;
+    const r = pedirPreview({ project, session: p.app.session()?.id ?? null, serviceId: s.id, serviceName: s.name, url: url(s) });
+    if (typeof r === 'string') { setAviso(r); return; }
+    setAviso('');
+    // openTool alterna: si el Browser ya está abierto, no se toca para no cerrarlo.
+    if (p.app.tool() !== 'browser' || p.app.home()) p.app.openTool('browser');
+  }
+
+  return (
+    <Show when={proyecto()}>
+      <div class="qr" data-estado={r().estado}>
+        <button class="ghost sm qr-run" classList={{ live: r().estado === 'enMarcha' }} disabled={ocupado()} title={titulo()} aria-label={titulo()} onClick={principal}>
+          <Icon name={r().estado === 'enMarcha' ? 'stop' : 'run'} size={15} />
+          <Show when={marca()}><b class="qr-badge" aria-hidden="true">{marca()}</b></Show>
+        </button>
+        <button class="ghost sm qr-more" title="Detalle de Quick Run" aria-label="Detalle de Quick Run" aria-expanded={abierto()} onClick={() => { const a = !abierto(); setAbierto(a); if (a) void cargar(); }}><Icon name="chevron" size={12} /></button>
+        <Show when={abierto()}>
+          <section class="qr-pop glass" role="dialog" aria-label="Quick Run">
+            <header class="qr-head">
+              <div><b>Quick Run</b><span>{nombreProyecto(proyecto()!)} · <em class="qr-state">{ETIQUETA[r().estado]}</em>{r().ajenos ? ` · ${r().ajenos} ya activo${r().ajenos === 1 ? '' : 's'} fuera de Quick Run` : ''}</span></div>
+              <button class="ghost sm" title="Actualizar estado" aria-label="Actualizar estado" disabled={ocupado()} onClick={() => void cargar()}><Icon name="undo" size={13} /></button>
+              <button class="ghost sm" title="Cerrar detalle (no detiene servicios)" aria-label="Cerrar detalle" onClick={() => setAbierto(false)}><Icon name="close" size={13} /></button>
+            </header>
+            <Show when={aviso()}><p class="qr-note" role="status">{aviso()}</p></Show>
+            <Show when={carga() === 'error'}><p class="qr-note bad" role="alert">No se pudo leer el estado de los servicios. <button class="btn quiet" onClick={() => void cargar()}>Reintentar</button></p></Show>
+            <Show when={carga() === 'ok' && servicios().length}>
+              <div class="qr-batch">
+                <button class="btn quiet" disabled={ocupado() || !paraIniciar(servicios()).length} onClick={iniciar}><Icon name="run" size={13} />Iniciar</button>
+                <button class="btn quiet" disabled={ocupado() || !propiosEnMarcha(servicios(), mios()).length} onClick={detener}><Icon name="stop" size={13} />Detener iniciados</button>
+                <button class="btn quiet" disabled={ocupado() || !propiosEnMarcha(servicios(), mios()).length} onClick={reiniciar}><Icon name="undo" size={13} />Reiniciar iniciados</button>
+              </div>
+            </Show>
+            <For each={fallos()}>{f => (
+              <p class="qr-note bad" role="alert" data-fallo={f.id}>No se pudo {VERBO[f.action]} <b>{f.nombre}</b>: {f.mensaje}
+                <button class="btn quiet" disabled={ocupado()} onClick={() => void ejecutar([f.id], f.action)}>Reintentar</button></p>
+            )}</For>
+            <ul class="qr-list">
+              <For each={servicios()}>{s => {
+                const mio = () => esPropio(s, mios());
+                return (
+                  <li data-servicio={s.id} data-estado={s.state}>
+                    <div class="qr-row">
+                      <span class={'qr-dot ' + s.state} aria-hidden="true" />
+                      <b>{s.name}</b>
+                      <span class="qr-sstate">{estadoServicio(s)}{s.state === 'running' ? (mio() ? ' · iniciado aquí' : ' · ya activo') : ''}</span>
+                      <span class="grow" />
+                      <Show when={s.state !== 'running'}><button class="btn quiet" disabled={ocupado()} onClick={() => void ejecutar([s.id], 'start')}>Iniciar</button></Show>
+                      <Show when={s.state === 'running' && mio()}>
+                        <button class="btn quiet" disabled={ocupado()} onClick={() => void ejecutar([s.id], 'restart')}>Reiniciar</button>
+                        <button class="btn quiet" disabled={ocupado()} onClick={() => void ejecutar([s.id], 'stop')}>Detener</button>
+                      </Show>
+                      <button class="btn quiet" aria-expanded={registro()?.id === s.id} onClick={() => void verRegistro(s.id)}>Registro</button>
+                    </div>
+                    <code class="qr-cmd">{s.command}</code>
+                    <Show when={s.port}>
+                      <div class="qr-port"><span>Puerto {s.port} configurado · no comprobado</span><code>{url(s)}</code><button class="btn quiet" onClick={() => copiar(url(s))}>Copiar URL</button><Show when={p.app}><button class="btn quiet" data-preview={s.id} onClick={() => abrirPreview(s)}>Abrir preview</button></Show></div>
+                    </Show>
+                    <Show when={registro()?.id === s.id}>
+                      <pre class="qr-log">{registro()!.texto ?? (carga() === 'error' ? 'Registro no disponible.' : 'Sin salida registrada.')}</pre>
+                    </Show>
+                  </li>
+                );
+              }}</For>
+            </ul>
+            <Show when={carga() === 'ok' && !servicios().length}>
+              <form class="qr-form" onSubmit={guardar}>
+                <p>Este proyecto no tiene servicios configurados. Añade el comando con el que ya lo arrancas; guardarlo no lo ejecuta.</p>
+                <input placeholder="Nombre (p. ej. web)" aria-label="Nombre del servicio" value={form.nombre} onInput={e => setForm('nombre', e.currentTarget.value)} />
+                <input class="mono" placeholder="Comando" aria-label="Comando de arranque" value={form.comando} onInput={e => setForm('comando', e.currentTarget.value)} spellcheck={false} />
+                <input placeholder="Puerto (opcional)" aria-label="Puerto" inputmode="numeric" value={form.puerto} onInput={e => setForm('puerto', e.currentTarget.value)} />
+                <Show when={form.error}><p class="qr-note bad" role="alert">{form.error}</p></Show>
+                <button class="btn solid" type="submit" disabled={ocupado()}>Guardar servicio</button>
+              </form>
+            </Show>
+          </section>
+        </Show>
+      </div>
+    </Show>
+  );
+}

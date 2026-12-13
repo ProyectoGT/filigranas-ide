@@ -1510,7 +1510,7 @@ mockIPC(
         const id = a.form.id ?? crypto.randomUUID();
         const existing = services.find((s) => s.id === id);
         if (existing) Object.assign(existing, a.form);
-        else services.push({ ...a.form, id, state: 'stopped', pid: null, exitCode: null, logs: null });
+        else services.push({ ...a.form, id, state: 'stopped', pid: null, exitCode: null, logs: null, run: null });
         mockServices.set(a.project, services);
         return id;
       }
@@ -1518,13 +1518,24 @@ mockIPC(
         const services = mockServices.get(a.project) ?? [];
         const service = services.find((s) => s.id === a.id);
         if (!service) return fail('Servicio desconocido');
-        if (a.action === 'remove') mockServices.set(a.project, services.filter((s) => s.id !== a.id));
-        else {
-          service.state = a.action === 'stop' ? 'stopped' : 'running';
-          service.pid = a.action === 'stop' ? null : Math.floor(Math.random() * 5000) + 100;
-          service.logs = a.action === 'stop' ? service.logs : 'Servicio de demostración en marcha.';
+        const alive = service.state === 'running';
+        if (a.action === 'remove') {
+          if (alive) return fail('Detén el servicio primero.');
+          mockServices.set(a.project, services.filter((s) => s.id !== a.id));
+          return { outcome: 'removed', run: null, pid: null };
         }
-        return null;
+        if (a.expectedRun && (a.action === 'stop' || a.action === 'restart') && (!alive || service.run !== a.expectedRun)) return fail('La ejecución cambió.');
+        if (a.action === 'start' && alive) return { outcome: 'already_running', run: service.run, pid: service.pid };
+        if (a.action === 'stop') {
+          const run = alive ? service.run : null;
+          if (alive) { service.state = 'stopped'; service.pid = null; }
+          return { outcome: alive ? 'stopped' : 'not_running', run, pid: null };
+        }
+        service.state = 'running';
+        service.pid = Math.floor(Math.random() * 5000) + 100;
+        service.run = crypto.randomUUID();
+        service.logs = 'Servicio de demostración en marcha.';
+        return { outcome: alive ? 'restarted' : 'started', run: service.run, pid: service.pid };
       }
       case 'containers_list':
         return {

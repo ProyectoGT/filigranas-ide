@@ -39,12 +39,26 @@ pub struct ServiceView {
     pid: Option<u32>,
     exit_code: Option<i32>,
     logs: Option<String>,
+    /// Identidad de la última ejecución, independiente del PID para que su reutilización no la confunda.
+    run: Option<String>,
 }
+
+/// Resultado inequívoco de una acción: quien la pide sabe si inició él la ejecución o ya existía.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceOutcome {
+    outcome: &'static str,
+    run: Option<String>,
+    pid: Option<u32>,
+}
+
+const RUN_CHANGED: &str = "La ejecución cambió.";
 
 type Log = Arc<Mutex<VecDeque<u8>>>;
 type ProcessRef = Arc<Mutex<Process>>;
 
 struct Process {
+    run: String,
     child: Option<Child>,
     state: &'static str,
     exit_code: Option<i32>,
@@ -149,6 +163,7 @@ fn start(project: &str, service: &Service) -> CmdResult<ProcessRef> {
         collect(stderr, logs.clone());
     }
     let process = Arc::new(Mutex::new(Process {
+        run: uuid::Uuid::new_v4().to_string(),
         child: Some(child),
         state: "running",
         exit_code: None,
@@ -225,12 +240,13 @@ fn list(db: &Mutex<rusqlite::Connection>, runtime: &ServiceProcesses, project: &
     let processes = registry.get(&project);
     services.into_iter().map(|service| {
         let show_logs = logs_for == Some(service.id.as_str());
-        let mut view = ServiceView { service, state: "stopped", pid: None, exit_code: None, logs: None };
+        let mut view = ServiceView { service, state: "stopped", pid: None, exit_code: None, logs: None, run: None };
         if let Some(process) = processes.and_then(|p| p.get(&view.service.id)) {
             let process = process.lock().map_err(err)?;
             view.state = process.state;
             view.pid = process.child.as_ref().map(Child::id);
             view.exit_code = process.exit_code;
+            view.run = Some(process.run.clone());
             if show_logs {
                 let mut logs = process.logs.lock().map_err(err)?;
                 view.logs = Some(String::from_utf8_lossy(logs.make_contiguous()).into_owned());
@@ -290,14 +306,16 @@ fn require_stopped(processes: Option<&HashMap<String, ProcessRef>>, id: &str) ->
 pub enum ServiceAction { Start, Stop, Restart, Remove }
 
 #[tauri::command]
-pub async fn service_action(app: AppHandle, project: String, id: String, action: ServiceAction) -> CmdResult<()> {
+pub async fn service_action(app: AppHandle, project: String, id: String, action: ServiceAction, expected_run: Option<String>) -> CmdResult<ServiceOutcome> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        act(&state.db, &state.services, &project, id, action)
+        act(&state.db, &state.services, &project, id, action, expected_run.as_deref())
     }).await.map_err(err)?
 }
 
-fn act(db: &Mutex<rusqlite::Connection>, runtime: &ServiceProcesses, project: &str, id: String, action: ServiceAction) -> CmdResult<()> {
+/// Con `expected_run`, Stop y Restart solo actúan si la ejecución viva es esa; la comprobación y la señal
+/// ocurren bajo el mismo bloqueo del registro, y un rechazo no cambia ningún proceso ni configuración.
+fn act(db: &Mutex<rusqlite::Connection>, runtime: &ServiceProcesses, project: &str, id: String, action: ServiceAction, expected_run: Option<&str>) -> CmdResult<ServiceOutcome> {
     let _update = crate::updates::PROCESS_GATE.lock().map_err(err)?;
     if crate::updates::INSTALLING.load(std::sync::atomic::Ordering::SeqCst) { return Err("instalando actualización".into()); }
     let conn = db.lock().map_err(err)?;
@@ -311,22 +329,44 @@ fn act(db: &Mutex<rusqlite::Connection>, runtime: &ServiceProcesses, project: &s
         services.remove(index);
         write(&conn, &project, &services)?;
         processes.remove(&id);
-        return Ok(());
+        return Ok(ServiceOutcome { outcome: "removed", run: None, pid: None });
     }
     drop(conn);
+    let guarded = expected_run.is_some() && matches!(action, ServiceAction::Stop | ServiceAction::Restart);
+    let mut stopped = None;
     if let Some(process) = processes.get(&id) {
         let mut process = process.lock().map_err(err)?;
         process.refresh()?;
+        let alive = process.child.is_some();
+        if guarded && (!alive || expected_run != Some(process.run.as_str())) {
+            return Err(RUN_CHANGED.into());
+        }
         match action {
-            ServiceAction::Start if process.child.is_some() => return Ok(()),
-            ServiceAction::Stop | ServiceAction::Restart => process.stop()?,
+            ServiceAction::Start if alive => {
+                let pid = process.child.as_ref().map(Child::id);
+                return Ok(ServiceOutcome { outcome: "already_running", run: Some(process.run.clone()), pid });
+            }
+            ServiceAction::Stop | ServiceAction::Restart if alive => {
+                process.stop()?;
+                stopped = Some(process.run.clone());
+            }
             _ => {}
         }
+    } else if guarded {
+        return Err(RUN_CHANGED.into());
     }
-    if matches!(action, ServiceAction::Start | ServiceAction::Restart) {
-        processes.insert(id, start(&project, &services[index])?);
+    if matches!(action, ServiceAction::Stop) {
+        let outcome = if stopped.is_some() { "stopped" } else { "not_running" };
+        return Ok(ServiceOutcome { outcome, run: stopped, pid: None });
     }
-    Ok(())
+    let process = start(&project, &services[index])?;
+    let (run, pid) = {
+        let p = process.lock().map_err(err)?;
+        (p.run.clone(), p.child.as_ref().map(Child::id))
+    };
+    processes.insert(id, process);
+    let outcome = if stopped.is_some() { "restarted" } else { "started" };
+    Ok(ServiceOutcome { outcome, run: Some(run), pid })
 }
 
 #[cfg(all(test, unix))]
@@ -388,8 +428,12 @@ mod tests {
             save(&self.db, &self.runtime, project, form)
         }
 
-        fn act(&self, project: &str, id: &str, action: ServiceAction) -> CmdResult<()> {
-            act(&self.db, &self.runtime, project, id.into(), action)
+        fn act(&self, project: &str, id: &str, action: ServiceAction) -> CmdResult<ServiceOutcome> {
+            act(&self.db, &self.runtime, project, id.into(), action, None)
+        }
+
+        fn act_run(&self, project: &str, id: &str, action: ServiceAction, run: &str) -> CmdResult<ServiceOutcome> {
+            act(&self.db, &self.runtime, project, id.into(), action, Some(run))
         }
 
         fn view(&self, project: &str, id: &str) -> ServiceView {
@@ -528,5 +572,60 @@ mod tests {
         assert!(fx.act(&missing, &id, ServiceAction::Start).is_err());
         fx.act(project, &id, ServiceAction::Remove).unwrap();
         assert!(list(&fx.db, &fx.runtime, project, None).unwrap().is_empty());
+    }
+
+    #[test]
+    fn control_requires_the_expected_run_and_reports_who_started_it() {
+        let (fx, projects) = fixture(&["alpha"]);
+        let project = &projects[0];
+        let id = fx.save(project, None, "web", &command("web")).unwrap();
+        let first = fx.act(project, &id, ServiceAction::Start).unwrap();
+        assert_eq!(first.outcome, "started");
+        let r1 = first.run.clone().unwrap();
+        let (pid1, child1, _) = fx.running(project, &id);
+        assert_eq!(first.pid, Some(pid1));
+        assert_eq!(fx.view(project, &id).run.as_deref(), Some(r1.as_str()));
+
+        // Otro actor pide Start sobre la ejecución viva: no la adquiere ni crea otra.
+        let again = fx.act(project, &id, ServiceAction::Start).unwrap();
+        assert_eq!(again, ServiceOutcome { outcome: "already_running", run: Some(r1.clone()), pid: Some(pid1) });
+
+        // Una identidad que no es la viva se rechaza sin señal ni cambios.
+        for action in [ServiceAction::Stop, ServiceAction::Restart] {
+            assert_eq!(fx.act_run(project, &id, action, "otra").unwrap_err(), RUN_CHANGED);
+        }
+        assert_eq!(fx.running(project, &id).0, pid1);
+        assert!(alive(child1));
+
+        // Otra vista reinicia sin identidad: nace otra ejecución con otro run.
+        let second = fx.act(project, &id, ServiceAction::Restart).unwrap();
+        assert_eq!(second.outcome, "restarted");
+        let r2 = second.run.clone().unwrap();
+        assert_ne!(r1, r2);
+        assert!(gone(pid1) && gone(child1));
+        let (pid2, child2, _) = fx.running(project, &id);
+
+        // Quien guardaba r1 ya no puede parar ni reiniciar la ejecución nueva.
+        assert_eq!(fx.act_run(project, &id, ServiceAction::Stop, &r1).unwrap_err(), RUN_CHANGED);
+        assert_eq!(fx.act_run(project, &id, ServiceAction::Restart, &r1).unwrap_err(), RUN_CHANGED);
+        assert_eq!(fx.running(project, &id).0, pid2);
+
+        // Con su identidad, sí; y luego ya no hay ejecución que controlar.
+        let third = fx.act_run(project, &id, ServiceAction::Restart, &r2).unwrap();
+        assert_eq!(third.outcome, "restarted");
+        let r3 = third.run.unwrap();
+        assert!(gone(pid2) && gone(child2));
+        let (pid3, child3, _) = fx.running(project, &id);
+        let stop = fx.act_run(project, &id, ServiceAction::Stop, &r3).unwrap();
+        assert_eq!(stop, ServiceOutcome { outcome: "stopped", run: Some(r3.clone()), pid: None });
+        assert!(gone(pid3) && gone(child3));
+        assert_eq!(fx.act_run(project, &id, ServiceAction::Stop, &r3).unwrap_err(), RUN_CHANGED);
+        assert_eq!(fx.act(project, &id, ServiceAction::Stop).unwrap().outcome, "not_running");
+
+        // Restart sin ejecución viva arranca, y Remove tiene su propio resultado.
+        let fresh = fx.act(project, &id, ServiceAction::Restart).unwrap();
+        assert_eq!(fresh.outcome, "started");
+        fx.act(project, &id, ServiceAction::Stop).unwrap();
+        assert_eq!(fx.act(project, &id, ServiceAction::Remove).unwrap(), ServiceOutcome { outcome: "removed", run: None, pid: None });
     }
 }
