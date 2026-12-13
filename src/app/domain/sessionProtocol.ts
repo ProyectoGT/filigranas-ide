@@ -10,8 +10,10 @@ export interface ParsedPermissionEvent {
 
 export type NormalizedSessionEvent =
   | { kind: 'delta'; text: string }
-  | { kind: 'assistant_final'; text: string; tools?: TurnTool[] }
-  | { kind: 'tools'; tools: TurnTool[] }
+  /** Razonamiento que el proveedor publica como tal; nunca forma parte del texto visible. */
+  | { kind: 'reasoning_delta'; text: string }
+  | { kind: 'assistant_final'; text: string; tools?: TurnTool[]; reasoning?: string }
+  | { kind: 'tools'; tools: TurnTool[]; reasoning?: string }
   | { kind: 'tool_result'; results: { id: string; ok: boolean }[] }
   | { kind: 'user_chunk'; text: string }
   | { kind: 'replay' }
@@ -19,6 +21,9 @@ export type NormalizedSessionEvent =
   | { kind: 'permission'; perm: ParsedPermissionEvent }
   | { kind: 'turn_end'; reason: 'result' | 'turn_end' | 'done' | 'exit' | 'paused' | 'error'; error?: string }
   | { kind: 'ignore' };
+
+/** Bloques de razonamiento: jamás se cuentan como respuesta visible. */
+const REASONING_BLOCKS = new Set(['thinking', 'redacted_thinking', 'reasoning']);
 
 function extractContentText(content: unknown): string {
   if (typeof content === 'string') return content;
@@ -29,20 +34,33 @@ function extractContentText(content: unknown): string {
         parts.push(block);
       } else if (block && typeof block === 'object') {
         const b = block as Record<string, unknown>;
-        if (b.type === 'text' && typeof b.text === 'string') {
-          parts.push(b.text);
-        } else if (typeof b.text === 'string') {
-          parts.push(b.text);
-        }
+        if (!REASONING_BLOCKS.has(String(b.type)) && typeof b.text === 'string') parts.push(b.text);
       }
     }
     return parts.join('');
   }
   if (content && typeof content === 'object') {
     const c = content as Record<string, unknown>;
-    if (typeof c.text === 'string') return c.text;
+    if (!REASONING_BLOCKS.has(String(c.type)) && typeof c.text === 'string') return c.text;
   }
   return '';
+}
+
+/** Texto real de los bloques `thinking` de Claude Code; vacío si el proveedor no lo aporta. */
+function extractReasoning(content: unknown): string {
+  if (!Array.isArray(content)) return '';
+  return content
+    .filter((b) => b?.type === 'thinking' && typeof b.thinking === 'string' && b.thinking.trim())
+    .map((b) => b.thinking as string)
+    .join('\n\n');
+}
+
+/** Motivo legible de un error: cadena, `{ message }` de JSON-RPC o lista `errors` de Claude Code. */
+function errorText(value: unknown): string | undefined {
+  if (typeof value === 'string') return value || undefined;
+  if (Array.isArray(value)) return value.map(errorText).filter(Boolean).join('\n') || undefined;
+  if (value && typeof value === 'object') return errorText((value as Record<string, unknown>).message);
+  return undefined;
 }
 
 const brief = (input: any): string =>
@@ -121,6 +139,9 @@ export function normalizeSessionMsg(raw: unknown): NormalizedSessionEvent {
     const ev = msg.event as Record<string, unknown>;
     if (ev.type === 'content_block_delta' && ev.delta && typeof ev.delta === 'object') {
       const delta = ev.delta as Record<string, unknown>;
+      if (delta.type === 'thinking_delta' || typeof delta.thinking === 'string') {
+        return typeof delta.thinking === 'string' && delta.thinking ? { kind: 'reasoning_delta', text: delta.thinking } : { kind: 'ignore' };
+      }
       if (typeof delta.text === 'string' && delta.text.length > 0) {
         return { kind: 'delta', text: delta.text };
       }
@@ -135,6 +156,10 @@ export function normalizeSessionMsg(raw: unknown): NormalizedSessionEvent {
     if (updateKind === 'agent_message_chunk' || updateKind === 'message_chunk') {
       const text = extractContentText(upd.content ?? upd.text ?? upd.delta);
       if (text) return { kind: 'delta', text };
+    }
+    if (updateKind === 'agent_thought_chunk') {
+      const text = extractContentText(upd.content ?? upd.text);
+      return text ? { kind: 'reasoning_delta', text } : { kind: 'ignore' };
     }
     if (updateKind === 'user_message_chunk') {
       const text = extractContentText(upd.content ?? upd.text);
@@ -160,14 +185,16 @@ export function normalizeSessionMsg(raw: unknown): NormalizedSessionEvent {
 
   // 6. Claude Code / genérico: mensaje final `assistant`
   if (type === 'assistant') {
-    const nested = msg.message && typeof msg.message === 'object'
-      ? extractContentText((msg.message as Record<string, unknown>).content)
-      : '';
+    const content = msg.message && typeof msg.message === 'object' ? (msg.message as Record<string, unknown>).content : undefined;
+    const nested = extractContentText(content);
     const flat = typeof msg.text === 'string' ? msg.text : extractContentText(msg.content);
     const text = nested || flat;
-    const tools = claudeTools((msg.message as Record<string, unknown> | undefined)?.content);
-    if (text) return tools.length ? { kind: 'assistant_final', text, tools } : { kind: 'assistant_final', text };
-    return tools.length ? { kind: 'tools', tools } : { kind: 'ignore' };
+    const tools = claudeTools(content);
+    const reasoning = extractReasoning(content) || extractReasoning(msg.content);
+    const extra = { ...(tools.length ? { tools } : {}), ...(reasoning ? { reasoning } : {}) };
+    if (text) return { kind: 'assistant_final', text, ...extra };
+    if (tools.length) return { kind: 'tools', tools, ...(reasoning ? { reasoning } : {}) };
+    return reasoning ? { kind: 'reasoning_delta', text: reasoning } : { kind: 'ignore' };
   }
 
   // Resultado de las acciones: Claude Code lo devuelve como mensaje `user`.
@@ -178,14 +205,13 @@ export function normalizeSessionMsg(raw: unknown): NormalizedSessionEvent {
 
   // 7. Cierre de turno / salida / pausa / error
   if (type === 'result' || type === 'turn_end' || type === 'done' || type === 'exit' || type === 'paused' || type === 'error') {
-    const errText =
-      typeof msg.error === 'string'
-        ? msg.error
-        : typeof msg.message === 'string' && type === 'error'
-          ? msg.message
-          : type === 'result' && msg.is_error === true && typeof msg.result === 'string' && msg.result
-            ? msg.result
-            : undefined;
+    let errText = errorText(msg.error) ?? (type === 'error' ? errorText(msg.message) : undefined);
+    // Claude Code: un `result` fallido puede venir sin texto (`error_max_turns`,
+    // `error_during_execution`); nunca se presenta como éxito.
+    const subtype = typeof msg.subtype === 'string' ? msg.subtype : '';
+    if (!errText && type === 'result' && (msg.is_error === true || subtype.startsWith('error'))) {
+      errText = errorText(msg.result) ?? errorText(msg.errors) ?? (subtype || 'error');
+    }
     return { kind: 'turn_end', reason: type, error: errText };
   }
 
@@ -196,7 +222,9 @@ export function normalizeSessionMsg(raw: unknown): NormalizedSessionEvent {
  * Convierte un elemento del historial (`session_history`) —Claude Code anidado o ACP/mock plano—
  * en un `StreamTurnItem` limpio (o `null` si es un evento interno de control sin texto visible).
  */
-export function parseHistoryEntry(raw: unknown, sid: string, idx: number): StreamTurnItem | null {
+export type HistoryTurn = StreamTurnItem & { reasoning?: string };
+
+export function parseHistoryEntry(raw: unknown, sid: string, idx: number): HistoryTurn | null {
   if (!raw || typeof raw !== 'object') return null;
   const rec = raw as Record<string, unknown>;
   const type = typeof rec.type === 'string' ? rec.type : '';
@@ -209,11 +237,13 @@ export function parseHistoryEntry(raw: unknown, sid: string, idx: number): Strea
     if (!text.trim()) return null;
     const role: StreamTurnItem['role'] =
       roleRaw === 'user' ? 'user' : roleRaw === 'system' ? 'system' : 'agent';
+    const reasoning = role === 'agent' ? extractReasoning(m.content) : '';
     return {
       id: `h-${sid}-${idx}`,
       role,
       author: role === 'user' ? 'Tú' : role === 'system' ? 'Sistema' : 'Agente',
       text,
+      ...(reasoning ? { reasoning } : {}),
     };
   }
 
@@ -232,17 +262,32 @@ export function parseHistoryEntry(raw: unknown, sid: string, idx: number): Strea
 }
 
 /** Historial completo: textos y acciones agrupadas en el turno del agente que las pidió. */
-export function historyTurns(entries: readonly unknown[], sid: string): StreamTurnItem[] {
-  const turns: StreamTurnItem[] = [];
+export function historyTurns(entries: readonly unknown[], sid: string): HistoryTurn[] {
+  const turns: HistoryTurn[] = [];
+  // Claude Code guarda cada bloque `thinking` en su propia entrada: se une al siguiente turno del agente.
+  let pendingReasoning = '';
+  const withReasoning = (turn: HistoryTurn) => {
+    if (!pendingReasoning) return;
+    turn.reasoning = turn.reasoning ? `${pendingReasoning}\n\n${turn.reasoning}` : pendingReasoning;
+    pendingReasoning = '';
+  };
   entries.forEach((raw, idx) => {
     const parsed = parseHistoryEntry(raw, sid, idx);
-    if (parsed) turns.push(parsed);
     const content = (raw as any)?.message?.content;
+    if (parsed) {
+      if (parsed.role === 'agent') withReasoning(parsed);
+      else if (parsed.role === 'user') pendingReasoning = '';
+      turns.push(parsed);
+    } else if ((raw as any)?.message?.role !== 'user') {
+      const reasoning = extractReasoning(content);
+      if (reasoning) pendingReasoning = pendingReasoning ? `${pendingReasoning}\n\n${reasoning}` : reasoning;
+    }
     const tools = claudeTools(content);
     if (tools.length) {
       const last = turns[turns.length - 1];
       if (last?.role === 'agent') last.tools = [...(last.tools ?? []), ...tools];
       else turns.push({ id: `h-${sid}-${idx}`, role: 'agent', author: 'Agente', text: '', tools });
+      withReasoning(turns[turns.length - 1]);
     }
     for (const r of toolResults(content)) applyToolResult(turns, r);
   });
