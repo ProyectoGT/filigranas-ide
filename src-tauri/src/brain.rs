@@ -168,15 +168,28 @@ fn save(conn: &Connection, project: &str, draft: Draft) -> CmdResult<i64> {
     validate(conn, project, &draft)?;
     let target = (!draft.global).then_some(project);
     if let Some(id) = draft.id {
-        let n = conn.execute(
-            "UPDATE brain_entries SET project=?3,task=?4,kind=?5,title=?6,body=?7,source=?8,source_task=?9,
-             source_run=?10,share=?11,valid_until=?12,updated=unixepoch(),version=version+1
-             WHERE id=?1 AND version=?2 AND (project=?13 OR project IS NULL)",
-            params![id,draft.version,target,draft.task,draft.kind,draft.title.trim(),draft.body.trim(),draft.source.trim(),
-                draft.source_task,draft.source_run,draft.share,draft.valid_until,project],
-        ).map_err(err)?;
-        if n == 0 { return Err("el recuerdo cambió o está fuera de este ámbito".into()); }
-        Ok(id)
+        // Todo o nada: la edición y la retirada de relaciones ajenas van juntas.
+        conn.execute_batch("SAVEPOINT brain_save_scope").map_err(err)?;
+        let result = (|| {
+            let n = conn.execute(
+                "UPDATE brain_entries SET project=?3,task=?4,kind=?5,title=?6,body=?7,source=?8,source_task=?9,
+                 source_run=?10,share=?11,valid_until=?12,updated=unixepoch(),version=version+1
+                 WHERE id=?1 AND version=?2 AND (project=?13 OR project IS NULL)",
+                params![id,draft.version,target,draft.task,draft.kind,draft.title.trim(),draft.body.trim(),draft.source.trim(),
+                    draft.source_task,draft.source_run,draft.share,draft.valid_until,project],
+            ).map_err(err)?;
+            if n == 0 { return Err("el recuerdo cambió o está fuera de este ámbito".into()); }
+            // CA-04: un global que pasa a ser de este proyecto deja de ser visible en los demás;
+            // sus relaciones allí apuntarían a un recuerdo ajeno (y su título llegaría a sus agentes).
+            if let Some(owner) = target {
+                conn.execute("DELETE FROM brain_links WHERE (from_entry=?1 OR to_entry=?1) AND project<>?2",
+                    params![id, owner]).map_err(err)?;
+            }
+            Ok(id)
+        })();
+        let end = if result.is_ok() { "RELEASE brain_save_scope" } else { "ROLLBACK TO brain_save_scope; RELEASE brain_save_scope" };
+        conn.execute_batch(end).map_err(err)?;
+        result
     } else {
         conn.execute(
             "INSERT INTO brain_entries(project,task,kind,title,body,source,source_task,source_run,share,valid_until)
@@ -714,3 +727,7 @@ mod tests {
     }
 
 }
+
+#[cfg(test)]
+#[path = "../tests/brain_rf12/mod.rs"]
+mod brain_rf12;

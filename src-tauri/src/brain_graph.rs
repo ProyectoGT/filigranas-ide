@@ -354,3 +354,7 @@ mod general_tests {
         assert!(!workspace.nodes.iter().any(|n| n.project.as_deref() == Some("beta")));
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/brain_rf12/grafo.rs"]
+mod brain_rf12_grafo;
