@@ -26,6 +26,8 @@ const ALLOWED_MIMES: [&str; 10] = [
     "image/webp",
 ];
 const ALLOWED_REVIEW_STATES: [&str; 4] = ["draft", "approved", "changes_requested", "discarded"];
+const MAX_COMMENT_BYTES: usize = 4000;
+const MAX_REGION_JSON_BYTES: usize = 4096;
 
 /// Política CSP estricta para preview aislado sin puente Tauri ni red externa por defecto (ST-02).
 pub const ISOLATED_PREVIEW_CSP: &str = STATIC_PREVIEW_CSP;
@@ -402,32 +404,38 @@ pub fn review_artifact(
         return Err("estado de revisión no válido (draft, approved, changes_requested, discarded)".into());
     }
     let _ = require_workspace_artifact(conn, resolved_project, artifact_id)?;
+    // El cambio de estado y la nota se confirman juntos: una nota rechazada no deja el estado cambiado.
+    let tx = conn.unchecked_transaction().map_err(err)?;
     if state == "approved" {
-        conn.execute(
+        tx.execute(
             "UPDATE studio_artifacts SET review_state = ?1, approved_at = unixepoch() WHERE id = ?2",
             params![state, artifact_id],
         )
         .map_err(err)?;
     } else {
-        conn.execute(
+        tx.execute(
             "UPDATE studio_artifacts SET review_state = ?1, approved_at = NULL WHERE id = ?2",
             params![state, artifact_id],
         )
         .map_err(err)?;
     }
     if let Some(body) = note.map(str::trim).filter(|s| !s.is_empty()) {
-        let _ = add_comment(conn, artifact_id, None, body)?;
+        let _ = add_comment(&tx, Some(resolved_project), artifact_id, None, body)?;
     }
-    read_artifact(conn, artifact_id)
+    let artifact = read_artifact(&tx, artifact_id)?;
+    tx.commit().map_err(err)?;
+    Ok(artifact)
 }
 
+/// Añade un comentario. Con `resolved_project`, el artefacto debe pertenecer a ese proyecto (CA-04).
 pub fn add_comment(
     conn: &Connection,
+    resolved_project: Option<&str>,
     artifact_id: i64,
     region_json: Option<&str>,
     body: &str,
 ) -> CmdResult<ArtifactComment> {
-    add_comment_full(conn, None, artifact_id, region_json, body, "user", None, None)
+    add_comment_full(conn, resolved_project, artifact_id, region_json, body, "user", None, None)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -442,9 +450,10 @@ fn add_comment_full(
     capture_sha256: Option<&str>,
 ) -> CmdResult<ArtifactComment> {
     let body = body.trim();
-    if body.is_empty() || body.len() > 4000 {
+    if body.is_empty() || body.len() > MAX_COMMENT_BYTES {
         return Err("el comentario es obligatorio (máx. 4000 caracteres)".into());
     }
+    validate_region(region_json)?;
     if let Some(project) = resolved_project {
         let _ = require_workspace_artifact(conn, project, artifact_id)?;
     } else {
@@ -479,7 +488,27 @@ fn add_comment_full(
     .map_err(err)
 }
 
-pub fn list_comments(conn: &Connection, artifact_id: i64) -> CmdResult<Vec<ArtifactComment>> {
+/// La región de un comentario, si existe, es un objeto JSON acotado (CA-08).
+fn validate_region(region_json: Option<&str>) -> CmdResult<()> {
+    let Some(region) = region_json else { return Ok(()) };
+    if region.len() > MAX_REGION_JSON_BYTES {
+        return Err("la región del comentario supera 4 KiB".into());
+    }
+    match serde_json::from_str::<serde_json::Value>(region) {
+        Ok(serde_json::Value::Object(_)) => Ok(()),
+        _ => Err("la región del comentario debe ser un objeto JSON".into()),
+    }
+}
+
+/// Lista comentarios. Con `resolved_project`, el artefacto debe pertenecer a ese proyecto (CA-04).
+pub fn list_comments(
+    conn: &Connection,
+    resolved_project: Option<&str>,
+    artifact_id: i64,
+) -> CmdResult<Vec<ArtifactComment>> {
+    if let Some(project) = resolved_project {
+        let _ = require_workspace_artifact(conn, project, artifact_id)?;
+    }
     let mut stmt = conn
         .prepare(
             "SELECT id, artifact_id, region_json, body, author, origin_session_id, capture_sha256, created_at
@@ -516,6 +545,8 @@ pub fn send_feedback(
     let (artifact, blob_path) = require_workspace_artifact(conn, resolved_project, input.artifact_id)?;
     // Verificar integridad antes de emitir referencia de revisión (T25).
     let _ = store::read_verified(Path::new(&blob_path), &artifact.sha256, Some(data_root))?;
+    // Validar la región antes de escribir la captura en disco.
+    validate_region(input.region_json.as_deref())?;
 
     let capture_sha = if let Some(b64) = input.capture_png_base64.as_deref().filter(|s| !s.is_empty()) {
         if b64.len() > MAX_ARTIFACT_BYTES.div_ceil(3) * 4 {
@@ -613,20 +644,28 @@ pub fn studio_artifact_review(
 #[tauri::command]
 pub fn studio_artifact_comment_add(
     app: AppHandle,
+    project: Option<String>,
     artifact_id: i64,
     region_json: Option<String>,
     body: String,
 ) -> CmdResult<ArtifactComment> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
-    add_comment(&conn, artifact_id, region_json.as_deref(), &body)
+    // `project` es opcional para no romper el contrato IPC vigente; si llega, se exige (CA-04).
+    let project = project.map(|p| workspace::project_path(&conn, &p)).transpose()?;
+    add_comment(&conn, project.as_deref(), artifact_id, region_json.as_deref(), &body)
 }
 
 #[tauri::command]
-pub fn studio_artifact_comment_list(app: AppHandle, artifact_id: i64) -> CmdResult<Vec<ArtifactComment>> {
+pub fn studio_artifact_comment_list(
+    app: AppHandle,
+    project: Option<String>,
+    artifact_id: i64,
+) -> CmdResult<Vec<ArtifactComment>> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
-    list_comments(&conn, artifact_id)
+    let project = project.map(|p| workspace::project_path(&conn, &p)).transpose()?;
+    list_comments(&conn, project.as_deref(), artifact_id)
 }
 
 #[tauri::command]
@@ -715,9 +754,9 @@ mod tests {
         let versions = list(&conn, "/repo/a", Some("landing-mockup")).unwrap();
         assert_eq!(versions.iter().map(|a| a.version).collect::<Vec<_>>(), vec![2, 1]);
 
-        let c = add_comment(&conn, v2.id, Some(r#"{"x":10,"y":20}"#), "Ajusta contraste del titular").unwrap();
+        let c = add_comment(&conn, Some("/repo/a"), v2.id, Some(r#"{"x":10,"y":20}"#), "Ajusta contraste del titular").unwrap();
         assert_eq!(c.artifact_id, v2.id);
-        assert_eq!(list_comments(&conn, v2.id).unwrap().len(), 1);
+        assert_eq!(list_comments(&conn, Some("/repo/a"), v2.id).unwrap().len(), 1);
 
         // Rechaza MIME no permitido.
         assert!(publish(
