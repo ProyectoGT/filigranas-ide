@@ -12,6 +12,7 @@ import { foreignDialogOwnsKeys } from '../../shortcutScope';
 import { appActions, appState } from '../../app/store';
 import * as cfg from '../data/sessionConfig';
 import { buildContextoDemoVista, buildContextoRealVista, type ContextoPmVista } from '../data/contextoReal';
+import { buildHilosFlowDomain, resolveNodeNavigation, submitSubthreadSafe } from '../data/hilosFlow';
 
 export { Mark };
 
@@ -70,6 +71,26 @@ export function Workspace(p: { app: App; compact: boolean }) {
   const [visible, setVisible] = createSignal<[number, number]>([0, 0]);
   const [ctx, setCtx] = createSignal(false);
   const [newThread, setNewThread] = createSignal(false);
+  const [threadBusy, setThreadBusy] = createSignal(false);
+  const [threadErr, setThreadErr] = createSignal<string | null>(null);
+  const hilos = createMemo(() =>
+    buildHilosFlowDomain({
+      projectId: a.projectId(),
+      activeSessionId: a.sessionId(),
+      sessions: a.w.sessions ?? [],
+      tasks: a.w.tasks ?? [],
+      artifacts: a.w.artifacts ?? [],
+      agents: a.w.agents ?? [],
+      real: a.real,
+      dev: import.meta.env.DEV,
+      sync: a.w.sync,
+    }),
+  );
+  const openHiloSession = (sid: string) => {
+    const nav = resolveNodeNavigation({ kind: 'session', id: sid }, hilos());
+    if (!nav || nav.kind !== 'session') return;
+    void a.openSession(nav.sessionId, nav.projectId);
+  };
   const measure = () => {
     const els = [...scroller.querySelectorAll<HTMLElement>('.msg[data-id]')];
     const top = scroller.scrollTop, bot = top + scroller.clientHeight;
@@ -125,30 +146,58 @@ export function Workspace(p: { app: App; compact: boolean }) {
     <section class="ws" classList={{ compact: p.compact }} style={{ 'view-transition-name': 'workspace' }}>
       <header class="ws-head" data-tauri-drag-region>
         <div class="crumbs" data-tauri-drag-region>
-          <Show when={a.parent()}>{par => <>
-            <button class="crumb-back" onClick={() => a.openSession(par().id)} title="Volver a la sesión principal"><CIcon name="thread" size={13} />{par().title}</button>
+          <For each={hilos().ancestorsOf(a.sessionId())}>{anc => <>
+            <button class="crumb-back" data-hilo-crumb={anc.id} onClick={() => openHiloSession(anc.id)} title="Volver a la sesión superior"><CIcon name="thread" size={13} />{anc.title}</button>
             <span class="crumb-sep">›</span>
-          </>}</Show>
+          </>}</For>
           <span class="crumb-cur" data-tauri-drag-region>{a.session()?.title}</span>
           <Show when={a.session()}>{s => <span class="crumb-agent"><Mark state={s().state} />{s().agent}<Show when={!p.compact}><em>{s().model}</em></Show></span>}</Show>
         </div>
         <span class="grow" data-tauri-drag-region />
         <Show when={!p.compact && a.session()}>
-          <button class="ghost-txt" onClick={() => setNewThread(!newThread())}><CIcon name="thread" size={13} />Nuevo hilo</button>
+          <button class="ghost-txt" onClick={() => { setThreadErr(null); setNewThread(!newThread()); }}><CIcon name="thread" size={13} />Nuevo hilo</button>
           <button class="ghost sm" classList={{ active: ctx() }} title="Contexto de la sesión" onClick={() => setCtx(!ctx())}><CIcon name="lens" size={14} /></button>
         </Show>
       </header>
       <Show when={newThread()}>
-        <form class="thread-form" onSubmit={e => {
-          e.preventDefault(); const f = e.currentTarget.elements as any; const t = f.tt.value.trim(); if (!t) return;
-          const id = a.createThread(t, f.ta.value); setNewThread(false); if (f.go.checked) a.openSession(id);
+        <form class="thread-form" onSubmit={async e => {
+          e.preventDefault();
+          if (threadBusy()) return;
+          const f = e.currentTarget.elements as any;
+          const t = String(f.tt.value ?? '').trim();
+          if (!t) return;
+          const existing = new Set(hilos().sessions.map(s => s.id));
+          setThreadBusy(true);
+          setThreadErr(null);
+          try {
+            const res = await submitSubthreadSafe({
+              real: a.real,
+              title: t,
+              agent: f.ta.value,
+              openAfter: !!f.go.checked,
+              existingSessionIds: existing,
+              delegateThread: (title, agent) => a.delegateThread(title, agent),
+              createThread: (title, agent) => a.createThread(title, agent),
+              openSession: sid => a.openSession(sid, a.projectId()),
+              getSessions: () => a.w.sessions ?? [],
+              projectId: a.projectId(),
+            });
+            if (!res.ok) {
+              setThreadErr('No se pudo crear el subhilo; no se envió ningún mensaje.');
+              return;
+            }
+            setNewThread(false);
+          } finally {
+            setThreadBusy(false);
+          }
         }}>
           <CIcon name="thread" size={14} />
           <input name="tt" id="thread-title" placeholder="Qué debe hacer el hilo" autofocus />
           <select name="ta" id="thread-agent"><For each={a.w.agents}>{g => <option selected={g.name === 'Rahul'}>{g.name}</option>}</For></select>
           <label class="chk-inline"><input type="checkbox" name="go" id="thread-go" />Entrar</label>
-          <button class="btn solid sm" type="submit">Delegar</button>
-          <button class="btn quiet sm" type="button" onClick={() => setNewThread(false)}>Cancelar</button>
+          <button class="btn solid sm" type="submit" disabled={threadBusy()}>Delegar</button>
+          <button class="btn quiet sm" type="button" onClick={() => { setThreadErr(null); setNewThread(false); }}>Cancelar</button>
+          <Show when={threadErr()}><span class="bad" data-thread-error="true" role="alert">{threadErr()}</span></Show>
         </form>
       </Show>
       <div class="ws-main">
@@ -159,6 +208,22 @@ export function Workspace(p: { app: App; compact: boolean }) {
                 <div class="session-head">
                   <h1>{a.session()!.title}</h1>
                   <p>{a.project()?.name} · {a.messages().length} mensajes<Show when={a.children(a.sessionId()!).length}> · {a.children(a.sessionId()!).length} hilos</Show></p>
+                  <Show when={hilos().activeTree.length > 1}>
+                    <div class="chips" data-hilos-strip="true" style={{ 'margin-top': '8px' }}>
+                      <For each={hilos().activeTree}>{node => (
+                        <button
+                          class="chip-soft"
+                          classList={{ on: a.sessionId() === node.id }}
+                          data-hilo-chip={node.id}
+                          data-depth={node.depth}
+                          onClick={() => openHiloSession(node.id)}
+                        >
+                          {node.roleLabel}: {node.session.title}
+                        </button>
+                      )}</For>
+                      <button class="chip-soft" data-open-flow="true" onClick={() => a.openTool('flow')}>Flujo</button>
+                    </div>
+                  </Show>
                 </div>
               </Show>
               <Show when={a.session() && !a.messages().length && !a.streams[a.sessionId()!]}>
