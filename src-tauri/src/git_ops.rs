@@ -326,7 +326,17 @@ pub async fn git_stash_list(app: AppHandle, project: String) -> Result<Vec<Stash
 }
 
 /// Deshace el último commit sin tocar los archivos (`reset --soft HEAD~1`):
-/// los cambios vuelven al índice. Se niega si el commit ya está publicado.
+/// los cambios vuelven al índice. Se niega si el commit ya está publicado:
+/// reescribir historia pública rompería el trabajo basado en ella.
+pub(crate) fn undo_last_commit(project: &Path) -> Result<String, String> {
+    let repo = project.to_string_lossy();
+    let published = run(&repo, &["branch", "-r", "--contains", "HEAD"])?;
+    if !published.trim().is_empty() {
+        return Err("el último commit ya está en el remoto: deshacerlo reescribiría la historia publicada".into());
+    }
+    run(&repo, &["reset", "--soft", "HEAD~1"])
+}
+
 #[tauri::command]
 pub async fn git_undo_commit(app: AppHandle, project: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -336,15 +346,11 @@ pub async fn git_undo_commit(app: AppHandle, project: String) -> Result<String, 
         let project = crate::workspace::project_path(&conn, &project)?;
         crate::work::git_idle(&conn, &project)?;
         drop(conn);
-        let published = run(&project, &["branch", "-r", "--contains", "HEAD"])?;
-        if !published.trim().is_empty() {
-            return Err("el último commit ya está en el remoto: deshacerlo reescribiría la historia publicada".into());
-        }
-        run(&project, &["reset", "--soft", "HEAD~1"])
+        undo_last_commit(Path::new(&project))
     }).await.map_err(err)?
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct CommitFile {
     status: String,
     path: String,
@@ -352,7 +358,7 @@ pub struct CommitFile {
     dels: Option<u32>,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Debug)]
 pub struct CommitDetail {
     hash: String,
     author: String,
@@ -392,12 +398,24 @@ fn commit_detail(project: &str, hash: &str) -> Result<CommitDetail, String> {
     Ok(CommitDetail { hash: full, author, date, body, files })
 }
 
-/// Autor, fecha, mensaje completo y archivos de un commit del historial.
+/// Autor, fecha, mensaje completo y archivos de un commit del historial de un
+/// proyecto registrado. La ruta pasa por la misma frontera que el resto de
+/// comandos de git (`workspace::project_path`): un destino fuera de la
+/// carpeta de proyectos se rechaza en lugar de leerse (RF-29 / CA-08).
+pub(crate) fn commit_detail_of(conn: &rusqlite::Connection, project: &str, hash: &str) -> Result<CommitDetail, String> {
+    let resolved = crate::workspace::project_path(conn, project)?;
+    commit_detail(&resolved, hash)
+}
+
 #[tauri::command]
-pub async fn git_commit_detail(project: String, hash: String) -> Result<CommitDetail, String> {
-    tauri::async_runtime::spawn_blocking(move || commit_detail(&project, &hash))
-        .await
-        .map_err(|e| e.to_string())?
+pub async fn git_commit_detail(app: AppHandle, project: String, hash: String) -> Result<CommitDetail, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(|e| err(e.to_string()))?;
+        commit_detail_of(&conn, &project, &hash)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -534,3 +552,8 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// RF-25 / RF-29 / CA-08: fronteras de seguridad de cambios (`docs/validacion-v41/seguridad-cambios.md`).
+#[cfg(test)]
+#[path = "../tests/seguridad_cambios_rf25_rf29/git_ops.rs"]
+mod seguridad_cambios;
