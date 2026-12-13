@@ -1,18 +1,10 @@
 // RF-03/26, UX-43, CA-04/12: Context en Workspace.tsx solo proyecta datos canónicos verificables en modo real.
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { mkdtemp, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
 import { test } from 'node:test';
-import { promisify } from 'node:util';
-import { createServer } from 'vite';
 import { buildContextoVista, type ContextoInput } from '../src/next3/data/contextoReal.ts';
 import type { World } from '../src/next3/data/backend.ts';
 import type { Session, Task } from '../src/next3/types.ts';
-
-const execFileAsync = promisify(execFile);
+import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './brainUiMontaje.harness.ts';
 
 const syncOf = (project: string, core: 'cargando' | 'ok' | 'error' = 'ok'): NonNullable<World['sync']> => ({
   project,
@@ -190,26 +182,26 @@ test('modo demo solo en desarrollo cuando !real; en producción nunca muestra mo
   assert.doesNotMatch(prodFallback.jev.titulo + prodFallback.jev.detalle, /APTO|permission_grants|Modo demo/i);
 });
 
-function findChromium(): string | null {
-  const candidates = process.platform === 'darwin'
-    ? ['/Applications/Google Chrome.app/Contents/MacOS/Google Chrome', '/Applications/Chromium.app/Contents/MacOS/Chromium', '/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge']
-    : ['/usr/bin/chromium', '/usr/bin/chromium-browser', '/usr/bin/google-chrome'];
-  return candidates.find(existsSync) ?? null;
-}
-
-const chromiumBin = findChromium();
-
 test('componente real Context en Chromium+Vite: vacío, A/B/A, D-ROUTE/D-SUP neutrales y sin vínculo',
-  { skip: !chromiumBin && process.env.FILIGRANAS_REQUIRE_CHROMIUM !== '1' }, async () => {
-    assert.ok(chromiumBin, 'Chromium requerido para prueba de componente real');
+  { skip: !hasChromium() && process.env.FILIGRANAS_REQUIRE_CHROMIUM !== '1', timeout: 45_000 }, async () => {
+    assert.ok(hasChromium(), 'Chromium requerido para prueba de componente real');
 
-    const harnessHtml = `<!doctype html><meta charset="utf-8"><div id="root"></div><pre id="report"></pre><script type="module" src="/__contexto_harness.tsx"></script>`;
     const harnessTsx = `
-import { render } from 'solid-js/web';
-import { createApp } from '/src/next3/store.ts';
-import { Context } from '/src/next3/views/Workspace.tsx';
+let cbId = 0;
+(window as any).__TAURI_INTERNALS__ = {
+  metadata: {
+    currentWindow: { label: 'main' },
+    currentWebview: { label: 'main', windowLabel: 'main' },
+  },
+  transformCallback: () => ++cbId,
+  invoke: async () => null,
+};
 
-function makeWorld(opts) {
+const phase = (p: string, detail?: string) => (window as any).__brainPhase?.(p, detail);
+const sendReport = (body: string) =>
+  (window as any).__brainReport ? (window as any).__brainReport(body) : Promise.resolve();
+
+function makeWorld(opts: any) {
   return {
     projects: [
       { id: '/proj-a', name: 'Proyecto A', path: '/proj-a', branch: 'main', seed: 1, hue: 10, status: '', next: '', progress: 0 },
@@ -225,273 +217,252 @@ function makeWorld(opts) {
   };
 }
 
-const sync = (project, core = 'ok') => ({ project, core, docker: 'ok', pulls: 'ok', dockerStatus: null, dockerMessage: null });
+const sync = (project: string, core = 'ok') => ({ project, core, docker: 'ok', pulls: 'ok', dockerStatus: null, dockerMessage: null });
 
 const wait = () => new Promise(r => setTimeout(r, 30));
 
-function snapshot(root) {
-  const ctx = root.querySelector('aside.ctx');
-  const h3s = [...ctx.querySelectorAll('h3')].map(e => e.textContent.trim());
-  const checks = [...ctx.querySelectorAll('.checks li')].map(e => ({ text: e.textContent.trim(), done: e.classList.contains('done') }));
-  const verdicts = [...ctx.querySelectorAll('.verdict')].map(e => ({ text: e.textContent.trim(), ok: e.classList.contains('ok') }));
-  const team = [...ctx.querySelectorAll('.team li')].map(e => e.textContent.trim());
+function snapshot(root: HTMLElement) {
+  const ctx = root.querySelector('aside.ctx') as HTMLElement;
+  const h3s = [...ctx.querySelectorAll('h3')].map(e => e.textContent!.trim());
+  const checks = [...ctx.querySelectorAll('.checks li')].map(e => ({ text: e.textContent!.trim(), done: e.classList.contains('done') }));
+  const verdicts = [...ctx.querySelectorAll('.verdict')].map(e => ({ text: e.textContent!.trim(), ok: e.classList.contains('ok') }));
+  const team = [...ctx.querySelectorAll('.team li')].map(e => e.textContent!.trim());
   return { text: ctx.innerText.trim(), h3s, checks, verdicts, team };
 }
 
 (async () => {
-  document.documentElement.classList.add('calm');
-  const root = document.getElementById('root');
-  const report = {};
-  let emit = null;
-  let currentProject = '/proj-a';
-  let currentSession = 'sA';
+  try {
+    phase('imports_start');
+    const [{ render }, { createApp }, { Context }] = await Promise.all([
+      import('solid-js/web'),
+      import('/src/next3/store.ts'),
+      import('/src/next3/views/Workspace.tsx'),
+    ]);
+    phase('imports_done');
 
-  const fakeBackend = {
-    activeProject: () => currentProject,
-    activeSession: () => currentSession,
-    async selectProject(id) { currentProject = id; },
-    async openSession(id) { currentSession = id; },
-    async world() {
-      return makeWorld({
+    document.documentElement.classList.add('calm');
+    const root = document.getElementById('root')!;
+    const report: Record<string, any> = {};
+    let emit: ((ev: any) => void) | null = null;
+    let currentProject = '/proj-a';
+    let currentSession = 'sA';
+
+    const fakeBackend: any = {
+      activeProject: () => currentProject,
+      activeSession: () => currentSession,
+      async selectProject(id: string) { currentProject = id; },
+      async openSession(id: string) { currentSession = id; },
+      async world() {
+        return makeWorld({
+          sessions: [{ id: 'sA', projectId: '/proj-a', title: 'Sesión A', agent: 'claude', model: 'sonnet', state: 'idle', updatedAt: 1 }],
+          tasks: [],
+          review: undefined,
+          sync: sync('/proj-a', 'ok'),
+        });
+      },
+      async messages() { return []; },
+      async send() {},
+      async respondPermission() {},
+      subscribe(fn: (ev: any) => void) { emit = fn; return () => { emit = null; }; },
+    };
+
+    const app = createApp(fakeBackend);
+    await app.boot();
+    phase('boot_done');
+    const dispose = render(() => <Context app={app} />, root);
+    await wait();
+    report.vacio = snapshot(root);
+
+    // Proyecto A con tarea vinculada, criterio, tarea de otra sesión y decisión registrada
+    emit!({
+      type: 'world',
+      active: '/proj-a',
+      world: makeWorld({
         sessions: [{ id: 'sA', projectId: '/proj-a', title: 'Sesión A', agent: 'claude', model: 'sonnet', state: 'idle', updatedAt: 1 }],
-        tasks: [],
-        review: undefined,
+        agents: [{ id: 'claude', name: 'Claude', role: 'Disponible', model: 'sonnet', state: 'idle', projectId: '/proj-a' }],
+        tasks: [
+          { id: 'T-10', title: 'Blindar contexto', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sA', model: 'claude', evidence: [], instructions: '', tools: [], criteria: 'Sin datos inventados' },
+          { id: 'T-99', title: 'Tarea de otra sesión', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sOtra', model: 'claude', evidence: [], instructions: '', tools: [] },
+        ],
+        review: { verdict: 'D-ROUTE', detail: 'Jev · ruta en A', ok: true },
         sync: sync('/proj-a', 'ok'),
-      });
-    },
-    async messages() { return []; },
-    async send() {},
-    async respondPermission() {},
-    subscribe(fn) { emit = fn; return () => { emit = null; }; },
-  };
+      }),
+    });
+    await wait();
+    report.proyectoA_registrada = snapshot(root);
 
-  const app = createApp(fakeBackend);
-  await app.boot();
-  const dispose = render(() => <Context app={app} />, root);
-  await wait();
-  report.vacio = snapshot(root);
+    // Cambio a Proyecto B antes de que llegue el snapshot de B (snapshot aún pertenece a A)
+    app.setProject('/proj-b');
+    await wait();
+    report.cambio_A_a_B_stale = snapshot(root);
 
-  // Proyecto A con tarea vinculada, criterio, tarea de otra sesión y decisión registrada
-  emit({
-    type: 'world',
-    active: '/proj-a',
-    world: makeWorld({
-      sessions: [{ id: 'sA', projectId: '/proj-a', title: 'Sesión A', agent: 'claude', model: 'sonnet', state: 'idle', updatedAt: 1 }],
-      agents: [{ id: 'claude', name: 'Claude', role: 'Disponible', model: 'sonnet', state: 'idle', projectId: '/proj-a' }],
-      tasks: [
-        { id: 'T-10', title: 'Blindar contexto', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sA', model: 'claude', evidence: [], instructions: '', tools: [], criteria: 'Sin datos inventados' },
-        { id: 'T-99', title: 'Tarea de otra sesión', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sOtra', model: 'claude', evidence: [], instructions: '', tools: [] },
-      ],
-      review: { verdict: 'D-ROUTE', detail: 'Jev · ruta en A', ok: true },
-      sync: sync('/proj-a', 'ok'),
-    }),
-  });
-  await wait();
-  report.proyectoA_registrada = snapshot(root);
+    // Snapshot de Proyecto B con D-ROUTE (ok=false heurístico) y tarea sin vínculo de sesión
+    currentProject = '/proj-b';
+    currentSession = 'sB';
+    emit!({
+      type: 'world',
+      active: '/proj-b',
+      world: makeWorld({
+        sessions: [{ id: 'sB', projectId: '/proj-b', title: 'Sesión B', agent: 'codex', model: 'gpt', state: 'running', updatedAt: 2 }],
+        agents: [{ id: 'codex', name: 'Codex', role: 'Disponible', model: 'gpt', state: 'running', projectId: '/proj-b', task: 'Sesión B' }],
+        tasks: [
+          { id: 'T-20', title: 'Tarea sin vínculo', lane: 'codex', start: -3, state: 'running', phase: 'running', deps: [], sessionId: undefined, model: 'codex', evidence: [], instructions: '', tools: [] },
+        ],
+        review: { verdict: 'D-ROUTE', detail: 'Jev · opción block en B', ok: false },
+        sync: sync('/proj-b', 'ok'),
+      }),
+    });
+    await wait();
+    report.proyectoB_atencion_sin_vinculo = snapshot(root);
 
-  // Cambio a Proyecto B antes de que llegue el snapshot de B (snapshot aún pertenece a A)
-  app.setProject('/proj-b');
-  await wait();
-  report.cambio_A_a_B_stale = snapshot(root);
+    // Regreso B -> A con D-SUP (ok=true) en A
+    currentProject = '/proj-a';
+    currentSession = 'sA';
+    emit!({
+      type: 'world',
+      active: '/proj-a',
+      world: makeWorld({
+        sessions: [{ id: 'sA', projectId: '/proj-a', title: 'Sesión A', agent: 'claude', model: 'sonnet', state: 'idle', updatedAt: 1 }],
+        agents: [{ id: 'claude', name: 'Claude', role: 'Disponible', model: 'sonnet', state: 'idle', projectId: '/proj-a' }],
+        tasks: [
+          { id: 'T-10', title: 'Blindar contexto', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sA', model: 'claude', evidence: [], instructions: '', tools: [], criteria: 'Sin datos inventados' },
+        ],
+        review: { verdict: 'D-SUP', detail: 'Jev · supervisión en A', ok: true },
+        sync: sync('/proj-a', 'ok'),
+      }),
+    });
+    await wait();
+    report.regreso_A = snapshot(root);
 
-  // Snapshot de Proyecto B con D-ROUTE (ok=false heurístico) y tarea sin vínculo de sesión
-  currentProject = '/proj-b';
-  currentSession = 'sB';
-  emit({
-    type: 'world',
-    active: '/proj-b',
-    world: makeWorld({
-      sessions: [{ id: 'sB', projectId: '/proj-b', title: 'Sesión B', agent: 'codex', model: 'gpt', state: 'running', updatedAt: 2 }],
-      agents: [{ id: 'codex', name: 'Codex', role: 'Disponible', model: 'gpt', state: 'running', projectId: '/proj-b', task: 'Sesión B' }],
-      tasks: [
-        { id: 'T-20', title: 'Tarea sin vínculo', lane: 'codex', start: -3, state: 'running', phase: 'running', deps: [], sessionId: undefined, model: 'codex', evidence: [], instructions: '', tools: [] },
-      ],
-      review: { verdict: 'D-ROUTE', detail: 'Jev · opción block en B', ok: false },
-      sync: sync('/proj-b', 'ok'),
-    }),
-  });
-  await wait();
-  report.proyectoB_atencion_sin_vinculo = snapshot(root);
+    // Error de carga en snapshot
+    emit!({
+      type: 'world',
+      active: '/proj-a',
+      world: makeWorld({
+        sessions: [{ id: 'sA', projectId: '/proj-a', title: 'Sesión A', agent: 'claude', model: 'sonnet', state: 'idle', updatedAt: 1 }],
+        tasks: [{ id: 'T-10', title: 'Blindar contexto', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sA', model: 'claude', evidence: [], instructions: '', tools: [] }],
+        review: { verdict: 'D-SUP', detail: 'Jev · supervisión en A', ok: true },
+        sync: sync('/proj-a', 'error'),
+      }),
+    });
+    await wait();
+    report.error_carga = snapshot(root);
 
-  // Regreso B -> A con D-SUP (ok=true) en A
-  currentProject = '/proj-a';
-  currentSession = 'sA';
-  emit({
-    type: 'world',
-    active: '/proj-a',
-    world: makeWorld({
-      sessions: [{ id: 'sA', projectId: '/proj-a', title: 'Sesión A', agent: 'claude', model: 'sonnet', state: 'idle', updatedAt: 1 }],
-      agents: [{ id: 'claude', name: 'Claude', role: 'Disponible', model: 'sonnet', state: 'idle', projectId: '/proj-a' }],
-      tasks: [
-        { id: 'T-10', title: 'Blindar contexto', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sA', model: 'claude', evidence: [], instructions: '', tools: [], criteria: 'Sin datos inventados' },
-      ],
-      review: { verdict: 'D-SUP', detail: 'Jev · supervisión en A', ok: true },
-      sync: sync('/proj-a', 'ok'),
-    }),
-  });
-  await wait();
-  report.regreso_A = snapshot(root);
+    // Falta dato de propiedad (sync ausente)
+    emit!({
+      type: 'world',
+      active: '/proj-a',
+      world: makeWorld({
+        sessions: [{ id: 'sA', projectId: '/proj-a', title: 'Sesión A', agent: 'claude', model: 'sonnet', state: 'idle', updatedAt: 1 }],
+        tasks: [{ id: 'T-10', title: 'Blindar contexto', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sA', model: 'claude', evidence: [], instructions: '', tools: [] }],
+        review: { verdict: 'D-SUP', detail: 'Jev · supervisión en A', ok: true },
+        sync: undefined,
+      }),
+    });
+    await wait();
+    report.sin_propiedad = snapshot(root);
 
-  // Error de carga en snapshot
-  emit({
-    type: 'world',
-    active: '/proj-a',
-    world: makeWorld({
-      sessions: [{ id: 'sA', projectId: '/proj-a', title: 'Sesión A', agent: 'claude', model: 'sonnet', state: 'idle', updatedAt: 1 }],
-      tasks: [{ id: 'T-10', title: 'Blindar contexto', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sA', model: 'claude', evidence: [], instructions: '', tools: [] }],
-      review: { verdict: 'D-SUP', detail: 'Jev · supervisión en A', ok: true },
-      sync: sync('/proj-a', 'error'),
-    }),
-  });
-  await wait();
-  report.error_carga = snapshot(root);
+    // Modo demo explícito en DEV
+    dispose();
+    const demoBackend: any = {
+      async world() {
+        return makeWorld({
+          sessions: [{ id: 's1', projectId: 'fil', title: 'Demo', agent: 'Pep', model: 'demo', state: 'idle', updatedAt: 1 }],
+          agents: [{ id: 'pep', name: 'Pep', role: 'PM', model: 'demo', state: 'idle', projectId: 'fil' }],
+        });
+      },
+      async messages() { return []; },
+      async send() {},
+      async respondPermission() {},
+      subscribe() { return () => {}; },
+    };
+    const demoApp = createApp(demoBackend);
+    await demoApp.boot();
+    const disposeDemo = render(() => <Context app={demoApp} />, root);
+    await wait();
+    report.demo_dev = snapshot(root);
+    disposeDemo();
 
-  // Falta dato de propiedad (sync ausente)
-  emit({
-    type: 'world',
-    active: '/proj-a',
-    world: makeWorld({
-      sessions: [{ id: 'sA', projectId: '/proj-a', title: 'Sesión A', agent: 'claude', model: 'sonnet', state: 'idle', updatedAt: 1 }],
-      tasks: [{ id: 'T-10', title: 'Blindar contexto', lane: 'claude', start: -5, state: 'done', phase: 'done', deps: [], sessionId: 'sA', model: 'claude', evidence: [], instructions: '', tools: [] }],
-      review: { verdict: 'D-SUP', detail: 'Jev · supervisión en A', ok: true },
-      sync: undefined,
-    }),
-  });
-  await wait();
-  report.sin_propiedad = snapshot(root);
-
-  // Modo demo explícito en DEV
-  dispose();
-  const demoBackend = {
-    async world() {
-      return makeWorld({
-        sessions: [{ id: 's1', projectId: 'fil', title: 'Demo', agent: 'Pep', model: 'demo', state: 'idle', updatedAt: 1 }],
-        agents: [{ id: 'pep', name: 'Pep', role: 'PM', model: 'demo', state: 'idle', projectId: 'fil' }],
-      });
-    },
-    async messages() { return []; },
-    async send() {},
-    async respondPermission() {},
-    subscribe() { return () => {}; },
-  };
-  const demoApp = createApp(demoBackend);
-  await demoApp.boot();
-  const disposeDemo = render(() => <Context app={demoApp} />, root);
-  await wait();
-  report.demo_dev = snapshot(root);
-  disposeDemo();
-
-  document.getElementById('report').textContent = JSON.stringify(report);
-})().catch(err => {
-  document.getElementById('report').textContent = JSON.stringify({ error: String(err && err.stack || err) });
-});
+    phase('scenarios_done');
+    await sendReport(JSON.stringify(report));
+  } catch (err: any) {
+    await sendReport(JSON.stringify({ error: String(err && err.stack || err) }));
+  }
+})();
 `;
 
-    const vite = await createServer({
-      root: process.cwd(),
-      logLevel: 'silent',
-      server: { host: '127.0.0.1', port: 0, strictPort: false },
-      plugins: [{
-        name: 'contexto-real-harness',
-        configureServer(server) {
-          server.middlewares.use((req, res, next) => {
-            if (req.url === '/__contexto_harness.html') {
-              res.setHeader('content-type', 'text/html; charset=utf-8');
-              res.end(harnessHtml);
-              return;
-            }
-            next();
-          });
-        },
-        resolveId(id) {
-          if (id === '/__contexto_harness.tsx') return join(process.cwd(), '__contexto_harness.tsx');
-          return null;
-        },
-        load(id) {
-          if (id === join(process.cwd(), '__contexto_harness.tsx')) return harnessTsx;
-          return null;
-        },
-      }],
+    const result = await runBrainMountHarness({
+      entrySource: harnessTsx,
+      title: 'Contexto Real Harness',
+      reportTimeoutMs: 30_000,
+      rootHtml: '<div id="root"></div>',
     });
-    const profileDir = await mkdtemp(join(tmpdir(), 'filigranas-ctx-test-'));
+
+    assert.ok(
+      !result.outcome.startsWith('FAIL '),
+      `Error en arnés Chromium:\n${formatMountDiagnostics(result)}`,
+    );
+
+    let r: any;
     try {
-      await vite.listen();
-      const addr = vite.httpServer?.address();
-      assert.ok(addr && typeof addr === 'object');
-      const url = `http://127.0.0.1:${addr.port}/__contexto_harness.html`;
-      const { stdout } = await execFileAsync(chromiumBin!, [
-        '--headless=new',
-        '--disable-gpu',
-        '--no-first-run',
-        '--no-default-browser-check',
-        `--user-data-dir=${profileDir}`,
-        '--virtual-time-budget=8000',
-        '--dump-dom',
-        url,
-      ], { maxBuffer: 4 * 1024 * 1024, timeout: 30000 });
-
-      const match = stdout.match(/<pre id="report">([\s\S]*?)<\/pre>/);
-      assert.ok(match, 'Debe renderizar el informe de escenarios');
-      const decoded = match[1].replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&amp;/g, '&');
-      const r = JSON.parse(decoded);
-      assert.equal(r.error, undefined, `Error en arnés: ${r.error}`);
-
-      // 1. Vacío: sin datos explícito, sin mocks ni clase .ok
-      assert.equal(r.vacio.checks.length, 0);
-      assert.match(r.vacio.text, /Sin tareas vinculadas/);
-      assert.match(r.vacio.text, /Sin decisión registrada/);
-      assert.doesNotMatch(r.vacio.text, /APTO|permission_grants|Definir esquema/);
-      assert.equal(r.vacio.verdicts.some((v: any) => v.ok), false);
-
-      // 2. Proyecto A: tarea vinculada con criterio, otra sesión excluida, D-ROUTE (ok=true) neutral sin .ok ni certificación
-      assert.deepEqual(r.proyectoA_registrada.checks, [
-        { text: 'Blindar contexto · TerminadaCriterios: Sin datos inventados', done: true },
-      ]);
-      assert.doesNotMatch(r.proyectoA_registrada.text, /Tarea de otra sesión/);
-      assert.ok(r.proyectoA_registrada.verdicts.some((v: any) => !v.ok && /D-ROUTE/.test(v.text) && /Última decisión registrada del proyecto · Jev · ruta en A/.test(v.text)));
-      assert.equal(r.proyectoA_registrada.verdicts.some((v: any) => v.ok), false);
-      assert.doesNotMatch(r.proyectoA_registrada.text, /APTO|aprobad|rechazad/i);
-
-      // 3. Cambio A -> B con snapshot todavía de A: no verificable, nada de A visible
-      assert.equal(r.cambio_A_a_B_stale.checks.length, 0);
-      assert.match(r.cambio_A_a_B_stale.text, /No verificable/);
-      assert.match(r.cambio_A_a_B_stale.text, /otro proyecto/);
-      assert.doesNotMatch(r.cambio_A_a_B_stale.text, /D-ROUTE|Blindar contexto/);
-      assert.equal(r.cambio_A_a_B_stale.verdicts.some((v: any) => v.ok), false);
-
-      // 4. Proyecto B: D-ROUTE con ok=false heurístico (revisar detalle, nunca "No aprobada") y ausencia de vínculo de tarea
-      assert.equal(r.proyectoB_atencion_sin_vinculo.checks.length, 0);
-      assert.match(r.proyectoB_atencion_sin_vinculo.text, /Sin tareas vinculadas/);
-      assert.doesNotMatch(r.proyectoB_atencion_sin_vinculo.text, /Tarea sin vínculo/);
-      assert.ok(r.proyectoB_atencion_sin_vinculo.verdicts.some((v: any) => !v.ok && /D-ROUTE · Revisar detalle/.test(v.text) && /Última decisión registrada del proyecto · Jev · opción block en B/.test(v.text)));
-      assert.doesNotMatch(r.proyectoB_atencion_sin_vinculo.text, /APTO|aprobad|rechazad/i);
-      assert.equal(r.proyectoB_atencion_sin_vinculo.verdicts.some((v: any) => v.ok), false);
-
-      // 5. Regreso B -> A: recupera A con D-SUP neutral sin restos de B ni .ok
-      assert.equal(r.regreso_A.checks.length, 1);
-      assert.match(r.regreso_A.text, /Blindar contexto/);
-      assert.match(r.regreso_A.text, /D-SUP/);
-      assert.doesNotMatch(r.regreso_A.text, /opción block en B|APTO|aprobad|rechazad/i);
-      assert.equal(r.regreso_A.verdicts.some((v: any) => v.ok), false);
-
-      // 6. Error de carga: no disponible, no muestra datos previos ni .ok
-      assert.equal(r.error_carga.checks.length, 0);
-      assert.match(r.error_carga.text, /No disponible/);
-      assert.doesNotMatch(r.error_carga.text, /D-SUP|Blindar contexto/);
-      assert.equal(r.error_carga.verdicts.some((v: any) => v.ok), false);
-
-      // 7. Sin dato de propiedad (sync ausente): no verificable, no muestra datos ni .ok
-      assert.equal(r.sin_propiedad.checks.length, 0);
-      assert.match(r.sin_propiedad.text, /No verificable/);
-      assert.match(r.sin_propiedad.text, /propiedad del snapshot/);
-      assert.doesNotMatch(r.sin_propiedad.text, /D-SUP|Blindar contexto/);
-      assert.equal(r.sin_propiedad.verdicts.some((v: any) => v.ok), false);
-
-      // 8. Modo demo explícito en DEV
-      assert.equal(r.demo_dev.checks.length, 4);
-      assert.match(r.demo_dev.text, /Modo demo/);
-    } finally {
-      await vite.close();
-      await rm(profileDir, { recursive: true, force: true });
+      r = JSON.parse(result.outcome);
+    } catch (err) {
+      assert.fail(`Informe JSON inválido (${err instanceof Error ? err.message : String(err)}):\n${formatMountDiagnostics(result)}`);
     }
+    assert.equal(r.error, undefined, `Error en arnés: ${r.error}\n${formatMountDiagnostics(result)}`);
+
+    // 1. Vacío: sin datos explícito, sin mocks ni clase .ok
+    assert.equal(r.vacio.checks.length, 0);
+    assert.match(r.vacio.text, /Sin tareas vinculadas/);
+    assert.match(r.vacio.text, /Sin decisión registrada/);
+    assert.doesNotMatch(r.vacio.text, /APTO|permission_grants|Definir esquema/);
+    assert.equal(r.vacio.verdicts.some((v: any) => v.ok), false);
+
+    // 2. Proyecto A: tarea vinculada con criterio, otra sesión excluida, D-ROUTE (ok=true) neutral sin .ok ni certificación
+    assert.deepEqual(r.proyectoA_registrada.checks, [
+      { text: 'Blindar contexto · TerminadaCriterios: Sin datos inventados', done: true },
+    ]);
+    assert.doesNotMatch(r.proyectoA_registrada.text, /Tarea de otra sesión/);
+    assert.ok(r.proyectoA_registrada.verdicts.some((v: any) => !v.ok && /D-ROUTE/.test(v.text) && /Última decisión registrada del proyecto · Jev · ruta en A/.test(v.text)));
+    assert.equal(r.proyectoA_registrada.verdicts.some((v: any) => v.ok), false);
+    assert.doesNotMatch(r.proyectoA_registrada.text, /APTO|aprobad|rechazad/i);
+
+    // 3. Cambio A -> B con snapshot todavía de A: no verificable, nada de A visible
+    assert.equal(r.cambio_A_a_B_stale.checks.length, 0);
+    assert.match(r.cambio_A_a_B_stale.text, /No verificable/);
+    assert.match(r.cambio_A_a_B_stale.text, /otro proyecto/);
+    assert.doesNotMatch(r.cambio_A_a_B_stale.text, /D-ROUTE|Blindar contexto/);
+    assert.equal(r.cambio_A_a_B_stale.verdicts.some((v: any) => v.ok), false);
+
+    // 4. Proyecto B: D-ROUTE con ok=false heurístico (revisar detalle, nunca "No aprobada") y ausencia de vínculo de tarea
+    assert.equal(r.proyectoB_atencion_sin_vinculo.checks.length, 0);
+    assert.match(r.proyectoB_atencion_sin_vinculo.text, /Sin tareas vinculadas/);
+    assert.doesNotMatch(r.proyectoB_atencion_sin_vinculo.text, /Tarea sin vínculo/);
+    assert.ok(r.proyectoB_atencion_sin_vinculo.verdicts.some((v: any) => !v.ok && /D-ROUTE · Revisar detalle/.test(v.text) && /Última decisión registrada del proyecto · Jev · opción block en B/.test(v.text)));
+    assert.doesNotMatch(r.proyectoB_atencion_sin_vinculo.text, /APTO|aprobad|rechazad/i);
+    assert.equal(r.proyectoB_atencion_sin_vinculo.verdicts.some((v: any) => v.ok), false);
+
+    // 5. Regreso B -> A: recupera A con D-SUP neutral sin restos de B ni .ok
+    assert.equal(r.regreso_A.checks.length, 1);
+    assert.match(r.regreso_A.text, /Blindar contexto/);
+    assert.match(r.regreso_A.text, /D-SUP/);
+    assert.doesNotMatch(r.regreso_A.text, /opción block en B|APTO|aprobad|rechazad/i);
+    assert.equal(r.regreso_A.verdicts.some((v: any) => v.ok), false);
+
+    // 6. Error de carga: no disponible, no muestra datos previos ni .ok
+    assert.equal(r.error_carga.checks.length, 0);
+    assert.match(r.error_carga.text, /No disponible/);
+    assert.doesNotMatch(r.error_carga.text, /D-SUP|Blindar contexto/);
+    assert.equal(r.error_carga.verdicts.some((v: any) => v.ok), false);
+
+    // 7. Sin dato de propiedad (sync ausente): no verificable, no muestra datos ni .ok
+    assert.equal(r.sin_propiedad.checks.length, 0);
+    assert.match(r.sin_propiedad.text, /No verificable/);
+    assert.match(r.sin_propiedad.text, /propiedad del snapshot/);
+    assert.doesNotMatch(r.sin_propiedad.text, /D-SUP|Blindar contexto/);
+    assert.equal(r.sin_propiedad.verdicts.some((v: any) => v.ok), false);
+
+    // 8. Modo demo explícito en DEV
+    assert.equal(r.demo_dev.checks.length, 4);
+    assert.match(r.demo_dev.text, /Modo demo/);
   });
