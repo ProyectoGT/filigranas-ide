@@ -94,6 +94,24 @@ for (const [name, method] of [['session', 'startPermissionJournal'], ['coordinat
   });
 }
 
+test('session: el oyente único alimenta ambos diarios y el fin de turno no deja permisos fantasma', async () => {
+  const h = host();
+  await h.startPermissionJournal();
+  const emit = (msg: unknown) => h.listeners.get('session')!({ payload: { id: 9, msg } });
+  streamJournal.clear();
+  emit({ type: 'stream_event', event: { type: 'content_block_delta', delta: { type: 'text_delta', text: 'a' } } });
+  emit({ type: 'control_request', request_id: 'q' });
+  emit({ type: 'control_request', request_id: 'q' });
+  assert.equal(h.permissionJournal.pending(9).length, 1, 'el mismo ID no se duplica');
+  assert.equal(streamJournal.size(9), 1, 'el permiso no entra en el fragmento');
+  emit({ type: 'result', subtype: 'success' });
+  assert.deepEqual(h.permissionJournal.pending(9), []);
+  assert.equal(streamJournal.size(9), 0);
+  h.listeners.get('session')!({ payload: { id: 'x', msg: { type: 'control_request', request_id: 'z' } } });
+  h.listeners.get('session')!({ payload: null });
+  assert.equal(h.permissionJournal.pending(9).length, 0, 'cargas corruptas se descartan');
+});
+
 test('una alta fallida no repite ni invalida la otra que ya está sana', async () => {
   const h = host();
   h.fail(['session']);
