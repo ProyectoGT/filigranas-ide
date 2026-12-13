@@ -2439,3 +2439,7 @@ mod tests {
         assert!(!is_certified_sbx_version("sbx version v0.56.0 abcdef"));
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/contenedores_rf21/sandbox.rs"]
+mod contenedores_rf21_sandbox;
