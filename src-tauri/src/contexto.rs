@@ -90,6 +90,10 @@ pub fn sistema_texto(engine: &str, sesion: Sesion, name: &str) -> String {
     texto(&sistema(engine, sesion, name))
 }
 
+/// Los tokens del manifiesto son una estimación local (bytes UTF-8 ÷ 4), no el
+/// consumo que informa el proveedor (`task_runs.input_tokens`).
+pub const METODO_TOKENS: &str = "estimado:bytes/4";
+
 #[derive(Clone, Debug, Serialize)]
 pub struct EntradaManifiesto {
     pub id: String,
@@ -97,6 +101,7 @@ pub struct EntradaManifiesto {
     pub entrega: &'static str,
     pub sha256: String,
     pub tokens: usize,
+    pub tokens_metodo: &'static str,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -113,7 +118,7 @@ impl Manifiesto {
 
     pub fn agregar(&mut self, entrega: &'static str, segmentos: &[Segmento]) {
         self.segmentos.extend(segmentos.iter().map(|s| EntradaManifiesto {
-            id: s.id.clone(), fuente: s.fuente.clone(), entrega, sha256: s.sha256(), tokens: s.tokens(),
+            id: s.id.clone(), fuente: s.fuente.clone(), entrega, sha256: s.sha256(), tokens: s.tokens(), tokens_metodo: METODO_TOKENS,
         }));
     }
 

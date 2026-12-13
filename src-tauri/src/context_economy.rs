@@ -92,7 +92,7 @@ pub fn compact_history(turns: &[HistoryTurn], criteria: &str, keep_recent: usize
         raw_source.push('\n');
     }
     let source_sha = sha256_hex(raw_source.as_bytes());
-    let original_chars = raw_source.len();
+    let original_chars = raw_source.chars().count();
 
     let split_at = turns.len().saturating_sub(keep_recent);
     let (older, recent) = turns.split_at(split_at);
@@ -144,7 +144,7 @@ pub fn compact_history(turns: &[HistoryTurn], criteria: &str, keep_recent: usize
         }
     }
 
-    let compacted_chars = out.len();
+    let compacted_chars = out.chars().count();
     (source_sha, out, original_chars, compacted_chars)
 }
 
@@ -272,6 +272,10 @@ pub fn context_compactions_list(
     let project = workspace::project_path(&conn, &project)?;
     list_compactions(&conn, &project, scope.as_deref())
 }
+
+#[cfg(test)]
+#[path = "../tests/contexto_ahorro/rf07.rs"]
+mod rf07;
 
 #[cfg(test)]
 mod tests {
