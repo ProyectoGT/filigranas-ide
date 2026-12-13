@@ -6,7 +6,7 @@ export type EstadoPr = 'draft' | 'open' | 'closed' | 'merged';
 
 /** Estado de una PR de GitHub. Un estado desconocido no se disfraza de otro: se trata como cerrado, nunca como fusionado. */
 export function estadoPr(p: { state: string; isDraft: boolean }): EstadoPr {
-  const s = p.state.toUpperCase();
+  const s = p.state.trim().toUpperCase();
   if (s === 'MERGED') return 'merged';
   if (s === 'OPEN') return p.isDraft ? 'draft' : 'open';
   return 'closed';
@@ -31,6 +31,19 @@ export type DepsPublicacion = {
 };
 
 const CANCELADA = 'publicación cancelada';
+const REVISION_INVALIDA = 'La revisión devuelta no incluye un código de confirmación válido.';
+
+function clonarDraft(draft: PrDraft): PrDraft {
+  return {
+    ...draft,
+    bases: Array.isArray(draft.bases) ? [...draft.bases] : draft.bases,
+    commits: Array.isArray(draft.commits) ? [...draft.commits] : draft.commits,
+  };
+}
+
+function clonarEdicion(edicion: Edicion): Edicion {
+  return { title: edicion.title, body: edicion.body, asDraft: edicion.asDraft };
+}
 
 /**
  * Publicación de la rama con la aprobación ligada a lo revisado: `confirmar` publica el borrador y la edición
@@ -43,8 +56,12 @@ export function crearPublicacion(deps: DepsPublicacion, onChange: (s: EstadoPubl
   let congelado: { draft: PrDraft; edicion: Edicion } | null = null;
   let turno = 0;
   const set = (p: Partial<EstadoPublicacion>) => { s = { ...s, ...p }; onChange(s); };
-  const descartar = async () => {
-    const id = s.review?.id; congelado = null;
+  const tomarReviewId = () => {
+    const id = s.review?.id ?? null;
+    congelado = null;
+    return id;
+  };
+  const cancelarId = async (id: string | null) => {
     if (id) await deps.cancel(id).catch(() => {});
   };
   return {
@@ -52,41 +69,61 @@ export function crearPublicacion(deps: DepsPublicacion, onChange: (s: EstadoPubl
     async cargar(base: string | null = null) {
       if (s.fase === 'publicando') return;
       const mio = ++turno;
-      await descartar();
-      set({ fase: 'cargando', review: null, error: null });
+      const prevId = tomarReviewId();
+      set({ fase: 'cargando', draft: null, info: null, review: null, error: null });
+      if (prevId) {
+        await cancelarId(prevId);
+        if (mio !== turno) return;
+      }
       try {
         const draft = await deps.draft(base);
         if (mio === turno) set({ fase: 'edicion', draft, info: draft.existing });
-      } catch (e) { if (mio === turno) set({ fase: 'edicion', error: String(e) }); }
+      } catch (e) { if (mio === turno) set({ fase: 'edicion', draft: null, info: null, error: String(e) }); }
     },
     async revisar(edicion: Edicion) {
       const draft = s.draft;
       if (!draft || draft.blocked || (s.fase !== 'edicion' && s.fase !== 'confirmando')) return;
       const mio = ++turno;
-      await descartar();
+      const draftCongelado = clonarDraft(draft);
+      const edicionCongelada = clonarEdicion(edicion);
+      const prevId = tomarReviewId();
       set({ fase: 'revisando', review: null, error: null });
+      if (prevId) {
+        await cancelarId(prevId);
+        if (mio !== turno) return;
+      }
       try {
-        const review = await deps.review(draft, edicion);
-        if (mio !== turno) { await deps.cancel(review.id).catch(() => {}); return; }
-        congelado = { draft, edicion: { ...edicion } };
-        set({ fase: 'confirmando', review });
+        const review = await deps.review(draftCongelado, edicionCongelada);
+        if (mio !== turno) { await cancelarId(review?.id ?? null); return; }
+        const id = typeof review?.id === 'string' ? review.id.trim() : '';
+        const code = typeof review?.code === 'string' ? review.code.trim() : '';
+        if (!id || !code) {
+          await cancelarId(id || null);
+          if (mio === turno) set({ fase: 'edicion', review: null, error: REVISION_INVALIDA });
+          return;
+        }
+        congelado = { draft: draftCongelado, edicion: edicionCongelada };
+        set({ fase: 'confirmando', review: { ...review, id, code } });
       } catch (e) { if (mio === turno) set({ fase: 'edicion', error: String(e) }); }
     },
     /** Cero mutaciones: sólo se descarta la revisión pendiente. */
     async cancelar() {
       if (s.fase !== 'confirmando' && s.fase !== 'revisando') return;
       ++turno;
-      await descartar();
+      const prevId = tomarReviewId();
       set({ fase: 'edicion', review: null });
+      await cancelarId(prevId);
     },
     async confirmar(typed: string) {
       const review = s.review;
-      if (s.fase !== 'confirmando' || !review || !congelado || typed.trim() !== review.code) return;
+      const expected = typeof review?.code === 'string' ? review.code.trim() : '';
+      const cleanTyped = typed.trim();
+      if (s.fase !== 'confirmando' || !review || !congelado || !expected || cleanTyped !== expected) return;
       const { draft, edicion } = congelado;
       ++turno; congelado = null;
       set({ fase: 'publicando', error: null });
       try {
-        const info = await deps.publish(draft, edicion, { id: review.id, typed });
+        const info = await deps.publish(draft, edicion, { id: review.id, typed: cleanTyped });
         set({ fase: 'publicada', info, review: null });
       } catch (e) {
         const m = String(e);
