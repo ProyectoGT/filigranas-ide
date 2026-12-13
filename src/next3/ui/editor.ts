@@ -23,7 +23,8 @@ const schedulePersist = () => { clearTimeout(persistTimer); persistTimer = setTi
 addEventListener('beforeunload', persistDrafts);
 addEventListener('pagehide', persistDrafts);
 
-export function setEditorTheme(t: 'claro' | 'noche') {
+/** Monaco oscuro en Noche y en Negro intenso; claro sólo en Claro. */
+export function setEditorTheme(t: 'claro' | 'noche' | 'negro') {
   setMonacoThemeName(t === 'claro' ? 'contraluz-light' : 'contraluz-dark');
   mod?.applyMonacoTheme();
 }

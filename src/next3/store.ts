@@ -5,6 +5,11 @@ import type { FiligranasBackend, World } from './data/backend';
 import type { Message, Note, Part, Session, ThemeId, Toast, ToolId } from './types';
 
 const pref = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem('fn3.' + k); return v ? JSON.parse(v) : d; } catch { return d; } };
+/** Tema guardado (actual o heredado: light/dark/amoled/codex) a Next; lo desconocido cae en Claro sin reescribirse. */
+const storedTheme = (): ThemeId => {
+  const v = pref<unknown>('theme', 'claro');
+  return v === 'noche' || v === 'dark' ? 'noche' : v === 'negro' || v === 'amoled' || v === 'codex' ? 'negro' : 'claro';
+};
 const keep = (k: string, v: unknown) => { try { localStorage.setItem('fn3.' + k, JSON.stringify(v)); } catch {} };
 
 /** Transición de vista nativa cuando existe (WebKit 18+, Chromium); si no, cambio directo. */
@@ -37,7 +42,7 @@ export function createApp(api: FiligranasBackend) {
     const [expanded, setExpanded] = createSignal(false);
     const [focus, setFocusRaw] = createSignal(false);
     const setFocus = (on: boolean) => { setFocusRaw(on); api.setFocus?.(on); };
-    const [theme, setThemeRaw] = createSignal<ThemeId>(api.theme?.() ?? pref('theme', 'claro'));
+    const [theme, setThemeRaw] = createSignal<ThemeId>(api.theme?.() ?? storedTheme());
     // En modo real el tema lo manda el núcleo: si cambia por otra vía (Codex, paleta), Next lo sigue.
     if (api.theme) createEffect(() => { const t = api.theme!(); if (t !== theme()) setThemeRaw(t); });
     const [sideW, setSideWRaw] = createSignal<number>(pref('sideW', 264));

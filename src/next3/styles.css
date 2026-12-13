@@ -28,6 +28,19 @@
   --g-sat: 26%; --g-lit: 70%;
   color-scheme: dark;
 }
+/* Negro intenso (UX-34): negro neutro sin tinte para OLED. Hereda la antigua preferencia «Tema Codex» (`amoled`).
+   Los semánticos son hex fijos: nunca dependen de --h (color dinámico del proyecto). */
+[data-fil=negro], [data-fil=codex] {
+  --bg: #000; --paper: #0a0a0a; --raise: #141414; --ink: #ededed; --ink2: #b0b0b0; --ink3: #8a8a8a;
+  --line: #262626; --tint: #1a1a1a; --me: #171717;
+  --acc: #a9c6ae; --acc2: #b4a9e0; --warn: #e8b45f; --warn-bg: #2a2317; --bad: #ff8b7e; --bad-bg: #2d1a18; --ok: #95cf9f; --ok-bg: #18261b;
+  --glass: rgba(20, 20, 20, .82); --glass-edge: rgba(255, 255, 255, .08); --glass-shade: rgba(0, 0, 0, .6);
+  --shadow: 0 0 0 1px rgba(255,255,255,.07), 0 18px 44px -14px #000;
+  --light: none;
+  --dot: rgba(255,255,255,.04);
+  --g-sat: 26%; --g-lit: 70%;
+  color-scheme: dark;
+}
 :root { --q: 140ms; --p: 320ms; --ease: cubic-bezier(.2,.8,.2,1); --spring: cubic-bezier(.34,1.36,.5,1); }
 
 * { box-sizing: border-box; min-width: 0; }
@@ -683,13 +696,14 @@ kbd { font-size: 11px; color: var(--ink3); }
 .toggle i { position: absolute; inset: 0; border-radius: 99px; background: var(--line); transition: background var(--q); pointer-events: none; }
 .toggle i::after { content: ''; position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgba(0,0,0,.25); transition: transform var(--p) var(--spring); }
 .toggle input:checked + i { background: var(--acc); } .toggle input:checked + i::after { transform: translateX(14px); }
-.themes { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 18px 0; }
+.themes { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 14px; margin: 18px 0; }
 .theme-card { text-align: left; padding: 12px; border-radius: 14px; display: flex; flex-direction: column; gap: 2px; box-shadow: inset 0 0 0 1px var(--line); }
 .theme-card.on { box-shadow: inset 0 0 0 2px var(--acc); } .theme-card span:not(.tc-prev) { font-size: 12.5px; color: var(--ink3); }
 .tc-prev { height: 80px; border-radius: 10px; margin-bottom: 8px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
 .tc-prev i { height: 6px; border-radius: 3px; } .tc-prev i:nth-child(2) { width: 60%; } .tc-prev i:nth-child(3) { width: 40%; }
 .t-claro .tc-prev { background: radial-gradient(120px 80px at 0 0, #fff6de, #f3f1ec); } .t-claro .tc-prev i { background: #1c1b19; opacity: .7; }
 .t-noche .tc-prev { background: radial-gradient(120px 80px at 100% 100%, #3a2f1c, #0f1110); } .t-noche .tc-prev i { background: #a9c6ae; opacity: .8; }
+.t-negro .tc-prev { background: #000; box-shadow: inset 0 0 0 1px #262626; } .t-negro .tc-prev i { background: #ededed; opacity: .85; }
 
 /* Paleta */
 .scrim { position: fixed; inset: 0; z-index: 70; background: color-mix(in srgb, var(--bg) 35%, transparent); display: flex; justify-content: center; padding-top: 14vh; animation: fade var(--q); }

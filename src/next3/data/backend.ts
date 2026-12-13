@@ -2,7 +2,7 @@
 // Los nombres de comando de TauriBackend son provisionales: se alinearán con src/ipc.ts.
 import * as demo from './demo';
 import type { BranchInventory, GitStatus } from '../../ipc';
-import type { Message, Part } from '../types';
+import type { Message, Part, ThemeId } from '../types';
 
 /** Estado que Larry debe revisar: el worktree de la sesión si existe, si no el checkout del proyecto. */
 export type LarryStatus = { project: string; checkout: string; source: 'tarea' | 'proyecto'; sessionId: number | null; tasks: { id: number; title: string }[]; status: GitStatus };
@@ -49,13 +49,13 @@ export interface FiligranasBackend {
   activeSession?(): string | null;
   /** Focus de Next: el núcleo retiene los avisos no urgentes y los resume al salir. */
   setFocus?(on: boolean): void;
-  theme?(): 'claro' | 'noche';
+  theme?(): ThemeId;
   selectProject?(id: string): Promise<void>;
   openSession?(id: string): Promise<void>;
   createSession?(projectId: string, title: string): Promise<void>;
   createThread?(parentId: string, agent: string, title: string): Promise<ThreadResult>;
   createProject?(name: string): Promise<void>;
-  setTheme?(t: 'claro' | 'noche'): void;
+  setTheme?(t: ThemeId): void;
   openDiff?(path: string): Promise<void>;
   saveNote?(title: string, body: string, kind?: string): Promise<boolean>;
   decideProposal?(noteId: string, approve: boolean, share?: boolean): Promise<boolean>;

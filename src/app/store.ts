@@ -266,14 +266,29 @@ function detectPlatform(): 'mac' | 'win' | 'other' {
   return 'other';
 }
 
+/**
+ * El esquema v1 sólo valida `light | dark | amoled`: un `codex` o `negro` guardado por versiones previas
+ * caería en `dark`. Se rescata como Negro intenso (`amoled`) antes de migrar; lo desconocido sigue al fallback.
+ */
+function storedLegacyTheme(storage: Pick<Storage, 'getItem'>): ThemeId | null {
+  try {
+    const theme = JSON.parse(storage.getItem(UI_STORAGE_KEY) ?? 'null')?.theme;
+    return theme === 'codex' || theme === 'negro' ? 'amoled' : null;
+  } catch {
+    return null;
+  }
+}
+
 function createInitialState(): AppState {
   const storage = safeStorage();
+  const legacyTheme = storage ? storedLegacyTheme(storage) : null;
   const persisted = storage ? migrateUiStorageV0ToV1(storage) : null;
+  const theme = legacyTheme ?? persisted?.theme ?? 'dark';
 
   return {
     version: UI_STORE_VERSION,
-    theme: persisted?.theme ?? 'dark',
-    themePref: persisted?.theme ?? 'dark',
+    theme,
+    themePref: theme,
     calma: persisted?.calma ?? false,
     tempo: 'organico',
     tempoPref: (storage?.getItem('e3.tempo') as TempoPref) || 'auto',
@@ -422,7 +437,7 @@ export function applyThemeToDocument(): void {
     delete html.dataset.tone;
   } else if (appState.theme === 'amoled') {
     html.dataset.theme = 'amoled';
-    html.dataset.fil = 'codex';
+    html.dataset.fil = 'negro';
     html.dataset.tone = 'negro';
   } else {
     html.dataset.theme = 'dark';
