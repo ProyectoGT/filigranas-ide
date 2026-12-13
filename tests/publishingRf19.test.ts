@@ -357,15 +357,18 @@ test('A→B: el respaldo del perfil es privado, no filtra conversaciones y detec
     const first = py([tool, 'snapshot', '--database', db, '--output', before]);
     assert.equal(first.status, 0, first.stderr);
     assert.deepEqual(JSON.parse(first.stdout), { integrity: 'ok', tables: 2, rows: 4, directory: before });
-    assert.equal(statSync(before).mode & 0o777, 0o700);
-    for (const file of ['filigranas.db', 'inventory.json']) assert.equal(statSync(join(before, file)).mode & 0o777, 0o600, file);
+    // Windows no aplica bits POSIX con chmod (siempre 0o666); allí la ACL NTFS queda N/V.
+    if (process.platform !== 'win32') {
+      assert.equal(statSync(before).mode & 0o777, 0o700);
+      for (const file of ['filigranas.db', 'inventory.json']) assert.equal(statSync(join(before, file)).mode & 0o777, 0o600, file);
+    }
     assert.doesNotMatch(readFileSync(join(before, 'inventory.json'), 'utf8'), /secreta|privado/);
     assert.notEqual(py([tool, 'snapshot', '--database', db, '--output', before]).status, 0, 'no sobrescribe evidencia previa');
 
     execFileSync(python, ['-c', 'import sqlite3,sys; c=sqlite3.connect(sys.argv[1]); c.execute("DELETE FROM sessions WHERE id=\'s2\'"); c.execute("UPDATE messages SET body=\'editado\' WHERE id=1"); c.commit()', db]);
     const after = join(dir, 'despues');
     assert.equal(py([tool, 'snapshot', '--database', db, '--output', after]).status, 0);
-    const report = py([tool, 'compare', before, after]).stdout.trim().split('\n').map(line => JSON.parse(line));
+    const report = py([tool, 'compare', before, after]).stdout.trim().split(/\r?\n/).map(line => JSON.parse(line));
     assert.deepEqual(report.find(r => r.table === 'sessions'), { table: 'sessions', before: 2, after: 1, missing_identities: 1, changed_or_missing_rows: 1 });
     assert.deepEqual(report.find(r => r.table === 'messages'), { table: 'messages', before: 2, after: 2, missing_identities: 0, changed_or_missing_rows: 1 });
   } finally { rmSync(dir, { recursive: true, force: true }); }
