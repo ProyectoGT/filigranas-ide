@@ -480,3 +480,7 @@ mod tests {
         assert!(!has("a", Role::Designer));
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/skills_mcp_rf11/skills.rs"]
+mod skills_mcp_rf11;

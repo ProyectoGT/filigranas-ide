@@ -130,8 +130,13 @@ impl Manifest {
     }
 
     fn provider(&self, engine: &str) -> &str {
-        self.providers.get(engine).map(String::as_str).unwrap_or("none")
+        self.providers.get(engine_key(engine)).map(String::as_str).unwrap_or("none")
     }
+}
+
+/// Clave de compatibilidad del motor: los motores ACP comparten el adaptador `agy`.
+fn engine_key(engine: &str) -> &str {
+    if crate::acp::ENGINES.contains(&engine) { "agy" } else { engine }
 }
 
 pub fn catalog() -> Vec<Manifest> {
@@ -654,13 +659,18 @@ pub const IGNORED_FIELDS: [&str; 8] = ["tools", "allowed-tools", "disallowed-too
 pub fn ignored_fields(text: &str) -> Vec<&'static str> {
     let Some(rest) = text.strip_prefix("---") else { return Vec::new() };
     let head = rest.split("\n---").next().unwrap_or("");
-    let keys: BTreeSet<String> = head.lines().filter_map(|l| l.split_once(':')).map(|(k, _)| k.trim().to_ascii_lowercase()).collect();
+    let keys: BTreeSet<String> = head.lines().filter_map(|l| l.split_once(':')).map(|(k, _)| k.trim().trim_matches(['"', '\'']).to_ascii_lowercase()).collect();
     IGNORED_FIELDS.into_iter().filter(|f| keys.contains(*f) || keys.iter().any(|k| k.starts_with(&format!("{f}.")))).collect()
 }
 
 /// Importa una carpeta local con `SKILL.md`. No sigue enlaces ni ejecuta nada.
 pub fn import_local(store: &Path, dir: &Path) -> CmdResult<Manifest> {
     let entry_path = dir.join("SKILL.md");
+    // Sin seguir enlaces: el núcleo debe ser un archivo de la carpeta y entrar en el manifiesto.
+    let entry_meta = std::fs::symlink_metadata(&entry_path).map_err(|_| "la carpeta no contiene SKILL.md")?;
+    if !entry_meta.is_file() || entry_meta.len() > MAX_FILE {
+        return Err("SKILL.md debe ser un archivo propio de la carpeta, no un enlace, y de 2 MB como máximo".into());
+    }
     let entry_text = std::fs::read_to_string(&entry_path).map_err(|_| "la carpeta no contiene SKILL.md")?;
     let (name, description) = frontmatter(&entry_text);
     let name = name.ok_or("SKILL.md no declara name")?;
@@ -890,7 +900,7 @@ pub fn prepare(conn: &Connection, store: Option<&Path>, root: Option<&Path>, pro
         let rows = stmt.query_map([s.id], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))).map_err(err)?;
         rows.collect::<Result<Vec<_>, _>>().map_err(err)?
     };
-    let engine = if crate::acp::ENGINES.contains(&s.engine.as_str()) { "agy" } else { s.engine.as_str() };
+    let engine = engine_key(&s.engine);
     let res = resolve(conn, &Inputs { role, engine, project, session: Some(s.id), kind, kind_origin, requested: requested.clone(), budget: budget(conn) })?;
     let methods = crate::skills::methods(conn, project, role, root)?;
     let is_acp = crate::acp::ENGINES.contains(&s.engine.as_str());
@@ -1605,7 +1615,7 @@ pub fn capabilities_session(state: tauri::State<crate::AppState>, session: i64, 
             None => (role_kind(role).map(str::to_owned), format!("rol {}", role.key())),
         },
     };
-    let engine = if crate::acp::ENGINES.contains(&s.engine.as_str()) { "agy" } else { s.engine.as_str() };
+    let engine = engine_key(&s.engine);
     let preview = resolve(&conn, &Inputs { role, engine, project: &s.project, session: Some(session), kind, kind_origin, requested: requested.clone(), budget: budget(&conn) })?;
     Ok(SessionCapabilities { kind: saved.as_ref().and_then(|s| s.0.clone()), kind_origin: saved.map(|s| s.1), requested, preview })
 }
@@ -1696,3 +1706,6 @@ mod tests;
 mod oa_banco;
 #[cfg(test)]
 mod oa_banco_h3;
+#[cfg(test)]
+#[path = "../tests/skills_mcp_rf11/mod.rs"]
+mod skills_mcp_rf11;
