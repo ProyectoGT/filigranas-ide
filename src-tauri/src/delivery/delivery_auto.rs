@@ -763,3 +763,8 @@ mod tests {
         assert!(capped.starts_with("automation_budget_exhausted:"), "{capped}");
     }
 }
+
+/// RF-18: política de automatización de Entrega (tope de reintentos).
+#[cfg(test)]
+#[path = "../../tests/delivery_rf18/delivery_auto_politica.rs"]
+mod delivery_auto_politica;

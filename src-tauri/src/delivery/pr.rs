@@ -429,6 +429,12 @@ fn publication_attempt<'a>(project: &'a str, target: &'a Target, base: &'a str) 
     Publication { project, repository: &target.repository, branch: &target.branch, base, oid: &target.head }
 }
 
+/// Una PR cerrada sin fusionar es un estado terminal distinto: no se presenta
+/// como publicación ni como idempotencia (LAR-08: «cancelación previa no publica»).
+fn closed_without_merge(pull: &Pull) -> String {
+    format!("la PR #{} de este commit hacia {} está cerrada sin fusionar: reábrela o publica desde otra rama", pull.number, pull.base)
+}
+
 fn publish(repo: &Path, remote: &Github<'_>, edit: &Publish, confirm: impl FnOnce(String) -> bool) -> CmdResult<Pull> {
     let target = remote.target;
     let d = local_draft(repo, Some(edit.base.clone()))?;
@@ -440,6 +446,9 @@ fn publish(repo: &Path, remote: &Github<'_>, edit: &Publish, confirm: impl FnOnc
     let known = query()?;
     if let Some(pull) = &known {
         if pull.head == target.head {
+            if pull.state == "CLOSED" {
+                return Err(closed_without_merge(pull));
+            }
             let result = remote.observe(pull).unwrap_or_else(|_| pull.clone());
             remote.save(&result)?;
             journal.set_pending(&*remote.db.lock().map_err(err)?, false)?;
@@ -480,6 +489,12 @@ fn publish(repo: &Path, remote: &Github<'_>, edit: &Publish, confirm: impl FnOnc
         Err(error) => {
             let classified = super::api::classify_cli_error(&error);
             match query() {
+                // La PR hallada al reconciliar está cerrada sin fusionar: el estado
+                // se distingue y no se devuelve como éxito de publicación.
+                Ok(Some(pull)) if pull.state == "CLOSED" => {
+                    journal.set_pending(&*remote.db.lock().map_err(err)?, false)?;
+                    return Err(closed_without_merge(&pull));
+                }
                 Ok(Some(pull)) => pull,
                 Ok(None) if classified.is_definitive_rejection() => {
                     journal.set_pending(&*remote.db.lock().map_err(err)?, false)?;
@@ -974,3 +989,8 @@ mod tests {
         assert_eq!(info.base, "main");
     }
 }
+
+/// RF-18 / LAR-06, LAR-08..LAR-10 / CA-08: separación publicación↔merge.
+#[cfg(test)]
+#[path = "../../tests/delivery_rf18/pr_publicacion.rs"]
+mod pr_publicacion;
