@@ -24,17 +24,21 @@ export function etiquetaLetra(letra: string): string {
   return ETIQUETA_LETRA[letra] ?? `Cambio ${letra}`;
 }
 
+const marcaLado = (v: string | null | undefined): string | null => v?.trim() || null;
+
 /** Sin marcas por lado seguimos mostrando el cambio: no se oculta por no saber de dónde viene. */
 export function estadoArchivo(c: Change): EstadoArchivo {
   if (c.status === '!') {
     return { etiqueta: 'Conflicto', tono: 'bad', lado: null, lados: [], cambios: [{ lado: 'indice', letra: '!', etiqueta: 'Conflicto' }] };
   }
-  if (!c.staged && (c.status === 'U' || c.unstaged === 'U')) {
+  const staged = marcaLado(c.staged);
+  const unstaged = marcaLado(c.unstaged);
+  if (!staged && (c.status === 'U' || unstaged === 'U')) {
     return { etiqueta: 'Sin seguimiento', tono: 'warn', lado: 'arbol', lados: ['arbol'], cambios: [{ lado: 'arbol', letra: 'U', etiqueta: 'Sin seguimiento' }] };
   }
   const cambios: LadoCambio[] = [];
-  if (c.staged) cambios.push({ lado: 'indice', letra: c.staged, etiqueta: etiquetaLetra(c.staged) });
-  if (c.unstaged) cambios.push({ lado: 'arbol', letra: c.unstaged, etiqueta: etiquetaLetra(c.unstaged) });
+  if (staged) cambios.push({ lado: 'indice', letra: staged, etiqueta: etiquetaLetra(staged) });
+  if (unstaged) cambios.push({ lado: 'arbol', letra: unstaged, etiqueta: etiquetaLetra(unstaged) });
   if (!cambios.length) cambios.push({ lado: 'arbol', letra: c.status || '?', etiqueta: etiquetaLetra(c.status || '?') });
   const lados = [...new Set(cambios.map(x => x.lado))];
   const indice = cambios.find(x => x.lado === 'indice');
@@ -46,7 +50,7 @@ export function estadoArchivo(c: Change): EstadoArchivo {
       : indice && arbol && indice.letra === arbol.letra
         ? indice.etiqueta
         : 'Índice y árbol';
-  const tono: TonoArchivo = c.status === 'D' || c.staged === 'D' || c.unstaged === 'D' ? 'bad' : 'warn';
+  const tono: TonoArchivo = c.status === 'D' || staged === 'D' || unstaged === 'D' ? 'bad' : 'warn';
   return { etiqueta, tono, lado: lados.includes('indice') ? 'indice' : lados[0] ?? null, lados, cambios };
 }
 
@@ -66,22 +70,31 @@ export function contarFuentes(changes: Change[] | null | undefined): ConteoFuent
   let indice = 0, arbol = 0, conflictos = 0;
   for (const c of changes ?? []) {
     if (c.status === '!') { conflictos++; continue; }
-    if (c.staged) indice++;
-    if (c.unstaged) arbol++;
+    if (marcaLado(c.staged)) indice++;
+    if (marcaLado(c.unstaged)) arbol++;
   }
   return { total: changes?.length ?? 0, indice, arbol, conflictos };
 }
 
 /** `null` no es 0: no hay recuento de líneas (binario, submodule o lectura incompleta). */
 export function resumenLineas(c: Change): { texto: string; conocido: boolean } {
-  if (typeof c.adds !== 'number' || typeof c.dels !== 'number') return { texto: 'sin recuento', conocido: false };
+  if (
+    typeof c.adds !== 'number' || !Number.isFinite(c.adds) || c.adds < 0
+    || typeof c.dels !== 'number' || !Number.isFinite(c.dels) || c.dels < 0
+  ) {
+    return { texto: 'sin recuento', conocido: false };
+  }
   return { texto: `+${c.adds} −${c.dels}`, conocido: true };
 }
 
-/** Un archivo borrado no se puede abrir en el editor; uno en conflicto sí. */
+/** Un archivo borrado no se puede abrir en el editor; uno en conflicto o presente en árbol sí. */
 export function existeEnDisco(c: Change): boolean {
-  if (c.unstaged === 'U' || c.unstaged === 'A') return true;
-  return c.unstaged !== 'D' && c.status !== 'D' && c.staged !== 'D';
+  const unstaged = marcaLado(c.unstaged);
+  if (unstaged === 'D') return false;
+  if (unstaged) return true;
+  if (c.status === '!') return true;
+  const staged = marcaLado(c.staged);
+  return staged !== 'D' && c.status !== 'D';
 }
 
 export function mensajeErrorDiff(error: string): string {
@@ -99,8 +112,10 @@ export function unirCambiosPorRuta(changes: Change[]): Change[] {
     if (!previous) { files.set(c.path, { ...c }); continue; }
     files.set(c.path, {
       ...previous,
-      staged: previous.staged || c.staged,
-      unstaged: previous.unstaged || c.unstaged,
+      orig: previous.orig ?? c.orig,
+      status: previous.status === '!' || c.status === '!' ? '!' : (previous.status || c.status),
+      staged: marcaLado(previous.staged) ?? marcaLado(c.staged),
+      unstaged: marcaLado(previous.unstaged) ?? marcaLado(c.unstaged),
       adds: null, dels: null,
     });
   }
