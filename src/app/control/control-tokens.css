@@ -59,7 +59,10 @@
   --t2: #c4c1bd;
   --t3: #a6a39e;
 }
-:root[data-theme='dark'][data-tone='negro'] :where(.ctrl-backdrop, .ctrl-drawer, [class^="ctrl-"], [class*=" ctrl-"]) {
+/* Negro intenso: la app lo aplica como `data-theme="amoled" data-tone="negro"` (src/app/store.ts);
+   se mantiene también la combinación `dark` + `negro` por compatibilidad. */
+:root[data-theme='dark'][data-tone='negro'] :where(.ctrl-backdrop, .ctrl-drawer, [class^="ctrl-"], [class*=" ctrl-"]),
+:root[data-theme='amoled'][data-tone='negro'] :where(.ctrl-backdrop, .ctrl-drawer, [class^="ctrl-"], [class*=" ctrl-"]) {
   --content: #0d0d0f;
   --desk2: #030304;
   --fill: #e9e9e9;
