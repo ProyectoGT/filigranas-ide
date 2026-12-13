@@ -1,0 +1,76 @@
+# Validación v4.1: persistencia (RF-28 · CA-03)
+
+- **Fecha:** 2026-12-13
+- **Base:** `origin/main` @ `832adfd81b007d5d506e4c94aa8751f04eab7b31`
+- **Rama:** `BilalGates/v41-persistencia-rf28`
+- **Issues:** Refs #175 #170 (no se cierran)
+- **Modelo efectivo:** Claude Opus 5.5 (`claude-opus-5-5`). El esfuerzo Medium viene del encargo y no se puede comprobar desde la sesión.
+- **Alcance:** perfiles SQLite temporales en disco creados a partir de las fixtures históricas reales. No se abre ningún perfil del usuario ni se crea ninguna `.app`.
+
+## 1. Contraste del código con RF-28 y CA-03
+
+| Pieza (`src-tauri/src/db.rs`) | Qué hace | Relación con RF-28 / CA-03 |
+|---|---|---|
+| `backup_database_snapshot` (l. 143) | `VACUUM main INTO` en un archivo nuevo, creado con `create_new` y `0o600`. Sincroniza el archivo y su directorio, comprueba la integridad de la copia y la borra si falla | Copia coherente que incluye el WAL. Nunca reemplaza una copia anterior |
+| `backup_before_migration` (l. 162) | Etiqueta `pre-v8` | Copia previa antes de cualquier escritura de migración |
+| `open` (l. 177) | Rechaza versiones futuras. Antes de migrar comprueba la integridad, hace la copia previa y ejecuta todas las migraciones (v3→v8 y la compleción H4) en una sola transacción, con `integrity_check` y `foreign_key_check` antes de fijar `user_version` | Migración conservadora y atómica. Un fallo tardío revierte todo |
+| `brain_canvas::migrate` | Aditiva e idempotente. Se ejecuta en cada apertura, fuera de la transacción versionada | El perfil v3 recibe la tabla vacía y nunca pierde filas |
+| Restauración | **No existe un comando nativo.** Restaurar consiste en cerrar la aplicación, quitar `profile.db`, `-wal` y `-shm`, y copiar la copia de seguridad en su lugar | Las pruebas solo verifican este procedimiento manual |
+
+No se ha encontrado ningún defecto de conservación, migración ni reversión: `db.rs` solo recibe el enganche del módulo de pruebas (4 líneas). Para comprobar que las pruebas detectan regresiones se insertó a mano, antes de fijar `user_version`, la mutación `UPDATE sessions SET paused=NULL WHERE closed=0` en `open`. Las 3 pruebas fallaron y se revirtió la mutación.
+
+## 2. Pruebas añadidas
+
+`src-tauri/tests/persistencia_rf28/mod.rs` se enlaza desde `db.rs` con `#[cfg(test)] #[path]`, porque `mod db` es privado en `lib.rs` y ese archivo queda fuera de la reserva. Una carpeta sin `main.rs` no la compila Cargo como prueba de integración aparte. Ninguna prueba lleva `#[ignore]`.
+
+| Prueba | Verifica |
+|---|---|
+| `perfiles_historicos_migran_conservando_datos_sin_vista_y_restauran_desde_la_copia` | En los 3 perfiles: copia previa única con `0o600`, íntegra y con `user_version` original; huella SHA-256 idéntica al original por tabla; migración que conserva todas las tablas y el valor de cada columna original; datos sin vista activa leídos por clave estable; búsqueda FTS de Brain; reapertura idempotente sin copia nueva ni cambios de esquema; escrituras posteriores (lienzo, pausa, ajustes) que sobreviven al reinicio; restauración desde la copia igual al original y, tras volver a migrar, idéntica a la primera migración sin reemplazar la copia anterior |
+| `fallo_tardio_de_migracion_revierte_todo_y_conserva_la_copia` | En los 3 perfiles se fuerza un fallo en la última escritura (la marca H4) con un `TRIGGER … RAISE(ABORT)`. Se comprueba que el error se propaga, que `user_version`, el esquema completo, las huellas y la marca H4 quedan idénticos, que la integridad sigue bien y que la copia previa existe con `0o600` e igual al estado anterior. Quitado el disparador, el mismo perfil migra conservando todo y cada intento deja su propia copia |
+| `copia_de_perfil_migrado_incluye_wal_es_privada_y_no_reemplaza_otra` | `backup_database_snapshot(…, "pre-update")` con datos solo en WAL (`wal_autocheckpoint=0`): dos llamadas producen dos archivos, cada uno con `0o600`, íntegro, autocontenido (`journal_mode=delete`), con el dato del WAL e igual al perfil vivo. El original se reabre intacto y la copia se restaura sin cambios |
+
+### Datos sin vista activa añadidos a cada perfil histórico
+
+Se escriben con el esquema histórico, antes de migrar: sesión cerrada con rama y worktree; sesión pausada (`sessions.paused`); `chat_history` de sesión y del PM con Unicode; `acp_transcripts`; plan, tareas `ready` y `blocked`, `task_sessions`; `task_runs` con `outcome='paused'`; `quota_waits` en `paused`; `skill_assignments` de proyecto y global; ajustes de disposición y skills; `work_sessions` (rama); adjunto de Studio con su comentario; Brain con recuerdo de proyecto, recuerdo global y relación `refina`; `brain_canvas` si la tabla existe; `inbox_items`. Las zonas Cloudflare, los planes DNS, Dokploy y Coolify vienen de las propias fixtures.
+
+## 3. Matriz antes y después
+
+Huellas por tabla con las columnas originales. `settings` se compara sin `db.h4_schema_rev`, la marca que la migración escribe o actualiza.
+
+| Perfil | Versión | Tablas antes → después | Filas antes → después | Huellas originales | Copias | Reapertura | Restaurar → migrar |
+|---|---|---|---|---|---|---|---|
+| `v0.2.78-dev.0-v3-dokploy` | 3 → 8 | 95 → 116 | 33 → 33 | iguales | 1, `0o600` | idempotente | idéntico |
+| `f75ece5-v8-dokploy` | 8 → 8 (H4) | 112 → 119 | 33 → 33 | iguales | 1, `0o600` | idempotente | idéntico |
+| `v0.2.79-dev.0-v8-coolify` | 8 → 8 (H4) | 113 → 113 | 34 → 34 | iguales | 1, `0o600` | idempotente | idéntico |
+
+| Superficie | Antes = después (los 3 perfiles) |
+|---|---|
+| Sesiones (abierta, cerrada y pausada, con ramas) | 3 = 3 |
+| Historial y mensajes (`chat_history`, `acp_transcripts`) | 2 + 1 = 2 + 1 |
+| Tareas, ejecución pausada y espera de cuota pausada | 2 / 2 / 1 = 2 / 2 / 1 |
+| Adjuntos de Studio y comentarios | 1 / 1 = 1 / 1 |
+| Brain (recuerdos, relaciones, búsqueda FTS) | 3 / 1 / encontrado = 3 / 1 / encontrado |
+| Lienzo Brain | v8 Coolify 1 = 1; el resto recibe la tabla vacía y conserva lo que se guarde después del reinicio |
+| Skills y ajustes | 2 / todos = 2 / todos (sin contar la marca H4) |
+| Cloudflare: zonas, escritor DNS y planes | 2 / sin cambios / 2 = 2 / sin cambios / 2 |
+| Dokploy (`dokploy_links`, perfiles Dokploy) y Coolify (`coolify_instances`, perfil Coolify) | 1 = 1 |
+
+Fallo tardío forzado, en los 3 perfiles: `user_version` se queda en 3, 8 y 8; `sqlite_master` no cambia; las huellas y la marca H4 no cambian; hay 1 copia antes del reintento y 2 después.
+
+## 4. Comandos reproducibles
+
+```sh
+cargo test --locked --manifest-path src-tauri/Cargo.toml --lib persistencia_rf28 -- --nocapture   # 3 ok + matriz
+cargo test --locked --manifest-path src-tauri/Cargo.toml        # lib: 683 ok, 0 fallos, 34 ignorados previos
+cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings   # sin avisos
+pnpm install --frozen-lockfile && pnpm build                    # correctos
+cargo clean --manifest-path src-tauri/Cargo.toml
+```
+
+## 5. Límites
+
+- **N/V: exportación e importación completas de perfiles entre equipos.** No hay un comando nativo que lo haga. La copia de seguridad SQLite es portable como archivo, pero no incluye los secretos del llavero (`dokploy/…`, `coolify/…`) ni los blobs de Studio que están fuera de SQLite (`blob_path`).
+- **N/V: restauración desde la UI.** No existe. Solo se ha verificado el procedimiento manual de la sección 1. Restaurar sin borrar el `-wal` y el `-shm` del perfil anterior no es un procedimiento admitido.
+- **Fuera de SQLite.** Los borradores del editor viven en `localStorage` (`filigranas.borradores`, `src/drafts.ts`) y el texto sin enviar del chat solo está en memoria. Esta prueba no los cubre.
+- **Pendiente:** el ensayo nativo con una copia de un perfil real (#172/#175) y los perfiles 0.2.70 (v2) y anteriores, para los que no hay fixtures (`docs/recuperacion/REGISTRO.md`).
+- **Copias de reintentos.** Cada intento fallido deja su propia copia `0o600` y nada las rota. Es lo previsto para no perder datos, pero ocupan disco.
