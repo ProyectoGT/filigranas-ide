@@ -25,6 +25,7 @@ import {
   computeApprovalFingerprint,
   deriveEncargosFallback,
   enrichActionItem,
+  evaluateApprovalValidity,
   type ApprovalReviewSession,
   type ControlActionItem,
   type ControlEncargoItem,
@@ -105,7 +106,49 @@ export const attentionProject = () => controlState.project;
 export const globallyPaused = () => controlState.automationStatus?.globalPaused === true;
 
 let refreshSeq = 0;
+let journeySeq = 0;
+/** Época de proyecto: sube en cada cambio de proyecto, así `A → B → A` invalida también las respuestas de la primera A. */
+let projectEpoch = 0;
 let backendListsActions = false;
+
+/** Captura proyecto y época antes de un `await`; la función devuelta dice si la respuesta sigue siendo del proyecto vigente. */
+function projectGuard(): () => boolean {
+  const epoch = projectEpoch;
+  const project = controlState.project;
+  return () => epoch === projectEpoch && project === controlState.project;
+}
+
+/**
+ * Cambia el proyecto propietario del panel y limpia todo lo que pertenecía al anterior:
+ * aprobaciones, revisión abierta (se cancela en el núcleo), encargos, recorrido, supervisión y grants QA.
+ * El kill-switch es global y se conserva.
+ */
+function switchProject(project: string | null): void {
+  if (controlState.project === project) return;
+  projectEpoch += 1;
+  journeySeq += 1;
+  const rev = controlState.approvalReview;
+  if (rev) void safeIpc(() => cancelReview(rev.reviewId));
+  setControlState({
+    project,
+    integrations: [],
+    supervision: null,
+    jevState: null,
+    encargos: [],
+    actions: [],
+    selectedEncargoId: null,
+    journeySteps: [],
+    journeyLoading: false,
+    journeyError: null,
+    approvalReview: null,
+    approvalCodeInput: '',
+    approvalBusy: false,
+    approvalError: null,
+    qaGrants: [],
+    qaBusy: false,
+    qaError: null,
+  });
+}
 
 function isCommandMissingError(err: TypedAppError): boolean {
   const m = err.message.toLowerCase();
@@ -161,8 +204,13 @@ function mapEncargoListItems(
 }
 
 async function loadJourneyForEncargo(project: string, encargoId: number): Promise<void> {
+  const seq = ++journeySeq;
+  const current = projectGuard();
+  if (project !== controlState.project) return;
   setControlState({ journeyLoading: true, journeyError: null });
   const res = await safeIpc(() => integrations.journey(project, encargoId));
+  // Un recorrido tardío de otro proyecto o de otro encargo jamás pisa el vigente.
+  if (seq !== journeySeq || !current() || controlState.selectedEncargoId !== encargoId) return;
   if (!res.ok) {
     setControlState({
       journeyLoading: false,
@@ -233,12 +281,12 @@ async function loadJourneyForEncargo(project: string, encargoId: number): Promis
 
 export const controlActions = {
   open(tab?: ControlTabId, project?: string | null) {
+    if (project !== undefined) switchProject(project);
     setControlState({
       open: true,
       ...(tab ? { activeTab: tab } : {}),
-      ...(project !== undefined ? { project } : {}),
     });
-    void controlActions.refresh(project ?? controlState.project);
+    void controlActions.refresh(controlState.project);
   },
 
   close() {
@@ -269,16 +317,7 @@ export const controlActions = {
 
   setProject(project: string | null) {
     if (controlState.project === project) return;
-    setControlState({
-      project,
-      actions: [],
-      selectedEncargoId: null,
-      journeySteps: [],
-      journeyError: null,
-      approvalReview: null,
-      approvalCodeInput: '',
-      approvalError: null,
-    });
+    switchProject(project);
     if (controlState.open) {
       void controlActions.refresh(project);
     } else {
@@ -316,10 +355,12 @@ export const controlActions = {
   async refresh(projectOverride?: string | null): Promise<void> {
     const seq = ++refreshSeq;
     const project = projectOverride !== undefined ? projectOverride : controlState.project;
-    setControlState({ project, loading: true, error: null, disconnected: false });
+    switchProject(project);
+    const current = projectGuard();
+    setControlState({ loading: true, error: null, disconnected: false });
 
     const statusRes = await safeIpc(() => automation.status(project));
-    if (seq !== refreshSeq) return;
+    if (seq !== refreshSeq || !current()) return;
 
     if (!statusRes.ok) {
       setControlState({
@@ -355,7 +396,7 @@ export const controlActions = {
       safeIpc(() => integrations.encargos(project)),
     ]);
 
-    if (seq !== refreshSeq) return;
+    if (seq !== refreshSeq || !current()) return;
 
     const firstErr = !intRes.ok ? intRes.error : !supRes.ok ? supRes.error : !jevRes.ok ? jevRes.error : null;
     const caps = intRes.ok ? intRes.data : [];
@@ -397,6 +438,7 @@ export const controlActions = {
   },
 
   async selectEncargo(encargoId: number): Promise<void> {
+    if (!controlState.encargos.some((e) => e.id === encargoId)) return;
     setControlState('selectedEncargoId', encargoId);
     if (controlState.project) {
       await loadJourneyForEncargo(controlState.project, encargoId);
@@ -408,7 +450,7 @@ export const controlActions = {
    * Nunca oculta un error ni presenta un fallo como «detenido».
    */
   async triggerEmergencyStop(projectOverride?: string | null): Promise<void> {
-    const project = projectOverride !== undefined ? projectOverride : controlState.project;
+    if (projectOverride !== undefined) switchProject(projectOverride);
     setControlState({
       open: true,
       activeTab: 'killswitch',
@@ -429,9 +471,15 @@ export const controlActions = {
       stopError = ksRes.error.message;
     }
 
-    // Siempre releer el estado persistido real del backend tras el intento de parada.
-    await controlActions.refresh(project);
-    const actualPaused = controlState.automationStatus?.globalPaused ?? false;
+    // Siempre releer el estado persistido real del backend tras el intento de parada,
+    // en el proyecto vigente (si el usuario cambió de proyecto durante la parada, no se vuelve al anterior).
+    await controlActions.refresh();
+    // Si la relectura falla, la pausa no está confirmada: nunca se usa un estado anterior como prueba.
+    const reread = controlState.error === null && !controlState.disconnected;
+    const actualPaused = reread && controlState.automationStatus?.globalPaused === true;
+    if (!reread && !stopError) {
+      stopError = `No se pudo releer el estado tras la parada: ${controlState.error?.message ?? 'sin respuesta del núcleo'}`;
+    }
     const uncertainActions = controlState.actions.filter((a) => a.status === 'uncertain');
 
     const report = buildKillSwitchReport({
@@ -464,7 +512,7 @@ export const controlActions = {
    * Reanudar requiere confirmación explícita del usuario.
    */
   async confirmResume(): Promise<void> {
-    if (!controlState.resumeConfirmAck) return;
+    if (!controlState.resumeConfirmOpen || !controlState.resumeConfirmAck || controlState.killSwitchBusy) return;
     setControlState({ killSwitchBusy: true, error: null });
     const res = await safeIpc(() => automation.setGlobalPaused(false));
     if (!res.ok) {
@@ -490,7 +538,9 @@ export const controlActions = {
     const cap = controlState.integrations.find((c) => c.id === id);
     if (!cap || cap.jevGate === null) return;
 
+    const current = projectGuard();
     const res = await safeIpc(() => integrations.setJev(project, id, enabled));
+    if (!current()) return;
     if (!res.ok) {
       setControlState('error', res.error);
       return;
@@ -513,11 +563,18 @@ export const controlActions = {
     }
     setControlState({
       approvalBusy: true,
+      approvalReview: null,
       approvalError: null,
       approvalCodeInput: '',
     });
 
+    const current = projectGuard();
     const res = await safeIpc(() => integrations.review(project, action.id));
+    if (!current()) {
+      // La revisión pertenece a un proyecto que ya no está en pantalla: se cancela en el núcleo y no se muestra.
+      if (res.ok) void safeIpc(() => cancelReview(res.data.id));
+      return;
+    }
     if (!res.ok) {
       setControlState({
         approvalBusy: false,
@@ -572,13 +629,36 @@ export const controlActions = {
       return;
     }
 
+    // La aprobación está atada a la intención revisada: contenido idéntico, dentro del TTL y código exacto.
+    const current0 = controlState.actions.find((a) => a.id === action.id) ?? null;
+    const validity = evaluateApprovalValidity(rev, current0, Date.now());
+    if (!validity.valid) {
+      setControlState(
+        'approvalError',
+        normalizeAppError(
+          validity.reason === 'ttl'
+            ? 'La revisión ha caducado: revísala de nuevo antes de aprobar.'
+            : 'El contenido cambió tras abrir la revisión: revísala de nuevo antes de aprobar.',
+        ),
+      );
+      return;
+    }
+    const typed = controlState.approvalCodeInput.trim();
+    if (typed !== rev.code) {
+      setControlState('approvalError', normalizeAppError('El código escrito no coincide con el de la revisión.'));
+      return;
+    }
+
     setControlState({ approvalBusy: true, approvalError: null });
+    const current = projectGuard();
     const res = await safeIpc(() =>
       integrations.approve(project, action.id, {
         id: rev.reviewId,
-        typed: controlState.approvalCodeInput.trim(),
+        typed,
       }),
     );
+    // Respuesta tardía de otro proyecto: no toca aprobaciones ni errores del vigente.
+    if (!current()) return;
 
     if (!res.ok) {
       // Un error jamás se presenta como «aprobado».
@@ -588,6 +668,16 @@ export const controlActions = {
       });
       return;
     }
+
+    // El estado de la acción sale de la respuesta real del núcleo, nunca se supone «aprobado».
+    const approved = res.data;
+    setControlState('actions', (list) =>
+      list.map((a) =>
+        a.id === approved.id
+          ? enrichActionItem({ ...a, ...approved, encargoId: a.encargoId, operation: a.operation, needsApproval: a.needsApproval }, controlState.integrations)
+          : a,
+      ),
+    );
 
     setControlState({
       approvalBusy: false,
@@ -603,9 +693,11 @@ export const controlActions = {
       await controlActions.cancelApprovalReview();
     }
     setControlState({ approvalBusy: true, approvalError: null });
+    const current = projectGuard();
     const res = await safeIpc(() =>
       automation.reconcile(action.id, 'cancelled', 'Rechazado por el usuario desde la superficie de control'),
     );
+    if (!current()) return;
     if (!res.ok) {
       setControlState({
         approvalBusy: false,
@@ -621,7 +713,9 @@ export const controlActions = {
     const project = controlState.project;
     if (!project) return;
     setControlState({ error: null });
+    const current = projectGuard();
     const res = await safeIpc(() => integrations.resume(project, actionId));
+    if (!current()) return;
     if (!res.ok) {
       setControlState('error', res.error);
       return;
@@ -633,7 +727,9 @@ export const controlActions = {
     const project = controlState.project;
     if (!project) return;
     setControlState({ error: null });
+    const current = projectGuard();
     const res = await safeIpc(() => integrations.cancel(project, encargoId));
+    if (!current()) return;
     if (!res.ok) {
       setControlState('error', res.error);
       return;
@@ -650,7 +746,12 @@ export const controlActions = {
     actionSummary: string;
     ttlSecs: number;
   }): Promise<void> {
+    if (globallyPaused()) {
+      setControlState('qaError', normalizeAppError('Kill-switch activo: no se emiten grants mutantes.'));
+      return;
+    }
     setControlState({ qaBusy: true, qaError: null });
+    const current = projectGuard();
     const res = await safeIpc(() =>
       qaPolicy.grantMutation({
         sessionId: input.sessionId,
@@ -663,6 +764,8 @@ export const controlActions = {
         ttlSecs: input.ttlSecs,
       }),
     );
+    // Un grant concedido para el proyecto anterior no aparece en la lista del vigente.
+    if (!current()) return;
     if (!res.ok) {
       setControlState({ qaBusy: false, qaError: res.error });
       return;
@@ -676,7 +779,9 @@ export const controlActions = {
 
   async grantQaPublicOrigin(sessionId: number, actorId: string): Promise<void> {
     setControlState({ qaBusy: true, qaError: null });
+    const current = projectGuard();
     const res = await safeIpc(() => browserQa.grantPublicOrigin(sessionId, actorId));
+    if (!current()) return;
     if (!res.ok) {
       setControlState({
         qaBusy: false,
@@ -697,7 +802,9 @@ export const controlActions = {
     action: 'take_control' | 'pause' | 'resume' | 'stop',
   ): Promise<void> {
     setControlState({ qaBusy: true, qaError: null });
+    const current = projectGuard();
     const res = await safeIpc(() => qaPolicy.control(sessionId, action));
+    if (!current()) return;
     if (!res.ok) {
       setControlState({ qaBusy: false, qaError: res.error });
       return;
