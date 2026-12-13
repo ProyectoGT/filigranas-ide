@@ -177,6 +177,29 @@ pub fn save(conn: &Connection, input: InboxInput, resolved_project: Option<Strin
         return Err("estado de bandeja no válido".into());
     }
     let origin_ref = input.origin_ref.as_deref().map(str::trim).filter(|s| !s.is_empty());
+    if let Some(work) = input.work_id {
+        let owner: Option<String> = conn
+            .query_row("SELECT project FROM work_sessions WHERE id = ?1", [work], |r| r.get(0))
+            .optional()
+            .map_err(err)?;
+        if owner.is_none() || owner != resolved_project {
+            return Err("la sesión de trabajo no pertenece al proyecto de la nota".into());
+        }
+    }
+    if let Some(id) = input.id {
+        // Una idea ya promovida queda ligada al proyecto de su tarea.
+        let task_project: Option<String> = conn
+            .query_row(
+                "SELECT t.project FROM inbox_items i JOIN tasks t ON t.id = i.task_id WHERE i.id = ?1",
+                [id],
+                |r| r.get(0),
+            )
+            .optional()
+            .map_err(err)?;
+        if task_project.is_some_and(|p| Some(p) != resolved_project) {
+            return Err("la idea ya es una tarea de su proyecto; no puede cambiar de proyecto".into());
+        }
+    }
 
     let id = match input.id {
         Some(id) => {
@@ -454,3 +477,7 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/tareas_handoff_home/inbox.rs"]
+mod tareas_handoff_home_tests;
