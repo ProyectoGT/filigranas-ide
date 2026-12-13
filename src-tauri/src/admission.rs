@@ -476,22 +476,48 @@ pub fn evaluate_admission(
         });
     }
 
-    // 7. Writer lease activo en el mismo checkout para escritores.
+    // 7. Writer lease activo en el mismo checkout para escritores. La tabla de
+    // `writer_lease` guarda rutas canónicas, así que se compara la forma
+    // canónica y la literal del checkout pedido. Un fallo de SQL bloquea la
+    // admisión (fail-closed): nunca se admite en silencio sin poder comprobar
+    // las reservas. Los leases `uncertain` se retienen de forma conservadora
+    // y también bloquean a escritores nuevos hasta su reconciliación.
     if !req.read_only && !req.checkout_path.trim().is_empty() {
-        let active_lease: Option<String> = conn
+        let raw = req.checkout_path.trim().to_string();
+        let canonical = crate::paths::canonical(std::path::Path::new(&raw))
+            .ok()
+            .map(|p| crate::paths::to_string(&p))
+            .filter(|c| c != &raw)
+            .unwrap_or_else(|| raw.clone());
+        let active_lease: Option<(i64, bool)> = match conn
             .query_row(
-                "SELECT owner_id FROM checkout_writer_leases
-                 WHERE canonical_checkout = ?1 AND status = 'active' LIMIT 1",
-                params![req.checkout_path],
-                |r| r.get(0),
+                "SELECT run_id, uncertain FROM checkout_writer_leases WHERE checkout IN (?1, ?2) LIMIT 1",
+                params![raw, canonical],
+                |r| Ok((r.get(0)?, r.get::<_, i64>(1)? != 0)),
             )
             .optional()
-            .unwrap_or(None);
-        if let Some(owner) = active_lease {
+        {
+            Ok(lease) => lease,
+            Err(_) => {
+                return Ok(AdmissionDecision {
+                    admitted: false,
+                    status: "blocked_lease".into(),
+                    reason: "no se pudo comprobar la reserva de escritor del checkout; admisión denegada (fail-closed)".into(),
+                    intervention_required: true,
+                    sandbox_blocked: false,
+                    budget,
+                });
+            }
+        };
+        if let Some((run_id, uncertain)) = active_lease {
             return Ok(AdmissionDecision {
                 admitted: false,
                 status: "blocked_lease".into(),
-                reason: format!("Checkout ocupado por escritor activo ({owner}); usa un worktree aislado."),
+                reason: if uncertain {
+                    format!("Checkout con una reserva de escritor pendiente de reconciliar (run {run_id}); confirma la salida de su proceso y reconcilia la reserva antes de admitir otro escritor.")
+                } else {
+                    format!("Checkout ocupado por una reserva de escritor activa (run {run_id}); usa un worktree aislado.")
+                },
                 intervention_required: false,
                 sandbox_blocked: false,
                 budget,
@@ -1167,3 +1193,8 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// RF-25 / RF-29 / CA-08: fronteras de seguridad de cambios (`docs/validacion-v41/seguridad-cambios.md`).
+#[cfg(test)]
+#[path = "../tests/seguridad_cambios_rf25_rf29/admission.rs"]
+mod seguridad_cambios;
