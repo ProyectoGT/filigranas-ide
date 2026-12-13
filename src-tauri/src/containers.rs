@@ -232,7 +232,16 @@ fn compose_path_inside(raw: &str, project: &Path) -> bool {
     if let Some(project) = windows_drive_path(&project.to_string_lossy()) {
         return windows_drive_path(raw).is_some_and(|path| path == project || path.starts_with(&(project + "/")));
     }
-    canonical(Path::new(raw)).starts_with(project)
+    match crate::paths::canonical(Path::new(raw)) {
+        Ok(path) => path.starts_with(project),
+        // Un directorio de Compose ya borrado sigue siendo del proyecto solo si su
+        // ruta no usa `..`: `Path::starts_with` es léxico y no debe atribuir
+        // `/repo/A/../B` al proyecto `/repo/A` (FE-04, FE-13, CA-08).
+        Err(_) => !Path::new(raw)
+            .components()
+            .any(|part| matches!(part, std::path::Component::ParentDir | std::path::Component::CurDir))
+            && Path::new(raw).starts_with(project),
+    }
 }
 
 /// A qué corresponde un contenedor respecto al proyecto `project` (ruta
@@ -396,18 +405,53 @@ fn failure(stderr: &str) -> (String, String) {
     }
 }
 
+/// Respuesta de una invocación de la CLI de Docker: bytes de stdout o el estado
+/// y mensaje ya traducidos a la vista.
+type DockerReply = Result<Vec<u8>, (String, String)>;
+
+/// Una consulta a Docker. La producción usa la CLI real; las pruebas inyectan
+/// respuestas deterministas sin daemon ni binario instalado.
+trait DockerCli {
+    async fn call(&self, args: &[String]) -> DockerReply;
+}
+
+struct SystemDocker;
+
+impl DockerCli for SystemDocker {
+    async fn call(&self, args: &[String]) -> DockerReply {
+        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+        docker(&refs).await
+    }
+}
+
+fn cmd_args(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| (*item).to_string()).collect()
+}
+
+/// Fallo del runner traducido a un estado. Solo un fallo al lanzar el binario es
+/// «CLI ausente»: un tope de salida o de contención es un error de lectura y no
+/// se presenta como Docker no instalado (FE-13, CA-04).
+fn command_failure(message: String) -> (String, String) {
+    let (status, detail) = if message.starts_with("process_timeout:") {
+        ("timeout", format!("Docker no respondió: {message}"))
+    } else if ["process_output_limit", "process_containment_failed", "process_stdout_missing", "process_stderr_missing"]
+        .iter()
+        .any(|prefix| message.starts_with(prefix))
+    {
+        ("error", format!("No se pudo leer Docker: {message}"))
+    } else {
+        ("absent", format!("Docker no disponible: {message}"))
+    };
+    (status.to_string(), format!("{detail}. El resto del IDE sigue disponible."))
+}
+
 async fn run_docker_raw(args: &[&str]) -> Result<std::process::Output, (String, String)> {
     let mut cmd = crate::cli::command(program("docker"));
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(path) = login_path() {
         cmd.env("PATH", path);
     }
-    run_command(cmd, Duration::from_secs(30)).await.map_err(|message| {
-        (
-            if message.starts_with("process_timeout:") { "timeout" } else { "absent" }.to_string(),
-            format!("Docker no disponible: {message}. El resto del IDE sigue disponible."),
-        )
-    })
+    run_command(cmd, Duration::from_secs(30)).await.map_err(command_failure)
 }
 
 async fn docker(args: &[&str]) -> Result<Vec<u8>, (String, String)> {
@@ -419,12 +463,12 @@ async fn docker(args: &[&str]) -> Result<Vec<u8>, (String, String)> {
     }
 }
 
-async fn detect_engine() -> Option<String> {
-    let server = docker(&["version", "--format", "{{.Server.Version}}"]).await
+async fn detect_engine(cli: &impl DockerCli) -> Option<String> {
+    let server = cli.call(&cmd_args(&["version", "--format", "{{.Server.Version}}"])).await
         .ok()
         .map(|b| String::from_utf8_lossy(&b).trim().to_string())
         .filter(|s| !s.is_empty());
-    let compose = docker(&["compose", "version", "--short"]).await
+    let compose = cli.call(&cmd_args(&["compose", "version", "--short"])).await
         .ok()
         .map(|b| String::from_utf8_lossy(&b).trim().trim_start_matches('v').to_string())
         .filter(|s| !s.is_empty());
@@ -435,7 +479,10 @@ async fn detect_engine() -> Option<String> {
     }
 }
 
-async fn list(project: &Path, links: &HashMap<String, String>) -> View {
+/// Proyecta el DTO con una CLI inyectable: un fallo de lectura nunca se degrada
+/// a un listado vacío con estado `ok`; solo un catálogo consultado con éxito
+/// puede ser válidamente vacío.
+async fn list_with(project: &Path, links: &HashMap<String, String>, cli: &impl DockerCli) -> View {
     let compose_files = detect_compose_files(project);
     let fail = |(status, message): (String, String)| View {
         status,
@@ -444,7 +491,7 @@ async fn list(project: &Path, links: &HashMap<String, String>) -> View {
         ..Default::default()
     };
 
-    let ids = match docker(&["ps", "-a", "-q", "--no-trunc"]).await {
+    let ids = match cli.call(&cmd_args(&["ps", "-a", "-q", "--no-trunc"])).await {
         Ok(out) => String::from_utf8_lossy(&out).split_whitespace().map(str::to_string).collect::<Vec<_>>(),
         Err(e) => return fail(e),
     };
@@ -452,9 +499,9 @@ async fn list(project: &Path, links: &HashMap<String, String>) -> View {
     let mut view = if ids.is_empty() {
         View { status: "ok".into(), compose_files, ..Default::default() }
     } else {
-        let mut args = vec!["inspect"];
-        args.extend(ids.iter().map(String::as_str));
-        match docker(&args).await {
+        let mut args = cmd_args(&["inspect"]);
+        args.extend(ids.iter().cloned());
+        match cli.call(&args).await {
             Ok(out) => match serde_json::from_slice::<Vec<Value>>(&out) {
                 Ok(inspect) => classify(&inspect, project, links),
                 Err(e) => return fail(("error".into(), format!("salida de docker inspect no válida: {e}"))),
@@ -463,9 +510,9 @@ async fn list(project: &Path, links: &HashMap<String, String>) -> View {
         }
     };
 
-    view.engine = detect_engine().await;
+    view.engine = detect_engine(cli).await;
 
-    if let Ok(out) = docker(&["images", "--format", "{{json .}}"]).await {
+    if let Ok(out) = cli.call(&cmd_args(&["images", "--format", "{{json .}}"])).await {
         view.images = parse_images(&out);
     }
 
@@ -477,14 +524,18 @@ async fn list(project: &Path, links: &HashMap<String, String>) -> View {
         .map(|c| c.id.clone())
         .collect();
     if !running_ids.is_empty() {
-        let mut args = vec!["stats", "--no-stream", "--format", "{{json .}}"];
-        args.extend(running_ids.iter().map(String::as_str));
-        if let Ok(out) = docker(&args).await {
+        let mut args = cmd_args(&["stats", "--no-stream", "--format", "{{json .}}"]);
+        args.extend(running_ids);
+        if let Ok(out) = cli.call(&args).await {
             view.stats = parse_stats(&out);
         }
     }
 
     view
+}
+
+async fn list(project: &Path, links: &HashMap<String, String>) -> View {
+    list_with(project, links, &SystemDocker).await
 }
 
 /// Comprueba que el contenedor pertenece al proyecto (Compose o vinculado manualmente).
