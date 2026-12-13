@@ -214,6 +214,9 @@ pub fn advance_handoff(
     // ya guardado nunca puede borrarse con una cadena vacía.
     let stopped = cur.origin_stopped || origin_stopped.unwrap_or(false);
     let incoming_cp = checkpoint_json.map(str::trim).filter(|s| !s.is_empty()).map(str::to_string);
+    if incoming_cp.as_deref().is_some_and(|cp| serde_json::from_str::<serde::de::IgnoredAny>(cp).is_err()) {
+        return Err("handoff_checkpoint_invalid: el checkpoint debe ser JSON válido".into());
+    }
     let checkpoint = incoming_cp.or(cur.checkpoint_json);
     if matches!(next_state, "checkpoint_ready" | "target_ready" | "transferring" | "resumed") {
         if !stopped {
@@ -346,3 +349,7 @@ mod tests {
         assert_eq!(count, 0);
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/tareas_handoff_home/handoff_tx.rs"]
+mod tareas_handoff_home_tests;

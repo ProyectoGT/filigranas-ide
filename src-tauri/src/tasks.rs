@@ -895,3 +895,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/tareas_handoff_home/tasks.rs"]
+mod tareas_handoff_home_tests;

@@ -93,7 +93,8 @@ fn read_review(conn: &Connection, id: i64) -> CmdResult<CrossReview> {
 }
 
 pub fn create_review(conn: &Connection, resolved_project: &str, input: CreateCrossReviewInput) -> CmdResult<CrossReview> {
-    let sha = input.head_sha.trim();
+    let sha = input.head_sha.trim().to_ascii_lowercase();
+    let sha = sha.as_str();
     let engine = input.reviewer_engine.trim();
     if sha.len() < 7 || sha.len() > 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("headSha inválido para revisión cruzada".into());
@@ -122,7 +123,12 @@ pub fn add_comment(
     severity: &str,
     body: &str,
 ) -> CmdResult<CrossReviewComment> {
-    let _ = read_review(conn, review_id)?;
+    if read_review(conn, review_id)?.status == "stale" {
+        return Err("la revisión está obsoleta: su SHA ya no es el HEAD".into());
+    }
+    if line_number.is_some_and(|n| n < 1) {
+        return Err("la línea debe ser 1 o mayor".into());
+    }
     let path = file_path.trim();
     let body = body.trim();
     if path.is_empty() || body.is_empty() {
@@ -159,13 +165,16 @@ pub fn add_comment(
 
 /// Marca como `stale` todas las revisiones del proyecto cuyo `head_sha` ya no coincide (GH-01).
 pub fn invalidate_for_head(conn: &Connection, project: &str, current_head_sha: &str) -> CmdResult<usize> {
-    let sha = current_head_sha.trim();
-    if sha.len() < 7 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+    let sha = current_head_sha.trim().to_ascii_lowercase();
+    if sha.len() < 7 || sha.len() > 64 || !sha.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("headSha inválido".into());
     }
+    // Un SHA abreviado o en otra caja es el mismo commit: solo caduca un HEAD distinto.
     conn.execute(
         "UPDATE cross_reviews SET status = 'stale'
-         WHERE project = ?1 AND head_sha != ?2 AND status != 'stale'",
+         WHERE project = ?1 AND status != 'stale'
+           AND substr(?2, 1, length(head_sha)) != lower(head_sha)
+           AND substr(lower(head_sha), 1, length(?2)) != ?2",
         params![project, sha],
     )
     .map_err(err)
@@ -176,7 +185,7 @@ pub fn list_reviews(conn: &Connection, project: &str, head_sha: Option<&str>) ->
         .prepare(
             "SELECT id, project, head_sha, reviewer_engine, reviewer_model, status, summary, created_at
              FROM cross_reviews
-             WHERE project = ?1 AND (?2 IS NULL OR head_sha = ?2)
+             WHERE project = ?1 AND (?2 IS NULL OR lower(head_sha) = lower(?2))
              ORDER BY id DESC",
         )
         .map_err(err)?;
@@ -267,3 +276,7 @@ mod tests {
         assert_eq!(list[0].status, "stale");
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/tareas_handoff_home/cross_review.rs"]
+mod tareas_handoff_home_tests;
