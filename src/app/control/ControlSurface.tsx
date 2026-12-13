@@ -208,7 +208,8 @@ export const ControlSurface: Component = () => {
             <div class="ctrl-killband-meta">
               <span class="ctrl-killband-label">
                 <span
-                  class={`ctrl-dot ${controlState.error ? 'bad' : isPaused() ? 'bad' : 'ok'}`}
+                  class={`ctrl-dot ${controlState.error || isPaused() ? 'bad' : controlState.automationStatus ? 'ok' : ''}`}
+                  data-testid="control-killband-dot"
                   aria-hidden="true"
                 />
                 <Switch fallback="Estado desconocido">
