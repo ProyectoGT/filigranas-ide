@@ -59,6 +59,10 @@ export type DestinoNavegacion =
  * Calcula las coordenadas del panel anclado a la campana, acotado al contenedor
  * visible (`bounds`) para que nunca quede descolgado ni provoque scroll horizontal.
  */
+function finiteOr(v: number, fallback: number): number {
+  return Number.isFinite(v) ? v : fallback;
+}
+
 export function calcularPosicionPanel(
   bell: Rect,
   bounds: Bounds,
@@ -70,23 +74,35 @@ export function calcularPosicionPanel(
   const minHeight = opts.minHeight ?? 140;
   const maxPreferredHeight = opts.maxPreferredHeight ?? 460;
 
-  const innerLeft = bounds.left + margin;
-  const innerRight = Math.max(innerLeft + 160, bounds.right - margin);
-  const innerTop = bounds.top + margin;
-  const innerBottom = Math.max(innerTop + 96, bounds.bottom - margin);
+  const bLeft = finiteOr(bounds.left, 0);
+  const bTop = finiteOr(bounds.top, 0);
+  const bRight = finiteOr(bounds.right, bLeft + 200);
+  const bBottom = finiteOr(bounds.bottom, bTop + 200);
+
+  const innerLeft = bLeft + margin;
+  const innerRight = Math.max(innerLeft + 160, bRight - margin);
+  const innerTop = bTop + margin;
+  const innerBottom = Math.max(innerTop + 96, bBottom - margin);
+
+  const bellLeft = finiteOr(bell.left, innerLeft);
+  const bellWidth = Math.max(0, finiteOr(bell.width, 0));
+  const bellRight = finiteOr(bell.right, bellLeft + bellWidth);
+  const bellTop = finiteOr(bell.top, innerTop);
+  const bellHeight = Math.max(0, finiteOr(bell.height, 0));
+  const bellBottom = finiteOr(bell.bottom, bellTop + bellHeight);
 
   const availWidth = Math.max(160, innerRight - innerLeft);
   const width = Math.round(Math.min(preferredWidth, availWidth));
   const maxLeft = Math.max(innerLeft, innerRight - width);
-  const left = Math.round(Math.max(innerLeft, Math.min(bell.right - width, maxLeft)));
+  const left = Math.round(Math.max(innerLeft, Math.min(bellRight - width, maxLeft)));
 
-  const bellCenterX = bell.left + bell.width / 2;
+  const bellCenterX = bellLeft + bellWidth / 2;
   const anchorPad = Math.min(14, Math.floor(width / 6));
   const anchorX = Math.round(Math.max(anchorPad, Math.min(width - anchorPad, bellCenterX - left)));
 
-  const belowTop = bell.bottom + gap;
+  const belowTop = bellBottom + gap;
   const availBelow = Math.floor(innerBottom - belowTop);
-  const bottomAnchor = Math.round(bell.top - gap);
+  const bottomAnchor = Math.round(bellTop - gap);
   const availAbove = Math.floor(bottomAnchor - innerTop);
 
   if (availBelow >= minHeight || availBelow >= availAbove) {
@@ -106,35 +122,64 @@ export function acotarVentana(
   viewportWidth: number,
   viewportHeight: number,
 ): Bounds {
-  const vw = Math.max(200, viewportWidth);
-  const vh = Math.max(200, viewportHeight);
-  if (!winRect || winRect.right <= winRect.left || winRect.bottom <= winRect.top) {
+  const vw = Math.max(200, finiteOr(viewportWidth, 200));
+  const vh = Math.max(200, finiteOr(viewportHeight, 200));
+  if (
+    !winRect ||
+    !Number.isFinite(winRect.left) ||
+    !Number.isFinite(winRect.top) ||
+    !Number.isFinite(winRect.right) ||
+    !Number.isFinite(winRect.bottom) ||
+    winRect.right <= winRect.left ||
+    winRect.bottom <= winRect.top
+  ) {
     return { left: 0, top: 0, right: vw, bottom: vh };
   }
-  return {
-    left: Math.max(0, winRect.left),
-    top: Math.max(0, winRect.top),
-    right: Math.min(vw, winRect.right),
-    bottom: Math.min(vh, winRect.bottom),
-  };
+  const left = Math.max(0, winRect.left);
+  const top = Math.max(0, winRect.top);
+  const right = Math.min(vw, winRect.right);
+  const bottom = Math.min(vh, winRect.bottom);
+  if (right <= left || bottom <= top) {
+    return { left: 0, top: 0, right: vw, bottom: vh };
+  }
+  return { left, top, right, bottom };
 }
 
 export function claveAviso(x: AvisoAtencion): string {
-  return [x.project ?? '', x.proj ?? '', x.act ?? '', x.id ?? '', x.icon ?? '', x.t ?? '', x.s ?? ''].join('|');
+  return JSON.stringify([x.project ?? '', x.proj ?? '', x.act ?? '', x.id ?? '', x.icon ?? '', x.t ?? '', x.s ?? '']);
 }
 
 export function agruparAvisos(items: AvisoAtencion[]): Array<{ proyecto: string; items: AvisoAtencion[] }> {
-  const mapa = new Map<string, AvisoAtencion[]>();
+  const grupos: Array<{ projectId: string | null; proyecto: string; items: AvisoAtencion[] }> = [];
+  const byProjectId = new Map<string, { projectId: string | null; proyecto: string; items: AvisoAtencion[] }>();
+  const byName = new Map<string, { projectId: string | null; proyecto: string; items: AvisoAtencion[] }>();
+
   for (const item of items) {
-    const proyecto = item.proj?.trim() || 'General';
-    let lista = mapa.get(proyecto);
-    if (!lista) {
-      lista = [];
-      mapa.set(proyecto, lista);
+    const projectId = item.project?.trim() || null;
+    const rawName = item.proj?.trim() || '';
+    const proyecto = rawName || projectId || 'General';
+
+    let grupo = projectId ? byProjectId.get(projectId) : undefined;
+    if (!grupo && projectId && rawName) {
+      const unnamed = byName.get(rawName);
+      if (unnamed && unnamed.projectId === null) {
+        unnamed.projectId = projectId;
+        byProjectId.set(projectId, unnamed);
+        grupo = unnamed;
+      }
     }
-    lista.push(item);
+    if (!grupo && !projectId) {
+      grupo = byName.get(proyecto);
+    }
+    if (!grupo) {
+      grupo = { projectId, proyecto, items: [] };
+      grupos.push(grupo);
+      if (projectId) byProjectId.set(projectId, grupo);
+      if (!byName.has(proyecto)) byName.set(proyecto, grupo);
+    }
+    grupo.items.push(item);
   }
-  return Array.from(mapa.entries(), ([proyecto, list]) => ({ proyecto, items: list }));
+  return grupos.map(({ proyecto, items: list }) => ({ proyecto, items: list }));
 }
 
 export function firmaAvisos(
@@ -147,15 +192,16 @@ export function firmaAvisos(
       const k = claveAviso(x);
       const u = x.act === 'session' && x.id && unread?.[x.id] ? '1' : '0';
       const l = leidos.has(k) ? '1' : '0';
-      return `${k}#${u}${l}#${x.at ?? ''}`;
+      const at = typeof x.at === 'number' && Number.isFinite(x.at) ? x.at : '';
+      return `${k}#${u}${l}#${at}`;
     })
     .join('\n');
 }
 
 export function destinoNavegacion(item: { act?: string; id?: string; project?: string }): DestinoNavegacion {
   const act = item.act ?? '';
-  const id = item.id ?? '';
-  const projectId = item.project || null;
+  const id = item.id?.trim() ?? '';
+  const projectId = item.project?.trim() || null;
   if (act === 'session' && id) return { kind: 'session', sessionId: id };
   if ((act === 'iniciotask' || act === 'task') && id) return { kind: 'task', taskId: id, projectId };
   if (act === 'openproj' && id) return { kind: 'project', projectId: id };
@@ -164,8 +210,9 @@ export function destinoNavegacion(item: { act?: string; id?: string; project?: s
 }
 
 export function etiquetaContador(n: number): string {
-  if (n <= 0) return 'en calma';
-  return n === 1 ? '1 pendiente' : `${n} pendientes`;
+  if (!Number.isFinite(n) || n <= 0) return 'en calma';
+  const count = Math.floor(n);
+  return count === 1 ? '1 pendiente' : `${count} pendientes`;
 }
 
 export function etiquetaTipo(icon?: string): string {

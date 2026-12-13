@@ -24,15 +24,16 @@ export function motivoArchivo(
   ramas: RamaInventario[] | null,
   ramaPrincipal: string | null,
 ): Motivo | null {
-  if (s.integrated && !s.integrated.startsWith('conflicts:')) {
-    return { clave: `integrada:${s.integrated}`, texto: 'Integrada en el proyecto' };
+  const integrated = s.integrated?.trim();
+  if (integrated && !integrated.startsWith('conflicts:')) {
+    return { clave: `integrada:${integrated}`, texto: 'Integrada en el proyecto' };
   }
-  const rama = s.branch;
+  const rama = s.branch?.trim();
   if (!rama || rama === ramaPrincipal) return null;
   const prs = (pulls ?? []).filter((p) => p.branch === rama).sort((a, b) => b.number - a.number);
-  const fusionada = prs.find((p) => p.state === 'MERGED');
+  const fusionada = prs.find((p) => p.state?.toUpperCase() === 'MERGED');
   if (fusionada) return { clave: `pr:${fusionada.number}:merged`, texto: `PR #${fusionada.number} fusionada` };
-  const abierta = prs.find((p) => p.state === 'OPEN');
+  const abierta = prs.find((p) => p.state?.toUpperCase() === 'OPEN');
   if (abierta) return { clave: `pr:${abierta.number}:open`, texto: `PR #${abierta.number} abierta` };
   const r = (ramas ?? []).find((x) => x.name === rama);
   if (r && !r.isDefault && r.mergedIntoDefault && r.headOid && !mismoCommit(r.headOid, s.baseCommit)) {
@@ -44,7 +45,7 @@ export function motivoArchivo(
 function mismoCommit(a: string, b: string | null): boolean {
   if (!b) return false;
   const n = Math.min(a.length, b.length);
-  return n >= 7 && a.slice(0, n) === b.slice(0, n);
+  return n >= 7 && a.slice(0, n).toLowerCase() === b.slice(0, n).toLowerCase();
 }
 
 /** Registro de archivadas y de las que el usuario devolvió a la lista. */
@@ -57,10 +58,10 @@ export type Restauradas = Record<string, string>;
  * fusionada). Devuelve si cambió el registro.
  */
 export function aplicarMotivo(archivo: Archivo, restauradas: Restauradas, id: string, motivo: Motivo | null, ahora: number): boolean {
-  if (!motivo) return false;
+  if (!motivo || !id) return false;
   if (restauradas[id] === motivo.clave) return false;
   if (archivo[id]?.clave === motivo.clave) return false;
-  archivo[id] = { clave: motivo.clave, texto: motivo.texto, en: ahora };
+  archivo[id] = { clave: motivo.clave, texto: motivo.texto, en: Number.isFinite(ahora) ? ahora : 0 };
   delete restauradas[id];
   return true;
 }
@@ -105,7 +106,14 @@ export function grupoDe(estado: Estado, necesita: boolean, archivada: boolean): 
 /** Una familia (sesión y sus hijas) se coloca en el grupo más urgente de sus miembros. */
 export function grupoFamilia(grupos: Grupo[]): Grupo {
   let mejor: Grupo = 'archivo';
-  for (const g of grupos) if (GRUPOS.indexOf(g) < GRUPOS.indexOf(mejor)) mejor = g;
+  let mejorIdx = GRUPOS.indexOf(mejor);
+  for (const g of grupos) {
+    const idx = GRUPOS.indexOf(g);
+    if (idx !== -1 && idx < mejorIdx) {
+      mejor = g;
+      mejorIdx = idx;
+    }
+  }
   return mejor;
 }
 
