@@ -580,3 +580,8 @@ mod tests {
         for bad in ["", "-u x", "a/b/c", "../x", "a /b", "https://x/.."] { assert!(super::clone_target(bad).is_err(), "{bad}"); }
     }
 }
+
+/// RF-02 / CA-04 / CA-08: descubrimiento y autorización de rutas (`docs/validacion-v41/escritorio-nucleo.md`).
+#[cfg(test)]
+#[path = "../tests/escritorio_nucleo_v41/workspace.rs"]
+mod escritorio_nucleo_v41;

@@ -760,3 +760,8 @@ mod tests {
         );
     }
 }
+
+/// RF-02 / CA-04 / CA-08: identidad lógica y aislamiento A/B (`docs/validacion-v41/escritorio-nucleo.md`).
+#[cfg(test)]
+#[path = "../tests/escritorio_nucleo_v41/project_identity.rs"]
+mod escritorio_nucleo_v41;
