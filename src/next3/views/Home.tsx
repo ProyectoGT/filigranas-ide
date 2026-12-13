@@ -8,7 +8,7 @@ import { CIcon, Icon } from '../ui/Icon';
 import { Mark } from './Sidebar';
 import { engineLabel } from '../data/sessionConfig';
 import {
-  KANBAN_COLUMNS, activeAgents, buildKanban, filterKanban, kanbanCounts,
+  KANBAN_COLUMNS, activeAgents, attentionText, buildKanban, filterKanban, kanbanCounts,
   type KanbanCard, type KanbanColumn,
 } from '../data/homeKanban';
 import { clonarProyecto, elegirRaizProyectos } from '../data/projects';
@@ -26,6 +26,7 @@ export function Home(p: { app: App }) {
   const [projectFilter, setProjectFilter] = createSignal('all');
   const [agentFilter, setAgentFilter] = createSignal('all');
   const [columnFilter, setColumnFilter] = createSignal<KanbanColumn | 'all'>('all');
+  const [query, setQuery] = createSignal('');
   const [menu, setMenu] = createSignal(false);
   const [creating, setCreating] = createSignal<null | 'new' | 'clone'>(null);
   const [name, setName] = createSignal('');
@@ -45,7 +46,7 @@ export function Home(p: { app: App }) {
     recents: appState.recentSessions,
     attention: a.attention().map(x => ({ id: x.id, sessionId: x.sessionId, projectId: x.projectId, kind: x.kind, title: x.title, detail: x.detail })),
   }));
-  const cards = createMemo(() => filterKanban(all(), { project: projectFilter(), agent: agentFilter(), column: columnFilter() }));
+  const cards = createMemo(() => filterKanban(all(), { project: projectFilter(), agent: agentFilter(), column: columnFilter(), query: query() }));
   const counts = createMemo(() => kanbanCounts(cards()));
   const agents = createMemo(() => [...new Set(all().map(x => x.agent).filter(Boolean))].sort());
   const attentionCount = createMemo(() => all().filter(x => x.column === 'attention').length);
@@ -53,8 +54,8 @@ export function Home(p: { app: App }) {
   const projectName = (id: string) => project(id)?.name ?? (id.split(/[\\/]/).filter(Boolean).pop() || id);
   const activeName = () => appState.activeProject ? projectName(appState.activeProject) : '';
   const glyph = (id: string) => { const pr = project(id); return { seed: pr?.seed ?? 7, hue: pr?.hue ?? 210 }; };
-  const mark = (c: KanbanCard) => c.column === 'attention' ? (c.attentionKind === 'error' ? 'error' : 'waiting') : c.column === 'done' ? 'done' : c.column === 'running' ? 'running' : 'idle';
-  const right = (c: KanbanCard) => c.column === 'attention' ? (c.reason ?? 'Revisar') : c.column === 'running' ? 'Ahora' : c.column === 'done' ? ago(c.updatedAt) : 'En cola';
+  const mark = (c: KanbanCard) => c.column === 'attention' ? (c.attentionKind === 'error' ? 'error' : c.attentionKind === 'pausa' ? 'blocked' : 'waiting') : c.column === 'done' ? 'done' : c.column === 'running' ? 'running' : 'idle';
+  const right = (c: KanbanCard) => c.column === 'attention' ? (attentionText(c) ?? 'Revisar') : c.column === 'running' ? 'Ahora' : c.column === 'done' ? ago(c.updatedAt) : 'En cola';
 
   const open = (c: KanbanCard) => {
     const raw = c.attentionId ? a.attention().find(x => x.id === c.attentionId) : undefined;
@@ -147,6 +148,8 @@ export function Home(p: { app: App }) {
           <option value="all">Todos los estados</option>
           <For each={KANBAN_COLUMNS}>{c => <option value={c.id}>{c.label}</option>}</For>
         </select>
+        <input type="search" aria-label="Buscar sesiones" placeholder="Buscar…" value={query()} onInput={e => setQuery(e.currentTarget.value)}
+          style={{ border: '0', 'border-radius': '7px', padding: '5px 8px', background: 'var(--tint)', color: 'var(--ink2)', 'font-size': '12px', 'min-width': '0', width: '160px' }} />
         <span class="grow" />
         <span class="hv-quiet">{cards().length} {cards().length === 1 ? 'sesión' : 'sesiones'}</span>
       </div>
@@ -167,7 +170,7 @@ export function Home(p: { app: App }) {
               <section class="hv-col" aria-label={col.label}>
                 <header class="hv-col-head"><span class={'hv-dot ' + col.id} />{col.label}<span class="hv-num">{counts()[col.id]}</span></header>
                 <For each={cards().filter(c => c.column === col.id)} fallback={<p class="hv-empty">Sin sesiones</p>}>{c => (
-                  <button class="hv-card" onClick={() => open(c)} title={c.title}>
+                  <button class="hv-card" onClick={() => open(c)} title={c.title} data-session={c.sessionId ?? undefined} data-project={c.projectId} data-attention={c.attentionKind ?? undefined}>
                     <div class="hv-project">
                       <Glyph seed={glyph(c.projectId).seed} hue={glyph(c.projectId).hue} class="hv-glyph" rings={7} />
                       <span class="hv-pname">{projectName(c.projectId)}</span>

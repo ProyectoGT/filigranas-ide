@@ -75,7 +75,22 @@ export type KanbanFilters = {
   project: string;
   agent: string;
   column: KanbanColumn | 'all';
+  /** Texto libre: título, detalle, motivo, agente o carpeta del proyecto dueño. */
+  query?: string;
 };
+
+const ATTENTION_LABEL: Record<AttentionKind, string> = { error: 'Error', permiso: 'Permiso', pausa: 'Pausa', revision: 'Revisión' };
+
+/**
+ * Motivo visible de una tarjeta de atención con su tipo escrito (UX-43): error, permiso, pausa
+ * y revisión comparten columna y color de aviso, así que el texto los distingue por sí solo.
+ */
+export function attentionText(c: Pick<KanbanCard, 'attentionKind' | 'reason'>): string | null {
+  if (!c.attentionKind) return c.reason;
+  const label = ATTENTION_LABEL[c.attentionKind];
+  const reason = c.reason ?? '';
+  return reason.toLowerCase().includes(label.toLowerCase().slice(0, 5)) ? reason : reason ? `${label} · ${reason}` : label;
+}
 
 const ATTENTION_PRIORITY: Record<string, number> = {
   permission: 0,
@@ -191,11 +206,15 @@ export function buildKanban(input: KanbanInput): KanbanCard[] {
   return [...cards.values()].sort((x, y) => y.updatedAt - x.updatedAt);
 }
 
+const fold = (t: string) => t.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
 export function filterKanban(cards: KanbanCard[], f: KanbanFilters): KanbanCard[] {
+  const q = fold((f.query ?? '').trim());
   return cards.filter(c =>
     (f.project === 'all' || c.projectId === f.project) &&
     (f.agent === 'all' || c.agent === f.agent) &&
-    (f.column === 'all' || c.column === f.column),
+    (f.column === 'all' || c.column === f.column) &&
+    (!q || fold([c.title, c.detail, attentionText(c) ?? '', c.agent, c.projectId.split(/[\\/]/).filter(Boolean).pop() ?? ''].join('\n')).includes(q)),
   );
 }
 
