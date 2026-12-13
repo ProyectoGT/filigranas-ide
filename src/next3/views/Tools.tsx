@@ -2,6 +2,7 @@
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
 import type { App } from '../store';
 import { appActions, appState } from '../../app/store';
+import { THEMES } from '../types';
 import { PROVIDERS, quota } from '../data/quota';
 import { insertInto } from '../data/composer';
 import { controlActions } from '../../app/control/controlStore';
@@ -1090,8 +1091,8 @@ export function Ajustes(p: { app: App }) {
         <Show when={s() === 'preferencias'}>
           <h2 class="serif">Preferencias</h2>
           <div class="themes">
-            <For each={[['claro', 'Claro', 'Papel a la luz de la ventana'], ['noche', 'Noche', 'Grafito con lámpara cálida']] as const}>{([id, l, d]) => (
-              <button class={'theme-card t-' + id} classList={{ on: a.theme() === id }} onClick={() => a.setTheme(id)}><span class="tc-prev"><i /><i /><i /></span><b>{l}</b><span>{d}</span></button>
+            <For each={THEMES}>{([id, l, d]) => (
+              <button class={'theme-card t-' + id} classList={{ on: a.theme() === id }} aria-pressed={a.theme() === id} data-theme-id={id} onClick={() => a.setTheme(id)}><span class="tc-prev"><i /><i /><i /></span><b>{l}</b><span>{d}</span></button>
             )}</For>
           </div>
           <div class="set-rows">

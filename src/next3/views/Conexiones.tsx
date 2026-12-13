@@ -125,12 +125,11 @@ export function RealSeguridad() {
   );
 }
 
-/** Preferencias del núcleo que Next no tenía: tempo, sonido, Focus, composición, Codex y actualizaciones. */
+/** Preferencias del núcleo que Next no tenía: tempo, sonido, Focus, composición y actualizaciones. El tema vive en las tarjetas de Preferencias. */
 export function RealPreferencias() {
   const tempos: [TempoPref, string][] = [['auto', 'Auto'], ['ceremonial', 'Ceremonial'], ['instrumental', 'Instrumental']];
   return (
     <div class="set-rows">
-      <div class="set-row"><div><b>Tema Codex</b><span>Negro AMOLED para pantallas OLED</span></div><span class="grow" /><label class="toggle"><input type="checkbox" checked={appState.theme === 'amoled'} onChange={e => appActions.setTheme(e.currentTarget.checked ? 'amoled' : 'dark')} /><i /></label></div>
       <div class="set-row"><div><b>Calma</b><span>Reduce movimiento en todo el núcleo</span></div><span class="grow" /><label class="toggle"><input type="checkbox" checked={appState.calma} onChange={e => appActions.setCalma(e.currentTarget.checked)} /><i /></label></div>
       <div class="set-row"><div><b>Sonido táctil</b><span>Clics y avisos sonoros</span></div><span class="grow" /><label class="toggle"><input type="checkbox" checked={appState.soundEnabled} onChange={e => appActions.setSoundEnabled(e.currentTarget.checked)} /><i /></label></div>
       <div class="set-row"><div><b>Tempo</b><span>Ritmo de las animaciones</span></div><span class="grow" />

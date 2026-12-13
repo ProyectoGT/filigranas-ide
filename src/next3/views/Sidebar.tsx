@@ -2,7 +2,7 @@
 // Redimensionable (arrastrando el borde) y plegable (⌘\).
 import { For, Show, createMemo, createSignal } from 'solid-js';
 import type { App } from '../store';
-import type { Session } from '../types';
+import { nextTheme, themeLabel, type Session } from '../types';
 import { Glyph } from '../ui/Glyph';
 import { CIcon } from '../ui/Icon';
 import { restaurarSesion } from '../data/triage';
@@ -167,7 +167,7 @@ export function Sidebar(p: { app: App }) {
 
       <div class="side-foot">
         <button class="nav-item" classList={{ on: a.tool() === 'ajustes' && !a.home() }} onClick={() => a.openTool('ajustes')}><CIcon name="ajustes" size={15} /><span>Ajustes</span></button>
-        <button class="mini" title={a.theme() === 'claro' ? 'Tema oscuro' : 'Tema claro'} onClick={() => a.setTheme(a.theme() === 'claro' ? 'noche' : 'claro')}><span class="theme-dot" /></button>
+        <button class="mini" title={'Tema: ' + themeLabel(a.theme()) + ' → ' + themeLabel(nextTheme(a.theme()))} aria-label={'Cambiar tema a ' + themeLabel(nextTheme(a.theme()))} onClick={() => a.setTheme(nextTheme(a.theme()))}><span class="theme-dot" /></button>
       </div>
       <div class="side-grip" onPointerDown={e => {
         const x0 = e.clientX, w0 = a.sideW(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);

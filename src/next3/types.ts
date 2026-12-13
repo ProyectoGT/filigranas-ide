@@ -1,6 +1,24 @@
 // Contrato de datos de Filigranas Next. La presentación sólo conoce estos tipos.
 
-export type ThemeId = 'claro' | 'noche';
+export type ThemeId = 'claro' | 'noche' | 'negro';
+/** Tarjetas de Ajustes, paleta y ciclo de la barra lateral: los tres temas obligatorios de UX-34. */
+export const THEMES: readonly (readonly [ThemeId, string, string])[] = [
+  ['claro', 'Claro', 'Papel a la luz de la ventana'],
+  ['noche', 'Noche', 'Grafito con lámpara cálida'],
+  ['negro', 'Negro intenso', 'Negro neutro para pantallas OLED'],
+];
+export const themeLabel = (t: ThemeId) => THEMES.find(([id]) => id === t)![1];
+/** Ciclo de la barra lateral: Claro → Noche → Negro intenso → Claro. */
+export const nextTheme = (t: ThemeId) => THEMES[(THEMES.findIndex(([id]) => id === t) + 1) % THEMES.length][0];
+/** Valor guardado (actual o heredado) a tema de Next; lo desconocido cae en `fallback` sin tocar lo guardado. */
+export function toThemeId(raw: unknown, fallback: ThemeId = 'claro'): ThemeId {
+  switch (raw) {
+    case 'claro': case 'light': return 'claro';
+    case 'noche': case 'dark': return 'noche';
+    case 'negro': case 'amoled': case 'codex': return 'negro';
+    default: return fallback;
+  }
+}
 export type ToolId = 'flow' | 'brain' | 'entrega' | 'studio' | 'browser' | 'contenedores' | 'terminal' | 'archivos' | 'observar' | 'ajustes';
 export type Busy = 'idle' | 'running' | 'waiting' | 'error' | 'done';
 

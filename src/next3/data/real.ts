@@ -19,7 +19,7 @@ import { chatPanes } from '../../chatPanels';
 import { unifiedDiff } from '../../unifiedDiff';
 import { insertInto, send as sendParts } from './composer';
 import type { World, LiveEvent, FiligranasBackend, LarryStatus, LarryDiff } from './backend';
-import type { Agent, Busy, Message, Note, NoteKind, Part, Project, Session, Task } from '../types';
+import { toThemeId, type Agent, type Busy, type Message, type Note, type NoteKind, type Part, type Project, type Session, type Task, type ThemeId } from '../types';
 
 const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
 
@@ -341,7 +341,7 @@ export class RealBackend implements FiligranasBackend {
   activeProject() { return appState.activeProject ?? ''; }
   setFocus(on: boolean) { appActions.holdNotices(on); }
   activeSession() { const p = chatPanes(appState.chatLayout.root); return (p.find(x => x.key === appState.chatLayout.active) ?? p[0])?.session ?? null; }
-  theme(): 'claro' | 'noche' { return appState.theme === 'light' ? 'claro' : 'noche'; }
+  theme(): ThemeId { return toThemeId(appState.theme, 'noche'); }
   async world() { return buildWorld(); }
   async messages(sid: string) { await appActions.loadSessionHistory(sid); return buildMessages(sid); }
   /** Mismo pipeline de bloques que el compositor (texto, imágenes y archivos en orden); los hilos no usan comandos de barra. */
@@ -384,6 +384,6 @@ export class RealBackend implements FiligranasBackend {
     });
     return [...h4, ...perms];
   }
-  setTheme(t: 'claro' | 'noche') { appActions.setTheme(t === 'claro' ? 'light' : 'dark'); }
+  setTheme(t: ThemeId) { appActions.setTheme(t === 'claro' ? 'light' : t === 'negro' ? 'amoled' : 'dark'); }
   subscribe(fn: (e: LiveEvent) => void) { this.subs.add(fn); return () => { this.subs.delete(fn); }; }
 }
