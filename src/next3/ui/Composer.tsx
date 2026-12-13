@@ -29,12 +29,34 @@ export function Composer(p: { app: App; compact?: boolean }) {
   const [drag, setDrag] = createSignal(false);
   const areas: HTMLTextAreaElement[] = [];
   let fileInput!: HTMLInputElement;
+  let mounted = true;
+  const blobUrls = new Set<string>();
+  const revokeBlob = (url?: string) => {
+    if (!url || !url.startsWith('blob:')) return;
+    URL.revokeObjectURL(url);
+    blobUrls.delete(url);
+  };
+  onCleanup(() => {
+    mounted = false;
+    if (a.real) {
+      const sid = a.sessionId();
+      if (sid) swapKeptParts(kept, sid, '', parts());
+    }
+    const retained = new Set<string>();
+    for (const ps of kept.values()) {
+      for (const x of ps) if (x.kind === 'file' && x.preview?.startsWith('blob:')) retained.add(x.preview);
+    }
+    for (const url of [...blobUrls]) {
+      if (!retained.has(url)) revokeBlob(url);
+    }
+  });
 
   const cur = () => { const x = parts()[active()]; return x?.kind === 'text' ? x.text : ''; };
   const setText = (i: number, text: string) => setParts(ps => ps.map((x, j) => (j === i ? { kind: 'text', text } : x)));
+  const syncDraft = () => { if (!a.real) return; const sid = a.sessionId(); if (!sid || parts().some(x => x.kind === 'file')) return; appActions.setDraft(sid, parts().map(x => (x as any).text ?? '').join(' ')); };
   const trigger = createMemo(() => { const m = /(^|\s)([@/])([^\s@/]{0,32})$/.exec(cur()); return m ? { ch: m[2], q: m[3].toLowerCase() } : null; });
-  const strip = () => setText(active(), cur().replace(/([@/])[^\s@/]{0,32}$/, ''));
-  const insertRef = (v: string) => setText(active(), cur().replace(/@[^\s@/]{0,32}$/, v + ' '));
+  const strip = () => { setText(active(), cur().replace(/([@/])[^\s@/]{0,32}$/, '')); syncDraft(); };
+  const insertRef = (v: string) => { setText(active(), cur().replace(/@[^\s@/]{0,32}$/, v + ' ')); syncDraft(); };
   const hooks: real.SlashHooks = {
     openModel: () => (document.querySelector('section.ws .sb-model') as HTMLElement | null)?.click(),
     openPerms: () => (document.querySelector('section.ws .sb-perm') as HTMLElement | null)?.click(),
@@ -53,7 +75,7 @@ export function Composer(p: { app: App; compact?: boolean }) {
         ...appState.brainEntries.slice(0, 12).map(b => ({ label: b.title, hint: 'Brain', icon: 'brain', run: () => insertRef('@BRAIN-' + b.id) })),
         ...(appState.engineeringSnapshot?.requirements ?? []).map(r => ({ label: r.title, hint: 'Spec', icon: 'flow', run: () => insertRef('@REQ-' + r.id) })),
       ].filter(i => !q || i.label.toLowerCase().includes(q)) : [
-        ...real.slashItems(sid, q, hooks).filter(c => c.ok).map(c => ({ label: c.l.slice(1), hint: c.desc, icon: 'terminal', run: () => { strip(); c.fn(); queueMicrotask(adoptDraft); } })),
+        ...real.slashItems(sid, q, hooks).filter(c => c.ok).map(c => ({ label: c.l.slice(1), hint: c.desc, icon: 'terminal', run: () => { strip(); const before = appState.drafts[sid]; c.fn(); if (appState.drafts[sid] !== before) queueMicrotask(adoptDraft); } })),
         { label: 'hilo', hint: 'Delegar lo escrito en una subsesión', icon: 'thread', run: () => { strip(); delegate(); } },
         ...TOOLS.map(([id, label, hint]) => ({ label: label.toLowerCase(), hint, icon: id, run: () => { strip(); a.openTool(id); } })),
       ].filter(i => i.label.startsWith(q));
@@ -65,6 +87,7 @@ export function Composer(p: { app: App; compact?: boolean }) {
          ...TOOLS.map(([id, label, hint]) => ({ label, hint, icon: id, run: () => { strip(); a.openTool(id); } }))];
     return l.filter(i => i.label.toLowerCase().startsWith(t.q)).slice(0, 7);
   });
+  const selIdx = () => { const n = items().length; return n ? Math.max(0, Math.min(sel(), n - 1)) : 0; };
   const empty = () => parts().every(x => x.kind === 'text' && !x.text.trim());
   const running = () => !!a.streams[a.sessionId()!] || a.session()?.state === 'running';
   const session = () => a.session();
@@ -74,20 +97,20 @@ export function Composer(p: { app: App; compact?: boolean }) {
     const title = snap.map(x => x.kind === 'text' ? x.text : '').join(' ').trim() || 'Nuevo hilo';
     if (!sid || !(await a.delegateThread(title.slice(0, 48), session()?.agent ?? 'claude', snap.filter(x => x.kind === 'file' || x.text.trim())))) return;
     kept.delete(sid); appActions.setDraft(sid, '');
-    if (a.sessionId() === sid && parts() === snap) reset();
+    if (mounted && a.sessionId() === sid && parts() === snap) reset();
   }
   const reset = () => { setParts([{ kind: 'text', text: '' }]); setActive(0); setAgent(undefined); };
   // Borrador por sesión (modo real): se guarda en el núcleo y se recupera al volver o al reiniciar.
   const adoptDraft = () => { const sid = a.sessionId(); if (!sid) return; const d = appState.drafts[sid] ?? ''; setParts([{ kind: 'text', text: d }]); setActive(0);
     // La capa editable (patches) se redibuja al enfocar el textarea nativo.
-    queueMicrotask(() => { const t = areas[0]; if (t && t.value !== d) t.value = d; if (t && (d || document.activeElement?.closest('.flowtext'))) t.focus(); }); };
+    queueMicrotask(() => { if (!mounted || a.sessionId() !== sid) return; const t = areas[0]; if (t && t.value !== d) t.value = d; if (t && (d || document.activeElement?.closest('.flowtext'))) t.focus(); }); };
   if (a.real) {
     createEffect(on(() => a.sessionId(), (sid, from) => {
       const back = sid ? swapKeptParts(kept, from, sid, parts()) : null;
       if (!back) return adoptDraft();
       setParts(back); setActive(0);
+      if (!back.some(x => x.kind === 'file')) kept.delete(sid!);
     }));
-    onCleanup(() => { const sid = a.sessionId(); if (sid) swapKeptParts(kept, sid, '', parts()); });
     // Studio y Brain insertan aquí, en el cursor, sin reemplazar el texto ni los adjuntos.
     createEffect(on(() => a.sessionId(), sid => {
       if (!sid) return;
@@ -95,43 +118,86 @@ export function Composer(p: { app: App; compact?: boolean }) {
         const ta = areas[active()], focused = !!ta && document.activeElement === ta;
         const r = insertText(parts(), active(), focused ? ta.selectionStart : null, text, sep);
         setParts(r.parts); setActive(r.index); syncDraft();
-        queueMicrotask(() => { const t = areas[r.index]; if (!t) return; fit(t); if (focused) t.setSelectionRange(r.caret, r.caret); });
+        queueMicrotask(() => { if (!mounted || a.sessionId() !== sid) return; const t = areas[r.index]; if (!t) return; fit(t); if (focused) t.setSelectionRange(r.caret, r.caret); });
       }));
     }));
   }
-  const syncDraft = () => { if (!a.real) return; const sid = a.sessionId(); if (!sid || parts().some(x => x.kind === 'file')) return; appActions.setDraft(sid, parts().map(x => (x as any).text ?? '').join(' ')); };
   const queue = () => (a.real ? appState.queuedBySession[a.sessionId()!] ?? [] : []);
   const [editing, setEditing] = createSignal<string | null>(null);
 
+  function spliceFiles(ps: readonly Part[], at: number, pos: number | null, tiles: readonly Part[]): { parts: Part[]; nextActive: number } {
+    const idx = Math.max(0, Math.min(at, ps.length - 1));
+    const c = ps[idx];
+    if (c && c.kind === 'text' && pos != null && pos < c.text.length) {
+      return {
+        parts: [...ps.slice(0, idx), { kind: 'text', text: c.text.slice(0, pos) }, ...tiles, { kind: 'text', text: c.text.slice(pos) }, ...ps.slice(idx + 1)],
+        nextActive: idx + tiles.length + 1,
+      };
+    }
+    return {
+      parts: [...ps.slice(0, idx + 1), ...tiles, { kind: 'text', text: '' }, ...ps.slice(idx + 1)],
+      nextActive: idx + tiles.length + 1,
+    };
+  }
+
   async function insertFiles(files: File[]) {
     if (!files.length) return;
+    const sid = a.sessionId();
     const at = active();
+    const ta0 = areas[at];
+    const pos0 = ta0 && ta0.selectionStart != null ? ta0.selectionStart : null;
+    const baseParts = parts();
     let ready: real.ReadyFile[] | null = null;
     if (a.real) {
-      const cur = parts().flatMap(x => (x.kind === 'file' && x.ready ? [x.ready] : []));
-      try { ready = await real.readFiles(cur, files); } catch (e) { a.toast({ tone: 'bad', title: 'Adjunto rechazado', detail: e instanceof Error ? e.message : String(e) }); return; }
+      const curFiles = baseParts.flatMap(x => (x.kind === 'file' && x.ready ? [x.ready] : []));
+      try { ready = await real.readFiles(curFiles, files); } catch (e) { if (mounted) a.toast({ tone: 'bad', title: 'Adjunto rechazado', detail: e instanceof Error ? e.message : String(e) }); return; }
     }
-    const tiles: Part[] = files.map((f, i) => ({ kind: 'file', name: f.name, size: kb(f.size), type: f.type.startsWith('image/') ? 'image' : /\.(ts|tsx|js|rs|json|log|sh|css|md)$/.test(f.name) ? 'code' : 'doc',
-      preview: ready?.[i]?.preview ?? (f.type.startsWith('image/') ? URL.createObjectURL(f) : undefined), ready: ready?.[i] }));
+    const createdBlobs: string[] = [];
+    const tiles: Part[] = files.map((f, i) => {
+      let preview = ready?.[i]?.preview;
+      if (!preview && f.type.startsWith('image/')) {
+        preview = URL.createObjectURL(f);
+        blobUrls.add(preview);
+        createdBlobs.push(preview);
+      }
+      return {
+        kind: 'file', name: f.name, size: kb(f.size),
+        type: f.type.startsWith('image/') ? 'image' : /\.(ts|tsx|js|rs|json|log|sh|css|md)$/.test(f.name) ? 'code' : 'doc',
+        preview, ready: ready?.[i],
+      };
+    });
+    if (!mounted || (a.real && a.sessionId() !== sid)) {
+      if (a.real && sid) {
+        const existing = kept.get(sid) ?? baseParts;
+        kept.set(sid, spliceFiles(existing, at, pos0, tiles).parts);
+      } else {
+        for (const url of createdBlobs) revokeBlob(url);
+      }
+      return;
+    }
+    const ta = areas[at], pos = ta && ta.selectionStart != null ? ta.selectionStart : pos0;
+    let nextActive = at + tiles.length + 1;
     setParts(ps => {
       // parte el texto en la posición del cursor: el adjunto queda justo donde se puso
-      const ta = areas[at], pos = ta && ta.selectionStart != null ? ta.selectionStart : null, cur = ps[at];
-      if (cur && cur.kind === 'text' && pos != null && pos < cur.text.length)
-        return [...ps.slice(0, at), { kind: 'text', text: cur.text.slice(0, pos) }, ...tiles, { kind: 'text', text: cur.text.slice(pos) }, ...ps.slice(at + 1)];
-      return [...ps.slice(0, at + 1), ...tiles, { kind: 'text', text: '' }, ...ps.slice(at + 1)];
+      const res = spliceFiles(ps, at, pos, tiles);
+      nextActive = res.nextActive;
+      return res.parts;
     });
-    setActive(at + tiles.length + 1);
-    queueMicrotask(() => { const q = areas[at + tiles.length + 1]; if (q) { q.focus(); q.setSelectionRange(0, 0); } });
+    setActive(nextActive);
+    queueMicrotask(() => { if (!mounted || (a.real && a.sessionId() !== sid)) return; const q = areas[nextActive]; if (q) { q.focus(); q.setSelectionRange(0, 0); } });
   }
   function remove(i: number) {
+    const target = parts()[i];
+    if (target?.kind === 'file') revokeBlob(target.preview);
     setParts(ps => {
       const n = ps.filter((_, j) => j !== i);
       // une los dos textos que quedan contiguos
       const out: Part[] = [];
       for (const x of n) { const last = out[out.length - 1]; if (x.kind === 'text' && last?.kind === 'text') out[out.length - 1] = { kind: 'text', text: [last.text, x.text].filter(Boolean).join(' ') }; else out.push(x); }
-      return out;
+      return out.length ? out : [{ kind: 'text', text: '' }];
     });
     setActive(0);
+    syncDraft();
   }
   const [busy, setBusy] = createSignal(false);
   async function submit() {
@@ -149,23 +215,43 @@ export function Composer(p: { app: App; compact?: boolean }) {
         sid = made.sid; ok = made.ready;
       }
       ok = ok && await real.send(sid, saved.map(x => (x.kind === 'text' ? x : { kind: 'file' as const, name: x.name, ready: x.ready })), hooks);
-      if (!ok && a.sessionId() === sid) setParts(saved);
-      if (ok) { kept.delete(sid); adoptDraft(); queueMicrotask(() => { areas[0].style.height = 'auto'; areas[0].focus(); }); }
+      if (!ok) {
+        if (mounted && a.sessionId() === sid) {
+          setParts(saved);
+        } else if (sid) {
+          kept.set(sid, saved);
+          if (!saved.some(x => x.kind === 'file')) {
+            appActions.setDraft(sid, saved.map(x => (x.kind === 'text' ? x.text : '')).join(' '));
+          }
+        }
+        return;
+      }
+      kept.delete(sid);
+      if (mounted && a.sessionId() === sid) {
+        adoptDraft();
+        queueMicrotask(() => {
+          if (!mounted || a.sessionId() !== sid) return;
+          const t = areas[0];
+          if (t) { t.style.height = 'auto'; t.focus(); }
+        });
+      }
       return;
     }
     const clean = parts().filter(x => x.kind === 'file' || x.text.trim());
+    for (const x of clean) if (x.kind === 'file' && x.preview) blobUrls.delete(x.preview);
     a.send(clean, agent());
     setParts([{ kind: 'text', text: '' }]); setActive(0); setAgent(undefined);
-    queueMicrotask(() => { areas[0].style.height = 'auto'; areas[0].focus(); });
+    queueMicrotask(() => { if (!mounted) return; const t = areas[0]; if (t) { t.style.height = 'auto'; t.focus(); } });
   }
   const fit = (el: HTMLTextAreaElement) => { el.style.height = 'auto'; el.style.height = Math.min(el.scrollHeight, 200) + 'px'; };
   function key(e: KeyboardEvent, i: number) {
     const l = items();
     if (l.length) {
+      const idx = Math.max(0, Math.min(sel(), l.length - 1));
       if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setDismissed(cur()); return; }
-      if (e.key === 'ArrowDown') { e.preventDefault(); setSel((sel() + 1) % l.length); return; }
-      if (e.key === 'ArrowUp') { e.preventDefault(); setSel((sel() - 1 + l.length) % l.length); return; }
-      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); l[sel()].run(); setSel(0); return; }
+      if (e.key === 'ArrowDown') { e.preventDefault(); setSel((idx + 1) % l.length); return; }
+      if (e.key === 'ArrowUp') { e.preventDefault(); setSel((idx - 1 + l.length) % l.length); return; }
+      if (e.key === 'Enter' || e.key === 'Tab') { e.preventDefault(); l[idx]?.run(); setSel(0); return; }
     }
     const ta = e.currentTarget as HTMLTextAreaElement;
     if (e.key === 'Backspace' && ta.selectionStart === 0 && ta.selectionEnd === 0) {
@@ -182,7 +268,7 @@ export function Composer(p: { app: App; compact?: boolean }) {
       <Show when={items().length}>
         <ul class="suggest" role="listbox">
           <For each={items()}>{(it, i) => (
-            <li role="option" aria-selected={i() === sel()} classList={{ on: i() === sel() }} onMouseEnter={() => setSel(i())} onMouseDown={e => { e.preventDefault(); it.run(); }}>
+            <li role="option" aria-selected={i() === selIdx()} classList={{ on: i() === selIdx() }} onMouseEnter={() => setSel(i())} onMouseDown={e => { e.preventDefault(); it.run(); setSel(0); }}>
               <CIcon name={it.icon === 'equipo' ? 'observar' : it.icon} size={15} /><span>{it.label}</span><em>{it.hint}</em>
             </li>)}</For>
         </ul>
