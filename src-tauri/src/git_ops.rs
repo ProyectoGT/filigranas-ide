@@ -402,6 +402,9 @@ fn commit_detail(project: &str, hash: &str) -> Result<CommitDetail, String> {
 /// proyecto registrado. La ruta pasa por la misma frontera que el resto de
 /// comandos de git (`workspace::project_path`): un destino fuera de la
 /// carpeta de proyectos se rechaza en lugar de leerse (RF-29 / CA-08).
+/// El comando resuelve la frontera sin retener el mutex de SQLite; esta forma
+/// con conexión explícita queda para las pruebas de la frontera.
+#[cfg(test)]
 pub(crate) fn commit_detail_of(conn: &rusqlite::Connection, project: &str, hash: &str) -> Result<CommitDetail, String> {
     let resolved = crate::workspace::project_path(conn, project)?;
     commit_detail(&resolved, hash)
@@ -411,8 +414,13 @@ pub(crate) fn commit_detail_of(conn: &rusqlite::Connection, project: &str, hash:
 pub async fn git_commit_detail(app: AppHandle, project: String, hash: String) -> Result<CommitDetail, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(|e| err(e.to_string()))?;
-        commit_detail_of(&conn, &project, &hash)
+        // La frontera se resuelve bajo el mutex; los tres `git show` del
+        // detalle corren después sin retener SQLite (H1 / HALL-029).
+        let resolved = {
+            let conn = state.db.lock().map_err(|e| err(e.to_string()))?;
+            crate::workspace::project_path(&conn, &project)?
+        };
+        commit_detail(&resolved, &hash)
     })
     .await
     .map_err(|e| e.to_string())?
