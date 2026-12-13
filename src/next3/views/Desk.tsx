@@ -19,6 +19,9 @@ import { foreignDialogOwnsKeys } from '../../shortcutScope';
 import { CloseGuard, WindowControls, combo } from '../ui/WindowChrome';
 import { QuickRun } from '../ui/QuickRun';
 import { agruparAvisos, etiquetaContador } from '../../notificaciones';
+import { clampWorkspaceWidth } from '../../chatPanels';
+import { TOOL_SPLIT_KEY, readToolWidth } from '../data/chatSplits';
+import '../ui/SplitWorkspace.css';
 
 export const TOOLS: { id: ToolId; label: string }[] = [
   { id: 'flow', label: 'Flow' }, { id: 'brain', label: 'Brain' }, { id: 'studio', label: 'Studio' }, { id: 'browser', label: 'Browser' },
@@ -60,11 +63,37 @@ export function Desk(p: { app: App }) {
   createEffect(() => { const x = t(); if (x) lastTool = x; });
   const mounted = (id: ToolId) => { if (t() === id && !visited().has(id)) queueMicrotask(() => setVisited(new Set([...visited(), id]))); return visited().has(id) || t() === id; };
   // Ajustes ocupa el área central y Terminal va abajo: ninguna de las dos parte la conversación.
-  const layout = () => (a.focus() ? 'focus' : a.home() ? 'at-home' : !t() ? 'solo' : t() === 'terminal' ? 'bottom' : t() === 'ajustes' ? 'settings' : a.expanded() ? 'wide' : 'pair');
+  // UX-39: ya no hay modo de herramienta ampliada; abrir una herramienta nunca oculta la conversación.
+  const layout = () => (a.focus() ? 'focus' : a.home() ? 'at-home' : !t() ? 'solo' : t() === 'terminal' ? 'bottom' : t() === 'ajustes' ? 'settings' : 'pair');
+  // Compatibilidad: un estado antiguo con `expanded` se reabre en 'pair' sin tocar herramienta, pestaña ni conversación.
+  createEffect(() => { if (a.expanded()) a.setExpanded(false); });
+  const readWidth = () => { try { return readToolWidth(localStorage.getItem(TOOL_SPLIT_KEY)); } catch { return null; } };
+  const [wsW, setWsW] = createSignal<number | null>(readWidth());
+  const [resizing, setResizing] = createSignal(false);
+  let center!: HTMLElement;
+  // Espacio que reparten chat y herramienta (sin márgenes ni separación de la zona central).
+  const centerWidth = () => { const w = (sel: string) => center?.querySelector<HTMLElement>(sel)?.getBoundingClientRect().width ?? 0; return w('.ws-slot') + w('.sheet-slot') || innerWidth; };
+  const saveWidth = (w: number) => { try { localStorage.setItem(TOOL_SPLIT_KEY, String(w)); } catch { /* sin almacenamiento: el ancho vive en memoria */ } };
+  const setWidth = (w: number, save: boolean) => { const v = clampWorkspaceWidth(w, centerWidth()); setWsW(v); if (save) saveWidth(v); };
+  const dragGutter = (e: PointerEvent) => {
+    e.preventDefault();
+    const slot = center.querySelector<HTMLElement>('.ws-slot');
+    const left = slot?.getBoundingClientRect().left ?? center.getBoundingClientRect().left;
+    const move = (ev: PointerEvent) => setWidth(ev.clientX - left, false);
+    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); setResizing(false); if (wsW()) saveWidth(wsW()!); };
+    setResizing(true);
+    addEventListener('pointermove', move); addEventListener('pointerup', up);
+  };
+  const gutterKey = (e: KeyboardEvent) => {
+    const d = e.key === 'ArrowLeft' ? -24 : e.key === 'ArrowRight' ? 24 : 0;
+    if (!d) return;
+    e.preventDefault();
+    setWidth((wsW() ?? center.querySelector<HTMLElement>('.ws-slot')?.getBoundingClientRect().width ?? 380) + d, true);
+  };
   createEffect(() => { const on = layout() === 'bottom'; document.documentElement.classList.toggle('term-bottom', on); document.documentElement.classList.toggle('ws-free', on); });
   let lastPanel: ToolId = 'flow';
   createEffect(() => { const x = t(); if (x && x !== 'terminal' && x !== 'ajustes') lastPanel = x; });
-  const panelOpen = () => layout() === 'pair' || layout() === 'wide';
+  const panelOpen = () => layout() === 'pair';
   const pending = () => a.w.tasks.some(x => x.state === 'blocked' || x.state === 'waiting');
   // El panel de contexto vive en la capa de parches; su botón original sigue en la cabecera.
   const toggleContext = () => (document.querySelector('section.ws .hcol [data-h=close]') ?? document.querySelector('section.ws .ws-head .ghost.sm[title="Contexto de la sesión"]') as HTMLElement | null as any)?.click();
@@ -93,7 +122,7 @@ export function Desk(p: { app: App }) {
   });
 
   return (
-    <div class={'desk ' + layout()} classList={{ 'side-closed': !a.sideOpen() }} style={{ '--side': a.sideW() + 'px' }}>
+    <div class={'desk ' + layout()} classList={{ 'side-closed': !a.sideOpen(), 'ws-sized': wsW() !== null, 'tool-resizing': resizing() }} style={{ '--side': a.sideW() + 'px', ...(wsW() !== null ? { '--ws-w': wsW() + 'px' } : {}) }}>
       <div class="ambient" aria-hidden="true"><i class="light" /></div>
       <div class="drag-strip" data-tauri-drag-region />
       <header class="top">
@@ -110,9 +139,13 @@ export function Desk(p: { app: App }) {
 
       <div class="zones">
         <Show when={a.sideOpen() && !a.focus()}><div class="side-wrap" onClick={e => { if (narrow() && (e.target as HTMLElement).closest('.srow-main, .nav-item, .prow-main')) a.setSideOpen(false); }}><Sidebar app={a} /></div></Show>
-        <main class="center">
+        <main class="center" ref={center}>
           <Show when={a.home()}><div class="home-slot"><Home app={a} /></div></Show>
-          <div class="ws-slot" classList={{ gone: a.home() || layout() === 'wide' || layout() === 'settings' }}><Workspace app={a} compact={layout() === 'pair'} /></div>
+          <div class="ws-slot" classList={{ gone: a.home() || layout() === 'settings' }}><Workspace app={a} compact={layout() === 'pair'} /></div>
+          <Show when={layout() === 'pair'}>
+            <div class="tool-gutter" role="separator" tabindex="0" aria-orientation="vertical" aria-label="Redimensionar conversación y herramienta"
+              aria-valuenow={wsW() ?? undefined} onPointerDown={dragGutter} onKeyDown={gutterKey} onDblClick={() => { setWsW(null); try { localStorage.removeItem(TOOL_SPLIT_KEY); } catch { /* nada que borrar */ } }} />
+          </Show>
           <div class="sheet-slot" classList={{ gone: !t() }}>
             <For each={ALL}>{tool => (
               <Show when={mounted(tool.id)}>
@@ -123,7 +156,6 @@ export function Desk(p: { app: App }) {
                         <Show when={x.id !== 'terminal'}><button role="tab" aria-selected={t() === x.id} classList={{ on: t() === x.id }} title={x.label + '  ' + combo(String(i() + 1))} aria-label={x.label} onClick={() => { if (t() !== x.id) a.openTool(x.id); }}><CIcon name={x.id} size={16} /><Show when={t() === x.id}><span>{x.label}</span></Show><Show when={x.id === 'flow' && pending()}><i class="rail-dot" /></Show></button></Show>)}</For></div>
                     </Show>
                     <span class="grow" data-tauri-drag-region />
-                    <Show when={tool.id !== 'ajustes' && tool.id !== 'terminal'}><button class="ghost sm" title={a.expanded() ? 'Volver a la conversación' : 'Ampliar'} onClick={() => a.setExpanded(!a.expanded())}><Icon name={a.expanded() ? 'chat' : 'expand'} size={14} /></button></Show>
                     <button class="ghost sm" title="Cerrar  Esc" onClick={() => a.openTool(null)}><Icon name="close" size={14} /></button>
                   </header>
                   <div class="sheet-body">{VIEWS[tool.id]({ app: a })}</div>

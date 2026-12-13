@@ -1,0 +1,55 @@
+/* RF-08 · paneles de chat sobre sesiones canónicas y UX-39 · divisor chat/herramienta.
+   Archivo propio: no modifica styles.css. */
+
+/* Controles discretos del panel único: aparecen al pasar por la conversación o con el teclado. */
+.reading.cs-host > .cs-tools { position: absolute; top: 6px; right: 10px; z-index: 4; opacity: 0; transition: opacity var(--q, 140ms); }
+.reading.cs-host:hover > .cs-tools, .reading.cs-host > .cs-tools:focus-within { opacity: 1; }
+.cs-tools { display: flex; align-items: center; gap: 2px; }
+.cs-btn { display: grid; place-items: center; width: 26px; height: 26px; border-radius: 6px; color: var(--ink3); background: var(--paper); font-size: 15px; line-height: 1; }
+.cs-btn:hover { color: var(--ink); background: var(--tint); }
+.cs-btn:focus-visible, .cs-gutter:focus-visible { outline: 2px solid var(--accent, #4a7); outline-offset: -2px; }
+.cs-ico { display: block; width: 13px; height: 11px; border: 1.4px solid currentColor; border-radius: 2px; position: relative; }
+.cs-ico::after { content: ''; position: absolute; background: currentColor; }
+.cs-ico-row::after { left: 50%; top: 0; bottom: 0; width: 1.4px; transform: translateX(-50%); }
+.cs-ico-column::after { top: 50%; left: 0; right: 0; height: 1.4px; transform: translateY(-50%); }
+
+/* Árbol de paneles. El panel de Contexto e Hilos (capa de parches) reserva su columna igual que con un solo chat. */
+.cs-root { flex: 1; display: flex; min-width: 0; min-height: 0; padding: 4px; gap: 0; }
+.ws:has(.hcol) .ws-main > .cs-root { margin-right: 300px; }
+.cs-root > .cs-node { flex: 1 1 auto; }
+.cs-node { display: flex; min-width: 0; min-height: 0; }
+.cs-split { flex-direction: row; }
+.cs-split[data-dir='column'] { flex-direction: column; }
+.cs-split > .cs-node:first-child { flex: 0 0 calc(var(--cs-r, 50%) - 3px); }
+.cs-split > .cs-node:last-child { flex: 1 1 0; }
+.cs-gutter { flex: none; width: 6px; cursor: col-resize; position: relative; touch-action: none; }
+.cs-split[data-dir='column'] > .cs-gutter { width: auto; height: 6px; cursor: row-resize; }
+.cs-gutter::after { content: ''; position: absolute; inset: 0 2px; border-radius: 2px; background: var(--line); transition: background var(--q, 140ms); }
+.cs-split[data-dir='column'] > .cs-gutter::after { inset: 2px 0; }
+.cs-gutter:hover::after, .cs-dragging > .cs-gutter::after { background: var(--ink3); }
+.cs-dragging { user-select: none; }
+
+.cs-pane { flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--paper); }
+.cs-pane.active { border-color: var(--ink3); }
+.cs-pane > .reading { flex: 1; }
+.cs-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 4px 0 6px; border-bottom: 1px solid var(--line); }
+.cs-pane:not(.active) .cs-bar { color: var(--ink3); }
+.cs-pick { min-width: 0; max-width: 70%; height: 24px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: 500 12px/1 'Geist', sans-serif; text-overflow: ellipsis; }
+.cs-pick:hover { background: var(--tint); }
+.cs-passive .column { padding-top: 8px; }
+.cs-empty { display: grid; place-items: center; color: var(--ink3); font-size: 12.5px; }
+
+/* UX-39: divisor arrastrable entre la conversación y la herramienta (sin modo ampliado). */
+.tool-gutter { display: none; }
+.desk.pair .tool-gutter { display: block; flex: none; width: 0; margin: 0 -4px; position: relative; z-index: 5; }
+.desk.pair .tool-gutter::before { content: ''; position: absolute; top: 0; bottom: 0; left: -6px; width: 12px; cursor: col-resize; touch-action: none; }
+.desk.pair .tool-gutter::after { content: ''; position: absolute; top: 50%; left: -2px; width: 4px; height: 36px; margin-top: -18px; border-radius: 2px; background: var(--line); opacity: 0; transition: opacity var(--q, 140ms); }
+.desk.pair .tool-gutter:hover::after, .desk.pair .tool-gutter:focus-visible::after, .desk.tool-resizing .tool-gutter::after { opacity: 1; background: var(--ink3); }
+.desk.tool-resizing { user-select: none; cursor: col-resize; }
+.desk.tool-resizing .ws-slot { transition: none; }
+@media (min-width: 861px) {
+  .desk.pair.ws-sized .ws-slot { flex: 0 0 var(--ws-w, 380px); max-width: calc(100% - 368px); }
+}
+@media (max-width: 860px) {
+  .desk.pair .tool-gutter { display: none; }
+}
