@@ -1,15 +1,16 @@
 {
   "schema": 1,
-  "revision": 2,
+  "revision": 3,
   "title": "Estado de requisitos v4.1 — evidencia local",
-  "generated_at": "2026-12-12T22:36:00Z",
+  "generated_at": "2026-12-13T03:38:53Z",
   "base": {
     "repository": "ProyectoGT/filigranas-ide",
     "remote": "https://github.com/BilalGates/filigranas-ide.git",
     "branch": "main",
-    "sha": "8026266a245525735a9291bdc6c6935be668f342",
-    "merge_pr": 198,
-    "worktree_branch": "sesion/v41-evidencia"
+    "sha": "c7d4b422221cf2a0e1cef65eb36e26d0917b0dea",
+    "merge_pr": 220,
+    "worktree_branch": "sesion/v41-evidencia-c7d4b42",
+    "previous_sha": "8026266a245525735a9291bdc6c6935be668f342"
   },
   "contract": {
     "requirements": "/Users/bilalwriach/Desktop/FILIGRANAS_REQUISITOS_FASE_FINAL_v4.1.md",
@@ -19,7 +20,8 @@
     "provider": "opencode",
     "id": "deepseek-v4.1-flash-free",
     "variant": "max",
-    "effective_name": "OpenCode API / DeepSeek V4.1 Flash Free (Max)"
+    "effective_name": "OpenCode API / DeepSeek V4.1 Flash Free (Max)",
+    "receipt": "Confirmado desde el recibo del despacho: opencode/deepseek-v4.1-flash-free#max"
   },
   "environment": {
     "os": "macOS 27.2.1 (26B131)",
@@ -33,27 +35,34 @@
     {
       "command": "pnpm install --frozen-lockfile",
       "exit": 0,
-      "observed": "Already up to date; lockfile sin cambios; 56 ms."
+      "observed": "Already up to date; lockfile sin cambios; 69 ms.",
+      "executed_here": true
     },
     {
       "command": "pnpm build",
       "exit": 0,
-      "observed": "tsc --noEmit + vite build; 1,92 s; aviso INEFFECTIVE_DYNAMIC_IMPORT de @tauri-apps/api/event.js; se emite dist/assets/mock-CoQVo7mN.js (2.044,64 kB)."
+      "observed": "tsc --noEmit + vite build; 3,36 s; aviso INEFFECTIVE_DYNAMIC_IMPORT de @tauri-apps/api/event.js; dist 15.510.658 bytes / 104 archivos; sin mock-*.js ni mocks-*.js.",
+      "executed_here": true
     },
     {
       "command": "pnpm test",
       "exit": 0,
-      "observed": "226 tests: 225 pass, 0 fail, 1 skipped, 12,37 s. El único skip es tests/browserQaRuntime.test.ts:38, condicionado a FILIGRANAS_REAL_BROWSER_QA=1."
+      "observed": "Segunda ejecución: 279 tests, 278 pass, 0 fail, 1 skipped (browserQaRuntime opt-in), 27,9 s. Primera ejecución: 277 pass, 1 fail por timeout de quickRunCabecera bajo carga; aislado 1/1.",
+      "executed_here": true
     },
     {
       "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml",
       "exit": 0,
-      "observed": "649 passed, 0 failed, 33 ignored, 94,62 s. Los ignorados requieren sandbox real, agy autenticado, Chromium/HTTPS público, base real o release publicado."
+      "observed": "Citado, no re-ejecutado aquí: 683 pass / 34 ignored (#219), 673/33 (#215), 657/33 (#205); 18 pruebas nuevas en #220. La reserva de este encargo prohíbe compilar Rust.",
+      "executed_here": false,
+      "source": "docs/validacion-v41/persistencia.md, contexto-ahorro.md, opencode-acp.md, autonomia-cola.md"
     },
     {
       "command": "cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings",
       "exit": 0,
-      "observed": "Finished dev profile en 29,91 s sin warnings."
+      "observed": "Citado sin avisos en #199, #205, #211, #215, #219 y #220; no re-ejecutado aquí.",
+      "executed_here": false,
+      "source": "docs/validacion-v41/*.md"
     }
   ],
   "state_definitions": {
@@ -63,21 +72,169 @@
     "no-verificado": "No se reunió evidencia local suficiente en esta sesión. No equivale a demostrar ausencia."
   },
   "coordination": {
-    "baseline_note": "La base es main@8026266. Las PR #199..#202 están abiertas y no integradas; no forman parte de esta base.",
-    "open_prs_not_in_baseline": [
-      {"pr": 199, "scope": "RF-06 TypeSafe", "head": "f6946a2cc929e0cacbb2b055bd3d631bcaec68a4", "ci": "pendiente", "reading": "revisado; no integrado"},
-      {"pr": 200, "scope": "RF-12 Brain", "head": "cb1268b23f91c02d63ec0425b5c3cc0542b39d84", "ci": "pendiente", "reading": "prueba real del componente en Chromium con IPC controlado; no integrado"},
-      {"pr": 201, "scope": "RF-17 Editor", "head": "92ae4d54af9addfdbd664d7f99bed0b9297df08f", "ci": "pendiente", "reading": "correcciones adicionales en curso; verde solo del SHA previo; no integrado"},
-      {"pr": 202, "scope": "RF-15 servicios", "head": "1fa9837704369efa5ffad17847f67d4e55d2a361", "ci": "pendiente", "reading": "valida servicios reales Unix, no Quick Run completo; no integrado"}
+    "baseline_note": "La base es main@c7d4b42 (merge de #220). Las 22 PRs #199..#220 están integradas; no quedan PRs abiertas de esta tanda. CI 3/3 verde por PR según coordinación; esta hoja no vuelve a consultar CI.",
+    "integrated_prs": [
+      {
+        "pr": 199,
+        "scope": "RF-06 TypeSafe",
+        "merge": "b3be12246ed69a893ad5197ad8bf5ae07992a047",
+        "evidence": "docs/validacion-v41/typesafe.md"
+      },
+      {
+        "pr": 200,
+        "scope": "RF-12 Brain",
+        "merge": "da842f73a40857d03e96a100db69b4d7bc48ac2a",
+        "evidence": "docs/validacion-v41/brain.md"
+      },
+      {
+        "pr": 201,
+        "scope": "RF-17 Editor",
+        "merge": "390cf6df9aa6ed71b5ec36dbb80911d8796fcbd3",
+        "evidence": "docs/validacion-v41/editor.md"
+      },
+      {
+        "pr": 202,
+        "scope": "RF-15 servicios",
+        "merge": "e4bb21214d20ba060c4cfd9fc8b3990e525e2e58",
+        "evidence": "docs/validacion-v41/servicios.md"
+      },
+      {
+        "pr": 203,
+        "scope": "Evidencia previa (base 8026266)",
+        "merge": "8b738c6f23e0971125e0c9b1d1c4d14b680bf663",
+        "evidence": "docs/validacion-v41/estado-requisitos.md anterior"
+      },
+      {
+        "pr": 204,
+        "scope": "RF-10/UX-35 Pulso",
+        "merge": "f90e25ce5a1c1ca7459f9559dfe4f6846d7e19a8",
+        "evidence": "docs/validacion-v41/pulso.md"
+      },
+      {
+        "pr": 205,
+        "scope": "RF-04 OpenCode ACP",
+        "merge": "eda9988340f1b3a2363655e7fb9a400a4b90a4db",
+        "evidence": "docs/validacion-v41/opencode-acp.md"
+      },
+      {
+        "pr": 206,
+        "scope": "RF-03/26 contexto real",
+        "merge": "7106a3b6000c2e58db1562947a37d162635c3a81",
+        "evidence": "docs/validacion-v41/contexto-real.md"
+      },
+      {
+        "pr": 207,
+        "scope": "RF-15 Quick Run",
+        "merge": "e72a3264527a5681617568cbd53166739f6c44dc",
+        "evidence": "docs/validacion-v41/quick-run.md"
+      },
+      {
+        "pr": 208,
+        "scope": "CA-12 mock fuera de producción",
+        "merge": "1570df25f23e97e91bf57c63dfde848c03f361b5",
+        "evidence": "docs/validacion-v41/mock-produccion.md"
+      },
+      {
+        "pr": 209,
+        "scope": "RF-13 Studio identidad",
+        "merge": "da799491aa9f55cce760d4b031663b3b5afc9ae9",
+        "evidence": "docs/validacion-v41/studio-identidad.md"
+      },
+      {
+        "pr": 210,
+        "scope": "CA-01 arnés CI Brain",
+        "merge": "f70e954744029cf7d6c451841893c5f4a4035234",
+        "evidence": "docs/validacion-v41/ci-brain.md"
+      },
+      {
+        "pr": 211,
+        "scope": "LAR-07 lectura de issues",
+        "merge": "ddec5e15e4f45e7ba86d2cedc1efb9a29ed97240",
+        "evidence": "docs/validacion-v41/issues-lectura.md"
+      },
+      {
+        "pr": 212,
+        "scope": "RF-04 OpenCode UI",
+        "merge": "36ce5befb6799d9f5e9ac0a2cae48421bd1e9545",
+        "evidence": "docs/validacion-v41/opencode-ui.md"
+      },
+      {
+        "pr": 213,
+        "scope": "RF-16 terminal protocolos",
+        "merge": "832adfd81b007d5d506e4c94aa8751f04eab7b31",
+        "evidence": "docs/validacion-v41/terminal-protocolos.md"
+      },
+      {
+        "pr": 214,
+        "scope": "RF-01 Inicio Kanban",
+        "merge": "dcb68279fb15cbab63f43e2e838ba40323ac780f",
+        "evidence": "docs/validacion-v41/inicio-kanban.md"
+      },
+      {
+        "pr": 215,
+        "scope": "RF-07 contexto/ahorro",
+        "merge": "d728bd61749463b3a9b1e47157f77198d3231023",
+        "evidence": "docs/validacion-v41/contexto-ahorro.md"
+      },
+      {
+        "pr": 216,
+        "scope": "RF-09 Hilos+Flow",
+        "merge": "ddfb1083aef5cafa9fa87ed66658974c1f147d6c",
+        "evidence": "docs/validacion-v41/hilos-flow.md"
+      },
+      {
+        "pr": 217,
+        "scope": "RF-14 Browser QA",
+        "merge": "a653141e3ea9f29312108d988fc0518ad85a65d2",
+        "evidence": "docs/validacion-v41/browser-qa.md"
+      },
+      {
+        "pr": 218,
+        "scope": "CA-10 rendimiento",
+        "merge": "44e4d18b4ce9fd25646607281633b261243dae55",
+        "evidence": "docs/validacion-v41/rendimiento.md"
+      },
+      {
+        "pr": 219,
+        "scope": "RF-28 persistencia",
+        "merge": "2be9f2492a600062bc141b0af2cffdd73213b1f9",
+        "evidence": "docs/validacion-v41/persistencia.md"
+      },
+      {
+        "pr": 220,
+        "scope": "RF-24/B-05/B-06 autonomía y cola",
+        "merge": "c7d4b422221cf2a0e1cef65eb36e26d0917b0dea",
+        "evidence": "docs/validacion-v41/autonomia-cola.md"
+      }
     ],
+    "in_progress": [
+      "RF-23 Cuentas",
+      "UX-34 negro intenso",
+      "UX-39/RF-08 splits",
+      "RF-21 contenedores"
+    ],
+    "open_prs_not_in_baseline": [],
     "assignments": {
-      "RF-10": "Pulso asignado a Neon; no duplicar",
-      "RF-15": "runtime de servicios terminado en #202; Quick Run completo sigue pendiente",
-      "RF-04": "OpenCode ACP asignado a Opus; no duplicar"
+      "RF-23": "Cuentas en curso; no duplicar",
+      "UX-34": "negro intenso en curso; no duplicar",
+      "UX-39/RF-08": "splits en curso; no duplicar",
+      "RF-21": "contenedores en curso; no duplicar"
     },
-    "macos_traffic_light": "La norma obligatoria del semáforo macOS (48 pt de cabecera, trafficLightPosition 16/16 y 23 pt entre centros) prevalece sobre la referencia visual ajustable de 38 px. No se declara incumplimiento sin separar plataformas.",
-    "commit_authorship": "Decisión operativa vigente (2026-12-12): los commits del equipo usan solo la cuenta del usuario, sin Co-authored-by. Se anota como práctica actual; no se infiere que haya cambiado el requisito de producto LAR-CA.",
-    "github_scope": "No se validó el recorrido de GitHub dentro de la app. Esta entrega sí creó la PR #203 usando gh por CLI."
+    "macos_traffic_light": "La norma obligatoria del semáforo macOS (48 pt de cabecera, trafficLightPosition 16/16 y 23 pt entre centros) prevalece sobre la referencia visual ajustable de 38 px. La cabecera de Quick Run se midió a 48 pt en 6 anchos de Chromium; no se declara cumplimiento nativo sin ventana Tauri.",
+    "commit_authorship": "Decisión operativa vigente: los commits del equipo usan solo la cuenta del usuario, sin Co-authored-by. Se anota como práctica actual; no se infiere que haya cambiado el requisito de producto LAR-CA.",
+    "github_scope": "No se validó el recorrido de GitHub dentro de la app. Esta entrega crea la PR de documentación con gh por CLI; no fusiona, no publica release y no cierra issues.",
+    "decisions_open": [
+      "DEC-01",
+      "DEC-02",
+      "DEC-03",
+      "DEC-04",
+      "DEC-05",
+      "DEC-06",
+      "DEC-07",
+      "DEC-08",
+      "DEC-09",
+      "DEC-10"
+    ]
   },
   "summary": {
     "total_rows": 78,
@@ -87,25 +244,70 @@
     "accepted_rows": 0,
     "accepted_rows_total": 78,
     "groups": {
-      "RF": {"total": 30, "verificado": 0, "implementado": 5, "parcial": 22, "no-verificado": 3},
-      "UX": {"total": 14, "verificado": 0, "implementado": 6, "parcial": 7, "no-verificado": 1},
-      "LAR": {"total": 12, "verificado": 0, "implementado": 7, "parcial": 5, "no-verificado": 0},
-      "LAR-CA": {"total": 10, "verificado": 0, "implementado": 0, "parcial": 10, "no-verificado": 0},
-      "CA": {"total": 12, "verificado": 0, "implementado": 3, "parcial": 7, "no-verificado": 2}
+      "RF": {
+        "total": 30,
+        "verificado": 0,
+        "implementado": 7,
+        "parcial": 23,
+        "no-verificado": 0
+      },
+      "UX": {
+        "total": 14,
+        "verificado": 0,
+        "implementado": 6,
+        "parcial": 7,
+        "no-verificado": 1
+      },
+      "LAR": {
+        "total": 12,
+        "verificado": 0,
+        "implementado": 7,
+        "parcial": 5,
+        "no-verificado": 0
+      },
+      "LAR-CA": {
+        "total": 10,
+        "verificado": 0,
+        "implementado": 0,
+        "parcial": 10,
+        "no-verificado": 0
+      },
+      "CA": {
+        "total": 12,
+        "verificado": 0,
+        "implementado": 4,
+        "parcial": 7,
+        "no-verificado": 1
+      }
     },
-    "totals": {"verificado": 0, "implementado": 21, "parcial": 51, "no-verificado": 6},
-    "presence_note": "implementado + parcial solo indican presencia de implementación o evidencia local en 27/30 filas RF; no son cobertura de implementación, no ponderan y no miden desarrollo completado. La aceptación se cuenta solo con filas verificadas de extremo a extremo.",
+    "totals": {
+      "verificado": 0,
+      "implementado": 24,
+      "parcial": 52,
+      "no-verificado": 2
+    },
+    "presence_note": "`implementado` + `parcial` solo indican presencia de implementación o evidencia local; no son cobertura de implementación, no ponderan y no miden desarrollo completado. La aceptación se cuenta solo con la matriz completa acreditada (nativa, proveedor real, UI y N-V).",
+    "acceptance_note": "Aceptación completa acreditada: 0/30 RF (0,0%) y 0/78 filas (0,0%). Ninguna fila reúne a la vez app nativa, proveedor real, UI y pruebas N-V; `verificado` sigue en 0.",
     "percentages": {
       "rf_acceptance": "0/30 = 0,0%",
-      "rf_implementado": "5/30 = 16,7% de las filas, sin ponderar",
-      "rf_parcial": "22/30 = 73,3% de las filas, sin ponderar",
-      "rf_pending_workers": "3/30 = 10,0%",
-      "rf_rows_with_some_local_implementation": "27/30 = 90,0% de las filas; presencia, no cobertura ni desarrollo",
+      "rf_implementado": "7/30 = 23,3% de las filas, sin ponderar",
+      "rf_parcial": "23/30 = 76,7% de las filas, sin ponderar",
+      "rf_no_verificado": "0/30 = 0,0%",
+      "rf_rows_with_some_local_evidence": "30/30 = 100,0%; presencia, no cobertura ni desarrollo",
       "accepted_rows": "0/78 = 0,0%",
-      "rows_with_some_local_evidence": "72/78 = 92,3% de las filas; presencia, no aceptación",
-      "unverified_rows": "6/78 = 7,7%"
+      "rows_with_some_local_evidence": "76/78 = 97,4%; presencia, no aceptación",
+      "rows_implementado": "24/78 = 30,8%",
+      "rows_parcial": "52/78 = 66,7%",
+      "rows_no_verificado": "2/78 = 2,6%"
     },
-    "pending_workers": ["RF-06 TypeSafe (#199)", "RF-12 Brain (#200)", "RF-17 Editor (#201)"]
+    "pending_workers": [],
+    "in_progress": [
+      "RF-23 Cuentas",
+      "UX-34 negro intenso",
+      "UX-39/RF-08 splits",
+      "RF-21 contenedores"
+    ],
+    "evidence_coverage_note": "Cobertura de evidencia: 30/30 RF y 76/78 filas tienen alguna implementación o evidencia automatizada; 24/78 están implementadas y 52/78 parciales. Es presencia/cobertura, no aceptación ni porcentaje de desarrollo."
   },
   "rows": [
     {
@@ -114,17 +316,17 @@
       "title": "Inicio: Kanban global de sesiones reales",
       "state": "implementado",
       "evidence": [
-        "src/next3/views/Home.tsx:48 filtro por proyecto/agente/columna",
-        "src/next3/views/Home.tsx:64 la tarjeta abre la sesión propietaria",
-        "src/next3/views/Home.tsx:136 barra de filtros",
-        "src/next3/views/Home.tsx:169 columnas y tarjetas",
-        "src/next3/data/homeKanban.ts:buildKanban/filterKanban/kanbanCounts",
-        "PR #194, merge b36c3bd2f8857c1c31d03591edcdde1783b7ef4a"
+        "src/next3/views/Home.tsx:48,64,136,169; src/next3/data/homeKanban.ts",
+        "PR #194 (b36c3bd) y PR #214 (dcb6827): búsqueda, atención por tipo y montaje real",
+        "tests/homeKanban.test.ts (7) y tests/homeKanbanMontaje.test.ts (Chromium)"
       ],
-      "tests": ["pnpm test → tests/homeKanban.test.ts (5 pruebas)"],
-      "observed": "5/5 pasan: columnas canónicas, motivo de atención, proyectos inactivos, no duplicación, filtros y contadores.",
+      "tests": [
+        "pnpm test → homeKanban 7/7; montaje en Chromium con dos proyectos, seis sesiones, cambios en vivo, filtros y apertura de la sesión dueña"
+      ],
+      "observed": "La prueba de montaje en Chromium cubre dos proyectos, seis sesiones, cambios de estado sin remontar, filtros por proyecto/estado/búsqueda y apertura de la sesión propietaria. `pnpm test` dio 278/279 en la segunda ejecución (1 skip).",
       "platform": "macOS arm64; datos unitarios, sin app nativa",
-      "notes": "Cumple la proyección del runtime y el acceso a la sesión. La aceptación visual con dos proyectos reales y cambio de estado en vivo no se ejecutó; por eso no se marca verificado."
+      "notes": "Falta la aceptación visual en ventana nativa contra el mockup; las sesiones de proyectos inactivos se refrescan por sondeo de 30 s y la pausa del proyecto activo no se proyecta. No se convierte la prueba de componente en aceptación nativa.",
+      "review": "c7d4b42 · actualizada con #214"
     },
     {
       "id": "RF-02",
@@ -132,16 +334,16 @@
       "title": "Gestión de proyectos: crear, importar, clonar, archivar, color, aislamiento",
       "state": "parcial",
       "evidence": [
-        "src/next3/views/Sidebar.tsx:46 crear proyecto",
-        "src/next3/views/Sidebar.tsx:99-105 clonar e importar carpeta",
-        "src/next3/views/Sidebar.tsx:126 color/glifo por proyecto",
-        "src-tauri/src/workspace.rs:378 set_archived",
-        "src-tauri/src/project_identity.rs:325 pruebas de identidad y migración"
+        "src/next3/views/Sidebar.tsx:46,99-105,126; src-tauri/src/workspace.rs:378",
+        "src-tauri/src/project_identity.rs:325 y pruebas de identidad"
       ],
-      "tests": ["cargo test → project_identity (11 pruebas)", "pnpm test → tests/selector_proyectos_browser.js no se ejecuta en pnpm test"],
-      "observed": "Las 11 pruebas de identidad pasan: host/proyecto/contexto, versión histórica, rollback y rutas no autorizadas.",
+      "tests": [
+        "cargo test → project_identity 11/11; tests/selector_proyectos_browser.js no se ejecuta en pnpm test"
+      ],
+      "observed": "Crear, clonar e importar existen; archivar tiene IPC pero no acción visible; A/B/A no se ejecutó en ventana nativa.",
       "platform": "macOS arm64; contrato Rust, sin recorrido nativo",
-      "notes": "Crear/clonar/importar existen. Archivar proyecto tiene IPC pero no se localiza acción visible; A/B/A con ajustes y sesiones no se ejecutó de extremo a extremo."
+      "notes": "Sin cambios en #199..#220. Archivar sin acción visible y A/B/A nativo siguen pendientes; no se declara aceptado.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "RF-03",
@@ -149,21 +351,17 @@
       "title": "Workspace: conversación, streaming, composer, borradores, búsqueda, paleta, Focus",
       "state": "implementado",
       "evidence": [
-        "src/next3/views/Workspace.tsx:46 Workspace y :154 Composer",
-        "src/next3/ui/Composer.tsx:23 composer ordenado",
-        "src/next3/views/Desk.tsx:79 paleta ⌘K",
-        "src/next3/views/Palette.tsx:13 búsqueda/ejecución",
-        "src/next3/styles.css:150 y :224 ancho de conversación 680 px"
+        "src/next3/views/Workspace.tsx:46,154; src/next3/ui/Composer.tsx:23",
+        "src/next3/views/Desk.tsx:79; src/next3/styles.css:150,224",
+        "PR #206 (7106a3b): contexto real sin checklist ni APTO fijos; src/next3/data/contextoReal.ts"
       ],
       "tests": [
-        "pnpm test → tests/composerAttachments.test.ts (6)",
-        "pnpm test → tests/composerInserciones.test.ts (4)",
-        "pnpm test → tests/composerRefs.test.ts (8)",
-        "pnpm test → tests/drafts.test.ts (4)"
+        "composer/drafts 22/22; tests/contextoReal.test.ts 7/7 (incluye montaje en Chromium)"
       ],
-      "observed": "22/22 pasan: orden texto-imagen-texto, referencias, borradores por sesión y adopción de borradores.",
+      "observed": "Composer y borradores cubiertos; el panel Context en modo real ya no muestra el checklist PM ni «APTO» fijos, exige snapshot del proyecto y distingue sin datos/cargando/error/snapshot ajeno.",
       "platform": "macOS arm64; contrato frontend, sin proveedor real",
-      "notes": "La cancelación/reintento y el cambio de sesión con borrador intacto están cubiertos por contrato. Falta el recorrido nativo con streaming real."
+      "notes": "Falta recorrido nativo con streaming real y cambio de sesión con borrador intacto. La prueba de contexto es un montaje en Chromium con IPC controlado; no acredita la ventana Tauri.",
+      "review": "c7d4b42 · actualizada con #206"
     },
     {
       "id": "RF-04",
@@ -171,16 +369,19 @@
       "title": "Claude Code, Codex, OpenCode/ACP; modelo, esfuerzo, paralelo, relevo",
       "state": "parcial",
       "evidence": [
-        "src/providers.ts:2-6 proveedores de ejecución: claude, codex, agy",
-        "src-tauri/src/providers.rs:17 Claude/Codex",
-        "src-tauri/src/acp.rs:524 envío ACP",
-        "src-tauri/src/tools.rs:45 OpenCode como CLI",
-        "src-tauri/src/handoff.rs:226 relevo a opencode"
+        "src/providers.ts:2-6: opencode es ejecutor con projectManager:false; src-tauri/src/providers.rs",
+        "src-tauri/src/acp.rs; src-tauri/src/tools.rs; PR #205 (eda9988) y PR #212 (36ce5be)",
+        "docs/validacion-v41/opencode-acp.md y opencode-ui.md"
       ],
-      "tests": ["cargo test → acp::tests (8)", "cargo test → handoff", "El test acp::tests::real_opencode_turn está ignored"],
-      "observed": "Las pruebas de contrato ACP pasan; el turno real de OpenCode no se ejecutó.",
+      "tests": [
+        "cargo test --lib acp:: 22/0 (1 ignored); providers:: 2/0; routing:: 3/0; claude:: 8/0 (1 ignored)",
+        "real_opencode_turn ejecutado una vez: modelo opencode/deepseek-v4.1-flash-free, effort max, stopReason end_turn, usage 10807/4/1152/11963",
+        "pnpm test → opencodeUi 4/4 (descubrimiento, variantes reales, envío y cola)"
+      ],
+      "observed": "OpenCode ya es proveedor de ejecución seleccionable en la UI, con catálogo y variantes ACP reales, sin consumir turnos al descubrir. El turno real de ACP confirmó modelo y variante; Claude/Codex conservan sus adaptadores.",
       "platform": "macOS arm64; CLI autenticadas no usadas",
-      "notes": "OpenCode no figura como proveedor de ejecución en la lista de la UI; solo CLI/ACP y relevo. La compatibilidad real y el catálogo de modelos no se verificaron. El ACP de OpenCode está asignado a Opus; no se duplica ese encargo."
+      "notes": "Falta turno interactivo en ventana nativa, permiso/cancelación con una herramienta real e imágenes (deshabilitadas a propósito). OpenCode no es PM ni gate Jev. No se declara aceptación completa.",
+      "review": "c7d4b42 · actualizada con #205 y #212"
     },
     {
       "id": "RF-05",
@@ -188,38 +389,36 @@
       "title": "Jev director: asignación, dependencias, cuotas, calidad, intervención",
       "state": "implementado",
       "evidence": [
-        "src-tauri/src/jev/asesor.rs",
-        "src-tauri/src/jev/planner.rs",
-        "src-tauri/src/jev/supervisor.rs",
-        "src-tauri/src/jev orquestación y ledger",
-        "src/next3/views/Tools.tsx:943 ajustes de Jev",
-        "src/next3/views/Observar.tsx:23 ObservarReal"
+        "src-tauri/src/jev/asesor.rs, planner.rs, supervisor.rs y ledger.rs",
+        "src/next3/views/Tools.tsx:943; PR #199 añade presupuesto T2 y degradación"
       ],
       "tests": [
-        "cargo test → jev::asesor (6)",
-        "cargo test → jev::planner (17)",
-        "cargo test → jev::orquestacion (7)",
-        "cargo test → jev::supervisor (9)",
-        "cargo test → jev::ledger (6)"
+        "cargo test --lib jev:: 77/77 (2 ignored: credencial y API reales de TypeSafe)"
       ],
-      "observed": "45 pruebas de contrato pasan, incluidas presupuesto agotado, ambigüedad, reglas aprobadas y conflicto de conocimiento.",
+      "observed": "Jev conserva gates, fijaciones y presupuesto; #199 refuerza la contabilidad T2 y el retorno a T0/T1.",
       "platform": "macOS arm64; contrato Rust",
-      "notes": "Falta la certificación operativa con un encargo real que demuestre no activar T2 sin razón y respetar el cambio de modelo, pausa o cancelación del usuario."
+      "notes": "Falta certificación operativa con un encargo real que demuestre T0/T1/T2, intervención y relevo. No se declara aceptado.",
+      "review": "c7d4b42 · actualizada con #199"
     },
     {
       "id": "RF-06",
       "group": "RF",
       "title": "TypeSafe: asesor externo T2, consumo, presupuesto, retorno T0/T1",
-      "state": "no-verificado",
+      "state": "parcial",
       "evidence": [
-        "Existe la ruta de asesor en src-tauri/src/jev/asesor.rs",
-        "src-tauri/src/capabilities.rs:1670 settings de capacidades",
-        "PR #199, SHA f6946a2cc929e0cacbb2b055bd3d631bcaec68a4: revisada, CI pendiente, no integrada en main"
+        "src-tauri/src/jev/asesor.rs; src-tauri/src/capabilities.rs:1670",
+        "PR #199 (b3be122) y docs/validacion-v41/typesafe.md",
+        "src-tauri/src/typesafe.rs"
       ],
-      "tests": [],
-      "observed": "No se duplican pruebas: la aceptación corresponde al worker paralelo de RF-06 y a la PR #199, no integrada.",
+      "tests": [
+        "cargo test --lib jev:: 77/77 (2 ignored)",
+        "asesor::tests::rf06_*: límite diario, presupuesto acumulado por sesión, contabilidad ilegible, consentimiento revocado, red caída, respuesta inválida y confianza fuera de rango (verde)",
+        "typesafe::tests::configures_and_applies_choice_over_the_wire (transporte HTTP local)"
+      ],
+      "observed": "Presupuesto acumulado por sesión, límite diario, consentimiento revocado, red caída, 429, respuesta inválida y confianza fuera de rango degradan a T0 sin consulta externa. Varios defectos se reprodujeron en rojo y se corrigieron.",
       "platform": "macOS arm64",
-      "notes": "Pendiente de worker/PR #199; CI pendiente. Solo se cita la existencia; no se declara aceptado ni inexistente."
+      "notes": "Parcial por límites concretos: no hay techo estricto de gasto (una consulta puede rebasar el tope con sus propios tokens y dos turnos concurrentes pueden leer el mismo saldo), el límite diario de 20 no es configurable y la prueba real de TypeSafe sigue ignorada. No es certificación con proveedor real.",
+      "review": "c7d4b42 · actualizada con #199"
     },
     {
       "id": "RF-07",
@@ -227,16 +426,18 @@
       "title": "Contexto mínimo, recuperación selectiva, compactación, consumo y ahorro medido",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/context_economy.rs:13 migración",
-        "src-tauri/src/context_economy.rs:86 compact_history",
-        "src-tauri/src/context_economy.rs:181 create_compaction",
-        "src-tauri/src/contexto.rs builder de contexto",
-        "src-tauri/src/capabilities.rs:1670 presupuesto"
+        "src-tauri/src/context_economy.rs:13,86,181; src-tauri/src/contexto.rs; src-tauri/src/capabilities.rs:1670",
+        "PR #215 (d728bd6) y docs/validacion-v41/contexto-ahorro.md",
+        "src-tauri/tests/contexto_ahorro/rf07.rs"
       ],
-      "tests": ["cargo test → contexto (4)", "cargo test → capabilities::tests (34)", "capabilities::tests::measure_context está ignored (informe de medición)"],
-      "observed": "Las pruebas de contrato pasan; el banco comparativo de tokens y calidad no se ejecutó.",
+      "tests": [
+        "cargo test --lib rf07 6/6; suite citada 673 pass / 33 ignored",
+        "Banco de 24 encargos con reducción estimada 51% (57.212 → 28.015) y aislamiento A/B"
+      ],
+      "observed": "Manifiesto reproducible con hash estable y tokens etiquetados como estimación; compactación determinista por caracteres; banco comparable de 24 encargos con 51% de reducción estimada y aislamiento estricto A/B sin fugas.",
       "platform": "macOS arm64; sin proveedor real",
-      "notes": "Hay manifiestos y compactación. Falta demostrar ahorro con encargos comparables y tokens observados frente a base; no se afirma ahorro no medido."
+      "notes": "Sin turnos reales de proveedor: no se afirma ahorro observado. DEC-07 sigue abierta; la reducción es estimación local bytes/4 y el historial del banco es sintético.",
+      "review": "c7d4b42 · actualizada con #215"
     },
     {
       "id": "RF-08",
@@ -244,16 +445,16 @@
       "title": "Split de chats: horizontal/vertical, más de dos, mover, redimensionar, persistir",
       "state": "parcial",
       "evidence": [
-        "src/chatPanels.ts:14 splitChatPane",
-        "src/chatPanels.ts:20 closeChatPane",
-        "src/chatPanels.ts:37 restoreChatLayout",
-        "src/app/store.ts:604 división",
-        "src/next3/data/real.ts:76 la vista v4 usa el panel activo"
+        "src/chatPanels.ts:14,20,37; src/app/store.ts:604; src/next3/data/real.ts:76",
+        "Encargo en curso `UX-39/RF-08 splits` en worktree separado"
       ],
-      "tests": ["pnpm test → tests/chatPanels.test.ts (10)"],
-      "observed": "10/10 pasan: tres chats, ambos ejes, cierre que conserva el resto, restauración con duplicados/sesiones ajenas y borradores por panel.",
+      "tests": [
+        "pnpm test → chatPanels 10/10"
+      ],
+      "observed": "El contrato de paneles y persistencia está cubierto; la UI v4 sigue renderizando solo el panel activo.",
       "platform": "macOS arm64; modelo de datos y tests",
-      "notes": "El modelo y los tests cubren el contrato, pero la UI v4 no renderiza varios paneles de chat: solo el panel activo. El split multichat no está expuesto."
+      "notes": "La exposición de splits multichat está en curso en `UX-39/RF-08 splits`; no se duplica el trabajo. Cerrar un panel no debe detener al agente y el layout debe restaurarse.",
+      "review": "c7d4b42 · revisada; encargo en curso"
     },
     {
       "id": "RF-09",
@@ -261,16 +462,16 @@
       "title": "Hilos + Flow: raíz, subsesiones, delegaciones, artifacts, árbol y grafo",
       "state": "parcial",
       "evidence": [
-        "src/next3/views/Flow.tsx:17 vista Flow independiente",
-        "src/next3/views/Flow.tsx:66 alternancia flow/list/spec",
-        "src/next3/views/Workspace.tsx:26-29 Hilos en contexto",
-        "src/next3/views/Sidebar.tsx:140 sesiones archivadas e hilos",
-        "src-tauri/src/delegate.rs"
+        "src/next3/views/Flow.tsx; src/next3/data/hilosFlow.ts; src/next3/views/Workspace.tsx",
+        "PR #216 (ddfb108) y docs/validacion-v41/hilos-flow.md"
       ],
-      "tests": ["pnpm test → tests/hilosEnvio.test.ts (2)", "pnpm test → tests/next3Veracidad.test.ts (10)", "cargo test → delegate"],
-      "observed": "Las pruebas de envío a hilos y veracidad pasan; no hay prueba de árbol/grafo coincidente con apertura por ID.",
+      "tests": [
+        "hilosFlow 5/5 (incluye Chromium); hilosEnvio 2/2; pnpm test 260 pass / 1 skip en la PR"
+      ],
+      "observed": "Árbol y grafo comparten el mismo dominio; navegación exacta a raíz/hijo/nieto/artifact; un fallo de creación de subhilo no envía al hijo anterior; A→B→A aislado; se retiraron los marcadores T-11/T-14 falsos en modo real.",
       "platform": "macOS arm64",
-      "notes": "Árbol y grafo no están fusionados: Flow es una herramienta aparte y el árbol vive en el contexto/sidebar. Falta la navegación bidireccional y el drag/drop sobre el mismo dominio."
+      "notes": "Parcial: drag-and-drop/reparentado y apertura en split quedan fuera; el split depende de RF-08. Prueba de componente en Chromium con IPC controlado, no ventana nativa.",
+      "review": "c7d4b42 · actualizada con #216"
     },
     {
       "id": "RF-10",
@@ -278,15 +479,17 @@
       "title": "Pulso global compacto encima de Ajustes; actividad y solicitudes",
       "state": "parcial",
       "evidence": [
-        "src/next3/views/Observar.tsx:23 ObservarReal",
-        "src/next3/views/Observar.tsx:69 parada de emergencia",
-        "src/next3/views/Sidebar.tsx:166 Ajustes es el último elemento; no hay Pulso",
-        "src/next3/views/Desk.tsx:102 campana de atención"
+        "src/next3/views/Pulso.tsx; src/next3/data/pulso.ts; src/next3/views/Sidebar.tsx:166",
+        "PR #204 (f90e25c) y docs/validacion-v41/pulso.md",
+        "src/next3/views/Observar.tsx sigue disponible"
       ],
-      "tests": ["pnpm test → tests/next3AtencionQa.test.ts (3)", "pnpm test → tests/sessionTriage.test.ts"],
-      "observed": "Las pruebas de atención y triaje pasan; la proyección de Pulso no se prueba como navegación.",
+      "tests": [
+        "pulso: unitarias de projectPulso + integración con dos proyectos + componente real en Chromium"
+      ],
+      "observed": "Pulso compacto sobre Ajustes: muestra permisos, errores, pausas y actividad de un proyecto inactivo, deduplica por requestId y navega al dueño sin responder ni enviar. Observar sigue disponible.",
       "platform": "macOS arm64",
-      "notes": "La capacidad existe en Observar y en la campana, pero no se trasladó a un Pulso compacto sobre Ajustes ni se retiró la pantalla Observar. Desviación de presentación/navegación. Pulso RF-10 está asignado a Neon; no se duplica ese encargo."
+      "notes": "Parcial: no se retiró Observar porque conserva Equipo, Jev, Sesiones, Detener todo y Pausa global sin paridad alternativa. La clasificación H4 depende del prefijo textual «Reconcilia»; validación nativa pendiente.",
+      "review": "c7d4b42 · actualizada con #204"
     },
     {
       "id": "RF-11",
@@ -294,33 +497,35 @@
       "title": "Skills/MCP/extensiones: catálogo, activación por agente/sesión, importar/exportar",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/skills.rs:289 skills_list",
-        "src-tauri/src/skills.rs:303 assignments",
-        "src-tauri/src/skills.rs:319 set_assignment",
-        "src-tauri/src/capabilities.rs catálogo de capacidades"
+        "src-tauri/src/skills.rs:289,303,319; src-tauri/src/capabilities.rs",
+        "Catálogo de extensiones completo y import/export sin verificar"
       ],
-      "tests": ["cargo test → skills", "cargo test → capabilities::tests (34)"],
-      "observed": "Las pruebas de catálogo/asignación pasan; no se verificó el catálogo completo de extensiones ni la importación/exportación real.",
+      "tests": [
+        "cargo test → skills; capabilities 34/34"
+      ],
+      "observed": "Activación por proyecto/rol y sesión existe; el catálogo completo e import/export no se verificaron.",
       "platform": "macOS arm64",
-      "notes": "Activación por proyecto/rol y sesión existe. Falta la gestión completa de extensiones y compatibilidad real MCP."
+      "notes": "Sin cambios en #199..#220. La gestión completa de extensiones y la compatibilidad real siguen pendientes.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "RF-12",
       "group": "RF",
       "title": "Brain: canvas único, notas, relaciones, conocimiento y aprobación",
-      "state": "no-verificado",
+      "state": "implementado",
       "evidence": [
-        "src/next3/views/Brain.tsx",
-        "src-tauri/src/brain.rs",
-        "src-tauri/src/brain_canvas.rs",
-        "src-tauri/src/brain_graph.rs",
-        "src-tauri/src/brain_links.rs",
-        "PR #200, SHA cb1268b23f91c02d63ec0425b5c3cc0542b39d84: prueba real del componente en Chromium con IPC controlado; CI pendiente; no integrada en main"
+        "src/next3/views/Brain.tsx; src/brainCanvasModel.ts; tests/brainCanvasCarga.test.ts",
+        "PR #200 (da842f7) y PR #210 (f70e954): arnés CI estabilizado",
+        "src-tauri/src/brain.rs, brain_canvas.rs, brain_graph.rs y brain_links.rs"
       ],
-      "tests": [],
-      "observed": "No se duplican pruebas: la aceptación corresponde al worker paralelo de RF-12 y a la PR #200, no integrada.",
+      "tests": [
+        "brainDecisiones 6/6; brainUiMontaje 1/1 en Chromium; pnpm test 239 pass / 1 skip en #210",
+        "FE-01/FE-12: lectura fallida/JSON inválido no escriben; decisión de propuesta espera confirmación real"
+      ],
+      "observed": "Decisiones de propuesta y aristas esperan confirmación real; un fallo IPC conserva tarjeta/nota y permite reintento; A→B→A descarta respuestas tardías y provisionales obsoletas; lectura fallida o JSON inválido producen cero escrituras.",
       "platform": "macOS arm64",
-      "notes": "Pendiente de worker/PR #200; CI pendiente. Solo se cita la existencia; no se declara aceptado ni inexistente."
+      "notes": "Validación con IPC Tauri simulado y Chromium; no acredita ventana nativa, SQLite real ni reinicio (#172). Por eso queda implementado, no aceptado.",
+      "review": "c7d4b42 · actualizada con #200 y #210"
     },
     {
       "id": "RF-13",
@@ -328,16 +533,16 @@
       "title": "Studio: canvas, briefs, artboards, comparación, aislamiento y aprobación",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/studio/design.rs:656 design_send",
-        "src-tauri/src/studio/components.rs:21 selectores",
-        "src-tauri/src/studio/design.rs:483 canvas_schema",
-        "src/next3/views/Tools.tsx:46 Studio",
-        "src/next3/views/Tools.tsx:42 ScreenSinUrl sin demo falsa"
+        "src-tauri/src/studio/design.rs:656; src-tauri/src/studio/components.rs:21; src/next3/views/Tools.tsx:46,42",
+        "PR #209 (da79949) y docs/validacion-v41/studio-identidad.md; src/next3/data/studioIdentidad.ts"
       ],
-      "tests": ["pnpm test → tests/studio.test.ts (2)", "cargo test → studio"],
-      "observed": "Las pruebas de contrato pasan; el recorrido de comparar, editar en aislamiento y aprobar incorporación no se ejecutó.",
+      "tests": [
+        "studioIdentidad: unitarias + componente real en Chromium; studio 2/2"
+      ],
+      "observed": "Aislamiento de borrador/región/viewport por (proyecto, artifact), validación de sesión destino, URL vacía sin demo y versiones sin aprobación falsa; A→B→A conserva borradores.",
       "platform": "macOS arm64",
-      "notes": "El fallback ficticio de Studio en modo real se retiró (ScreenSinUrl). Falta la aprobación/incorporación completa y la prueba de artifact de Hilos."
+      "notes": "Parcial: comparación interactiva de versiones y flujo completo de aprobación/incorporación pendientes; `DesignScreen.approved` no relaciona por revisión; validación nativa pendiente.",
+      "review": "c7d4b42 · actualizada con #209"
     },
     {
       "id": "RF-14",
@@ -345,16 +550,17 @@
       "title": "Browser: manual/agéntico, local/remoto, live preview, inspección, capturas, QA, simuladores",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/browser.rs:375 historial",
-        "src-tauri/src/browser/qa_runtime.rs:223 capacidades QA",
-        "src-tauri/src/browser/qa_runtime.rs:182 recuperación",
-        "src/next3/views/BrowserQa.tsx",
-        "src/next3/views/Tools.tsx:756 Browser"
+        "src-tauri/src/browser.rs:375; src-tauri/src/browser/qa_runtime.rs:182,223; src/next3/views/BrowserQa.tsx",
+        "PR #217 (a653141) y docs/validacion-v41/browser-qa.md"
       ],
-      "tests": ["cargo test → browser (9)", "pnpm test → tests/browserQaRuntime.test.ts (1 skip condicionado)", "browser::qa_runtime::tests::real_public_https_browser está ignored"],
-      "observed": "Las pruebas de contrato pasan; la URL pública real y los simuladores no se ejecutaron.",
+      "tests": [
+        "browserQaMontaje: URL completa, inspección, consola, DOM, captura por runId, mutación H4 bloqueada, carreras open/exec tras stop/finish/A→B",
+        "cargo test → browser 9/9; real_public_https_browser sigue ignored"
+      ],
+      "observed": "URL completa con ruta y query; evidencias atadas a runId; mutaciones H4 bloqueadas hasta autorización; respuestas tardías tras stop/finish/A→B ya no resucitan el run ni mezclan evidencias.",
       "platform": "macOS arm64",
-      "notes": "Browser y QA existen. Simuladores iOS/Android, cursor propio y correspondencia de evidencia con el run no se verificaron."
+      "notes": "Parcial: no se ejecutó WKWebView/.app, HTTPS público real ni simuladores iOS/Android. No se declara aceptación nativa.",
+      "review": "c7d4b42 · actualizada con #217"
     },
     {
       "id": "RF-15",
@@ -362,15 +568,17 @@
       "title": "Quick Run: un botón, detección de comandos, servicios, puertos, preview, logs",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/services.rs:240 y :285 servicios de proyecto y start/stop",
-        "src-tauri/src/pty.rs PTY para procesos",
-        "No se localiza Quick Run: grep de quick.run/quick_run/Quick Run/quickrun sin resultados",
-        "PR #202, SHA 1fa9837704369efa5ffad17847f67d4e55d2a361: valida servicios reales Unix, no Quick Run completo; CI pendiente; no integrada en main"
+        "src-tauri/src/services.rs; src-tauri/src/pty.rs; src/next3/ui/QuickRun.tsx; src/next3/ui/previewIntent.ts",
+        "PR #202 (e4bb212), PR #207 (e72a326) y docs/validacion-v41/quick-run.md"
       ],
-      "tests": ["cargo test → services", "cargo test → pty (4)"],
-      "observed": "Las piezas de servicios y PTY pasan sus pruebas; PR #202 valida servicios reales Unix, pero no existe el recorrido unificado de un botón.",
+      "tests": [
+        "services 4/4; quickRun 7/7; quickRunPreview 1/1; quickRunCabecera 6/6 aislado",
+        "Rust control_requires_the_expected_run_and_reports_who_started_it (procesos reales, run/PID)"
+      ],
+      "observed": "Quick Run en cabecera inicia, detiene y reinicia solo servicios propios por `run`, relee el estado real, distingue desconocido/parcial, permite alta mínima y abre preview en el Browser. La cabecera mide 48 pt en 6 anchos.",
       "platform": "macOS arm64",
-      "notes": "Carencia concreta: Quick Run integral no localizado. El runtime de servicios está terminado en #202, no así el recorrido Quick Run. No se declara inexistente la capacidad futura."
+      "notes": "Parcial: faltan detección automática de comandos y puertos, comprobación de que el puerto responde, recarga en caliente y envío de errores al chat. El servicio solo guarda el puerto, así que la preview es la URL raíz. Prueba en Chromium, no ventana nativa.",
+      "review": "c7d4b42 · actualizada con #202 y #207"
     },
     {
       "id": "RF-16",
@@ -378,30 +586,34 @@
       "title": "Terminal avanzada: PTY, Kitty/Sixel, RGB, Unicode, TUI, GPU, tabs, SSH",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/pty.rs",
-        "src/next3/views/Tools.tsx:837 Contenedores/Terminal",
-        "src-tauri/src/remote_pairing.rs PTY remoto"
+        "src-tauri/src/pty.rs; src/next3/ui/terminals.ts",
+        "PR #213 (832adfd), docs/validacion-v41/terminal-protocolos.md, terminal-resultado.json y terminal-captura.png"
       ],
-      "tests": ["cargo test → pty (4)"],
-      "observed": "Las pruebas de PTY pasan; no se ejecutó una prueba de protocolo Kitty/Sixel ni render GPU.",
+      "tests": [
+        "Arnés opt-in: true color exacto por celda y píxel; TUI ncurses 46×14 con SIGWINCH; reflow; pantalla alternativa",
+        "Kitty Graphics y Sixel: sin negociación ni render, consumo silencioso; renderer DOM sin GPU"
+      ],
+      "observed": "Medido con PTY real: true color 24 bits exacto, TUI y resize completo, pantalla alternativa y reflow. Kitty Graphics y Sixel no negocian ni renderizan; el renderer efectivo es DOM, sin GPU.",
       "platform": "macOS arm64",
-      "notes": "PTY y truecolor tienen contrato. Kitty Graphics, Sixel, GPU y SSH real no se verificaron; no se elige motor por inspiración."
+      "notes": "Parcial: Kitty/Sixel sin soporte, GPU no adoptada, SSH/Windows/Linux/WKWebView N/V, Unicode/emoji y Nerd Fonts imperfectos. DEC-01 sigue abierta; este corte solo mide, no elige motor.",
+      "review": "c7d4b42 · actualizada con #213"
     },
     {
       "id": "RF-17",
       "group": "RF",
       "title": "Archivos: explorador, editor, búsqueda, cambios externos, borradores, conflicto, diff",
-      "state": "no-verificado",
+      "state": "implementado",
       "evidence": [
-        "src/next3/views/Simple.tsx editor Monaco",
-        "src-tauri/src/files.rs",
-        "tests/editor-conflicto.test.ts (8)",
-        "PR #201, SHA 92ae4d54af9addfdbd664d7f99bed0b9297df08f: correcciones adicionales en curso; verde solo del SHA previo; CI pendiente; no integrada en main"
+        "src/next3/views/Simple.tsx; src-tauri/src/files.rs; src/next3/ui/editor.ts; src/app/store.ts saveOpenFile",
+        "PR #201 (390cf6d) y docs/validacion-v41/editor.md"
       ],
-      "tests": [],
-      "observed": "No se duplican pruebas: la aceptación corresponde al worker paralelo de RF-17 y a la PR #201, no integrada.",
+      "tests": [
+        "editorUiMontaje 14/14 en Chromium con Monaco real e invoke controlado; files 7/7; pnpm test 227 pass / 1 skip en la PR"
+      ],
+      "observed": "14 escenarios reales: conflicto externo en «Guardar» y «Guardar y cerrar», lote mixto, reapertura de borrador, A/B/A, respuesta tardía y doble guardado. Dos defectos se reprodujeron en rojo y se corrigieron.",
       "platform": "macOS arm64",
-      "notes": "Pendiente de worker/PR #201; correcciones en curso y CI pendiente. Solo se cita la existencia; no se declara aceptado ni inexistente."
+      "notes": "Implementado, no aceptado: no sustituye el cierre nativo ni el perfil real; queda la ventana check→rename de `files.rs` pendiente de decisión.",
+      "review": "c7d4b42 · actualizada con #201"
     },
     {
       "id": "RF-18",
@@ -409,16 +621,16 @@
       "title": "Larry: Git, ramas, worktrees, diff, commits con coautoría, PR, CI, releases",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/delivery/larry.rs:328 commit",
-        "src-tauri/src/delivery/larry.rs:389 larry_commit",
-        "src-tauri/src/delivery/pr.rs",
-        "src/next3/views/Tools.tsx:629 Larry",
-        "PR #195, #196, #197, #198"
+        "src-tauri/src/delivery/larry.rs:328,389; src-tauri/src/delivery/pr.rs; src/next3/views/Tools.tsx:629",
+        "PRs #195-#198; PR #211 (ddec5e1): listar/leer issues"
       ],
-      "tests": ["pnpm test → larry-resumen (10), larry-cambios (9), larry-revision (4), entrega (7)", "cargo test → delivery::larry (6), delivery::pr (10)"],
-      "observed": "46 pruebas frontend y 16 Rust de Larry/PR pasan.",
+      "tests": [
+        "Larry frontend 30/30; delivery 16/16; github_issues 13/13 + lectura real de solo lectura (9 issues, #176)"
+      ],
+      "observed": "Larry cubre estado, cambios, revisión y PR; #211 añade listar/leer issues reales con Node ID textual, identidad canónica y errores distinguibles. No hay crear/actualizar/vincular ni UI de issues.",
       "platform": "macOS arm64",
-      "notes": "La sección se renombró a Larry y cubre estado, cambios, revisión y PR. La coautoría por modelo y los trailers no existen: el commit es git commit -m sin trailer. Decisión operativa vigente: los commits del equipo usan solo la cuenta del usuario, sin Co-authored-by; no se infiere que el requisito de producto haya cambiado."
+      "notes": "Sigue sin coautoría/trailers (LAR-CA) y sin recorrido GitHub dentro de la app. La lectura de issues es backend/CLI, sin UI.",
+      "review": "c7d4b42 · actualizada con #211"
     },
     {
       "id": "RF-19",
@@ -426,16 +638,16 @@
       "title": "Publishing: publicación, destino, commit real, progreso, historial, aprobación",
       "state": "parcial",
       "evidence": [
-        "src/next3/views/Tools.tsx:154 Publicar",
-        "src/next3/views/Tools.tsx:727 release sin confirmar",
-        "scripts/release/publish.mjs",
-        "scripts/release/verify-public-release.mjs",
-        "src/next3/views/Tools.tsx:698 commits locales/publicados"
+        "src/next3/views/Tools.tsx:154,727; scripts/release/*.mjs",
+        "La UI sigue diciendo «release sin confirmar»"
       ],
-      "tests": ["pnpm test → tests/publishing.test.ts (13)", "pnpm test → tests/release.test.ts (12)"],
-      "observed": "25/25 pasan: publicación idempotente, reintento, draft y recuperación.",
+      "tests": [
+        "publishing 13/13; release 12/12"
+      ],
+      "observed": "La UI de Larry muestra tags y el estado «release sin confirmar»; no se ejecutó una publicación real ni se vinculó tag/release al SHA de forma visible.",
       "platform": "macOS arm64; scripts, sin release real",
-      "notes": "La UI de Larry muestra tags y dice release sin confirmar; no se ejecutó una publicación a staging con SHA elegido ni cancelación sin efecto."
+      "notes": "Sin cambios en #199..#220. Staging real y confirmación de release siguen pendientes (DEC-04).",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "RF-20",
@@ -443,16 +655,16 @@
       "title": "Infraestructura: Coolify, Cloudflare, apps, dominios, entornos, monitorización",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/coolify.rs:879 save_instance",
-        "src-tauri/src/coolify.rs:1063 discover_projects_and_services",
-        "src-tauri/src/coolify.rs:1732 evaluate_delivery_gate",
-        "src-tauri/src/cloudflare.rs",
-        "src/next3/views/Conexiones.tsx"
+        "src-tauri/src/coolify.rs:879,1063,1732; src-tauri/src/cloudflare.rs; src/next3/views/Conexiones.tsx",
+        "Migraciones históricas Dokploy→Coolify conservadas"
       ],
-      "tests": ["cargo test → coolify (23)", "cargo test → cloudflare (13)"],
-      "observed": "36 pruebas de adaptadores pasan; no se vinculó app/zona real ni se desplegó/reconcilió SHA.",
+      "tests": [
+        "coolify 23/23; cloudflare 13/13"
+      ],
+      "observed": "Base y migraciones históricas existen; no se ejecutó vinculación, despliegue ni reconciliación real de staging.",
       "platform": "macOS arm64; proveedores no conectados",
-      "notes": "Base y migraciones históricas existen. Staging, revocación y reconciliación de estado real no se verificaron. README sigue mencionando Dokploy."
+      "notes": "Sin cambios en #199..#220. La verificación con proveedor vigente y staging real sigue pendiente.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "RF-21",
@@ -460,16 +672,16 @@
       "title": "Contenedores y sandboxes: Docker, imágenes, aislamiento, recursos, logs",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/containers.rs:509 containers_list",
-        "src-tauri/src/containers.rs:539 container_action",
-        "src-tauri/src/containers.rs:562 container_logs",
-        "src-tauri/src/sandbox.rs",
-        "src/next3/views/Tools.tsx:837 Contenedores"
+        "src-tauri/src/containers.rs:509,539,562; src-tauri/src/sandbox.rs; src/next3/views/Tools.tsx:837",
+        "Encargo en curso `RF-21 contenedores` en worktree separado"
       ],
-      "tests": ["cargo test → containers (9)", "cargo test → sandbox (25)"],
-      "observed": "34 pruebas de contenedores/sandbox pasan; crear, ejecutar y exportar un entorno aislado con cleanup no se ejecutó.",
+      "tests": [
+        "containers 9/9; sandbox 25/25"
+      ],
+      "observed": "UI, DTO y confirmación existen; crear/ejecutar/exportar con cleanup real no se ejecutó.",
       "platform": "macOS arm64; Docker no usado",
-      "notes": "UI, DTO y confirmación existen. La elección Docker propio/sistema y el recorrido H4 completo siguen pendientes."
+      "notes": "La integración de contenedores está en curso en su worktree; no se duplica. La elección Docker propio/sistema sigue pendiente (DEC-08).",
+      "review": "c7d4b42 · revisada; encargo en curso"
     },
     {
       "id": "RF-22",
@@ -477,17 +689,16 @@
       "title": "Remote: Tailscale/SSH, pareo, revocación, sesiones y agentes remotos, archivos/PTY",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/remote_pairing.rs:346 create_invite",
-        "src-tauri/src/remote_pairing.rs:370 accept_invite",
-        "src-tauri/src/remote_pairing.rs:462 revoke_device",
-        "src-tauri/src/remote_pairing.rs:477 acquire_lease",
-        "src-tauri/src/remote_host.rs",
-        "src-tauri/src/remote_client.rs"
+        "src-tauri/src/remote_pairing.rs:346,370,462,477; src-tauri/src/remote_host.rs; src-tauri/src/remote_client.rs",
+        "Protocolo, pairing y revocación con pruebas locales"
       ],
-      "tests": ["cargo test → remote_pairing (4)", "cargo test → remote_host (4)", "cargo test → remote_tests (8; varios ignored)"],
-      "observed": "Las pruebas de contrato de pareo, lease y revocación pasan; el recorrido Mac–Windows real no se ejecutó.",
+      "tests": [
+        "remote_pairing 4/4; remote_host 4/4; remote_tests 8 (varios ignored)"
+      ],
+      "observed": "Protocolo y seguridad tienen base; no se ejecutó continuidad Mac–Windows ni operación PTY remota real.",
       "platform": "macOS arm64; sin segundo dispositivo",
-      "notes": "Protocolo y seguridad tienen base. Continuidad Mac–Windows, Linux y operación PTY remota real no se verificaron."
+      "notes": "Sin cambios en #199..#220. Linux y el cliente remoto completo siguen N/V.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "RF-23",
@@ -495,16 +706,16 @@
       "title": "Conexiones: proveedores, GitHub, TypeSafe, Coolify, Cloudflare, Docker, SSH, MCP",
       "state": "parcial",
       "evidence": [
-        "src/next3/views/Conexiones.tsx",
-        "src/next3/views/Cuentas.tsx",
-        "src-tauri/src/integrations",
-        "src-tauri/src/integrations/secrets.rs",
-        "src/next3/views/Tools.tsx:964 Integraciones y :980 Seguridad"
+        "src/next3/views/Conexiones.tsx; src/next3/views/Cuentas.tsx; src-tauri/src/integrations/secrets.rs",
+        "Encargo en curso `RF-23 Cuentas` en worktree separado"
       ],
-      "tests": ["cargo test → integrations::secrets (2)", "cargo test → integrations::http (6)", "pnpm test → tests/ipcParity.test.ts"],
-      "observed": "Las pruebas de secretos/HTTP pasan; login, caducidad, desconexión y reconexión reales no se ejecutaron.",
+      "tests": [
+        "integrations::secrets 2/2; integrations::http 6/6; ipcParity"
+      ],
+      "observed": "La UI centraliza parte de las conexiones; login, caducidad, desconexión y reconexión reales no se ejecutaron.",
       "platform": "macOS arm64",
-      "notes": "La UI centraliza parte de las conexiones. Estados pendiente/error/desconectado/validado no se recorrieron con cuentas reales."
+      "notes": "La revisión de Cuentas/Conexiones está en curso en su worktree; no se duplica. No se declara aceptada.",
+      "review": "c7d4b42 · revisada; encargo en curso"
     },
     {
       "id": "RF-24",
@@ -512,16 +723,18 @@
       "title": "Permisos/autonomía: agente/sesión, aprobación concreta, cola, pausa, kill switch",
       "state": "implementado",
       "evidence": [
-        "src-tauri/src/approval.rs:56 prepare y :68 consume",
-        "src-tauri/src/autoapprove.rs:647 evaluate_for_session",
-        "src-tauri/src/writer_lease.rs",
-        "src/next3/views/Tools.tsx:951 Permisos",
-        "tests/controlUi.test.ts:23-339"
+        "src-tauri/src/approval.rs:56,68; src-tauri/src/autoapprove.rs:647; src-tauri/src/writer_lease.rs; src-tauri/src/runs.rs cancel_open_run",
+        "PR #220 (c7d4b42) y docs/validacion-v41/autonomia-cola.md",
+        "src-tauri/tests/autonomia_cola/*.rs"
       ],
-      "tests": ["cargo test → approval (3), autoapprove (17), writer_lease (6)", "pnpm test → tests/controlUi.test.ts (9)"],
-      "observed": "Las pruebas de aprobación atada a intención, TTL, herencia, persistencia tras restart y kill switch pasan.",
+      "tests": [
+        "18 pruebas nuevas: B-05 loopback con try_lock, B-06 pausa/reinicio/cancelación con un solo lock, aprobación de un uso, revocación y kill switch",
+        "cargo test y clippy citados en verde en #220"
+      ],
+      "observed": "El IO HTTP no retiene el mutex SQLite; la aprobación está atada a destino/acción/SHA y es de un uso; revocación y kill switch respetan su alcance; una pausa sobrevive dos reinicios sin cupo y se reanuda una sola vez; cancelar en cola no dispara ejecución ni tras reiniciar. B-06 se corrigió con un único lock.",
       "platform": "macOS arm64",
-      "notes": "La autoridad y los gates se conservan. La matriz de autonomía concreta y la integración de solicitudes en Pulso/Hilos siguen pendientes de presentación."
+      "notes": "Parcial de presentación: falta comprobar en ventana nativa que Pulso/Hilos muestran pausa/reanudación/cancelación y el kill switch con red en curso. DEC-03 (matriz de autonomía) sigue abierta. No se declara aceptación completa.",
+      "review": "c7d4b42 · actualizada con #220"
     },
     {
       "id": "RF-25",
@@ -529,15 +742,16 @@
       "title": "Cambios y experimentación: autoría, historia, reversión, ramas, writer lease",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/writer_lease.rs",
-        "src-tauri/src/work.rs:420-470 rama por tarea",
-        "src-tauri/src/git_ops.rs",
-        "src-tauri/src/isolate.rs"
+        "src-tauri/src/writer_lease.rs; src-tauri/src/work.rs:420-470; src-tauri/src/git_ops.rs; src-tauri/src/isolate.rs",
+        "La atribución por modelo se sigue en LAR-CA"
       ],
-      "tests": ["cargo test → work (14), git_ops (6), writer_lease (6)", "pnpm test → tests/editor-conflicto.test.ts (8)"],
-      "observed": "Las pruebas de aislamiento, rama por tarea y stage/unstage pasan.",
+      "tests": [
+        "work 14/14; git_ops 6/6; writer_lease 6/6; editor-conflicto 8/8"
+      ],
+      "observed": "Rama por tarea, lease y aislamiento existen; no se ejecutaron dos agentes reales sobre checkouts incompatibles.",
       "platform": "macOS arm64",
-      "notes": "Falta la atribución de autoría por modelo (seguida en LAR-CA) y la prueba de dos agentes sobre checkouts incompatibles en una app nativa."
+      "notes": "Sin cambios en #199..#220. Falta atribución por modelo y prueba nativa de dos agentes.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "RF-26",
@@ -545,16 +759,16 @@
       "title": "Observabilidad/consumo: tokens, proveedor/proyecto, Jev, cuotas, costes, actividad",
       "state": "parcial",
       "evidence": [
-        "src/next3/views/Home.tsx:126-132 resumen y Jev tokens",
-        "src-tauri/src/jev/ledger.rs",
-        "src-tauri/src/sysmon.rs:74 system_metrics",
-        "src/next3/views/Tools.tsx:928 cuotas por proveedor",
-        "src-tauri/src/quota_policy.rs"
+        "src/next3/views/Home.tsx:126-132; src-tauri/src/jev/ledger.rs; src-tauri/src/sysmon.rs:74",
+        "PR #206: contexto real veraz; PR #218: medición de rendimiento (no de tokens)"
       ],
-      "tests": ["cargo test → jev::ledger (6)", "cargo test → sysmon", "pnpm test → tests/model_usage_browser.py no se ejecuta en pnpm test"],
-      "observed": "Las pruebas de ledger y métricas de sistema pasan; no se ejecutó el recorrido de consumo por dueño/modelo.",
+      "tests": [
+        "jev::ledger 6/6; sysmon; contextoReal 7/7"
+      ],
+      "observed": "Inicio muestra tokens de Jev y cuotas; el contexto ya no presenta un veredicto ficticio. Las métricas por dueño/modelo y la distinción coste estimado/medido siguen incompletas.",
       "platform": "macOS arm64",
-      "notes": "Inicio muestra tokens de Jev y cuotas. Falta distinguir coste estimado de medido, etiquetar desconocidos y proyectar por proyecto/modelo en las cuatro superficies."
+      "notes": "Parcial: no hay banco de tokens observados por proveedor/proyecto ni coste medido frente a estimado. No se declara aceptado.",
+      "review": "c7d4b42 · actualizada con #206 y #218"
     },
     {
       "id": "RF-27",
@@ -562,15 +776,16 @@
       "title": "Ajustes globales, de proyecto y de sesión con precedencia clara",
       "state": "parcial",
       "evidence": [
-        "src/next3/views/Tools.tsx:912-996 Ajustes",
-        "src/app/store.ts:481 setTheme y :387 persistPreferences",
-        "src/next3/data/sessionConfig.ts modelo/esfuerzo/permisos",
-        "src-tauri/src/db.rs:498 tabla settings"
+        "src/next3/views/Tools.tsx:912-996; src/app/store.ts:481,387; src/next3/data/sessionConfig.ts; src-tauri/src/db.rs:498",
+        "Ajustes global/proyecto/sesión con persistencia"
       ],
-      "tests": ["pnpm test → tests/uiFoundation.test.ts:34 migración de localStorage", "pnpm test → tests/controlUi.test.ts"],
-      "observed": "La migración de preferencias y los gates de UI pasan; no hay prueba de precedencia global > proyecto > sesión.",
+      "tests": [
+        "uiFoundation 6/6; controlUi"
+      ],
+      "observed": "Ajustes existe y persiste tema/almacenamiento UI; no se probó la precedencia global > proyecto > sesión ni la restauración tras reinicio.",
       "platform": "macOS arm64",
-      "notes": "Ajustes existe y persiste tema/almacenamiento UI. La estructura exacta y la restauración tras reinicio con overrides de proyecto/sesión no se verificaron."
+      "notes": "Sin cambios en #199..#220. La estructura exacta y la precedencia siguen pendientes.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "RF-28",
@@ -578,16 +793,17 @@
       "title": "Persistencia/portabilidad: sesiones, borradores, layouts, memoria, backup/restore",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/db.rs:143 backup_database_snapshot",
-        "src-tauri/src/db.rs:162 backup_before_migration",
-        "src-tauri/src/db.rs:1173 pruebas de perfil versionado",
-        "src/app/store.ts:271 migración de almacenamiento UI",
-        "src-tauri/src/migracion_v8_tests.rs"
+        "src-tauri/src/db.rs:143,162,177; src-tauri/tests/persistencia_rf28/",
+        "PR #219 (2be9f24) y docs/validacion-v41/persistencia.md"
       ],
-      "tests": ["cargo test → db::schema_tests (13), db::host_tests (5), migracion_v8_tests (7)"],
-      "observed": "25 pruebas de esquema/migración/backup pasan, incluida restauración de WAL y copia previa.",
+      "tests": [
+        "3 pruebas: tres perfiles históricos v3/v8 migran conservando filas y huellas; rollback total ante fallo tardío; copia WAL 0o600; reapertura idempotente y restauración manual idéntica",
+        "cargo test citado 683 pass / 34 ignored"
+      ],
+      "observed": "Tres perfiles históricos (v3 Dokploy, v8 Dokploy y v8 Coolify) migran conservando todas las tablas y datos sin vista activa, con copia previa 0o600, rollback total ante fallo tardío, reapertura idempotente y restauración manual idéntica.",
       "platform": "macOS arm64",
-      "notes": "Hay backup de base y migraciones. Exportación/importación completa y restauración de un perfil histórico real no se ejecutaron; los datos sin vista activa no se compararon."
+      "notes": "Parcial: exportación/importación completa entre equipos y restauración desde UI no existen; los borradores del editor (localStorage) y el texto sin enviar no se cubren; falta ensayo con copia de perfil real y perfiles v2. No se declara aceptación nativa.",
+      "review": "c7d4b42 · actualizada con #219"
     },
     {
       "id": "RF-29",
@@ -595,17 +811,16 @@
       "title": "Seguridad: credenciales, aislamiento, rutas, permisos, acceso remoto, recuperación",
       "state": "implementado",
       "evidence": [
-        "src-tauri/src/paths.rs",
-        "src-tauri/src/approval.rs",
-        "src-tauri/src/autoapprove.rs:182 comandos catastróficos",
-        "src-tauri/src/writer_lease.rs",
-        "src-tauri/src/integrations/secrets.rs",
-        "src-tauri/src/sandbox.rs"
+        "src-tauri/src/paths.rs; src-tauri/src/approval.rs; src-tauri/src/autoapprove.rs:182; src-tauri/src/writer_lease.rs; src-tauri/src/integrations/secrets.rs; src-tauri/src/sandbox.rs",
+        "PR #220 refuerza aprobación, revocación y kill switch"
       ],
-      "tests": ["cargo test → paths (3), approval (3), autoapprove (17), writer_lease (6), sandbox (25), integrations::secrets (2)", "pnpm test → tests/controlUi.test.ts"],
-      "observed": "Las pruebas de ámbito, canonicalización, aprobación, lease, secretos y aislamiento pasan.",
+      "tests": [
+        "paths 3/3; approval 3/3 + rf24_*; autoapprove 17/17; writer_lease 6/6; sandbox 25/25; secrets 2/2; controlUi 9/9"
+      ],
+      "observed": "Los controles existen y tienen regresión; #220 añade aprobación de un uso, revocación y alcance del kill switch.",
       "platform": "macOS arm64",
-      "notes": "Los controles existen y tienen regresión. La prueba de logs sin tokens y la reconciliación de efectos inciertos en un recorrido nativo siguen pendientes."
+      "notes": "Pendiente la prueba de logs sin tokens y la reconciliación nativa de efectos inciertos. No se declara aceptación completa.",
+      "review": "c7d4b42 · actualizada con #220"
     },
     {
       "id": "RF-30",
@@ -613,16 +828,16 @@
       "title": "App/rendimiento/distribución: macOS, Windows, Linux, instaladores, updater, GPU",
       "state": "parcial",
       "evidence": [
-        "src-tauri/tauri.conf.json bundle all",
-        ".github/workflows/installers.yml macOS arm64/x86_64 + Windows x64",
-        ".github/workflows/release.yml",
-        "src-tauri/src/updates.rs:73 update_check y :228 update_install",
-        "src-tauri/src/sysmon.rs:74"
+        "src-tauri/tauri.conf.json; .github/workflows/installers.yml; .github/workflows/release.yml; src-tauri/src/updates.rs:73,228; src-tauri/src/sysmon.rs:74",
+        "PR #218 (44e4d18) y docs/validacion-v41/rendimiento.md"
       ],
-      "tests": ["cargo test → updates (3)", "CI de build/test", "No se ejecutó instalación ni actualización A→B"],
-      "observed": "Las pruebas de updater pasan; no se midió arranque, CPU/RAM ni se instaló/actualizó en una plataforma.",
+      "tests": [
+        "updates 3/3; arnés de rendimiento: build 4,3–6,0 s, dist 15,46 MB/104 archivos, binario release 13.553.248 bytes, arranque, RSS/CPU y limpieza"
+      ],
+      "observed": "Pipeline e instaladores existen; #218 midió binario release (12,9 MiB), dist sin chunk mock, arranque frío/caliente, heap, CPU en reposo y cierre limpio en Apple M4.",
       "platform": "macOS arm64; sin Windows/Linux",
-      "notes": "Pipeline e instaladores existen. Linux, GPU, firma/paquete real, actualización A→B y presupuestos de rendimiento no se verificaron."
+      "notes": "Parcial: Linux, GPU, firma/paquete real, actualización A→B, WKWebView/.app y actividad multi-hora siguen N/V. Cifras de un equipo, no promedios.",
+      "review": "c7d4b42 · actualizada con #218"
     },
     {
       "id": "UX-31",
@@ -630,13 +845,16 @@
       "title": "Artifact original y mockup v4 como referencia, no copia",
       "state": "no-verificado",
       "evidence": [
-        "/Users/bilalwriach/Desktop/Filigranas-v4-mockup.html",
-        "No se hicieron capturas nativas comparativas en esta sesión"
+        "Filigranas-v4-mockup.html como referencia; montajes en Chromium de #204, #209, #214, #216 y #217",
+        "No se hicieron capturas de la ventana nativa ni comparación lado a lado con el mockup"
       ],
-      "tests": [],
-      "observed": "No ejecutado: no hay comparación visual nativa contra el prototipo.",
+      "tests": [
+        "—"
+      ],
+      "observed": "Solo se revisaron código, tokens y montajes en Chromium; no hay comparación visual nativa.",
       "platform": "macOS arm64",
-      "notes": "No se declara fidelidad visual. La revisión fue de código y tokens, no de capturas en la app."
+      "notes": "Sin cambios en #199..#220: sigue no-verificado. Una prueba de componente no sustituye la comparación con el mockup en ventana nativa.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "UX-32",
@@ -644,14 +862,15 @@
       "title": "Identidad editorial/artesanal, superficies neutras, fondo ambiental, iconos abstractos",
       "state": "implementado",
       "evidence": [
-        "src/next3/styles.css:1-7 declaración de voz, idea, color y tipografía",
-        "src/next3/styles.css:50-57 materiales glass/ambient",
-        "src/next3/views/Desk.tsx:96 ambient"
+        "src/next3/styles.css:1-7,50-57; src/next3/views/Desk.tsx:96"
       ],
-      "tests": ["pnpm test → tests/uiFoundation.test.ts (6)", "pnpm test → tests/controlUi.test.ts:339 invariantes y reduced-motion"],
-      "observed": "Las pruebas de fundamentos e invariantes pasan; no hay auditoría de píxeles.",
+      "tests": [
+        "uiFoundation 6/6; invariantes de controlUi"
+      ],
+      "observed": "Tokens y materiales coherentes; no hay auditoría de píxeles.",
       "platform": "macOS arm64",
-      "notes": "Los tokens y materiales son coherentes con la identidad. La comparación visual con el mockup queda pendiente."
+      "notes": "Sin cambios en #199..#220. La comparación visual con el mockup permanece pendiente.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "UX-33",
@@ -659,16 +878,15 @@
       "title": "Instrument Serif, Geist, Geist Mono y escala tipográfica",
       "state": "implementado",
       "evidence": [
-        "src/next3/styles.css:6 y :35 tipografía base 14,5 px",
-        "src/next3/styles.css:41 .serif y :38 .mono",
-        "src/next3/styles.css:153 sesión 34 px",
-        "src/next3/styles.css:167 mensaje 15 px y :261 Focus 16,5 px",
-        "src/next3/styles.css:262 Focus 44 px"
+        "src/next3/styles.css:6,35,41,153,167,261-262"
       ],
-      "tests": ["Inspección de CSS; sin prueba de píxeles"],
-      "observed": "Las medidas clave están presentes en CSS: 14,5/15/16,5/34/44 y anchos 680/620.",
+      "tests": [
+        "Inspección de CSS; sin prueba de píxeles"
+      ],
+      "observed": "La escala 14,5/15/16,5/34/44 y los anchos 680/620 están presentes.",
       "platform": "macOS arm64",
-      "notes": "La escala existe. No se auditó legibilidad ni todos los metadatos 11–12,5 px en la app nativa."
+      "notes": "Sin cambios en #199..#220. No se auditó legibilidad ni todos los metadatos 11–12,5 px.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "UX-34",
@@ -676,16 +894,17 @@
       "title": "Color dinámico por proyecto; claro, oscuro y negro intenso; semántica independiente",
       "state": "parcial",
       "evidence": [
-        "src/next3/types.ts:7 hue por proyecto",
-        "src/next3/data/real.ts:73 hue derivado del nombre",
-        "src/next3/views/Sidebar.tsx:126 glifo con hue",
-        "src/next3/views/Tools.tsx:987 solo Claro y Noche",
-        "src/next3/styles.css:9-30 temas claro/noche"
+        "src/next3/types.ts:7; src/next3/data/real.ts:73; src/next3/views/Sidebar.tsx:126",
+        "src/next3/views/Tools.tsx:1093: solo Claro y Noche",
+        "Encargo en curso `UX-34 negro intenso` en worktree separado"
       ],
-      "tests": ["Inspección de CSS/UI; sin prueba de contraste"],
-      "observed": "Claro y Noche existen; el color por proyecto se usa en glifos. No hay tercer tema negro intenso.",
+      "tests": [
+        "Inspección de CSS/UI; sin prueba de contraste"
+      ],
+      "observed": "Color dinámico por proyecto y dos temas; el tercer tema negro intenso no está implementado.",
       "platform": "macOS arm64",
-      "notes": "Faltan el tema negro intenso y la comprobación de que el error no adopta el color del proyecto."
+      "notes": "El tema negro intenso está en curso en su worktree; no se duplica. Falta comprobar contraste y que el error no adopte el color del proyecto.",
+      "review": "c7d4b42 · revisada; encargo en curso"
     },
     {
       "id": "UX-35",
@@ -693,15 +912,17 @@
       "title": "Izquierda: búsqueda, Inicio, proyectos, sesiones, Pulso, Ajustes; superior: modelo, Quick Run, Hilos, avisos, Focus",
       "state": "parcial",
       "evidence": [
-        "src/next3/views/Sidebar.tsx:166 Ajustes al final sin Pulso",
-        "src/next3/views/Desk.tsx:98-106 barra superior",
-        "src/next3/ui/SessionBar.tsx:1 barra de modelo dentro del composer",
-        "No se localiza Quick Run"
+        "src/next3/views/Sidebar.tsx:166: Pulso sobre Ajustes",
+        "src/next3/views/Desk.tsx:103: Quick Run en cabecera",
+        "src/next3/ui/SessionBar.tsx: modelo/esfuerzo dentro del composer"
       ],
-      "tests": ["Inspección de UI; sin recorrido nativo"],
-      "observed": "La barra superior tiene campana, búsqueda, herramientas y Focus; el selector de modelo está en el composer.",
+      "tests": [
+        "Pulso y Quick Run con montaje en Chromium; inspección de UI sin recorrido nativo"
+      ],
+      "observed": "Pulso y Quick Run ya están en la composición; el selector de modelo/esfuerzo sigue en el composer, no arriba a la izquierda por split.",
       "platform": "macOS arm64",
-      "notes": "No hay Pulso sobre Ajustes y el modelo/esfuerzo no está arriba a la izquierda. Quick Run no existe como acción superior."
+      "notes": "Parcial: falta mover modelo/esfuerzo arriba a la izquierda y validar la composición en ventana nativa. Hilos, notificaciones y Focus están.",
+      "review": "c7d4b42 · actualizada con #204 y #207"
     },
     {
       "id": "UX-36",
@@ -709,15 +930,16 @@
       "title": "Kanban editorial: tarjetas compactas, filtros, resumen, estados reales",
       "state": "implementado",
       "evidence": [
-        "src/next3/views/Home.tsx:136 filtros",
-        "src/next3/views/Home.tsx:169 tarjetas",
-        "src/next3/data/homeKanban.ts",
-        "tests/homeKanban.test.ts"
+        "src/next3/views/Home.tsx:136,169; src/next3/data/homeKanban.ts",
+        "PR #214 (dcb6827): búsqueda y atención por tipo"
       ],
-      "tests": ["pnpm test → tests/homeKanban.test.ts (5)"],
-      "observed": "5/5 pasan: columnas, motivos, filtros y contadores.",
+      "tests": [
+        "homeKanban 7/7; homeKanbanMontaje en Chromium"
+      ],
+      "observed": "Kanban con cuatro columnas, filtros, búsqueda y estados de atención distinguibles; el montaje conserva layout y abre la sesión dueña.",
       "platform": "macOS arm64",
-      "notes": "La lógica editorial está cubierta. La comprobación visual de densidad y la distinción error/pausa/ejecución en la misma columna no se ejecutó en app."
+      "notes": "Implementado, no aceptado: falta la auditoría visual de densidad y la comparación con el mockup en ventana nativa.",
+      "review": "c7d4b42 · actualizada con #214"
     },
     {
       "id": "UX-37",
@@ -725,15 +947,15 @@
       "title": "Chat limpio ~680 px, sin burbujas innecesarias, actividad plegable, copiar/reintentar",
       "state": "parcial",
       "evidence": [
-        "src/next3/styles.css:150 y :224 ancho 680 px",
-        "src/next3/styles.css:167 mensaje 15 px",
-        "src/next3/styles.css:182 tools-sum plegable",
-        "src/next3/views/Workspace.tsx:147 streaming"
+        "src/next3/styles.css:150,167,182; src/next3/views/Workspace.tsx:147"
       ],
-      "tests": ["pnpm test → tests/streamPaint.test.ts", "pnpm test → tests/next3Veracidad.test.ts (10)"],
-      "observed": "Las pruebas de pintura de stream y veracidad pasan; no se probó el razonamiento plegable.",
+      "tests": [
+        "streamPaint; next3Veracidad 10/10"
+      ],
+      "observed": "Chat de 680 px con actividad plegable; no se localiza un bloque de razonamiento plegable del proveedor.",
       "platform": "macOS arm64",
-      "notes": "El chat es de 680 px y usa actividad plegable. No se localiza un bloque de razonamiento plegable del proveedor; copiar/reintentar existen en la barra de mensaje."
+      "notes": "Sin cambios en #199..#220. La representación del razonamiento sigue pendiente.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "UX-38",
@@ -741,16 +963,15 @@
       "title": "Composer plano, texto con imágenes/archivos intercalados, miniaturas, @ y /, borradores",
       "state": "implementado",
       "evidence": [
-        "src/next3/ui/Composer.tsx:23",
-        "src/next3/ui/Composer.tsx:25 partes ordenadas",
-        "src/next3/ui/Composer.tsx:35 sugerencias @ y /",
-        "src/next3/ui/Composer.tsx:71 y :81 borradores",
-        "src/next3/ui/Composer.tsx:190 cola y :224 stop"
+        "src/next3/ui/Composer.tsx:23,25,35,71,81,190,224"
       ],
-      "tests": ["pnpm test → composerAttachments (6), composerInserciones (4), composerRefs (8), drafts (4)"],
-      "observed": "22/22 pasan: orden visual/payload, referencias, borradores y adopción.",
+      "tests": [
+        "composerAttachments 6/6; composerInserciones 4/4; composerRefs 8/8; drafts 4/4"
+      ],
+      "observed": "El contrato del composer está cubierto; pegar/arrastrar y miniaturas no se probaron en nativo.",
       "platform": "macOS arm64",
-      "notes": "El contrato del composer está cubierto. Pegar/arrastrar y miniaturas no se probaron en una ventana nativa."
+      "notes": "Sin cambios en #199..#220. La aceptación nativa de adjuntos y miniaturas sigue pendiente.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "UX-39",
@@ -758,15 +979,16 @@
       "title": "Paneles libres redimensionables; herramientas bajo demanda; sin modo de herramienta ampliada",
       "state": "parcial",
       "evidence": [
-        "src/next3/views/Desk.tsx:113 workspace oculto si layout wide",
-        "src/next3/views/Desk.tsx:124 botón Ampliar",
-        "src/next3/views/Desk.tsx:117 sheet lateral",
-        "src/next3/styles.css:108-116 sheet y slot"
+        "src/next3/views/Desk.tsx:115: `gone` cuando layout wide; :126 botón Ampliar",
+        "Encargo en curso `UX-39/RF-08 splits` en worktree separado"
       ],
-      "tests": ["Inspección de UI; sin prueba de arrastre"],
-      "observed": "La herramienta se abre en hoja lateral y se cierra conservando el chat; Ampliar oculta el workspace.",
+      "tests": [
+        "Inspección de UI; sin prueba de arrastre"
+      ],
+      "observed": "Sigue existiendo el modo ampliado que oculta la conversación; los splits multichat están en curso.",
       "platform": "macOS arm64",
-      "notes": "Desviación concreta: existe modo ampliado que oculta la conversación, prohibido por UX-39. El redimensionado real del divisor no se probó."
+      "notes": "Desviación vigente: «Ampliar» oculta el chat y el contrato pide herramientas bajo demanda sin modo separado. No se duplica el encargo de splits.",
+      "review": "c7d4b42 · revisada; encargo en curso"
     },
     {
       "id": "UX-40",
@@ -774,15 +996,15 @@
       "title": "Focus centrado ~620 px, texto mayor, controles ocultos, barra discreta",
       "state": "implementado",
       "evidence": [
-        "src/next3/styles.css:256-260 Focus 620 px y controles ocultos",
-        "src/next3/styles.css:261-262 texto 16,5 px y título 44 px",
-        "src/next3/views/Desk.tsx:106 botón Focus",
-        "src/app/store.ts:281 focusMode persistido"
+        "src/next3/styles.css:256-262; src/next3/views/Desk.tsx:106; src/app/store.ts:281"
       ],
-      "tests": ["pnpm test → tests/uiFoundation.test.ts (6)"],
-      "observed": "Las pruebas de fundamentos pasan; el estado Focus se persiste y el CSS aplica 620 px.",
+      "tests": [
+        "uiFoundation 6/6"
+      ],
+      "observed": "Focus de 620 px, texto 16,5/44 px y controles ocultos; entrada/salida y permisos urgentes no se probaron en nativo.",
       "platform": "macOS arm64",
-      "notes": "La distribución exacta al entrar/salir y la permanencia de permisos urgentes no se probaron en app nativa."
+      "notes": "Sin cambios en #199..#220. La aceptación nativa de Focus sigue pendiente.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "UX-41",
@@ -790,16 +1012,16 @@
       "title": "Lenguaje visual común en Hilos, Brain, Studio, Browser, Larry, Publishing, Contenedores, ajustes",
       "state": "parcial",
       "evidence": [
-        "src/next3/views/Tools.tsx:629 Larry",
-        "src/next3/views/Tools.tsx:756 Browser",
-        "src/next3/views/Tools.tsx:837 Contenedores",
-        "src/next3/views/Tools.tsx:912 Ajustes",
-        "src/next3/views/Flow.tsx:17 y Observar.tsx:23 herramientas separadas"
+        "src/next3/views/Tools.tsx:629,756,837,912; src/next3/views/Flow.tsx",
+        "PR #216 unifica Hilos/Flow; Observar sigue como superficie separada"
       ],
-      "tests": ["Inspección de UI; sin comparación visual"],
-      "observed": "Las vistas comparten clases y materiales; Larry sustituye la etiqueta Entrega.",
+      "tests": [
+        "hilosFlow 5/5; inspección de UI sin comparación visual completa"
+      ],
+      "observed": "Hilos y Flow comparten dominio y navegación; Larry, Browser, Contenedores y Ajustes mantienen el lenguaje común. Observar sigue duplicando superficie.",
       "platform": "macOS arm64",
-      "notes": "No se auditó el lenguaje visual de todas las herramientas. Flow y Observar siguen duplicando superficies que v4 quería integrar."
+      "notes": "Parcial: falta la auditoría visual de todas las herramientas y decidir la retirada de Observar tras paridad. No se declara aceptado.",
+      "review": "c7d4b42 · actualizada con #216"
     },
     {
       "id": "UX-42",
@@ -807,18 +1029,17 @@
       "title": "Medidas de referencia: barra 38 px, botones 26–32, filas 28–30, iconos 12–17, radios, Hilos 300",
       "state": "parcial",
       "evidence": [
-        "src/next3/styles.css:79 .top height 52 px",
-        "src/next3/styles.css:760 .top height 38 px en otro contexto",
-        "src/next3/styles.css:63 botón 30 px",
-        "src/next3/styles.css:139 pestaña 28 px",
-        "src/next3/styles.css:216 peek 300 px y :291 inspector 320 px",
-        "src-tauri/resources/skills/design-loop/references/semaforo-macos.md:5-7 norma macOS: 48 pt de cabecera, trafficLightPosition 16/16 y 23 pt entre centros",
-        "src-tauri/src/window.rs:20 16 + 23 * i para el grupo de semáforos"
+        "src/next3/styles.css:79 (barra 52 px), :760 (38 px), :63 (30 px), :139 (28 px)",
+        "src-tauri/resources/skills/design-loop/references/semaforo-macos.md:5-7; src-tauri/src/window.rs:20",
+        "PR #207: cabecera de 48 pt medida en 6 anchos"
       ],
-      "tests": ["Inspección de CSS; sin prueba de resize"],
-      "observed": "Botones 30 y filas 28 cumplen. La barra principal mide 52 px y la referencia visual es 38 px; en macOS la norma obligatoria del semáforo reserva 48 pt y prevalece sobre esa referencia ajustable.",
+      "tests": [
+        "quickRunCabecera 6/6 aislado; inspección de CSS; sin auditoría nativa por plataforma"
+      ],
+      "observed": "La cabecera de Quick Run mide 48 pt como máximo en 6 anchos de Chromium y respeta la reserva del semáforo; la barra principal conserva 52 px y la referencia de 38 px.",
       "platform": "macOS arm64",
-      "notes": "La referencia de 38 px es ajustable: no se propone corregir a 38 como obligación ni se declara incumplimiento sin separar plataformas. Falta la auditoría por plataforma y las pruebas de resize/densidad."
+      "notes": "Parcial: la norma macOS de 48 pt prevalece sobre la referencia ajustable de 38 px; falta la auditoría por plataforma, resize y densidades en ventana nativa.",
+      "review": "c7d4b42 · actualizada con #207"
     },
     {
       "id": "UX-43",
@@ -826,15 +1047,16 @@
       "title": "Estados semánticos: ejecución, atención, error, completado, propuesta, inactivo; no solo color",
       "state": "implementado",
       "evidence": [
-        "src/next3/views/Sidebar.tsx Mark",
-        "src/next3/styles.css:72 mark-running breathe",
-        "src/next3/styles.css:97-100 atención",
-        "src/next3/data/veracidad.ts"
+        "src/next3/views/Sidebar.tsx Mark; src/next3/styles.css:72,97-100; src/next3/data/veracidad.ts",
+        "PR #204: estados de Pulso; PR #214: atención por tipo"
       ],
-      "tests": ["pnpm test → tests/next3Veracidad.test.ts (10)", "pnpm test → tests/next3AtencionQa.test.ts (3)"],
-      "observed": "13/13 pasan: estados, atención, error y fases distinguidos con texto/indicador.",
+      "tests": [
+        "next3Veracidad 10/10; next3AtencionQa 3/3; pulso; homeKanban 7/7"
+      ],
+      "observed": "Los estados usan texto además de color; Pulso distingue permiso, aprobación, incierto, error, pausa, decisión, propuesta y ejecución; Kanban separa error, permiso y pausa.",
       "platform": "macOS arm64",
-      "notes": "Los estados usan texto además de color. La comprobación visual de carga/vacío/incierto en app nativa queda pendiente."
+      "notes": "Implementado, no aceptado: falta la comprobación visual de carga/vacío/incierto en ventana nativa y la clasificación H4 por texto.",
+      "review": "c7d4b42 · actualizada con #204 y #214"
     },
     {
       "id": "UX-44",
@@ -842,16 +1064,15 @@
       "title": "Respiración, transición cromática, paneles suaves, Flow, 140/320 ms, reducción de movimiento",
       "state": "parcial",
       "evidence": [
-        "src/next3/styles.css:31 --q 140 ms y --p 320 ms",
-        "src/next3/styles.css:54 drift 38 s",
-        "src/next3/styles.css:72 breathe 2,4 s",
-        "src/next3/views/Tools.tsx:993 clase calm",
-        "src/next3/store.ts:13 reduced motion en transición"
+        "src/next3/styles.css:31,54,72; src/next3/views/Tools.tsx:993; src/next3/store.ts:13"
       ],
-      "tests": ["pnpm test → tests/controlUi.test.ts:339 reduced-motion", "Inspección de CSS"],
-      "observed": "La prueba de invariantes y reduced-motion pasa; no hay media query global prefers-reduced-motion en styles.css.",
+      "tests": [
+        "controlUi reduced-motion; inspección de CSS"
+      ],
+      "observed": "Duraciones, respiración y toggle calm existen; no hay media query global ni medición de GPU/consumo.",
       "platform": "macOS arm64",
-      "notes": "Duraciones y respiración existen y hay toggle calm. La reducción de movimiento no cubre globalmente todas las animaciones; no se midió GPU/consumo."
+      "notes": "Sin cambios en #199..#220. La reducción de movimiento nativa y el consumo siguen pendientes.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "LAR-01",
@@ -859,16 +1080,15 @@
       "title": "Resumen: repositorio, checkout, rama, base, divergencia, cambios, conflictos, PR, checks",
       "state": "implementado",
       "evidence": [
-        "src/next3/data/larryResumen.ts:12 contarCambios",
-        "src/next3/data/larryResumen.ts:32 estadoRemoto",
-        "src/next3/data/larryResumen.ts:57 contarChecks",
-        "src/next3/data/larryResumen.ts:93 construirResumen",
-        "src/next3/views/Tools.tsx:152 Larry"
+        "src/next3/data/larryResumen.ts:12,32,57,93; src/next3/views/Tools.tsx:152"
       ],
-      "tests": ["pnpm test → tests/larry-resumen.test.ts (10)"],
-      "observed": "10/10 pasan: limpio/sucio, sin remoto, divergencia, rama de tarea y checks.",
+      "tests": [
+        "larry-resumen 10/10"
+      ],
+      "observed": "El resumen se construye con datos del repositorio; la aceptación visual con repo real no se ejecutó.",
       "platform": "macOS arm64",
-      "notes": "El resumen se construye con datos del repositorio. La aceptación visual con repo real y estados desconectado/sin remoto no se ejecutó."
+      "notes": "Sin cambios en #199..#220. Estados desconectado/sin remoto y repo real siguen N/V.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "LAR-02",
@@ -876,15 +1096,15 @@
       "title": "Cambios: añadidos, modificados, eliminados, renombrados, staged/unstaged, binarios, editor",
       "state": "implementado",
       "evidence": [
-        "src/next3/data/larryCambios.ts:23 etiquetaLetra",
-        "src/next3/data/larryCambios.ts:28 estadoArchivo",
-        "src/next3/views/Tools.tsx:389 PanelCambios",
-        "PR #197, merge a70921d73580e4c7ff0ac7857c4e9ba20a9066eb"
+        "src/next3/data/larryCambios.ts:23,28; src/next3/views/Tools.tsx:389; PR #197 (a70921d)"
       ],
-      "tests": ["pnpm test → tests/larry-cambios.test.ts (9)"],
-      "observed": "9/9 pasan: staged, unstaged, binarios, renombrados y unión por ruta.",
+      "tests": [
+        "larry-cambios 9/9"
+      ],
+      "observed": "La separación índice/árbol es explícita; la navegación real al editor no se probó en nativo.",
       "platform": "macOS arm64",
-      "notes": "La separación índice/árbol es explícita. La navegación real al editor desde un cambio no se probó en app nativa."
+      "notes": "Sin cambios en #199..#220. La navegación al editor desde un cambio sigue pendiente de recorrido nativo.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "LAR-03",
@@ -892,15 +1112,15 @@
       "title": "Revisión: selección por archivo/fragmento, atribución y revisión de cambios externos",
       "state": "implementado",
       "evidence": [
-        "src/next3/data/larryRevision.ts",
-        "src/next3/views/Tools.tsx:389 revisión de cambios",
-        "src-tauri/src/git_ops.rs stage/unstage",
-        "PR #198, merge 8026266a245525735a9291bdc6c6935be668f342"
+        "src/next3/data/larryRevision.ts; src/next3/views/Tools.tsx:389; src-tauri/src/git_ops.rs; PR #198 (8026266)"
       ],
-      "tests": ["pnpm test → tests/larry-revision.test.ts (4)", "cargo test → git_ops (6)"],
-      "observed": "10/10 pasan: preparar solo archivos seleccionados, conservar el resto y revisar el índice.",
+      "tests": [
+        "larry-revision 4/4; git_ops 6/6"
+      ],
+      "observed": "La revisión por archivo existe; la selección por fragmento no se localiza.",
       "platform": "macOS arm64",
-      "notes": "La selección por fragmento no se localiza; se soporta por archivo. La atribución por agente sigue en LAR-CA."
+      "notes": "Sin cambios en #199..#220. La atribución por agente y la revisión de cambios externos en nativo siguen pendientes.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "LAR-04",
@@ -908,15 +1128,15 @@
       "title": "Ramas: rama automática por tarea antes de escribir; base visible; worktree opcional",
       "state": "implementado",
       "evidence": [
-        "src-tauri/src/work.rs:420-470 creación de rama",
-        "src-tauri/src/work.rs:git_idle",
-        "src-tauri/src/writer_lease.rs",
-        "src-tauri/src/isolate.rs work_dir"
+        "src-tauri/src/work.rs:420-470; src-tauri/src/writer_lease.rs; src-tauri/src/isolate.rs"
       ],
-      "tests": ["cargo test → work (14), writer_lease (6)"],
-      "observed": "20/20 pasan: identidad de rama, checkout incompatible y árbol sucio protegido.",
+      "tests": [
+        "work 14/14; writer_lease 6/6"
+      ],
+      "observed": "Rama por tarea y lease existen sin worktree obligatorio; dos tareas reales en paralelo no se ejecutaron.",
       "platform": "macOS arm64",
-      "notes": "La rama por tarea y el lease existen sin forzar worktree. La prueba con dos tareas reales en paralelo no se ejecutó."
+      "notes": "Sin cambios en #199..#220. La prueba con dos tareas/checkouts incompatibles sigue pendiente.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "LAR-05",
@@ -924,16 +1144,15 @@
       "title": "Commits: mensaje editable, staged, modelos contribuyentes, trailers, autor Git",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/delivery/larry.rs:320 verificación del índice",
-        "src-tauri/src/delivery/larry.rs:325 diff --cached --check",
-        "src-tauri/src/delivery/larry.rs:328 git commit -m",
-        "src-tauri/src/delivery/larry.rs:333 record oid/subject",
-        "src-tauri/src/delivery/github.rs:60 record_commit"
+        "src-tauri/src/delivery/larry.rs:320,325,328,333; src-tauri/src/delivery/github.rs:60"
       ],
-      "tests": ["cargo test → delivery::larry (6)"],
-      "observed": "Las pruebas de commit pasan: índice exacto, hook que falla o modifica archivos y registro del commit.",
+      "tests": [
+        "delivery::larry 6/6"
+      ],
+      "observed": "El commit se crea con `git commit -m`; no hay trailers ni modelos contribuyentes.",
       "platform": "macOS arm64",
-      "notes": "Carencia concreta: el commit se crea con git commit -m sin trailers de coautoría ni modelos contribuyentes. La vista previa editable del mensaje existe en la agrupación, no la coautoría. Decisión operativa vigente: los commits del equipo usan solo la cuenta del usuario, sin Co-authored-by; se anota sin inferir un cambio del contrato de producto."
+      "notes": "Sin cambios en #199..#220. Carencia de coautoría/trailers; la decisión operativa vigente no cambia el requisito de producto.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "LAR-06",
@@ -941,15 +1160,15 @@
       "title": "Git local: historial, log, stash, fetch/pull/push, conflictos y reversión selectiva",
       "state": "implementado",
       "evidence": [
-        "src-tauri/src/git_ops.rs",
-        "src-tauri/src/delivery/pr.rs push/PR",
-        "src/next3/views/Tools.tsx:698 commits",
-        "src/next3/views/Tools.tsx:727 publicación"
+        "src-tauri/src/git_ops.rs; src-tauri/src/delivery/pr.rs; src/next3/views/Tools.tsx:698,727"
       ],
-      "tests": ["cargo test → git_ops (6)", "cargo test → delivery::pr (10)", "pnpm test → tests/entrega.test.ts (7)"],
-      "observed": "23/23 pasan: stage/unstage, diff, commit y flujo de publicación con cancelación.",
+      "tests": [
+        "git_ops 6/6; pr 10/10; entrega 7/7"
+      ],
+      "observed": "Las funciones respetan índice y trabajo no preparado; stash/fetch/pull reales no se ejecutaron.",
       "platform": "macOS arm64",
-      "notes": "Las funciones respetan índice y trabajo no preparado. Stash y fetch/pull reales no se ejecutaron contra un remoto."
+      "notes": "Sin cambios en #199..#220. La aceptación nativa de Git local sigue pendiente.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "LAR-07",
@@ -957,14 +1176,18 @@
       "title": "Issues: consultar/crear/actualizar, vincular a tarea, sesión y rama",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/autoapprove.rs:289 permite gh pr/issue/run view/list",
-        "src-tauri/src/autoapprove.rs:387 recursos gh permitidos",
-        "No se localiza API/UI dedicada de issues en src-tauri/src/delivery ni en Tools.tsx"
+        "src-tauri/src/delivery/github_issues.rs; src/ipc.ts githubIssues; src/mock.ts handlers",
+        "PR #211 (ddec5e1) y docs/validacion-v41/issues-lectura.md",
+        "Sin UI de issues en Tools.tsx"
       ],
-      "tests": ["cargo test → autoapprove (17)"],
-      "observed": "Las pruebas de allowlist de gh pasan; no hay prueba de crear/actualizar/vincular un issue real.",
+      "tests": [
+        "github_issues 13/13 (1 ignored real); delivery 62/0 (4 ignored); ipcParity/ipcContract 4/4",
+        "Lectura real autorizada: alias ProyectoGT/filigranas-ide, 9 issues, #176 OPEN, detalle con Node ID"
+      ],
+      "observed": "Larry ya lista y lee issues reales con Node ID textual, identidad canónica, sesión observada y errores distinguibles; un payload no vacío mal formado es error, no listado vacío. No hay crear/actualizar/vincular ni UI.",
       "platform": "macOS arm64",
-      "notes": "Existe la vía CLI permitida, pero Larry no integra issues en la UI ni vincula tarea/sesión/rama. No se declara inexistente: falta integración."
+      "notes": "Parcial: LAR-07 no está completo. Faltan mutaciones, vínculo a tarea/sesión/rama, UI y cuerpos de comentarios; la lectura es en vivo, sin caché.",
+      "review": "c7d4b42 · actualizada con #211"
     },
     {
       "id": "LAR-08",
@@ -972,15 +1195,15 @@
       "title": "PR: crear/actualizar, título/cuerpo, base/head, diffs, revisiones y checks",
       "state": "implementado",
       "evidence": [
-        "src-tauri/src/delivery/pr.rs",
-        "src/next3/views/Tools.tsx:152-202 PanelRamas",
-        "src/next3/data/larryResumen.ts:52 prDeRama",
-        "src/next3/data/larryResumen.ts:57 checks"
+        "src-tauri/src/delivery/pr.rs; src/next3/views/Tools.tsx:152-202; src/next3/data/larryResumen.ts:52,57"
       ],
-      "tests": ["cargo test → delivery::pr (10)", "pnpm test → tests/larry-resumen.test.ts (10)"],
-      "observed": "20/20 pasan: PR existente reutilizada, borrador, confirmación, cancelación y estado.",
+      "tests": [
+        "pr 10/10; larry-resumen 10/10"
+      ],
+      "observed": "PR abierta/cerrada/fusionada se distingue por contrato; no se abrió una PR real desde la app.",
       "platform": "macOS arm64",
-      "notes": "La PR abierta/cerrada/fusionada se distingue por contrato. No se abrió una PR real en GitHub desde la app."
+      "notes": "Sin cambios en #199..#220. El recorrido GitHub dentro de la app sigue sin validar.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "LAR-09",
@@ -988,14 +1211,15 @@
       "title": "CI: estado por SHA, detalles, enlaces, logs y reejecución autorizada",
       "state": "parcial",
       "evidence": [
-        "src/next3/data/larryResumen.ts:57 contarChecks",
-        "src/next3/views/Tools.tsx:714 checks",
-        "src-tauri/src/delivery/github.rs consultas de PR/checks"
+        "src/next3/data/larryResumen.ts:57; src/next3/views/Tools.tsx:714; src-tauri/src/delivery/github.rs"
       ],
-      "tests": ["pnpm test → tests/larry-resumen.test.ts (10)"],
-      "observed": "La agregación de checks pasa; no se consultó un SHA real ni se reejecutó un pipeline.",
+      "tests": [
+        "larry-resumen 10/10"
+      ],
+      "observed": "Se muestra el estado de checks; no hay logs ni reejecución autorizada desde la app.",
       "platform": "macOS arm64",
-      "notes": "No se localiza visualización de logs ni reejecución autorizada desde la app. El verde de un commit previo no se usa como sustituto."
+      "notes": "Sin cambios en #199..#220. La CI por SHA con logs y reejecución sigue pendiente.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "LAR-10",
@@ -1003,15 +1227,15 @@
       "title": "Entrega: revisión previa de merge, protección/checks, tags y releases vinculados al SHA",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/delivery/pr.rs merge/aprobación",
-        "src/next3/views/Tools.tsx:727 release sin confirmar",
-        "scripts/release/manifest.mjs",
-        "scripts/release/check-monotonic.mjs"
+        "src-tauri/src/delivery/pr.rs; src/next3/views/Tools.tsx:727; scripts/release/manifest.mjs"
       ],
-      "tests": ["cargo test → delivery::pr (10)", "pnpm test → tests/release.test.ts (12), publishing.test.ts (13)"],
-      "observed": "Las pruebas de merge/aprobación y release pasan; no se ejecutó un merge ni una release real.",
+      "tests": [
+        "pr 10/10; release 12/12"
+      ],
+      "observed": "La UI dice «release sin confirmar»; tag/release no se vinculan al SHA de forma visible.",
       "platform": "macOS arm64",
-      "notes": "La UI aún declara release sin confirmar y no vincula tag/release al SHA de forma visible. La protección de rama no se verificó."
+      "notes": "Sin cambios en #199..#220. Merge/tag/release reales y la separación Larry/Publishing siguen pendientes (DEC-04).",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "LAR-11",
@@ -1019,14 +1243,15 @@
       "title": "Trazabilidad: tarea → sesión/agentes → cambios → commit → PR → checks → merge → release",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/delivery/github.rs:60 record_commit",
-        "src-tauri/src/delivery/larry.rs:333 oid y subject",
-        "src/next3/data/larryResumen.ts:52 prDeRama"
+        "src-tauri/src/delivery/github.rs:60; src-tauri/src/delivery/larry.rs:333; src/next3/data/larryResumen.ts:52"
       ],
-      "tests": ["cargo test → delivery (16)", "pnpm test → larry (23)"],
-      "observed": "El commit se registra con proyecto/rama/oid/subject; la cadena se corta antes de release/despliegue.",
+      "tests": [
+        "delivery 16/16; larry 23/23"
+      ],
+      "observed": "La cadena se corta antes de release/despliegue; la información no disponible no se infiere.",
       "platform": "macOS arm64",
-      "notes": "La navegación bidireccional con IDs estables no está completa. La información no disponible no siempre se marca como desconocida."
+      "notes": "Sin cambios en #199..#220. La trazabilidad bidireccional completa sigue pendiente.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "LAR-12",
@@ -1034,14 +1259,15 @@
       "title": "Consumo: Larry prepara commits/diffs con Git y reglas locales; IA opcional",
       "state": "implementado",
       "evidence": [
-        "src-tauri/src/delivery/larry.rs:328 commit local",
-        "src-tauri/src/delivery/larry.rs:384 larry_groups sin esperar al modelo",
-        "El commit y la agrupación determinista no llaman a un modelo"
+        "src-tauri/src/delivery/larry.rs:328,384; agrupación determinista sin modelo"
       ],
-      "tests": ["cargo test → delivery::larry (6)", "pnpm test → tests/larry-cambios.test.ts (9)"],
-      "observed": "El commit y la agrupación determinista no requieren una llamada adicional al modelo.",
+      "tests": [
+        "delivery::larry 6/6; larry-cambios 9/9"
+      ],
+      "observed": "El commit local y la agrupación no llaman a un modelo; la coautoría sin llamada adicional se contabiliza en LAR-CA.",
       "platform": "macOS arm64",
-      "notes": "La IA es opcional para redactar/revisar. La coautoría sin llamada adicional no se cumple porque no existe trailer; se contabiliza en LAR-CA."
+      "notes": "Sin cambios en #199..#220. La coautoría real sigue pendiente en LAR-CA.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "LAR-CA-01",
@@ -1053,10 +1279,13 @@
         "src-tauri/src/delivery/github.rs:60 record_commit(project, branch, oid, subject)",
         "No se localiza tabla/campo de modelo efectivo por commit"
       ],
-      "tests": ["cargo test → delivery::larry (6)"],
+      "tests": [
+        "cargo test → delivery::larry (6)"
+      ],
       "observed": "El commit se registra, pero sin proveedor/modelo efectivo ni ejecución/checkout asociados.",
       "platform": "macOS arm64",
-      "notes": "Carencia de procedencia. No se inventa la versión ni se atribuye a Jev/TypeSafe por seleccionar modelo."
+      "notes": "Carencia de procedencia. No se inventa la versión ni se atribuye a Jev/TypeSafe por seleccionar modelo.",
+      "review": "c7d4b42 · revisada; sin cambios: sigue el gap de coautoría/procedencia"
     },
     {
       "id": "LAR-CA-02",
@@ -1067,10 +1296,13 @@
         "src-tauri/src/delivery/larry.rs:328 git commit -m sin trailer",
         "Búsqueda en src, src-tauri/src, resources, tests, scripts y docs: no hay implementación de Co-authored-by; solo referencias negativas"
       ],
-      "tests": ["cargo test → delivery::larry (6)"],
+      "tests": [
+        "cargo test → delivery::larry (6)"
+      ],
       "observed": "Las pruebas confirman el commit, pero el objeto Git no recibe trailers de coautoría.",
       "platform": "macOS arm64",
-      "notes": "Gap de producto: el autor humano/técnico se conserva, pero falta el trailer por modelo. Decisión operativa vigente: los commits del equipo usan solo la cuenta del usuario, sin Co-authored-by; no se infiere por ello que el requisito de producto LAR-CA haya cambiado. No se prueba la inexistencia futura de la función."
+      "notes": "Gap de producto: el autor humano/técnico se conserva, pero falta el trailer por modelo. Decisión operativa vigente: los commits del equipo usan solo la cuenta del usuario, sin Co-authored-by; no se infiere por ello que el requisito de producto LAR-CA haya cambiado. No se prueba la inexistencia futura de la función.",
+      "review": "c7d4b42 · revisada; sin cambios: sigue el gap de coautoría/procedencia"
     },
     {
       "id": "LAR-CA-03",
@@ -1084,7 +1316,8 @@
       "tests": [],
       "observed": "No hay estructura de identidad de coautoría ni correo configurado.",
       "platform": "macOS arm64",
-      "notes": "No se inventan correos oficiales. La decisión de correo para modelos sin cuenta sigue pendiente."
+      "notes": "No se inventan correos oficiales. La decisión de correo para modelos sin cuenta sigue pendiente.",
+      "review": "c7d4b42 · revisada; sin cambios: sigue el gap de coautoría/procedencia"
     },
     {
       "id": "LAR-CA-04",
@@ -1096,10 +1329,13 @@
         "src-tauri/src/delivery/larry.rs:315-328 agrupación y commit",
         "No se localiza editor de trailers ni deduplicación"
       ],
-      "tests": ["cargo test → delivery::larry (6)"],
+      "tests": [
+        "cargo test → delivery::larry (6)"
+      ],
       "observed": "Hay confirmación de publicación, pero no vista previa de coautoría ni deduplicación.",
       "platform": "macOS arm64",
-      "notes": "La confirmación existe para publicar; falta la revisión de trailers antes del commit."
+      "notes": "La confirmación existe para publicar; falta la revisión de trailers antes del commit.",
+      "review": "c7d4b42 · revisada; sin cambios: sigue el gap de coautoría/procedencia"
     },
     {
       "id": "LAR-CA-05",
@@ -1110,10 +1346,13 @@
         "src-tauri/src/delivery/larry.rs:320-323 compara staged con el plan",
         "No se localiza cálculo de modelos contribuyentes por conjunto staged"
       ],
-      "tests": ["cargo test → delivery::larry (6)"],
+      "tests": [
+        "cargo test → delivery::larry (6)"
+      ],
       "observed": "El índice se valida contra el plan; no se calcula la procedencia de ese índice.",
       "platform": "macOS arm64",
-      "notes": "Gap. Si no puede determinarse la procedencia, no hay exigencia de confirmación humana específica más allá del flujo actual."
+      "notes": "Gap. Si no puede determinarse la procedencia, no hay exigencia de confirmación humana específica más allá del flujo actual.",
+      "review": "c7d4b42 · revisada; sin cambios: sigue el gap de coautoría/procedencia"
     },
     {
       "id": "LAR-CA-06",
@@ -1125,10 +1364,13 @@
         "src-tauri/src/autoapprove.rs:289 permite gh y comandos",
         "No se localiza validación común previa al commit ni hook gestionado de trailers"
       ],
-      "tests": ["cargo test → autoapprove (17)"],
+      "tests": [
+        "cargo test → autoapprove (17)"
+      ],
       "observed": "La allowlist de comandos pasa; no hay enforcement de coautoría en los caminos administrados.",
       "platform": "macOS arm64",
-      "notes": "Gap de política. No se modifican repos ajenos ni protección de GitHub."
+      "notes": "Gap de política. No se modifican repos ajenos ni protección de GitHub.",
+      "review": "c7d4b42 · revisada; sin cambios: sigue el gap de coautoría/procedencia"
     },
     {
       "id": "LAR-CA-07",
@@ -1139,10 +1381,13 @@
         "src-tauri/src/delivery/larry.rs:328 commit simple",
         "No se localiza manejo de amend/rebase/cherry-pick/squash ni preservación de trailers"
       ],
-      "tests": ["cargo test → delivery::larry (6)"],
+      "tests": [
+        "cargo test → delivery::larry (6)"
+      ],
       "observed": "El commit simple no reescribe historia, pero tampoco conserva/reconcilia trailers en operaciones compuestas.",
       "platform": "macOS arm64",
-      "notes": "Gap. No se reescriben commits publicados de forma masiva."
+      "notes": "Gap. No se reescriben commits publicados de forma masiva.",
+      "review": "c7d4b42 · revisada; sin cambios: sigue el gap de coautoría/procedencia"
     },
     {
       "id": "LAR-CA-08",
@@ -1154,10 +1399,13 @@
         "src-tauri/src/delivery/larry.rs:337-344 comprobación de hook que modifica archivos",
         "No se verifica trailer en el objeto creado"
       ],
-      "tests": ["cargo test → delivery::larry (6)"],
+      "tests": [
+        "cargo test → delivery::larry (6)"
+      ],
       "observed": "Se comprueba el commit y los archivos tocados; no se valida la presencia de trailers.",
       "platform": "macOS arm64",
-      "notes": "Gap de verificación de política. Un commit externo sin atribución no se marca como incumplimiento."
+      "notes": "Gap de verificación de política. Un commit externo sin atribución no se marca como incumplimiento.",
+      "review": "c7d4b42 · revisada; sin cambios: sigue el gap de coautoría/procedencia"
     },
     {
       "id": "LAR-CA-09",
@@ -1168,10 +1416,13 @@
         "src-tauri/src/delivery/larry.rs:328 commit sin marca manual/IA",
         "src-tauri/src/delivery/github.rs:60 solo oid/subject"
       ],
-      "tests": ["cargo test → delivery::larry (6)"],
+      "tests": [
+        "cargo test → delivery::larry (6)"
+      ],
       "observed": "No se genera coautor ficticio, pero tampoco se registra manual/sin IA.",
       "platform": "macOS arm64",
-      "notes": "La ausencia de evidencia no se usa para declarar manual por defecto; simplemente no se marca."
+      "notes": "La ausencia de evidencia no se usa para declarar manual por defecto; simplemente no se marca.",
+      "review": "c7d4b42 · revisada; sin cambios: sigue el gap de coautoría/procedencia"
     },
     {
       "id": "LAR-CA-10",
@@ -1183,29 +1434,32 @@
         "src/next3/views/Tools.tsx:700 commit muestra autor",
         "No se localiza persistencia de procedencia de modelos"
       ],
-      "tests": ["cargo test → delivery::larry (6)"],
+      "tests": [
+        "cargo test → delivery::larry (6)"
+      ],
       "observed": "La persistencia actual es mínima y no incluye prompts ni secretos; tampoco procedencia de modelos.",
       "platform": "macOS arm64",
-      "notes": "No hay riesgo detectado de filtrar prompts en el mensaje de commit, pero la procedencia necesaria no se guarda."
+      "notes": "No hay riesgo detectado de filtrar prompts en el mensaje de commit, pero la procedencia necesaria no se guarda.",
+      "review": "c7d4b42 · revisada; sin cambios: sigue el gap de coautoría/procedencia"
     },
     {
       "id": "CA-01",
       "group": "CA",
       "title": "Build reproducible: install frozen, build, test, cargo test y Clippy",
-      "state": "parcial",
+      "state": "implementado",
       "evidence": [
-        "pnpm install --frozen-lockfile exit 0",
-        "pnpm build exit 0",
-        "pnpm test 225 pass / 1 skip / 0 fail",
-        "cargo test 649 pass / 33 ignored / 0 fail",
-        "cargo clippy --all-targets -- -D warnings exit 0",
-        ".github/workflows/ci.yml",
-        "CI del SHA candidato no consultada"
+        "pnpm install --frozen-lockfile, pnpm build y pnpm test re-ejecutados en `c7d4b42`",
+        "Rust citado de docs/validacion-v41: #219 683 pass/34 ignored; #215 673/33; #205 657/33; #199 jev 77/2; #211 delivery 62/4; #220 18 pruebas nuevas",
+        "22 PRs #199..#220 integradas con CI 3/3 verde (dato de coordinación); .github/workflows/ci.yml"
       ],
-      "tests": ["Los cinco comandos del README ejecutados en esta sesión; CI del SHA candidato no consultada"],
-      "observed": "Comprobaciones locales correctas en macOS arm64: install, build, test, cargo test y Clippy en verde. El único skip frontend y los 33 ignored quedan explicitados. La CI del SHA candidato no se consultó, así que no se declara la aceptación completa.",
+      "tests": [
+        "install OK (69 ms); build OK (3,36 s); pnpm test 278 pass / 0 fail / 1 skip en la segunda ejecución",
+        "Primera ejecución: 277 pass / 1 fail / 1 skip por timeout de quickRunCabecera bajo carga; aislado 1/1; no reproducido en la segunda suite"
+      ],
+      "observed": "JS re-ejecutado en c7d4b42: install, build y test en verde (278/279, 1 skip opt-in). Rust no se re-ejecutó (prohibido en este encargo): se citan las suites y Clippy de las PRs integradas. La primera pasada de `pnpm test` tuvo un timeout de quickRunCabecera bajo carga, no reproducido aislado ni en la segunda pasada.",
       "platform": "macOS arm64",
-      "notes": "CA-01 queda parcial: lo local está comprobado; la CI del SHA candidato sigue pendiente. No se esperó CI. No se presenta el verde local como aceptación total."
+      "notes": "Implementado, no verificado: no hay una re-ejecución completa de cargo test/Clippy sobre c7d4b42 ni se consultó la CI del merge; el verde de cada PR no se presenta como aceptación del SHA de merge. El flake queda registrado.",
+      "review": "c7d4b42 · actualizada con la base nueva"
     },
     {
       "id": "CA-02",
@@ -1213,15 +1467,16 @@
       "title": "Identidad: host/proyecto/checkout/sesión/recurso y propiedad inmutables; A/B/A",
       "state": "implementado",
       "evidence": [
-        "src-tauri/src/project_identity.rs:165 resolve",
-        "src-tauri/src/project_identity.rs:227 workspace_context_identity",
-        "tests/uiFoundation.test.ts:132 asyncLoadGuard",
-        "src/next3/data/real.ts:188 emisión por sesión/layout"
+        "src-tauri/src/project_identity.rs:165,227; tests/uiFoundation.test.ts:132; src/next3/data/real.ts:188",
+        "Guards A/B/A de #200, #201, #204, #209, #214 y #217"
       ],
-      "tests": ["cargo test → project_identity (11)", "pnpm test → tests/uiFoundation.test.ts (6)"],
-      "observed": "17/17 pasan: identidad, migración, respuestas tardías y cargas obsoletas.",
+      "tests": [
+        "project_identity 11/11; uiFoundation 6/6; montajes Chromium con A→B→A"
+      ],
+      "observed": "La identidad por proyecto/checkout/sesión está cubierta; los montajes de Brain, editor, Pulso, Studio, Kanban y Browser QA añaden guards A→B→A.",
       "platform": "macOS arm64",
-      "notes": "La identidad está cubierta por contrato. A/B/A con tres splits simultáneos en app nativa no se ejecutó."
+      "notes": "Implementado, no aceptado: A/B/A con tres splits simultáneos en ventana nativa sigue pendiente.",
+      "review": "c7d4b42 · actualizada con #200, #201, #204, #209, #214 y #217"
     },
     {
       "id": "CA-03",
@@ -1229,15 +1484,16 @@
       "title": "Conservación: perfil histórico y nuevo, copia/restauración, borradores, sesiones, Brain, ramas",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/db.rs:1173 perfiles versionados",
-        "src-tauri/src/db.rs:1186 restauración de WAL",
-        "src-tauri/src/migracion_v8_tests.rs",
-        "src-tauri/src/context_economy.rs:13 migración"
+        "src-tauri/src/db.rs:1173,1186; src-tauri/tests/persistencia_rf28/; src-tauri/src/context_economy.rs:13",
+        "PR #219 (2be9f24): perfiles históricos y datos sin vista activa"
       ],
-      "tests": ["cargo test → db::schema_tests (13), db::host_tests (5), migracion_v8_tests (7)"],
-      "observed": "25/25 pasan: copia, restauración y migración sin perder datos comprometidos.",
+      "tests": [
+        "db/migración 25/25; persistencia_rf28 3/3 con tres perfiles históricos"
+      ],
+      "observed": "Tres perfiles históricos conservan sesiones, historial, tareas pausadas, Brain, adjuntos y ajustes; copia/rollback/restauración manual verificados.",
       "platform": "macOS arm64",
-      "notes": "No se restauró un perfil histórico real ni se compararon datos sin vista activa (Brain, tareas pausadas, ramas)."
+      "notes": "Parcial: falta ensayo con copia de perfil real, restauración desde UI y export/import completo; los borradores del editor en localStorage no se cubren.",
+      "review": "c7d4b42 · actualizada con #219"
     },
     {
       "id": "CA-04",
@@ -1245,15 +1501,16 @@
       "title": "Operaciones reales: confirmación tras efecto, cancelación, denegación, fallo e incertidumbre",
       "state": "implementado",
       "evidence": [
-        "src-tauri/src/approval.rs:56 prepare y :68 consume",
-        "tests/controlUi.test.ts:104 y :204 aprobaciones",
-        "tests/next3Veracidad.test.ts:81 reintento",
-        "tests/entrega.test.ts:38 cancelación"
+        "src-tauri/src/approval.rs:56,68; tests/controlUi.test.ts:104,204; tests/next3Veracidad.test.ts:81; tests/entrega.test.ts:38",
+        "PR #200, #204, #209, #217 y #220 añaden confirmación/fallo distinguibles"
       ],
-      "tests": ["pnpm test → controlUi (9), next3Veracidad (10), entrega (7)"],
-      "observed": "26/26 pasan: confirmación atada al contenido, TTL, cancelación y error distinguidos.",
+      "tests": [
+        "controlUi 9/9; next3Veracidad 10/10; entrega 7/7; brainDecisiones 6/6; pulso; studioIdentidad; browserQaMontaje"
+      ],
+      "observed": "La distinción confirmado/denegado/fallido/incierto está cubierta; Brain, Pulso, Studio, Browser QA y autonomía añaden confirmación real antes de mutar.",
       "platform": "macOS arm64",
-      "notes": "La distinción confirmado/denegado/fallido/incierto está cubierta. La reconciliación con un efecto externo real no se ejecutó."
+      "notes": "Implementado, no aceptado: la reconciliación con un efecto externo real sigue N/V.",
+      "review": "c7d4b42 · actualizada con #200, #204, #209, #217 y #220"
     },
     {
       "id": "CA-05",
@@ -1261,13 +1518,16 @@
       "title": "UX: comparación con E4/E5, Kanban, Pulso, splits, Hilos/Flow, composer, paneles, Focus, temas, terminal",
       "state": "no-verificado",
       "evidence": [
-        "No se abrió la app nativa ni se capturaron pantallas",
-        "Se revisaron CSS y vistas, no el prototipo renderizado"
+        "No se abrió la app nativa ni se capturaron pantallas; hay montajes en Chromium de #204, #209, #214, #216 y #217",
+        "No se comparó el render con Filigranas-v4-mockup.html"
       ],
-      "tests": [],
-      "observed": "No ejecutado.",
+      "tests": [
+        "—"
+      ],
+      "observed": "No se declara paridad visual; los montajes de componente no sustituyen la ventana nativa.",
       "platform": "macOS arm64",
-      "notes": "No se declara paridad visual. Esta fila requiere la app nativa y el mockup lado a lado."
+      "notes": "Sin cambios en #199..#220: sigue no-verificado. Requiere app nativa y mockup lado a lado.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "CA-06",
@@ -1275,16 +1535,16 @@
       "title": "Agentes y tokens: modelo efectivo, permisos, T0/T1/T2, presupuesto, contexto mínimo y medición",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/jev/asesor.rs",
-        "src-tauri/src/jev/ledger.rs",
-        "src-tauri/src/context_economy.rs",
-        "src-tauri/src/capabilities.rs:1670",
-        "El test real de OpenCode está ignored"
+        "src-tauri/src/jev/asesor.rs; src-tauri/src/jev/ledger.rs; src-tauri/src/context_economy.rs; src-tauri/src/capabilities.rs:1670",
+        "PR #199 (presupuesto T2), #205 (turno real OpenCode) y #215 (banco de contexto)"
       ],
-      "tests": ["cargo test → jev (45)", "cargo test → capabilities::tests (34)"],
-      "observed": "Las pruebas de contrato pasan; no se ejecutaron encargos reales ni el banco comparativo de tokens.",
+      "tests": [
+        "jev 77/77 (2 ignored); rf07 6/6; real_opencode_turn 1 turno real; banco de 24 encargos con 51% estimado"
+      ],
+      "observed": "Presupuesto T2 acumulado, degradación y consentimiento están probados; un turno real de OpenCode confirmó modelo/variante; el banco de contexto mide 51% de reducción estimada. No hay banco de encargos reales con tokens observados.",
       "platform": "macOS arm64",
-      "notes": "No se afirma ahorro no observado. T0/T1/T2 y presupuesto están cubiertos por contrato, no por operación real."
+      "notes": "Parcial: no se afirma ahorro facturado. T0/T1/T2 con encargos reales y comparación de tokens observados siguen pendientes; DEC-07 abierta.",
+      "review": "c7d4b42 · actualizada con #199, #205 y #215"
     },
     {
       "id": "CA-07",
@@ -1292,15 +1552,16 @@
       "title": "Git: ramas por tarea, coautoría real, commits por índice, PR/checks, merge aprobado, conflicto",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/work.rs rama por tarea",
-        "src-tauri/src/git_ops.rs índice",
-        "src-tauri/src/delivery/pr.rs PR/checks/merge",
-        "src-tauri/src/delivery/larry.rs:328 commit sin coautoría"
+        "src-tauri/src/work.rs; src-tauri/src/git_ops.rs; src-tauri/src/delivery/pr.rs; src-tauri/src/delivery/larry.rs:328",
+        "PR #211 añade lectura de issues, no coautoría"
       ],
-      "tests": ["cargo test → work (14), git_ops (6), delivery (16)"],
-      "observed": "36/36 pasan; la coautoría real falta y no se abrió/mergeó una PR real.",
+      "tests": [
+        "work 14/14; git_ops 6/6; delivery 16/16"
+      ],
+      "observed": "Ramas, índice, PR y checks tienen base; el commit administrado sigue sin coautoría y el recorrido GitHub dentro de la app no se ejecutó.",
       "platform": "macOS arm64",
-      "notes": "CA-07 no se marca verificado por la carencia de coautoría y por no ejecutar GitHub real."
+      "notes": "Parcial: no se marca verificado por la carencia de coautoría y por no ejecutar GitHub real desde la app.",
+      "review": "c7d4b42 · actualizada con #211"
     },
     {
       "id": "CA-08",
@@ -1308,17 +1569,16 @@
       "title": "Seguridad: ámbito/paths, permisos, aprobación, secretos, revocación, writer lease, aislamiento, kill switch",
       "state": "implementado",
       "evidence": [
-        "src-tauri/src/paths.rs",
-        "src-tauri/src/approval.rs",
-        "src-tauri/src/autoapprove.rs",
-        "src-tauri/src/writer_lease.rs",
-        "src-tauri/src/integrations/secrets.rs",
-        "src-tauri/src/sandbox.rs"
+        "src-tauri/src/paths.rs; src-tauri/src/approval.rs; src-tauri/src/autoapprove.rs; src-tauri/src/writer_lease.rs; src-tauri/src/integrations/secrets.rs; src-tauri/src/sandbox.rs",
+        "PR #220: aprobación de un uso, revocación y kill switch con alcance exacto"
       ],
-      "tests": ["cargo test → paths (3), approval (3), autoapprove (17), writer_lease (6), sandbox (25), secrets (2)", "pnpm test → controlUi (9)"],
-      "observed": "65/65 pasan: rechazo fuera de ámbito, aprobación atada, revocación, lease y aislamiento.",
+      "tests": [
+        "paths 3/3; approval 3/3 + rf24_*; autoapprove 17/17; writer_lease 6/6; sandbox 25/25; secrets 2/2; controlUi 9/9"
+      ],
+      "observed": "Cobertura fuerte de regresión; #220 añade IO fuera del mutex, aprobación atada a intención y kill switch con alcance definido.",
       "platform": "macOS arm64",
-      "notes": "Cobertura fuerte de regresión. La prueba de logs sin tokens y el kill switch en un proceso nativo prolongado no se ejecutaron."
+      "notes": "Implementado, no aceptado: la prueba de logs sin tokens y el kill switch prolongado con red en curso siguen N/V.",
+      "review": "c7d4b42 · actualizada con #220"
     },
     {
       "id": "CA-09",
@@ -1326,30 +1586,34 @@
       "title": "H4: staging, Remote entre dispositivos, sandbox, Browser QA, Studio/Publishing, Coolify/Cloudflare",
       "state": "parcial",
       "evidence": [
-        "src-tauri/src/coolify.rs (23 pruebas)",
-        "src-tauri/src/cloudflare.rs (13)",
-        "src-tauri/src/browser/qa_runtime.rs",
-        "src-tauri/src/studio/design.rs",
-        "tests/publishing.test.ts (13)"
+        "src-tauri/src/coolify.rs; src-tauri/src/cloudflare.rs; src-tauri/src/browser/qa_runtime.rs; src-tauri/src/studio/design.rs; tests/publishing.test.ts",
+        "PR #217 (Browser QA) y #209 (Studio)"
       ],
-      "tests": ["cargo test → coolify (23), cloudflare (13), browser (9), studio", "pnpm test → publishing (13)"],
-      "observed": "Las pruebas de adaptadores y publicación pasan; los recorridos reales de staging/remote/sandbox no se ejecutaron.",
+      "tests": [
+        "coolify 23/23; cloudflare 13/13; browser 9/9; studio; publishing 13/13; browserQaMontaje"
+      ],
+      "observed": "Los contratos H4 existen y Browser QA mejora la propiedad de run y evidencias; no se activaron gates con proveedores reales.",
       "platform": "macOS arm64; sin proveedores ni segundo dispositivo",
-      "notes": "No se activan gates sin evidencia. Varias pruebas reales están ignored por requerir entorno."
+      "notes": "Parcial: staging, Remote entre dispositivos, sandbox y Coolify/Cloudflare reales siguen N/V. No se activan gates sin evidencia.",
+      "review": "c7d4b42 · actualizada con #209 y #217"
     },
     {
       "id": "CA-10",
       "group": "CA",
       "title": "Rendimiento: binario, arranque, RAM/CPU, latencia, terminal, procesos e inactividad",
-      "state": "no-verificado",
+      "state": "parcial",
       "evidence": [
-        "src-tauri/src/sysmon.rs:74 system_metrics existe",
-        "No se midió binario, arranque ni consumo en esta sesión"
+        "PR #218 (44e4d18); docs/validacion-v41/rendimiento.md y rendimiento-resultado.json",
+        "scripts/validacion-v41/rendimiento-medir.mjs"
       ],
-      "tests": [],
-      "observed": "No ejecutado.",
+      "tests": [
+        "Arnés de 6 fases: build, binario release, arranque frío/caliente, latencia, memoria, inactividad y limpieza",
+        "Medido en Apple M4/16 GB: binario 13.553.248 bytes; dist 15.464.269 bytes/104; build 4,3–6,0 s; FCP frío 80 ms y caliente 20 ms; heap 3,7 MB; CPU reposo 1,58%; 0 procesos al cerrar"
+      ],
+      "observed": "Medición real en equipo de uso: binario release 12,9 MiB, build 4,3–6,0 s, arranque frío/caliente, heap 3,7 MB, CPU en reposo 1,58% y cierre limpio sin procesos. La parte de render de terminal se midió en #213.",
       "platform": "macOS arm64",
-      "notes": "No se imponen números nuevos sin medir. Falta la medición en equipos de uso."
+      "notes": "Parcial: Chromium headless, no WKWebView/.app; sin GPU, Windows/Linux, actividad multi-hora ni interacción con widgets del Desk; n=1 equipo. No se imponen umbrales nuevos.",
+      "review": "c7d4b42 · actualizada con #218"
     },
     {
       "id": "CA-11",
@@ -1357,15 +1621,15 @@
       "title": "Distribución: instaladores macOS arm64/Intel, Windows x64, Linux pendiente; firma, update A→B, hash",
       "state": "parcial",
       "evidence": [
-        ".github/workflows/installers.yml matriz macOS arm64/x86_64 + Windows x64",
-        ".github/workflows/release.yml",
-        "src-tauri/tauri.conf.json bundle all",
-        "src-tauri/src/updates.rs"
+        ".github/workflows/installers.yml; .github/workflows/release.yml; src-tauri/tauri.conf.json; src-tauri/src/updates.rs"
       ],
-      "tests": ["cargo test → updates (3)", "Workflows revisados; no se ejecutó instalación"],
-      "observed": "El pipeline y los instaladores están definidos; no se instaló ni actualizó A→B.",
+      "tests": [
+        "updates 3/3; workflows revisados; no se ejecutó instalación"
+      ],
+      "observed": "La matriz de instaladores y el updater existen; no se ejecutó instalación, firma, hash ni actualización A→B.",
       "platform": "macOS arm64; sin Windows/Linux",
-      "notes": "Linux sigue pendiente de decisión. Firma, integridad y hash reales no se comprobaron."
+      "notes": "Sin cambios en #199..#220. Linux sigue pendiente de decisión (DEC-09); firma/integridad reales N/V.",
+      "review": "c7d4b42 · revisada; sin cambios"
     },
     {
       "id": "CA-12",
@@ -1373,15 +1637,17 @@
       "title": "Limpieza: retiradas justificadas, reemplazo, datos preservados, sin mocks en producción",
       "state": "parcial",
       "evidence": [
-        "pnpm build emite dist/assets/mock-CoQVo7mN.js (2.044,64 kB)",
-        "src/mock.ts sigue en el árbol",
-        "src/next3/views/Tools.tsx:42 elimina la demo falsa de Studio sin URL",
-        "README.md:118-125 comandos de desarrollo"
+        "PR #208 (1570df2): el build de producción ya no emite mock-*.js ni mocks-*.js; mock-produccion.md",
+        "PR #206: retirado el checklist/APTO ficticio de Workspace en modo real",
+        "dist/ revisado en c7d4b42: 104 archivos, sin chunk mock"
       ],
-      "tests": ["pnpm build exit 0"],
-      "observed": "El build de producción emite un chunk mock de ~2 MB; no se verificó que no se cargue en producción.",
+      "tests": [
+        "mockProduccion 4/4; contextoReal 7/7; pnpm build y grep de dist sin mock"
+      ],
+      "observed": "El build de producción no emite el núcleo simulado ni `@tauri-apps/api/mocks`; fuera de Tauri en producción se muestra un mensaje mínimo sin fixtures. El checklist y el «APTO» fijos de Workspace se retiraron en modo real.",
       "platform": "macOS arm64",
-      "notes": "Hallazgo de limpieza: el chunk mock existe en dist. Se retiró el fallback ficticio de Studio, pero no se auditó cada retirada ni la ausencia de consumidores."
+      "notes": "Parcial: `DemoBackend`/`demo.ts` y las fixtures aisladas siguen en el árbol pendientes de decisión; la auditoría completa de retiradas con consumidores y datos preservados no está cerrada.",
+      "review": "c7d4b42 · actualizada con #206 y #208"
     }
   ]
 }
