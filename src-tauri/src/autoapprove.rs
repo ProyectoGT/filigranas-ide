@@ -1522,3 +1522,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/autonomia_cola/autoapprove.rs"]
+mod autonomia_cola_tests;
