@@ -4,7 +4,7 @@ import { For, Show, createSignal, onCleanup, onMount } from 'solid-js';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import { api, closeConfirmed, editorUnsaved } from '../../ipc';
-import { dropDrafts, keepDrafts, localDraftStore, markClean, onPendingChange, pendingFiles, saveAll } from '../../drafts';
+import { dropDrafts, keepDrafts, localDraftStore, markClean, onPendingChange, pendingFiles, saveAll, type Pending } from '../../drafts';
 import { appActions, appState } from '../../app/store';
 
 const mac = () => appState.platform === 'mac';
@@ -14,9 +14,27 @@ export const combo = (key: string) => (mac() ? '⌘' + key : 'Ctrl+' + key);
 export function WindowControls() {
   const [max, setMax] = createSignal(false);
   const win = getCurrentWindow();
-  const run = (fn: () => Promise<unknown>) => void fn().catch(e => appActions.pushToast(`La ventana no respondió: ${e}`, 'error'));
-  const sync = () => void win.isMaximized().then(v => setMax(!!v), () => {});
-  onMount(() => { sync(); addEventListener('resize', sync); onCleanup(() => removeEventListener('resize', sync)); });
+  let alive = true;
+  const run = (fn: () => Promise<unknown>) => {
+    try {
+      void Promise.resolve(fn()).catch(e => appActions.pushToast(`La ventana no respondió: ${e}`, 'error'));
+    } catch (e) {
+      appActions.pushToast(`La ventana no respondió: ${e}`, 'error');
+    }
+  };
+  const sync = () => {
+    try {
+      void Promise.resolve(win.isMaximized()).then(v => { if (alive) setMax(!!v); }, () => {});
+    } catch {}
+  };
+  onMount(() => {
+    sync();
+    addEventListener('resize', sync);
+    onCleanup(() => {
+      alive = false;
+      removeEventListener('resize', sync);
+    });
+  });
   return (
     <div class="wctl" role="group" aria-label="Ventana">
       <button title="Minimizar" aria-label="Minimizar" onClick={() => run(() => win.minimize())}><svg viewBox="0 0 10 10"><path d="M0 5h10" /></svg></button>
@@ -31,28 +49,62 @@ export function CloseGuard() {
   const [open, setOpen] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
+  const [files, setFiles] = createSignal<Pending[]>(pendingFiles());
+  const refresh = () => {
+    const list = pendingFiles();
+    setFiles(list);
+    return list;
+  };
   onMount(() => {
-    const report = (n: number) => void editorUnsaved(n).catch(() => {});
+    let alive = true;
+    const report = (n: number) => {
+      if (!alive) return;
+      refresh();
+      void editorUnsaved(n).catch(() => {});
+    };
     report(pendingFiles().length);
     const off = onPendingChange(report);
-    const un = listen('close-guard', () => { setError(''); setOpen(true); });
-    onCleanup(() => { off(); void un.then(f => f()); });
+    const un = listen('close-guard', () => {
+      if (!alive || busy()) return;
+      const list = refresh();
+      if (!list.length) return;
+      if (!open()) setError('');
+      setOpen(true);
+    });
+    onCleanup(() => { alive = false; off(); void un.then(f => f()).catch(() => {}); });
   });
   const run = async (fn: () => Promise<boolean>) => {
+    if (busy()) return;
     setBusy(true);
+    setError('');
     try { if (await fn()) await closeConfirmed(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
   const save = async () => {
-    const files = pendingFiles();
-    const failed = await saveAll(files, (p, c, s, d) => api.writeText(p, c, s, d));
-    dropDrafts(localDraftStore(), files.map(f => f.path).filter(p => !failed.some(x => x.path === p)));
-    if (failed.length) setError(`No se pudo guardar ${failed.map(f => f.path).join(', ')}: ${failed[0].error}`);
-    return !failed.length;
+    const snapshot = pendingFiles();
+    const failed = await saveAll(snapshot, (p, c, s, d) => api.writeText(p, c, s, d));
+    const remaining = refresh();
+    const stillPending = new Set(remaining.map(f => f.path));
+    const savedClean = snapshot
+      .map(f => f.path)
+      .filter(p => !failed.some(x => x.path === p) && !stillPending.has(p));
+    if (savedClean.length) dropDrafts(localDraftStore(), savedClean);
+    if (failed.length) {
+      setError(`No se pudo guardar ${failed.map(f => f.path).join(', ')}: ${failed[0].error}`);
+      return false;
+    }
+    if (remaining.length) {
+      setError(`Hay cambios nuevos sin guardar en ${remaining.map(f => f.path).join(', ')}.`);
+      return false;
+    }
+    return true;
   };
   const discard = async () => {
     const paths = pendingFiles().map(f => f.path);
+    // Eliminar borradores antes de marcar limpio evita perder el rastro si falla el almacenamiento.
+    dropDrafts(localDraftStore(), paths);
     // Marcar limpio evita que el guardado automático de borradores los recupere al cerrar.
-    paths.forEach(markClean); dropDrafts(localDraftStore(), paths);
+    paths.forEach(markClean);
+    refresh();
     return true;
   };
   return (
@@ -60,7 +112,7 @@ export function CloseGuard() {
       <div class="scrim guard" role="alertdialog" aria-modal="true" aria-label="Archivos sin guardar" onKeyDown={e => { if (e.key === 'Escape' && !busy()) { e.stopPropagation(); setOpen(false); } }}>
         <div class="guard-box">
           <h2 class="serif">Hay archivos sin guardar</h2>
-          <ul><For each={pendingFiles()}>{f => <li class="mono">{f.path}</li>}</For></ul>
+          <ul><For each={files()}>{f => <li class="mono">{f.path}</li>}</For></ul>
           <p class="quiet">Conservar el borrador no modifica los archivos: recuperas los cambios al volver a abrirlos.</p>
           <Show when={error()}><p class="card-err" role="alert">{error()}</p></Show>
           <div class="row">
