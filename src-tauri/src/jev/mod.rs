@@ -863,7 +863,10 @@ pub(crate) fn classify_composer_with(
     out.confidence = conf;
     out.next_action = advice(&answer, "next_action", &COMPOSER_ACTIONS);
     out.generation_tier = advice(&answer, "generation_tier", &COMPOSER_TIERS);
-    if out.next_action.is_some() || out.generation_tier.is_some() {
+    if settings.mode == Mode::Shadow {
+        // Sombra observa: conserva la recomendación y su consumo, pero no la aplica.
+        out.reason = Some("shadow".into());
+    } else if out.next_action.is_some() || out.generation_tier.is_some() {
         out.used_jev = true;
     } else {
         out.reason = Some("confidence".into());
@@ -1195,3 +1198,7 @@ mod real_acceptance {
         println!("SECRET_AUDIT exact_personal_key_git_objects_checked={} findings=0",checked);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/jev_rf05/mod.rs"]
+mod jev_rf05;

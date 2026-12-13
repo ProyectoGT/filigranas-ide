@@ -167,6 +167,10 @@ fn active_for_checkout(conn: &Connection, project: &str, checkout: &str) -> CmdR
 /// Resuelve el workspace explícito al que pertenece una sesión: primero por vínculo
 /// persistido en `work_agents.work_id`, y si aún no está vinculada, por su `cwd()` exacto.
 fn for_session(conn: &Connection, project: &str, session_id: i64) -> CmdResult<Option<Work>> {
+    // Una sesión de otro proyecto nunca resuelve un workspace de este (CA-04).
+    if db::session_any(conn, session_id).map_err(err)?.is_none_or(|s| s.project != project) {
+        return Ok(None);
+    }
     let linked: Option<i64> = conn
         .query_row(
             "SELECT work_id FROM work_agents WHERE session_id=?1",
@@ -402,6 +406,7 @@ fn check_branch(project: &str, work: &Work) -> CmdResult<()> {
 /// Vincula la sesión exclusivamente al workspace correspondiente a su propio checkout.
 pub fn join(conn: &Connection, project: &str, session: i64) -> CmdResult<()> {
     let Some(s) = db::session(conn, session).map_err(err)? else { return Ok(()); };
+    if s.project != project { return Ok(()); }
     let target = match active_for_checkout(conn, project, s.cwd())? {
         Some(w) => Some(w),
         None if s.worktree.is_some() => active_for_checkout(conn, project, project)?,
@@ -1291,3 +1296,7 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/jev_rf05/work.rs"]
+mod jev_rf05;
