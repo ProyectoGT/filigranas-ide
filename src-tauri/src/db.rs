@@ -1809,3 +1809,8 @@ mod host_tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// RF-28 / CA-03: perfiles históricos reales con datos sin vista activa (`docs/validacion-v41/persistencia.md`).
+#[cfg(test)]
+#[path = "../tests/persistencia_rf28/mod.rs"]
+mod persistencia_rf28;
