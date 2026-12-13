@@ -1,0 +1,234 @@
+/* Estilos propios de MessageView (UX-37 / UX-43).
+   Sin modificar styles.css ni acoplarse a una vista concreta. */
+
+.msg {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.msg-body {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.msg-body .md {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.md .mv-md-chunk {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.md .mv-md-chunk:first-child > :first-child {
+  margin-top: 0;
+}
+
+.md .mv-md-chunk:last-child > :last-child {
+  margin-bottom: 0;
+}
+
+.md pre,
+.md .md-table {
+  max-width: 100%;
+  overflow-x: auto;
+}
+
+/* Bloques de código con barra discreta y scroll horizontal propio */
+.mv-code {
+  max-width: 100%;
+  min-width: 0;
+  margin: 0 0 .75em;
+  border-radius: 9px;
+  border: 1px solid var(--line, #e4e0d7);
+  background: color-mix(in srgb, var(--ink, #1c1b19) 4%, transparent);
+  overflow: hidden;
+}
+
+.mv-code-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 30px;
+  padding: 3px 8px 3px 12px;
+  border-bottom: 1px solid var(--line, #e4e0d7);
+  font-size: 11.5px;
+  color: var(--ink3, #9b978f);
+}
+
+.mv-code-lang {
+  font-family: 'Geist Mono', ui-monospace, Menlo, monospace;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.md .mv-code-pre,
+.mv-code-pre {
+  margin: 0;
+  padding: 11px 13px;
+  border-radius: 0;
+  background: transparent;
+  overflow-x: auto;
+  overflow-y: hidden;
+  max-width: 100%;
+  font: 12.5px/1.6 'Geist Mono', ui-monospace, Menlo, monospace;
+  tab-size: 2;
+  -webkit-overflow-scrolling: touch;
+}
+
+.md .mv-code-pre code,
+.mv-code-pre code {
+  display: block;
+  padding: 0;
+  background: transparent;
+  white-space: pre;
+  overflow-wrap: normal;
+  word-break: normal;
+  font: inherit;
+}
+
+/* Razonamiento plegable opcional (solo cuando llega texto real) */
+.mv-reasoning {
+  margin: 2px 0 8px;
+  max-width: 100%;
+  min-width: 0;
+}
+
+.mv-reasoning-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 100%;
+  min-height: 26px;
+  padding: 2px 8px;
+  border-radius: 7px;
+  font-size: 12px;
+  color: var(--ink3, #9b978f);
+  background: transparent;
+  transition: background var(--q, 140ms), color var(--q, 140ms);
+}
+
+.mv-reasoning-toggle:hover,
+.mv-reasoning-toggle:focus-visible,
+.mv-reasoning-toggle[aria-expanded="true"] {
+  background: var(--tint, #ebe7df);
+  color: var(--ink2, #5d5a54);
+}
+
+.mv-reasoning .collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  transition: grid-template-rows var(--p, 320ms) var(--ease, cubic-bezier(.2, .8, .2, 1));
+}
+
+.mv-reasoning .collapse.open {
+  grid-template-rows: 1fr;
+}
+
+.mv-reasoning .collapse > * {
+  overflow: hidden;
+}
+
+.mv-reasoning-body {
+  margin: 6px 0 2px;
+  padding: 6px 0 6px 12px;
+  border-left: 1.5px solid var(--line, #e4e0d7);
+  font-size: 13px;
+  line-height: 1.58;
+  color: var(--ink2, #5d5a54);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* Actividad de herramientas: contención en paneles estrechos */
+.tools {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.tools-sum {
+  max-width: 100%;
+  min-width: 0;
+}
+
+.tools-sum:hover {
+  color: var(--ink, #1c1b19);
+}
+
+.tools-sum-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+/* Acciones discretas del mensaje de agente */
+.mv-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  opacity: .68;
+  transition: opacity var(--q, 140ms) var(--ease, cubic-bezier(.2, .8, .2, 1));
+}
+
+.msg:hover .mv-actions,
+.msg:focus-within .mv-actions,
+.mv-actions[data-active="true"] {
+  opacity: 1;
+}
+
+.mv-act {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  font-size: 12px;
+  color: var(--ink3, #9b978f);
+  white-space: nowrap;
+  transition: background var(--q, 140ms), color var(--q, 140ms);
+}
+
+.mv-act:hover,
+.mv-act:focus-visible {
+  background: var(--tint, #ebe7df);
+  color: var(--ink, #1c1b19);
+}
+
+.mv-act[data-copy-state="copied"] {
+  color: var(--ok, #3e7a4b);
+}
+
+.mv-act[data-copy-state="error"] {
+  color: var(--bad, #b0372b);
+}
+
+.mv-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mv-actions,
+  .mv-act,
+  .mv-reasoning-toggle,
+  .mv-reasoning .collapse {
+    transition: none;
+  }
+}
