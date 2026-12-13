@@ -143,7 +143,8 @@ fn read_recent_sessions(conn: &Connection, paths: &[String], limit: usize) -> Cm
                 s.branch, s.task, s.closed,
                 COALESCE(MAX(COALESCE(r.ended_ms, r.started_ms)), s.created_at * 1000) AS last_ms,
                 s.paused IS NOT NULL AS is_paused,
-                EXISTS(SELECT 1 FROM task_runs r2 WHERE r2.session_id = s.id AND r2.ended_ms IS NULL) AS is_running,
+                EXISTS(SELECT 1 FROM task_runs r2 WHERE r2.session_id = s.id AND r2.ended_ms IS NULL
+                       AND r2.outcome NOT IN ('queued','paused')) AS is_running,
                 (SELECT r3.outcome FROM task_runs r3 WHERE r3.session_id = s.id
                  ORDER BY COALESCE(r3.ended_ms, r3.started_ms) DESC, r3.id DESC LIMIT 1) AS last_outcome
          FROM sessions s
@@ -192,7 +193,8 @@ fn read_recent_sessions(conn: &Connection, paths: &[String], limit: usize) -> Cm
                 s.paused IS NOT NULL AS is_paused,
                 COALESCE((SELECT MAX(COALESCE(ended_ms, started_ms)) FROM pm_runs WHERE owner = pm.project),
                          s.created_at * 1000, 0) AS last_ms,
-                EXISTS(SELECT 1 FROM pm_runs WHERE owner = pm.project AND ended_ms IS NULL) AS is_running,
+                EXISTS(SELECT 1 FROM pm_runs WHERE owner = pm.project AND ended_ms IS NULL
+                       AND outcome NOT IN ('queued','paused')) AS is_running,
                 (SELECT outcome FROM pm_runs WHERE owner = pm.project
                  ORDER BY COALESCE(ended_ms, started_ms) DESC, id DESC LIMIT 1) AS last_outcome
          FROM pm LEFT JOIN sessions s ON s.id = pm.pm_id
@@ -630,3 +632,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/tareas_handoff_home/home.rs"]
+mod tareas_handoff_home_tests;
