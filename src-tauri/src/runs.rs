@@ -1074,14 +1074,34 @@ pub fn flow_enqueue(
     enqueue_session_with_blocks(&app,session,prompt,effort,blocks)
 }
 
+/// Qué hacer con un intento abierto al pedir su cancelación.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum CancelTarget {
+    /// Estaba en cola o pausado y quedó cancelado sin llegar a ejecutarse.
+    Cancelled,
+    /// Ya se ejecuta: hay que interrumpir al proveedor.
+    Live { provider: String, scope: String, session: Option<i64> },
+}
+
+/// Decide y aplica la cancelación de un pendiente con un solo lock SQLite (B-06): el
+/// despachador no puede reclamarlo entre la lectura del estado y el cierre, así que un
+/// intento que ya arrancó nunca se marca `cancelled` mientras su proveedor sigue ejecutándolo.
+pub(crate) fn cancel_open_run(conn: &Connection, project: &str, run: i64) -> CmdResult<CancelTarget> {
+    let (provider,scope,session,outcome)=conn.query_row("SELECT provider,scope,session_id,outcome FROM task_runs WHERE id=?1 AND project=?2 AND ended_ms IS NULL",params![run,project],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<i64>>(2)?,r.get::<_,String>(3)?))).optional().map_err(err)?.ok_or("intento no activo o ajeno")?;
+    match outcome.as_str() {
+        "queued" | "paused" => { finish(conn,run,"cancelled").map_err(err)?; Ok(CancelTarget::Cancelled) }
+        "preparing" => Err("el intento está arrancando; espera la confirmación de despacho".into()),
+        _ => Ok(CancelTarget::Live { provider, scope, session }),
+    }
+}
+
 #[tauri::command]
 pub fn flow_cancel_run(app: AppHandle, project: String, run: i64) -> CmdResult<()> {
     let state=app.state::<AppState>();
-    let (provider,scope,session,outcome)={let conn=state.db.lock().map_err(err)?;
+    let target={let conn=state.db.lock().map_err(err)?;
         let project=crate::workspace::project_path(&conn,&project)?;
-        conn.query_row("SELECT provider,scope,session_id,outcome FROM task_runs WHERE id=?1 AND project=?2 AND ended_ms IS NULL",params![run,project],|r|Ok((r.get::<_,String>(0)?,r.get::<_,String>(1)?,r.get::<_,Option<i64>>(2)?,r.get::<_,String>(3)?))).optional().map_err(err)?.ok_or("intento no activo o ajeno")?};
-    if outcome=="queued" || outcome=="paused" {record(&app,|conn|finish(conn,run,"cancelled").map_err(err));return Ok(());}
-    if outcome=="preparing" {return Err("el intento está arrancando; espera la confirmación de despacho".into());}
+        cancel_open_run(&conn,&project,run)?};
+    let CancelTarget::Live{provider,scope,session}=target else {tasks::changed(&app);wake_queue(&app);return Ok(());};
     if provider=="codex" {crate::codex::interrupt(&app,&scope)} else {
         let id=session.or_else(||scope.strip_prefix("session:").and_then(|s|s.parse().ok())).ok_or("falta identidad de sesión")?;
         if provider=="claude" {state.claude.interrupt(id)} else {state.acp.interrupt(id)}
@@ -1612,3 +1632,7 @@ mod queue_control_tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/autonomia_cola/runs.rs"]
+mod autonomia_cola_tests;
