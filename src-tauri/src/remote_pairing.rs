@@ -181,19 +181,24 @@ pub fn grant_device_project(
 }
 
 /// Retira el acceso a un proyecto con sus leases. Las órdenes aún sin ejecutar se rechazan al revalidar.
+/// `remote_project_grant` guarda la ruta normalizada: se revoca tanto la recibida como esa, para que
+/// otra grafía del mismo proyecto no deje el acceso vivo. Un proyecto ya borrado se revoca por su ruta.
 pub fn revoke_device_project(conn: &Connection, device_id: i64, project: &str) -> CmdResult<()> {
-    let project = project.trim();
-    conn.execute(
-        "DELETE FROM remote_device_projects WHERE device_id = ?1 AND project = ?2",
-        params![device_id, project],
-    )
-    .map_err(err)?;
-    let prefix = format!("remote:{project}:");
-    conn.execute(
-        "DELETE FROM remote_leases WHERE device_id = ?1 AND substr(resource_key, 1, length(?2)) = ?2",
-        params![device_id, prefix],
-    )
-    .map_err(err)?;
+    let raw = project.trim();
+    let normalized = crate::workspace::project_path(conn, raw).ok();
+    for project in std::iter::once(raw).chain(normalized.as_deref()) {
+        conn.execute(
+            "DELETE FROM remote_device_projects WHERE device_id = ?1 AND project = ?2",
+            params![device_id, project],
+        )
+        .map_err(err)?;
+        let prefix = format!("remote:{project}:");
+        conn.execute(
+            "DELETE FROM remote_leases WHERE device_id = ?1 AND substr(resource_key, 1, length(?2)) = ?2",
+            params![device_id, prefix],
+        )
+        .map_err(err)?;
+    }
     Ok(())
 }
 
@@ -323,6 +328,14 @@ pub fn enqueue_remote_command(
     )
     .map_err(err)?;
     let cmd_id = conn.last_insert_rowid();
+    // Usar el lease lo renueva: solo caduca el que nadie usa (RM-03).
+    if expected_gen.is_some() {
+        conn.execute(
+            "UPDATE remote_leases SET acquired_at = ?4 WHERE host_id = ?1 AND resource_key = ?2 AND device_id = ?3 AND acquired_at < ?4",
+            params![host_id, effective_key, device_id, now],
+        )
+        .map_err(err)?;
+    }
     let ev_payload = serde_json::json!({
         "commandId": cmd_id,
         "deviceId": device_id,
@@ -1389,3 +1402,8 @@ mod tests {
         assert!(stored_blocks.as_deref().unwrap_or("").contains("https://example.com"), "{stored_blocks:?}");
     }
 }
+
+/// RF-22 / RF-29 / CA-08: casos de `docs/validacion-v41/remote-pairing.md`.
+#[cfg(test)]
+#[path = "../tests/remote_rf22/pairing.rs"]
+mod remote_rf22;
