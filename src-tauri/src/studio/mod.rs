@@ -77,3 +77,7 @@ pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
            ON studio_artifacts(project, work_id, session_id);",
     )
 }
+
+#[cfg(test)]
+#[path = "../../tests/studio_rf13/mod.rs"]
+mod studio_rf13;

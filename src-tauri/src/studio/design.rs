@@ -84,7 +84,7 @@ fn preview_url(value: &str) -> CmdResult<Url> {
     Ok(u)
 }
 
-fn read_screen(conn: &Connection, project: &str, id: i64) -> CmdResult<Screen> {
+pub(super) fn read_screen(conn: &Connection, project: &str, id: i64) -> CmdResult<Screen> {
     conn.query_row("SELECT id,name,url,constraints,revision,approved FROM design_screens WHERE project=?1 AND id=?2",
         params![project,id], screen_row).optional().map_err(err)?.ok_or_else(|| "pantalla fuera del proyecto".into())
 }
@@ -143,7 +143,7 @@ pub fn design_components(state: State<AppState>, project: String, screen: i64, s
     components(&conn, screen, shot)
 }
 
-fn components(conn: &Connection, screen: i64, shot: i64) -> CmdResult<Vec<Component>> {
+pub(super) fn components(conn: &Connection, screen: i64, shot: i64) -> CmdResult<Vec<Component>> {
     let value: Option<String> = conn.query_row(
         "SELECT m.components FROM design_shots s LEFT JOIN design_component_maps m ON m.shot=s.id WHERE s.screen=?1 AND s.id=?2",
         params![screen, shot], |row| row.get(0),
@@ -208,7 +208,7 @@ pub async fn design_references(app: AppHandle, project: String, screen: i64) -> 
     }).await.map_err(err)?
 }
 
-fn add_reference(conn: &Connection, data_root: Option<&Path>, project: &str, screen: i64, name: &str, data: &str) -> CmdResult<i64> {
+pub(super) fn add_reference(conn: &Connection, data_root: Option<&Path>, project: &str, screen: i64, name: &str, data: &str) -> CmdResult<i64> {
     let name = name.trim();
     if name.is_empty() || name.len() > 255 || name.chars().any(char::is_control) {
         return Err("nombre de referencia inválido".into());
@@ -261,7 +261,7 @@ pub fn design_reference_remove(state: State<AppState>, project: String, screen: 
     Ok(())
 }
 
-fn brief_references(conn: &Connection, data_root: Option<&Path>, screen: i64, ids: &[i64]) -> CmdResult<Vec<(String, String, Vec<u8>)>> {
+pub(super) fn brief_references(conn: &Connection, data_root: Option<&Path>, screen: i64, ids: &[i64]) -> CmdResult<Vec<(String, String, Vec<u8>)>> {
     if ids.len() > MAX_SENT_REFERENCES || ids.iter().collect::<std::collections::BTreeSet<_>>().len() != ids.len() {
         return Err("elige hasta cuatro referencias distintas".into());
     }
@@ -275,7 +275,7 @@ fn brief_references(conn: &Connection, data_root: Option<&Path>, screen: i64, id
     }).collect()
 }
 
-fn image(conn: &Connection, data_root: Option<&Path>, screen: i64, shot: i64) -> CmdResult<Vec<u8>> {
+pub(super) fn image(conn: &Connection, data_root: Option<&Path>, screen: i64, shot: i64) -> CmdResult<Vec<u8>> {
     let (inline, sha256, blob_path): (Vec<u8>, Option<String>, Option<String>) = conn
         .query_row(
             "SELECT png,sha256,blob_path FROM design_shots WHERE screen=?1 AND id=?2",
@@ -328,7 +328,7 @@ fn dimensions(bytes: &[u8]) -> CmdResult<(u32, u32)> {
 }
 
 #[allow(clippy::too_many_arguments)]
-fn save_image(conn: &Connection, data_root: Option<&Path>, screen: i64, image: &[u8], size: (u32,u32), source: &str, url: Option<&str>, note: &str) -> CmdResult<i64> {
+pub(super) fn save_image(conn: &Connection, data_root: Option<&Path>, screen: i64, image: &[u8], size: (u32,u32), source: &str, url: Option<&str>, note: &str) -> CmdResult<i64> {
     if note.len() > 1000 { return Err("la nota de la captura supera 1000 bytes".into()); }
     if let Some(root) = data_root {
         let (sha256, path) = store::write_verified(root, image)?;
@@ -591,7 +591,7 @@ pub struct Review {
     confirmed: bool,
 }
 
-fn review_shot(conn: &Connection, project: &str, screen: i64, review: Review) -> CmdResult<()> {
+pub(super) fn review_shot(conn: &Connection, project: &str, screen: i64, review: Review) -> CmdResult<()> {
     let tx = conn.unchecked_transaction().map_err(err)?;
     let saved = read_screen(&tx, project, screen)?;
     if saved.revision != Some(review.revision) || saved.approved != review.baseline {
