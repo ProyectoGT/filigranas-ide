@@ -5,10 +5,13 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 // Monta <ControlSurface /> real con controlActions, control.css y control-tokens.css
 // sobre un IPC Tauri controlado (RF-24, CA-08, RF-29, UX-43 · token H4).
 const HARNESS_TSX = `
-import { render } from 'solid-js/web';
-import { ControlSurface } from '/src/app/control/ControlSurface.tsx';
-import { controlActions, controlState } from '/src/app/control/controlStore.ts';
-import { APPROVAL_TTL_MS } from '/src/app/control/controlLogic.ts';
+// Sin import estáticos: el grafo de módulos se carga dinámicamente dentro de la IIFE,
+// tras instalar el IPC controlado, para que Page.loadEventFired dispare enseguida.
+let render: any;
+let ControlSurface: any;
+let controlActions: any;
+let controlState: any;
+let APPROVAL_TTL_MS: number;
 
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void };
 function defer<T>(): Deferred<T> {
@@ -74,6 +77,7 @@ function armHold(key: string) {
 
 let cbId = 0;
 (window as any).__TAURI_INTERNALS__ = {
+  metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
   transformCallback: () => ++cbId,
   invoke: async (cmd: string, args: any = {}) => {
     const key = cmd + ':' + (args.project ?? '');
@@ -185,6 +189,18 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
 (async () => {
   try {
     reportPhase('entry_loaded');
+    const [solidWeb, surfaceMod, storeMod, logicMod] = await Promise.all([
+      import('solid-js/web'),
+      import('/src/app/control/ControlSurface.tsx'),
+      import('/src/app/control/controlStore.ts'),
+      import('/src/app/control/controlLogic.ts'),
+    ]);
+    render = solidWeb.render;
+    ControlSurface = surfaceMod.ControlSurface;
+    controlActions = storeMod.controlActions;
+    controlState = storeMod.controlState;
+    APPROVAL_TTL_MS = logicMod.APPROVAL_TTL_MS;
+    reportPhase('modules_loaded');
     document.documentElement.dataset.theme = 'amoled';
     document.documentElement.dataset.tone = 'negro';
     const root = document.getElementById('root')!;
