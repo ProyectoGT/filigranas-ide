@@ -325,11 +325,28 @@ fn commit_recording(repo: &Path, commits: &[Commit], partial: bool, mut record: 
         if let Err(e) = git_env(repo, &["diff", "--cached", "--check"]) {
             return Ok(Outcome { created, stopped: Some(format!("falló la comprobación local de «{subject}»: {e}")) });
         }
+        // Árbol exacto de lo preparado, para comprobar el objeto tras crearlo (LAR-CA-08).
+        let prepared_tree = git(repo, &["write-tree"])
+            .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+            .unwrap_or_default();
         if let Err(e) = git_env(repo, &["commit", "-m", &c.message]) {
             return Ok(Outcome { created, stopped: Some(format!("el commit «{subject}» no se creó (¿un hook?): {e}")) });
         }
+        // Comprobar el resultado después de crear el objeto Git: un hook que
+        // reescriba el contenido preparado (lint-staged, formateadores) queda
+        // visible; el commit ya existe, no se deshace nada.
+        let committed_tree = git(repo, &["rev-parse", "HEAD^{tree}"])
+            .map(|o| String::from_utf8_lossy(&o).trim().to_string())
+            .unwrap_or_default();
         let hash = git(repo, &["rev-parse", "--short", "HEAD"]).map(|h| String::from_utf8_lossy(&h).trim().to_string()).unwrap_or_default();
         created.push(format!("{hash} {subject}"));
+        if !prepared_tree.is_empty() && !committed_tree.is_empty() && prepared_tree != committed_tree {
+            let names = git(repo, &["diff-tree", "--no-commit-id", "--name-only", "-r", &prepared_tree, &committed_tree])
+                .map(|o| String::from_utf8_lossy(&o).lines().map(str::trim).collect::<Vec<_>>().join(", "))
+                .unwrap_or_default();
+            return Ok(Outcome { created, stopped: Some(format!(
+                "un hook reescribió el contenido preparado ({names}) en «{subject}»: el commit {hash} quedó creado; revísalo antes de seguir")) });
+        }
         let oid = crate::pr::value(repo, &["rev-parse", "HEAD"]);
         if let Err(e) = oid.and_then(|oid| record(&oid, &subject)) {
             return Ok(Outcome { created, stopped: Some(format!("el commit quedó en Git, pero no se pudo registrar en el tablero: {e}")) });
@@ -526,3 +543,8 @@ echo formateado >> a.rs
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
+
+/// RF-18 / LAR-05, LAR-CA-08: verificación del objeto Git creado tras el commit.
+#[cfg(test)]
+#[path = "../../tests/delivery_rf18/larry_commits.rs"]
+mod larry_commits;
