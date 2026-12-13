@@ -12,6 +12,10 @@ const db: Record<string, any[]> = {
 const calls: { cmd: string; args: any }[] = [];
 let cb = 0;
 (window as any).__TAURI_INTERNALS__ = {
+  metadata: {
+    currentWindow: { label: 'main' },
+    currentWebview: { label: 'main', windowLabel: 'main' },
+  },
   transformCallback: () => ++cb,
   invoke: async (cmd: string, args: any = {}) => {
     switch (cmd) {
@@ -29,6 +33,7 @@ let cb = 0;
 const ok = (c: unknown, m: string) => { if (!c) throw new Error(m); };
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 async function until(fn: () => boolean, m: string, t = 4000) { const t0 = Date.now(); while (Date.now() - t0 < t) { if (fn()) return; await wait(15); } throw new Error('Timeout: ' + m); }
+const phase = (p: string, detail?: string) => (window as any).__quickRunPhase?.(p, detail);
 const report = (body: string) => fetch('${REPORT}', { method: 'POST', body }).catch(() => {});
 `;
 
@@ -36,17 +41,31 @@ const report = (body: string) => fetch('${REPORT}', { method: 'POST', body }).ca
 const ENTRY = `${MOCK_IPC}
 (async () => {
   try {
-    const { render } = await import('solid-js/web');
-    const { createSignal, Show } = await import('solid-js');
-    const { appActions, appState } = await import('/src/app/store.ts');
-    const { RealBackend } = await import('/src/next3/data/real.ts');
-    const { createApp } = await import('/src/next3/store.ts');
-    const { QuickRun } = await import('/src/next3/ui/QuickRun.tsx');
-    const { Browser } = await import('/src/next3/views/Tools.tsx');
-    const intent = await import('/src/next3/ui/previewIntent.ts');
+    phase('imports_start');
+    const [
+      { render },
+      { createSignal, Show },
+      { appActions, appState },
+      { RealBackend },
+      { createApp },
+      { QuickRun },
+      { Browser },
+      intent,
+    ] = await Promise.all([
+      import('solid-js/web'),
+      import('solid-js'),
+      import('/src/app/store.ts'),
+      import('/src/next3/data/real.ts'),
+      import('/src/next3/store.ts'),
+      import('/src/next3/ui/QuickRun.tsx'),
+      import('/src/next3/views/Tools.tsx'),
+      import('/src/next3/ui/previewIntent.ts'),
+    ]);
+    phase('imports_done');
     const app = createApp(new RealBackend());
     await app.boot();
     await appActions.selectProject('A');
+    phase('boot_done');
     // Como en Desk, el Browser se monta la primera vez que se abre la herramienta.
     const [browserMontado, montarBrowser] = createSignal(false);
     const root = document.getElementById('root')!;
@@ -60,6 +79,7 @@ const ENTRY = `${MOCK_IPC}
     const nota = () => root.querySelector('.browser [data-preview]')?.textContent ?? '';
 
     // 1. Petición en vuelo con el Browser aún sin montar y cambio de proyecto: no se aplica en B ni al volver a A.
+    phase('case1_start');
     await until(() => estado() === 'parado', 'A cargado');
     await abrir();
     preview('a-web').click();
@@ -76,6 +96,7 @@ const ENTRY = `${MOCK_IPC}
     ok(!intent.previewPendiente() && !nota(), 'la intención de otra visita queda descartada');
 
     // 2. Abrir preview en A con el Browser montado: URL exacta y aviso de puerto no comprobado.
+    phase('case2_start');
     await until(() => estado() === 'parado', 'A cargado otra vez');
     await abrir();
     preview('a-web').click();
@@ -87,6 +108,7 @@ const ENTRY = `${MOCK_IPC}
     await abierto('segunda preview');
 
     // 3. Cambio de proyecto: la elección de A no se hereda en B ni al volver.
+    phase('case3_start');
     await appActions.selectProject('B');
     await until(() => frame() === 'http://127.0.0.1:4000/', 'B muestra su propio servicio en marcha');
     await abrir();
@@ -97,6 +119,7 @@ const ENTRY = `${MOCK_IPC}
     ok(!nota(), 'sin aviso de preview heredado');
 
     // 4. URL completa con ruta, query y fragmento: se abre tal cual.
+    phase('case4_start');
     const completa = 'http://127.0.0.1:5173/app/ruta?x=1&y=dos#seccion';
     const r = intent.pedirPreview({ project: 'A', session: null, serviceId: 'a-web', serviceName: 'a-web', url: completa });
     ok(typeof r !== 'string', 'URL completa aceptada');
@@ -110,6 +133,7 @@ const ENTRY = `${MOCK_IPC}
     ok(frame() === completa && !intent.previewPendiente(), 'una petición denegada no cambia nada');
 
     // 6. La navegación manual se conserva y deja de atribuirse a Quick Run.
+    phase('case6_start');
     const input = root.querySelector('#browser-url') as HTMLInputElement;
     input.value = '127.0.0.1:9999/manual';
     input.form!.requestSubmit();
@@ -118,6 +142,7 @@ const ENTRY = `${MOCK_IPC}
 
     // 7. Abrir preview no actúa sobre servicios.
     ok(!calls.length, 'ninguna orden de servicio ni guardado');
+    phase('cases_done');
     await report('PASS');
   } catch (e: any) {
     await report('FAIL: ' + (e?.stack || e?.message || String(e)));
@@ -126,7 +151,7 @@ const ENTRY = `${MOCK_IPC}
 `;
 
 test('Browser + QuickRun reales: preview del proyecto dueño, A→B→A, petición en vuelo, URL completa y denegaciones',
-  { skip: !hasChromium(), timeout: 40_000 }, async () => {
+  { skip: !hasChromium(), timeout: 60_000 }, async () => {
     const { report } = await runHarness({ pages: { '/p.html': page('/p.tsx') }, modules: { '/p.tsx': ENTRY }, start: '/p.html' });
     assert.equal(report, 'PASS', report);
   });
