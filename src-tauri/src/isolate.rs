@@ -30,6 +30,16 @@ pub fn create_task_checkout(data_dir: &Path, project: &Path, engine: &str) -> Cm
 }
 
 pub(crate) fn create(data_dir: &Path, project: &Path, name: &str, token: impl std::fmt::Display) -> CmdResult<Option<Isolation>> {
+    // RF-29 / CA-08: nombre y token forman parte de la ruta del worktree.
+    // Deben ser una única componente segura: sin separadores, sin `..` y sin
+    // guión inicial (que git confundiría con una opción). Ningún llamador
+    // legítimo los lleva; lo que no lo cumpla no crea checkout fuera del perfil.
+    let token = token.to_string();
+    for part in [name, token.as_str()] {
+        if part.is_empty() || matches!(part, "." | "..") || part.starts_with('-') || part.contains(['/', '\\', '\0']) {
+            return Err("nombre de worktree no válido: debe ser una única carpeta sin separadores".into());
+        }
+    }
     let Ok(head) = git(project, &["rev-parse", "--verify", "--quiet", "HEAD"]) else { return Ok(None) };
     let base_commit = String::from_utf8_lossy(&head).trim().to_string();
     let base = git(project, &["symbolic-ref", "--short", "-q", "HEAD"])
@@ -846,3 +856,8 @@ mod tests {
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
+
+/// RF-25 / RF-29 / CA-08: fronteras de seguridad de cambios (`docs/validacion-v41/seguridad-cambios.md`).
+#[cfg(test)]
+#[path = "../tests/seguridad_cambios_rf25_rf29/isolate.rs"]
+mod seguridad_cambios;

@@ -105,3 +105,8 @@ mod tests {
         std::fs::remove_dir_all(dir).unwrap();
     }
 }
+
+/// RF-25 / RF-29 / CA-08: fronteras de seguridad de cambios (`docs/validacion-v41/seguridad-cambios.md`).
+#[cfg(test)]
+#[path = "../tests/seguridad_cambios_rf25_rf29/paths.rs"]
+mod seguridad_cambios;
