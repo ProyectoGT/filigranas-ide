@@ -5133,3 +5133,7 @@ mod recovery_contract_regression {
         assert_eq!(accepted.provider_deployment_id.as_deref(),Some("dpl0uuid0000000000000001"));
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/autonomia_cola/coolify.rs"]
+pub(crate) mod autonomia_cola_tests;

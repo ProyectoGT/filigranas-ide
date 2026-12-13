@@ -147,3 +147,7 @@ pub fn cancel_review(state: tauri::State<crate::AppState>, id: String) -> CmdRes
     state.approvals.0.lock().map_err(err)?.remove(&id);
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "../tests/autonomia_cola/approval.rs"]
+mod autonomia_cola_tests;

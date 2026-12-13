@@ -2356,3 +2356,7 @@ mod tests {
         let _ = secrets::delete("cloudflare", &conn_id);
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/autonomia_cola/cloudflare.rs"]
+mod autonomia_cola_tests;
