@@ -6,7 +6,13 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 // backend de demostración controlado. Comprueba splits multichat sobre sesiones canónicas, un solo run por
 // sesión, cierre de panel sin detener al agente, restauración del layout y el divisor chat/herramienta.
 const HARNESS_TSX = `
-(window as any).__TAURI_INTERNALS__ = { transformCallback: () => 0, invoke: async () => null };
+const tauriCalls: string[] = [];
+// Metadatos de ventana como en tests/pulsoBrowser.mjs: en Windows Desk monta WindowControls (getCurrentWindow).
+(window as any).__TAURI_INTERNALS__ = {
+  metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
+  transformCallback: () => 0,
+  invoke: async (cmd: string) => { tauriCalls.push(cmd); return cmd === 'plugin:window|is_maximized' ? false : null; },
+};
 (window as any).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
 localStorage.clear();
 document.documentElement.classList.add('calm');
@@ -171,6 +177,17 @@ const phase = (p: string, d = '') => (window as any).__brainPhase?.(p, d);
     phase('gutter_ok');
 
     dispose();
+
+    // 9. Sin regresión en Windows: los controles de ventana se montan con la metadata de Tauri.
+    const { WindowControls } = await import('/src/next3/ui/WindowChrome.tsx');
+    const wbox = document.createElement('div'); document.body.append(wbox);
+    const disposeW = render(() => <WindowControls />, wbox);
+    assert(wbox.querySelectorAll('.wctl button').length === 3, 'WindowControls montado');
+    await waitUntil(() => tauriCalls.includes('plugin:window|is_maximized'), 'consulta is_maximized');
+    assert(wbox.querySelector('.wctl button[aria-label=Maximizar]'), 'is_maximized=false muestra Maximizar');
+    disposeW(); wbox.remove();
+    phase('window_controls_ok');
+
     await (window as any).__brainReport('PASS');
   } catch (e: any) {
     (window as any).__brainFail?.('assert', e?.stack || String(e));
