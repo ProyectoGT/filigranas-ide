@@ -68,6 +68,7 @@ fn host_process() {
                 json!(InviteLink { fingerprint: fingerprint.clone(), code: invite.code, addrs: server.reachable() }.encode().unwrap())
             }
             "grant" => { pairing::grant_device_project(&conn, device, project, line["role"].as_str().unwrap(), now_secs()).unwrap(); json!(true) }
+            "ungrant" => { pairing::revoke_device_project(&conn, device, project).unwrap(); json!(true) }
             "terminals" => { db::set_setting(&conn, "remote_terminal_write_enabled", "true").unwrap(); json!(true) }
             "revoke" => { pairing::revoke_device(&mut conn, device, now_secs()).unwrap(); server.host.disconnect(Some(device)); json!(true) }
             "cut" => { server.host.disconnect(None); json!(true) }
@@ -479,3 +480,7 @@ fn stalled_strangers_and_other_protocols_do_not_block_paired_devices() {
     let _ = std::io::Read::read_to_end(&mut plain, &mut out);
     assert!(!String::from_utf8_lossy(&out).contains("HTTP/1.1"));
 }
+
+/// RF-22 / RF-29 / CA-08: casos de `docs/validacion-v41/remote-pairing.md`.
+#[path = "../tests/remote_rf22/e2e.rs"]
+mod remote_rf22;
