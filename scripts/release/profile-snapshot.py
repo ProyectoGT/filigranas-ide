@@ -1,8 +1,10 @@
 """Respaldo SQLite coherente e inventario privado para validar una actualización."""
 import argparse
+from contextlib import closing
 import hashlib
 import json
 import os
+import shutil
 import sqlite3
 from pathlib import Path
 
@@ -31,26 +33,43 @@ def inventory(connection):
 def snapshot(database, output):
     if output.exists():
         raise SystemExit('El destino ya existe. Usa otra carpeta para conservar la evidencia anterior.')
+    if not database.is_file():
+        raise SystemExit(f'No existe la base de datos {database}. No continúes con la instalación.')
     output.mkdir(parents=True, mode=0o700)
     os.chmod(output, 0o700)
-    with sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True) as source:
-        backup = output / 'filigranas.db'
-        with sqlite3.connect(backup) as copy:
-            source.backup(copy)
-            integrity = copy.execute('PRAGMA integrity_check').fetchone()[0]
-            if integrity != 'ok':
-                raise SystemExit('SQLite requiere revisión. No continúes con la instalación.')
-            data = inventory(copy)
-        os.chmod(backup, 0o600)
-    manifest = output / 'inventory.json'
-    manifest.write_text(json.dumps(data, indent=2))
-    os.chmod(manifest, 0o600)
+    try:
+        with closing(sqlite3.connect(database.resolve().as_uri() + '?mode=ro', uri=True)) as source:
+            backup = output / 'filigranas.db'
+            with closing(sqlite3.connect(backup)) as copy:
+                source.backup(copy)
+                integrity = copy.execute('PRAGMA integrity_check').fetchone()[0]
+                if integrity != 'ok':
+                    raise SystemExit('SQLite requiere revisión. No continúes con la instalación.')
+                data = inventory(copy)
+            os.chmod(backup, 0o600)
+        manifest = output / 'inventory.json'
+        manifest.write_text(json.dumps(data, indent=2))
+        os.chmod(manifest, 0o600)
+    except sqlite3.Error as error:
+        # Una carpeta a medias parecería evidencia válida y bloquearía el reintento.
+        shutil.rmtree(output, ignore_errors=True)
+        raise SystemExit(f'No se pudo respaldar SQLite ({error}). No continúes con la instalación.')
+    except BaseException:
+        shutil.rmtree(output, ignore_errors=True)
+        raise
     print(json.dumps({'integrity': integrity, 'tables': len(data), 'rows': sum(table['rows'] for table in data.values()), 'directory': str(output)}))
 
 
+def load_inventory(directory):
+    try:
+        return json.loads((directory / 'inventory.json').read_text())
+    except (OSError, ValueError) as error:
+        raise SystemExit(f'Inventario ausente o ilegible en {directory}: {error}')
+
+
 def compare(before, after):
-    old = json.loads((before / 'inventory.json').read_text())
-    new = json.loads((after / 'inventory.json').read_text())
+    old = load_inventory(before)
+    new = load_inventory(after)
     for name, table in old.items():
         current = new.get(name, {'rows': 0, 'hashes': [], 'identities': []})
         print(json.dumps({'table': name, 'before': table['rows'], 'after': current['rows'],

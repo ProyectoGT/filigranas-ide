@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 export function assertSourceTag(tag, sha) {
-  if (tag.object?.type !== 'commit' || tag.object.sha !== sha) throw Error('Release tag does not point to the validated source');
+  if (tag?.object?.type !== 'commit' || tag.object.sha !== sha) throw Error('Release tag does not point to the validated source');
 }
 
 export function readDraftRelease(api, tag) {

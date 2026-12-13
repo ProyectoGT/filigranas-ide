@@ -14,7 +14,7 @@ const info = { sha: 'a'.repeat(40), channel: 'development', version: '0.2.71-dev
 function fixture(channel = 'development') {
   const provenance = { ...info, channel, version: channel === 'stable' ? '0.2.72' : info.version };
   const state: any = { releases: [], refs: {}, bytes: new Map(), uploads: 0, publications: 0, pointers: 0, failure: '', failUpload: 0, next: 1, blocked: false };
-  const files = ['installer', 'latest.json', 'release-info.json', 'SHASUMS256.txt'].map(name => ({ name, bytes: Buffer.from(name === 'release-info.json' ? JSON.stringify(provenance) : name), path: name }));
+  const files = ['installer', 'latest.json', 'release-info.json', 'SHASUMS256.txt'].map(name => ({ name, bytes: Buffer.from(name === 'release-info.json' ? JSON.stringify(provenance) : name === 'latest.json' ? JSON.stringify({ version: provenance.version }) : name), path: name }));
   const byId = (id: number) => state.releases.find((r: any) => r.id === id);
   const attach = (r: any, file: any) => {
     const a = { id: state.next++, name: file.name, size: file.bytes.length, digest: digest(file.bytes), state: 'uploaded' };

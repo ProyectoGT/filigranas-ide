@@ -7,6 +7,10 @@ from pathlib import Path
 
 filename, target, version = sys.argv[1:4]
 native_binary = '--binary' in sys.argv[4:]
+# Supported matrix (CA-11). Linux waits for DEC-09; anything else must not fall
+# through to the Windows checks and pass as a PE launcher.
+if target not in ('aarch64-apple-darwin', 'x86_64-apple-darwin', 'x86_64-pc-windows-msvc'):
+    raise SystemExit(f'Unsupported release target: {target}')
 if target.endswith('apple-darwin'):
     with tarfile.open(filename) as archive:
         members = archive.getmembers()

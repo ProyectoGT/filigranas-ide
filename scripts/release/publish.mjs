@@ -13,8 +13,19 @@ export function uniqueRelease(releases, tag) {
   return matches[0];
 }
 // Caller holds the publication lock. Existing versioned bytes are never replaced.
+// The packaged provenance and manifest must name exactly the validated source.
+export function assertPackagedProvenance(info, files) {
+  const read = name => {
+    const file = files.find(f => f.name === name);
+    try { return JSON.parse(file.bytes); } catch { throw Error(`Unreadable packaged ${name === 'latest.json' ? 'manifest' : 'provenance'}`); }
+  };
+  const packaged = read('release-info.json');
+  if (packaged.version !== info.version || packaged.sha !== info.sha || packaged.channel !== info.channel) throw Error('Packaged provenance differs from validated source');
+  if (read('latest.json').version !== info.version) throw Error('Packaged manifest version differs from validated source');
+}
 export function publishRelease({ info, files, notes, remote }) {
   const tag = `v${info.version}`;
+  assertPackagedProvenance(info, files);
   remote.guard();
   let release = uniqueRelease(remote.releases(), tag);
   let ref = remote.tag(tag);
