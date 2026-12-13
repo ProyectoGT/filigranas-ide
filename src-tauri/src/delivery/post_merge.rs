@@ -701,3 +701,8 @@ mod tests {
         std::fs::remove_dir_all(base).unwrap();
     }
 }
+
+/// RF-18 / LAR-10: limpieza post-merge sin tocar worktrees o ramas ajenas.
+#[cfg(test)]
+#[path = "../../tests/delivery_rf18/post_merge_limpieza.rs"]
+mod post_merge_limpieza;
