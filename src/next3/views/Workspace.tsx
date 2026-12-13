@@ -1,7 +1,11 @@
 // Workspace: el espacio persistente. Nunca se desmonta; cuando se abre una herramienta
 // se estrecha a columna y los agentes siguen trabajando.
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
+import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
 import type { App } from '../store';
+import type { Message } from '../types';
+import type { ChatNode, ChatPane, ChatSplit } from '../../chatPanels';
+import { createChatSplits, type ChatSplits } from '../data/chatSplits';
+import '../ui/SplitWorkspace.css';
 import { Composer } from '../ui/Composer';
 import { MessageView } from '../ui/MessageView';
 import { Navigator } from '../ui/Navigator';
@@ -67,7 +71,7 @@ export function Context(p: { app: App }) {
 
 export function Workspace(p: { app: App; compact: boolean }) {
   const a = p.app;
-  let scroller!: HTMLDivElement;
+  let scroller: HTMLDivElement | undefined;
   const [visible, setVisible] = createSignal<[number, number]>([0, 0]);
   const [ctx, setCtx] = createSignal(false);
   const [newThread, setNewThread] = createSignal(false);
@@ -91,7 +95,32 @@ export function Workspace(p: { app: App; compact: boolean }) {
     if (!nav || nav.kind !== 'session') return;
     void a.openSession(nav.sessionId, nav.projectId);
   };
+  // RF-08: paneles de chat sobre sesiones canónicas. El panel activo es la conversación completa
+  // (cabecera, Contexto, Hilos y compositor siguen siendo los de siempre); los demás son vistas de su sesión.
+  const splits = createChatSplits({
+    project: () => a.projectId(),
+    sessions: () => (a.w.sessions ?? []).filter(s => s.projectId === a.projectId()).map(s => s.id),
+    current: () => a.sessionId() ?? null,
+  });
+  const syncApp = () => { const sid = splits.active().session; if (sid && sid !== a.sessionId()) void a.openSession(sid, a.projectId()); };
+  createEffect(on(() => [a.projectId(), a.sessionId()] as const, ([, sid]) => splits.follow(sid ?? null)));
+  const paneOps = {
+    focus: (key: string) => { splits.focus(key); syncApp(); },
+    assign: (key: string, sid: string) => { splits.assign(key, sid); syncApp(); },
+    split: (key: string, dir: 'row' | 'column') => { splits.split(key, dir); syncApp(); },
+    // Cerrar un panel solo quita la vista: la sesión, su historial y su run siguen intactos.
+    close: (key: string) => { splits.close(key); syncApp(); },
+  };
+  const restoreScroll = () => queueMicrotask(() => {
+    if (!scroller?.isConnected) return;
+    const saved = a.real && a.sessionId() ? appState.scrollBySession[a.sessionId()!] : undefined;
+    scroller.scrollTop = saved !== undefined && saved >= 0 ? saved : scroller.scrollHeight;
+    measure();
+  });
+  const ro = new ResizeObserver(() => measure());
+  const bindScroller = (el: HTMLDivElement) => { scroller = el; ro.observe(el); restoreScroll(); };
   const measure = () => {
+    if (!scroller) return;
     const els = [...scroller.querySelectorAll<HTMLElement>('.msg[data-id]')];
     const top = scroller.scrollTop, bot = top + scroller.clientHeight;
     let f = -1, l = 0;
@@ -99,12 +128,13 @@ export function Workspace(p: { app: App; compact: boolean }) {
     setVisible([Math.max(f, 0), l]);
   };
   const jump = (id: string) => {
-    const el = scroller.querySelector<HTMLElement>('#msg-' + CSS.escape(id)); if (!el) return;
+    const el = scroller?.querySelector<HTMLElement>('#msg-' + CSS.escape(id)); if (!el || !scroller) return;
     scroller.scrollTo({ top: el.offsetTop - 60, behavior: 'smooth' });
     el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
   };
   let shown = '';
   createEffect(on(() => [a.sessionId(), a.messages().length, a.streams[a.sessionId()!]?.text], () => queueMicrotask(() => {
+    if (!scroller) return;
     const near = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 280;
     // Al volver a una conversación se recupera donde la dejaste; -1 o nada = pegada al final.
     const saved = a.real && a.sessionId() !== shown ? appState.scrollBySession[a.sessionId()!] : undefined;
@@ -118,7 +148,7 @@ export function Workspace(p: { app: App; compact: boolean }) {
       // salvo que el teclado pertenezca a un diálogo ajeno (F42).
       if ((e.metaKey || e.ctrlKey) && (e.code === PERMISSION_KEYS.allow.code || e.code === PERMISSION_KEYS.decline.code)) {
         const pend = [...a.messages()].reverse().find(m => m.permission?.status === 'pending');
-        if (!pend || foreignDialogOwnsKeys(e.target, scroller)) return;
+        if (!pend || foreignDialogOwnsKeys(e.target, scroller ?? null)) return;
         e.preventDefault(); void a.respond(pend.id, e.code === PERMISSION_KEYS.allow.code); return;
       }
       if (!e.altKey || (e.key !== 'ArrowUp' && e.key !== 'ArrowDown')) return;
@@ -129,7 +159,6 @@ export function Workspace(p: { app: App; compact: boolean }) {
       if (t) jump(t.m.id);
     };
     addEventListener('keydown', key);
-    const ro = new ResizeObserver(measure); ro.observe(scroller);
     onCleanup(() => { removeEventListener('keydown', key); ro.disconnect(); });
   });
 
@@ -141,6 +170,44 @@ export function Workspace(p: { app: App; compact: boolean }) {
     effort: (s: { id: string }) => cfg.effortOf(s.id),
   };
   const brain = (id: string) => { const c = a.w.canvas[a.projectId()]?.cards.find(x => x.noteId === id); a.setModes('card', c?.id ?? ''); a.openTool('brain'); };
+
+  const reading = () => (
+        <div class="reading" classList={{ 'cs-host': !splits.multi() }}>
+          <Show when={!splits.multi()}><SplitTools ops={paneOps} paneKey={splits.active().key} /></Show>
+          <div class="scroll" ref={bindScroller} onScroll={() => { measure(); if (a.real && a.sessionId() && scroller) appActions.setScrollPosition(a.sessionId()!, scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40 ? -1 : scroller.scrollTop); }}>
+            <div class="column">
+              <Show when={a.session()} fallback={<div class="empty-state"><p class="serif">Ninguna conversación abierta</p><span>{a.project() ? `Escribe abajo para empezar una en ${a.project()!.name}, o elige una de la izquierda.` : 'Elige o crea un proyecto en la columna izquierda.'}</span></div>}>
+                <div class="session-head">
+                  <h1>{a.session()!.title}</h1>
+                  <p>{a.project()?.name} · {a.messages().length} mensajes<Show when={a.children(a.sessionId()!).length}> · {a.children(a.sessionId()!).length} hilos</Show></p>
+                  <Show when={hilos().activeTree.length > 1}>
+                    <div class="chips" data-hilos-strip="true" style={{ 'margin-top': '8px' }}>
+                      <For each={hilos().activeTree}>{node => (
+                        <button
+                          class="chip-soft"
+                          classList={{ on: a.sessionId() === node.id }}
+                          data-hilo-chip={node.id}
+                          data-depth={node.depth}
+                          onClick={() => openHiloSession(node.id)}
+                        >
+                          {node.roleLabel}: {node.session.title}
+                        </button>
+                      )}</For>
+                      <button class="chip-soft" data-open-flow="true" onClick={() => a.openTool('flow')}>Flujo</button>
+                    </div>
+                  </Show>
+                </div>
+              </Show>
+              <Show when={a.session() && !a.messages().length && !a.streams[a.sessionId()!]}>
+                <div class="empty-state"><p class="serif">Conversación en blanco</p><span>Escribe, suelta archivos o llama a un agente con @.</span></div>
+              </Show>
+              <For each={a.messages()}>{m => <MessageView m={m} onPermission={(x, sc) => a.respond(m.id, x, sc)} sessionScope={a.real} onBrain={brain} thread={m.thread ? a.w.sessions.find(t => t.id === m.thread!.id) : undefined} onThread={id => a.openSession(id)} />}</For>
+              <Show when={a.streams[a.sessionId()!]}>{s => <MessageView m={s()} streaming onPermission={() => {}} />}</Show>
+            </div>
+          </div>
+          <Show when={a.messages().length > 3}><Navigator messages={a.messages()} visible={visible()} onJump={jump} /></Show>
+        </div>
+  );
 
   return (
     <section class="ws" classList={{ compact: p.compact }} style={{ 'view-transition-name': 'workspace' }}>
@@ -201,43 +268,132 @@ export function Workspace(p: { app: App; compact: boolean }) {
         </form>
       </Show>
       <div class="ws-main">
-        <div class="reading">
-          <div class="scroll" ref={scroller} onScroll={() => { measure(); if (a.real && a.sessionId()) appActions.setScrollPosition(a.sessionId()!, scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40 ? -1 : scroller.scrollTop); }}>
-            <div class="column">
-              <Show when={a.session()} fallback={<div class="empty-state"><p class="serif">Ninguna conversación abierta</p><span>{a.project() ? `Escribe abajo para empezar una en ${a.project()!.name}, o elige una de la izquierda.` : 'Elige o crea un proyecto en la columna izquierda.'}</span></div>}>
-                <div class="session-head">
-                  <h1>{a.session()!.title}</h1>
-                  <p>{a.project()?.name} · {a.messages().length} mensajes<Show when={a.children(a.sessionId()!).length}> · {a.children(a.sessionId()!).length} hilos</Show></p>
-                  <Show when={hilos().activeTree.length > 1}>
-                    <div class="chips" data-hilos-strip="true" style={{ 'margin-top': '8px' }}>
-                      <For each={hilos().activeTree}>{node => (
-                        <button
-                          class="chip-soft"
-                          classList={{ on: a.sessionId() === node.id }}
-                          data-hilo-chip={node.id}
-                          data-depth={node.depth}
-                          onClick={() => openHiloSession(node.id)}
-                        >
-                          {node.roleLabel}: {node.session.title}
-                        </button>
-                      )}</For>
-                      <button class="chip-soft" data-open-flow="true" onClick={() => a.openTool('flow')}>Flujo</button>
-                    </div>
-                  </Show>
-                </div>
-              </Show>
-              <Show when={a.session() && !a.messages().length && !a.streams[a.sessionId()!]}>
-                <div class="empty-state"><p class="serif">Conversación en blanco</p><span>Escribe, suelta archivos o llama a un agente con @.</span></div>
-              </Show>
-              <For each={a.messages()}>{m => <MessageView m={m} onPermission={(x, sc) => a.respond(m.id, x, sc)} sessionScope={a.real} onBrain={brain} thread={m.thread ? a.w.sessions.find(t => t.id === m.thread!.id) : undefined} onThread={id => a.openSession(id)} />}</For>
-              <Show when={a.streams[a.sessionId()!]}>{s => <MessageView m={s()} streaming onPermission={() => {}} />}</Show>
-            </div>
-          </div>
-          <Show when={a.messages().length > 3}><Navigator messages={a.messages()} visible={visible()} onJump={jump} /></Show>
-        </div>
+        <Show when={splits.multi()} fallback={reading()}>
+          <SplitView app={a} splits={splits} ops={paneOps} reading={reading} />
+        </Show>
         <Show when={ctx() && !p.compact}><Context app={a} /></Show>
       </div>
       <div class="dock"><Composer app={a} compact={p.compact} /></div>
     </section>
+  );
+}
+
+type PaneOps = {
+  focus: (key: string) => void;
+  assign: (key: string, sid: string) => void;
+  split: (key: string, dir: 'row' | 'column') => void;
+  close: (key: string) => void;
+};
+
+/** Controles discretos de un panel: dividir lado a lado, dividir arriba y abajo y, con varios, cerrar. */
+function SplitTools(p: { ops: PaneOps; paneKey: string; closable?: boolean }) {
+  return (
+    <div class="cs-tools" data-pane-tools={p.paneKey}>
+      <button class="cs-btn" data-split="row" title="Dividir lado a lado" aria-label="Dividir lado a lado" onClick={e => { e.stopPropagation(); p.ops.split(p.paneKey, 'row'); }}><i class="cs-ico cs-ico-row" /></button>
+      <button class="cs-btn" data-split="column" title="Dividir arriba y abajo" aria-label="Dividir arriba y abajo" onClick={e => { e.stopPropagation(); p.ops.split(p.paneKey, 'column'); }}><i class="cs-ico cs-ico-column" /></button>
+      <Show when={p.closable}><button class="cs-btn" data-close-pane title="Cerrar panel (el agente sigue)" aria-label="Cerrar panel" onClick={e => { e.stopPropagation(); p.ops.close(p.paneKey); }}><span aria-hidden="true">×</span></button></Show>
+    </div>
+  );
+}
+
+function SplitView(p: { app: App; splits: ChatSplits; ops: PaneOps; reading: () => any }) {
+  // Nodos por clave: redimensionar o enfocar no vuelve a montar las conversaciones.
+  const nodes = createMemo(() => {
+    const m = new Map<string, ChatNode>();
+    const walk = (n: ChatNode) => { m.set(n.key, n); if (n.kind === 'split') { walk(n.first); walk(n.second); } };
+    walk(p.splits.layout().root);
+    return m;
+  });
+  const rootKey = createMemo(() => p.splits.layout().root.key);
+  const sessions = () => (p.app.w.sessions ?? []).filter(s => s.projectId === p.app.projectId());
+
+  function NodeView(q: { k: string }) {
+    const kind = createMemo(() => nodes().get(q.k)?.kind);
+    return (
+      <Switch>
+        <Match when={kind() === 'split'}><SplitBox k={q.k} /></Match>
+        <Match when={kind() === 'chat'}><PaneBox k={q.k} /></Match>
+      </Switch>
+    );
+  }
+
+  function SplitBox(q: { k: string }) {
+    const node = () => nodes().get(q.k) as ChatSplit | undefined;
+    const first = createMemo(() => node()?.first.key);
+    const second = createMemo(() => node()?.second.key);
+    let box!: HTMLDivElement;
+    const ratioAt = (x: number, y: number) => {
+      const r = box.getBoundingClientRect();
+      return node()?.direction === 'row' ? ((x - r.left) / r.width) * 100 : ((y - r.top) / r.height) * 100;
+    };
+    const drag = (e: PointerEvent) => {
+      e.preventDefault();
+      const move = (ev: PointerEvent) => p.splits.resize(q.k, ratioAt(ev.clientX, ev.clientY), false);
+      const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); box.classList.remove('cs-dragging'); p.splits.persist(); };
+      box.classList.add('cs-dragging');
+      addEventListener('pointermove', move); addEventListener('pointerup', up);
+    };
+    const key = (e: KeyboardEvent) => {
+      const row = node()?.direction === 'row';
+      const d = (row ? { ArrowLeft: -5, ArrowRight: 5 } : { ArrowUp: -5, ArrowDown: 5 } as Record<string, number>)[e.key as 'ArrowLeft'];
+      if (!d) return;
+      e.preventDefault(); p.splits.resize(q.k, (node()?.ratio ?? 50) + d);
+    };
+    return (
+      <div ref={box} class="cs-node cs-split" data-split-key={q.k} data-dir={node()?.direction} style={{ '--cs-r': `${node()?.ratio ?? 50}%` }}>
+        <Show keyed when={first()}>{k => <NodeView k={k} />}</Show>
+        <div class="cs-gutter" role="separator" tabindex="0" aria-orientation={node()?.direction === 'row' ? 'vertical' : 'horizontal'}
+          aria-valuenow={node()?.ratio} aria-valuemin={20} aria-valuemax={80} aria-label="Redimensionar paneles" onPointerDown={drag} onKeyDown={key} />
+        <Show keyed when={second()}>{k => <NodeView k={k} />}</Show>
+      </div>
+    );
+  }
+
+  function PaneBox(q: { k: string }) {
+    const pane = () => nodes().get(q.k) as ChatPane | undefined;
+    const active = createMemo(() => p.splits.layout().active === q.k);
+    const sid = createMemo(() => pane()?.session ?? null);
+    const title = () => sessions().find(s => s.id === sid())?.title ?? 'Sin conversación';
+    return (
+      <div class="cs-node cs-pane" classList={{ active: active() }} data-pane={q.k} data-session={sid() ?? ''}
+        onPointerDown={() => { if (!active()) p.ops.focus(q.k); }}>
+        <div class="cs-bar">
+          <select class="cs-pick" aria-label="Conversación del panel" title={title()} value={sid() ?? ''}
+            onChange={e => { const v = e.currentTarget.value; if (v) p.ops.assign(q.k, v); }}>
+            <Show when={!sid()}><option value="">Elige una conversación</option></Show>
+            <For each={sessions()}>{s => <option value={s.id} selected={s.id === sid()}>{s.parentId ? '↳ ' : ''}{s.title}</option>}</For>
+          </select>
+          <span class="grow" />
+          <SplitTools ops={p.ops} paneKey={q.k} closable />
+        </div>
+        <Show when={active()} fallback={<Show keyed when={sid()} fallback={<div class="reading cs-empty"><p>Elige una conversación para este panel.</p></div>}>{s => <PassiveReader app={p.app} sid={s} />}</Show>}>
+          {p.reading()}
+        </Show>
+      </div>
+    );
+  }
+
+  return <div class="cs-root" data-panes={p.splits.panes().length}><Show keyed when={rootKey()}>{k => <NodeView k={k} />}</Show></div>;
+}
+
+/** Vista de lectura de una sesión canónica en otro panel: mismo historial y mismo stream que la principal. */
+function PassiveReader(p: { app: App; sid: string }) {
+  const a = p.app;
+  let box: HTMLDivElement | undefined;
+  const [loaded, setLoaded] = createSignal<Message[] | null>(null);
+  const list = () => a.msgs[p.sid] ?? loaded() ?? [];
+  onMount(() => { if (!a.msgs[p.sid]) a.api.messages(p.sid).then(setLoaded, () => setLoaded([])); });
+  createEffect(on(() => [list().length, a.streams[p.sid]?.text], () => queueMicrotask(() => { if (box) box.scrollTop = box.scrollHeight; })));
+  return (
+    <div class="reading cs-passive" data-passive-session={p.sid}>
+      <div class="scroll" ref={box}>
+        <div class="column">
+          <Show when={list().length || a.streams[p.sid]} fallback={<div class="empty-state"><span>Conversación en blanco</span></div>}>
+            <For each={list()}>{m => <MessageView m={m} onPermission={(x, sc) => a.respond(m.id, x, sc)} sessionScope={a.real} thread={m.thread ? a.w.sessions.find(t => t.id === m.thread!.id) : undefined} onThread={id => a.openSession(id)} />}</For>
+            <Show when={a.streams[p.sid]}>{s => <MessageView m={s()} streaming onPermission={() => {}} />}</Show>
+          </Show>
+        </div>
+      </div>
+    </div>
   );
 }
