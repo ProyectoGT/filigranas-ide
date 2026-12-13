@@ -321,7 +321,13 @@ pub fn planificar(i: &Intencion, e: &Entorno, t1: &T1) -> Plan {
         }
         for f in activas {
             let rol = if f.rol == "auto" { i.peticiones.rol.clone().unwrap_or_else(|| rol_directo(i).into()) } else { f.rol.clone() };
-            let depende: Vec<String> = f.depende.iter().filter(|d| encargos.iter().any(|x| &x.fase == *d)).cloned().collect();
+            // Una fase fusionada (`a+b`) sigue satisfaciendo las dependencias de `a` y de `b`.
+            let mut depende: Vec<String> = Vec::new();
+            for d in &f.depende {
+                if let Some(x) = encargos.iter().find(|x| x.fase.split('+').any(|p| p == d)) {
+                    if !depende.contains(&x.fase) { depende.push(x.fase.clone()); }
+                }
+            }
             // Fusiona fases consecutivas del mismo rol (§9.4): un arranque de contexto, no dos.
             if let Some(prev) = encargos.last_mut().filter(|p| p.rol == rol && f.fusionable_con.as_deref() == Some(p.fase.as_str())) {
                 prev.fase = format!("{}+{}", prev.fase, f.id);
