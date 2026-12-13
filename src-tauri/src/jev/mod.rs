@@ -1198,3 +1198,7 @@ mod real_acceptance {
         println!("SECRET_AUDIT exact_personal_key_git_objects_checked={} findings=0",checked);
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/jev_rf05/mod.rs"]
+mod jev_rf05;
