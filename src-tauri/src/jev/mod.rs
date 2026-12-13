@@ -863,7 +863,10 @@ pub(crate) fn classify_composer_with(
     out.confidence = conf;
     out.next_action = advice(&answer, "next_action", &COMPOSER_ACTIONS);
     out.generation_tier = advice(&answer, "generation_tier", &COMPOSER_TIERS);
-    if out.next_action.is_some() || out.generation_tier.is_some() {
+    if settings.mode == Mode::Shadow {
+        // Sombra observa: conserva la recomendación y su consumo, pero no la aplica.
+        out.reason = Some("shadow".into());
+    } else if out.next_action.is_some() || out.generation_tier.is_some() {
         out.used_jev = true;
     } else {
         out.reason = Some("confidence".into());
