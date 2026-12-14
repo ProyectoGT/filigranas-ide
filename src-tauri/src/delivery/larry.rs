@@ -270,6 +270,8 @@ pub struct Outcome {
     pub created: Vec<String>,
     /// Motivo de la parada, si no se crearon todos.
     pub stopped: Option<String>,
+    /// Avisos de coautoría (LAR-CA-05): atribución pendiente o confirmada.
+    pub notes: Vec<String>,
 }
 
 fn git_env(repo: &Path, args: &[&str]) -> Result<String, String> {
@@ -290,7 +292,22 @@ fn git_env(repo: &Path, args: &[&str]) -> Result<String, String> {
 
 /// Crea los commits en orden. Se detiene en el primer problema y deja el
 /// repositorio en un estado visible: nunca deshace ni fuerza nada.
-fn commit_recording(repo: &Path, commits: &[Commit], partial: bool, mut record: impl FnMut(&str, &str) -> CmdResult<()>) -> CmdResult<Outcome> {
+#[cfg(test)]
+fn commit_recording(repo: &Path, commits: &[Commit], partial: bool, record: impl FnMut(&str, &str) -> CmdResult<()>) -> CmdResult<Outcome> {
+    commit_attributed(repo, commits, partial, None, record)
+}
+
+/// Igual que `commit_recording`, con atribución de coautoría (LAR-CA-02..08):
+/// los trailers salen del conjunto preparado y el mensaje del objeto Git se
+/// verifica antes de declarar éxito.
+pub(crate) fn commit_attributed(
+    repo: &Path,
+    commits: &[Commit],
+    partial: bool,
+    attribution: Option<&crate::delivery::coauthor::LarryAttribution>,
+    mut record: impl FnMut(&str, &str) -> CmdResult<()>,
+) -> CmdResult<Outcome> {
+    use crate::delivery::coauthor;
     ensure_index_empty(repo)?;
     let changed = changed_files(&parse_script(&run_script(repo)?)?);
     if partial {
@@ -310,27 +327,45 @@ fn commit_recording(repo: &Path, commits: &[Commit], partial: bool, mut record: 
         validate(commits, &changed).map_err(|e| format!("el plan ya no coincide con los cambios ({e}): vuelve a pedirle a Larry"))?;
     }
     let mut created = Vec::new();
+    let mut notes = Vec::new();
+    macro_rules! stop {
+        ($($arg:tt)*) => { return Ok(Outcome { created, stopped: Some(format!($($arg)*)), notes }) };
+    }
     for c in commits {
         let subject = c.message.lines().next().unwrap_or("").trim().to_string();
         let mut add = vec!["add", "--"];
         add.extend(c.files.iter().map(String::as_str));
         if let Err(e) = git_env(repo, &add) {
-            return Ok(Outcome { created, stopped: Some(format!("git add falló en «{subject}»: {e}")) });
+            stop!("git add falló en «{subject}»: {e}");
         }
         let staged: BTreeSet<String> = String::from_utf8_lossy(&git(repo, &["diff", "--cached", "--name-only", "-z"])?).split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect();
         let wanted: BTreeSet<String> = c.files.iter().cloned().collect();
         if staged != wanted {
-            return Ok(Outcome { created, stopped: Some(format!("lo preparado para «{subject}» no coincide con el plan; revisa el índice antes de seguir")) });
+            stop!("lo preparado para «{subject}» no coincide con el plan; revisa el índice antes de seguir");
         }
         if let Err(e) = git_env(repo, &["diff", "--cached", "--check"]) {
-            return Ok(Outcome { created, stopped: Some(format!("falló la comprobación local de «{subject}»: {e}")) });
+            stop!("falló la comprobación local de «{subject}»: {e}");
+        }
+        // Coautoría por el conjunto preparado real (LAR-CA-05) y validador
+        // común previo al commit (LAR-CA-06, LAR-CA-10).
+        let staged: Vec<String> = staged.into_iter().collect();
+        let prepared = match attribution.map(|a| a.prepare(&staged, &c.message)) {
+            None => None,
+            Some(Ok(Ok(p))) => Some(p),
+            Some(Ok(Err(reason))) => stop!("«{subject}» no cumple la política de coautoría: {reason}"),
+            Some(Err(e)) => stop!("no se pudo calcular la coautoría de «{subject}»: {e}"),
+        };
+        let message = prepared.as_ref().map_or_else(|| c.message.clone(), |p| p.message.clone());
+        let issues = coauthor::validate_outgoing(&message);
+        if !issues.is_empty() {
+            stop!("«{subject}» no cumple la política de coautoría: {}", issues.join("; "));
         }
         // Árbol exacto de lo preparado, para comprobar el objeto tras crearlo (LAR-CA-08).
         let prepared_tree = git(repo, &["write-tree"])
             .map(|o| String::from_utf8_lossy(&o).trim().to_string())
             .unwrap_or_default();
-        if let Err(e) = git_env(repo, &["commit", "-m", &c.message]) {
-            return Ok(Outcome { created, stopped: Some(format!("el commit «{subject}» no se creó (¿un hook?): {e}")) });
+        if let Err(e) = git_env(repo, &["commit", "-m", &message]) {
+            stop!("el commit «{subject}» no se creó (¿un hook?): {e}");
         }
         // Comprobar el resultado después de crear el objeto Git: un hook que
         // reescriba el contenido preparado (lint-staged, formateadores) queda
@@ -344,12 +379,27 @@ fn commit_recording(repo: &Path, commits: &[Commit], partial: bool, mut record: 
             let names = git(repo, &["diff-tree", "--no-commit-id", "--name-only", "-r", &prepared_tree, &committed_tree])
                 .map(|o| String::from_utf8_lossy(&o).lines().map(str::trim).collect::<Vec<_>>().join(", "))
                 .unwrap_or_default();
-            return Ok(Outcome { created, stopped: Some(format!(
-                "un hook reescribió el contenido preparado ({names}) en «{subject}»: el commit {hash} quedó creado; revísalo antes de seguir")) });
+            stop!("un hook reescribió el contenido preparado ({names}) en «{subject}»: el commit {hash} quedó creado; revísalo antes de seguir");
         }
-        let oid = crate::pr::value(repo, &["rev-parse", "HEAD"]);
-        if let Err(e) = oid.and_then(|oid| record(&oid, &subject)) {
-            return Ok(Outcome { created, stopped: Some(format!("el commit quedó en Git, pero no se pudo registrar en el tablero: {e}")) });
+        // LAR-CA-08: el mensaje real del objeto conserva trailers y política.
+        let issues = coauthor::verify_head_message(repo, &message);
+        if !issues.is_empty() {
+            stop!("el commit {hash} quedó creado, pero su mensaje en Git no cumple la política de coautoría: {}", issues.join("; "));
+        }
+        let oid = match crate::pr::value(repo, &["rev-parse", "HEAD"]) {
+            Ok(oid) => oid,
+            Err(e) => stop!("el commit quedó en Git, pero no se pudo registrar en el tablero: {e}"),
+        };
+        if let Err(e) = record(&oid, &subject) {
+            stop!("el commit quedó en Git, pero no se pudo registrar en el tablero: {e}");
+        }
+        if let (Some(a), Some(p)) = (attribution, &prepared) {
+            if let Err(e) = a.committed(&oid, &staged, p) {
+                stop!("el commit {hash} quedó en Git, pero no se pudo registrar su coautoría: {e}");
+            }
+            if let Some(n) = &p.note {
+                notes.push(format!("{hash} {subject}: {n}"));
+            }
         }
         // Un hook que reescribe archivos del commit los deja cambiados.
         let mut status = vec!["status", "--porcelain", "-z", "--"];
@@ -357,10 +407,10 @@ fn commit_recording(repo: &Path, commits: &[Commit], partial: bool, mut record: 
         let after = String::from_utf8_lossy(&git(repo, &status).unwrap_or_default()).into_owned();
         let touched: Vec<&String> = c.files.iter().filter(|f| after.split('\0').any(|l| l.get(3..) == Some(f.as_str()))).collect();
         if !touched.is_empty() {
-            return Ok(Outcome { created, stopped: Some(format!("un hook modificó {} tras «{subject}»: revísalo antes de seguir", touched.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "))) });
+            stop!("un hook modificó {} tras «{subject}»: revísalo antes de seguir", touched.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", "));
         }
     }
-    Ok(Outcome { created, stopped: None })
+    Ok(Outcome { created, stopped: None, notes })
 }
 
 #[cfg(test)]
@@ -409,6 +459,7 @@ pub async fn larry_commit(
     session: Option<i64>,
     commits: Vec<Commit>,
     partial: Option<bool>,
+    coauthorship: Option<crate::delivery::coauthor::CoauthorOptions>,
 ) -> CmdResult<Outcome> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
@@ -416,7 +467,13 @@ pub async fn larry_commit(
         let dir = crate::isolate::work_dir(&state, &project, session)?;
         let _git = state.publication.try_lock().map_err(|_| "ya hay una operación Git en curso")?;
         crate::work::git_idle(&*state.db.lock().map_err(err)?, &project)?;
-        let outcome = commit_recording(&dir, &commits, partial.unwrap_or(false), |oid, subject| {
+        let attribution = crate::delivery::coauthor::LarryAttribution {
+            db: &state.db,
+            project: project.clone(),
+            checkout: dir.to_string_lossy().into_owned(),
+            options: coauthorship,
+        };
+        let outcome = commit_attributed(&dir, &commits, partial.unwrap_or(false), Some(&attribution), |oid, subject| {
             let branch = crate::pr::value(&dir, &["branch", "--show-current"])?;
             let conn = state.db.lock().map_err(err)?;
             crate::github::record_commit(&conn, &project, &branch, oid, subject)
