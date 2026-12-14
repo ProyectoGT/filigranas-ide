@@ -184,8 +184,10 @@ pub(crate) fn head_at(repo: &Path) -> CmdResult<String> {
 
 /// Estado de una rama de sesión: archivos que difieren del commit del que
 /// partió, estén o no en commits (`git diff <base>` sobre el árbol de
-/// trabajo). Añade los archivos sin seguimiento del estado de Git.
+/// trabajo). Añade los archivos sin seguimiento del estado de Git. La base
+/// pasa por `valid_ref`: nunca llega a Git como opción (`--output=…`).
 pub(crate) fn status_since(repo: &Path, base: &str) -> CmdResult<Status> {
+    let base = valid_ref(base)?;
     let out = git(repo, &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"])?;
     let mut status = parse_status(&String::from_utf8_lossy(&out));
     let out = git(repo, &["diff", "--name-status", "--no-renames", "-z", base])?;
@@ -216,6 +218,7 @@ pub(crate) fn status_since(repo: &Path, base: &str) -> CmdResult<Status> {
 /// Estado de un árbol de trabajo. Los contadores se calculan frente a
 /// `against` (HEAD, o el commit del que partió una sesión aislada).
 pub(crate) fn status_at(repo: &Path, against: &str) -> CmdResult<Status> {
+    let against = valid_ref(against)?;
     let out = git(repo, &["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=all"])?;
     let mut status = parse_status(&String::from_utf8_lossy(&out));
     if status.head.is_some() {
@@ -241,6 +244,7 @@ pub async fn git_diff_texts(app: tauri::AppHandle, project: String, path: String
 /// Versión en `against` y versión en disco de un archivo de `repo`.
 pub(crate) fn diff_texts_at(repo: &Path, against: &str, path: &str, orig: Option<&str>) -> CmdResult<DiffTexts> {
     let repo = repo.to_path_buf();
+    let against = valid_ref(against)?;
     let path = relative(path)?;
     let before = relative(orig.unwrap_or(path))?;
     let old = match git(&repo, &["cat-file", "blob", &format!("{against}:{before}")]) {
@@ -1106,3 +1110,7 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc c.txt\0\
         std::fs::remove_dir_all(base).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/git_services_tls_tools_h1/git_h1.rs"]
+mod git_services_tls_tools_h1_tests;
