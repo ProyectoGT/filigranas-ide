@@ -1088,6 +1088,33 @@ mockIPC(
         return { branch: 'main', commits: [{ message: 'fix(lib): describe el cambio', files: ['src/lib/autonomy.ts'] }], notes: 'Grupos del script de Filigranas: completa los mensajes.', fallback: true };
       case 'larry_commit':
         return { created: ['9af2c5b fix(lib): valida la política antes de encolar'], stopped: null };
+      case 'delivery_record_provenance':
+        return Array.isArray(a.input?.files) ? a.input.files.length : 0;
+      case 'delivery_coauthor_identities':
+      case 'delivery_reset_coauthor_identities':
+      case 'delivery_save_coauthor_identity':
+        return [
+          { provider: 'claude', modelPattern: '*', displayName: '{model}', email: 'configura-claude@coautoria.invalid', enabled: false, isDefault: true },
+          { provider: 'codex', modelPattern: '*', displayName: '{model}', email: 'configura-codex@coautoria.invalid', enabled: false, isDefault: true },
+        ];
+      case 'delivery_preview_coauthors':
+        return {
+          subject: String(a.subject ?? ''),
+          body: String(a.body ?? ''),
+          coauthors: [],
+          manualNoAi: Boolean(a.manualNoAi),
+          needsHumanConfirmation: true,
+          reasons: ['Modo navegador: sin procedencia verificable; requiere confirmación humana.'],
+          staged: [],
+          unattributed: [],
+          message: `${String(a.subject ?? '')}\n`,
+        };
+      case 'delivery_verify_commit_policy':
+        return { oid: '9af2c5b', status: 'incumple', mode: null, coauthors: [], issues: ['commit externo sin atribución verificable: resuélvelo (no se inventa un modelo)'] };
+      case 'delivery_reconcile_trailers':
+        return String(a.base ?? '');
+      case 'delivery_coauthor_hook_install':
+        return { installed: false, path: '.git/hooks/commit-msg', detail: 'Instalar hooks necesita la app de escritorio de Filigranas' };
       case 'pty_busy':
         return null;
       case 'session_history_delete':

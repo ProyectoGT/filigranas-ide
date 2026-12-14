@@ -1398,15 +1398,74 @@ export type HomeSummary = {
 // Larry: propuesta y creación de commits locales.
 export type LarryCommit = { message: string; files: string[] };
 export type LarryPlan = { branch: string; commits: LarryCommit[]; notes: string | null; fallback: boolean };
-export type LarryOutcome = { created: string[]; stopped: string | null };
+export type LarryOutcome = { created: string[]; stopped: string | null; notes?: string[] };
+/** LAR-CA-05/09: opciones de coautoría del lote; null conserva el comportamiento anterior. */
+export type CoauthorOptions = { manualNoAi: boolean; humanConfirmed: boolean };
 
 export const larry = {
   propose: (project: string, session: number | null) => invoke<LarryPlan>('larry_propose', { project, session }),
   proposeSelected: (project: string, session: number | null, paths: string[] | null, instruction: string | null = null) =>
     invoke<LarryPlan>('larry_propose_selected', { project, session, paths, instruction }),
   groups: (project: string, session: number | null) => invoke<LarryPlan>('larry_groups', { project, session }),
-  commit: (project: string, session: number | null, commits: LarryCommit[], partial = false) =>
-    invoke<LarryOutcome>('larry_commit', { project, session, commits, partial }),
+  commit: (project: string, session: number | null, commits: LarryCommit[], partial = false, coauthorship: CoauthorOptions | null = null) =>
+    invoke<LarryOutcome>('larry_commit', { project, session, commits, partial, coauthorship }),
+};
+
+// Coautoría de modelos y procedencia verificable (RF-18, LAR-CA-01..10).
+export type ProvenanceInput = {
+  /** Proveedor efectivo (claude, codex…), nunca el selector (Jev/TypeSafe). */
+  provider: string;
+  /** null si el proveedor no revela la versión: no se inventa. */
+  model: string | null;
+  sessionId: string | null;
+  taskId: string | null;
+  runId: string | null;
+  /** Rutas relativas al checkout. */
+  files: string[];
+};
+export type CoauthorIdentity = {
+  provider: string;
+  modelPattern: string;
+  /** `{model}` se sustituye por el modelo efectivo. */
+  displayName: string;
+  email: string;
+  enabled: boolean;
+  isDefault?: boolean;
+};
+export type Coauthor = { name: string; email: string; provider: string; model: string | null; modelKnown: boolean; files: string[] };
+export type CoauthorPreview = {
+  subject: string;
+  body: string;
+  coauthors: Coauthor[];
+  manualNoAi: boolean;
+  needsHumanConfirmation: boolean;
+  reasons: string[];
+  staged: string[];
+  unattributed: string[];
+  message: string;
+};
+export type CommitPolicyVerification = {
+  oid: string;
+  status: 'conforme' | 'manual' | 'pendiente' | 'incumple';
+  mode: string | null;
+  coauthors: string[];
+  issues: string[];
+};
+export type CoauthorHookOutcome = { installed: boolean; path: string; detail: string };
+
+export const coauthorship = {
+  recordProvenance: (project: string, session: number | null, input: ProvenanceInput) =>
+    invoke<number>('delivery_record_provenance', { project, session, input }),
+  identities: () => invoke<CoauthorIdentity[]>('delivery_coauthor_identities'),
+  saveIdentity: (identity: CoauthorIdentity) => invoke<CoauthorIdentity[]>('delivery_save_coauthor_identity', { identity }),
+  resetIdentities: () => invoke<CoauthorIdentity[]>('delivery_reset_coauthor_identities'),
+  preview: (project: string, session: number | null, subject: string, body: string | null = null, manualNoAi = false) =>
+    invoke<CoauthorPreview>('delivery_preview_coauthors', { project, session, subject, body, manualNoAi }),
+  verifyCommit: (project: string, session: number | null, rev: string | null = null) =>
+    invoke<CommitPolicyVerification>('delivery_verify_commit_policy', { project, session, rev }),
+  reconcileTrailers: (base: string, others: string[]) => invoke<string>('delivery_reconcile_trailers', { base, others }),
+  installHook: (project: string, session: number | null, consent: boolean) =>
+    invoke<CoauthorHookOutcome>('delivery_coauthor_hook_install', { project, session, consent }),
 };
 
 // Publicar la rama y abrir la PR (gh). Siempre por acción explícita.
