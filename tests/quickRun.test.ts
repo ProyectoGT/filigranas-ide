@@ -65,13 +65,14 @@ const db: Record<string, any[]> = {
   D: [mk('d-web', 5174)],
 };
 const calls: { cmd: string; project: string; id?: string; action?: string; expectedRun?: string | null; form?: any }[] = [];
-const ctl = { hold: null as D<void> | null, holdNext: false, failStart: new Set<string>(), failRestart: new Set<string>(), dieOnStart: new Set<string>(), failList: false, holdList: null as null | { project: string; gate: D<void>; all?: boolean }, before: null as null | ((a: any) => void) };
+const ctl = { hold: null as D<void> | null, holdNext: false, holdSave: null as D<void> | null, failStart: new Set<string>(), failRestart: new Set<string>(), dieOnStart: new Set<string>(), failList: false, holdList: null as null | { project: string; gate: D<void>; all?: boolean }, before: null as null | ((a: any) => void), listCount: 0 };
 let cb = 0;
 (window as any).__TAURI_INTERNALS__ = {
   transformCallback: () => ++cb,
   invoke: async (cmd: string, args: any = {}) => {
     switch (cmd) {
       case 'services_list': {
+        ctl.listCount++;
         if (ctl.failList) throw new Error('lectura caída');
         // La foto se toma al recibir la orden; holdList retrasa solo la respuesta.
         const foto = (db[args.project] ?? []).map(s => ({ ...s, logs: args.logsFor === s.id ? 'log de ' + args.project + '/' + s.id : null }));
@@ -101,6 +102,7 @@ let cb = 0;
       }
       case 'service_save': {
         calls.push({ cmd, project: args.project, form: args.form });
+        if (ctl.holdSave) await ctl.holdSave.promise;
         db[args.project].push({ ...mk('nuevo', args.form.port), name: args.form.name, command: args.form.command });
         return 'nuevo';
       }
@@ -274,12 +276,31 @@ const actions = (p?: string) => calls.filter(c => c.cmd === 'service_action' && 
     ctl.holdList = null; gate3.resolve(); await cargaB;
     ok(appState.activeProject === 'B' && !!canon('b-web') && !canon('a-web'), 'la carga de B sigue aplicándose tras el refresco de A');
 
+    // 11. Auditoría RF-15 / CA-04: guardar en vuelo con cambio C→B→C reconcilia la visita vigente y appState.
+    db.C = [];
+    await appActions.selectProject('C');
+    await until(() => estado() === 'vacio', 'C vacío para guardar en vuelo');
+    run().click();
+    await until(() => !!root.querySelector('.qr-form'), 'formulario C');
+    const inputs2 = root.querySelectorAll('.qr-form input') as NodeListOf<HTMLInputElement>;
+    type(inputs2[0], 'api-c'); type(inputs2[1], 'pnpm dev:c'); type(inputs2[2], '5180');
+    ctl.holdSave = defer<void>();
+    btn(root, 'Guardar servicio')!.click();
+    await until(() => estado() === 'ocupado', 'guardado de C en vuelo');
+    await appActions.selectProject('B');
+    await until(() => appState.activeProject === 'B' && estado() === 'parado', 'visita intermedia a B');
+    await appActions.selectProject('C');
+    await until(() => appState.activeProject === 'C' && estado() === 'ocupado', 'de vuelta en C con guardado en vuelo');
+    const saveGate = ctl.holdSave!; ctl.holdSave = null;
+    saveGate.resolve();
+    await until(() => estado() === 'parado' && !!canon('nuevo'), 'C reconciliado tras guardar en vuelo (QuickRun y proyección canónica)');
+
     out.textContent = 'PASS';
-    await fetch('${REPORT}', { method: 'POST', body: 'PASS' }).catch(() => {});
+    await (window as any).__quickRunReport('PASS');
   } catch (e: any) {
     const m = 'FAIL: ' + (e?.stack || e?.message || String(e));
     out.textContent = m;
-    await fetch('${REPORT}', { method: 'POST', body: m }).catch(() => {});
+    await (window as any).__quickRunReport(m);
   }
 })();
 `;
@@ -363,15 +384,33 @@ const HARNESS_REPRO = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {')
       ok(!root.querySelector('[data-fallo="d-web"]') && root.querySelector('.qr-note')?.textContent?.includes('Quick Run ya no la controla'), 'el reintento rechazado explica que la ejecución cambió');
       ok(estado() === 'parado', 'd-web ya no cuenta como propio');
     });
+    await escenario('desmontajeEnVuelo', async () => {
+      db.A[0].state = 'stopped'; db.A[0].pid = null; db.A[0].run = null;
+      await appActions.selectProject('A');
+      const mount = document.createElement('div');
+      document.body.append(mount);
+      const dispose = render(() => <QuickRun />, mount);
+      await until(() => (mount.querySelector('.qr') as HTMLElement)?.dataset.estado === 'parado', 'instancia desmontable lista');
+      ctl.holdNext = true;
+      (mount.querySelector('.qr-run') as HTMLButtonElement).click();
+      await until(() => !!ctl.hold, 'arranque en vuelo antes de desmontar');
+      dispose();
+      mount.remove();
+      const antes = ctl.listCount;
+      ctl.hold!.resolve(); ctl.hold = null;
+      await wait(120);
+      // Solo las 2 lecturas de reconciliación global (ejecutar + refreshLocalServices); nunca una 3ª de cargar() del componente ya desmontado.
+      ok(ctl.listCount - antes === 2, 'componente desmontado disparó cargar() zombi (lecturas=' + (ctl.listCount - antes) + ')');
+    });
   } catch (e: any) { res.harness = 'FAIL: ' + (e?.message ?? String(e)); }
-  await fetch('${REPORT}', { method: 'POST', body: JSON.stringify(res) }).catch(() => {});
+  await (window as any).__quickRunReport(JSON.stringify(res));
 })();
 `;
 
-test('revisión #207: la propiedad debe ser por ejecución, no por serviceId', { skip: !hasChromium(), timeout: 30_000 }, async t => {
+test('revisión #207 y ciclo de vida: propiedad por ejecución y limpieza al desmontar', { skip: !hasChromium(), timeout: 45_000 }, async t => {
   const res = JSON.parse(await harness(HARNESS_REPRO, 'repro')) as Record<string, string>;
   assert.equal(res.harness, undefined, res.harness);
-  for (const k of ['reinicioAjeno', 'inicioIdempotente', 'reintentoSinPropiedad'])
+  for (const k of ['reinicioAjeno', 'inicioIdempotente', 'reintentoSinPropiedad', 'desmontajeEnVuelo'])
     await t.test(k, () => assert.equal(res[k], 'PASS', res[k]));
 });
 

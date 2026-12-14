@@ -5,6 +5,7 @@
 pub mod api;
 pub mod capability;
 pub mod ci;
+pub mod coauthor;
 pub mod delivery_auto;
 pub mod github;
 pub mod github_issues;

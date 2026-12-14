@@ -862,12 +862,10 @@ pub fn acp_request(tool_call: &Value) -> (Kind, Vec<String>, Option<String>) {
         .as_array()
         .map(|l| l.iter().filter_map(|loc| loc["path"].as_str().map(str::to_owned)).collect())
         .unwrap_or_default();
+    // `title` es texto libre para la interfaz, no la orden ejecutada: nunca se evalúa como tal.
+    // Sin `rawInput.command` verificable la orden queda sin texto y llega al usuario (CA-04).
     let command = if kind == Kind::Exec {
-        tool_call
-            .pointer("/rawInput/command")
-            .and_then(Value::as_str)
-            .or_else(|| tool_call["title"].as_str())
-            .map(str::to_owned)
+        tool_call.pointer("/rawInput/command").and_then(Value::as_str).map(str::to_owned)
     } else {
         None
     };
@@ -1526,3 +1524,7 @@ mod tests {
 #[cfg(test)]
 #[path = "../tests/autonomia_cola/autoapprove.rs"]
 mod autonomia_cola_tests;
+
+#[cfg(test)]
+#[path = "../tests/h1_brain_policies/autoapprove_policy.rs"]
+mod h1_autoapprove_policy;

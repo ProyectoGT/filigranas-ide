@@ -331,7 +331,7 @@ test('H4 avisos: cuentan aprobaciones y efectos inciertos, y la pausa visible es
   assert.deepEqual(attentionActions([...waiting, action('reserved', false), action('running', true), action('succeeded', true)]), waiting);
 
   // Ninguna vista vuelve a mostrar una pausa que solo exista en la interfaz.
-  for (const file of ['src/app/store.ts', 'src/next3/views/Observar.tsx', 'src/next3/views/Conexiones.tsx', 'src/next3/views/Home.tsx']) {
+  for (const file of ['src/app/store.ts', 'src/next3/views/Pulso.tsx', 'src/next3/views/Tools.tsx', 'src/next3/views/Conexiones.tsx', 'src/next3/views/Home.tsx']) {
     assert.doesNotMatch(fs.readFileSync(path.join(ROOT, file), 'utf8'), /autoPaused|toggleAutoPaused/i, file);
   }
 });

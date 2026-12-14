@@ -7,8 +7,17 @@ import {
   buildFlowDecisions,
   buildHilosFlowDomain,
   resolveNodeNavigation,
+  resolveSplitNavigation,
   submitSubthreadSafe,
 } from '../src/next3/data/hilosFlow.ts';
+import {
+  clearSplitSessionIntent,
+  consumeSplitSession,
+  openSessionInSplitLayout,
+  pendingSplitSession,
+  requestSplitSession,
+} from '../src/next3/data/chatSplits.ts';
+import { MAX_CHAT_PANES, chatPanes, type ChatLayout } from '../src/chatPanels.ts';
 import type { Agent, Session, Task } from '../src/next3/types.ts';
 import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './brainUiMontaje.harness.ts';
 
@@ -226,6 +235,112 @@ test('submitSubthreadSafe: un fallo al crear subhilo nunca navega ni desvía al 
   assert.deepEqual(opened, ['12'], 'solo abre el ID genuinamente recién creado');
 });
 
+test('resolveSplitNavigation: valida pertenencia estricta al proyecto y descarta tareas sin sesión, artifacts y stale', () => {
+  const sessions: Session[] = [
+    mkSession({ id: '10', projectId: 'A', title: 'Raíz A' }),
+    mkSession({ id: '11', projectId: 'A', parentId: '10', title: 'Hijo A' }),
+    mkSession({ id: '20', projectId: 'B', title: 'Raíz B' }),
+  ];
+  const tasks: Task[] = [
+    mkTask({ id: 'T-1', title: 'Con sesión', sessionId: '11', state: 'running' }),
+    mkTask({ id: 'T-2', title: 'Sin sesión', state: 'done' }),
+  ];
+  const artifacts = [{ id: 'art-1', name: 'Pantalla', kind: 'Pantalla', versions: [], updated: 1, by: '' }];
+
+  const domA = buildHilosFlowDomain({
+    projectId: 'A',
+    sessions,
+    tasks,
+    artifacts,
+    agents: AGENTS,
+    real: true,
+    dev: true,
+    sync: { project: 'A', core: 'ok', docker: 'ok', pulls: 'ok', dockerStatus: null, dockerMessage: null },
+  });
+  assert.deepEqual(resolveSplitNavigation({ kind: 'session', id: '11' }, domA), {
+    projectId: 'A',
+    sessionId: '11',
+    sourceKind: 'session',
+    entityId: '11',
+  });
+  assert.deepEqual(resolveSplitNavigation({ kind: 'task', id: 'T-1' }, domA), {
+    projectId: 'A',
+    sessionId: '11',
+    sourceKind: 'task',
+    entityId: 'T-1',
+  });
+  assert.equal(resolveSplitNavigation({ kind: 'task', id: 'T-2' }, domA), null);
+  assert.equal(resolveSplitNavigation({ kind: 'artifact', id: 'art-1' }, domA), null);
+  assert.equal(resolveSplitNavigation({ kind: 'session', id: '20' }, domA), null);
+
+  const staleA = buildHilosFlowDomain({
+    projectId: 'A',
+    sessions,
+    tasks,
+    artifacts,
+    agents: AGENTS,
+    real: true,
+    dev: true,
+    sync: { project: 'B', core: 'cargando', docker: 'cargando', pulls: 'cargando', dockerStatus: null, dockerMessage: null },
+  });
+  assert.equal(resolveSplitNavigation({ kind: 'session', id: '11' }, staleA), null);
+});
+
+test('chatSplits: intención acotada por proyecto y openSessionInSplitLayout respetan semántica canónica y tope de 6 paneles', () => {
+  clearSplitSessionIntent();
+  assert.equal(pendingSplitSession(), null);
+
+  const req = requestSplitSession('A', '103');
+  assert.ok(req && req.projectId === 'A' && req.sessionId === '103');
+  assert.equal(consumeSplitSession('B'), null, 'no se consume desde otro proyecto');
+  assert.ok(pendingSplitSession(), 'la intención sigue pendiente hasta consumirla o limpiarla');
+  const consumed = consumeSplitSession('A');
+  assert.equal(consumed?.sessionId, '103');
+  assert.equal(pendingSplitSession(), null, 'consumir limpia la intención');
+
+  requestSplitSession('A', '102');
+  clearSplitSessionIntent();
+  assert.equal(consumeSplitSession('A'), null, 'clearSplitSessionIntent descarta intenciones obsoletas');
+
+  const valid = new Set(['s1', 's2', 's3', 's4', 's5', 's6', 's7']);
+  let layout: ChatLayout = { root: { kind: 'chat', key: 'main', session: 's1' }, active: 'main' };
+
+  const invalid = openSessionInSplitLayout(layout, 'foreign', valid);
+  assert.equal(invalid.ok, false);
+  if (!invalid.ok) assert.equal(invalid.reason, 'invalid_session');
+  assert.equal(invalid.layout, layout);
+
+  const r1 = openSessionInSplitLayout(layout, 's2', valid);
+  assert.equal(r1.ok, true);
+  if (r1.ok) assert.equal(r1.mode, 'split');
+  layout = r1.layout;
+  assert.deepEqual(chatPanes(layout.root).map(p => p.session), ['s1', 's2']);
+
+  const rFocus = openSessionInSplitLayout(layout, 's1', valid);
+  assert.equal(rFocus.ok, true);
+  if (rFocus.ok) assert.equal(rFocus.mode, 'focused');
+  layout = rFocus.layout;
+  assert.equal(layout.active, 'main');
+  assert.equal(chatPanes(layout.root).length, 2);
+
+  for (const sid of ['s3', 's4', 's5', 's6']) {
+    const r = openSessionInSplitLayout(layout, sid, valid);
+    assert.equal(r.ok, true);
+    layout = r.layout;
+  }
+  assert.equal(chatPanes(layout.root).length, MAX_CHAT_PANES);
+
+  const atLimit = openSessionInSplitLayout(layout, 's7', valid);
+  assert.equal(atLimit.ok, false);
+  if (!atLimit.ok) assert.equal(atLimit.reason, 'max_panes');
+  assert.equal(atLimit.layout, layout, 'no muta el layout al alcanzar el tope de 6 paneles');
+  assert.equal(chatPanes(layout.root).length, MAX_CHAT_PANES);
+
+  const focusAtLimit = openSessionInSplitLayout(layout, 's4', valid);
+  assert.equal(focusAtLimit.ok, true);
+  if (focusAtLimit.ok) assert.equal(focusAtLimit.mode, 'focused');
+});
+
 const HARNESS_TSX = `
 // Monta Flow.tsx + Workspace.tsx reales con createApp + RealBackend + appActions e IPC Tauri controlado.
 const state = {
@@ -260,8 +375,10 @@ const state = {
 
 let cbId = 0;
 (window as any).__TAURI_INTERNALS__ = {
+  metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
   transformCallback: () => ++cbId,
   invoke: async (cmd: string, args: any = {}) => {
+    if (cmd === 'plugin:window|is_maximized') return false;
     switch (cmd) {
       case 'project_list':
         return [
@@ -466,6 +583,266 @@ test('Flow.tsx + Workspace.tsx montados en Chromium real: paridad árbol/grafo, 
       entrySource: HARNESS_TSX,
       title: 'Hilos + Flow UI Mount Harness',
       reportTimeoutMs: 14_000,
+    });
+    assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));
+  });
+
+const SPLIT_HARNESS_TSX = `
+// Monta Flow.tsx + Workspace.tsx reales en Chromium headless para verificar Abrir en split (RF-09/RF-08/CA-04).
+// Instala __TAURI_INTERNALS__ (con metadata de ventana para Windows CI) ANTES de los imports dinámicos.
+localStorage.clear();
+const state = {
+  stopCalls: [] as { cmd: string; args: any }[],
+  sendCalls: [] as { sessionId: number; text: string }[],
+  sessionsByProject: {
+    A: [
+      { id: 101, project: 'A', engine: 'claude', title: 'Raíz A', status: 'activa', parentSession: null },
+      { id: 102, project: 'A', engine: 'claude', title: 'Hijo A', status: 'esperando', parentSession: 101 },
+      { id: 103, project: 'A', engine: 'codex', title: 'Nieto A', status: 'trabajando', parentSession: 102 },
+      { id: 104, project: 'A', engine: 'claude', title: 'Hilo 4', status: 'activa', parentSession: 101 },
+      { id: 105, project: 'A', engine: 'codex', title: 'Hilo 5', status: 'activa', parentSession: 101 },
+      { id: 106, project: 'A', engine: 'claude', title: 'Hilo 6', status: 'activa', parentSession: 101 },
+      { id: 107, project: 'A', engine: 'codex', title: 'Hilo 7', status: 'activa', parentSession: 101 },
+    ],
+    B: [
+      { id: 201, project: 'B', engine: 'claude', title: 'Raíz B', status: 'activa', parentSession: null },
+      { id: 202, project: 'B', engine: 'codex', title: 'Hijo B', status: 'trabajando', parentSession: 201 },
+    ],
+  } as Record<string, any[]>,
+  tasksByProject: {
+    A: [
+      { id: 14, parentId: null, title: 'Revisión en marcha', goal: 'g14', criteria: 'c14', phase: 'running', status: 'running', createdAt: Date.now() - 25 * 6e4, updatedAt: Date.now() - 5 * 6e4, waitingFor: [], sessions: [{ id: 103, engine: 'codex' }] },
+      { id: 30, parentId: null, title: 'Permiso real A', goal: 'g30', criteria: '', phase: 'waiting_permission', status: 'blocked', createdAt: Date.now() - 10 * 6e4, updatedAt: Date.now() - 2 * 6e4, waitingFor: [], sessions: [{ id: 102, engine: 'claude' }] },
+    ],
+    B: [
+      { id: 40, parentId: null, title: 'Tarea B', goal: 'g40', criteria: '', phase: 'running', status: 'running', createdAt: Date.now() - 15 * 6e4, updatedAt: Date.now() - 1 * 6e4, waitingFor: [], sessions: [{ id: 202, engine: 'codex' }] },
+    ],
+  } as Record<string, any[]>,
+};
+
+let cbId = 0;
+(window as any).__TAURI_INTERNALS__ = {
+  metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
+  transformCallback: () => ++cbId,
+  invoke: async (cmd: string, args: any = {}) => {
+    if (cmd === 'plugin:window|is_maximized') return false;
+    if (cmd === 'session_stop' || cmd === 'session_cancel' || cmd === 'session_abort') {
+      state.stopCalls.push({ cmd, args });
+      return null;
+    }
+    switch (cmd) {
+      case 'project_list':
+        return [
+          { path: 'A', name: 'Proyecto A', archived: false },
+          { path: 'B', name: 'Proyecto B', archived: false },
+        ];
+      case 'session_list':
+        return [...(state.sessionsByProject[args.project] ?? [])];
+      case 'session_history':
+        return [];
+      case 'task_flow':
+        return { tasks: [...(state.tasksByProject[args.project] ?? [])], plans: [] };
+      case 'session_send':
+        state.sendCalls.push({ sessionId: args.sessionId, text: args.text ?? '' });
+        return null;
+      case 'containers_list':
+        return { status: 'ok', message: null, engine: 'docker', composeFiles: [], compose: [], linked: [], unlinked: [], images: [], stats: {} };
+      case 'pr_list_repo':
+        return { authenticated: true, error: null, pulls: [] };
+      case 'design_list':
+      case 'brain_inferences':
+      case 'brain_search':
+      case 'brain_links':
+      case 'brain_memory_links':
+      case 'git_log':
+      case 'list_dir':
+      case 'services_list':
+      case 'jev_decisions_list':
+      case 'context_manifests_list':
+      case 'inbox_list':
+      case 'coolify_links_list':
+        return [];
+      default:
+        return null;
+    }
+  },
+};
+(window as any).__TAURI_EVENT_PLUGIN_INTERNALS__ = { unregisterListener: () => {} };
+
+function assert(cond: unknown, msg: string): asserts cond {
+  if (!cond) throw new Error(msg);
+}
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 5000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    try { if (fn()) return; } catch {}
+    await wait(20);
+  }
+  throw new Error('Timeout: ' + msg);
+}
+function findButton(scope: ParentNode, text: string): HTMLButtonElement {
+  const btn = [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+  assert(btn, 'Botón no encontrado: ' + text);
+  return btn;
+}
+
+const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
+const sendReport = async (outcome: string) => {
+  if (typeof (window as any).__brainReport === 'function') {
+    await (window as any).__brainReport(outcome);
+  }
+};
+
+(async () => {
+  try {
+    reportPhase('split_entry_started');
+    const [
+      { render },
+      { appActions },
+      { RealBackend },
+      { createApp },
+      { Flow },
+      { Workspace },
+      { requestSplitSession },
+    ] = await Promise.all([
+      import('solid-js/web'),
+      import('/src/app/store.ts'),
+      import('/src/next3/data/real.ts'),
+      import('/src/next3/store.ts'),
+      import('/src/next3/views/Flow.tsx'),
+      import('/src/next3/views/Workspace.tsx'),
+      import('/src/next3/data/chatSplits.ts'),
+    ]);
+    reportPhase('split_imports_done');
+
+    const backend = new RealBackend();
+    const app = createApp(backend);
+    await app.boot();
+    await appActions.selectProject('A');
+    await app.openSession('101', 'A');
+    reportPhase('split_boot_done');
+
+    const root = document.getElementById('root')!;
+    render(() => (
+      <div style={{ display: 'grid', 'grid-template-columns': '1fr 1fr', height: '100%' }}>
+        <div id="ws-box"><Workspace app={app} compact={false} /></div>
+        <div id="flow-box"><Flow app={app} /></div>
+      </div>
+    ), root);
+
+    const flowBox = root.querySelector('#flow-box')!;
+    const wsBox = root.querySelector('#ws-box')!;
+    const panes = () => [...wsBox.querySelectorAll<HTMLElement>('.cs-pane')];
+    const paneSessions = () => panes().map(p => p.dataset.session);
+    const closeAllSplits = async () => {
+      while (panes().length > 1) {
+        const last = panes()[panes().length - 1];
+        (last.querySelector('[data-close-pane]') as HTMLButtonElement).click();
+        await wait(25);
+      }
+      await waitUntil(() => panes().length === 0, 'vuelta a panel único');
+    };
+
+    await waitUntil(
+      () => !!flowBox.querySelector('[data-hilo-graph-node="session"][data-session-id="107"]') && !!wsBox.querySelector('.composer'),
+      'Flow y Workspace montados en proyecto A',
+    );
+    assert(panes().length === 0, 'arranca en panel único');
+
+    // 1. Abrir en split desde Árbol (sesión 103) -> 2 paneles con compositores independientes sobre sesiones canónicas.
+    findButton(flowBox, 'Árbol').click();
+    await waitUntil(() => !!flowBox.querySelector('[data-hilos-view="arbol"]'), 'vista Árbol activa');
+    const treeSplitBtn = flowBox.querySelector<HTMLButtonElement>('[data-open-split="session"][data-open-split-view="arbol"][data-session-id="103"]')!;
+    assert(treeSplitBtn, 'botón Abrir en split en Árbol para 103');
+    treeSplitBtn.click();
+    await waitUntil(() => panes().length === 2 && paneSessions().join(',') === '101,103' && app.sessionId() === '103', 'split desde Árbol abre 101 y 103: ' + paneSessions().join(','));
+    assert(wsBox.querySelectorAll('.cs-pane .composer').length === 2, '2 compositores independientes montados desde Árbol');
+    assert(app.w.sessions.filter(s => s.id === '103').length === 1, 'no se duplica la sesión canónica 103');
+    const ta101 = panes().find(p => p.dataset.session === '101')!.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+    const ta103 = panes().find(p => p.dataset.session === '103')!.querySelector<HTMLTextAreaElement>('.composer textarea')!;
+    ta101.value = 'Borrador 101'; ta101.dispatchEvent(new Event('input', { bubbles: true }));
+    ta103.value = 'Borrador 103'; ta103.dispatchEvent(new Event('input', { bubbles: true }));
+    assert(ta101.value === 'Borrador 101' && ta103.value === 'Borrador 103', 'compositores mantienen borradores aislados');
+    reportPhase('split_tree_ok');
+
+    // 2. Abrir en split desde Grafo (Flujo): tarea T-30 (sesión dueña 102) y sesión 104.
+    await closeAllSplits();
+    await app.openSession('101', 'A');
+    await waitUntil(() => app.sessionId() === '101', 'sesión activa 101 antes de Grafo');
+    findButton(flowBox, 'Flujo').click();
+    await waitUntil(() => !!flowBox.querySelector('[data-hilos-view="flujo"]'), 'vista Flujo activa');
+    const graphTaskSplit = flowBox.querySelector<SVGGElement>('[data-open-split="task"][data-open-split-view="flujo"][data-task-id="T-30"]')!;
+    assert(graphTaskSplit, 'acción Abrir en split en Grafo para tarea T-30');
+    graphTaskSplit.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await waitUntil(() => panes().length === 2 && paneSessions().join(',') === '101,102' && app.sessionId() === '102', 'split desde tarea en Grafo abre 101 y 102: ' + paneSessions().join(','));
+    assert(wsBox.querySelectorAll('.cs-pane .composer').length === 2, '2 compositores independientes desde Grafo');
+    reportPhase('split_graph_ok');
+
+    // 3. Abrir en split desde Inspector (tarea T-14 -> sesión 103) y cerrar panel sin detener run activo.
+    await closeAllSplits();
+    await app.openSession('101', 'A');
+    await waitUntil(() => app.sessionId() === '101', 'sesión activa 101 antes de Inspector');
+    const taskNode14 = flowBox.querySelector<SVGGElement>('[data-hilo-graph-node="task"][data-task-id="T-14"]')!;
+    taskNode14.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await waitUntil(() => !!flowBox.querySelector('[data-detail-kind="task"][data-detail-id="T-14"]'), 'inspector muestra T-14');
+    const inspTaskSplit = flowBox.querySelector<HTMLButtonElement>('[data-open-split="task"][data-open-split-view="inspector"][data-task-id="T-14"]')!;
+    assert(inspTaskSplit, 'botón Abrir en split en Inspector de tarea T-14');
+    inspTaskSplit.click();
+    await waitUntil(() => panes().length === 2 && paneSessions().join(',') === '101,103' && app.sessionId() === '103', 'split desde Inspector abre 101 y 103: ' + paneSessions().join(','));
+
+    // Marca run activo en 103 y cierra su panel: no debe detener ni alterar el run.
+    app.setW('sessions', s => s.id === '103', 'state', 'running');
+    const pane103 = panes().find(p => p.dataset.session === '103')!;
+    (pane103.querySelector('[data-close-pane]') as HTMLButtonElement).click();
+    await waitUntil(() => panes().length === 0, 'panel 103 cerrado');
+    assert(state.stopCalls.length === 0, 'cerrar panel no invoca stop/cancel en backend');
+    assert(app.w.sessions.find(s => s.id === '103')?.state === 'running', 'el run activo de 103 sigue en marcha tras cerrar su panel');
+    assert(!app.toasts.some(t => /deten/i.test(t.title)), 'cerrar panel no emite aviso de detención');
+    reportPhase('split_inspector_and_close_ok');
+
+    // 4. Límite de 6 paneles con aviso explícito mediante toast y sin perder paneles previos.
+    for (const sid of ['102', '103', '104', '105', '106']) {
+      const btn = flowBox.querySelector<SVGGElement>('[data-open-split="session"][data-open-split-view="flujo"][data-session-id="' + sid + '"]')!;
+      assert(btn, 'acción Abrir en split en Grafo para ' + sid);
+      btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await waitUntil(() => paneSessions().includes(sid), 'panel abierto para ' + sid);
+    }
+    assert(panes().length === 6, '6 paneles abiertos antes del tope: ' + panes().length);
+    const beforeLimit = paneSessions().join(',');
+    const btn107 = flowBox.querySelector<SVGGElement>('[data-open-split="session"][data-open-split-view="flujo"][data-session-id="107"]')!;
+    btn107.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await waitUntil(() => app.toasts.some(t => /6 paneles/i.test(t.title)), 'toast explícito al alcanzar el límite de 6 paneles');
+    assert(panes().length === 6 && paneSessions().join(',') === beforeLimit, 'no pierde ni altera los 6 paneles previos');
+    reportPhase('split_max_panes_ok');
+
+    // 5. Descarte de intención obsoleta al cambiar de proyecto A -> B -> A.
+    await closeAllSplits();
+    await appActions.selectProject('B');
+    await waitUntil(() => !!flowBox.querySelector('[data-project-id="B"]'), 'cambio a proyecto B');
+    requestSplitSession('A', '103');
+    await wait(60);
+    await appActions.selectProject('A');
+    await waitUntil(() => !!flowBox.querySelector('[data-project-id="A"]'), 'regreso a proyecto A');
+    await wait(80);
+    assert(panes().length === 0, 'la intención obsoleta de A se descartó durante A -> B -> A y no abre split al volver');
+    reportPhase('split_stale_discard_ok');
+
+    await sendReport('PASS');
+  } catch (err: any) {
+    const msg = 'FAIL: ' + (err?.stack || err?.message || String(err));
+    reportPhase('split_cases_failed', err?.message || String(err));
+    await sendReport(msg);
+  }
+})();
+`;
+
+test('RF-09/RF-08/CA-04: Abrir en split desde Árbol, Grafo e Inspector, tope de 6 paneles, A->B->A y cierre sin detener run',
+  { skip: !hasChromium(), timeout: 60_000 }, async () => {
+    const result = await runBrainMountHarness({
+      entrySource: SPLIT_HARNESS_TSX,
+      title: 'Hilos + Flow Abrir en Split Mount Harness',
+      reportTimeoutMs: 35_000,
     });
     assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));
   });

@@ -7,8 +7,14 @@ import { DECISION_STATUS_LABELS, summarizeEngineeringSnapshot } from '../../engi
 const REQ: Record<string, string> = { draft: 'Borrador', approved: 'Aprobado', deprecated: 'Retirado' };
 
 export function SpecView() {
+  const activeSnap = () => {
+    const snap = appState.engineeringSnapshot;
+    if (!snap) return null;
+    if (!appState.activeProject || snap.workspace.project !== appState.activeProject) return null;
+    return snap;
+  };
   return (
-    <Show when={appState.engineeringSnapshot} fallback={<div class="empty-state center"><p>Sin especificación viva</p><span>Cuando el proyecto tenga contrato de ingeniería, sus requisitos y decisiones aparecerán aquí.</span></div>}>{snap => {
+    <Show when={activeSnap()} fallback={<div class="empty-state center"><p>Sin especificación viva</p><span>Cuando el proyecto tenga contrato de ingeniería, sus requisitos y decisiones aparecerán aquí.</span></div>}>{snap => {
       const sum = () => summarizeEngineeringSnapshot(snap());
       return (
         <div class="flow-list spec">
@@ -19,7 +25,7 @@ export function SpecView() {
             <span>{sum().countsLine}</span>
           </div>
           <For each={snap().requirements} fallback={<p class="quiet">Sin requisitos.</p>}>{r => (
-            <div class="fl-row"><code>{r.reqKey}</code><span class="fl-t">{r.title}</span><span>{r.priority}</span><span class={'st st-' + (r.definitionStatus === 'approved' ? 'done' : 'idle')}>{REQ[r.definitionStatus] ?? r.definitionStatus}</span><span class="mono">{r.criteria.length} criterios</span></div>
+            <div class="fl-row"><code>{r.reqKey}</code><span class="fl-t">{r.title}</span><span>{r.priority}</span><span class={'st st-' + (r.definitionStatus === 'approved' ? 'done' : 'idle')}>{REQ[r.definitionStatus] ?? r.definitionStatus}</span><span class="mono">{r.criteria.length} {r.criteria.length === 1 ? 'criterio' : 'criterios'}</span></div>
           )}</For>
           <Show when={snap().decisions.length}>
             <For each={snap().decisions}>{d => (

@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 
-use crate::{err, workspace::project_path, AppState, CmdResult};
+use crate::{err, workspace::{project_path, project_path_db}, AppState, CmdResult};
 
 pub const KINDS: [&str; 5] = ["depende", "refina", "sustituye", "contradice", "relacionado"];
 
@@ -116,16 +116,17 @@ pub async fn brain_links(app: AppHandle, project: String) -> CmdResult<Vec<Link>
 }
 
 /// Read-only relationships for the complete library, across visible projects.
-/// Nota: `workspace::project_names` delega en `workspace::load`, que puede registrar proyectos
-/// recién descubiertos; por eso usa `background_read` con el escritor `state.db` en lugar del pool RO.
+/// Nota: `workspace::project_names_db` puede registrar proyectos recién descubiertos; por eso usa
+/// el escritor `state.db` en lugar del pool RO, pero solo con locks cortos (H1/B-05, L1).
 #[tauri::command]
 pub async fn brain_memory_links(app: AppHandle, project: Option<String>) -> CmdResult<Vec<Link>> {
-    crate::background_read(app, move |state| {
-        let conn = state.db.lock().map_err(err)?;
-        let project = project.map(|p| project_path(&conn, &p)).transpose()?;
-        let workspace = serde_json::to_string(&crate::workspace::project_names(&conn)?).map_err(err)?;
-        memory_links(&conn, project.as_deref(), &workspace)
-    }).await
+    crate::background_read(app, move |state| memory_links_db(&state.db, project)).await
+}
+
+pub(crate) fn memory_links_db(db: &std::sync::Mutex<Connection>, project: Option<String>) -> CmdResult<Vec<Link>> {
+    let project = project.map(|p| project_path_db(db, &p)).transpose()?;
+    let workspace = serde_json::to_string(&crate::workspace::project_names_db(db)?).map_err(err)?;
+    memory_links(&*db.lock().map_err(err)?, project.as_deref(), &workspace)
 }
 
 fn memory_links(conn: &Connection, project: Option<&str>, workspace: &str) -> CmdResult<Vec<Link>> {
@@ -145,14 +146,14 @@ fn memory_links(conn: &Connection, project: Option<&str>, workspace: &str) -> Cm
 #[tauri::command]
 pub fn brain_link_save(state: State<AppState>, project: String, link: Link, confirmed: bool) -> CmdResult<i64> {
     if !confirmed { return Err("confirma la relación antes de guardarla".into()); }
-    let conn = state.db.lock().map_err(err)?;
-    save(&conn, &project_path(&conn, &project)?, &link)
+    let project = project_path_db(&state.db, &project)?;
+    save(&*state.db.lock().map_err(err)?, &project, &link)
 }
 
 #[tauri::command]
 pub fn brain_link_remove(state: State<AppState>, project: String, id: i64) -> CmdResult<()> {
-    let conn = state.db.lock().map_err(err)?;
-    remove(&conn, &project_path(&conn, &project)?, id)
+    let project = project_path_db(&state.db, &project)?;
+    remove(&*state.db.lock().map_err(err)?, &project, id)
 }
 
 #[cfg(test)]

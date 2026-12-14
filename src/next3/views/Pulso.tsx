@@ -1,8 +1,8 @@
 // Pulso global compacto en la columna izquierda, encima de Ajustes (RF-10, UX-35, UX-43).
 // Reutiliza exclusivamente fuentes y acciones canónicas existentes, sin store paralelo ni polling.
 import { For, Show, createMemo, createSignal } from 'solid-js';
-import { appState } from '../../app/store';
-import { globallyPaused } from '../../app/control/controlStore';
+import { appActions, appState } from '../../app/store';
+import { controlActions, globallyPaused } from '../../app/control/controlStore';
 import type { App } from '../store';
 import {
   projectPulso,
@@ -260,6 +260,31 @@ export function Pulso(p: { app: App }) {
           </button>
         </Show>
       </div>
+
+      <Show when={a.real}>
+        <div class="pulso-actions" role="group" aria-label="Controles globales de Pulso">
+          <button
+            type="button"
+            class={'pulso-act' + (appState.halt ? ' on-solid' : ' danger')}
+            data-pulso-halt={appState.halt ? 'on' : 'off'}
+            aria-pressed={appState.halt}
+            title={appState.halt ? 'Reanudar nuevos efectos en todos los proyectos' : 'Pausa todas las sesiones en marcha y bloquea nuevos efectos'}
+            onClick={() => appActions.toggleHalt()}
+          >
+            {appState.halt ? 'Reanudar' : 'Detener todo'}
+          </button>
+          <button
+            type="button"
+            class={'pulso-act' + (globallyPaused() ? ' on' : '')}
+            data-pulso-pause={globallyPaused() ? 'on' : 'off'}
+            aria-pressed={globallyPaused()}
+            title={globallyPaused() ? 'Reanudar automatizaciones en todos los proyectos' : 'Pausa global de automatizaciones en todos los proyectos'}
+            onClick={() => controlActions.togglePause(appState.activeProject)}
+          >
+            {globallyPaused() ? 'Reanudar auto.' : 'Pausa global'}
+          </button>
+        </div>
+      </Show>
     </section>
   );
 }
