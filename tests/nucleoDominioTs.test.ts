@@ -38,3 +38,33 @@ test('D1: URL local no puede convertirse en autoridad externa por barras inversa
   // Escape de texto crudo: una entidad literal debe seguir siendo texto tras un solo parseo HTML.
   assert.equal(escapeHtml('&lt;script&gt;'), '&amp;lt;script&amp;gt;');
 });
+
+test('D2: formatos rechazan números y fechas corruptos sin exponerlos en la UI', () => {
+  for (const n of [NaN, Infinity, -Infinity, -1]) assert.equal(fmtTokens(n), '0');
+  for (const value of [NaN, Infinity, -1, 1e99, 'Invalid Date', 'x'.repeat(10000)]) {
+    assert.equal(hace(value), 'fecha desconocida');
+  }
+  const bad = new Date(NaN);
+  assert.equal(fechaLarga(bad), 'fecha desconocida');
+  assert.equal(hhmm(bad), '--:--');
+  assert.equal(diaDelAno(bad), 0);
+  assert.equal(fmtTokens(1500), '1.5k');
+  assert.equal(fmtTokens(1500000), '1.5M');
+});
+
+test('D3: ordinal de calendario no pierde un día durante el horario de verano', () => {
+  const old = process.env.TZ;
+  try {
+    process.env.TZ = 'Europe/Madrid';
+    assert.equal(diaDelAno(new Date(2026, 6, 1)), 182);
+    assert.equal(diaDelAno(new Date(2024, 11, 31)), 366);
+  } finally { if (old === undefined) delete process.env.TZ; else process.env.TZ = old; }
+});
+
+test('D2b: fechas inválidas tienen marcadores estables y un timestamp cero es válido', () => {
+  assert.equal(hace('x'.repeat(10000)), 'fecha desconocida');
+  assert.equal(fechaLarga(new Date(NaN)), 'fecha desconocida');
+  assert.equal(hhmm(new Date(NaN)), '--:--');
+  assert.equal(diaDelAno(new Date(NaN)), 0);
+  assert.match(hace(0), /^hace \d+ d$/);
+});
