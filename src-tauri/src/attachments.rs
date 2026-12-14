@@ -12,6 +12,8 @@ const MAX_ATTACHMENTS: usize = 8;
 const MAX_FILE: usize = 10 * 1024 * 1024;
 const MAX_TOTAL: usize = 20 * 1024 * 1024;
 const MAX_IMAGE: usize = 5_000_000;
+const MAX_BLOCKS: usize = 256;
+const MAX_LABEL: usize = 256;
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
@@ -142,6 +144,9 @@ impl Message {
         if blocks.is_empty() {
             return Err("El mensaje no tiene bloques.".into());
         }
+        if blocks.len() > MAX_BLOCKS {
+            return Err(format!("El mensaje admite hasta {MAX_BLOCKS} bloques."));
+        }
         let mut message = Self { text: String::new(), images: Vec::new(), blocks: Vec::with_capacity(blocks.len()), ordered: true, staging: None };
         let mut blob_count = 0usize;
         let mut total = 0usize;
@@ -169,6 +174,9 @@ impl Message {
                         return Err("La referencia adjunta no es válida.".into());
                     }
                     let label = label.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
+                    if label.as_ref().is_some_and(|l| l.chars().count() > MAX_LABEL || l.chars().any(char::is_control)) {
+                        return Err("La referencia adjunta no es válida.".into());
+                    }
                     let display = match &label {
                         Some(l) => format!("[Ref {kind}: {l} ({target})]"),
                         None => format!("[Ref {kind}: {target}]"),
@@ -473,6 +481,15 @@ pub fn adapter_capabilities(engine: String) -> AdapterCapabilities {
 fn staging(root: &Path) -> CmdResult<Staging> {
     let dir = root.join("chat-attachments");
     fs::create_dir_all(&dir).map_err(err)?;
+    // La carpeta de staging debe ser un directorio real dentro de la raíz: ni un enlace
+    // simbólico ni una junction que desvíe los adjuntos fuera de los datos de la app.
+    let meta = fs::symlink_metadata(&dir).map_err(err)?;
+    let root_c = crate::paths::canonical(root).map_err(err)?;
+    if meta.file_type().is_symlink() || !meta.is_dir()
+        || crate::paths::canonical(&dir).map_err(err)? != root_c.join("chat-attachments")
+    {
+        return Err("La carpeta de adjuntos no es segura.".into());
+    }
     let path = dir.join(uuid::Uuid::new_v4().to_string());
     #[cfg(unix)]
     let result = {
@@ -656,3 +673,7 @@ mod tests {
         assert!(message.serialize_for(AdapterCapabilities::for_engine("opencode")).is_ok());
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/seguridad_adjuntos_auto/attachments.rs"]
+mod seguridad_adjuntos_auto;
