@@ -4,7 +4,13 @@ import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, o
 import type { App } from '../store';
 import type { Message } from '../types';
 import type { ChatNode, ChatPane, ChatSplit } from '../../chatPanels';
-import { createChatSplits, type ChatSplits } from '../data/chatSplits';
+import {
+  clearSplitSessionIntent,
+  consumeSplitSession,
+  createChatSplits,
+  pendingSplitSession,
+  type ChatSplits,
+} from '../data/chatSplits';
 import '../ui/SplitWorkspace.css';
 import { Composer } from '../ui/Composer';
 import { MessageView } from '../ui/MessageView';
@@ -104,6 +110,32 @@ export function Workspace(p: { app: App; compact: boolean }) {
   });
   const syncApp = () => { const sid = splits.active().session; if (sid && sid !== a.sessionId()) void a.openSession(sid, a.projectId()); };
   createEffect(on(() => [a.projectId(), a.sessionId()] as const, ([, sid]) => splits.follow(sid ?? null)));
+  createEffect(on(() => a.projectId(), (pid, prev) => {
+    if (prev && prev !== pid) clearSplitSessionIntent();
+  }));
+  createEffect(() => {
+    const pid = a.projectId();
+    const intent = pendingSplitSession();
+    if (!intent) return;
+    if (intent.projectId !== pid || hilos().stale) {
+      clearSplitSessionIntent();
+      return;
+    }
+    const consumed = consumeSplitSession(pid);
+    if (!consumed) return;
+    const res = splits.openInSplit(consumed.sessionId, consumed.direction);
+    if (!res.ok) {
+      if (res.reason === 'max_panes') {
+        a.toast({
+          tone: 'warn',
+          title: 'Límite de 6 paneles alcanzado',
+          detail: 'Cierra un panel antes de abrir otra conversación en split.',
+        });
+      }
+      return;
+    }
+    syncApp();
+  });
   const paneOps = {
     focus: (key: string) => { splits.focus(key); syncApp(); },
     assign: (key: string, sid: string) => { splits.assign(key, sid); syncApp(); },

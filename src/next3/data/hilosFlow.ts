@@ -116,6 +116,13 @@ export type ResolvedHiloNavigation =
   | { kind: 'task'; taskId: string; sessionId: string | null; projectId: string }
   | { kind: 'artifact'; artifactId: string; tool: 'studio'; projectId: string };
 
+export interface ResolvedSplitNavigation {
+  projectId: string;
+  sessionId: string;
+  sourceKind: 'session' | 'task';
+  entityId: string;
+}
+
 /**
  * Decisiones reales del carril «Tú»: en modo real o en build de producción nunca se
  * promueven IDs duros de demo (`T-11`, `T-14`). Solo tareas realmente `blocked` o `waiting`.
@@ -409,6 +416,26 @@ export function resolveNodeNavigation(
   const art = domain.artifactById.get(target.id);
   if (!art) return null;
   return { kind: 'artifact', artifactId: art.id, tool: 'studio', projectId: domain.projectId };
+}
+
+/**
+ * Resuelve si un nodo (sesión o tarea) puede abrirse directamente en split dentro del proyecto activo.
+ * Valida pertenencia estricta al proyecto vía `resolveNodeNavigation` y descarta snapshots desfasados
+ * (`stale`), tareas sin sesión dueña y artifacts.
+ */
+export function resolveSplitNavigation(
+  target: HiloNavTarget,
+  domain: Pick<HilosFlowDomain, 'projectId' | 'stale' | 'sessionById' | 'taskById' | 'artifactById'>,
+): ResolvedSplitNavigation | null {
+  const nav = resolveNodeNavigation(target, domain);
+  if (!nav) return null;
+  if (nav.kind === 'session') {
+    return { projectId: nav.projectId, sessionId: nav.sessionId, sourceKind: 'session', entityId: nav.sessionId };
+  }
+  if (nav.kind === 'task' && nav.sessionId) {
+    return { projectId: nav.projectId, sessionId: nav.sessionId, sourceKind: 'task', entityId: nav.taskId };
+  }
+  return null;
 }
 
 export interface SubmitSubthreadOptions {
