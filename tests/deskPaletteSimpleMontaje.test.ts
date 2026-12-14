@@ -391,4 +391,3 @@ for (const [name, scenario] of Object.entries(cases)) {
     assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));
   });
 }
-
