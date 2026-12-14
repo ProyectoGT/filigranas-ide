@@ -195,6 +195,62 @@
   color: var(--ink);
 }
 
+.pulso-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  margin-top: 3px;
+}
+
+.pulso-act {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.2;
+  padding: 4px 6px;
+  border-radius: 5px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink2);
+  text-align: center;
+  transition: background var(--q), color var(--q), border-color var(--q);
+}
+
+.pulso-act:hover {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.pulso-act.danger {
+  color: var(--bad);
+  border-color: color-mix(in srgb, var(--bad) 28%, var(--line));
+}
+
+.pulso-act.danger:hover {
+  background: var(--bad-bg);
+}
+
+.pulso-act.on {
+  background: var(--tint);
+  color: var(--ink);
+}
+
+.pulso-act.on-solid {
+  background: var(--bad);
+  border-color: var(--bad);
+  color: var(--bg);
+}
+
+.pulso-act:focus-visible {
+  outline: 1.5px solid var(--acc);
+  outline-offset: 1px;
+}
+
 @keyframes pulso-breathe {
   50% { opacity: .35; }
 }

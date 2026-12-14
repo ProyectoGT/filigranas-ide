@@ -37,7 +37,7 @@ export function urlPreview(texto: string): string | null {
 
 /** Registra la intención si el proyecto sigue activo; devuelve el motivo si no se puede. */
 export function pedirPreview(i: Omit<PreviewIntent, 'seq' | 'visita' | 'url'> & { url: string }): PreviewIntent | string {
-  if (appState.activeProject !== i.project) return 'El proyecto activo cambió; no se abre la preview.';
+  if (!i.project || appState.activeProject !== i.project) return 'El proyecto activo cambió; no se abre la preview.';
   const url = urlPreview(i.url);
   if (!url) return 'La URL no es válida.';
   const intent = { ...i, url, visita: visitaActual(), seq: ++seq };
@@ -49,7 +49,7 @@ export function pedirPreview(i: Omit<PreviewIntent, 'seq' | 'visita' | 'url'> & 
 export function tomarPreview(project: string | null): PreviewIntent | null {
   const p = pendiente();
   if (!p) return null;
-  if (p.project !== project || p.visita !== visitaActual()) { setPendiente(null); return null; }
+  if (!project || p.project !== project || p.project !== appState.activeProject || p.visita !== visitaActual()) { setPendiente(null); return null; }
   setPendiente(null);
   return p;
 }

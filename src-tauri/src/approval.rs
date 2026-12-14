@@ -151,3 +151,7 @@ pub fn cancel_review(state: tauri::State<crate::AppState>, id: String) -> CmdRes
 #[cfg(test)]
 #[path = "../tests/autonomia_cola/approval.rs"]
 mod autonomia_cola_tests;
+
+#[cfg(test)]
+#[path = "../tests/h1_brain_policies/approval_boundary.rs"]
+mod h1_approval_boundary;

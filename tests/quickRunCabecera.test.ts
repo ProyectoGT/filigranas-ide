@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { writeFile, mkdir } from 'node:fs/promises';
 import { test } from 'node:test';
-import { hasChromium, REPORT, runHarness } from './quickRun.harness.ts';
+import { hasChromium, PHASE, REPORT, runHarness } from './quickRun.harness.ts';
 
 // Cabecera completa de Desk con la app real y el núcleo simulado de desarrollo (index.html → src/main.ts → src/mock.ts),
 // en iframes de varios anchos. Mide solapes, controles ocultos y la reserva del semáforo, y captura una composición.
@@ -21,9 +21,34 @@ const html = `<!doctype html><html lang="es"><head><meta charset="utf-8" /><link
 <body><div id="casos"></div><script type="module">
 const CASOS = ${JSON.stringify(CASOS)};
 const FRANJA = ${FRANJA};
+const t0All = performance.now();
+const phase = (p, detail = '') => {
+  const payload = JSON.stringify({ phase: p, ms: Math.round(performance.now() - t0All), detail: detail ? String(detail).slice(0, 300) : undefined });
+  fetch('${PHASE}', { method: 'POST', body: payload, keepalive: true }).catch(() => { try { navigator.sendBeacon?.('${PHASE}', payload); } catch {} });
+};
+const report = async body => {
+  const text = String(body ?? '');
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch('${REPORT}', { method: 'POST', body: text, keepalive: true });
+      if (res.ok) return true;
+    } catch {}
+    await new Promise(r => setTimeout(r, attempt * 60));
+  }
+  try { return !!navigator.sendBeacon?.('${REPORT}', text); } catch { return false; }
+};
 const wait = ms => new Promise(r => setTimeout(r, ms));
-async function until(fn, m, t = 15000) { const t0 = Date.now(); while (Date.now() - t0 < t) { try { if (await fn()) return; } catch {} await wait(30); } throw new Error('Timeout: ' + m); }
-const report = body => fetch('${REPORT}', { method: 'POST', body });
+async function until(fn, m, t = 15000, diag = null) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < t) {
+    try { if (await fn()) return; } catch {}
+    await wait(30);
+  }
+  const extra = diag ? ' [' + diag() + ']' : '';
+  throw new Error('Timeout (' + t + 'ms): ' + m + extra);
+}
+window.addEventListener('error', e => phase('parent_error', e.error?.stack || e.message || 'window error'));
+window.addEventListener('unhandledrejection', e => phase('parent_rejection', e.reason?.stack || String(e.reason)));
 const cortan = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;
 function medir(win, caso) {
   const d = win.document, fallos = [];
@@ -65,34 +90,72 @@ function medir(win, caso) {
 // a que cargue la primera app completa y la navegación del arnés puede agotar su tope (Windows CI).
 const run = async () => {
   const out = {};
+  phase('cabecera_run_start');
   try {
-    for (const c of CASOS) {
+    for (let idx = 0; idx < CASOS.length; idx++) {
+      const c = CASOS[idx];
+      phase('case_' + c.id + '_start');
+      const iframeErrors = [];
       const s = 1100 / c.w;
       const box = document.createElement('div'); box.className = 'caso'; box.style.height = Math.ceil(FRANJA * s) + 'px';
       const f = document.createElement('iframe'); f.width = c.w; f.height = c.h; f.style.transform = 'scale(' + s + ')';
+      const hookIframeErrors = () => {
+        try {
+          const w = f.contentWindow;
+          if (!w || w.__qrErrHooked) return;
+          w.__qrErrHooked = true;
+          w.addEventListener('error', ev => {
+            const msg = ev.error?.stack || ev.message || 'iframe error';
+            iframeErrors.push(msg);
+            phase('case_' + c.id + '_iframe_error', msg);
+          });
+          w.addEventListener('unhandledrejection', ev => {
+            const msg = ev.reason?.stack || String(ev.reason);
+            iframeErrors.push(msg);
+            phase('case_' + c.id + '_iframe_rejection', msg);
+          });
+        } catch {}
+      };
+      f.addEventListener('load', hookIframeErrors);
       f.src = '/index.html?caso=' + c.id;
       const tag = document.createElement('b'); tag.textContent = c.id + (c.panel ? ' · panel' : '');
       box.append(f, tag); document.getElementById('casos').append(box);
-      await until(() => f.contentDocument?.querySelector('header.top .qr'), c.id + ': Quick Run montado');
+      // El primer iframe soporta la compilación fría on-demand de Vite bajo contención paralela (CI Windows).
+      const mountTimeout = idx === 0 ? 45000 : 20000;
+      const iframeDiag = () => {
+        try {
+          const d = f.contentDocument;
+          return 'readyState=' + (d?.readyState ?? 'none')
+            + ' header=' + !!d?.querySelector('header.top')
+            + ' qr=' + !!d?.querySelector('header.top .qr')
+            + (iframeErrors.length ? ' iframeErrors=' + JSON.stringify(iframeErrors.slice(0, 5)) : '');
+        } catch (err) {
+          return 'iframeDiagError=' + String(err);
+        }
+      };
+      await until(() => { hookIframeErrors(); return !!f.contentDocument?.querySelector('header.top .qr'); }, c.id + ': Quick Run montado', mountTimeout, iframeDiag);
+      phase('case_' + c.id + '_mounted');
       const win = f.contentWindow;
       // Un servicio iniciado por Quick Run para que la marca numérica también entre en la medida.
       const dbg = win.__filigranasDebug;
       const project = dbg.state.activeProject;
       await win.__TAURI_INTERNALS__.invoke('service_save', { project, form: { id: null, name: 'web', command: 'pnpm dev', port: 5173 } });
       win.document.querySelector('.qr-more').click();
-      await until(() => win.document.querySelector('.qr[data-estado=parado]'), c.id + ': servicio listado');
+      await until(() => win.document.querySelector('.qr[data-estado=parado]'), c.id + ': servicio listado', 15000, iframeDiag);
       win.document.querySelector('.qr-more').click();
       win.document.querySelector('.qr-run').click();
-      await until(() => win.document.querySelector('.qr[data-estado=enMarcha] .qr-badge'), c.id + ': en marcha con marca');
+      await until(() => win.document.querySelector('.qr[data-estado=enMarcha] .qr-badge'), c.id + ': en marcha con marca', 15000, iframeDiag);
       if (c.panel) {
         win.document.querySelector('header.top [aria-label="Herramientas"]').click();
-        await until(() => win.document.querySelector('.desk.pair, .desk.wide'), c.id + ': panel abierto');
+        await until(() => win.document.querySelector('.desk.pair, .desk.wide'), c.id + ': panel abierto', 15000, iframeDiag);
       }
       // Las transiciones de vista de openTool dejan la página sin objetivo de clic mientras duran:
       // se mide de nuevo hasta 3 s y se conserva la última medida.
       const t0 = Date.now();
       do { await wait(150); out[c.id] = medir(win, c); } while (out[c.id].length && Date.now() - t0 < 3000);
+      phase('case_' + c.id + '_measured', out[c.id].length ? 'fallos=' + out[c.id].length : 'ok');
     }
+    phase('cabecera_done');
     const malos = Object.entries(out).filter(([, v]) => v.length);
     await report(malos.length ? 'FAIL: ' + JSON.stringify(Object.fromEntries(malos)) : 'PASS ' + JSON.stringify(out));
   } catch (e) { await report('FAIL: ' + (e?.stack || e)); }

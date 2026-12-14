@@ -4,20 +4,101 @@
 // proyecto en localStorage y se valida al leerlo (no es de confianza).
 import { createMemo, createSignal, type Accessor } from 'solid-js';
 import {
+  MAX_CHAT_PANES,
   activeChatPane,
   assignPaneSession,
   chatPanes,
   closeChatPane,
   focusChatPane,
+  nextPaneKey,
   resizeChatSplit,
   restoreChatLayout,
   selectPanelSession,
+  splitChatPane,
   splitSharedPane,
   type ChatLayout,
 } from '../../chatPanels.ts';
 
 export const SPLITS_KEY = 'filigranas.next3.chatSplits.v1';
 export const TOOL_SPLIT_KEY = 'filigranas.next3.toolSplit.v1';
+
+export type SplitDirection = 'row' | 'column';
+
+export interface SplitSessionIntent {
+  projectId: string;
+  sessionId: string;
+  direction?: SplitDirection;
+  nonce: number;
+}
+
+export type OpenInSplitResult =
+  | { ok: true; mode: 'split' | 'focused' }
+  | { ok: false; reason: 'invalid_session' | 'max_panes' };
+
+export type OpenInSplitLayoutResult = OpenInSplitResult & { layout: ChatLayout };
+
+let splitIntentSeq = 0;
+const [splitSessionIntent, setSplitSessionIntent] = createSignal<SplitSessionIntent | null>(null);
+
+/** Lee reactivamente la intención pendiente de abrir una sesión en split. */
+export function pendingSplitSession(): SplitSessionIntent | null {
+  return splitSessionIntent();
+}
+
+/** Registra una intención acotada por proyecto para abrir una sesión en split. */
+export function requestSplitSession(
+  projectId: string,
+  sessionId: string,
+  direction?: SplitDirection,
+): SplitSessionIntent | null {
+  if (!projectId || !sessionId) return null;
+  const next: SplitSessionIntent = { projectId, sessionId, direction, nonce: ++splitIntentSeq };
+  setSplitSessionIntent(next);
+  return next;
+}
+
+/** Consume la intención pendiente solo si pertenece al proyecto indicado. */
+export function consumeSplitSession(projectId: string): SplitSessionIntent | null {
+  const cur = splitSessionIntent();
+  if (!cur || cur.projectId !== projectId) return null;
+  setSplitSessionIntent(null);
+  return cur;
+}
+
+/** Descarta cualquier intención pendiente (p. ej. al cambiar de proyecto). */
+export function clearSplitSessionIntent(): void {
+  setSplitSessionIntent(null);
+}
+
+/**
+ * Operación pura/segura para abrir una sesión canónica en split:
+ * - Valida pertenencia a `validSessions` del proyecto activo.
+ * - Si ya hay varios paneles y alguno muestra esa sesión canónica, lo enfoca.
+ * - Si no existe panel para esa sesión (o estamos en panel único) y hay espacio (< 6 paneles),
+ *   divide el panel activo (`row` por defecto) y asigna la sesión canónica.
+ * - Si ya existen 6 paneles y habría que abrir uno nuevo, no muta el layout y devuelve `max_panes`.
+ */
+export function openSessionInSplitLayout(
+  layout: ChatLayout,
+  sessionId: string,
+  validSessions: ReadonlySet<string>,
+  direction: SplitDirection = 'row',
+): OpenInSplitLayoutResult {
+  if (!sessionId || !validSessions.has(sessionId)) {
+    return { ok: false, reason: 'invalid_session', layout };
+  }
+  const all = chatPanes(layout.root);
+  const existing = all.find((p) => p.session === sessionId);
+  if (existing && all.length > 1) {
+    return { ok: true, mode: 'focused', layout: focusChatPane(layout, existing.key) };
+  }
+  if (all.length >= MAX_CHAT_PANES) {
+    return { ok: false, reason: 'max_panes', layout };
+  }
+  const activeKey = activeChatPane(layout).key;
+  const next = splitChatPane(layout, activeKey, direction, nextPaneKey(layout), sessionId);
+  return { ok: true, mode: 'split', layout: next };
+}
 
 type SplitStore = Record<string, unknown>;
 
@@ -81,6 +162,13 @@ export function createChatSplits(deps: ChatSplitsDeps) {
     follow: (session: string | null) => {
       if (!session || activeChatPane(layout()).session === session) return layout();
       return commit(selectPanelSession(layout(), session));
+    },
+    /** Abre una sesión canónica del proyecto en un panel split o enfoca el panel que ya la muestra. */
+    openInSplit: (sessionId: string, direction: SplitDirection = 'row'): OpenInSplitResult => {
+      const res = openSessionInSplitLayout(layout(), sessionId, new Set(deps.sessions()), direction);
+      if (!res.ok) return { ok: false, reason: res.reason };
+      commit(res.layout);
+      return { ok: true, mode: res.mode };
     },
     resize: (splitKey: string, ratio: number, save = true) => commit(resizeChatSplit(layout(), splitKey, ratio), save),
     persist,
