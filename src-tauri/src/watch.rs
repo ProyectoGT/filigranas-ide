@@ -40,6 +40,10 @@ const NOISY_DIRS: [&str; 5] = ["node_modules", ".next", ".pnpm-store", "target",
 
 fn is_noisy(dir: &Path, path: &Path) -> bool {
     let Ok(rel) = path.strip_prefix(dir) else { return true };
+    // `strip_prefix` es léxico: un `..` saldría de la raíz observada.
+    if rel.components().any(|c| matches!(c, Component::ParentDir)) {
+        return true;
+    }
     if rel.starts_with(".git/objects") || rel.starts_with(".git/logs") {
         return true;
     }
@@ -102,6 +106,10 @@ pub fn watch_project(app: AppHandle, state: State<AppState>, path: Option<String
     *slot = Some(watcher);
     watched
 }
+
+#[cfg(test)]
+#[path = "../tests/runtime_providers_h1/watch.rs"]
+mod runtime_providers_h1;
 
 #[cfg(test)]
 mod tests {
