@@ -38,20 +38,23 @@ const phase = (p: string, d = '') => (window as any).__brainPhase?.(p, d);
       import('/src/next3/styles.css'),
     ]);
 
-    // Backend de demo con el stream bajo control: el run sigue abierto hasta finish().
+    // Backend de demo con el stream bajo control por sesión: cada run sigue abierto hasta finish(sid).
     class Controlled extends DemoBackend {
       sends: { sid: string; text: string }[] = [];
-      open: { sessionId: string; id: string; author: string } | null = null;
+      openBySession: Record<string, { sessionId: string; id: string; author: string }> = {};
       private fire!: (e: any) => void;
       subscribe(fn: (e: any) => void) { this.fire = fn; return super.subscribe(fn); }
       async send(sessionId: string, parts: any[]) {
         this.sends.push({ sid: sessionId, text: parts.map(p => p.text ?? '').join(' ') });
-        this.open = { sessionId, id: 'run-' + this.sends.length, author: 'Rahul' };
-        this.fire({ type: 'stream', done: false, message: { ...this.open, role: 'agent', at: Date.now(), text: 'Trabajando en el split' } });
+        const run = { sessionId, id: 'run-' + this.sends.length, author: 'Rahul' };
+        this.openBySession[sessionId] = run;
+        this.fire({ type: 'stream', done: false, message: { ...run, role: 'agent', at: Date.now(), text: 'Trabajando en el split (' + sessionId + ')' } });
       }
-      finish() {
-        const o = this.open!; this.open = null;
-        this.fire({ type: 'stream', done: true, message: { ...o, role: 'agent', at: Date.now(), text: 'Run terminado sin cortes' } });
+      finish(sessionId = 's1') {
+        const o = this.openBySession[sessionId];
+        if (!o) return;
+        delete this.openBySession[sessionId];
+        this.fire({ type: 'stream', done: true, message: { ...o, role: 'agent', at: Date.now(), text: 'Run terminado sin cortes (' + sessionId + ')' } });
       }
     }
 
@@ -62,48 +65,80 @@ const phase = (p: string, d = '') => (window as any).__brainPhase?.(p, d);
       await app.boot();
       await app.openSession('s1');
       const dispose = render(() => <Desk app={app} />, root);
-      await waitUntil(() => !!root.querySelector('section.ws .dock'), 'workspace montado');
+      await waitUntil(() => !!root.querySelector('section.ws .composer'), 'workspace montado');
       return { api, app, dispose };
     };
     const panes = () => [...root.querySelectorAll<HTMLElement>('.cs-pane')];
     const paneSessions = () => panes().map(p => p.dataset.session);
     const msgCount = (el: Element | null) => el ? el.querySelectorAll('.msg').length : -1;
     const text = (el: Element | null) => el?.textContent ?? '';
+    const paneTa = (el: Element | null) => el?.querySelector('.composer textarea') as HTMLTextAreaElement | null;
+    const paneSend = (el: Element | null) => el?.querySelector('.composer button.send') as HTMLButtonElement | null;
+    const typeIn = (ta: HTMLTextAreaElement, value: string) => {
+      ta.value = value;
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    };
 
     let { api, app, dispose } = await mount();
     phase('mounted');
 
-    // 1. Mismo chat en dos paneles: una sola sesión canónica, mismo historial, un solo compositor.
+    // 1. Mismo chat en dos paneles: una sola sesión canónica, mismo historial, 2 compositores atados a s1.
     assert(panes().length === 0 && root.querySelector('.reading.cs-host .cs-tools'), 'panel único con controles discretos');
+    assert(root.querySelectorAll('section.ws > .dock .composer').length === 1, 'modo panel único conserva el dock global');
     (root.querySelector('.cs-tools [data-split=row]') as HTMLButtonElement).click();
     await waitUntil(() => panes().length === 2, 'dos paneles');
     assert(paneSessions().join() === 's1,s1', 'mismo chat en ambos paneles: ' + paneSessions());
-    const passive = () => root.querySelector('.cs-pane:not(.active) .cs-passive[data-passive-session=s1]');
+    assert(root.querySelectorAll('section.ws > .dock').length === 0, 'en split no queda dock global duplicado');
+    assert(root.querySelectorAll('.cs-pane .composer').length === 2, 'cada panel monta su propio .composer');
     const activePane = () => root.querySelector('.cs-pane.active');
-    await waitUntil(() => msgCount(passive()) > 0, 'vista pasiva con historial');
+    const otherS1 = () => panes().find(p => !p.classList.contains('active') && p.dataset.session === 's1') ?? null;
+    await waitUntil(() => msgCount(otherS1()) > 0, 'segundo panel con historial');
     const hist = app.msgs['s1'].length;
-    assert(msgCount(passive()) === hist && msgCount(activePane()) === hist, 'historial idéntico ' + msgCount(passive()) + '/' + msgCount(activePane()) + '/' + hist);
-    assert(root.querySelectorAll('section.ws .dock').length === 1, 'un único compositor');
+    assert(msgCount(otherS1()) === hist && msgCount(activePane()) === hist, 'historial idéntico ' + msgCount(otherS1()) + '/' + msgCount(activePane()) + '/' + hist);
     assert(app.w.sessions.filter(s => s.id === 's1').length === 1, 'no se duplica la sesión');
     phase('shared_ok');
 
-    // 2. Un envío = un run, visible a la vez en los dos paneles.
-    await app.send([{ kind: 'text', text: 'Hola desde el split' }] as any);
-    await waitUntil(() => text(passive()).includes('Trabajando en el split') && text(activePane()).includes('Trabajando en el split'), 'stream en ambos paneles');
+    // 2. Misma sesión en dos paneles: borrador compartido, un envío = un run visible en ambos paneles.
+    typeIn(paneTa(activePane())!, 'Hola desde el split');
+    await waitUntil(() => paneTa(otherS1())?.value === 'Hola desde el split', 'dos paneles con s1 comparten borrador');
+    paneSend(activePane())!.click();
+    await waitUntil(() => text(otherS1()).includes('Trabajando en el split (s1)') && text(activePane()).includes('Trabajando en el split (s1)'), 'stream en ambos paneles');
     assert(api.sends.length === 1 && api.sends[0].sid === 's1', 'un solo envío: ' + JSON.stringify(api.sends));
-    assert(text(passive()).includes('Hola desde el split'), 'el mensaje del usuario aparece en la otra vista');
+    assert(text(otherS1()).includes('Hola desde el split'), 'el mensaje del usuario aparece en la otra vista');
+    await waitUntil(() => paneTa(activePane())?.value === '' && paneTa(otherS1())?.value === '', 'borrador limpiado en ambos paneles tras enviar');
     phase('single_run_ok');
 
-    // 3. Tres chats: división vertical del panel activo y otra sesión en el panel nuevo.
+    // 3. Tres chats simultáneos: división vertical del panel activo y otra sesión (s2) en el panel nuevo.
     (activePane()!.querySelector('[data-split=column]') as HTMLButtonElement).click();
     await waitUntil(() => panes().length === 3, 'tres paneles');
     const pick = root.querySelector('.cs-pane.active select.cs-pick') as HTMLSelectElement;
     pick.value = 's2'; pick.dispatchEvent(new Event('change', { bubbles: true }));
     await waitUntil(() => app.sessionId() === 's2' && paneSessions().join() === 's1,s1,s2', 'tercer chat con s2: ' + paneSessions());
+    assert(root.querySelectorAll('.composer').length === 3, '3 .composer independientes renderizados a la vez');
     assert(root.querySelector('.cs-split[data-dir=row]') && root.querySelector('.cs-split[data-dir=column]'), 'divisiones horizontal y vertical');
     assert(root.querySelector('section.ws .crumb-cur')?.textContent === 'Rediseño Next', 'la cabecera sigue la sesión activa');
-    await waitUntil(() => text(root.querySelector('.cs-passive[data-passive-session=s1]')).includes('Trabajando en el split'), 's1 sigue en curso en su vista');
+    const s1Panes = () => panes().filter(p => p.dataset.session === 's1');
+    const s2Pane = () => panes().find(p => p.dataset.session === 's2')!;
+    await waitUntil(() => s1Panes().every(p => text(p).includes('Trabajando en el split (s1)')), 's1 sigue en curso en sus vistas');
     phase('three_ok');
+
+    // 3b. Borradores aislados entre s1 y s2, y envío directo desde un panel no enfocado (s2) sin pisar s1.
+    s1Panes()[0].dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+    await waitUntil(() => app.sessionId() === 's1' && s1Panes()[0].classList.contains('active') && !s2Pane().classList.contains('active'), 'panel s1 enfocado');
+    typeIn(paneTa(s1Panes()[0])!, 'Borrador aislado de s1');
+    await waitUntil(() => paneTa(s1Panes()[1])?.value === 'Borrador aislado de s1', 'paneles de s1 comparten borrador canónico');
+    assert(paneTa(s2Pane())?.value === '', 'el borrador de s1 no contamina al panel de s2');
+    typeIn(paneTa(s2Pane())!, 'Envío directo desde s2 sin enfocar');
+    assert(paneTa(s1Panes()[0])?.value === 'Borrador aislado de s1', 'escribir en s2 conserva intacto el borrador de s1');
+    assert(app.sessionId() === 's1' && !s2Pane().classList.contains('active'), 's2 sigue sin ser el panel activo global');
+    paneSend(s2Pane())!.click();
+    await waitUntil(() => api.sends.length === 2 && text(s2Pane()).includes('Trabajando en el split (s2)'), 'envío directo desde s2 llega al backend');
+    assert(api.sends[1].sid === 's2' && api.sends[1].text === 'Envío directo desde s2 sin enfocar', 'envío dirigido a s2: ' + JSON.stringify(api.sends[1]));
+    assert(paneTa(s1Panes()[0])?.value === 'Borrador aislado de s1', 'enviar en s2 conserva intacto el borrador de s1');
+    assert(!app.msgs['s1'].some(m => m.text.includes('Envío directo desde s2')), 's1 no recibe el mensaje de s2');
+    api.finish('s2');
+    await waitUntil(() => !app.streams['s2'] && text(s2Pane()).includes('Run terminado sin cortes (s2)'), 'run de s2 termina en su panel');
+    phase('independent_composers_ok');
 
     // 4. Redimensionar una división con teclado y conservar los paneles.
     const colGutter = root.querySelector('.cs-split[data-dir=column] > .cs-gutter') as HTMLElement;
@@ -119,13 +154,14 @@ const phase = (p: string, d = '') => (window as any).__brainPhase?.(p, d);
     const firstS1 = panes().find(p => p.dataset.session === 's1')!;
     (firstS1.querySelector('[data-close-pane]') as HTMLButtonElement).click();
     await waitUntil(() => panes().length === 2, 'panel cerrado');
-    assert(app.streams['s1']?.text === 'Trabajando en el split', 'el run de s1 sigue abierto');
-    assert(api.sends.length === 1, 'cerrar no reenvía');
+    assert(root.querySelectorAll('.composer').length === 2, 'quedan 2 compositores tras cerrar el tercer panel');
+    assert(app.streams['s1']?.text === 'Trabajando en el split (s1)', 'el run de s1 sigue abierto');
+    assert(api.sends.length === 2, 'cerrar no reenvía');
     assert(!app.toasts.some(t => /Detenci/.test(t.title)), 'cerrar no pide detener');
     assert(paneSessions().join() === 's1,s2', 'quedan s1 y s2: ' + paneSessions());
-    api.finish();
-    await waitUntil(() => !app.streams['s1'] && app.msgs['s1'].some(m => m.text === 'Run terminado sin cortes'), 'el run termina tras cerrar el panel');
-    await waitUntil(() => text(root.querySelector('.cs-passive[data-passive-session=s1]')).includes('Run terminado sin cortes'), 'la vista restante muestra el final');
+    api.finish('s1');
+    await waitUntil(() => !app.streams['s1'] && app.msgs['s1'].some(m => m.text === 'Run terminado sin cortes (s1)'), 'el run termina tras cerrar el panel');
+    await waitUntil(() => text(panes().find(p => p.dataset.session === 's1') ?? null).includes('Run terminado sin cortes (s1)'), 'la vista restante muestra el final');
     phase('close_ok');
 
     // 6. Restaurar el layout persistido al recargar (estado nuevo, solo localStorage).
