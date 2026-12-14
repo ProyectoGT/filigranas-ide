@@ -157,3 +157,16 @@ test('compositor: conserva orden texto, archivo, referencia y saltos al insertar
   assert.deepEqual(moveBlock(withRef, 2, 1), [{ kind: 'text', text: 'a\n' }, ref, image, { kind: 'text', text: 'b' }]);
   assert.deepEqual(source, [{ kind: 'text', text: 'a\nb' }]);
 });
+
+test('D7: historial no confunde adjuntos sin texto y elimina IDs duplicados', () => {
+  const item = (id: string, text = '') => ({ id, type: 'userMessage', content: [{ text }] });
+  const text = (it: ReturnType<typeof item>) => it.content[0].text;
+  assert.deepEqual(mergeLateHistory([item('remote')], [item('local-1')], text).map((x) => x.id), ['remote', 'local-1']);
+  assert.deepEqual(mergeLateHistory([item('a')], [item('b'), item('b')], text).map((x) => x.id), ['a', 'b']);
+  assert.deepEqual(mergeLateHistory([item('remote', 'hola')], [item('local-1', 'hola')], text).map((x) => x.id), ['local-1']);
+});
+
+test('D7b: historial solapado no duplica un ID anterior al solape', () => {
+  const a = { id: 'a', type: 'agentMessage' }; const b = { id: 'b', type: 'agentMessage' };
+  assert.deepEqual(mergeLateHistory([a, b], [b, a], () => '').map((x) => x.id), ['a', 'b']);
+});
