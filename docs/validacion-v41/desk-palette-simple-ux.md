@@ -31,6 +31,8 @@ Instalación congelada y `pnpm build` correctos: cero errores TypeScript y cero 
 
 El primer `pnpm test` completo devolvió literalmente `pass 394`, `fail 6`, `skipped 1`, `todo 0` (401 pruebas). Fallaron montajes de Composer, editor/cierre, Observar/Focus, SessionBar, Browser/QuickRun y splits. Cinco fallos corresponden a imports locales con HTTP 502; Composer falló en la aserción de `/brain` y pasó aislado (`pass 1`, `fail 0`, `skipped 0`). Un contraste completo con `pnpm test --test-concurrency=2` devolvió `pass 397`, `fail 3`, `skipped 1`, `todo 0`: los tres fallos fueron imports HTTP 502 de Desk, incluidos un montaje nuevo y dos anteriores. El proxy local compartido de `src-tauri/src/browser/runtime.mjs` tiene un timeout de upstream de 10 segundos; no se modifica por estar fuera del ámbito. Estos resultados no acreditan una suite completa verde con concurrencia por defecto. Los conteos de la comprobación posterior a esta documentación se incluyen en la entrega/PR.
 
+La repetición de instalación/build/dirigida tras documentar mantuvo build correcto y `pass 25 / fail 0 / skipped 0 / todo 0`; `pnpm test` volvió a terminar con `pass 397 / fail 3 / skipped 1 / todo 0` (montajes de Desk, Observar/Focus y cabecera). Tras la limpieza del EOF del test se repitieron instalación/build/dirigida con el mismo resultado verde. El último contraste completo, `pnpm test --test-concurrency=1`, devolvió `pass 398 / fail 2 / skipped 1 / todo 0`: pasaron las trece pruebas nuevas y fallaron Observar/Focus por un import de `real.ts` con HTTP 502 y la cabecera por timeout de 45 segundos antes de que apareciera el header. No se altera ni se oculta ninguna de esas pruebas; queda pendiente la estabilidad de la suite completa en este entorno.
+
 Comandos de reproducción final:
 
 ```sh
@@ -42,4 +44,4 @@ pnpm test
 pnpm test --test-concurrency=1
 ```
 
-N/V: WKWebView y semáforo nativos, Windows/Linux, IPC/núcleo real, archivos y permisos reales, PTY autenticado y CI remota. Chromium monta componentes reales con eventos DOM sintéticos y respuestas IPC controladas. El único skip completo es el opt-in previo de rendimiento; esta suite nueva siempre exige Chromium. No se compila Rust, se crea una `.app`, se sustituye la instalación ni se invocan proveedores externos. La PR se entrega contra main sin fusionar y sin consultar CI remota.
+N/V: WKWebView y semáforo nativos, Windows/Linux, IPC/núcleo real, archivos y permisos reales, PTY autenticado y CI remota. Chromium monta componentes reales con eventos DOM sintéticos y respuestas IPC controladas. El único skip completo es el opt-in previo de `browserQaRuntime.test.ts` (`FILIGRANAS_REAL_BROWSER_QA=1`); esta suite nueva siempre exige Chromium. No se compila Rust, se crea una `.app`, se sustituye la instalación ni se invocan proveedores externos. La PR se entrega contra main sin fusionar y sin consultar CI remota.
