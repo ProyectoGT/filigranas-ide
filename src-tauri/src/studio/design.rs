@@ -1,4 +1,4 @@
-use std::{io::Cursor, path::{Path, PathBuf}, process::Stdio};
+use std::{io::Cursor, path::{Path, PathBuf}, process::Stdio, sync::Mutex};
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, Connection, OptionalExtension};
@@ -7,7 +7,7 @@ use serde_json::json;
 use tauri::{AppHandle, Manager, State, Url};
 
 use crate::studio::components::Component;
-use crate::studio::store;
+use crate::studio::{store, Resolve};
 use crate::{err, p5_process, paths, workspace::project_path, AppState, CmdResult};
 
 const MAX_IMAGE: usize = 4 * 1024 * 1024;
@@ -128,7 +128,7 @@ pub fn design_save(state: State<AppState>, project: String, screen: Screen) -> C
 #[tauri::command]
 pub fn design_shots(state: State<AppState>, project: String, screen: i64) -> CmdResult<Vec<Shot>> {
     let conn = state.db.lock().map_err(err)?;
-    read_screen(&conn, &project, screen)?;
+    read_screen(&conn, &project_path(&conn, &project)?, screen)?;
     let mut q = conn.prepare("SELECT id,width,height,source,url,note,status,observed FROM design_shots
         WHERE screen=?1 ORDER BY id DESC").map_err(err)?;
     let rows = q.query_map([screen], |r| Ok(Shot { id:r.get(0)?,width:r.get(1)?,height:r.get(2)?,source:r.get(3)?,
@@ -139,7 +139,7 @@ pub fn design_shots(state: State<AppState>, project: String, screen: i64) -> Cmd
 #[tauri::command]
 pub fn design_components(state: State<AppState>, project: String, screen: i64, shot: i64) -> CmdResult<Vec<Component>> {
     let conn = state.db.lock().map_err(err)?;
-    read_screen(&conn, &project, screen)?;
+    read_screen(&conn, &project_path(&conn, &project)?, screen)?;
     components(&conn, screen, shot)
 }
 
@@ -184,7 +184,7 @@ pub async fn design_references(app: AppHandle, project: String, screen: i64) -> 
         let data_root = app.path().app_data_dir().map_err(err)?;
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
-        read_screen(&conn, &project, screen)?;
+        read_screen(&conn, &project_path(&conn, &project)?, screen)?;
         let mut query = conn.prepare("SELECT id,name,mime,bytes,sha256,blob_path FROM design_references WHERE screen=?1 ORDER BY id").map_err(err)?;
         let rows = query.query_map([screen], |row| {
             Ok((
@@ -208,7 +208,8 @@ pub async fn design_references(app: AppHandle, project: String, screen: i64) -> 
     }).await.map_err(err)?
 }
 
-pub(super) fn add_reference(conn: &Connection, data_root: Option<&Path>, project: &str, screen: i64, name: &str, data: &str) -> CmdResult<i64> {
+/// Valida y decodifica una referencia sin tocar SQLite ni el disco.
+fn prepare_reference(name: &str, data: &str) -> CmdResult<(String, &'static str, Vec<u8>)> {
     let name = name.trim();
     if name.is_empty() || name.len() > 255 || name.chars().any(char::is_control) {
         return Err("nombre de referencia inválido".into());
@@ -221,26 +222,45 @@ pub(super) fn add_reference(conn: &Connection, data_root: Option<&Path>, project
     if bytes.len() > MAX_REFERENCE {
         return Err("la referencia supera 2 MiB".into());
     }
+    Ok((name.to_owned(), mime, bytes))
+}
+
+/// Pantalla del proyecto y hueco libre. Se comprueba antes de escribir y otra vez al confirmar.
+fn reference_slot(conn: &Connection, project: &str, screen: i64) -> CmdResult<()> {
     read_screen(conn, project, screen)?;
     let count: i64 = conn.query_row("SELECT count(*) FROM design_references WHERE screen=?1", [screen], |row| row.get(0)).map_err(err)?;
     if count >= MAX_REFERENCES {
         return Err("hay seis referencias en esta pantalla".into());
     }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn insert_reference_blob(conn: &Connection, project: &str, screen: i64, name: &str, mime: &str, sha256: &str, blob_path: &str, size: usize) -> CmdResult<i64> {
+    reference_slot(conn, project, screen)?;
+    conn.execute(
+        "INSERT INTO design_references(screen,name,mime,bytes,sha256,blob_path,size_bytes) VALUES(?1,?2,?3,X'',?4,?5,?6)",
+        params![screen, name, mime, sha256, blob_path, size as i64],
+    ).map_err(err)?;
+    Ok(conn.last_insert_rowid())
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // Variante sobre una conexión ya tomada; los comandos usan `*_shared` (H1).
+pub(super) fn add_reference(conn: &Connection, data_root: Option<&Path>, project: &str, screen: i64, name: &str, data: &str) -> CmdResult<i64> {
+    let (name, mime, bytes) = prepare_reference(name, data)?;
+    reference_slot(conn, project, screen)?;
     if let Some(root) = data_root {
         let (sha256, path) = store::write_verified(root, &bytes)?;
-        let blob_path = paths::to_string(&path);
-        conn.execute(
-            "INSERT INTO design_references(screen,name,mime,bytes,sha256,blob_path,size_bytes) VALUES(?1,?2,?3,X'',?4,?5,?6)",
-            params![screen, name, mime, sha256, blob_path, bytes.len() as i64],
-        ).map_err(err)?;
+        insert_reference_blob(conn, project, screen, &name, mime, &sha256, &paths::to_string(&path), bytes.len())
+            .inspect_err(|_| { let _ = store::remove_if_unreferenced(conn, root, &sha256); })
     } else {
         if bytes.len() > store::MAX_INLINE_BLOB_BYTES {
             return Err("las referencias mayores de 64 KiB requieren almacén en disco".into());
         }
         conn.execute("INSERT INTO design_references(screen,name,mime,bytes) VALUES(?1,?2,?3,?4)",
             params![screen, name, mime, bytes]).map_err(err)?;
+        Ok(conn.last_insert_rowid())
     }
-    Ok(conn.last_insert_rowid())
 }
 
 #[tauri::command]
@@ -248,43 +268,99 @@ pub async fn design_reference_add(app: AppHandle, project: String, screen: i64, 
     tauri::async_runtime::spawn_blocking(move || {
         let data_root = app.path().app_data_dir().map_err(err)?;
         let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        add_reference(&conn, Some(&data_root), &project, screen, &name, &data)
+        reference_add_shared(&state.db, &data_root, &project, screen, &name, &data, &project_path)
     }).await.map_err(err)?
 }
 
-#[tauri::command]
-pub fn design_reference_remove(state: State<AppState>, project: String, screen: i64, reference: i64) -> CmdResult<()> {
-    let conn = state.db.lock().map_err(err)?;
-    read_screen(&conn, &project, screen)?;
+/// `design_reference_add` sin retener `state.db` durante la E/S (H1/B-05): valida sin lock,
+/// comprueba pantalla y hueco con un lock corto, escribe el blob sin lock y confirma con otro lock
+/// corto que vuelve a comprobar pantalla y límite (check-act-recheck).
+pub fn reference_add_shared(db: &Mutex<Connection>, data_root: &Path, project: &str, screen: i64, name: &str, data: &str, resolve: Resolve<'_>) -> CmdResult<i64> {
+    let (name, mime, bytes) = prepare_reference(name, data)?;
+    let project = {
+        let conn = db.lock().map_err(err)?;
+        let project = resolve(&conn, project)?;
+        reference_slot(&conn, &project, screen)?;
+        project
+    };
+    store::write_then_commit(db, data_root, &bytes, |conn, sha256, path| {
+        insert_reference_blob(conn, &project, screen, &name, mime, sha256, path, bytes.len())
+    })
+}
+
+/// Retira una referencia de la pantalla y, si su blob ya no lo usa nadie, también el blob.
+pub(super) fn remove_reference(conn: &Connection, data_root: Option<&Path>, project: &str, screen: i64, reference: i64) -> CmdResult<()> {
+    read_screen(conn, project, screen)?;
+    let sha256: Option<String> = conn.query_row(
+        "SELECT sha256 FROM design_references WHERE screen=?1 AND id=?2", params![screen, reference], |r| r.get(0),
+    ).optional().map_err(err)?.flatten();
     conn.execute("DELETE FROM design_references WHERE screen=?1 AND id=?2", params![screen, reference]).map_err(err)?;
+    if let (Some(root), Some(sha256)) = (data_root, sha256) {
+        store::remove_if_unreferenced(conn, root, &sha256)?;
+    }
     Ok(())
 }
 
-pub(super) fn brief_references(conn: &Connection, data_root: Option<&Path>, screen: i64, ids: &[i64]) -> CmdResult<Vec<(String, String, Vec<u8>)>> {
+pub fn reference_remove_shared(db: &Mutex<Connection>, data_root: &Path, project: &str, screen: i64, reference: i64, resolve: Resolve<'_>) -> CmdResult<()> {
+    let conn = db.lock().map_err(err)?;
+    let project = resolve(&conn, project)?;
+    remove_reference(&conn, Some(data_root), &project, screen, reference)
+}
+
+/// Pantalla del proyecto recibido por IPC, resuelto como en `design_list` y `design_save`
+/// (`workspace::project_path`: canónico, dentro de la carpeta de proyectos y sin escapes por enlace).
+pub fn screen_for(db: &Mutex<Connection>, project: &str, screen: i64, resolve: Resolve<'_>) -> CmdResult<Screen> {
+    let conn = db.lock().map_err(err)?;
+    let project = resolve(&conn, project)?;
+    read_screen(&conn, &project, screen)
+}
+
+#[tauri::command]
+pub fn design_reference_remove(app: AppHandle, project: String, screen: i64, reference: i64) -> CmdResult<()> {
+    let data_root = app.path().app_data_dir().map_err(err)?;
+    let state = app.state::<AppState>();
+    reference_remove_shared(&state.db, &data_root, &project, screen, reference, &project_path)
+}
+
+type BlobRow = (Vec<u8>, Option<String>, Option<String>);
+
+fn reference_rows(conn: &Connection, screen: i64, ids: &[i64]) -> CmdResult<Vec<(String, String, BlobRow)>> {
     if ids.len() > MAX_SENT_REFERENCES || ids.iter().collect::<std::collections::BTreeSet<_>>().len() != ids.len() {
         return Err("elige hasta cuatro referencias distintas".into());
     }
     ids.iter().map(|id| {
-        let (name, mime, bytes, sha256, blob_path): (String, String, Vec<u8>, Option<String>, Option<String>) = conn.query_row(
+        conn.query_row(
             "SELECT name,mime,bytes,sha256,blob_path FROM design_references WHERE screen=?1 AND id=?2",
-            params![screen, id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
-        ).optional().map_err(err)?.ok_or_else(|| "referencia fuera de la pantalla o eliminada".to_string())?;
-        let raw = read_blob_or_disk(bytes, sha256, blob_path, data_root)?;
-        Ok((name, mime, raw))
+            params![screen, id], |r| Ok((r.get(0)?, r.get(1)?, (r.get(2)?, r.get(3)?, r.get(4)?))),
+        ).optional().map_err(err)?.ok_or_else(|| "referencia fuera de la pantalla o eliminada".to_string())
     }).collect()
 }
 
+fn read_references(rows: Vec<(String, String, BlobRow)>, data_root: Option<&Path>) -> CmdResult<Vec<(String, String, Vec<u8>)>> {
+    rows.into_iter().map(|(name, mime, (inline, sha256, blob_path))| {
+        Ok((name, mime, read_blob_or_disk(inline, sha256, blob_path, data_root)?))
+    }).collect()
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // Variante sobre una conexión ya tomada; los comandos usan `*_shared` (H1).
+pub(super) fn brief_references(conn: &Connection, data_root: Option<&Path>, screen: i64, ids: &[i64]) -> CmdResult<Vec<(String, String, Vec<u8>)>> {
+    read_references(reference_rows(conn, screen, ids)?, data_root)
+}
+
+fn image_meta(conn: &Connection, screen: i64, shot: i64) -> CmdResult<BlobRow> {
+    conn.query_row(
+        "SELECT png,sha256,blob_path FROM design_shots WHERE screen=?1 AND id=?2",
+        params![screen, shot],
+        |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+    )
+    .optional()
+    .map_err(err)?
+    .ok_or_else(|| "captura fuera de la pantalla".to_string())
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // Variante sobre una conexión ya tomada; los comandos usan `*_shared` (H1).
 pub(super) fn image(conn: &Connection, data_root: Option<&Path>, screen: i64, shot: i64) -> CmdResult<Vec<u8>> {
-    let (inline, sha256, blob_path): (Vec<u8>, Option<String>, Option<String>) = conn
-        .query_row(
-            "SELECT png,sha256,blob_path FROM design_shots WHERE screen=?1 AND id=?2",
-            params![screen, shot],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
-        .optional()
-        .map_err(err)?
-        .ok_or_else(|| "captura fuera de la pantalla".to_string())?;
+    let (inline, sha256, blob_path) = image_meta(conn, screen, shot)?;
     read_blob_or_disk(inline, sha256, blob_path, data_root)
 }
 
@@ -295,15 +371,8 @@ pub async fn design_image(app: AppHandle, project: String, screen: i64, shot: i6
         let state = app.state::<AppState>();
         let (inline, sha256, blob_path): (Vec<u8>, Option<String>, Option<String>) = {
             let conn = state.db.lock().map_err(err)?;
-            read_screen(&conn, &project, screen)?;
-            conn.query_row(
-                "SELECT png,sha256,blob_path FROM design_shots WHERE screen=?1 AND id=?2",
-                params![screen, shot],
-                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-            )
-            .optional()
-            .map_err(err)?
-            .ok_or_else(|| "captura fuera de la pantalla".to_string())?
+            read_screen(&conn, &project_path(&conn, &project)?, screen)?;
+            image_meta(&conn, screen, shot)?
         };
         let bytes = read_blob_or_disk(inline, sha256, blob_path, Some(&data_root))?;
         Ok(STANDARD.encode(bytes))
@@ -328,42 +397,69 @@ fn dimensions(bytes: &[u8]) -> CmdResult<(u32, u32)> {
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn save_image(conn: &Connection, data_root: Option<&Path>, screen: i64, image: &[u8], size: (u32,u32), source: &str, url: Option<&str>, note: &str) -> CmdResult<i64> {
+fn insert_shot_blob(conn: &Connection, screen: i64, size: (u32,u32), source: &str, url: Option<&str>, note: &str, sha256: &str, blob_path: &str, len: usize) -> CmdResult<i64> {
+    conn.execute(
+        "INSERT INTO design_shots(screen,png,width,height,source,url,note,sha256,blob_path,size_bytes) VALUES(?1,X'',?2,?3,?4,?5,?6,?7,?8,?9)",
+        params![screen, size.0, size.1, source, url, note.trim(), sha256, blob_path, len as i64],
+    ).map_err(err)?;
+    Ok(conn.last_insert_rowid())
+}
+
+fn check_note(note: &str) -> CmdResult<()> {
     if note.len() > 1000 { return Err("la nota de la captura supera 1000 bytes".into()); }
+    Ok(())
+}
+
+#[cfg_attr(not(test), allow(dead_code))] // Variante sobre una conexión ya tomada; los comandos usan `*_shared` (H1).
+#[allow(clippy::too_many_arguments)]
+pub(super) fn save_image(conn: &Connection, data_root: Option<&Path>, screen: i64, image: &[u8], size: (u32,u32), source: &str, url: Option<&str>, note: &str) -> CmdResult<i64> {
+    check_note(note)?;
     if let Some(root) = data_root {
         let (sha256, path) = store::write_verified(root, image)?;
-        let blob_path = paths::to_string(&path);
-        conn.execute(
-            "INSERT INTO design_shots(screen,png,width,height,source,url,note,sha256,blob_path,size_bytes) VALUES(?1,X'',?2,?3,?4,?5,?6,?7,?8,?9)",
-            params![screen, size.0, size.1, source, url, note.trim(), sha256, blob_path, image.len() as i64],
-        ).map_err(err)?;
+        insert_shot_blob(conn, screen, size, source, url, note, &sha256, &paths::to_string(&path), image.len())
+            .inspect_err(|_| { let _ = store::remove_if_unreferenced(conn, root, &sha256); })
     } else {
         if image.len() > store::MAX_INLINE_BLOB_BYTES {
             return Err("las capturas mayores de 64 KiB requieren almacén en disco".into());
         }
         conn.execute("INSERT INTO design_shots(screen,png,width,height,source,url,note) VALUES(?1,?2,?3,?4,?5,?6,?7)",
             params![screen,image,size.0,size.1,source,url,note.trim()]).map_err(err)?;
+        Ok(conn.last_insert_rowid())
     }
-    Ok(conn.last_insert_rowid())
 }
 
 #[tauri::command]
 pub async fn design_import(app: AppHandle, project: String, screen: i64, png: String, note: String) -> CmdResult<i64> {
     tauri::async_runtime::spawn_blocking(move || {
-        if png.len() > MAX_IMAGE.div_ceil(3)*4 { return Err("la captura PNG supera 4 MiB".into()); }
-        let image = STANDARD.decode(png).map_err(|_| "captura PNG inválida")?;
-        let size = dimensions(&image)?;
         let data_root = app.path().app_data_dir().map_err(err)?;
         let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        read_screen(&conn, &project, screen)?;
-        save_image(&conn, Some(&data_root), screen, &image, size, "PNG importado", None, &note)
+        import_shared(&state.db, &data_root, &project, screen, &png, &note, &project_path)
     }).await.map_err(err)?
+}
+
+/// `design_import` sin retener `state.db` durante la E/S (H1/B-05): decodifica y valida el PNG sin
+/// lock, comprueba la pantalla con un lock corto, escribe el blob sin lock y confirma con otro lock
+/// corto que vuelve a comprobar la pantalla.
+pub fn import_shared(db: &Mutex<Connection>, data_root: &Path, project: &str, screen: i64, png: &str, note: &str, resolve: Resolve<'_>) -> CmdResult<i64> {
+    if png.len() > MAX_IMAGE.div_ceil(3)*4 { return Err("la captura PNG supera 4 MiB".into()); }
+    let image = STANDARD.decode(png).map_err(|_| "captura PNG inválida")?;
+    let size = dimensions(&image)?;
+    check_note(note)?;
+    let project = {
+        let conn = db.lock().map_err(err)?;
+        let project = resolve(&conn, project)?;
+        read_screen(&conn, &project, screen)?;
+        project
+    };
+    store::write_then_commit(db, data_root, &image, |conn, sha256, path| {
+        read_screen(conn, &project, screen)?;
+        insert_shot_blob(conn, screen, size, "PNG importado", None, note, sha256, path, image.len())
+    })
 }
 
 #[tauri::command]
 pub fn design_preview(state: State<AppState>, project: String, screen: i64) -> CmdResult<()> {
-    let url = preview_url(&read_screen(&*state.db.lock().map_err(err)?, &project, screen)?.url)?;
+    let url = preview_url(&screen_for(&state.db, &project, screen, &project_path)?.url)?;
     crate::pr::open_browser(url.as_str())
 }
 
@@ -549,7 +645,7 @@ fn design_result(output: p5_process::Output) -> CmdResult<String> {
 pub async fn design_capture(app: AppHandle, project: String, screen: i64, width: u32, height: u32, note: String) -> CmdResult<i64> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let saved = read_screen(&*state.db.lock().map_err(err)?, &project, screen)?;
+        let saved = screen_for(&state.db, &project, screen, &project_path)?;
         let url = preview_url(&saved.url)?;
         if !valid_size(width, height) { return Err("tamaño de captura fuera de rango".into()); }
         #[cfg(unix)]
@@ -566,19 +662,36 @@ pub async fn design_capture(app: AppHandle, project: String, screen: i64, width:
             _ => (capture(&url, width, height)?, Vec::new()),
         };
         let data_root = app.path().app_data_dir().map_err(err)?;
-        let mut conn = state.db.lock().map_err(err)?;
-        let tx = conn.transaction().map_err(err)?;
-        if read_screen(&tx, &project, screen)?.url != saved.url {
+        store_capture(&state.db, &data_root, &project, screen, &saved.url, &png, (width, height), url.as_str(), &note, &components, &project_path)
+    }).await.map_err(err)?
+}
+
+/// Guarda una captura de Chrome ya obtenida sin retener `state.db` durante la escritura del blob.
+/// La URL guardada se comprueba antes de escribir y otra vez dentro de la transacción de confirmación.
+#[allow(clippy::too_many_arguments)]
+pub fn store_capture(db: &Mutex<Connection>, data_root: &Path, project: &str, screen: i64, saved_url: &str, png: &[u8], size: (u32, u32), url: &str, note: &str, components: &[Component], resolve: Resolve<'_>) -> CmdResult<i64> {
+    check_note(note)?;
+    let components = (!components.is_empty()).then(|| serde_json::to_string(components).map_err(err)).transpose()?;
+    let project = {
+        let conn = db.lock().map_err(err)?;
+        let project = resolve(&conn, project)?;
+        if read_screen(&conn, &project, screen)?.url != saved_url {
             return Err("la URL cambió durante la captura".into());
         }
-        let id = save_image(&tx, Some(&data_root), screen, &png, (width,height), "Chrome", Some(url.as_str()), &note)?;
-        if !components.is_empty() {
-            tx.execute("INSERT INTO design_component_maps(shot,components) VALUES(?1,?2)",
-                params![id, serde_json::to_string(&components).map_err(err)?]).map_err(err)?;
+        project
+    };
+    store::write_then_commit(db, data_root, png, |conn, sha256, path| {
+        let tx = conn.transaction().map_err(err)?;
+        if read_screen(&tx, &project, screen)?.url != saved_url {
+            return Err("la URL cambió durante la captura".into());
+        }
+        let id = insert_shot_blob(&tx, screen, size, "Chrome", Some(url), note, sha256, path, png.len())?;
+        if let Some(components) = &components {
+            tx.execute("INSERT INTO design_component_maps(shot,components) VALUES(?1,?2)", params![id, components]).map_err(err)?;
         }
         tx.commit().map_err(err)?;
         Ok(id)
-    }).await.map_err(err)?
+    })
 }
 
 #[derive(Deserialize)]
@@ -618,7 +731,8 @@ pub(super) fn review_shot(conn: &Connection, project: &str, screen: i64, review:
 
 #[tauri::command]
 pub fn design_review(state: State<AppState>, project: String, screen: i64, review: Review) -> CmdResult<()> {
-    review_shot(&*state.db.lock().map_err(err)?, &project, screen, review)
+    let conn = state.db.lock().map_err(err)?;
+    review_shot(&conn, &project_path(&conn, &project)?, screen, review)
 }
 
 #[derive(Deserialize)]
@@ -637,6 +751,43 @@ pub struct Brief {
     /// Fase creativa de Studio; decide las capacidades visuales del turno.
     #[serde(default)]
     phase: Option<String>,
+}
+
+/// Entradas de un envío a Claude ya leídas del almacén.
+pub struct BriefInputs {
+    pub screen: Screen,
+    pub pngs: Vec<Vec<u8>>,
+    pub references: Vec<(String, String, Vec<u8>)>,
+    pub component: Option<Component>,
+}
+
+/// Entradas de `design_send`: filas y metadatos con un lock corto; capturas y referencias se leen
+/// y verifican del almacén después de soltarlo (H1/B-05).
+pub fn collect_brief(db: &Mutex<Connection>, data_root: &Path, project: &str, brief: &Brief, resolve: Resolve<'_>) -> CmdResult<BriefInputs> {
+    let (screen, shots, references, component) = {
+        let conn = db.lock().map_err(err)?;
+        let project = resolve(&conn, project)?;
+        let screen = read_screen(&conn, &project, brief.screen)?;
+        crate::db::session(&conn, brief.session).map_err(err)?
+            .filter(|s| s.project == project && s.engine == "claude")
+            .ok_or("elige una sesión Claude de este proyecto")?;
+        let mut shots = vec![image_meta(&conn, brief.screen, brief.shot)?];
+        if brief.compare {
+            let before = screen.approved.filter(|id| *id != brief.shot).ok_or("elige una candidata y una referencia aprobada")?;
+            shots.insert(0, image_meta(&conn, brief.screen, before)?);
+        }
+        let references = reference_rows(&conn, brief.screen, &brief.references)?;
+        let component = brief.component.as_ref().map(|selector| {
+            components(&conn, brief.screen, brief.shot)?.into_iter().find(|c| &c.selector == selector)
+                .ok_or_else(|| "el componente no pertenece a la versión seleccionada".to_string())
+        }).transpose()?;
+        (screen, shots, references, component)
+    };
+    let pngs = shots.into_iter()
+        .map(|(inline, sha256, blob_path)| read_blob_or_disk(inline, sha256, blob_path, Some(data_root)))
+        .collect::<CmdResult<Vec<_>>>()?;
+    let references = read_references(references, Some(data_root))?;
+    Ok(BriefInputs { screen, pngs, references, component })
 }
 
 /// Tipo de trabajo de cada fase de Studio. Una comparación es una revisión estética.
@@ -660,24 +811,7 @@ pub async fn design_send(app: AppHandle, project: String, brief: Brief) -> CmdRe
         }
         let data_root = app.path().app_data_dir().map_err(err)?;
         let state = app.state::<AppState>();
-        let (screen, pngs, references, component) = {
-            let conn = state.db.lock().map_err(err)?;
-            let screen = read_screen(&conn, &project, brief.screen)?;
-            crate::db::session(&conn, brief.session).map_err(err)?
-                .filter(|s| s.project == project && s.engine == "claude")
-                .ok_or("elige una sesión Claude de este proyecto")?;
-            let mut images = vec![image(&conn, Some(&data_root), brief.screen, brief.shot)?];
-            if brief.compare {
-                let before = screen.approved.filter(|id| *id != brief.shot).ok_or("elige una candidata y una referencia aprobada")?;
-                images.insert(0, image(&conn, Some(&data_root), brief.screen, before)?);
-            }
-            let references = brief_references(&conn, Some(&data_root), brief.screen, &brief.references)?;
-            let component = brief.component.as_ref().map(|selector| {
-                components(&conn, brief.screen, brief.shot)?.into_iter().find(|c| &c.selector == selector)
-                    .ok_or_else(|| "el componente no pertenece a la versión seleccionada".to_string())
-            }).transpose()?;
-            (screen, images, references, component)
-        };
+        let BriefInputs { screen, pngs, references, component } = collect_brief(&state.db, &data_root, &project, &brief, &project_path)?;
         if brief.compare && dimensions(&pngs[0])? != dimensions(&pngs[1])? {
             return Err("las capturas deben tener el mismo tamaño para compararlas".into());
         }
