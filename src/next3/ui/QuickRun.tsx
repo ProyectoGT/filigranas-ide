@@ -29,17 +29,20 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
   const [aviso, setAviso] = createSignal('');
   const [form, setForm] = createStore({ nombre: '', comando: '', puerto: '', error: '' });
 
-  // Cada visita a un proyecto tiene su generación; una respuesta de otra visita no toca estos controles.
+  // Cada visita a un proyecto tiene su generación; una respuesta de otra visita o tras desmontar no toca estos controles.
+  let vivo = true;
   let generacion = 0;
   let lectura = 0;
   let recheck: ReturnType<typeof setTimeout> | undefined;
+  let abriendoBrowser = false;
+  let browserTimer: ReturnType<typeof setTimeout> | undefined;
   const visita = () => ({ project: proyecto(), gen: generacion });
-  const vigente = (v: { project: string | null; gen: number }) => v.gen === generacion && v.project === proyecto();
-  onCleanup(() => { generacion++; clearTimeout(recheck); });
+  const vigente = (v: { project: string | null; gen: number }) => vivo && v.gen === generacion && v.project === proyecto();
+  onCleanup(() => { vivo = false; abriendoBrowser = false; generacion++; clearTimeout(recheck); clearTimeout(browserTimer); });
 
   async function cargar(logsFor: string | null = registro()?.id ?? null) {
     const v = visita();
-    if (!v.project) return;
+    if (!vivo || !v.project) return;
     const n = ++lectura;
     if (!servicios().length) setCarga('cargando');
     try {
@@ -56,10 +59,18 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
 
   createEffect(on(proyecto, () => {
     generacion++;
+    abriendoBrowser = false;
     clearTimeout(recheck);
+    clearTimeout(browserTimer);
     reiniciarVisita();
     void cargar(null);
   }));
+  createEffect(() => {
+    if (p.app && p.app.tool() === 'browser' && !p.app.home()) {
+      abriendoBrowser = false;
+      clearTimeout(browserTimer);
+    }
+  });
   function reiniciarVisita() {
     setAbierto(false); setServicios([]); setFallos([]); setRegistro(null); setAviso(''); setCarga('cargando');
     setForm({ nombre: '', comando: '', puerto: '', error: '' });
@@ -94,16 +105,24 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
     setAviso(avisos.join(' '));
     if (!objetivos.length) { setAbierto(true); return; }
     setEnVuelo(project, action);
-    const res = await Promise.allSettled(objetivos.map(o => localServices.action(project, o.id, action, o.run)));
-    // La propiedad es de la ejecución real: se registra aunque el usuario ya esté en otra visita.
-    res.forEach((x, i) => {
-      const id = objetivos[i].id;
-      if (x.status === 'fulfilled') setPropios(project, l => propiedad(l ?? {}, id, x.value));
-      else if (mensaje(x.reason) === RUN_CAMBIADO) setPropios(project, l => soltar(l ?? {}, id));
-    });
-    const [lista] = await Promise.all([localServices.list(project, null).catch(() => null), appActions.refreshLocalServices(project)]);
-    setEnVuelo(project, null);
-    if (!vigente(v)) { if (project === proyecto()) void cargar(); return; }
+    let res: PromiseSettledResult<Awaited<ReturnType<typeof localServices.action>>>[];
+    let lista: LocalService[] | null = null;
+    try {
+      res = await Promise.allSettled(objetivos.map(o => localServices.action(project, o.id, action, o.run)));
+      // La propiedad es de la ejecución real: se registra aunque el usuario ya esté en otra visita.
+      res.forEach((x, i) => {
+        const id = objetivos[i].id;
+        if (x.status === 'fulfilled') setPropios(project, l => propiedad(l ?? {}, id, x.value));
+        else if (mensaje(x.reason) === RUN_CAMBIADO) setPropios(project, l => soltar(l ?? {}, id));
+      });
+      [lista] = await Promise.all([
+        localServices.list(project, null).catch(() => null),
+        appActions.refreshLocalServices(project).catch(() => false),
+      ]);
+    } finally {
+      setEnVuelo(project, null);
+    }
+    if (!vigente(v)) { if (vivo && project === proyecto()) void cargar(); return; }
     lectura++;
     const nuevos: QrFallo[] = [];
     res.forEach((x, i) => {
@@ -159,17 +178,21 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
     if (!form.nombre.trim() || !form.comando.trim()) { setForm('error', 'Escribe el nombre y el comando que ya usas para arrancarlo.'); return; }
     if (port === undefined) { setForm('error', 'El puerto debe ser un número entre 1 y 65535, o quedar vacío.'); return; }
     setEnVuelo(project, 'save');
+    let guardado = false;
     try {
       // Guardar solo configura: no arranca nada.
       await localServices.save(project, { id: null, name: form.nombre.trim(), command: form.comando.trim(), port });
-      setEnVuelo(project, null);
-      if (!vigente(v)) return;
-      setForm({ nombre: '', comando: '', puerto: '', error: '' });
-      await Promise.all([cargar(), appActions.refreshLocalServices(project)]);
+      guardado = true;
+      await appActions.refreshLocalServices(project).catch(() => false);
     } catch (err) {
-      setEnVuelo(project, null);
       if (vigente(v)) setForm('error', mensaje(err));
+    } finally {
+      setEnVuelo(project, null);
     }
+    if (!guardado) return;
+    if (!vigente(v)) { if (vivo && project === proyecto()) void cargar(); return; }
+    setForm({ nombre: '', comando: '', puerto: '', error: '' });
+    await cargar();
   }
 
   const titulo = () => {
@@ -188,8 +211,15 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
     const r = pedirPreview({ project, session: p.app.session()?.id ?? null, serviceId: s.id, serviceName: s.name, url: url(s) });
     if (typeof r === 'string') { setAviso(r); return; }
     setAviso('');
-    // openTool alterna: si el Browser ya está abierto, no se toca para no cerrarlo.
-    if (p.app.tool() !== 'browser' || p.app.home()) p.app.openTool('browser');
+    // openTool alterna; si el Browser ya está abierto o se está abriendo (transición de vista asíncrona), no se alterna.
+    if (p.app.tool() !== 'browser' || p.app.home()) {
+      if (!abriendoBrowser) {
+        abriendoBrowser = true;
+        clearTimeout(browserTimer);
+        browserTimer = setTimeout(() => { abriendoBrowser = false; }, 500);
+        p.app.openTool('browser');
+      }
+    }
   }
 
   return (
