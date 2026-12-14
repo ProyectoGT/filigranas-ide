@@ -1,0 +1,40 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import { stripTypeScriptTypes } from 'node:module';
+import { escapeHtml, sanitizeUrl } from '../src/ui/sanitize.ts';
+import { fechaLarga, diaDelAno, hhmm, hace, fmtTokens } from '../src/app/domain/formatters.ts';
+import { createAsyncLoadGuard } from '../src/ui/asyncGuard.ts';
+import { dispatchComposerSend, getSlashItems } from '../src/app/domain/slashCommands.ts';
+import { insertBlockAtCaret, moveBlock, removeBlock } from '../src/orderedComposer.ts';
+import { mergeLateHistory } from '../src/localMessages.ts';
+import { canAcceptCandidate, summarizeEngineeringSnapshot, answerEngineeringQuery } from '../src/engineeringView.ts';
+import { buildConsoleEquipoZone, projectDecisionsToPulso } from '../src/ui/jevContracts.ts';
+
+const gate = { gateStatus: 'ready', deliverable: true, candidateSha: 'abcdef123456', worktreeState: 'clean', blockingReasons: [], counters: { totalCriteria: 1, requiredCriteria: 1, passed: 1, failed: 0, partial: 0, blocked: 0, stale: 0, notRun: 0, notApplicableJustified: 0 } };
+const decision = (id: string, createdAt = 1): any => ({ decisionId: id, project: '/p', decisionKind: 'D-SKILL', tier: 'T0', mode: 'observe_only', reason: '', costTokens: 0, costMs: 1, createdAt });
+// Carga el módulo real con sus fronteras IPC/store simuladas, sin DOM, red ni Tauri.
+async function codexHarness() {
+  const calls: any[] = [];
+  const stub = { chats: { history: async () => [] }, coordinator: { open: async (_p: string, s: number) => ({ threadId: `t-${s}`, turns: [], model: null, activeTurn: null }), pendingApprovals: async () => [] }, coordinatorJournal: { pending: () => [] }, isTerminalResponseError: () => false, hhmm: () => '00:00', appState: { turnsBySession: {}, streamingBySession: {} }, appActions: new Proxy({}, { get: (_, key) => (...args: any[]) => calls.push([key, ...args]) }) };
+  const source = (await readFile(new URL('../src/app/codexSessions.ts', import.meta.url), 'utf8')).replace(/^import .*;\n/gm, '');
+  const key = `__codexAudit${Math.random().toString(36).slice(2)}`;
+  (globalThis as any)[key] = stub;
+  const prelude = `const {chats, coordinator, coordinatorJournal, isTerminalResponseError, hhmm, appState, appActions} = globalThis[${JSON.stringify(key)}];\n`;
+  try { return { module: await import(`data:text/javascript;base64,${Buffer.from(prelude + stripTypeScriptTypes(source)).toString('base64')}`), calls, stub }; }
+  finally { delete (globalThis as any)[key]; }
+}
+
+test('D1: URL local no puede convertirse en autoridad externa por barras inversas o controles', () => {
+  for (const raw of ['/\\evil.test/x', '/%5cevil.test', '/%09/evil.test', '/\u0000/evil.test', 'javascript:1', 'vbscript:1', 'data:text/html,x', 'java%09script:1', 'java\tscript:1', '//evil.test']) {
+    assert.equal(sanitizeUrl(raw), null, JSON.stringify(raw));
+  }
+  for (const raw of ['https://example.test/a?q=1&b=2', '/local/file', '#fragment', 'mailto:a@example.test']) {
+    const safe = sanitizeUrl(raw);
+    assert.ok(safe);
+    assert.equal(sanitizeUrl(safe!), safe);
+  }
+  assert.equal(escapeHtml('&<>"\''), '&amp;&lt;&gt;&quot;&#39;');
+  // Escape de texto crudo: una entidad literal debe seguir siendo texto tras un solo parseo HTML.
+  assert.equal(escapeHtml('&lt;script&gt;'), '&amp;lt;script&amp;gt;');
+});
