@@ -368,3 +368,8 @@ mod tests {
         }
     }
 }
+
+/// RF-30 / CA-04: compuerta de instalación y orígenes (`docs/validacion-v41/escritorio-nucleo.md`).
+#[cfg(test)]
+#[path = "../tests/escritorio_nucleo_v41/updates.rs"]
+mod escritorio_nucleo_v41;
