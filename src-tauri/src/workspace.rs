@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 use rusqlite::{params, Connection};
 use serde::Serialize;
@@ -81,6 +82,7 @@ pub(crate) fn is_discovered_project(root: &Path, path: &Path) -> bool {
 /// Devuelve (nombre, ruta, carpeta contenedora relativa a la raíz).
 /// Nunca escribe nada en las carpetas detectadas.
 fn scan(root: &Path) -> std::io::Result<Vec<Found>> {
+    io_probe();
     let mut found = Vec::new();
     walk(root, root, 1, &mut found, true)?;
     found.sort_by_key(|(name, _, folder)| (folder.clone().unwrap_or_default().to_lowercase(), name.to_lowercase()));
@@ -178,12 +180,24 @@ pub(crate) fn root_of(conn: &Connection) -> CmdResult<PathBuf> {
         .ok_or_else(|| "no hay carpeta de proyectos".to_string())
 }
 
+/// Lectura completa con una conexión ya tomada. Solo pruebas: la aplicación usa `load_db`,
+/// que no retiene `state.db` durante el escaneo.
+#[cfg(test)]
 fn load(conn: &Connection) -> CmdResult<Workspace> {
     let root = db::get_setting(conn, "root").map_err(err)?;
-    let found = match &root {
-        Some(root) => scan(Path::new(root)).map_err(|e| format!("no se puede leer {root}: {e}"))?,
-        None => Vec::new(),
-    };
+    let found = scan_root(root.as_deref())?;
+    assemble(conn, root, found)
+}
+
+fn scan_root(root: Option<&str>) -> CmdResult<Vec<Found>> {
+    match root {
+        Some(root) => scan(Path::new(root)).map_err(|e| format!("no se puede leer {root}: {e}")),
+        None => Ok(Vec::new()),
+    }
+}
+
+/// Solo base de datos: registra lo descubierto y compone la vista. Sin E/S de disco.
+fn assemble(conn: &Connection, root: Option<String>, found: Vec<Found>) -> CmdResult<Workspace> {
     let mut meta = read_meta(conn)?;
     if auto_group(conn, &found, &meta)? {
         meta = read_meta(conn)?;
@@ -216,15 +230,15 @@ fn load(conn: &Connection) -> CmdResult<Workspace> {
     Ok(Workspace { host_id: db::host_id(conn).map_err(err)?, root, groups, projects })
 }
 
-pub(crate) fn project_names(conn: &Connection) -> CmdResult<std::collections::BTreeMap<String, String>> {
-    let workspace = load(conn)?;
-    Ok(workspace.projects.into_iter().map(|project| (project.path, project.name)).collect())
-}
-
 /// Valida que `path` sea un repositorio detectable bajo la raíz y devuelve
 /// su ruta tal como la produce `scan` (raíz + ruta relativa).
 pub(crate) fn project_path(conn: &Connection, path: &str) -> CmdResult<String> {
-    let root = root_of(conn)?;
+    project_path_in(&root_of(conn)?, path)
+}
+
+/// Igual que `project_path`, pero con la raíz ya leída: solo E/S de disco, sin base de datos.
+fn project_path_in(root: &Path, path: &str) -> CmdResult<String> {
+    let root = root.to_path_buf();
     let p = paths::inside(&root, Path::new(path))?;
     let root_c = paths::canonical(&root).map_err(err)?;
     let rel = p.strip_prefix(&root_c).map_err(|_| "ruta fuera de la carpeta de proyectos".to_string())?.to_path_buf();
@@ -245,9 +259,84 @@ pub(crate) fn project_path(conn: &Connection, path: &str) -> CmdResult<String> {
     Ok(paths::to_string(&root.join(rel)))
 }
 
+/// H1/B-05 (L1): el escaneo de disco no retiene `state.db`. Lee la raíz con un lock corto,
+/// escanea sin lock y registra con otro lock corto tras reconfirmar que la raíz no cambió.
+/// Si cambió durante el escaneo, se repite: nunca se registran proyectos de una raíz anterior.
+pub(crate) fn load_db(db: &Mutex<Connection>) -> CmdResult<Workspace> {
+    for _ in 0..3 {
+        let root = db::get_setting(&*db.lock().map_err(err)?, "root").map_err(err)?;
+        let found = scan_root(root.as_deref())?;
+        let conn = db.lock().map_err(err)?;
+        if db::get_setting(&conn, "root").map_err(err)? == root {
+            return assemble(&conn, root, found);
+        }
+    }
+    Err("la carpeta de proyectos cambió durante la lectura; vuelve a intentarlo".into())
+}
+
+/// Ruta → nombre de los proyectos visibles, sin retener `state.db` durante el escaneo.
+pub(crate) fn project_names_db(db: &Mutex<Connection>) -> CmdResult<std::collections::BTreeMap<String, String>> {
+    let workspace = load_db(db)?;
+    Ok(workspace.projects.into_iter().map(|project| (project.path, project.name)).collect())
+}
+
+/// `project_path` con la validación en disco fuera del lock; la raíz se reconfirma después.
+pub(crate) fn project_path_db(db: &Mutex<Connection>, path: &str) -> CmdResult<String> {
+    let root = root_of(&*db.lock().map_err(err)?)?;
+    io_probe();
+    let project = project_path_in(&root, path)?;
+    if root_of(&*db.lock().map_err(err)?)? != root {
+        return Err("la carpeta de proyectos cambió; vuelve a intentarlo".into());
+    }
+    Ok(project)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Pruebas H1: se ejecuta en el hilo que hace E/S de disco, justo antes de hacerla.
+    pub(crate) static IO_PROBE: std::cell::RefCell<Option<Box<dyn FnMut()>>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) fn io_probe() {
+    IO_PROBE.with(|probe| if let Some(f) = probe.borrow_mut().as_mut() { f() });
+}
+
+#[cfg(not(test))]
+pub(crate) fn io_probe() {}
+
+/// Pruebas H1: ejecuta `work` en otro hilo y, cada vez que ese hilo va a tocar el disco,
+/// intenta tomar `db` desde este. Devuelve el resultado y si el lock estaba libre en cada E/S.
+#[cfg(test)]
+pub(crate) fn lock_free_during_io<T: Send>(db: &Mutex<Connection>, work: impl FnOnce() -> T + Send, mut during: impl FnMut(&Connection)) -> (T, Vec<bool>) {
+    let (probe_tx, probe_rx) = std::sync::mpsc::channel::<()>();
+    let (ack_tx, ack_rx) = std::sync::mpsc::channel::<()>();
+    std::thread::scope(|scope| {
+        let worker = scope.spawn(move || {
+            IO_PROBE.with(|probe| *probe.borrow_mut() = Some(Box::new(move || {
+                probe_tx.send(()).unwrap();
+                ack_rx.recv().unwrap();
+            })));
+            let out = work();
+            IO_PROBE.with(|probe| *probe.borrow_mut() = None);
+            out
+        });
+        let mut free = Vec::new();
+        while probe_rx.recv().is_ok() {
+            // try_lock: si el otro hilo retiene el lock durante la E/S, esto no espera, falla.
+            match db.try_lock() {
+                Ok(conn) => { during(&conn); free.push(true); }
+                Err(_) => free.push(false),
+            }
+            ack_tx.send(()).unwrap();
+        }
+        (worker.join().unwrap(), free)
+    })
+}
+
 #[tauri::command]
 pub async fn get_workspace(app: AppHandle) -> CmdResult<Workspace> {
-    crate::background_read(app, |state| load(&*state.db.lock().map_err(err)?)).await
+    crate::background_read(app, |state| load_db(&state.db)).await
 }
 
 #[tauri::command]
@@ -268,8 +357,7 @@ pub fn set_root(app: AppHandle, state: State<AppState>, path: String) -> CmdResu
         db::set_setting(&conn, "root", &root_s).map_err(err)?;
     }
     watch::start(&app, &root).map_err(err)?;
-    let conn = state.db.lock().map_err(err)?;
-    load(&conn)
+    load_db(&state.db)
 }
 
 /// Dirección de clonado aceptada: `https://…`, `git@host:dueño/repo` o el
@@ -311,10 +399,7 @@ pub async fn project_clone(app: AppHandle, address: String) -> CmdResult<Workspa
             let _ = std::fs::remove_dir_all(&dest);
             return Err(e.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("git clone falló").to_string());
         }
-        let conn = state.db.lock().map_err(err)?;
-        let ws = load(&conn);
-        drop(conn);
-        ws
+        load_db(&state.db)
     }).await.map_err(err)?
 }
 
@@ -324,8 +409,7 @@ pub fn create_group(state: State<AppState>, name: String) -> CmdResult<Workspace
     if name.is_empty() {
         return Err("el grupo necesita un nombre".into());
     }
-    let conn = state.db.lock().map_err(err)?;
-    conn.execute(
+    state.db.lock().map_err(err)?.execute(
         "INSERT INTO groups (name, position)
          VALUES (?1, (SELECT COALESCE(MAX(position), 0) + 1 FROM groups))",
         [name],
@@ -336,7 +420,7 @@ pub fn create_group(state: State<AppState>, name: String) -> CmdResult<Workspace
         }
         e => err(e),
     })?;
-    load(&conn)
+    load_db(&state.db)
 }
 
 #[tauri::command]
@@ -345,76 +429,80 @@ pub fn rename_group(state: State<AppState>, id: i64, name: String) -> CmdResult<
     if name.is_empty() {
         return Err("el grupo necesita un nombre".into());
     }
-    let conn = state.db.lock().map_err(err)?;
-    conn.execute("UPDATE groups SET name = ?1 WHERE id = ?2", params![name, id])
+    state.db.lock().map_err(err)?.execute("UPDATE groups SET name = ?1 WHERE id = ?2", params![name, id])
         .map_err(err)?;
-    load(&conn)
+    load_db(&state.db)
 }
 
 /// Borra el grupo; sus proyectos pasan a «sin clasificar». Las carpetas no se tocan.
 #[tauri::command]
 pub fn delete_group(state: State<AppState>, id: i64) -> CmdResult<Workspace> {
-    let conn = state.db.lock().map_err(err)?;
-    conn.execute("DELETE FROM groups WHERE id = ?1", [id]).map_err(err)?;
-    load(&conn)
+    state.db.lock().map_err(err)?.execute("DELETE FROM groups WHERE id = ?1", [id]).map_err(err)?;
+    load_db(&state.db)
 }
 
 #[tauri::command]
 pub fn move_project(state: State<AppState>, path: String, group_id: Option<i64>) -> CmdResult<Workspace> {
-    let conn = state.db.lock().map_err(err)?;
-    let path = project_path(&conn, &path)?;
-    crate::project_identity::register(&conn, &path).map_err(err)?;
-    conn.execute(
-        "INSERT INTO projects (path, group_id) VALUES (?1, ?2)
-         ON CONFLICT(path) DO UPDATE SET group_id = excluded.group_id",
-        params![path, group_id],
-    )
-    .map_err(err)?;
-    load(&conn)
+    let path = project_path_db(&state.db, &path)?;
+    {
+        let conn = state.db.lock().map_err(err)?;
+        crate::project_identity::register(&conn, &path).map_err(err)?;
+        conn.execute(
+            "INSERT INTO projects (path, group_id) VALUES (?1, ?2)
+             ON CONFLICT(path) DO UPDATE SET group_id = excluded.group_id",
+            params![path, group_id],
+        )
+        .map_err(err)?;
+    }
+    load_db(&state.db)
 }
 
 /// Archivar solo oculta el proyecto de la lista activa; nunca mueve ni borra la carpeta.
 #[tauri::command]
 pub fn set_archived(state: State<AppState>, path: String, archived: bool) -> CmdResult<Workspace> {
-    let conn = state.db.lock().map_err(err)?;
-    let path = project_path(&conn, &path)?;
-    crate::project_identity::register(&conn, &path).map_err(err)?;
-    conn.execute(
-        "INSERT INTO projects (path, archived) VALUES (?1, ?2)
-         ON CONFLICT(path) DO UPDATE SET archived = excluded.archived",
-        params![path, archived as i64],
-    )
-    .map_err(err)?;
-    load(&conn)
+    let path = project_path_db(&state.db, &path)?;
+    {
+        let conn = state.db.lock().map_err(err)?;
+        crate::project_identity::register(&conn, &path).map_err(err)?;
+        conn.execute(
+            "INSERT INTO projects (path, archived) VALUES (?1, ?2)
+             ON CONFLICT(path) DO UPDATE SET archived = excluded.archived",
+            params![path, archived as i64],
+        )
+        .map_err(err)?;
+    }
+    load_db(&state.db)
 }
 
 /// Crea un proyecto nuevo en la raíz: carpeta vacía con `git init`.
 #[tauri::command]
 pub async fn create_project(app: AppHandle, name: String) -> CmdResult<Workspace> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        let name = name.trim();
-        if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) || !matches!(Path::new(name).components().next(), Some(std::path::Component::Normal(_))) {
-            return Err(format!("«{name}» no vale como nombre de carpeta"));
-        }
-        let conn = state.db.lock().map_err(err)?;
-        let root = root_of(&conn)?;
-        let dir = root.join(name);
-        if dir.exists() {
-            return Err(format!("ya existe {}", paths::to_string(&dir)));
-        }
-        std::fs::create_dir(&dir).map_err(|e| format!("no se puede crear {name}: {e}"))?;
-        let out = crate::cli::command("git").arg("init").arg("-q").current_dir(&dir).output().map_err(|e| format!("git init: {e}"))?;
-        if !out.status.success() {
-            return Err(format!("git init: {}", String::from_utf8_lossy(&out.stderr).trim()));
-        }
-        load(&conn)
-    }).await.map_err(err)?
+    tauri::async_runtime::spawn_blocking(move || create_project_db(&app.state::<AppState>().db, &name)).await.map_err(err)?
+}
+
+pub(crate) fn create_project_db(db: &Mutex<Connection>, name: &str) -> CmdResult<Workspace> {
+    let name = name.trim();
+    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) || !matches!(Path::new(name).components().next(), Some(std::path::Component::Normal(_))) {
+        return Err(format!("«{name}» no vale como nombre de carpeta"));
+    }
+    // La carpeta y `git init` se hacen sin retener `state.db` (H1/B-05).
+    let root = root_of(&*db.lock().map_err(err)?)?;
+    let dir = root.join(name);
+    io_probe();
+    if dir.exists() {
+        return Err(format!("ya existe {}", paths::to_string(&dir)));
+    }
+    std::fs::create_dir(&dir).map_err(|e| format!("no se puede crear {name}: {e}"))?;
+    let out = crate::cli::command("git").arg("init").arg("-q").current_dir(&dir).output().map_err(|e| format!("git init: {e}"))?;
+    if !out.status.success() {
+        return Err(format!("git init: {}", String::from_utf8_lossy(&out.stderr).trim()));
+    }
+    load_db(db)
 }
 
 #[tauri::command]
 pub fn reveal_project(state: State<AppState>, path: String) -> CmdResult<()> {
-    let path = project_path(&*state.db.lock().map_err(err)?, &path)?;
+    let path = project_path_db(&state.db, &path)?;
     reveal(&path)
 }
 
@@ -582,6 +670,10 @@ mod tests {
 }
 
 /// RF-02 / CA-04 / CA-08: descubrimiento y autorización de rutas (`docs/validacion-v41/escritorio-nucleo.md`).
+#[cfg(test)]
+#[path = "../tests/h1_brain_policies/workspace_lock.rs"]
+mod h1_workspace_lock;
+
 #[cfg(test)]
 #[path = "../tests/escritorio_nucleo_v41/workspace.rs"]
 mod escritorio_nucleo_v41;
