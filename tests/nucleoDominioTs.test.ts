@@ -185,3 +185,20 @@ test('D8b: una revisión draft no equivale a baseline aprobado', () => {
   assert.doesNotMatch(summarizeEngineeringSnapshot(snap).baselineLabel, /aprobada/);
   assert.match(answerEngineeringQuery('deliverable', snap, gate), /no entregable/i);
 });
+
+test('D9: Jev ordena por fecha, deduplica y rechaza costes inválidos y mezcla de proyectos', () => {
+  assert.deepEqual(projectDecisionsToPulso([decision('old'), decision('new', 3), decision('new', 3), { ...decision('bad'), costTokens: NaN }]).map((d) => d.decisionId), ['new', 'old']);
+  const manifests: any[] = [{ manifestId: 'old', project: '/p', tokensTotal: 1, createdAt: 1 }, { manifestId: 'new', project: '/p', tokensTotal: 8, createdAt: 2 }];
+  assert.equal(buildConsoleEquipoZone([], manifests).lastManifestTokens, 8);
+  assert.deepEqual(buildConsoleEquipoZone([decision('a'), { ...decision('b'), project: '/other' }], []).recentPulso, []);
+});
+
+test('D9b: Jev toma el manifiesto más reciente y rechaza costes inválidos por separado', () => {
+  assert.equal(projectDecisionsToPulso([{ ...decision('bad'), costMs: Infinity }]).length, 0);
+  assert.equal(buildConsoleEquipoZone([], [{ manifestId: 'bad', project: '/p', tokensTotal: -2, createdAt: 1 }] as any).lastManifestTokens, null);
+  assert.equal(buildConsoleEquipoZone([], [{ manifestId: 'a', project: '/p', tokensTotal: 1, createdAt: 1 }, { manifestId: 'b', project: '/p', tokensTotal: 2, createdAt: 2 }] as any).lastManifestTokens, 2);
+});
+
+test('D9c: la proyección directa de Pulso tampoco mezcla propietarios', () => {
+  assert.deepEqual(projectDecisionsToPulso([decision('a'), { ...decision('b'), project: '/other' }]), []);
+});
