@@ -173,3 +173,35 @@ test('la auditoría CA-12 documenta paridad, claves y DEC-01..DEC-10', () => {
     assert.ok(doc.includes(id), `la auditoría debe incluir ${id}`);
   }
 });
+
+test('RF-10 / CA-12: pantalla Observar retirada sin consumidores y paridad real en Pulso y Ajustes', () => {
+  assert.equal(existsSync(join(ROOT, 'src/next3/views/Observar.tsx')), false, 'Observar.tsx debe haberse eliminado');
+
+  const desk = read('src/next3/views/Desk.tsx');
+  assert.doesNotMatch(desk, /ObservarReal|from '\.\/Observar'/, 'Desk.tsx no debe importar Observar');
+  assert.doesNotMatch(desk, /\{\s*id:\s*'observar'/, 'Desk.tsx no debe registrar observar en TOOLS');
+  assert.match(desk, /raw === 'observar' \? 'ajustes' : raw/, 'Desk.tsx debe resolver estado heredado observar hacia ajustes');
+
+  const palette = read('src/next3/views/Palette.tsx');
+  assert.doesNotMatch(palette, /\['observar'/, 'Palette.tsx no debe listar observar en TOOLS');
+
+  const simple = read('src/next3/views/Simple.tsx');
+  assert.doesNotMatch(simple, /export function Observar\b/, 'Simple.tsx no debe exportar Observar demo');
+
+  const tools = read('src/next3/views/Tools.tsx');
+  assert.doesNotMatch(tools, /Abrir en Observar/, 'Tools.tsx no debe conservar el botón Abrir en Observar');
+  assert.match(tools, /jevMando\.fijarModo/, 'Ajustes > Jev debe exponer modo de orquestación inline');
+  assert.match(tools, /buildConsoleEquipoZone/, 'Ajustes > Jev debe conservar la zona EQUIPO');
+  assert.match(tools, /appActions\.toggleHalt/, 'Ajustes > Jev debe conservar Detener todo');
+  assert.match(tools, /controlActions\.togglePause/, 'Ajustes > Jev debe conservar pausa global de automatizaciones');
+
+  const pulso = read('src/next3/views/Pulso.tsx');
+  assert.match(pulso, /appActions\.toggleHalt/, 'Pulso.tsx debe exponer Detener todo real');
+  assert.match(pulso, /controlActions\.togglePause/, 'Pulso.tsx debe exponer pausa global real');
+
+  const srcFiles = walk(join(ROOT, 'src'));
+  const consumidores = srcFiles
+    .filter((f) => /ObservarReal|views\/Observar/.test(readFileSync(f, 'utf8')))
+    .map(rel);
+  assert.deepEqual(consumidores, [], `no deben quedar importadores de ObservarReal en src/: ${consumidores.join(', ')}`);
+});

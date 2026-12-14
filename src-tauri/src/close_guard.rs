@@ -24,6 +24,10 @@ pub struct Guard {
 impl Guard {
     pub fn set_unsaved(&self, count: usize) {
         self.unsaved.store(count, Ordering::SeqCst);
+        // Una confirmación anterior solo autorizó aquel cierre concreto; si la
+        // salida no llegó a efectuarse, el trabajo recién reportado vuelve a
+        // pedir decisión en lugar de heredar la autorización caducada.
+        self.confirmed.store(false, Ordering::SeqCst);
     }
 
     pub fn unsaved(&self) -> usize {
@@ -108,3 +112,8 @@ mod tests {
         assert!(!guard.intercept(), "tras decidir, el cierre sigue adelante");
     }
 }
+
+/// RF-28 / CA-04: matriz de cierre sin guardar (`docs/validacion-v41/escritorio-nucleo.md`).
+#[cfg(test)]
+#[path = "../tests/escritorio_nucleo_v41/close_guard.rs"]
+mod escritorio_nucleo_v41;

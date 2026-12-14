@@ -16,6 +16,12 @@ pub mod store;
 
 use rusqlite::Connection;
 
+use crate::CmdResult;
+
+/// Resuelve el proyecto recibido por IPC a su ruta canónica de proyecto. Los comandos pasan
+/// `workspace::project_path`; las pruebas, un resolvedor sintético.
+pub type Resolve<'a> = &'a dyn Fn(&Connection, &str) -> CmdResult<String>;
+
 #[allow(unused_imports)]
 pub use store::{count_oversized_blobs, extract_legacy_blobs, ExtractionReport, MAX_INLINE_BLOB_BYTES};
 
@@ -81,3 +87,7 @@ pub fn migrate_h4(conn: &Connection) -> rusqlite::Result<()> {
 #[cfg(test)]
 #[path = "../../tests/studio_rf13/mod.rs"]
 mod studio_rf13;
+
+#[cfg(test)]
+#[path = "../../tests/studio_delegate_qa_h1/studio.rs"]
+mod studio_delegate_qa_h1;

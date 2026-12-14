@@ -285,7 +285,9 @@ fn read_envelope(conn: &Connection, id: i64) -> CmdResult<DelegationEnvelope> {
         [id],
         |r| {
             let paths_json: String = r.get(11)?;
-            let allowed_paths = serde_json::from_str(&paths_json).unwrap_or_default();
+            // Falla cerrado: un alcance corrupto no se lee como «sin rutas» (H1, CA-04).
+            let allowed_paths = serde_json::from_str(&paths_json)
+                .map_err(|e| rusqlite::Error::FromSqlConversionFailure(11, rusqlite::types::Type::Text, Box::new(e)))?;
             Ok(DelegationEnvelope {
                 id: r.get(0)?,
                 project: r.get(1)?,
@@ -309,6 +311,35 @@ fn read_envelope(conn: &Connection, id: i64) -> CmdResult<DelegationEnvelope> {
     .optional()
     .map_err(err)?
     .ok_or_else(|| "envelope de delegación no encontrado".into())
+}
+
+const MAX_ENVELOPE_PATHS: usize = 256;
+const MAX_ENVELOPE_PATH: usize = 1024;
+
+/// Rutas del alcance de un envelope: relativas al proyecto, sin salir de él (`..`, raíz,
+/// unidad, `~`) y acotadas en número y longitud. Devuelve la forma normalizada con `/`.
+fn envelope_paths(paths: Vec<String>) -> CmdResult<Vec<String>> {
+    if paths.len() > MAX_ENVELOPE_PATHS {
+        return Err(format!("allowedPaths admite hasta {MAX_ENVELOPE_PATHS} rutas"));
+    }
+    paths.iter().map(|raw| {
+        let path = raw.trim();
+        let invalid = || format!("ruta no permitida en el envelope: debe ser relativa al proyecto y de hasta {MAX_ENVELOPE_PATH} caracteres");
+        if path.is_empty() || path.chars().count() > MAX_ENVELOPE_PATH || path.chars().any(char::is_control)
+            || path.starts_with('~') || path.contains(['\\', ':']) {
+            return Err(invalid());
+        }
+        let mut parts = Vec::new();
+        for component in std::path::Path::new(path).components() {
+            match component {
+                std::path::Component::Normal(part) => parts.push(part.to_string_lossy().into_owned()),
+                std::path::Component::CurDir => {}
+                _ => return Err(invalid()),
+            }
+        }
+        if parts.is_empty() { return Err(invalid()); }
+        Ok(parts.join("/"))
+    }).collect()
 }
 
 /// Crea un envelope de delegación verificando proyecto, estado de revisión, rol y permisos de lectura (AE-14, AE-18, AE-20, AE-T19..T20, AE-T25).
@@ -403,7 +434,7 @@ pub fn create_delegation_envelope(
         return Err("la automatización/delegación de este workspace está pausada o revocada".into());
     }
 
-    let paths_json = serde_json::to_string(&input.allowed_paths.unwrap_or_default()).map_err(err)?;
+    let paths_json = serde_json::to_string(&envelope_paths(input.allowed_paths.unwrap_or_default())?).map_err(err)?;
     let created_by = input
         .actor_id
         .as_deref()
@@ -1411,3 +1442,7 @@ mod tests {
         assert!(preflight_delegation(&conn, "/tmp/p1", None, &["src-tauri/src/approval.rs".into()], "cambio").is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/h1_brain_policies/engineering_envelopes.rs"]
+mod h1_engineering_envelopes;

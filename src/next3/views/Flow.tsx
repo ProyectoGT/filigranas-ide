@@ -10,8 +10,11 @@ import { faseTarea } from '../data/veracidad';
 import {
   buildHilosFlowDomain,
   resolveNodeNavigation,
+  resolveSplitNavigation,
+  type HiloNavTarget,
   type HiloTreeNode,
 } from '../data/hilosFlow';
+import { requestSplitSession } from '../data/chatSplits';
 
 const LANES: [string, string][] = [['pep', 'Pep'], ['steve', 'Steve'], ['luisito', 'Luisito'], ['rahul', 'Rahul'], ['dani', 'Dani'], ['jev', 'Jev'], ['larry', 'Larry']];
 const T_MIN = -160, T_MAX = 40, LANE_H = 44, ROW_H = 34, LABEL_W = 150, TOP = 34;
@@ -136,6 +139,19 @@ export function Flow(p: { app: App }) {
     a.openTool(nav.tool);
   };
 
+  const openInSplitTarget = (target: HiloNavTarget) => {
+    const resolved = resolveSplitNavigation(target, domain());
+    if (!resolved) return;
+    if (resolved.sourceKind === 'session') {
+      setFocus({ kind: 'session', id: resolved.entityId });
+    } else {
+      a.setModes('task', resolved.entityId);
+      setFocus({ kind: 'task', id: resolved.entityId });
+    }
+    requestSplitSession(resolved.projectId, resolved.sessionId);
+    if (a.home()) a.conversation();
+  };
+
   onMount(() => {
     if (!box) return;
     const ro = new ResizeObserver(() => setW(box.clientWidth));
@@ -155,7 +171,7 @@ export function Flow(p: { app: App }) {
     const d = domain();
     const nodes: { node: HiloTreeNode; x: number; y: number }[] = [];
     const posBySession = new Map<string, { x: number; y: number }>();
-    const NODE_W = 190, NODE_H = 38, STEP_X = 224, STEP_Y = 56;
+    const NODE_W = 240, NODE_H = 44, STEP_X = 270, STEP_Y = 60;
     d.flatTree.forEach((node, idx) => {
       const nx = 16 + node.depth * STEP_X;
       const ny = 16 + idx * STEP_Y;
@@ -181,40 +197,69 @@ export function Flow(p: { app: App }) {
     const isSelected = () => focus()?.kind === 'session' && focus()?.id === n().id;
     return (
       <div class="hilo-tree-branch" data-depth={n().depth}>
-        <button
-          class="fl-row"
-          classList={{ on: isCurrent() || isSelected() }}
-          data-hilo-tree-node="session"
-          data-session-id={n().id}
-          data-depth={n().depth}
-          data-root-id={n().rootId}
-          style={{ 'padding-left': `${8 + n().depth * 20}px` }}
-          onClick={() => openExactSession(n().id)}
-        >
-          <code>{n().roleLabel}</code>
-          <span class="fl-t">
-            <Mark state={n().session.state} /> {n().session.title}
-          </span>
-          <span>{n().session.agent}</span>
-          <span class={'st st-' + n().session.state}>{SESSION_ST[n().session.state] ?? n().session.state}</span>
-          <span class="mono">{n().delegations.length ? `${n().delegations.length} del.` : n().id}</span>
-        </button>
-        <For each={n().delegations}>{t => (
+        <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
           <button
             class="fl-row"
-            classList={{ on: focus()?.kind === 'task' && sel()?.id === t.id }}
-            data-hilo-tree-node="task"
-            data-task-id={t.id}
-            data-session-id={t.sessionId ?? ''}
-            style={{ 'padding-left': `${28 + n().depth * 20}px` }}
-            onClick={() => selectExactTask(t.id)}
+            classList={{ on: isCurrent() || isSelected() }}
+            data-hilo-tree-node="session"
+            data-session-id={n().id}
+            data-depth={n().depth}
+            data-root-id={n().rootId}
+            style={{ flex: 1, 'padding-left': `${8 + n().depth * 20}px` }}
+            onClick={() => openExactSession(n().id)}
           >
-            <code>{t.id}</code>
-            <span class="fl-t">{t.title}</span>
-            <span>{agent(t.lane)?.name ?? t.lane}</span>
-            <span class={'st st-' + t.state}>{ST[t.state]}</span>
-            <span class="mono">{t.deps.join(', ') || 'delegación'}</span>
+            <code>{n().roleLabel}</code>
+            <span class="fl-t">
+              <Mark state={n().session.state} /> {n().session.title}
+            </span>
+            <span>{n().session.agent}</span>
+            <span class={'st st-' + n().session.state}>{SESSION_ST[n().session.state] ?? n().session.state}</span>
+            <span class="mono">{n().delegations.length ? `${n().delegations.length} del.` : n().id}</span>
           </button>
+          <button
+            type="button"
+            class="btn quiet sm"
+            data-open-split="session"
+            data-open-split-view="arbol"
+            data-session-id={n().id}
+            title="Abrir conversación en split"
+            onClick={() => openInSplitTarget({ kind: 'session', id: n().id })}
+          >
+            Abrir en split
+          </button>
+        </div>
+        <For each={n().delegations}>{t => (
+          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
+            <button
+              class="fl-row"
+              classList={{ on: focus()?.kind === 'task' && sel()?.id === t.id }}
+              data-hilo-tree-node="task"
+              data-task-id={t.id}
+              data-session-id={t.sessionId ?? ''}
+              style={{ flex: 1, 'padding-left': `${28 + n().depth * 20}px` }}
+              onClick={() => selectExactTask(t.id)}
+            >
+              <code>{t.id}</code>
+              <span class="fl-t">{t.title}</span>
+              <span>{agent(t.lane)?.name ?? t.lane}</span>
+              <span class={'st st-' + t.state}>{ST[t.state]}</span>
+              <span class="mono">{t.deps.join(', ') || 'delegación'}</span>
+            </button>
+            <Show when={resolveSplitNavigation({ kind: 'task', id: t.id }, domain())}>{resolved => (
+              <button
+                type="button"
+                class="btn quiet sm"
+                data-open-split="task"
+                data-open-split-view="arbol"
+                data-task-id={t.id}
+                data-session-id={resolved().sessionId}
+                title="Abrir conversación dueña en split"
+                onClick={() => openInSplitTarget({ kind: 'task', id: t.id })}
+              >
+                Abrir en split
+              </button>
+            )}</Show>
+          </div>
         )}</For>
         <For each={n().children}>{child => <TreeBranch node={child} />}</For>
       </div>
@@ -414,9 +459,24 @@ export function Flow(p: { app: App }) {
                             <text class="task-l" x={item.x + 10} y={item.y + 16}>
                               <tspan class="tid">{item.node.roleLabel}</tspan> {item.node.session.title}
                             </text>
-                            <text class="lane-s" x={item.x + 10} y={item.y + 30}>
+                            <text class="lane-s" x={item.x + 10} y={item.y + 33}>
                               {item.node.session.agent} · {SESSION_ST[item.node.session.state] ?? item.node.session.state}
                             </text>
+                            <g
+                              class="hilo-split-act"
+                              role="button"
+                              tabindex="0"
+                              aria-label={`Abrir ${item.node.session.title} en split`}
+                              data-open-split="session"
+                              data-open-split-view="flujo"
+                              data-session-id={item.node.id}
+                              style={{ cursor: 'pointer' }}
+                              onClick={e => { e.stopPropagation(); openInSplitTarget({ kind: 'session', id: item.node.id }); }}
+                              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openInSplitTarget({ kind: 'session', id: item.node.id }); } }}
+                            >
+                              <rect x={item.x + hierarchyLayout().NODE_W - 82} y={item.y + 21} width="74" height="18" rx="4" />
+                              <text class="lane-s" x={item.x + hierarchyLayout().NODE_W - 45} y={item.y + 33} text-anchor="middle">Abrir en split</text>
+                            </g>
                           </g>
                         )}</For>
                         <For each={hierarchyLayout().artNodes}>{item => (
@@ -474,6 +534,27 @@ export function Flow(p: { app: App }) {
                           >
                             <rect x={x(t.start)} y={taskY(t) - 5} width={Math.max(6, x(end(t)) - x(t.start))} height="10" rx="2" />
                             <text class="task-l" x={x(t.start)} y={taskY(t) - 10}><tspan class="tid">{t.id}</tspan> {t.title}</text>
+                            <Show when={resolveSplitNavigation({ kind: 'task', id: t.id }, domain())}>{resolved => {
+                              const actX = () => Math.max(x(end(t)), x(t.start) + 6) + 6;
+                              return (
+                                <g
+                                  class="hilo-split-act"
+                                  role="button"
+                                  tabindex="0"
+                                  aria-label={`Abrir ${t.id} en split`}
+                                  data-open-split="task"
+                                  data-open-split-view="flujo"
+                                  data-task-id={t.id}
+                                  data-session-id={resolved().sessionId}
+                                  style={{ cursor: 'pointer' }}
+                                  onClick={e => { e.stopPropagation(); openInSplitTarget({ kind: 'task', id: t.id }); }}
+                                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openInSplitTarget({ kind: 'task', id: t.id }); } }}
+                                >
+                                  <rect x={actX()} y={taskY(t) - 9} width="74" height="18" rx="4" />
+                                  <text class="lane-s" x={actX() + 37} y={taskY(t) + 3} text-anchor="middle">Abrir en split</text>
+                                </g>
+                              );
+                            }}</Show>
                           </g>
                         )}</For>
                         {/* Larry · Git */}
@@ -554,6 +635,16 @@ export function Flow(p: { app: App }) {
                     <span>{s().parentId ? `Subhilo de ${domain().sessionById.get(s().parentId!)?.title ?? s().parentId}` : 'Sesión raíz'}</span>
                     <div class="row">
                       <button class="btn solid" onClick={() => openExactSession(s().id)}>Abrir conversación</button>
+                      <button
+                        type="button"
+                        class="btn quiet"
+                        data-open-split="session"
+                        data-open-split-view="inspector"
+                        data-session-id={s().id}
+                        onClick={() => openInSplitTarget({ kind: 'session', id: s().id })}
+                      >
+                        Abrir en split
+                      </button>
                     </div>
                   </div>
                 </aside>
@@ -566,7 +657,22 @@ export function Flow(p: { app: App }) {
                     <h2><code>{t().id}</code> {t().title}</h2>
                     <p class="td-state"><span class={'st st-' + t().state}>◆ {ST[t().state]}</span></p>
                     <p class="td-meta">{agent(t().lane)?.name} · {agent(t().lane)?.role} · <span class="mono">{t().model}</span></p>
-                    <Show when={s()}><button class="prov" onClick={() => openExactSession(s()!.id)}><CIcon name="thread" size={12} />{s()!.parentId ? 'Hilo' : 'Sesión'} «{s()!.title}»</button></Show>
+                    <Show when={s()}>{owner => (
+                      <div class="row">
+                        <button class="prov" onClick={() => openExactSession(owner().id)}><CIcon name="thread" size={12} />{owner().parentId ? 'Hilo' : 'Sesión'} «{owner().title}»</button>
+                        <button
+                          type="button"
+                          class="btn quiet sm"
+                          data-open-split="task"
+                          data-open-split-view="inspector"
+                          data-task-id={t().id}
+                          data-session-id={owner().id}
+                          onClick={() => openInSplitTarget({ kind: 'task', id: t().id })}
+                        >
+                          Abrir en split
+                        </button>
+                      </div>
+                    )}</Show>
                     <div class={'td-box s-' + t().state}>
                       <Show when={t().state === 'blocked'}>
                         <b>Necesita tu permiso para seguir.</b><Show when={!a.real} fallback={<span>Revísalo en su conversación.</span>}><span>Ejecutar migración 0042 en ~/.filigranas/permisos.db · sólo este proyecto.</span></Show>

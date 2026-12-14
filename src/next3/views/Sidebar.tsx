@@ -1,6 +1,8 @@
 // Columna izquierda: Inicio, proyectos, sesiones e hilos, buscador y Ajustes.
 // Redimensionable (arrastrando el borde) y plegable (⌘\).
 import { For, Show, createMemo, createSignal } from 'solid-js';
+import { api as ipcApi } from '../../ipc';
+import { appActions, appState } from '../../app/store';
 import type { App } from '../store';
 import { nextTheme, themeLabel, type Session } from '../types';
 import { Glyph } from '../ui/Glyph';
@@ -38,6 +40,43 @@ export function Sidebar(p: { app: App }) {
   };
   const archived = (pid: string) => a.real ? a.w.sessions.filter(s => s.projectId === pid && !s.parentId && s.group === 'archivo') : [];
   const [showArch, setShowArch] = createSignal<Record<string, boolean>>({});
+  const [showArchProj, setShowArchProj] = createSignal(false);
+  const [demoArchProj, setDemoArchProj] = createSignal<Record<string, boolean>>({});
+  const [busyProj, setBusyProj] = createSignal<string | null>(null);
+  const visibleProjects = createMemo(() => a.real ? a.w.projects : a.w.projects.filter(pr => !demoArchProj()[pr.id]));
+  const archivedProjects = createMemo(() =>
+    a.real
+      ? appState.projects.filter(p => p.archived).map(p => ({ id: p.path, name: p.name }))
+      : a.w.projects.filter(pr => demoArchProj()[pr.id]).map(pr => ({ id: pr.id, name: pr.name })),
+  );
+  async function setProjectArchived(id: string, name: string, flag: boolean) {
+    if (busyProj() === id) return;
+    if (!a.real) {
+      const wasActive = flag && a.projectId() === id;
+      setDemoArchProj(o => ({ ...o, [id]: flag }));
+      if (wasActive) {
+        const next = a.w.projects.find(pr => pr.id !== id && !demoArchProj()[pr.id]);
+        if (next) a.setProject(next.id);
+      }
+      a.toast({ tone: 'ok', title: flag ? 'Proyecto archivado' : 'Proyecto restaurado', detail: name });
+      return;
+    }
+    setBusyProj(id);
+    try {
+      const wasActive = flag && a.projectId() === id;
+      const ws = await ipcApi.setArchived(id, flag);
+      await appActions.loadWorkspace();
+      if (wasActive) {
+        const next = ws.projects.find(p => !p.archived && p.path !== id);
+        if (next) a.setProject(next.path);
+      }
+      a.toast({ tone: 'ok', title: flag ? 'Proyecto archivado' : 'Proyecto restaurado', detail: name });
+    } catch (e) {
+      a.toast({ tone: 'bad', title: flag ? 'No se pudo archivar el proyecto' : 'No se pudo restaurar el proyecto', detail: String(e) });
+    } finally {
+      setBusyProj(null);
+    }
+  }
   const matches = createMemo(() => { const s = q().trim().toLowerCase(); return s ? a.w.sessions.filter(x => x.title.toLowerCase().includes(s) || x.agent.toLowerCase().includes(s)) : null; });
   const live = (pid: string) => a.w.sessions.filter(s => s.projectId === pid && (s.state === 'running')).length;
   const alert = (pid: string) => a.w.sessions.some(s => s.projectId === pid && (s.state === 'error' || s.state === 'waiting'));
@@ -116,11 +155,11 @@ export function Sidebar(p: { app: App }) {
               <input name="nc" placeholder="dueño/repo o URL" ref={focusIn} onBlur={() => setNewIn(null)} />
             </form>
           </Show>
-          <Show when={a.real && !a.w.projects.length}><p class="side-empty">Sin proyectos. Usa + para elegir tu carpeta de proyectos.</p></Show>
-          <For each={a.w.projects}>{pr => {
+          <Show when={a.real && !visibleProjects().length}><p class="side-empty">Sin proyectos. Usa + para elegir tu carpeta de proyectos.</p></Show>
+          <For each={visibleProjects()}>{pr => {
             const open = () => openP()[pr.id] ?? (a.real && pr.id === a.projectId());
             return (
-              <section class="proj">
+              <section class="proj" data-project-id={pr.id}>
                 <div class="prow" classList={{ cur: a.projectId() === pr.id && !a.home() }}>
                   <button class="twisty" aria-expanded={open()} onClick={() => setOpenP(o => ({ ...o, [pr.id]: !open() }))}><CIcon name="caret" size={12} class={open() ? 'rot' : ''} /></button>
                   <button class="prow-main" onClick={() => { setOpenP(o => ({ ...o, [pr.id]: true })); a.setProject(pr.id); }}>
@@ -130,6 +169,21 @@ export function Sidebar(p: { app: App }) {
                     <Show when={!open() && alert(pr.id)}><span class="mark mark-waiting" /></Show>
                   </button>
                   <button class="mini hover-only" aria-label={'Nueva sesión en ' + pr.name} onClick={() => { setOpenP(o => ({ ...o, [pr.id]: true })); setNewIn(pr.id); }}><CIcon name="plus" size={13} /></button>
+                  <button
+                    type="button"
+                    class="mini"
+                    title="Archivar proyecto (no borra archivos del disco)"
+                    aria-label={'Archivar proyecto ' + pr.name}
+                    data-archive-project={pr.id}
+                    disabled={busyProj() === pr.id}
+                    onClick={() => void setProjectArchived(pr.id, pr.name, true)}
+                  >
+                    <svg class="ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <rect x="2" y="3" width="12" height="3" rx="1" />
+                      <path d="M3.5 6v6.5A1.5 1.5 0 0 0 5 14h6a1.5 1.5 0 0 0 1.5-1.5V6" />
+                      <path d="M6.5 9.5h3" />
+                    </svg>
+                  </button>
                 </div>
                 <Show when={open()}>
                   <Show when={newIn() === pr.id}>
@@ -154,6 +208,53 @@ export function Sidebar(p: { app: App }) {
               </section>
             );
           }}</For>
+          <Show when={archivedProjects().length}>
+            <div class="side-arch-proj" data-archived-projects="true">
+              <div class="srow">
+                <button
+                  type="button"
+                  class="twisty"
+                  aria-expanded={showArchProj()}
+                  aria-label={showArchProj() ? 'Plegar proyectos archivados' : 'Desplegar proyectos archivados'}
+                  onClick={() => setShowArchProj(v => !v)}
+                >
+                  <CIcon name="caret" size={12} class={showArchProj() ? 'rot' : ''} />
+                </button>
+                <button
+                  type="button"
+                  class="srow-main"
+                  aria-expanded={showArchProj()}
+                  data-archived-projects-toggle="true"
+                  onClick={() => setShowArchProj(v => !v)}
+                >
+                  <span class="stitle side-empty">Proyectos archivados · {archivedProjects().length}</span>
+                </button>
+              </div>
+              <Show when={showArchProj()}>
+                <For each={archivedProjects()}>{pr => (
+                  <div class="srow child" data-archived-project={pr.id}>
+                    <span class="twisty" />
+                    <span class="srow-main"><span class="stitle">{pr.name}</span></span>
+                    <button
+                      type="button"
+                      class="mini"
+                      title="Restaurar proyecto a la lista activa"
+                      aria-label={'Restaurar proyecto ' + pr.name}
+                      data-restore-project={pr.id}
+                      disabled={busyProj() === pr.id}
+                      onClick={() => void setProjectArchived(pr.id, pr.name, false)}
+                    >
+                      <svg class="ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M4.5 6.5L8 3l3.5 3.5" />
+                        <path d="M8 3v7.5" />
+                        <path d="M3 13h10" />
+                      </svg>
+                    </button>
+                  </div>
+                )}</For>
+              </Show>
+            </div>
+          </Show>
         </>}>
           <div class="side-h"><span>Resultados</span></div>
           <For each={matches()} fallback={<p class="side-empty">Nada coincide</p>}>{s => (

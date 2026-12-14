@@ -8,13 +8,13 @@ import { Icon } from './Icon';
 
 type Menu = 'model' | 'effort' | 'perm';
 
-export function SessionBar(p: { app: App; compact?: boolean }) {
+export function SessionBar(p: { app: App; compact?: boolean; sessionId?: string | null }) {
   const a = p.app;
   const [menu, setMenu] = createSignal<Menu | null>(null);
   const [view, setView] = createSignal<string | null>(null);
   const [armed, setArmed] = createSignal(false);
   let root!: HTMLDivElement;
-  const sid = () => (a.session() ? a.sessionId()! : null);
+  const sid = () => (p.sessionId !== undefined ? (p.sessionId || null) : (a.session() ? a.sessionId()! : null));
   const engine = () => (sid() ? appState.sessions[sid()!]?.engine ?? 'claude' : cfg.next.engine);
   const shown = () => view() ?? engine();
   const perm = () => cfg.PERMS.find(x => x[0] === cfg.permOf(sid())) ?? cfg.PERMS[1];

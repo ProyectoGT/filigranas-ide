@@ -442,3 +442,8 @@ mod tests {
         std::fs::remove_dir_all(root_canon).unwrap();
     }
 }
+
+/// RF-17 / CA-04 / CA-08: frontera de archivos (`docs/validacion-v41/escritorio-nucleo.md`).
+#[cfg(test)]
+#[path = "../tests/escritorio_nucleo_v41/files.rs"]
+mod escritorio_nucleo_v41;

@@ -336,3 +336,8 @@ mod tests {
         assert!((0.0..=100.0).contains(&m.ram_percent));
     }
 }
+
+/// RF-30 / CA-04: muestreo numéricamente seguro (`docs/validacion-v41/escritorio-nucleo.md`).
+#[cfg(test)]
+#[path = "../tests/escritorio_nucleo_v41/sysmon.rs"]
+mod escritorio_nucleo_v41;
