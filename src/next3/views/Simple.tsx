@@ -1,4 +1,4 @@
-// Terminal, Archivos y Observar: vistas compactas de las herramientas de Contraluz.
+// Terminal y Archivos: vistas compactas de las herramientas de Contraluz.
 import { For, Show, createEffect, createSignal, on, onCleanup } from 'solid-js';
 import { api as ipcApi, git, type Entry } from '../../ipc';
 import * as ed from '../ui/editor';
@@ -87,8 +87,4 @@ function DemoArchivos(p: { app: App }) {
   const [sel, setSel] = createSignal('    store.rs');
   return <div class="tool files"><ul><For each={TREE}>{f => <li classList={{ on: sel() === f, dir: f.trim().endsWith('/') }} onClick={() => setSel(f)} style={{ 'padding-left': 10 + (f.length - f.trimStart().length) * 5 + 'px' }}>{f.trim()}</li>}</For></ul>
     <pre class="code">{`// ${sel().trim()} · ${p.app.project()?.name}\npub fn grant(scope: Scope, action: &str) -> Result<()> {\n    db.insert(scope, action)?;\n    Ok(())\n}`}</pre></div>;
-}
-export function Observar(p: { app: App }) {
-  const a = p.app;
-  return <div class="tool obs"><For each={a.w.sessions.filter(s => s.projectId === a.projectId())}>{s => <button class="hrow" onClick={() => a.openSession(s.id)}><span class={'mark mark-' + s.state} /><b>{s.title}</b><em>{s.agent} · {s.model ?? ''}</em></button>}</For></div>;
 }

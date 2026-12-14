@@ -5,7 +5,7 @@ import { appActions, appState } from '../../app/store';
 import { THEMES } from '../types';
 import { PROVIDERS, quota } from '../data/quota';
 import { insertInto } from '../data/composer';
-import { controlActions } from '../../app/control/controlStore';
+import { controlActions, globallyPaused, pendingAttention } from '../../app/control/controlStore';
 import { Icon } from '../ui/Icon';
 import { ETIQUETA_PR, estadoPr, type EstadoPublicacion, type Publicacion } from '../data/entrega';
 import { construirResumen, describirDivergencia, etiquetaIntegracion, type ConteoCambios, type ResumenLarry as ResumenVM } from '../data/larryResumen';
@@ -13,7 +13,11 @@ import { cambiosVisibles, contarFuentes, estadoArchivo, existeEnDisco, ladoInici
 import type { LarryStatus } from '../data/backend';
 import { seleccionIndice, type AccionIndice } from '../data/larryRevision';
 import { unifiedDiff } from '../../unifiedDiff';
-import type { BranchEntry, Change } from '../../ipc';
+import { jevMando, type BranchEntry, type Change, type JevOrchestrationState, type JevPinRecord } from '../../ipc';
+import { buildConsoleEquipoZone } from '../../ui/jevContracts';
+import { safeText } from '../../ui/sanitize';
+import { EXECUTION_PROVIDERS } from '../../providers';
+import { Mark } from './Sidebar';
 import { PERMS, engineLabel } from '../data/sessionConfig';
 import { GithubCuenta, JevAjustes } from './Cuentas';
 import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
@@ -1016,6 +1020,123 @@ function PermRow(p: { id: string; title: string; agent: string }) {
         }}>{m === 'full' && armed() ? 'Confirmar' : l}</button>)}</For></div></div>
   );
 }
+const JEV_POLICY: [keyof typeof appState.objectivePolicy, string, string[]][] = [
+  ['autonomia', 'Autonomía', ['Pregunta', 'Equilibrada', 'Autónoma']],
+  ['rigor', 'Rigor', ['Rápido', 'Normal', 'Estricto']],
+  ['capacidad', 'Capacidad', ['1', '2', '3', '4', '5', '6']],
+  ['presupuesto', 'Presupuesto', ['Ajustado', 'Normal', 'Amplio']],
+];
+
+/** Orquestación Jev, supervisión del equipo y control de sesiones del proyecto (paridad RF-10). */
+function JevOrquestacionProyecto(p: { app: App }) {
+  const a = p.app;
+  const [armed, setArmed] = createSignal(false);
+  const [orq, setOrq] = createSignal<JevOrchestrationState | null>(null);
+  const [pins, setPins] = createSignal<JevPinRecord[]>([]);
+
+  const running = createMemo(() => Object.values(appState.sessions).filter(s => appState.streamingBySession[String(s.id)]));
+  const perms = createMemo(() => Object.entries(appState.permissionsBySession).flatMap(([sid, list]) => (list ?? []).map(perm => ({ sid, perm }))));
+  const zone = createMemo(() => buildConsoleEquipoZone(appState.jevDecisions, appState.contextManifests));
+  const provider = (id: string) => appState.providersHealth.find(h => h.id === id)?.connected ?? null;
+
+  const refreshJev = async () => {
+    const pr = appState.activeProject; if (!pr) return;
+    const [st, pn] = await Promise.allSettled([jevMando.estado(pr), jevMando.listarFijaciones(pr)]);
+    if (st.status === 'fulfilled') setOrq(st.value);
+    if (pn.status === 'fulfilled') setPins(pn.value);
+  };
+  createEffect(on(() => [a.tool(), a.modes.settings, appState.activeProject], () => {
+    if (a.tool() === 'ajustes' && a.modes.settings === 'jev') {
+      void refreshJev();
+      void appActions.loadProvidersAndJev();
+      void controlActions.refresh(appState.activeProject);
+    }
+  }));
+  const run = async (fn: () => Promise<unknown>, ok?: string) => {
+    try { await fn(); if (ok) a.toast({ tone: 'ok', title: ok }); } catch (e) { a.toast({ tone: 'bad', title: 'No se pudo completar', detail: String(e) }); }
+    await refreshJev();
+  };
+  const name = (s: { title?: string | null; name?: string | null; id: number }) => s.title || s.name || `Sesión #${s.id}`;
+
+  return (
+    <div class="jev-orq" data-jev-orquestacion="true">
+      <h3 class="hsec">Orquestación de este proyecto</h3>
+      <p class="quiet">Desactivada por defecto (off). «sombra» registra decisiones sin alterar turnos; «on» aplica el plan por proyecto bajo las restricciones del runtime.</p>
+      <div class="set-rows">
+        <div class="set-row"><div><b>Modo</b><span class="mono">{(orq()?.modo ?? appState.h3Supervision?.jevAutonomyMode ?? 'off').toUpperCase()}</span></div><span class="grow" />
+          <div class="seg-mini" role="radiogroup" aria-label="Modo de Jev"><For each={['off', 'sombra', 'on'] as const}>{m => <button classList={{ on: (orq()?.modo ?? 'off') === m }} onClick={() => { if (appState.activeProject) void run(() => jevMando.fijarModo(appState.activeProject!, m), `Jev en proyecto: ${m}`); }}>{m}</button>}</For></div></div>
+        <div class="set-row"><div><b>Aprendizaje T1</b><span>{orq()?.t1_congelado ? 'Congelado' : 'Activo'}{orq()?.exploracion_autorizada ? ' · exploración autorizada' : ''}</span></div><span class="grow" />
+          <button class="btn quiet" onClick={() => { if (appState.activeProject) void run(() => jevMando.congelarAprendizaje(appState.activeProject!, !(orq()?.t1_congelado ?? false)), orq()?.t1_congelado ? 'T1 descongelado' : 'Aprendizaje T1 congelado'); }}>{orq()?.t1_congelado ? 'Descongelar' : 'Congelar'}</button></div>
+        <div class="set-row"><div><b>Olvidar aprendizaje del proyecto</b><span>Borra lo aprendido por Jev en este proyecto</span></div><span class="grow" />
+          <button class="btn quiet" classList={{ danger: armed() }} onClick={() => {
+            if (!armed()) { setArmed(true); setTimeout(() => setArmed(false), 4000); return; }
+            setArmed(false);
+            if (!appState.activeProject) return;
+            void run(async () => { const n = await jevMando.olvidarAprendizaje({ alcance: 'proyecto', project: appState.activeProject! }); a.toast({ tone: 'info', title: `Olvidados ${n} registros del proyecto` }); });
+          }}>{armed() ? 'Confirmar olvido' : 'Olvidar'}</button></div>
+        <div class="set-row"><div><b>Detener</b><span>{appState.halt ? 'Nuevos efectos detenidos · lo que corría termina su paso' : 'Pausa todas las sesiones en marcha y bloquea nuevos efectos'}</span></div><span class="grow" />
+          <button class={'btn ' + (appState.halt ? 'solid' : 'danger')} onClick={() => appActions.toggleHalt()}>{appState.halt ? 'Reanudar' : 'Detener todo'}</button></div>
+        <div class="set-row"><div><b>Automatizaciones</b><span>{appState.halt ? 'En pausa porque Detener está activo.' : globallyPaused() ? 'Pausa global activa en todos los proyectos.' : 'Revisiones programadas y sincronización activas.'}</span></div><span class="grow" />
+          <button class="btn quiet" onClick={() => controlActions.togglePause(appState.activeProject)}>{globallyPaused() ? 'Reanudar' : 'Pausar'}</button></div>
+        <div class="set-row"><div><b>Control H4</b><span>Aprobaciones, conexiones y parada de emergencia</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
+      </div>
+
+      <Show when={pendingAttention().length || perms().length}>
+        <h3 class="hsec">Atención pendiente · {pendingAttention().length + perms().length}</h3>
+        <div class="set-rows">
+          <For each={pendingAttention()}>{x => (
+            <div class="set-row"><div><b>{x.status === 'uncertain' ? 'Reconcilia' : 'Aprueba'} · {x.effectLabel}</b><span>{x.provider} · {x.targetKey}</span></div><span class="grow" />
+              <button class="btn solid" onClick={() => controlActions.open(x.status === 'uncertain' ? 'killswitch' : 'aprobaciones', appState.activeProject)}>Revisar</button></div>)}</For>
+          <For each={perms()}>{({ sid, perm }) => (
+            <div class="set-row"><div><b>Autoriza · {perm.toolName}</b><span>{name(appState.sessions[sid] ?? { id: Number(sid) })} · {perm.summary}</span></div>
+              <button class="btn quiet" onClick={() => void appActions.respondPermission(sid, perm.requestId, false, 'once')}>Rechazar</button>
+              <div class="row"><button class="btn quiet" onClick={() => void appActions.respondPermission(sid, perm.requestId, true, 'session')}>Para la sesión</button><button class="btn solid" onClick={() => void appActions.respondPermission(sid, perm.requestId, true, 'once')}>Permitir</button></div></div>)}</For>
+        </div>
+      </Show>
+
+      <h3 class="hsec">Fijaciones activas · {pins().length}</h3>
+      <For each={pins()} fallback={<p class="quiet">Sin fijaciones.</p>}>{pin => (
+        <div class="set-row"><div><b class="mono">{pin.target_kind}</b><span>{pin.scope_kind} · {pin.reason || JSON.stringify(pin.value)}</span></div><span class="grow" /><button class="btn quiet" onClick={() => void run(() => jevMando.levantarFijacion(pin.pin_id))}>Quitar</button></div>)}</For>
+
+      <h3 class="hsec">Política del objetivo</h3>
+      <div class="set-rows"><For each={JEV_POLICY}>{([k, l, opts]) => (
+        <div class="set-row"><div><b>{l}</b></div><span class="grow" /><div class="seg-mini"><For each={opts}>{(o, i) => <button classList={{ on: appState.objectivePolicy[k] === i() }} onClick={() => appActions.setObjectivePolicy(k, i())}>{o}</button>}</For></div></div>)}</For></div>
+
+      <h3 class="hsec">Este ordenador</h3>
+      <div class="set-rows">
+        <div class="set-row"><div><b>Entorno</b><span>{appState.nativeRuntime ? 'Nativo Tauri' : 'Navegador'} · Git {appState.gitStatus?.branch ? `rama ${appState.gitStatus.branch}` : 'listo'} · {appState.localServices.length} servicios locales</span></div></div>
+        <div class="set-row"><div><b>Sandboxes (sbx)</b><span>{appState.h3Supervision?.sandbox.available ? `disponible (${appState.h3Supervision.sandbox.version ?? 'sbx'})` : 'no disponible · capacidades sandbox bloqueadas sin fallback'}</span></div></div>
+        <div class="set-row"><div><b>Autonomía Jev</b><span class="mono">{appState.h3Supervision?.jevAutonomyMode ?? 'observe_only'}</span></div></div>
+        <For each={EXECUTION_PROVIDERS}>{({ value: k, label }) => (
+          <div class="set-row"><div><b>{label}</b><span>Proveedor</span></div><span class="grow" /><span class={'tag ' + (provider(k) === true ? 'ok' : provider(k) === false ? 'bad' : '')}>{provider(k) === true ? 'OK' : provider(k) === false ? 'OFF' : '—'}</span></div>)}</For>
+      </div>
+
+      <h3 class="hsec">En marcha en todos los proyectos · {running().length}</h3>
+      <For each={running()} fallback={<p class="quiet">Ningún agente ejecutando ahora mismo.</p>}>{s => <button class="hrow" onClick={() => a.openSession(String(s.id))}><Mark state="running" /><b>{name(s)}</b><em>{s.engine}</em></button>}</For>
+
+      <section class="obs-equipo" role="region" aria-label="Zona EQUIPO" data-console-zone="equipo" data-jev-mode={zone().mode}>
+        <h3 class="hsec">Pulso de Jev · {zone().mode}<Show when={zone().lastManifestTokens !== null}><span class="quiet"> · último manifiesto {zone().lastManifestTokens} tokens</span></Show></h3>
+        <Show when={zone().activeEncargos.length}><ul class="team"><For each={zone().activeEncargos}>{e => <li data-encargo-id={e.encargoId}><b>{safeText(e.title, 120)}</b><span>{safeText(e.roleKey, 32)} · {safeText(e.provider, 32)}</span></li>}</For></ul></Show>
+        <For each={zone().recentPulso} fallback={<p class="quiet">Jev en modo observación: sin decisiones registradas todavía.</p>}>{r => (
+          <div class="set-row" data-decision-id={r.decisionId}><div><b>{safeText(r.reason, 200)}</b><span class="mono">{safeText(r.kind, 16)} · {safeText(r.tier, 8)} · {safeText(r.mode, 16)}</span></div><em class="mono">{r.costTokens} tok · {r.costMs} ms</em></div>)}</For>
+      </section>
+
+      <h3 class="hsec">Decisiones recientes · {appState.jevDecisions.length}</h3>
+      <For each={appState.jevDecisions.slice(0, 8)} fallback={<p class="quiet">Sin decisiones registradas todavía en este proyecto.</p>}>{d => <div class="set-row"><div><b>{d.reason || d.decisionKind}</b><span class="mono">{d.decisionKind}</span></div><em>{d.mode || d.tier}</em></div>}</For>
+
+      <h3 class="hsec">Sesiones del proyecto</h3>
+      <For each={a.w.sessions.filter(s => s.projectId === a.projectId())} fallback={<p class="quiet">Sin sesiones en este proyecto.</p>}>{s => (
+        <div class="set-row"><button class="hrow" onClick={() => a.openSession(s.id)}><Mark state={s.state} /><b>{s.title}</b><em>{s.agent} · {s.model ?? ''}</em></button><span class="grow" />
+          <div class="row">
+            <button class="btn quiet" title="Pausar la sesión" onClick={() => void appActions.pauseSession(s.id)}>Pausar</button>
+            <select class="btn quiet" aria-label="Traspasar a otro motor" onChange={e => { const v = e.currentTarget.value; e.currentTarget.value = ''; if (v) void appActions.handoffSession(s.id, v); }}>
+              <option value="">Traspasar…</option><For each={EXECUTION_PROVIDERS.filter(x => x.value !== s.agent)}>{x => <option value={x.value}>{x.label}</option>}</For>
+            </select>
+          </div></div>)}</For>
+    </div>
+  );
+}
+
 export function Ajustes(p: { app: App }) {
   const a = p.app;
   const secs: [string, string][] = [['modelos', 'Modelos'], ...(a.real ? [['github', 'GitHub'], ['jev', 'Jev']] : [['agentes', 'Agentes']]) as [string, string][], ['permisos', 'Permisos'], ['integraciones', 'Integraciones'], ...(a.real ? [['seguridad', 'Seguridad']] as [string, string][] : []), ['preferencias', 'Preferencias']];
@@ -1049,7 +1170,7 @@ export function Ajustes(p: { app: App }) {
         <Show when={a.real && s() === 'github'}><h2 class="serif">GitHub</h2><GithubCuenta /></Show>
         <Show when={a.real && s() === 'jev'}>
           <h2 class="serif">Jev</h2><JevAjustes />
-          <div class="set-rows"><div class="set-row"><div><b>Orquestación de este proyecto</b><span>Modo, aprendizaje, fijaciones y decisiones</span></div><span class="grow" /><button class="btn quiet" onClick={() => { a.setModes('observar', 'jev'); a.openTool('observar'); }}>Abrir en Observar</button></div></div>
+          <JevOrquestacionProyecto app={a} />
         </Show>
         <Show when={s() === 'agentes'}>
           <h2 class="serif">Agentes</h2>
