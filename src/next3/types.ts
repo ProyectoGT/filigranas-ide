@@ -23,7 +23,7 @@ export type ToolId = 'flow' | 'brain' | 'entrega' | 'studio' | 'browser' | 'cont
 export type Busy = 'idle' | 'running' | 'waiting' | 'error' | 'done';
 
 export interface Project { id: string; name: string; path: string; branch: string; seed: number; hue: number; status: string; next: string; progress: number; }
-export interface Session { id: string; projectId: string; title: string; agent: string; state: Busy; updatedAt: number; parentId?: string; unread?: number; model?: string; context?: string[]; group?: 'atencion' | 'trabajando' | 'reposo' | 'archivo'; pending?: string | null; archived?: string | null; /** Sólo modo real: rama, base y worktree propios de la sesión. */ branch?: string | null; base?: string | null; worktree?: string | null }
+export interface Session { id: string; projectId: string; title: string; agent: string; state: Busy; updatedAt: number; parentId?: string; unread?: number; model?: string; context?: string[]; group?: 'atencion' | 'trabajando' | 'reposo' | 'archivo'; pending?: string | null; archived?: string | null; paused?: boolean; /** Sólo modo real: rama, base y worktree propios de la sesión. */ branch?: string | null; base?: string | null; worktree?: string | null }
 
 export type Part = { kind: 'text'; text: string } | { kind: 'file'; name: string; type: 'image' | 'doc' | 'code'; size: string; preview?: string; /** Sólo modo real: adjunto leído y validado por el núcleo. */ ready?: import('../composerAttachments').ArchivoAdjunto };
 
@@ -32,7 +32,7 @@ export interface Permission { id: string; action: string; target: string; risk: 
 
 export interface Message {
   id: string; sessionId: string; role: 'user' | 'agent'; author: string; at: number;
-  text: string; parts?: Part[]; tools?: ToolCall[]; permission?: Permission;
+  text: string; reasoning?: string; parts?: Part[]; tools?: ToolCall[]; permission?: Permission;
   error?: { title: string; detail: string }; milestone?: string; brainRef?: string;
   thread?: { id: string; title: string; agent: string };
 }
