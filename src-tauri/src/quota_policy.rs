@@ -195,11 +195,23 @@ pub fn effective_policy(conn: &Connection, project: &str, scope: &str) -> CmdRes
     Ok(proj.unwrap_or_else(|| "manual".into()))
 }
 
+/// Ámbito y proveedor son etiquetas cortas: sin controles y de hasta `MAX_LABEL` caracteres.
+const MAX_LABEL: usize = 256;
+
+fn label<'a>(value: &'a str, what: &str, allow_empty: bool) -> CmdResult<&'a str> {
+    let value = value.trim();
+    if (!allow_empty && value.is_empty()) || value.chars().count() > MAX_LABEL || value.chars().any(char::is_control) {
+        return Err(format!("quota_input_invalid: {what} vacío, con caracteres de control o de más de {MAX_LABEL} caracteres"));
+    }
+    Ok(value)
+}
+
 pub fn set_policy(conn: &Connection, project: &str, scope: &str, policy: &str, now_ms: i64) -> CmdResult<String> {
     if !POLICIES.contains(&policy) {
         return Err("política de cuota no válida".into());
     }
-    let scope = if scope.trim().is_empty() { "*" } else { scope.trim() };
+    let scope = label(scope, "el ámbito", true)?;
+    let scope = if scope.is_empty() { "*" } else { scope };
     conn.execute(
         "INSERT INTO quota_policies(project, scope, policy, updated_ms)
          VALUES(?1, ?2, ?3, ?4)
@@ -237,7 +249,9 @@ pub fn schedule_wait(
             reason.as_str()
         ));
     }
-    let scope = if scope.trim().is_empty() { "*" } else { scope.trim() };
+    let scope = label(scope, "el ámbito", true)?;
+    let scope = if scope.is_empty() { "*" } else { scope };
+    let provider = label(provider, "el proveedor", false)?;
     let policy = effective_policy(conn, project, scope)?;
     if policy == "manual" {
         return Err("quota_policy_manual: la política actual requiere intervención manual".into());
@@ -555,3 +569,7 @@ mod tests {
         assert_eq!(exhausted.status, "exhausted");
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/h1_brain_policies/quota_policy.rs"]
+mod h1_quota_policy;

@@ -146,10 +146,31 @@ pub struct Link {
     /// Dónde preguntar si cambia la IP del host.
     discovery: SocketAddr,
     sink: Sink,
+    /// Pruebas: retiene el primer intento del canal de eventos para simular un hilo lento.
+    #[cfg(test)]
+    gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
 }
 
 impl Link {
     pub fn open(identity: Identity, host: HostRecord, discovery: Option<SocketAddr>, sink: Sink) -> CmdResult<Arc<Self>> {
+        Self::start(Arc::new(Self {
+            identity,
+            host: Mutex::new(host),
+            idle: Default::default(),
+            state: Mutex::new(LinkState::Reconnecting),
+            stop: AtomicBool::new(false),
+            discovery: discovery.unwrap_or_else(|| SocketAddr::from((Ipv4Addr::BROADCAST, LAN_PORT))),
+            sink,
+            #[cfg(test)]
+            gate: Mutex::new(None),
+        }))
+    }
+
+    /// Pruebas: como `open`, pero el canal de eventos no intenta conectar hasta que se envía
+    /// (o se suelta) el `Sender` devuelto. Las peticiones (`call`) no dependen de ese canal.
+    #[cfg(test)]
+    pub(crate) fn open_gated(identity: Identity, host: HostRecord, discovery: Option<SocketAddr>, sink: Sink) -> CmdResult<(Arc<Self>, std::sync::mpsc::Sender<()>)> {
+        let (release, gate) = std::sync::mpsc::channel();
         let link = Arc::new(Self {
             identity,
             host: Mutex::new(host),
@@ -158,7 +179,12 @@ impl Link {
             stop: AtomicBool::new(false),
             discovery: discovery.unwrap_or_else(|| SocketAddr::from((Ipv4Addr::BROADCAST, LAN_PORT))),
             sink,
+            gate: Mutex::new(Some(gate)),
         });
+        Ok((Self::start(link)?, release))
+    }
+
+    fn start(link: Arc<Self>) -> CmdResult<Arc<Self>> {
         let worker = link.clone();
         std::thread::Builder::new().name("filigranas-remote-link".into()).spawn(move || worker.follow()).map_err(err)?;
         Ok(link)
@@ -212,6 +238,10 @@ impl Link {
 
     /// Sigue los eventos del host y reconecta con espera creciente y tope de 0,8 s.
     fn follow(&self) {
+        #[cfg(test)]
+        if let Some(gate) = self.gate.lock().ok().and_then(|mut gate| gate.take()) {
+            let _ = gate.recv();
+        }
         let (mut cursor, mut lost, mut backoff) = (Value::Null, Instant::now(), Duration::from_millis(100));
         while !self.stop.load(Ordering::SeqCst) {
             let error = match self.dial() {

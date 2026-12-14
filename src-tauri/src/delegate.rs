@@ -21,6 +21,15 @@ const ENGINES: [(&str, &str); 3] = [
     ("agy", "antigravity"),
 ];
 const WAIT_DEFAULT: u64 = 300;
+/// Límites de entrada de las herramientas del coordinador (CA-08): se comprueban antes de crear
+/// tarea, plan, sesión o worktree, y antes de cualquier `stat` de rutas bajo el lock de SQLite.
+const MAX_TASK_BYTES: usize = 256 * 1024;
+const MAX_GOAL_BYTES: usize = 16 * 1024;
+const MAX_QUERY_BYTES: usize = 256;
+const MAX_PATHS: usize = 256;
+const MAX_PATH_BYTES: usize = 1024;
+const MAX_CAPABILITIES: usize = 32;
+const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 const WAIT_MAX: u64 = 900;
 
 /// A queued executor has no tracker turn yet. Wait for durable work as well.
@@ -294,7 +303,7 @@ pub fn handle(app: &AppHandle, thread: &str, tool: &str, args: &Value) -> CmdRes
                 crate::tasks::changed(app);
                 return Ok(format!("Reparto actualizado para {}. Se aplicará en su próximo turno.", session.name));
             }
-            let task = args["tarea"].as_str().filter(|s| !s.trim().is_empty()).ok_or("falta el encargo")?;
+            let task = follow_up_text(args)?;
             claude::send_message(app, session.id, task.into(), None)?;
             Ok(format!("Encargo enviado a «{}».", session.name))
         }
@@ -329,6 +338,43 @@ pub fn handle(app: &AppHandle, thread: &str, tool: &str, args: &Value) -> CmdRes
     }
 }
 
+/// Encargo de seguimiento (`continuar_sesion`).
+fn follow_up_text(args: &Value) -> CmdResult<&str> {
+    let task = args["tarea"].as_str().filter(|s| !s.trim().is_empty()).ok_or("falta el encargo")?;
+    if task.len() > MAX_TASK_BYTES {
+        return Err("el encargo supera 256 KiB".into());
+    }
+    Ok(task)
+}
+
+/// Tamaños y valores cerrados de una delegación; falla cerrado ante entradas desmedidas o ajenas al esquema.
+fn check_bounds(args: &Value) -> CmdResult<()> {
+    let too_long = |key: &str, max: usize| args[key].as_str().is_some_and(|v| v.len() > max);
+    if too_long("tarea", MAX_TASK_BYTES) {
+        return Err("el encargo supera 256 KiB".into());
+    }
+    if too_long("objetivo", MAX_GOAL_BYTES) {
+        return Err("el objetivo supera 16 KiB".into());
+    }
+    if too_long("sesion", MAX_QUERY_BYTES) {
+        return Err("el nombre de sesión supera 256 bytes".into());
+    }
+    match &args["esfuerzo"] {
+        Value::Null => {}
+        Value::String(effort) if EFFORTS.contains(&effort.as_str()) => {}
+        _ => return Err("esfuerzo no válido (low, medium, high, xhigh o max)".into()),
+    }
+    if let Some(paths) = args["archivos"].as_array() {
+        if paths.len() > MAX_PATHS {
+            return Err(format!("se admiten hasta {MAX_PATHS} rutas por delegación"));
+        }
+        if paths.iter().filter_map(Value::as_str).any(|p| p.len() > MAX_PATH_BYTES || p.contains('\0')) {
+            return Err("ruta no válida".into());
+        }
+    }
+    Ok(())
+}
+
 /// `tipo` y `capacidades` de una delegación, validados antes de crear la subsesión.
 fn capability_args(args: &Value) -> CmdResult<(Option<String>, Vec<String>)> {
     let kind = args["tipo"].as_str().map(str::to_owned);
@@ -337,6 +383,9 @@ fn capability_args(args: &Value) -> CmdResult<(Option<String>, Vec<String>)> {
             return Err(format!("tipo de trabajo desconocido: {k}"));
         }
     }
+    if args["capacidades"].as_array().is_some_and(|items| items.len() > MAX_CAPABILITIES) {
+        return Err(format!("se admiten hasta {MAX_CAPABILITIES} capacidades por delegación"));
+    }
     let requested = args["capacidades"].as_array().map(|items| items.iter().map(|v| v.as_str().map(str::to_owned).ok_or("cada capacidad debe ser un identificador")).collect::<Result<Vec<_>, _>>()).transpose()?.unwrap_or_default();
     Ok((kind, requested))
 }
@@ -344,6 +393,7 @@ fn capability_args(args: &Value) -> CmdResult<(Option<String>, Vec<String>)> {
 /// Valida capacidades y rutas antes del primer efecto persistente o de Git de la
 /// delegación, para que un error no deje tarea, sesión ni worktree residuales (F27).
 fn validate_side_effects(conn: &rusqlite::Connection, project: &str, kind: Option<&str>, capabilities: &[String], args: &Value) -> CmdResult<(Option<Vec<String>>, Option<String>)> {
+    check_bounds(args)?;
     crate::capabilities::validate_assignment(conn,kind,capabilities)?;
     let paths=args["archivos"].as_array().map(|paths|paths.iter().map(|p|p.as_str().map(str::to_owned).ok_or("ruta no válida")).collect::<Result<Vec<_>,_>>()).transpose()?;
     if let Some(paths)=&paths { crate::work::validate_paths(conn,project,paths)?; }
@@ -511,7 +561,7 @@ pub fn handle_claude(app: &AppHandle, parent_id: i64, tool: &str, args: &Value) 
         }
         "continuar_sesion" => {
             let name = args["sesion"].as_str().unwrap_or("");
-            let task = args["tarea"].as_str().filter(|s| !s.trim().is_empty()).ok_or("falta el encargo")?;
+            let task = follow_up_text(args)?;
             let mut list = db::sessions(&*state.db.lock().map_err(err)?, &project).map_err(err)?;
             include_closed_by_id(&state,&project,name,&mut list)?;
             let s = find_child(&list, parent_id, name)
@@ -691,3 +741,7 @@ mod tests {
         assert!(db::orphans(&conn, "/r/p").unwrap().is_empty());
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/studio_delegate_qa_h1/delegate.rs"]
+mod h1_audit;

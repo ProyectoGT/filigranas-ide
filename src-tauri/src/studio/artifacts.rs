@@ -2,6 +2,7 @@
 //! y ciclo de revisión con origen (ST-01..03) en el subsistema unificado Studio.
 
 use std::path::Path;
+use std::sync::Mutex;
 
 use base64::{engine::general_purpose::STANDARD, Engine};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -9,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::studio::preview::{self, PreparedPreview, STATIC_IFRAME_SANDBOX, STATIC_PREVIEW_CSP};
-use crate::studio::store;
+use crate::studio::{store, Resolve};
 use crate::{err, paths, workspace, AppState, CmdResult};
 
 const MAX_ARTIFACT_BYTES: usize = 10 * 1024 * 1024;
@@ -248,12 +249,21 @@ fn validate_payload(mime: &str, bytes: &[u8]) -> CmdResult<()> {
     Ok(())
 }
 
-pub fn publish(
-    conn: &mut Connection,
-    data_root: &Path,
-    resolved_project: &str,
-    input: PublishArtifactInput,
-) -> CmdResult<StudioArtifact> {
+/// Entrada de publicación ya validada y decodificada, sin tocar SQLite ni el disco.
+struct PreparedPublish {
+    key: String,
+    title: String,
+    mime: String,
+    bytes: Vec<u8>,
+    origin_kind: Option<String>,
+    origin_ref: Option<String>,
+    work_id: Option<i64>,
+    session_id: Option<i64>,
+    run_id: Option<i64>,
+    parent_artifact_id: Option<i64>,
+}
+
+fn prepare_publish(input: PublishArtifactInput) -> CmdResult<PreparedPublish> {
     let key = input.logical_key.trim();
     let title = input.title.trim();
     let mime = input.mime.trim();
@@ -267,7 +277,7 @@ pub fn publish(
         return Err("tipo MIME no admitido en Studio".into());
     }
 
-    let decoded_bytes: Vec<u8> = if let Some(b64) = input.content_base64.as_deref() {
+    let bytes: Vec<u8> = if let Some(b64) = input.content_base64.as_deref() {
         if b64.len() > MAX_ARTIFACT_BYTES.div_ceil(3) * 4 {
             return Err("el artefacto supera los 10 MiB".into());
         }
@@ -277,24 +287,37 @@ pub fn publish(
     } else {
         input.content_utf8.as_bytes().to_vec()
     };
-    validate_payload(mime, &decoded_bytes)?;
+    validate_payload(mime, &bytes)?;
 
-    let (hash, blob_path) = store::write_verified(data_root, &decoded_bytes)?;
-    let blob_str = paths::to_string(&blob_path);
+    let bounded = |value: Option<String>, max: usize| {
+        value
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty() && s.len() <= max)
+            .map(str::to_owned)
+    };
+    Ok(PreparedPublish {
+        key: key.to_owned(),
+        title: title.to_owned(),
+        mime: mime.to_owned(),
+        bytes,
+        origin_kind: bounded(input.origin_kind, 64),
+        origin_ref: bounded(input.origin_ref, 256),
+        work_id: input.work_id,
+        session_id: input.session_id,
+        run_id: input.run_id,
+        parent_artifact_id: input.parent_artifact_id,
+    })
+}
 
-    let origin_kind = input
-        .origin_kind
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= 64)
-        .map(str::to_owned);
-    let origin_ref = input
-        .origin_ref
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty() && s.len() <= 256)
-        .map(str::to_owned);
-
+/// Confirma la versión en una transacción corta. Vuelve a validar el padre bajo el lock.
+fn commit_publish(
+    conn: &mut Connection,
+    resolved_project: &str,
+    prepared: &PreparedPublish,
+    hash: &str,
+    blob_path: &str,
+) -> CmdResult<StudioArtifact> {
     let tx = conn
         .transaction_with_behavior(TransactionBehavior::Immediate)
         .map_err(err)?;
@@ -304,7 +327,7 @@ pub fn publish(
             "SELECT id, version FROM studio_artifacts
              WHERE project = ?1 AND logical_key = ?2
              ORDER BY version DESC LIMIT 1",
-            params![resolved_project, key],
+            params![resolved_project, prepared.key],
             |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .optional()
@@ -314,7 +337,7 @@ pub fn publish(
         Some((prev_id, prev_ver)) => (prev_ver + 1, Some(prev_id)),
         None => (1, None),
     };
-    let parent_id = match input.parent_artifact_id {
+    let parent_id = match prepared.parent_artifact_id {
         Some(pid) => {
             let (parent, _) = require_workspace_artifact(&tx, resolved_project, pid)?;
             Some(parent.id)
@@ -331,18 +354,18 @@ pub fn publish(
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, 'ready', 'draft')",
         params![
             resolved_project,
-            key,
+            prepared.key,
             next_version,
-            title,
-            mime,
+            prepared.title,
+            prepared.mime,
             hash,
-            decoded_bytes.len() as i64,
-            blob_str,
-            input.work_id,
-            input.session_id,
-            input.run_id,
-            origin_kind,
-            origin_ref,
+            prepared.bytes.len() as i64,
+            blob_path,
+            prepared.work_id,
+            prepared.session_id,
+            prepared.run_id,
+            prepared.origin_kind,
+            prepared.origin_ref,
             parent_id
         ],
     )
@@ -351,6 +374,26 @@ pub fn publish(
     let artifact = read_artifact(&tx, id)?;
     tx.commit().map_err(err)?;
     Ok(artifact)
+}
+
+/// Publicación sobre una conexión ya tomada (pruebas y llamadas internas). Si la confirmación
+/// falla después de escribir el blob, lo retira cuando ninguna fila lo usa.
+#[cfg_attr(not(test), allow(dead_code))] // Variante sobre una conexión ya tomada; los comandos usan `*_shared` (H1).
+pub fn publish(
+    conn: &mut Connection,
+    data_root: &Path,
+    resolved_project: &str,
+    input: PublishArtifactInput,
+) -> CmdResult<StudioArtifact> {
+    let prepared = prepare_publish(input)?;
+    if let Some(pid) = prepared.parent_artifact_id {
+        require_workspace_artifact(conn, resolved_project, pid)?;
+    }
+    let (hash, blob_path) = store::write_verified(data_root, &prepared.bytes)?;
+    let blob_str = paths::to_string(&blob_path);
+    commit_publish(conn, resolved_project, &prepared, &hash, &blob_str).inspect_err(|_| {
+        let _ = store::remove_if_unreferenced(conn, data_root, &hash);
+    })
 }
 
 pub fn list(conn: &Connection, project: &str, logical_key: Option<&str>) -> CmdResult<Vec<StudioArtifact>> {
@@ -374,6 +417,7 @@ pub fn list(conn: &Connection, project: &str, logical_key: Option<&str>) -> CmdR
 
 /// Abre la preview aislada de un artefacto verificando workspace, existencia en disco, SHA-256
 /// y política de aislamiento (T25 + T26).
+#[cfg_attr(not(test), allow(dead_code))] // Variante sobre una conexión ya tomada; los comandos usan `*_shared` (H1).
 pub fn preview_artifact(
     conn: &Connection,
     data_root: &Path,
@@ -449,10 +493,8 @@ fn add_comment_full(
     origin_session_id: Option<i64>,
     capture_sha256: Option<&str>,
 ) -> CmdResult<ArtifactComment> {
+    check_comment_body(body)?;
     let body = body.trim();
-    if body.is_empty() || body.len() > MAX_COMMENT_BYTES {
-        return Err("el comentario es obligatorio (máx. 4000 caracteres)".into());
-    }
     validate_region(region_json)?;
     if let Some(project) = resolved_project {
         let _ = require_workspace_artifact(conn, project, artifact_id)?;
@@ -534,54 +576,61 @@ pub fn list_comments(
     Ok(rows)
 }
 
-/// Registra feedback de revisión (región + comentario + captura opcional en disco) y construye
-/// la referencia estable para enviar al agente conservando versión y origen (ST-03).
-pub fn send_feedback(
-    conn: &Connection,
-    data_root: &Path,
-    resolved_project: &str,
-    input: ArtifactFeedbackInput,
-) -> CmdResult<ArtifactReviewDispatch> {
-    let (artifact, blob_path) = require_workspace_artifact(conn, resolved_project, input.artifact_id)?;
-    // Verificar integridad antes de emitir referencia de revisión (T25).
-    let _ = store::read_verified(Path::new(&blob_path), &artifact.sha256, Some(data_root))?;
-    // Validar la región antes de escribir la captura en disco.
+fn check_comment_body(body: &str) -> CmdResult<()> {
+    let body = body.trim();
+    if body.is_empty() || body.len() > MAX_COMMENT_BYTES {
+        return Err("el comentario es obligatorio (máx. 4000 caracteres)".into());
+    }
+    Ok(())
+}
+
+/// Valida la región, el comentario y la captura del feedback antes de tocar SQLite o el disco.
+fn prepare_feedback(input: &ArtifactFeedbackInput) -> CmdResult<Option<Vec<u8>>> {
     validate_region(input.region_json.as_deref())?;
-
-    let capture_sha = if let Some(b64) = input.capture_png_base64.as_deref().filter(|s| !s.is_empty()) {
-        if b64.len() > MAX_ARTIFACT_BYTES.div_ceil(3) * 4 {
-            return Err("la captura adjunta supera los 10 MiB".into());
-        }
-        let png = STANDARD
-            .decode(b64)
-            .map_err(|_| "captura PNG base64 inválida")?;
-        let (detected, _) = crate::attachments::image_format(&png)
-            .ok_or("la captura adjunta debe ser una imagen válida")?;
-        if detected != "image/png" {
-            return Err("la captura de revisión debe ser PNG".into());
-        }
-        let (sha, _) = store::write_verified(data_root, &png)?;
-        Some(sha)
-    } else {
-        None
+    check_comment_body(&input.comment)?;
+    let Some(b64) = input.capture_png_base64.as_deref().filter(|s| !s.is_empty()) else {
+        return Ok(None);
     };
+    if b64.len() > MAX_ARTIFACT_BYTES.div_ceil(3) * 4 {
+        return Err("la captura adjunta supera los 10 MiB".into());
+    }
+    let png = STANDARD
+        .decode(b64)
+        .map_err(|_| "captura PNG base64 inválida")?;
+    let (detected, _) = crate::attachments::image_format(&png)
+        .ok_or("la captura adjunta debe ser una imagen válida")?;
+    if detected != "image/png" {
+        return Err("la captura de revisión debe ser PNG".into());
+    }
+    Ok(Some(png))
+}
 
-    let comment = add_comment_full(
+fn feedback_comment(
+    conn: &Connection,
+    resolved_project: &str,
+    artifact_id: i64,
+    input: &ArtifactFeedbackInput,
+    capture_sha: Option<&str>,
+) -> CmdResult<ArtifactComment> {
+    add_comment_full(
         conn,
         Some(resolved_project),
-        artifact.id,
+        artifact_id,
         input.region_json.as_deref(),
         &input.comment,
         input.author.as_deref().unwrap_or("user"),
         input.origin_session_id,
-        capture_sha.as_deref(),
-    )?;
-    let short_sha = &artifact.sha256[..12];
+        capture_sha,
+    )
+}
+
+fn review_dispatch(artifact: StudioArtifact, comment: ArtifactComment) -> ArtifactReviewDispatch {
+    let short_sha = artifact.sha256.get(..12).unwrap_or(&artifact.sha256);
     let stable_ref = format!(
         "studio:{}@v{}#{}",
         artifact.logical_key, artifact.version, short_sha
     );
-    Ok(ArtifactReviewDispatch {
+    ArtifactReviewDispatch {
         comment,
         artifact_id: artifact.id,
         logical_key: artifact.logical_key,
@@ -593,16 +642,114 @@ pub fn send_feedback(
         run_id: artifact.run_id,
         origin_kind: artifact.origin_kind,
         origin_ref: artifact.origin_ref,
+    }
+}
+
+/// Registra feedback de revisión (región + comentario + captura opcional en disco) y construye
+/// la referencia estable para enviar al agente conservando versión y origen (ST-03).
+#[cfg_attr(not(test), allow(dead_code))] // Variante sobre una conexión ya tomada; los comandos usan `*_shared` (H1).
+pub fn send_feedback(
+    conn: &Connection,
+    data_root: &Path,
+    resolved_project: &str,
+    input: ArtifactFeedbackInput,
+) -> CmdResult<ArtifactReviewDispatch> {
+    let (artifact, blob_path) = require_workspace_artifact(conn, resolved_project, input.artifact_id)?;
+    // Verificar integridad antes de emitir referencia de revisión (T25).
+    let _ = store::read_verified(Path::new(&blob_path), &artifact.sha256, Some(data_root))?;
+    // Toda la validación ocurre antes de escribir la captura: un rechazo no deja blobs.
+    let capture = prepare_feedback(&input)?;
+    let comment = match capture {
+        Some(png) => {
+            let (sha, _) = store::write_verified(data_root, &png)?;
+            feedback_comment(conn, resolved_project, artifact.id, &input, Some(&sha)).inspect_err(|_| {
+                let _ = store::remove_if_unreferenced(conn, data_root, &sha);
+            })?
+        }
+        None => feedback_comment(conn, resolved_project, artifact.id, &input, None)?,
+    };
+    Ok(review_dispatch(artifact, comment))
+}
+
+/// `studio_artifact_publish` sin retener `state.db` durante la E/S (H1/B-05): valida y decodifica
+/// sin lock, resuelve el proyecto y el padre con un lock corto, escribe el blob sin lock y confirma
+/// con otro lock corto que vuelve a validar el padre. Si la confirmación falla, no queda blob huérfano.
+pub fn publish_shared(
+    db: &Mutex<Connection>,
+    data_root: &Path,
+    input: PublishArtifactInput,
+    resolve: Resolve<'_>,
+) -> CmdResult<StudioArtifact> {
+    let raw_project = input.project.clone();
+    let prepared = prepare_publish(input)?;
+    let project = {
+        let conn = db.lock().map_err(err)?;
+        let project = resolve(&conn, &raw_project)?;
+        if let Some(pid) = prepared.parent_artifact_id {
+            require_workspace_artifact(&conn, &project, pid)?;
+        }
+        project
+    };
+    store::write_then_commit(db, data_root, &prepared.bytes, |conn, hash, path| {
+        commit_publish(conn, &project, &prepared, hash, path)
     })
+}
+
+/// `studio_artifact_preview`: lee la fila con un lock corto; la lectura, el hash y la preparación
+/// de la preview ocurren sin lock.
+pub fn preview_shared(
+    db: &Mutex<Connection>,
+    data_root: &Path,
+    project: &str,
+    artifact_id: i64,
+    interactive: bool,
+    resolve: Resolve<'_>,
+) -> CmdResult<StudioArtifactPreview> {
+    let (artifact, blob_path) = {
+        let conn = db.lock().map_err(err)?;
+        let project = resolve(&conn, project)?;
+        require_workspace_artifact(&conn, &project, artifact_id)?
+    };
+    let bytes = store::read_verified(Path::new(&blob_path), &artifact.sha256, Some(data_root))?;
+    let prepared = preview::prepare_preview(&artifact.mime, &bytes, interactive)?;
+    Ok(StudioArtifactPreview {
+        artifact,
+        preview: prepared,
+        verified_sha256: true,
+    })
+}
+
+/// `studio_artifact_send_feedback`: valida sin lock, lee la fila con un lock corto, verifica el blob y
+/// escribe la captura sin lock, y confirma el comentario con otro lock corto que vuelve a exigir el
+/// proyecto del artefacto.
+pub fn send_feedback_shared(
+    db: &Mutex<Connection>,
+    data_root: &Path,
+    input: ArtifactFeedbackInput,
+    resolve: Resolve<'_>,
+) -> CmdResult<ArtifactReviewDispatch> {
+    let capture = prepare_feedback(&input)?;
+    let (project, artifact, blob_path) = {
+        let conn = db.lock().map_err(err)?;
+        let project = resolve(&conn, &input.project)?;
+        let (artifact, blob_path) = require_workspace_artifact(&conn, &project, input.artifact_id)?;
+        (project, artifact, blob_path)
+    };
+    let _ = store::read_verified(Path::new(&blob_path), &artifact.sha256, Some(data_root))?;
+    let comment = match capture {
+        Some(png) => store::write_then_commit(db, data_root, &png, |conn, sha, _| {
+            feedback_comment(conn, &project, artifact.id, &input, Some(sha))
+        })?,
+        None => feedback_comment(&*db.lock().map_err(err)?, &project, artifact.id, &input, None)?,
+    };
+    Ok(review_dispatch(artifact, comment))
 }
 
 #[tauri::command]
 pub fn studio_artifact_publish(app: AppHandle, input: PublishArtifactInput) -> CmdResult<StudioArtifact> {
     let state = app.state::<AppState>();
     let data_root = app.path().app_data_dir().map_err(err)?;
-    let mut conn = state.db.lock().map_err(err)?;
-    let project = workspace::project_path(&conn, &input.project)?;
-    publish(&mut conn, &data_root, &project, input)
+    publish_shared(&state.db, &data_root, input, &workspace::project_path)
 }
 
 #[tauri::command]
@@ -622,9 +769,7 @@ pub fn studio_artifact_preview(
 ) -> CmdResult<StudioArtifactPreview> {
     let state = app.state::<AppState>();
     let data_root = app.path().app_data_dir().map_err(err)?;
-    let conn = state.db.lock().map_err(err)?;
-    let project = workspace::project_path(&conn, &project)?;
-    preview_artifact(&conn, &data_root, &project, artifact_id, interactive.unwrap_or(false))
+    preview_shared(&state.db, &data_root, &project, artifact_id, interactive.unwrap_or(false), &workspace::project_path)
 }
 
 #[tauri::command]
@@ -675,9 +820,7 @@ pub fn studio_artifact_send_feedback(
 ) -> CmdResult<ArtifactReviewDispatch> {
     let state = app.state::<AppState>();
     let data_root = app.path().app_data_dir().map_err(err)?;
-    let conn = state.db.lock().map_err(err)?;
-    let project = workspace::project_path(&conn, &input.project)?;
-    send_feedback(&conn, &data_root, &project, input)
+    send_feedback_shared(&state.db, &data_root, input, &workspace::project_path)
 }
 
 #[cfg(test)]
