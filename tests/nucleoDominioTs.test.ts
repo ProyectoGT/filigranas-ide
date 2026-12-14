@@ -98,3 +98,38 @@ test('guardia: promesas A → B → A y desmontaje no escriben estado obsoleto',
   const unmounted = guard.begin(); guard.cancel();
   assert.equal(unmounted.isCurrent(), false);
 });
+
+test('D5: slash exige comando exacto y no consume argumentos, comillas ni líneas extra', async () => {
+  for (const input of ['/mod', '/re', '/modelo "hola mundo"', '/modelo\ntexto', '/modelo   argumento', '/inexistente', '/']) {
+    let draft = input; let opened = 0; const sent: string[] = [];
+    const items = (q: string) => getSlashItems(q, { sessionId: 's', isStreaming: false, onOpenModelMenu: () => { opened++; }, onOpenPermMenu: () => {}, onStopStream: () => {}, onInsertPrompt: () => { opened++; }, onToggleFocus: () => {}, onToggleConsole: () => {} });
+    await dispatchComposerSend({ sessionId: 's', getDraft: () => draft, setDraft: (_, v) => { draft = v; }, getChips: () => [], setChips: () => {}, getSessionMeta: () => ({}), setSendError: () => {}, pendingSends: new Set(), getSlashItems: items, sendToBackend: async (_, text) => { sent.push(text); return { ok: true }; }, onToast: () => {} });
+    assert.equal(opened, 0, input);
+    assert.deepEqual(sent, [input]);
+  }
+});
+
+test('D12: espera de visión o creación no envía fichas sustituidas ni borra nuevas ediciones', async () => {
+  for (const phase of ['vision', 'ensure'] as const) {
+    let release!: () => void;
+    const wait = new Promise<void>((resolve) => { release = resolve; });
+    let draft = 'original'; let chips: any[] = [{ label: 'a', attachment: { kind: 'file', name: 'a.png', data: 'a' } }];
+    let calls = 0;
+    const sending = dispatchComposerSend({ sessionId: 's', getDraft: () => draft, setDraft: (_, v) => { draft = v; }, getChips: () => chips, setChips: (_, v) => { chips = v; }, getSessionMeta: () => ({}), setSendError: () => {}, pendingSends: new Set(), checkVision: phase === 'vision' ? async () => { await wait; return { ok: true }; } : undefined, ensureSession: phase === 'ensure' ? async () => { await wait; return 's'; } : undefined, sendToBackend: async () => { calls++; return { ok: true }; }, onToast: () => {} });
+    if (phase === 'vision') chips = [{ label: 'b', attachment: { kind: 'file', name: 'b.png', data: 'b' } }];
+    else draft = 'nuevo';
+    release(); await sending;
+    assert.equal(calls, 0, phase);
+    assert.equal(draft, phase === 'ensure' ? 'nuevo' : 'original');
+    assert.equal(chips[0].label, phase === 'vision' ? 'b' : 'a');
+  }
+});
+
+test('D13: un envío fallido no sobrescribe el siguiente borrador', async () => {
+  let release!: () => void;
+  const wait = new Promise<void>((resolve) => { release = resolve; });
+  let draft = 'original';
+  const sending = dispatchComposerSend({ sessionId: 's', getDraft: () => draft, setDraft: (_, v) => { draft = v; }, getChips: () => [], setChips: () => {}, getSessionMeta: () => ({}), setSendError: () => {}, pendingSends: new Set(), sendToBackend: async () => { await wait; return { ok: false }; }, onToast: () => {} });
+  draft = 'siguiente'; release(); await sending;
+  assert.equal(draft, 'siguiente');
+});
