@@ -133,3 +133,27 @@ test('D13: un envío fallido no sobrescribe el siguiente borrador', async () => 
   draft = 'siguiente'; release(); await sending;
   assert.equal(draft, 'siguiente');
 });
+
+test('D6: índices corruptos no borran ni reordenan bloques ajenos', () => {
+  const blocks = [{ kind: 'text' as const, text: 'antes\n' }, { kind: 'file' as const, name: 'a.png', data: 'x' }, { kind: 'text' as const, text: 'después' }];
+  for (const index of [NaN, Infinity, -1, 0.5, 99]) {
+    assert.deepEqual(moveBlock(blocks, index, 1), blocks);
+    assert.deepEqual(moveBlock(blocks, 1, index), blocks);
+    assert.deepEqual(removeBlock(blocks, index), blocks);
+    assert.deepEqual(insertBlockAtCaret(blocks, index, 1, { kind: 'text', text: 'X' }), blocks);
+  }
+  assert.deepEqual(removeBlock(blocks, 1), [{ kind: 'text', text: 'antes\ndespués' }]);
+  assert.deepEqual(blocks[0], { kind: 'text', text: 'antes\n' });
+});
+
+test('compositor: conserva orden texto, archivo, referencia y saltos al insertar y mover', () => {
+  const source: any[] = [{ kind: 'text', text: 'a\nb' }];
+  const image: any = { kind: 'file', name: 'a.png', data: 'bytes' };
+  const ref: any = { kind: 'ref', ref_kind: 'file', target: '/p/a.ts', label: 'a.ts' };
+  const inserted = insertBlockAtCaret(source, 0, 2, image);
+  assert.deepEqual(inserted, [{ kind: 'text', text: 'a\n' }, image, { kind: 'text', text: 'b' }]);
+  const withRef = insertBlockAtCaret(inserted, 2, 0, ref);
+  assert.deepEqual(withRef, [{ kind: 'text', text: 'a\n' }, image, ref, { kind: 'text', text: 'b' }]);
+  assert.deepEqual(moveBlock(withRef, 2, 1), [{ kind: 'text', text: 'a\n' }, ref, image, { kind: 'text', text: 'b' }]);
+  assert.deepEqual(source, [{ kind: 'text', text: 'a\nb' }]);
+});
