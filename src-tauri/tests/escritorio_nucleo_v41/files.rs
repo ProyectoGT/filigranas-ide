@@ -68,6 +68,10 @@ fn session_roots_are_scoped_and_unknown_sessions_fail_closed() {
     assert_eq!(root_for(&state, Some(1)).unwrap(), dir.join("wt"), "la sesión aislada delimita su propia raíz");
     assert_eq!(root_for(&state, Some(2)).unwrap_err(), "la sesión no tiene rama propia");
     assert_eq!(root_for(&state, Some(99)).unwrap_err(), "la sesión no existe");
+
+    // Windows no permite borrar archivos abiertos: la base y el cerrojo viven
+    // dentro de `dir`, así que el estado cae antes de limpiar.
+    drop(state);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 

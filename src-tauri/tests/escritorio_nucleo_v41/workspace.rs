@@ -51,6 +51,7 @@ fn project_path_rejects_escapes_depth_and_unlisted_candidates() {
     assert!(bad(&paths::to_string(&root.join("wt/inside"))), "dentro de un worktree enlazado");
     assert!(bad(&paths::to_string(&root.join("a/b/c/deep"))), "más profundo que el descubrimiento");
 
+    drop(conn);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -94,6 +95,7 @@ fn archiving_hides_without_destroying_work_and_preserves_identity() {
     assert!(!third.projects[0].archived);
     assert_eq!(third.projects[0].project_id, identity);
 
+    drop(conn);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -128,6 +130,7 @@ fn manual_grouping_survives_reloads_and_discovery_autogrouping() {
         .unwrap();
     assert_eq!(categories, 1, "la autogrupación no duplica la categoría");
 
+    drop(conn);
     std::fs::remove_dir_all(&root).unwrap();
 }
 
@@ -170,6 +173,7 @@ fn sibling_projects_keep_separate_metadata_without_cross_leaks() {
     assert!(is_discovered_project(&root, &beta));
     assert!(!is_discovered_project(&root, &root.join("noexiste")));
 
+    drop(conn);
     std::fs::remove_dir_all(&root).unwrap();
 }
 

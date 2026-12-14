@@ -102,6 +102,9 @@ fn install_gate_reports_blockers_and_rejects_executions_while_installing() {
     drop(guard);
     assert!(operation.enter().is_ok());
 
+    // Windows no permite borrar archivos abiertos: la base y el cerrojo viven
+    // dentro de `dir`, así que el estado cae antes de limpiar.
+    drop(state);
     std::fs::remove_dir_all(&dir).unwrap();
 }
 
