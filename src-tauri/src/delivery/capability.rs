@@ -47,14 +47,8 @@ fn evaluate_github_ci(call: &Invocation) -> Outcome {
     };
     match diag {
         Ok(diag) => {
-            if let Some(expected_sha) = call.head_sha.filter(|s| !s.is_empty()) {
-                if diag.head_sha != expected_sha {
-                    return Outcome::Failed(format!(
-                        "github_ci_stale_sha: la referencia está en {} y se pidió {}",
-                        &diag.head_sha[..diag.head_sha.len().min(7)],
-                        &expected_sha[..expected_sha.len().min(7)]
-                    ));
-                }
+            if let Some(stale) = stale_sha(&diag.head_sha, call.head_sha) {
+                return Outcome::Failed(stale);
             }
             let payload = serde_json::to_value(&diag).unwrap_or_else(|_| json!({}));
             match diag.overall_state.as_str() {
@@ -65,6 +59,17 @@ fn evaluate_github_ci(call: &Invocation) -> Outcome {
         }
         Err(e) => Outcome::Uncertain(e),
     }
+}
+
+/// Correlación por SHA: el diagnóstico debe corresponder exactamente al commit pedido.
+fn stale_sha(observed: &str, expected: Option<&str>) -> Option<String> {
+    let expected = expected.filter(|s| !s.is_empty())?;
+    let short = |sha: &str| sha.chars().take(7).collect::<String>();
+    (!observed.eq_ignore_ascii_case(expected)).then(|| format!(
+        "github_ci_stale_sha: la referencia está en {} y se pidió {}",
+        short(observed),
+        short(expected)
+    ))
 }
 
 impl ExternalCapability for GithubCapability {
@@ -208,6 +213,10 @@ impl ExternalCapability for GithubCapability {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../../tests/delivery_ci_integrations/capability.rs"]
+mod v41_tests;
 
 #[cfg(test)]
 mod tests {
