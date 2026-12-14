@@ -95,8 +95,8 @@ export function Workspace(p: { app: App; compact: boolean }) {
     if (!nav || nav.kind !== 'session') return;
     void a.openSession(nav.sessionId, nav.projectId);
   };
-  // RF-08: paneles de chat sobre sesiones canónicas. El panel activo es la conversación completa
-  // (cabecera, Contexto, Hilos y compositor siguen siendo los de siempre); los demás son vistas de su sesión.
+  // RF-08: paneles de chat sobre sesiones canónicas. En modo split cada panel monta su propia vista
+  // interactiva con historial, stream, permisos, saltos a Hilos y compositor atado a su sesión canónica.
   const splits = createChatSplits({
     project: () => a.projectId(),
     sessions: () => (a.w.sessions ?? []).filter(s => s.projectId === a.projectId()).map(s => s.id),
@@ -269,11 +269,13 @@ export function Workspace(p: { app: App; compact: boolean }) {
       </Show>
       <div class="ws-main">
         <Show when={splits.multi()} fallback={reading()}>
-          <SplitView app={a} splits={splits} ops={paneOps} reading={reading} />
+          <SplitView app={a} splits={splits} ops={paneOps} onBrain={brain} onOpenHilo={openHiloSession} />
         </Show>
         <Show when={ctx() && !p.compact}><Context app={a} /></Show>
       </div>
-      <div class="dock"><Composer app={a} compact={p.compact} /></div>
+      <Show when={!splits.multi()}>
+        <div class="dock"><Composer app={a} compact={p.compact} /></div>
+      </Show>
     </section>
   );
 }
@@ -296,7 +298,7 @@ function SplitTools(p: { ops: PaneOps; paneKey: string; closable?: boolean }) {
   );
 }
 
-function SplitView(p: { app: App; splits: ChatSplits; ops: PaneOps; reading: () => any }) {
+function SplitView(p: { app: App; splits: ChatSplits; ops: PaneOps; onBrain: (id: string) => void; onOpenHilo: (sid: string) => void }) {
   // Nodos por clave: redimensionar o enfocar no vuelve a montar las conversaciones.
   const nodes = createMemo(() => {
     const m = new Map<string, ChatNode>();
@@ -366,8 +368,8 @@ function SplitView(p: { app: App; splits: ChatSplits; ops: PaneOps; reading: () 
           <span class="grow" />
           <SplitTools ops={p.ops} paneKey={q.k} closable />
         </div>
-        <Show when={active()} fallback={<Show keyed when={sid()} fallback={<div class="reading cs-empty"><p>Elige una conversación para este panel.</p></div>}>{s => <PassiveReader app={p.app} sid={s} />}</Show>}>
-          {p.reading()}
+        <Show keyed when={sid()} fallback={<div class="reading cs-empty"><p>Elige una conversación para este panel.</p></div>}>
+          {s => <PaneChat app={p.app} sid={s} onBrain={p.onBrain} onOpenHilo={p.onOpenHilo} />}
         </Show>
       </div>
     );
@@ -376,23 +378,57 @@ function SplitView(p: { app: App; splits: ChatSplits; ops: PaneOps; reading: () 
   return <div class="cs-root" data-panes={p.splits.panes().length}><Show keyed when={rootKey()}>{k => <NodeView k={k} />}</Show></div>;
 }
 
-/** Vista de lectura de una sesión canónica en otro panel: mismo historial y mismo stream que la principal. */
-function PassiveReader(p: { app: App; sid: string }) {
+/** Vista interactiva de una sesión canónica en split: historial, stream, permisos, Hilos y compositor propio. */
+function PaneChat(p: { app: App; sid: string; onBrain: (id: string) => void; onOpenHilo: (sid: string) => void }) {
   const a = p.app;
   let box: HTMLDivElement | undefined;
   const [loaded, setLoaded] = createSignal<Message[] | null>(null);
   const list = () => a.msgs[p.sid] ?? loaded() ?? [];
-  onMount(() => { if (!a.msgs[p.sid]) a.api.messages(p.sid).then(setLoaded, () => setLoaded([])); });
-  createEffect(on(() => [list().length, a.streams[p.sid]?.text], () => queueMicrotask(() => { if (box) box.scrollTop = box.scrollHeight; })));
+  const session = () => a.w.sessions.find(s => s.id === p.sid);
+  const children = () => a.children(p.sid);
+  onMount(() => {
+    if (!a.msgs[p.sid]) void a.api.messages(p.sid).then(setLoaded, () => setLoaded([]));
+    queueMicrotask(() => {
+      if (!box?.isConnected) return;
+      const saved = a.real ? appState.scrollBySession[p.sid] : undefined;
+      box.scrollTop = saved !== undefined && saved >= 0 ? saved : box.scrollHeight;
+    });
+  });
+  createEffect(on(() => [list().length, a.streams[p.sid]?.text], () => queueMicrotask(() => {
+    if (!box) return;
+    const near = box.scrollHeight - box.scrollTop - box.clientHeight < 280;
+    if (near) box.scrollTop = box.scrollHeight;
+  })));
   return (
-    <div class="reading cs-passive" data-passive-session={p.sid}>
-      <div class="scroll" ref={box}>
-        <div class="column">
-          <Show when={list().length || a.streams[p.sid]} fallback={<div class="empty-state"><span>Conversación en blanco</span></div>}>
-            <For each={list()}>{m => <MessageView m={m} onPermission={(x, sc) => a.respond(m.id, x, sc)} sessionScope={a.real} thread={m.thread ? a.w.sessions.find(t => t.id === m.thread!.id) : undefined} onThread={id => a.openSession(id)} />}</For>
+    <div class="cs-chat" data-pane-session={p.sid}>
+      <div class="reading cs-pane-reading">
+        <div class="scroll" ref={box} onScroll={() => { if (a.real && box) appActions.setScrollPosition(p.sid, box.scrollHeight - box.scrollTop - box.clientHeight < 40 ? -1 : box.scrollTop); }}>
+          <div class="column">
+            <Show when={session()}>{s => (
+              <div class="session-head cs-pane-head">
+                <h1>{s().title}</h1>
+                <p>{a.project()?.name} · {list().length} mensajes<Show when={children().length}> · {children().length} hilos</Show></p>
+                <Show when={children().length}>
+                  <div class="chips" data-hilos-strip="true" style={{ 'margin-top': '6px' }}>
+                    <For each={children()}>{ch => (
+                      <button class="chip-soft" data-hilo-chip={ch.id} onClick={() => p.onOpenHilo(ch.id)}>
+                        Hilo: {ch.title}
+                      </button>
+                    )}</For>
+                  </div>
+                </Show>
+              </div>
+            )}</Show>
+            <Show when={!list().length && !a.streams[p.sid]}>
+              <div class="empty-state"><span>Conversación en blanco</span></div>
+            </Show>
+            <For each={list()}>{m => <MessageView m={m} onPermission={(x, sc) => a.respond(m.id, x, sc)} sessionScope={a.real} onBrain={p.onBrain} thread={m.thread ? a.w.sessions.find(t => t.id === m.thread!.id) : undefined} onThread={id => p.onOpenHilo(id)} />}</For>
             <Show when={a.streams[p.sid]}>{s => <MessageView m={s()} streaming onPermission={() => {}} />}</Show>
-          </Show>
+          </div>
         </div>
+      </div>
+      <div class="cs-dock">
+        <Composer app={a} sessionId={p.sid} compact />
       </div>
     </div>
   );

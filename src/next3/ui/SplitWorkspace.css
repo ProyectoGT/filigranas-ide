@@ -32,11 +32,18 @@
 .cs-pane { flex-direction: column; border: 1px solid var(--line); border-radius: 8px; overflow: hidden; background: var(--paper); }
 .cs-pane.active { border-color: var(--ink3); }
 .cs-pane > .reading { flex: 1; }
+.cs-chat { flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
+.cs-pane-reading { flex: 1; min-height: 0; }
+.cs-pane-reading .column { padding-top: 8px; }
+.cs-pane-head { padding-bottom: 8px; }
+.cs-pane-head h1 { font-size: 16px; }
+.cs-dock { flex: none; padding: 6px 8px 8px; border-top: 1px solid var(--line); background: var(--paper); }
+.cs-dock .composer { max-width: none; margin: 0; }
+.cs-dock .suggest { max-width: 100%; }
 .cs-bar { flex: none; display: flex; align-items: center; gap: 4px; height: 30px; padding: 0 4px 0 6px; border-bottom: 1px solid var(--line); }
 .cs-pane:not(.active) .cs-bar { color: var(--ink3); }
 .cs-pick { min-width: 0; max-width: 70%; height: 24px; padding: 0 4px; border: 0; border-radius: 6px; background: transparent; color: inherit; font: 500 12px/1 'Geist', sans-serif; text-overflow: ellipsis; }
 .cs-pick:hover { background: var(--tint); }
-.cs-passive .column { padding-top: 8px; }
 .cs-empty { display: grid; place-items: center; color: var(--ink3); font-size: 12.5px; }
 
 /* UX-39: divisor arrastrable entre la conversación y la herramienta (sin modo ampliado). */
