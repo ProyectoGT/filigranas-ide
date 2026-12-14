@@ -113,12 +113,14 @@ pub fn runtime_origins(conn: &Connection, session: &QaSession) -> CmdResult<Vec<
 
 /// Explicit UI decision for a single public HTTPS origin, read-only and lease-bound.
 #[tauri::command]
-pub fn qa_public_origin_grant(app:AppHandle,session_id:i64,actor_id:String) -> CmdResult<()> {
+pub fn qa_public_origin_grant(app:AppHandle,session_id:i64,actor_id:String,project:Option<String>) -> CmdResult<()> {
     let state=app.state::<AppState>();let conn=state.db.lock().map_err(err)?;
+    require_project(&conn,session_id,project.as_deref())?;
     grant_public_origin(&conn,session_id,&actor_id)
 }
 
 pub fn grant_public_origin(conn:&Connection,session_id:i64,actor:&str) -> CmdResult<()> {
+    bounded(actor, MAX_ACTOR_BYTES, "actorId")?;
     let s=read_session(conn,session_id)?;
     if actor.trim().is_empty() || s.allowlist.len()!=1 || s.lease_holder!="agent" || s.status!="running" {
         return Err("qa_https_grant_invalid_session".into());
@@ -183,6 +185,39 @@ pub struct QaMutationGrant {
     pub expires_at: i64,
 }
 
+/// Límites de entrada (CA-08): todo lo que se persiste o se compara tiene tamaño acotado.
+const MAX_URL_BYTES: usize = 8192;
+const MAX_ORIGINS: usize = 16;
+const MAX_KEY_BYTES: usize = 256;
+const MAX_ACTOR_BYTES: usize = 128;
+const MAX_KIND_BYTES: usize = 64;
+const MAX_TARGET_BYTES: usize = 2048;
+const MAX_SUMMARY_BYTES: usize = 1000;
+const MAX_PARAMS_BYTES: usize = 64 * 1024;
+
+/// Campo identificador acotado y sin caracteres de control.
+fn bounded(value: &str, max: usize, field: &str) -> CmdResult<()> {
+    if value.len() > max || value.chars().any(char::is_control) {
+        return Err(format!("qa_input_invalid: {field} supera {max} bytes o contiene caracteres de control"));
+    }
+    Ok(())
+}
+
+/// Con `project` (ya resuelto), la sesión QA debe pertenecer a ese proyecto (CA-04).
+pub fn session_in_project(conn: &Connection, session_id: i64, project: Option<&str>) -> CmdResult<QaSession> {
+    let session = read_session(conn, session_id)?;
+    if project.is_some_and(|p| p != session.project) {
+        return Err("qa_project_mismatch: la sesión QA pertenece a otro proyecto".into());
+    }
+    Ok(session)
+}
+
+/// `project` es opcional para no romper el contrato IPC vigente; si llega, se resuelve y se exige.
+fn require_project(conn: &Connection, session_id: i64, project: Option<&str>) -> CmdResult<()> {
+    let resolved = project.map(|p| workspace::project_path(conn, p)).transpose()?;
+    session_in_project(conn, session_id, resolved.as_deref()).map(|_| ())
+}
+
 fn sha256_hex(input: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(input.as_bytes());
@@ -212,6 +247,11 @@ pub fn grant_mutation_approval(
             "qa_mutation_binding_required: actorId, actionKind, targetSelector y resumen son obligatorios"
                 .into(),
         );
+    }
+    bounded(actor, MAX_ACTOR_BYTES, "actorId")?;
+    bounded(kind, MAX_KIND_BYTES, "actionKind")?;
+    if target.len() > MAX_TARGET_BYTES || summary.len() > MAX_SUMMARY_BYTES || params_json.len() > MAX_PARAMS_BYTES {
+        return Err("qa_input_invalid: targetSelector, resumen o parámetros superan su límite".into());
     }
     let session = read_session(conn, session_id)?;
     let origin = validate_target_url(target_url, &session.allowlist)?;
@@ -244,6 +284,9 @@ pub fn grant_mutation_approval(
 }
 
 fn normalize_origin(raw: &str) -> CmdResult<String> {
+    if raw.len() > MAX_URL_BYTES {
+        return Err("qa_input_invalid: la URL supera 8 KiB".into());
+    }
     let url = Url::parse(raw.trim()).map_err(|_| "URL de origen no válida")?;
     if !matches!(url.scheme(), "http" | "https") {
         return Err("solo se permiten orígenes http o https".into());
@@ -264,21 +307,24 @@ fn check_host_not_metadata_or_ssrf(host: &str) -> CmdResult<()> {
     if let Ok(ip) = lower.parse::<IpAddr>() {
         match ip {
             IpAddr::V4(v4) => {
-                let oct = v4.octets();
-                // 169.254.0.0/16 (link-local / cloud metadata) y 0.0.0.0/8.
-                if (oct[0] == 169 && oct[1] == 254) || oct[0] == 0 {
-                    return Err("qa_ssrf_blocked: dirección IP link-local o reservada bloqueada".into());
+                if blocked_v4(v4.octets()) {
+                    return Err("qa_ssrf_blocked: dirección IP link-local, de metadatos o reservada bloqueada".into());
                 }
             }
             IpAddr::V6(v6) => {
-                if let Some(mapped_v4) = v6.to_ipv4_mapped() {
-                    let oct = mapped_v4.octets();
-                    if (oct[0] == 169 && oct[1] == 254) || oct[0] == 0 {
-                        return Err("qa_ssrf_blocked: dirección IPv4-mapeada link-local o reservada bloqueada".into());
-                    }
-                }
                 let seg = v6.segments();
-                // fe80::/10 (link-local), fc00::/7 (ULA), :: (unspecified).
+                // IPv4 embebida: mapeada (::ffff:a.b.c.d), compatible (::a.b.c.d) y NAT64 (64:ff9b::/96).
+                let nat64 = seg[..6] == [0x64, 0xff9b, 0, 0, 0, 0];
+                let embedded = if nat64 {
+                    let o = v6.octets();
+                    Some([o[12], o[13], o[14], o[15]])
+                } else {
+                    v6.to_ipv4().map(|v4| v4.octets())
+                };
+                if embedded.is_some_and(|oct| !v6.is_loopback() && blocked_v4(oct)) {
+                    return Err("qa_ssrf_blocked: dirección IPv4 embebida en IPv6 link-local, de metadatos o reservada bloqueada".into());
+                }
+                // fe80::/10 (link-local), fc00::/7 (ULA, incluye fd00:ec2::254), :: (unspecified).
                 if (seg[0] & 0xffc0) == 0xfe80 || (seg[0] & 0xfe00) == 0xfc00 || v6.is_unspecified() {
                     return Err("qa_ssrf_blocked: dirección IPv6 link-local o reservada bloqueada".into());
                 }
@@ -286,6 +332,11 @@ fn check_host_not_metadata_or_ssrf(host: &str) -> CmdResult<()> {
         }
     }
     Ok(())
+}
+
+/// 169.254.0.0/16 (link-local y metadatos AWS/GCP/Azure), 0.0.0.0/8 y 100.100.100.200 (metadatos Alibaba).
+fn blocked_v4(oct: [u8; 4]) -> bool {
+    (oct[0] == 169 && oct[1] == 254) || oct[0] == 0 || oct == [100, 100, 100, 200]
 }
 
 /// Valida que una URL cumpla allowlist explícita, esquema seguro y protección anti-SSRF (QA-06).
@@ -338,6 +389,11 @@ pub fn open_session(
     if ws.is_empty() || page.is_empty() {
         return Err("workspaceId y pageKey son obligatorios".into());
     }
+    bounded(ws, MAX_KEY_BYTES, "workspaceId")?;
+    bounded(page, MAX_KEY_BYTES, "pageKey")?;
+    if origins.len() > MAX_ORIGINS {
+        return Err(format!("qa_input_invalid: se admiten hasta {MAX_ORIGINS} orígenes"));
+    }
     let mut normalized = Vec::with_capacity(origins.len());
     for o in origins {
         let norm = normalize_origin(o)?;
@@ -374,7 +430,10 @@ pub fn control_session(conn: &Connection, id: i64, action: &str) -> CmdResult<Qa
         "stop" => ("none", "stopped"),
         _ => return Err("acción de control QA no válida".into()),
     };
-    let updated = conn
+    // El cambio propio y la invalidación de las sesiones competidoras se confirman juntos (CA-04):
+    // si la segunda falla, el usuario no cree tener el control mientras otra sesión conserva su lease.
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    let updated = tx
         .execute(
             "UPDATE qa_sessions SET lease_holder = ?2, status = ?3, lease_generation = lease_generation + 1, updated_at = unixepoch() WHERE id = ?1",
             params![id, holder, status],
@@ -383,15 +442,17 @@ pub fn control_session(conn: &Connection, id: i64, action: &str) -> CmdResult<Qa
     if updated != 1 {
         return Err("sesión QA no encontrada".into());
     }
-    let session = read_session(conn, id)?;
+    let session = read_session(&tx, id)?;
     if action == "take_control" {
         // Tomar control sobre la vista invalida generaciones de sesiones competidoras sobre el mismo WebView/proyecto.
-        let _ = conn.execute(
+        tx.execute(
             "UPDATE qa_sessions SET lease_generation = lease_generation + 1, updated_at = unixepoch()
              WHERE project = ?1 AND id != ?2",
             params![session.project, id],
-        );
+        )
+        .map_err(err)?;
     }
+    tx.commit().map_err(err)?;
     Ok(session)
 }
 
@@ -489,9 +550,11 @@ pub fn qa_mutation_grant(
     params_json: String,
     action_summary: String,
     ttl_secs: Option<i64>,
+    project: Option<String>,
 ) -> CmdResult<QaMutationGrant> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
+    require_project(&conn, session_id, project.as_deref())?;
     grant_mutation_approval(
         &conn,
         session_id,
@@ -520,16 +583,18 @@ pub fn qa_session_open(
 }
 
 #[tauri::command]
-pub fn qa_session_control(app: AppHandle, id: i64, action: String) -> CmdResult<QaSession> {
+pub fn qa_session_control(app: AppHandle, id: i64, action: String, project: Option<String>) -> CmdResult<QaSession> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
+    require_project(&conn, id, project.as_deref())?;
     control_session(&conn, id, &action)
 }
 
 #[tauri::command]
-pub fn qa_authorize_action(app: AppHandle, check: QaActionCheck) -> CmdResult<String> {
+pub fn qa_authorize_action(app: AppHandle, check: QaActionCheck, project: Option<String>) -> CmdResult<String> {
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
+    require_project(&conn, check.session_id, project.as_deref())?;
     authorize_agent_action(&conn, &check)
 }
 
@@ -862,3 +927,7 @@ mod tests {
         assert!(captcha_err.starts_with("qa_auth_gate_blocked:"), "{captcha_err}");
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/studio_delegate_qa_h1/qa_policy.rs"]
+mod h1_audit;
