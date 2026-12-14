@@ -170,3 +170,18 @@ test('D7b: historial solapado no duplica un ID anterior al solape', () => {
   const a = { id: 'a', type: 'agentMessage' }; const b = { id: 'b', type: 'agentMessage' };
   assert.deepEqual(mergeLateHistory([a, b], [b, a], () => '').map((x) => x.id), ['a', 'b']);
 });
+
+test('D8: ingeniería no acepta ni anuncia evidencia contradictoria o ausente', () => {
+  for (const bad of [{ ...gate, candidateSha: '' }, { ...gate, worktreeState: 'unknown' }, { ...gate, blockingReasons: ['pendiente'] }, { ...gate, counters: { ...gate.counters, failed: 1 } }]) {
+    assert.equal(canAcceptCandidate(bad, false, '').allowed, false);
+  }
+  const snap: any = { workspace: { mode: 'engineering', riskProfile: 'standard' }, activeRevision: { revisionNo: 1, status: 'draft' }, revisions: [], decisions: [], counters: {} };
+  assert.doesNotMatch(summarizeEngineeringSnapshot(snap).baselineLabel, /aprobada/);
+  assert.match(answerEngineeringQuery('deliverable', snap, gate), /no entregable/i);
+});
+
+test('D8b: una revisión draft no equivale a baseline aprobado', () => {
+  const snap: any = { workspace: { mode: 'engineering', riskProfile: 'standard' }, activeRevision: { revisionNo: 1, status: 'draft' }, revisions: [], decisions: [], counters: {} };
+  assert.doesNotMatch(summarizeEngineeringSnapshot(snap).baselineLabel, /aprobada/);
+  assert.match(answerEngineeringQuery('deliverable', snap, gate), /no entregable/i);
+});
