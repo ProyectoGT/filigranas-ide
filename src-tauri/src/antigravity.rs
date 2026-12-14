@@ -84,6 +84,22 @@ pub fn permits(cwd: &Path, tool: &serde_json::Value, read_only: bool) -> bool {
     }
 }
 
+/// H1 / B-05: rutas registradas (proyectos y worktrees), ya canónicas. SQLite solo
+/// se consulta bajo el mutex; la resolución en disco ocurre después de soltarlo.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn registered_roots(
+    db: &std::sync::Mutex<rusqlite::Connection>,
+    canonical: impl Fn(&Path) -> std::io::Result<PathBuf>,
+) -> CmdResult<Vec<PathBuf>> {
+    let raw = {
+        let conn = db.lock().map_err(err)?;
+        let mut query = conn.prepare("SELECT path FROM projects UNION SELECT worktree FROM sessions WHERE worktree IS NOT NULL").map_err(err)?;
+        let rows = query.query_map([], |row| row.get::<_, String>(0)).map_err(err)?;
+        rows.collect::<rusqlite::Result<Vec<String>>>().map_err(err)?
+    };
+    Ok(raw.into_iter().filter_map(|p| canonical(Path::new(&p)).ok()).collect())
+}
+
 #[cfg(target_os = "macos")]
 fn policy_path(path: &Path) -> CmdResult<String> {
     // Seatbelt matches resolved filesystem paths. /var and /tmp aliases must
@@ -126,14 +142,11 @@ pub fn command(app: &tauri::AppHandle, session: &db::Session, root: &Path) -> Cm
     let common = crate::git::git(&cwd, &["rev-parse", "--path-format=absolute", "--git-common-dir"]).ok()
         .map(|bytes| PathBuf::from(String::from_utf8_lossy(&bytes).trim()));
     let mut policy = protected_policy(root,&git.into_iter().chain(common.clone()).collect::<Vec<_>>(),&cwd,reader(session))?;
-    let state = app.state::<crate::AppState>();
-    let conn = state.db.lock().map_err(err)?;
-    let mut query = conn.prepare("SELECT path FROM projects UNION SELECT worktree FROM sessions WHERE worktree IS NOT NULL").map_err(err)?;
-    for path in query.query_map([], |row| row.get::<_,String>(0)).map_err(err)? {
-        let path = PathBuf::from(path.map_err(err)?);
-        let Ok(path) = crate::paths::canonical(&path) else { continue };
+    let registered = registered_roots(&app.state::<crate::AppState>().db, crate::paths::canonical)?;
+    let project = crate::paths::canonical(Path::new(&session.project)).ok();
+    for path in registered {
         if path == cwd || cwd.starts_with(&path) { continue; }
-        if crate::paths::canonical(Path::new(&session.project)).ok().as_ref() == Some(&path) {
+        if project.as_ref() == Some(&path) {
             policy.push_str(&format!("(deny file-write* (subpath {}))",quoted(&path)?));
             if let Some(common) = &common {
                 policy.push_str(&format!("(deny file-read* (require-all (subpath {}) (require-not (subpath {}))))",quoted(&path)?,quoted(common)?));
@@ -162,15 +175,22 @@ fn studio_policy(root: &Path, scratch: &Path, registered: &[PathBuf]) -> CmdResu
 #[cfg(target_os = "macos")]
 pub fn structured(app: &tauri::AppHandle, scratch: &Path, instructions: &str, prompt: &str, schema: &serde_json::Value, seconds: u64) -> CmdResult<String> {
     let root = app.path().app_data_dir().map_err(err)?.join("antigravity").join("studio");
-    let registered: Vec<PathBuf> = {
-        let state = app.state::<crate::AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        let mut query = conn.prepare("SELECT path FROM projects UNION SELECT worktree FROM sessions WHERE worktree IS NOT NULL").map_err(err)?;
-        let paths = query.query_map([], |row| row.get::<_, String>(0)).map_err(err)?
-            .filter_map(Result::ok).filter_map(|p| crate::paths::canonical(Path::new(&p)).ok()).collect();
-        paths
-    };
+    let registered = registered_roots(&app.state::<crate::AppState>().db, crate::paths::canonical)?;
     studio_turn(&root, scratch, &registered, &studio_prompt(instructions, prompt, schema), schema, seconds)
+}
+
+/// RF-04: tope de la respuesta de Studio retenida en memoria (texto final, no razonamiento).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const MAX_STUDIO_REPLY: usize = 2 * 1024 * 1024;
+
+/// Cuenta los bytes recibidos y admite el fragmento solo dentro del tope. Superado
+/// una vez, la respuesta queda marcada y no se retiene nada más.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn admit_chunk(received: &std::sync::atomic::AtomicUsize, len: usize, limit: usize) -> bool {
+    use std::sync::atomic::Ordering;
+    let before = received.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| Some(n.saturating_add(len)))
+        .unwrap_or(usize::MAX);
+    before <= limit && len <= limit - before
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -193,9 +213,13 @@ fn studio_turn(root: &Path, scratch: &Path, registered: &[PathBuf], prompt: &str
     let mut child = crate::cli::ChildProcess(command.current_dir(scratch).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
         .spawn().map_err(|_| "No se pudo iniciar Antigravity. Comprueba que la CLI está instalada.")?);
     let (tx, rx) = std::sync::mpsc::channel::<String>();
+    let received = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counted = received.clone();
     let rpc = crate::rpc::Rpc::start_with(child.stdout.take().ok_or("sin salida")?, child.stdin.take().ok_or("sin entrada")?, move |rpc, msg| match msg {
         crate::rpc::Incoming::Notification { params, .. } if params.pointer("/update/sessionUpdate") == Some(&json!("agent_message_chunk")) => {
-            if let Some(text) = params.pointer("/update/content/text").and_then(serde_json::Value::as_str) { let _ = tx.send(text.to_string()); }
+            if let Some(text) = params.pointer("/update/content/text").and_then(serde_json::Value::as_str) {
+                if admit_chunk(&counted, text.len(), MAX_STUDIO_REPLY) { let _ = tx.send(text.to_string()); }
+            }
         }
         // Studio only needs text: every tool permission is refused.
         crate::rpc::Incoming::Request { id, .. } => { let _ = rpc.respond(id, json!({ "outcome": { "outcome": "cancelled" } })); }
@@ -214,6 +238,9 @@ fn studio_turn(root: &Path, scratch: &Path, registered: &[PathBuf], prompt: &str
     let text: String = rx.try_iter().collect();
     if done["stopReason"] != "end_turn" {
         return Err(quota(format!("turno terminado con {}", done["stopReason"])));
+    }
+    if received.load(std::sync::atomic::Ordering::SeqCst) > MAX_STUDIO_REPLY {
+        return Err("La respuesta de Antigravity supera el tamaño permitido.".into());
     }
     structured_result(&text, schema)
 }
@@ -246,6 +273,10 @@ pub fn structured(_app: &tauri::AppHandle, _scratch: &Path, _instructions: &str,
 pub fn command(_app: &tauri::AppHandle, _session: &db::Session, _root: &Path) -> CmdResult<Command> {
     Err("Antigravity requiere validar el aislamiento nativo de esta plataforma antes de habilitar su ejecución".into())
 }
+
+#[cfg(test)]
+#[path = "../tests/runtime_providers_h1/antigravity.rs"]
+mod runtime_providers_h1;
 
 #[cfg(test)]
 mod tests {
