@@ -600,3 +600,8 @@ mod tests {
         assert_eq!(items.len(), 5, "las rondas de otro hilo no se mezclan");
     }
 }
+
+/// CA-04 / CA-08: frontera de proyecto del chat.
+#[cfg(test)]
+#[path = "../tests/remote_ci_delivery_auto/chat.rs"]
+mod remote_ci_delivery_auto;
