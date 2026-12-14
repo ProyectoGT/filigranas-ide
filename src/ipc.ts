@@ -206,10 +206,10 @@ export const studioArtifacts = {
     invoke<StudioArtifactPreview>('studio_artifact_preview', { project, artifactId, interactive }),
   review: (project: string, artifactId: number, reviewState: 'draft' | 'approved' | 'changes_requested' | 'discarded', note: string | null = null) =>
     invoke<StudioArtifact>('studio_artifact_review', { project, artifactId, reviewState, note }),
-  addComment: (artifactId: number, body: string, regionJson: string | null = null) =>
-    invoke<StudioArtifactComment>('studio_artifact_comment_add', { artifactId, regionJson, body }),
-  listComments: (artifactId: number) =>
-    invoke<StudioArtifactComment[]>('studio_artifact_comment_list', { artifactId }),
+  addComment: (artifactId: number, body: string, regionJson: string | null = null, project: string | null = null) =>
+    invoke<StudioArtifactComment>('studio_artifact_comment_add', { project, artifactId, regionJson, body }),
+  listComments: (artifactId: number, project: string | null = null) =>
+    invoke<StudioArtifactComment[]>('studio_artifact_comment_list', { project, artifactId }),
   sendFeedback: (input: {
     project: string;
     artifactId: number;
