@@ -202,3 +202,90 @@ test('D9b: Jev toma el manifiesto más reciente y rechaza costes inválidos por 
 test('D9c: la proyección directa de Pulso tampoco mezcla propietarios', () => {
   assert.deepEqual(projectDecisionsToPulso([decision('a'), { ...decision('b'), project: '/other' }]), []);
 });
+
+test('D10: Codex no reutiliza la misma sesión de un proyecto distinto', async () => {
+  const { module } = await codexHarness();
+  await module.openCodexSession('/p', 1);
+  await assert.rejects(module.openCodexSession('/other', 1), /proyecto/i);
+});
+
+test('D11: Codex deduplica items y no pinta herramientas desconocidas como verificadas', async () => {
+  const { module } = await codexHarness();
+  const turns = module.codexTurns([{ id: 'a', type: 'agentMessage', text: 'old' }, { id: 'a', type: 'agentMessage', text: 'new' }, { id: 'tool', type: 'commandExecution' }]);
+  assert.equal(turns.length, 1);
+  assert.equal(turns[0].text, 'new');
+  assert.equal(turns[0].tools[0].status, 'running');
+});
+
+test('D11b: herramienta sin estado no se presenta como correcta', async () => {
+  const { module } = await codexHarness();
+  assert.equal(module.codexTurns([{ id: 't', type: 'commandExecution' }])[0].tools[0].status, 'running');
+});
+
+test('D11c: los campos nulos de historial Codex no rompen la proyección', async () => {
+  const { module } = await codexHarness();
+  assert.deepEqual(module.codexTurns([null, { id: '', type: 'agentMessage' }, { id: 'u', type: 'userMessage', content: [null, { text: 'hola' }] }]).map((t: any) => t.text), ['hola']);
+});
+
+test('D10b: Codex rechaza el mismo hilo para dos sesiones sin sobrescribir su dueño', async () => {
+  const { module, stub } = await codexHarness();
+  stub.coordinator.open = async () => ({ threadId: 'shared', turns: [], model: null, activeTurn: null });
+  await module.openCodexSession('/p', 1);
+  await assert.rejects(module.openCodexSession('/p', 2), /sesión|proyecto/i);
+  assert.equal(module.codexInfo('1')?.threadId, 'shared');
+  assert.equal(module.codexInfo('2'), null);
+});
+
+test('D14: Codex reabre tras cerrar el servidor y descarta aperturas anteriores al cierre', async () => {
+  const { module, stub, calls } = await codexHarness();
+  let count = 0;
+  stub.coordinator.open = async (_p, s) => { count++; return { threadId: `t-${s}`, turns: [], model: null, activeTurn: null }; };
+  await module.openCodexSession('/p', 1);
+  module.handleCodexEvent({ method: 'server/closed' });
+  await module.openCodexSession('/p', 1);
+  assert.equal(count, 2);
+  let release!: (v: any) => void;
+  stub.coordinator.open = () => new Promise((resolve) => { release = resolve; });
+  const pending = module.openCodexSession('/p', 2);
+  module.handleCodexEvent({ method: 'server/closed' });
+  const before = calls.length;
+  release({ threadId: 'late', turns: [], model: null, activeTurn: null });
+  await assert.rejects(pending, /cerr|obsolet/i);
+  assert.equal(calls.length, before);
+  assert.equal(module.codexInfo('2'), null);
+});
+
+test('D14b: reabrir con otro ID de hilo retira el anterior y sus eventos', async () => {
+  const { module, stub, calls } = await codexHarness();
+  await module.openCodexSession('/p', 1);
+  module.handleCodexEvent({ method: 'server/closed' });
+  stub.coordinator.open = async () => ({ threadId: 'replacement', turns: [], model: null, activeTurn: null });
+  await module.openCodexSession('/p', 1);
+  assert.equal(module.codexInfo('1')?.threadId, 'replacement');
+  const before = calls.length;
+  module.handleCodexEvent({ method: 'item/completed', params: { threadId: 't-1', item: { id: 'late', type: 'agentMessage', text: 'obsoleto' } } });
+  assert.equal(calls.length, before);
+});
+
+test('D14c: una apertura que termina después de server/closed no escribe estado', async () => {
+  const { module, stub, calls } = await codexHarness();
+  let release!: (v: any) => void;
+  stub.coordinator.open = () => new Promise((resolve) => { release = resolve; });
+  const pending = module.openCodexSession('/p', 1);
+  module.handleCodexEvent({ method: 'server/closed' });
+  release({ threadId: 'late', turns: [], model: null, activeTurn: null });
+  await assert.rejects(pending, /cerr|obsolet/i);
+  assert.deepEqual(calls, []);
+});
+
+test('D14d: permisos que llegan tras cerrar el servidor no reaparecen', async () => {
+  const { module, stub, calls } = await codexHarness();
+  let release!: (v: any) => void;
+  stub.coordinator.pendingApprovals = () => new Promise((resolve) => { release = resolve; });
+  await module.openCodexSession('/p', 1);
+  module.handleCodexEvent({ method: 'server/closed' });
+  const before = calls.length;
+  release([{ requestId: 'old', method: 'item/commandExecution/requestApproval', params: { command: 'stale' } }]);
+  await Promise.resolve();
+  assert.equal(calls.length, before);
+});
