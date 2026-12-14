@@ -68,3 +68,33 @@ test('D2b: fechas inválidas tienen marcadores estables y un timestamp cero es v
   assert.equal(diaDelAno(new Date(NaN)), 0);
   assert.match(hace(0), /^hace \d+ d$/);
 });
+
+test('D4: abort reentrante no rehabilita tokens ni cancela el controlador equivocado', () => {
+  const guard = createAsyncLoadGuard();
+  const first = guard.begin();
+  let nested: ReturnType<typeof guard.begin> | undefined;
+  first.signal.addEventListener('abort', () => { nested = guard.begin(); }, { once: true });
+  const outer = guard.begin();
+  assert.equal(first.isCurrent(), false);
+  assert.equal(outer.isCurrent(), false);
+  assert.equal(outer.signal.aborted, true);
+  assert.equal(nested?.isCurrent(), true);
+  guard.cancel();
+  assert.equal(nested?.signal.aborted, true);
+  assert.equal(nested?.isCurrent(), false);
+});
+
+test('guardia: promesas A → B → A y desmontaje no escriben estado obsoleto', async () => {
+  const guard = createAsyncLoadGuard();
+  const writes: string[] = [];
+  const completions: (() => void)[] = [];
+  const jobs = ['A1', 'B', 'A2'].map((value) => {
+    const token = guard.begin();
+    return new Promise<void>((resolve) => completions.push(resolve)).then(() => { if (token.isCurrent()) writes.push(value); });
+  });
+  completions[2](); completions[0](); completions[1]();
+  await Promise.all(jobs);
+  assert.deepEqual(writes, ['A2']);
+  const unmounted = guard.begin(); guard.cancel();
+  assert.equal(unmounted.isCurrent(), false);
+});
