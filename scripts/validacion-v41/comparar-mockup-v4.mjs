@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { dirname, extname, join, resolve } from 'node:path';
+import { basename, dirname, extname, join, resolve } from 'node:path';
 
 const REPO = process.cwd();
 let OUT = resolve(REPO, 'docs/validacion-v41/diseno-vs-mockup-resultado.json');
@@ -988,7 +988,7 @@ async function main() {
       platform: process.platform,
       appOrigin,
       mockupOrigin: mockOrigin,
-      mockupPath: MOCKUP,
+      mockupPath: basename(MOCKUP),
       mockupSha256: mockupSha,
       mockupBytes: statSync(MOCKUP).size,
       label: 'Chromium headless; no-WKWebView / no-.app nativa',
