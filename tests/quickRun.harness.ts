@@ -46,6 +46,8 @@ export type Harness = {
   start: string;
   /** Captura PNG tras el informe; devuelve sus bytes. */
   capture?: boolean;
+  /** Orígenes locales adicionales (127.0.0.1:<puerto>) permitidos por el proxy/Fetch del navegador. */
+  extraOrigins?: string[];
   timeoutMs?: number;
 };
 
@@ -211,7 +213,8 @@ export async function runHarness(h: Harness): Promise<{ report: string; png: Buf
     const origin = `http://127.0.0.1:${addr.port}`;
     markPhase('vite_listening', origin);
 
-    browser = await launch({ origins: [origin], headless: true, evidenceDir });
+    const origins = [origin, ...(h.extraOrigins ?? [])];
+    browser = await launch({ origins, headless: true, evidenceDir });
     markPhase('browser_launched');
 
     await browser.command({ sequence: ++seq, action: { kind: 'navigate', url: origin + h.start } });
@@ -271,21 +274,54 @@ export const page = (entry: string, body = '<div id="root"></div>') => `<!doctyp
 <body>${body}<pre id="test-result">RUNNING</pre>
 <script>(() => {
   const t0 = performance.now();
-  const post = (url, body) => fetch(url, { method: 'POST', body, keepalive: true }).catch(() => {});
-  window.__quickRunPhase = (phase, detail = '') => {
-    post('${PHASE}', JSON.stringify({
+  const postPhase = (phase, detail = '') => {
+    const payload = JSON.stringify({
       phase,
       ms: Math.round(performance.now() - t0),
       detail: detail ? String(detail).slice(0, 300) : undefined,
-    }));
+    });
+    fetch('${PHASE}', { method: 'POST', body: payload, keepalive: true }).catch(() => {
+      try { navigator.sendBeacon?.('${PHASE}', payload); } catch {}
+    });
+  };
+  window.__quickRunPhase = postPhase;
+  window.__quickRunReport = async (body) => {
+    const text = String(body ?? '');
+    const el = document.getElementById('test-result');
+    if (el) el.textContent = text;
+    let lastErr = '';
+    for (let attempt = 1; attempt <= 3; attempt++) {
+      try {
+        const res = await fetch('${REPORT}', { method: 'POST', body: text, keepalive: true });
+        if (res.ok) return true;
+        lastErr = 'HTTP ' + res.status;
+      } catch (e) {
+        lastErr = e && e.message ? e.message : String(e);
+      }
+      postPhase('report_retry_' + attempt, lastErr);
+      await new Promise(r => setTimeout(r, attempt * 60));
+    }
+    const beaconOk = (() => { try { return !!navigator.sendBeacon?.('${REPORT}', text); } catch { return false; } })();
+    if (!beaconOk) postPhase('report_delivery_failed', lastErr || 'unknown');
+    return beaconOk;
+  };
+  const origError = console.error.bind(console);
+  console.error = (...args) => {
+    try {
+      const msg = args.map(a => (a instanceof Error ? (a.stack || a.message) : typeof a === 'string' ? a : JSON.stringify(a))).join(' ');
+      postPhase('console_error', msg);
+    } catch {
+      postPhase('console_error', 'unserializable console.error');
+    }
+    return origError(...args);
   };
   window.__quickRunFail = (kind, detail) => {
     const msg = 'FAIL [' + kind + ']: ' + String(detail || 'unknown');
-    window.__quickRunPhase('error:' + kind, msg);
-    post('${REPORT}', msg);
+    postPhase('error:' + kind, msg);
+    void window.__quickRunReport(msg);
   };
   addEventListener('error', e => window.__quickRunFail('window', e.error?.stack || e.message || (e.filename ? e.filename + ':' + e.lineno : 'window error')));
   addEventListener('unhandledrejection', e => window.__quickRunFail('rejection', e.reason?.stack || e.reason));
-  window.__quickRunPhase('html_parsed');
+  postPhase('html_parsed');
 })();</script>
 <script type="module" src="${entry}" onerror="window.__quickRunFail && window.__quickRunFail('entry_script_load', 'Failed to load ${entry}')"></script></body></html>`;

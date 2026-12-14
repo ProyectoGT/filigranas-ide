@@ -31,6 +31,8 @@ export function createApp(api: FiligranasBackend) {
     const [ready, setReady] = createSignal(false);
     const [msgs, setMsgs] = createStore<Record<string, Message[]>>({});
     const [streams, setStreams] = createStore<Record<string, Message | undefined>>({});
+    const [drafts, setDrafts] = createStore<Record<string, string>>({});
+    const setDraft = (sid: string, text: string) => { if (sid) setDrafts(sid, text); };
     const [ui, setUi] = createStore<Record<string, ProjectUI>>({
       fil: { tool: null, session: 's1' }, bit: { tool: null, session: 's6' }, cal: { tool: null, session: 's7' },
     });
@@ -174,9 +176,10 @@ export function createApp(api: FiligranasBackend) {
      * Delega en un hilo nuevo (modo real). Captura padre, agente y contenido al empezar y envía solo al id
      * que devuelve la creación: si falla no se envía nada. Devuelve true si el hilo existe (el contenido ya es suyo).
      */
-    async function delegateThread(title: string, agent: string, parts?: Part[]): Promise<boolean> {
-      const root = session()?.parentId ?? sessionId()!;
-      const engine = w.agents.find(a => a.name === agent)?.id ?? session()?.agent ?? 'claude';
+    async function delegateThread(title: string, agent: string, parts?: Part[], targetSessionId?: string): Promise<boolean> {
+      const target = targetSessionId ? w.sessions.find(s => s.id === targetSessionId) : session();
+      const root = target?.parentId ?? targetSessionId ?? sessionId()!;
+      const engine = w.agents.find(a => a.name === agent)?.id ?? target?.agent ?? 'claude';
       const content = parts?.length ? parts : [{ kind: 'text' as const, text: title }];
       const made = await api.createThread!(root, engine, title);
       if (!made.ok) return false;
@@ -184,13 +187,14 @@ export function createApp(api: FiligranasBackend) {
       return true;
     }
 
-    /** Crea un hilo (subsesión) bajo la sesión actual y le pasa la instrucción a su agente. */
-    function createThread(title: string, agent: string, parts?: Part[]) {
+    /** Crea un hilo (subsesión) bajo la sesión actual o destino y le pasa la instrucción a su agente. */
+    function createThread(title: string, agent: string, parts?: Part[], targetSessionId?: string) {
       if (real) {
-        void delegateThread(title, agent, parts);
+        void delegateThread(title, agent, parts, targetSessionId);
         return '';
       }
-      const root = session()?.parentId ?? sessionId()!;
+      const target = targetSessionId ? w.sessions.find(s => s.id === targetSessionId) : session();
+      const root = target?.parentId ?? targetSessionId ?? sessionId()!;
       const rs = w.sessions.find(s => s.id === root)!;
       const id = 't' + Date.now().toString(36);
       const ag = w.agents.find(a => a.name === agent);
@@ -205,12 +209,14 @@ export function createApp(api: FiligranasBackend) {
       return id;
     }
 
-    async function send(parts: Part[], agent?: string) {
-      const sid = sessionId()!;
+    async function send(parts: Part[], agent?: string, targetSessionId?: string) {
+      const sid = targetSessionId ?? sessionId()!;
+      if (!sid) return;
+      const target = w.sessions.find(s => s.id === sid);
       const text = parts.filter(p => p.kind === 'text').map(p => (p as any).text).join(' ');
       setMsgs(sid, l => [...(l ?? []), { id: crypto.randomUUID(), sessionId: sid, role: 'user', author: 'Bilal', at: Date.now(), text, parts: parts.some(p => p.kind === 'file') ? parts : undefined }]);
       setW('sessions', s => s.id === sid, 'state', 'running');
-      await api.send(sid, parts, agent ?? session()?.agent);
+      await api.send(sid, parts, agent ?? target?.agent);
     }
     async function respond(messageId: string, allow: boolean, scope: 'once' | 'session' = 'once') {
       await api.respondPermission(messageId, allow, scope);
@@ -231,7 +237,7 @@ export function createApp(api: FiligranasBackend) {
     const setSideW = (v: number) => { setSideWRaw(v); keep('sideW', v); };
     const setSideOpen = (v: boolean) => { vt(() => setSideOpenRaw(v)); keep('sideOpen', v); };
 
-    return { w, setW, ready, msgs, streams, ui, projectId, project, tool, sessionId, session, parent, children, messages, attention, now,
+    return { w, setW, ready, msgs, streams, drafts, setDraft, ui, projectId, project, tool, sessionId, session, parent, children, messages, attention, now,
       home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
       toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote };
   });

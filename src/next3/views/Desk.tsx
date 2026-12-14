@@ -11,8 +11,7 @@ import { Flow } from './Flow';
 import { Home } from './Home';
 import { Palette } from './Palette';
 import { Sidebar } from './Sidebar';
-import { Archivos, Observar, Terminal } from './Simple';
-import { ObservarReal } from './Observar';
+import { Archivos, Terminal } from './Simple';
 import { Ajustes, Browser, Contenedores, Larry, Studio } from './Tools';
 import { Workspace } from './Workspace';
 import { foreignDialogOwnsKeys } from '../../shortcutScope';
@@ -23,13 +22,15 @@ import { clampWorkspaceWidth } from '../../chatPanels';
 import { TOOL_SPLIT_KEY, readToolWidth } from '../data/chatSplits';
 import '../ui/SplitWorkspace.css';
 
-export const TOOLS: { id: ToolId; label: string }[] = [
+type ActiveToolId = Exclude<ToolId, 'observar'>;
+
+export const TOOLS: { id: ActiveToolId; label: string }[] = [
   { id: 'flow', label: 'Flow' }, { id: 'brain', label: 'Brain' }, { id: 'studio', label: 'Studio' }, { id: 'browser', label: 'Browser' },
   { id: 'entrega', label: 'Larry' }, { id: 'contenedores', label: 'Contenedores' }, { id: 'terminal', label: 'Terminal' },
-  { id: 'archivos', label: 'Archivos' }, { id: 'observar', label: 'Observar' },
+  { id: 'archivos', label: 'Archivos' },
 ];
-const ALL = [...TOOLS, { id: 'ajustes' as ToolId, label: 'Ajustes' }];
-const VIEWS: Record<ToolId, (p: { app: App }) => JSX.Element> = { flow: Flow, brain: Brain, studio: Studio, browser: Browser, entrega: Larry, contenedores: Contenedores, terminal: Terminal, archivos: Archivos, observar: (q: { app: App }) => (q.app.real ? ObservarReal(q) : Observar(q)), ajustes: Ajustes };
+const ALL: { id: ActiveToolId; label: string }[] = [...TOOLS, { id: 'ajustes', label: 'Ajustes' }];
+const VIEWS: Record<ActiveToolId, (p: { app: App }) => JSX.Element> = { flow: Flow, brain: Brain, studio: Studio, browser: Browser, entrega: Larry, contenedores: Contenedores, terminal: Terminal, archivos: Archivos, ajustes: Ajustes };
 
 function Bell(p: { app: App }) {
   const a = p.app;
@@ -57,11 +58,17 @@ function Bell(p: { app: App }) {
 
 export function Desk(p: { app: App }) {
   const a = p.app;
-  const [visited, setVisited] = createSignal<Set<ToolId>>(new Set());
-  const t = () => (a.home() ? null : a.tool());
-  let lastTool: ToolId | null = null;
+  const [visited, setVisited] = createSignal<Set<ActiveToolId>>(new Set());
+  // RF-10 / CA-12: la pantalla de supervisión independiente fue retirada; cualquier estado heredado resuelve a Ajustes.
+  const t = (): ActiveToolId | null => {
+    if (a.home()) return null;
+    const raw = a.tool();
+    return raw === 'observar' ? 'ajustes' : raw;
+  };
+  createEffect(() => { if (a.tool() === 'observar') a.openTool('ajustes'); });
+  let lastTool: ActiveToolId | null = null;
   createEffect(() => { const x = t(); if (x) lastTool = x; });
-  const mounted = (id: ToolId) => { if (t() === id && !visited().has(id)) queueMicrotask(() => setVisited(new Set([...visited(), id]))); return visited().has(id) || t() === id; };
+  const mounted = (id: ActiveToolId) => { if (t() === id && !visited().has(id)) queueMicrotask(() => setVisited(new Set([...visited(), id]))); return visited().has(id) || t() === id; };
   // Ajustes ocupa el área central y Terminal va abajo: ninguna de las dos parte la conversación.
   // UX-39: ya no hay modo de herramienta ampliada; abrir una herramienta nunca oculta la conversación.
   const layout = () => (a.focus() ? 'focus' : a.home() ? 'at-home' : !t() ? 'solo' : t() === 'terminal' ? 'bottom' : t() === 'ajustes' ? 'settings' : 'pair');
@@ -91,7 +98,7 @@ export function Desk(p: { app: App }) {
     setWidth((wsW() ?? center.querySelector<HTMLElement>('.ws-slot')?.getBoundingClientRect().width ?? 380) + d, true);
   };
   createEffect(() => { const on = layout() === 'bottom'; document.documentElement.classList.toggle('term-bottom', on); document.documentElement.classList.toggle('ws-free', on); });
-  let lastPanel: ToolId = 'flow';
+  let lastPanel: ActiveToolId = 'flow';
   createEffect(() => { const x = t(); if (x && x !== 'terminal' && x !== 'ajustes') lastPanel = x; });
   const panelOpen = () => layout() === 'pair';
   const pending = () => a.w.tasks.some(x => x.state === 'blocked' || x.state === 'waiting');
@@ -115,7 +122,7 @@ export function Desk(p: { app: App }) {
       else if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote')) { e.preventDefault(); a.openTool('terminal'); }
       else if (e.key === '/' && !mod && document.activeElement === document.body) { e.preventDefault(); (document.querySelector('section.ws .flowtext .ce') as HTMLElement | null)?.focus(); }
       else if (mod && e.key === '0') { e.preventDefault(); a.openTool(null); a.conversation(); }
-      else if (mod && /^[1-9]$/.test(e.key)) { e.preventDefault(); a.openTool(TOOLS[+e.key - 1].id); }
+      else if (mod && /^[1-9]$/.test(e.key)) { const target = TOOLS[+e.key - 1]; if (target) { e.preventDefault(); a.openTool(target.id); } }
       else if (e.key === 'Escape') { if (a.palette()) a.setPalette(false); else if (a.focus()) a.setFocus(false); else if (t()) a.openTool(null); }
     };
     addEventListener('keydown', key); onCleanup(() => removeEventListener('keydown', key));

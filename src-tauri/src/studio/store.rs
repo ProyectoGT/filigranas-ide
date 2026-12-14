@@ -8,6 +8,8 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
+use std::sync::Mutex;
+
 use rusqlite::{params, Connection};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -82,6 +84,7 @@ fn sync_parent_dir(_dir: &Path) -> CmdResult<()> {
 /// Escribe `bytes` en `<data_root>/artifacts/<sha256>` con `0o600` (Unix), `sync_all`, `rename` atómico
 /// y relectura verificada del SHA-256 y del tamaño. Si falla en cualquier punto, limpia el fichero temporal.
 pub fn write_verified(data_root: &Path, bytes: &[u8]) -> CmdResult<(String, PathBuf)> {
+    io_probe::fire();
     let hash = sha256_hex(bytes);
     let dir = artifacts_dir(data_root);
     ensure_private_dir(&dir)?;
@@ -181,6 +184,7 @@ pub fn read_verified(
     if !is_valid_sha256(expected_sha256) {
         return Err("hash SHA-256 registrado inválido".into());
     }
+    io_probe::fire();
     if let Some(root) = data_root {
         validate_path_under_root(blob_path, root)?;
     }
@@ -195,6 +199,107 @@ pub fn read_verified(
         ));
     }
     Ok(bytes)
+}
+
+/// Sonda de pruebas: se dispara al empezar cada E/S de contenido del almacén (lectura o escritura
+/// de un blob). Las pruebas H1 la usan para comprobar que `state.db` no está tomado en ese momento.
+pub(crate) mod io_probe {
+    #[cfg(test)]
+    thread_local! {
+        static HOOK: std::cell::RefCell<Option<Box<dyn Fn()>>> = const { std::cell::RefCell::new(None) };
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set(hook: impl Fn() + 'static) {
+        HOOK.with(|h| *h.borrow_mut() = Some(Box::new(hook)));
+    }
+
+    #[cfg(test)]
+    pub(crate) fn clear() {
+        HOOK.with(|h| *h.borrow_mut() = None);
+    }
+
+    #[inline]
+    pub(super) fn fire() {
+        #[cfg(test)]
+        HOOK.with(|h| {
+            if let Some(hook) = h.borrow().as_ref() {
+                hook();
+            }
+        });
+    }
+}
+
+/// Filas que referencian el blob `<hash>` en cualquier tabla de Studio. El almacén se comparte
+/// entre proyectos y tablas, así que solo se puede borrar un blob sin ninguna referencia.
+pub fn blob_references(conn: &Connection, hash: &str) -> CmdResult<i64> {
+    conn.query_row(
+        "SELECT (SELECT count(*) FROM studio_artifacts WHERE sha256 = ?1)
+              + (SELECT count(*) FROM studio_artifact_comments WHERE capture_sha256 = ?1)
+              + (SELECT count(*) FROM design_shots WHERE sha256 = ?1)
+              + (SELECT count(*) FROM design_references WHERE sha256 = ?1)",
+        [hash],
+        |r| r.get(0),
+    )
+    .map_err(err)
+}
+
+/// Borra `<data_root>/artifacts/<hash>` si ya no lo referencia ninguna fila (H1/B-05).
+///
+/// Se llama con el lock de SQLite tomado: la comprobación y el `unlink` (una operación de metadatos,
+/// sin E/S de contenido) quedan serializados con la confirmación de cualquier escritor, que vuelve a
+/// comprobar bajo ese mismo lock que su blob sigue presente (`write_then_commit`).
+pub fn remove_if_unreferenced(conn: &Connection, data_root: &Path, hash: &str) -> CmdResult<bool> {
+    if !is_valid_sha256(hash) || blob_references(conn, hash)? > 0 {
+        return Ok(false);
+    }
+    let target = artifacts_dir(data_root).join(hash);
+    match fs::remove_file(&target) {
+        Ok(()) => Ok(true),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(format!("no se pudo retirar el blob huérfano: {e}")),
+    }
+}
+
+/// Comprobación barata (solo metadatos) de que el blob escrito sigue en su sitio con su tamaño.
+fn still_present(path: &Path, len: usize) -> bool {
+    fs::symlink_metadata(path).is_ok_and(|m| m.is_file() && m.len() == len as u64)
+}
+
+const COMMIT_ATTEMPTS: usize = 3;
+
+/// Patrón H1/B-05 para cualquier alta con blob: escribe y verifica el blob **sin** el lock de SQLite,
+/// toma el lock solo para confirmar las filas y, si la confirmación falla, retira el blob si quedó
+/// huérfano. Bajo el lock vuelve a comprobar que el blob sigue presente (un recolector concurrente
+/// pudo retirarlo entre la escritura y la confirmación); si no, lo reescribe fuera del lock.
+pub fn write_then_commit<T>(
+    db: &Mutex<Connection>,
+    data_root: &Path,
+    bytes: &[u8],
+    mut commit: impl FnMut(&mut Connection, &str, &str) -> CmdResult<T>,
+) -> CmdResult<T> {
+    for attempt in 1..=COMMIT_ATTEMPTS {
+        // Un recolector puede retirar el blob recién escrito (aún sin filas) incluso durante su
+        // verificación: se reintenta, y solo el último fallo de escritura se devuelve.
+        let (hash, path) = match write_verified(data_root, bytes) {
+            Ok(written) => written,
+            Err(e) if attempt == COMMIT_ATTEMPTS => return Err(e),
+            Err(_) => continue,
+        };
+        let mut conn = db.lock().map_err(err)?;
+        if !still_present(&path, bytes.len()) {
+            continue;
+        }
+        let path_str = paths::to_string(&path);
+        return match commit(&mut conn, &hash, &path_str) {
+            Ok(value) => Ok(value),
+            Err(e) => {
+                let _ = remove_if_unreferenced(&conn, data_root, &hash);
+                Err(e)
+            }
+        };
+    }
+    Err("el almacén de artefactos cambió durante la escritura; vuelve a intentarlo".into())
 }
 
 /// Extrae todos los BLOBs existentes de `design_shots.png` y `design_references.bytes` a disco

@@ -3,7 +3,7 @@ use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
-use crate::{err, workspace::project_path, AppState, CmdResult};
+use crate::{err, workspace::project_path_db, AppState, CmdResult};
 
 const ANCHORS: i64 = 240;
 const NEIGHBORS: i64 = 160;
@@ -195,15 +195,17 @@ fn read(conn: &Connection, filter: &Filter) -> CmdResult<Graph> {
 }
 
 #[tauri::command]
-pub async fn brain_graph(app: AppHandle, mut filter: Filter) -> CmdResult<Graph> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        filter.project = filter.project.as_deref().map(|path| project_path(&conn,path)).transpose()?;
-        let projects = crate::workspace::project_names(&conn)?;
-        filter.workspace = Some(serde_json::to_string(&projects).map_err(err)?);
-        read(&conn,&filter)
-    }).await.map_err(err)?
+pub async fn brain_graph(app: AppHandle, filter: Filter) -> CmdResult<Graph> {
+    tauri::async_runtime::spawn_blocking(move || graph_db(&app.state::<AppState>().db, filter)).await.map_err(err)?
+}
+
+/// H1/B-05 (L1): la ruta del proyecto y el escaneo del espacio de trabajo tocan el disco sin
+/// retener `state.db`; solo la consulta del grafo, que es SQL puro, se hace con el lock.
+pub(crate) fn graph_db(db: &std::sync::Mutex<Connection>, mut filter: Filter) -> CmdResult<Graph> {
+    filter.project = filter.project.as_deref().map(|path| project_path_db(db,path)).transpose()?;
+    let projects = crate::workspace::project_names_db(db)?;
+    filter.workspace = Some(serde_json::to_string(&projects).map_err(err)?);
+    read(&*db.lock().map_err(err)?,&filter)
 }
 
 #[cfg(test)]
@@ -358,3 +360,7 @@ mod general_tests {
 #[cfg(test)]
 #[path = "../tests/brain_rf12/grafo.rs"]
 mod brain_rf12_grafo;
+
+#[cfg(test)]
+#[path = "../tests/h1_brain_policies/brain_lock.rs"]
+mod h1_brain_lock;

@@ -20,8 +20,34 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
            project TEXT NOT NULL, repository TEXT NOT NULL, branch TEXT NOT NULL, base TEXT NOT NULL, oid TEXT NOT NULL,
            pending_create INTEGER NOT NULL, PRIMARY KEY(project,repository,branch,base,oid)
          );
+         -- LAR-CA-01 / LAR-CA-10: procedencia mínima por archivo atribuible; sin
+         -- prompts, tokens, rutas personales ni contenido de chats.
+         CREATE TABLE IF NOT EXISTS commit_provenance (
+           id INTEGER PRIMARY KEY AUTOINCREMENT,
+           project TEXT NOT NULL, checkout TEXT NOT NULL,
+           provider TEXT NOT NULL, model TEXT, model_known INTEGER NOT NULL,
+           session_id TEXT, task_id TEXT, run_id TEXT,
+           path TEXT NOT NULL, consumed_oid TEXT,
+           recorded_at INTEGER NOT NULL DEFAULT (unixepoch())
+         );
+         CREATE INDEX IF NOT EXISTS commit_provenance_path ON commit_provenance(project,checkout,path,consumed_oid);
+         -- LAR-CA-02 / LAR-CA-03: mapa configurable proveedor+modelo -> identidad (DEC-05).
+         CREATE TABLE IF NOT EXISTS coauthor_identities (
+           provider TEXT NOT NULL, model_pattern TEXT NOT NULL,
+           display_name TEXT NOT NULL, email TEXT NOT NULL,
+           enabled INTEGER NOT NULL DEFAULT 0, is_default INTEGER NOT NULL DEFAULT 0,
+           PRIMARY KEY(provider,model_pattern)
+         );
+         -- LAR-CA-08: atribución registrada de cada commit creado o verificado.
+         CREATE TABLE IF NOT EXISTS commit_attribution (
+           project TEXT NOT NULL, checkout TEXT NOT NULL, oid TEXT NOT NULL,
+           mode TEXT NOT NULL, coauthors TEXT NOT NULL,
+           recorded_at INTEGER NOT NULL DEFAULT (unixepoch()),
+           PRIMARY KEY(project,oid)
+         );
          RELEASE migrate_github;",
-    )
+    )?;
+    crate::delivery::coauthor::seed_defaults(conn)
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]

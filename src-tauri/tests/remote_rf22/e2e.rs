@@ -61,7 +61,14 @@ fn rf22_project_revoke_cuts_that_project_at_once_and_keeps_the_link_and_other_gr
     let (project, other) = (host.project.clone(), host.other.clone());
     host.ask(json!({ "do": "grant", "device": id, "role": "control" }));
     host.ask(json!({ "do": "grant", "device": id, "project": other, "role": "read" }));
-    let (remote, _) = link(&me, &record, None);
+    // Causa raíz del fallo intermitente en Windows CI: `Link::open` nace en `Reconnecting` y su
+    // canal de eventos conecta en otro hilo; las peticiones usan sus propias conexiones. La
+    // prueba comprobaba `Connected` sin haber esperado nunca a ese canal. Aquí se retiene a
+    // propósito (como en un runner cargado) para que el orden sea determinista.
+    let seen = Seen::default();
+    let log = seen.clone();
+    let sink: Sink = Arc::new(move |kind, value| log.lock().unwrap().push((kind.into(), value)));
+    let (remote, release) = Link::open_gated(me.clone(), record.clone(), Some(SocketAddr::from(([127, 0, 0, 1], 9))), sink).unwrap();
 
     assert_eq!(remote.call("sessions", json!({ "project": project })).unwrap().as_array().unwrap().len(), 1);
     assert_eq!(remote.download(&project, "src/hola.txt").unwrap().0, b"hola");
@@ -70,6 +77,10 @@ fn rf22_project_revoke_cuts_that_project_at_once_and_keeps_the_link_and_other_gr
         assert!(remote.download(&project, path).is_err(), "{path}");
     }
     assert!(remote.upload(&other, "nuevo.txt", b"x", None).unwrap_err().starts_with("remote_project_forbidden"), "lectura no escribe");
+    // Las peticiones no dependen del canal de eventos; el enlace aún no consta como conectado.
+    assert_eq!(remote.state(), LinkState::Reconnecting);
+    release.send(()).unwrap();
+    until("canal de eventos", Duration::from_secs(10), || remote.state() == LinkState::Connected);
 
     host.ask(json!({ "do": "ungrant", "device": id }));
     // Sin esperas: la siguiente petición por la misma conexión ya no tiene permiso.
@@ -83,6 +94,10 @@ fn rf22_project_revoke_cuts_that_project_at_once_and_keeps_the_link_and_other_gr
     assert_eq!(remote.call("sessions", json!({ "project": other })).unwrap().as_array().unwrap().len(), 1);
     // Los datos del proyecto retirado siguen en el host.
     assert_eq!(std::fs::read(Path::new(&project).join("src/hola.txt")).unwrap(), b"hola");
+    // Más fuerte que mirar el estado al final: el enlace no se degradó en ningún momento.
+    assert_eq!(remote.state(), LinkState::Connected);
+    let states: Vec<_> = seen.lock().unwrap().iter().filter(|(kind, _)| kind == "state").map(|(_, v)| v.clone()).collect();
+    assert_eq!(states, [json!("connected")], "el rechazo 403 no debe cortar ni reconectar el enlace");
 }
 
 #[test]
