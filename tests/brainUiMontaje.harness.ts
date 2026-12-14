@@ -270,7 +270,9 @@ export async function runBrainMountHarness(options: MountHarnessOptions): Promis
     const origin = `http://127.0.0.1:${addr.port}`;
     markPhase('vite_listening', origin);
 
-    browser = await launch({ origins: [origin], headless: true });
+    // Windows CI under parallel load can exceed the 10 s production CDP timeout during
+    // Page.enable/navigate; the harness widens it without touching production/QA defaults.
+    browser = await launch({ origins: [origin], headless: true, commandTimeoutMs: 30_000 });
     markPhase('browser_launched');
 
     await browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + VIRTUAL_HTML } });

@@ -63,10 +63,19 @@ export async function networkGate(origins, httpsTarget) {
   return { port: proxy.address().port, close() { for (const s of sockets) s.destroy(); proxy.closeAllConnections(); proxy.close(); } };
 }
 
+// CDP command timeout. Production/QA (Rust broker) always uses the 10 s default;
+// only in-process test harnesses may widen it, inside a bounded safe range.
+export const DEFAULT_COMMAND_TIMEOUT_MS = 10000;
+export function commandTimeout(value) {
+  if (value === undefined) return DEFAULT_COMMAND_TIMEOUT_MS;
+  if (!Number.isInteger(value) || value < 1000 || value > 120000) throw Error('qa_invalid_command_timeout');
+  return value;
+}
+
 class Pipe {
   id = 0; pending = new Map(); listeners = []; buffer = Buffer.alloc(0);
-  constructor(child) {
-    this.child = child;
+  constructor(child, timeoutMs = DEFAULT_COMMAND_TIMEOUT_MS) {
+    this.child = child; this.timeoutMs = timeoutMs;
     const disconnected=()=> { for (const p of this.pending.values()) {clearTimeout(p.timer);p.reject(Error('qa_pipe_disconnected'));}this.pending.clear(); };
     child.stdio[3].on('error',disconnected); child.stdio[4].on('error',disconnected);
     child.stdio[4].on('data', chunk => {
@@ -87,7 +96,7 @@ class Pipe {
   call(method, params = {}, sessionId) {
     return new Promise((resolve, reject) => {
       const id = ++this.id;
-      const timer = setTimeout(() => { this.pending.delete(id); reject(Error('qa_timeout_uncertain')); }, 10000);
+      const timer = setTimeout(() => { this.pending.delete(id); reject(Error('qa_timeout_uncertain')); }, this.timeoutMs);
       timer.unref();
       this.pending.set(id, { resolve, reject, timer });
       this.child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
@@ -111,6 +120,7 @@ function executable(explicitCandidates) {
 export function probe(candidates) { return {status:'available',node:process.version,browser:executable(candidates),platform:process.platform}; }
 
 export async function launch(config) {
+  const timeoutMs = commandTimeout(config.commandTimeoutMs);
   const gate = await networkGate(config.origins, config.httpsTarget);
   const profile = config.profileDir || await mkdtemp(join(tmpdir(), 'filigranas-qa-'));
   if (config.profileDir) await mkdir(profile, { recursive: false });
@@ -125,7 +135,7 @@ export async function launch(config) {
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--disable-features=DnsOverHttps,UseDnsHttpsSvcbAlpn',
       ...(config.headless ? ['--headless=new'] : []), 'about:blank'],
     { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true });
-    const cdp = new Pipe(child);
+    const cdp = new Pipe(child, timeoutMs);
     let session;
     let target;
     const attached=new Map();
@@ -372,7 +382,7 @@ if (process.argv[2] === '--probe') {
       try {
         if (line.length > 65536) throw Error('qa_message_too_large');
         msg = JSON.parse(line);
-        if (msg.kind === 'open' && !runtime) { runtime = await launch(msg.config); return { status: 'ready' }; }
+        if (msg.kind === 'open' && !runtime) { runtime = await launch({ ...msg.config, commandTimeoutMs: undefined }); return { status: 'ready' }; }
         if (msg.kind === 'stop') { await runtime?.close(); process.exitCode = 0; lines.close(); return { status: 'stopped' }; }
         if (!runtime) throw Error('qa_not_open');
         if (msg.kind === 'health') { const h=await runtime.health();return {status:'ready',engine:h.product}; }
