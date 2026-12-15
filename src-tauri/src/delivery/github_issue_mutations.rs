@@ -212,7 +212,9 @@ pub(crate) fn plan_create(slug: &str, input: &IssueCreateInput) -> Result<Create
     let title = clean_title(&input.title)?;
     let body = clean_body(&input.body)?;
     let labels = clean_labels(&input.labels)?;
-    let key = hex_sha256(&json!([slug.to_ascii_lowercase(), title, body, labels]).to_string());
+    // La identidad de las etiquetas ignora mayúsculas, como has_label y GitHub.
+    let label_keys: Vec<String> = labels.iter().map(|l| l.to_ascii_lowercase()).collect();
+    let key = hex_sha256(&json!([slug.to_ascii_lowercase(), title, body, label_keys]).to_string());
     let marker = format!("{MARKER_PREFIX}{} -->", &key[..16]);
     Ok(CreatePlan { repository: slug.into(), title, body, labels, marker })
 }
@@ -762,6 +764,25 @@ mod tests {
         let r = execute_create(&s.gh(), &plan).unwrap();
         assert_eq!((r.outcome.as_str(), r.confirmed, r.number), ("already_existed", true, Some(43)));
         assert!(!s.verbs().contains(&"issue create".to_string()));
+    }
+
+    #[test]
+    fn repeated_create_with_different_label_case_does_not_duplicate() {
+        let plan = plan_create(SLUG, &create_input()).unwrap();
+        let body = submitted_body(&plan);
+        let input = IssueCreateInput { labels: vec!["BUG".into(), "delivery".into()], ..create_input() };
+        let retry = plan_create(SLUG, &input).unwrap();
+        let script = Script::new(vec![
+            Ok(listing(&[(43, &body)])),
+            Ok(view(43, &plan.title, &body, "OPEN", None, &["bug", "Delivery"], "2026-12-15T12:00:00Z")),
+        ]);
+        let transport = script.gh();
+        let result = execute_create(&|args| {
+            assert_ne!(&args[..2], &["issue", "create"], "cambiar mayúsculas de etiquetas no autoriza duplicar");
+            transport(args)
+        }, &retry).unwrap();
+        assert_eq!((result.outcome.as_str(), result.confirmed), ("already_existed", true));
+        assert_eq!(script.verbs(), vec!["issue list", "issue view"]);
     }
 
     #[test]
