@@ -1201,3 +1201,8 @@ mod tests {
         assert_ne!(key_of(("/p", "pm:/p", Event::TurnEnd, &a, &m)), key_of(("/q", "pm:/q", Event::TurnEnd, &a, &m)));
     }
 }
+
+/// CA-04 / CA-08: frontera de proyecto del compositor.
+#[cfg(test)]
+#[path = "../tests/remote_ci_delivery_auto/composer.rs"]
+mod remote_ci_delivery_auto;

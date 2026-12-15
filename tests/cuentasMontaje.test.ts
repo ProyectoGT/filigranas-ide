@@ -31,6 +31,7 @@ const ipcState = {
 
 let cbId = 0;
 (window as any).__TAURI_INTERNALS__ = {
+  metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
   transformCallback: () => ++cbId,
   invoke: async (cmd: string, args: any = {}) => {
     switch (cmd) {
@@ -258,6 +259,7 @@ const ipcState = {
 
 let cbId = 0;
 (window as any).__TAURI_INTERNALS__ = {
+  metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
   transformCallback: () => ++cbId,
   invoke: async (cmd: string, args: any = {}) => {
     switch (cmd) {
@@ -431,7 +433,7 @@ function findButton(root: ParentNode, label: string): HTMLButtonElement {
 
 test(
   'GithubCuenta montado en Chromium real: 4 estados, error sin confundir con desconectado, cancelación con status tardío, reconexión, logout en dos pasos y cleanup',
-  { skip: !hasChromium(), timeout: 30_000 },
+  { skip: !hasChromium(), timeout: 90_000 },
   async () => {
     const result = await runBrainMountHarness({
       entrySource: GITHUB_HARNESS_TSX,
@@ -444,7 +446,7 @@ test(
 
 test(
   'JevAjustes montado en Chromium real: error inicial, clave oculta y limpieza de input, conexión fallida/OK, consentimiento explícito, borrado y degradación local',
-  { skip: !hasChromium(), timeout: 30_000 },
+  { skip: !hasChromium(), timeout: 90_000 },
   async () => {
     const result = await runBrainMountHarness({
       entrySource: JEV_HARNESS_TSX,

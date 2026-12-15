@@ -643,11 +643,17 @@ fn capabilities() -> Vec<&'static dyn ExternalCapability> {
     super::registry().collect()
 }
 
+/// Ruta canónica del proyecto de un comando de integraciones, validada en disco sin
+/// retener `state.db` (H1/B-05).
+fn project_scope(db: &Mutex<Connection>, project: &str) -> CmdResult<String> {
+    workspace::project_path_db(db, project)
+}
+
 async fn blocking<T: Send + 'static>(app: AppHandle, project: String, f: impl FnOnce(&Context, &AppState, &Capabilities, &str) -> CmdResult<T> + Send + 'static) -> CmdResult<T> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let ctx = Context::new(&state.db, Some(&app));
-        let project = ctx.db(|conn| workspace::project_path(conn, &project))?;
+        let project = project_scope(&state.db, &project)?;
         f(&ctx, &state, &capabilities(), &project)
     })
     .await
@@ -829,3 +835,7 @@ pub fn pm_tool(app: &AppHandle, project: &str, input: &Value) -> CmdResult<Value
 #[cfg(test)]
 #[path = "operations_tests.rs"]
 mod tests;
+
+#[cfg(test)]
+#[path = "../../tests/delivery_ci_integrations/operations.rs"]
+mod v41_tests;

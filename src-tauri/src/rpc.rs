@@ -27,6 +27,44 @@ pub struct Rpc {
 }
 
 const CLOSED: &str = "el proceso del proveedor se ha cerrado";
+/// Tope de una línea del protocolo; las mayores se descartan sin cerrar la sesión.
+pub(crate) const MAX_LINE: usize = 32 * 1024 * 1024;
+
+/// Lee una línea de como mucho `max` bytes (sin contar el salto). `None` al
+/// terminar la salida; `Some(false)` si la línea se pasó del tope y se descartó
+/// entera sin acumularla.
+fn read_bounded_line(reader: &mut impl BufRead, line: &mut Vec<u8>, max: usize) -> std::io::Result<Option<bool>> {
+    line.clear();
+    let mut overflow = false;
+    let mut read_any = false;
+    loop {
+        let buf = match reader.fill_buf() {
+            Ok(buf) => buf,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        };
+        if buf.is_empty() {
+            return Ok(read_any.then_some(!overflow));
+        }
+        read_any = true;
+        let (used, done) = match buf.iter().position(|&b| b == b'\n') {
+            Some(i) => (i + 1, true),
+            None => (buf.len(), false),
+        };
+        if !overflow {
+            if line.len() + used - usize::from(done) > max {
+                overflow = true;
+                line.clear();
+            } else {
+                line.extend_from_slice(&buf[..used]);
+            }
+        }
+        reader.consume(used);
+        if done {
+            return Ok(Some(!overflow));
+        }
+    }
+}
 
 impl Rpc {
     /// Arranca el hilo lector. `on` recibe notificaciones y peticiones del
@@ -43,8 +81,18 @@ impl Rpc {
     pub fn start_with(
         reader: impl Read + Send + 'static,
         writer: impl Write + Send + 'static,
+        on: impl FnMut(&Rpc, Incoming) + Send + 'static,
+        jsonrpc: bool,
+    ) -> Arc<Rpc> {
+        Self::start_bounded(reader, writer, on, jsonrpc, MAX_LINE)
+    }
+
+    pub(crate) fn start_bounded(
+        reader: impl Read + Send + 'static,
+        writer: impl Write + Send + 'static,
         mut on: impl FnMut(&Rpc, Incoming) + Send + 'static,
         jsonrpc: bool,
+        max_line: usize,
     ) -> Arc<Rpc> {
         let rpc = Arc::new(Rpc {
             writer: Mutex::new(Some(Box::new(writer))),
@@ -55,10 +103,14 @@ impl Rpc {
         });
         let r = rpc.clone();
         std::thread::spawn(move || {
-            for line in BufReader::new(reader).lines() {
-                let Ok(line) = line else { break };
-                if let Ok(msg) = serde_json::from_str::<Value>(&line) {
-                    r.dispatch(msg, &mut on);
+            let mut reader = BufReader::new(reader);
+            let mut line = Vec::new();
+            // Una línea no UTF-8 o desmesurada se descarta; solo el fin de la salida cierra.
+            while let Ok(Some(complete)) = read_bounded_line(&mut reader, &mut line, max_line) {
+                if complete {
+                    if let Ok(msg) = serde_json::from_slice::<Value>(&line) {
+                        r.dispatch(msg, &mut on);
+                    }
                 }
             }
             r.alive.store(false, Ordering::SeqCst);
@@ -254,3 +306,8 @@ pub(crate) mod tests {
         assert!(rpc.pending.lock().unwrap().is_empty());
     }
 }
+
+/// RF-16 / H1: tramas acotadas y tolerantes a bytes no UTF-8.
+#[cfg(test)]
+#[path = "../tests/github_pr_browser_pty_h1/rpc_framing.rs"]
+mod rpc_framing;

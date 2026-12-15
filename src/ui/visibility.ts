@@ -15,12 +15,20 @@ export function createVisibilityPoller(
   intervalMs: number,
   doc: VisibilitySource | null = typeof document !== 'undefined' ? document : null,
 ): { start: () => void; stop: () => void; isRunning: () => boolean } {
+  if (!Number.isFinite(intervalMs) || intervalMs <= 0) {
+    throw new RangeError(`Intervalo de sondeo inválido: ${intervalMs}`);
+  }
   let timer: ReturnType<typeof setInterval> | null = null;
   let active = false;
 
   const tick = () => {
     if (doc && doc.hidden) return;
-    task();
+    try {
+      task();
+    } catch (e) {
+      // Un fallo puntual de la tarea no detiene el sondeo ni rompe el evento de visibilidad.
+      console.error('[visibility] tarea de sondeo fallida', e);
+    }
   };
 
   const onVisibility = () => {
@@ -31,8 +39,9 @@ export function createVisibilityPoller(
         timer = null;
       }
     } else if (timer === null) {
-      tick();
+      // Se arma antes de ejecutar: si la tarea lanza, el sondeo sigue vivo.
       timer = setInterval(tick, intervalMs);
+      tick();
     }
   };
 

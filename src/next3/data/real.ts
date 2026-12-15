@@ -83,6 +83,7 @@ function buildWorld(): World {
     const tri = triar(sid, estadoDe(busy, (appState.permissionsBySession[sid]?.length ?? 0) > 0), { branch: s.branch ?? null, baseCommit: s.baseCommit ?? null, integrated: s.integrated ?? null, error: !!appState.sendErrBySession[sid], visible: sid === active, pulls: ext.project === ap ? ext.pulls : [], principal: null });
     return {
       group: tri.grupo, pending: tri.pendiente, archived: tri.archivada,
+      paused: Boolean(s.paused),
       id: sid, projectId: ap, title: s.title || s.name || `Sesión #${s.id}`,
       agent: s.engine, model: appState.modelBySession?.[sid] ?? s.engine, state: state(sid, s),
       updatedAt: lastActive.get(sid) ?? now, parentId: s.parentSession && ids.has(String(s.parentSession)) ? String(s.parentSession) : undefined,
@@ -167,7 +168,25 @@ function buildMessages(sid: string): Message[] {
     id: t.id || `${sid}-${i}`, sessionId: sid, role: t.role === 'user' ? 'user' : 'agent',
     author: t.role === 'user' ? 'Tú' : engineLabel(appState.sessions[sid]?.engine ?? t.author), at: t.timestamp ?? 0,
     text: t.code ? `${t.text}\n\`${t.code}\`` : t.text, tools: t.tools,
+    ...(t.reasoning?.trim() ? { reasoning: t.reasoning } : {}),
   }));
+  const liveReasoning = appState.reasoningBySession?.[sid];
+  if (appState.streamingBySession[sid] && liveReasoning?.trim()) {
+    const liveId = appActions.liveTurnId?.(sid);
+    const last = out[out.length - 1];
+    if (last && last.role === 'agent' && liveId && last.id === liveId) {
+      out[out.length - 1] = {
+        ...last,
+        reasoning: last.reasoning ? `${last.reasoning}\n\n${liveReasoning}` : liveReasoning,
+      };
+    } else {
+      out.push({
+        id: `stream-reasoning-${sid}`, sessionId: sid, role: 'agent',
+        author: engineLabel(appState.sessions[sid]?.engine ?? 'Agente'), at: Date.now(),
+        text: '', reasoning: liveReasoning,
+      });
+    }
+  }
   for (const p of appState.permissionsBySession[sid] ?? []) out.push({
     id: `perm:${sid}:${p.requestId}`, sessionId: sid, role: 'agent', author: engineLabel(appState.sessions[sid]?.engine ?? 'Agente'), at: Date.now(),
     text: '', permission: { id: p.requestId, action: `Autorizar ${p.toolName}`, target: p.summary, risk: 'medium', status: 'pending' },
@@ -183,13 +202,14 @@ export class RealBackend implements FiligranasBackend {
     createRoot(() => {
       createEffect(on(() => [appState.projects, appState.activeProject, appState.sessions, appState.permissionsBySession, appState.sendErrBySession,
         appState.streamingBySession, appState.modelBySession, appState.recentSessions, appState.queuedBySession, appState.brainEntries, appState.brainInferences, appState.tasks, appState.jevDecisions, appState.studioScreens, appState.dockerContainers, appState.workspaceFiles, appState.openFile, appState.localServices, appState.activeDiffTexts, appState.activeDiffFile, appState.larryPlan, JSON.stringify(appState.gitStatus), appState.gitStatus?.branch,
-        JSON.stringify(Object.values(appState.sessions).map(s => [s.id, s.status, s.title, s.branch, s.integrated,
+        JSON.stringify(Object.values(appState.sessions).map(s => [s.id, s.status, s.paused, s.title, s.branch, s.integrated,
           // Leer cada clave: el objeto del store no cambia de referencia cuando cambia una sesión.
           appState.permissionsBySession[s.id]?.length, !!appState.streamingBySession[s.id], appState.sendErrBySession[s.id], appState.modelBySession[s.id], appState.queuedBySession[s.id]?.length])), triageVersion(), appState.chatLayout.active], () => this.emit({ type: 'world', world: buildWorld(), active: appState.activeProject ?? '' }), { defer: true }));
       createEffect(() => {
-        for (const sid of new Set([...Object.keys(appState.turnsBySession), ...Object.keys(appState.permissionsBySession)])) {
+        for (const sid of new Set([...Object.keys(appState.turnsBySession), ...Object.keys(appState.permissionsBySession), ...Object.keys(appState.reasoningBySession ?? {})])) {
           const list = appState.turnsBySession[sid];
-          void list?.length; void list?.[list.length - 1]?.text; void list?.map(t => t.tools); void appState.permissionsBySession[sid]?.length;
+          void list?.length; void list?.[list.length - 1]?.text; void list?.[list.length - 1]?.reasoning; void list?.map(t => t.tools);
+          void appState.reasoningBySession?.[sid]; void appState.streamingBySession[sid]; void appState.permissionsBySession[sid]?.length;
           this.emit({ type: 'messages', sessionId: sid, messages: buildMessages(sid), streaming: !!appState.streamingBySession[sid] });
         }
       });

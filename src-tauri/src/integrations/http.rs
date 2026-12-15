@@ -355,6 +355,10 @@ async fn exchange(policy: Policy, target: Target, method: Method, headers: Heade
 }
 
 #[cfg(test)]
+#[path = "../../tests/delivery_ci_integrations/http.rs"]
+mod v41_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::{
