@@ -114,13 +114,13 @@ function executable(explicitCandidates) {
 
 export function probe(candidates) { return {status:'available',node:process.version,browser:executable(candidates),platform:process.platform}; }
 
-export async function launch(config) {
+export async function launch(config, candidates) {
   const gate = await networkGate(config.origins, config.httpsTarget);
   const profile = config.profileDir || await mkdtemp(join(tmpdir(), 'filigranas-qa-'));
   if (config.profileDir) await mkdir(profile, { recursive: false });
   let child;
   try {
-    child = spawn(executable(), ['--remote-debugging-pipe', `--user-data-dir=${profile}`,
+    child = spawn(executable(candidates), ['--remote-debugging-pipe', `--user-data-dir=${profile}`,
       `--proxy-server=http://127.0.0.1:${gate.port}`, '--proxy-bypass-list=<-loopback>',
       '--disable-quic', '--disable-background-networking', '--disable-extensions', '--no-first-run',
       '--no-default-browser-check', '--disable-sync', '--disable-component-update',
