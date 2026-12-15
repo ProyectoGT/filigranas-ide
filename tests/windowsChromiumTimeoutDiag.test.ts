@@ -44,3 +44,25 @@ test('Page.navigate expirado nombra la etapa del documento y el retraso del bucl
     server.close();
   }
 });
+
+test('un script bloqueado se atribuye a la página navegada con su origen y sin ruta', { skip: !hasChromium, timeout: 30_000 }, async () => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'content-type': 'text/html' });
+    res.end('<!doctype html><script src="http://127.0.0.1:1/privado/x.js?q=1"></script>');
+  });
+  await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const browser = await launch({ origins: [origin], headless: true });
+  try {
+    await browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + '/' } });
+    const { observation } = await browser.command({ sequence: 2, action: { kind: 'logs' } });
+    const failed = observation.logs.filter((e: { kind: string }) => e.kind === 'network-failed');
+    assert.deepEqual(failed.map((e: Record<string, unknown>) => [e.target, e.resource, e.blockedOrigin, e.blockedScheme]),
+      [['page', 'Script', 'http://127.0.0.1:1', undefined]]);
+    assert.doesNotMatch(JSON.stringify(observation.logs), /privado|q=1/);
+  } finally {
+    await browser.close();
+    server.closeAllConnections();
+    server.close();
+  }
+});
