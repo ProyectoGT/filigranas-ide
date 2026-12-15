@@ -376,8 +376,18 @@ fn find_by_marker(gh: &GhExec<'_>, slug: &str, marker: &str) -> Result<Option<Is
 
 fn created_matches(plan: &CreatePlan, issue: &IssueDetail) -> bool {
     issue.title == plan.title
-        && issue.body.as_deref().is_some_and(|b| b.contains(&plan.marker))
+        && issue.body.as_deref().is_some_and(|b| normalize_body(b) == submitted_body(plan))
         && plan.labels.iter().all(|l| has_label(&issue.labels, l))
+}
+
+fn checked_create_result(plan: &CreatePlan, issue: IssueDetail, outcome: &str) -> IssueMutationResult {
+    let confirmed = created_matches(plan, &issue);
+    let outcome = if outcome == "reconciled" && !confirmed { "uncertain" } else { outcome };
+    let mut r = with_issue(result(&plan.repository, "create", outcome, confirmed), issue);
+    if !confirmed {
+        r.error = Some("la issue encontrada no coincide con lo aprobado; revísala antes de repetir".into());
+    }
+    r
 }
 
 /// Crea la issue sin duplicarla y sin reintentos automáticos.
@@ -388,7 +398,7 @@ pub(crate) fn execute_create(gh: &GhExec<'_>, plan: &CreatePlan) -> Result<Issue
         format!("no se pudo comprobar si la issue ya existía; no se creó nada: {}", e.user_message())
     })?;
     if let Some(issue) = existing {
-        return Ok(with_issue(result(slug, "create", "already_existed", true), issue));
+        return Ok(checked_create_result(plan, issue, "already_existed"));
     }
 
     let body = submitted_body(plan);
@@ -401,7 +411,7 @@ pub(crate) fn execute_create(gh: &GhExec<'_>, plan: &CreatePlan) -> Result<Issue
             let Some(number) = issue_number_from_output(&out) else {
                 // GitHub respondió sin una URL reconocible: se acredita por el marcador.
                 return Ok(match find_by_marker(gh, slug, &plan.marker) {
-                    Ok(Some(issue)) => with_issue(result(slug, "create", "created", created_matches(plan, &issue)), issue),
+                    Ok(Some(issue)) => checked_create_result(plan, issue, "created"),
                     Ok(None) => {
                         let mut r = result(slug, "create", "uncertain", false);
                         r.error = Some("GitHub no devolvió la URL de la issue y no se encontró al consultar; revisa antes de repetir".into());
@@ -412,12 +422,7 @@ pub(crate) fn execute_create(gh: &GhExec<'_>, plan: &CreatePlan) -> Result<Issue
             };
             let url = out.lines().rev().find(|l| l.contains("/issues/")).map(|l| l.trim().to_string());
             Ok(match issues::fetch_issue_detail(gh, slug, number) {
-                Ok(issue) if created_matches(plan, &issue) => with_issue(result(slug, "create", "created", true), issue),
-                Ok(issue) => {
-                    let mut r = with_issue(result(slug, "create", "created", false), issue);
-                    r.error = Some("la issue creada no coincide con lo aprobado; revísala".into());
-                    r
-                }
+                Ok(issue) => checked_create_result(plan, issue, "created"),
                 Err(e) => {
                     // Creada según GitHub, pero sin lectura que lo acredite.
                     let mut r = with_error(result(slug, "create", "created", false), &e);
@@ -428,7 +433,7 @@ pub(crate) fn execute_create(gh: &GhExec<'_>, plan: &CreatePlan) -> Result<Issue
             })
         }
         Err(create_err) => match find_by_marker(gh, slug, &plan.marker) {
-            Ok(Some(issue)) => Ok(with_error(with_issue(result(slug, "create", "reconciled", true), issue), &create_err)),
+            Ok(Some(issue)) => Ok(with_error(checked_create_result(plan, issue, "reconciled"), &create_err)),
             Ok(None) if create_err.is_definitive_rejection() => Err(create_err.user_message()),
             Ok(None) | Err(_) => Ok(with_error(result(slug, "create", "uncertain", false), &create_err)),
         },
@@ -757,6 +762,28 @@ mod tests {
         let r = execute_create(&s.gh(), &plan).unwrap();
         assert_eq!((r.outcome.as_str(), r.confirmed, r.number), ("already_existed", true, Some(43)));
         assert!(!s.verbs().contains(&"issue create".to_string()));
+    }
+
+    #[test]
+    fn create_never_confirms_a_marker_with_different_approved_content() {
+        let plan = plan_create(SLUG, &create_input()).unwrap();
+        let changed_body = format!("Contenido cambiado\n\n{}", plan.marker);
+        let detail = view(43, &plan.title, &changed_body, "OPEN", None, &["bug", "Delivery"], "2026-12-15T12:00:00Z");
+        // El marcador conserva la identidad para deduplicar, pero no acredita el cuerpo.
+        for (replies, outcome) in [
+            (vec![Ok(listing(&[(43, &changed_body)])), Ok(detail.clone())], "already_existed"),
+            (vec![Ok(listing(&[])), Ok("https://github.com/ProyectoGT/filigranas-ide/issues/43\n".into()), Ok(detail.clone())], "created"),
+            (vec![Ok(listing(&[])), Ok(String::new()), Ok(listing(&[(43, &changed_body)])), Ok(detail.clone())], "created"),
+            (vec![Ok(listing(&[])), Err("HTTP 502: Bad Gateway"), Ok(listing(&[(43, &changed_body)])), Ok(detail.clone())], "uncertain"),
+        ] {
+            let script = Script::new(replies);
+            let result = execute_create(&script.gh(), &plan).unwrap();
+            assert!(!result.confirmed, "no debe confirmar contenido diferente: {result:?}");
+            assert_eq!(result.outcome, outcome);
+            assert_eq!(result.number, Some(43));
+            assert!(result.error.is_some());
+            assert!(script.verbs().iter().filter(|v| *v == "issue create").count() <= 1);
+        }
     }
 
     #[test]

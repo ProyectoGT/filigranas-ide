@@ -91,3 +91,16 @@ Todas usan un transporte `gh` controlado: responde por orden, registra los argum
 - **Cuerpos idénticos a propósito.** Dos issues con el mismo título, cuerpo y etiquetas en el mismo repositorio se consideran la misma.
 - **Código de aprobación.** Es la huella de la intención, no un SHA de commit. El texto heredado de `approval` («escribe el SHA que se muestra») sigue sirviendo para teclearlo.
 - **Pendiente.** Faltan la vinculación a tarea, sesión o rama (`github_issue_links`, otra unidad que registrará esta rama en un seguimiento) y la UI de mutación.
+
+
+## Revisión independiente de PR #279 (2026-12-15)
+
+Revisión acotada sobre `adc38e84c76c4625c1216cb53ed4c0c747d44cfa`: aprobación por intención y ruta de proyecto/repositorio, Node ID y `updatedAt`, exclusión local, comandos `gh`, deduplicación y resultados. Se consultó el recuerdo Brain #903 como contexto del diseño y se contrastó con el código.
+
+**Defecto reproducido y corregido:** una issue cuyo cuerpo había cambiado conservando el marcador se declaraba confirmada. La prueba `create_never_confirms_a_marker_with_different_approved_content` falló sobre la implementación original (0 pasadas, 1 fallida: `already_existed`, `confirmed: true` con cuerpo diferente). La corrección comprueba el cuerpo completo normalizado, título y etiquetas pedidas en todos los caminos. Un marcador evita duplicar, pero no acredita el contenido; si la reconciliación observa contenido distinto devuelve `uncertain`. La regresión cubre deduplicación, creación con URL, sin URL y fallo 502, sin crear más de una vez.
+
+**Verificación de esta revisión:** `pnpm install --frozen-lockfile` y `pnpm build` correctos; Rust dirigido final `delivery::github_issue`: 29 pasadas, 0 fallidas y 1 ignorada (lectura real opt-in existente), incluida la regresión ampliada al camino sin URL. El contrato IPC y los argumentos de transporte permanecen intactos.
+
+**CI, una única consulta:** en `adc38e8`, PR abierta y `MERGEABLE`; Dependency security correcto, Desktop macOS en cola y Desktop Windows ejecutándose. Esta observación es anterior al commit corrector; no se esperó ni se volvió a consultar CI.
+
+**Límites de concurrencia y aprobación:** se vuelve a observar antes de consumir la aprobación, comparando repositorio, ruta, Node ID, `updatedAt` y cambios efectivos. No se pierde ningún cambio efectivo al reconstruir la intención. `gh` no ofrece aquí una escritura condicional atómica: cambios externos entre esa lectura y la mutación, o con la misma precisión de `updatedAt`, siguen siendo una ventana de carrera; la lectura posterior acredita el estado observado, no la ausencia de concurrencia. El cerrojo solo excluye mutaciones de este proceso. Se mantiene la ventana de deduplicación de 50 issues. Sin mutaciones GitHub reales, UI, .app ni archivos de runtime.
