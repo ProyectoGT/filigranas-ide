@@ -45,3 +45,17 @@ pnpm test --test-concurrency=1
 ```
 
 N/V: WKWebView y semáforo nativos, Windows/Linux, IPC/núcleo real, archivos y permisos reales, PTY autenticado y CI remota. Chromium monta componentes reales con eventos DOM sintéticos y respuestas IPC controladas. El único skip completo es el opt-in previo de `browserQaRuntime.test.ts` (`FILIGRANAS_REAL_BROWSER_QA=1`); esta suite nueva siempre exige Chromium. No se compila Rust, se crea una `.app`, se sustituye la instalación ni se invocan proveedores externos. La PR se entrega contra main sin fusionar y sin consultar CI remota.
+
+## Corrección del fallo de CI de Windows
+
+15 de diciembre de 2026. La ejecución de CI `49398692512`, trabajo `Desktop (windows-2025)` (`152318960759`), falló en `Chromium V41 projects: guardia concurrente, cancelación y errores de IPC`: `TypeError: Failed to fetch dynamically imported module: http://127.0.0.1:58638/src/next3/data/real.ts`, con `network-failed` sin cancelar en el navegador, sin errores HTTP registrados y sin errores de Vite. El fallo ocurría en los imports dinámicos iniciales del montaje, antes de ejecutar el escenario, y el resto de las pruebas del archivo pasó en la misma ejecución.
+
+Solo se modifica `tests/deskPaletteSimpleMontaje.test.ts` (más este informe). Los imports dinámicos del montaje (los cuatro iniciales y los de cada escenario) pasan por `retryImport`: hasta cuatro intentos con esperas de 300, 600 y 900 ms, únicamente cuando el error es una carga fallida de módulo dinámico (`Failed to fetch dynamically imported module`, `error loading dynamically imported module` o `Importing a module script failed`). Cualquier otro error se propaga sin reintento y un fallo permanente de carga agota los intentos y se reporta como fallo.
+
+Reproducción local del transporte fallido durante el diagnóstico (parche temporal y no confirmado en `src-tauri/src/browser/runtime.mjs`, restaurado después):
+
+- Sin el reintento y con las dos primeras respuestas locales de `real.ts` interrumpidas, el test falla en la primera petición con el mismo `Failed to fetch dynamically imported module` y `network-failed cancelled:false`.
+- Con el reintento y las mismas dos interrupciones, el test pasa.
+- Con todas las respuestas de `real.ts` interrumpidas, el test falla tras los cuatro intentos con el mismo error original.
+
+Comprobaciones posteriores a la corrección en macOS 27.2.1, Node 26.14.0: `pnpm install --frozen-lockfile` sin cambios; `pnpm build` correcto; `tests/deskPaletteSimpleMontaje.test.ts` con `pass 13 / fail 0 / skipped 0 / todo 0`; suite dirigida de ese archivo, `shortcutScope.test.ts`, `uiFoundation.test.ts` y `observarRetiroFocusArchivarMontaje.test.ts` con `pass 25 / fail 0 / skipped 0 / todo 0`. N/V: no se ejecuta Windows localmente; el tiempo real de un fallo transitorio en el CI de Windows queda por comprobar en la próxima ejecución remota. La inestabilidad de Windows también afecta a otros montajes de otras PR abiertas y a `main` por carga del entorno; no se modifican harness compartido, runtime, Rust, workflows ni el panel de CI.
