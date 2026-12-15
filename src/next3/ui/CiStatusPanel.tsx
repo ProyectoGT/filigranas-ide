@@ -1,7 +1,6 @@
 // Panel autónomo de estado de CI por pull request y SHA (LAR-09, CA-04, CA-08).
 // Consulta el contrato `githubPr` ya existente, muestra los logs remotos sólo como texto
-// redactado y lanza reejecuciones confirmadas. Queda listo para montarse en Tools.tsx;
-// no modifica vistas existentes ni src/ipc.ts.
+// redactado y lanza reejecuciones confirmadas. Montado en la etapa checks de Larry.
 
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 import { githubPr, openExternal, type CheckLog, type CheckRunItem, type PullDetail, type RepoPulls } from '../../ipc';
@@ -115,6 +114,10 @@ export function CiStatusPanel(p: CiStatusPanelProps) {
   });
   const estadoPrSel = createMemo(() => (detalle() ? estadoPr(detalle()!) : null));
   const fueraDelListado = createMemo(() => prNumero() !== null && !resumenSel());
+  // Los datos conservados durante un refresco fallido son evidencia de la lectura anterior.
+  const lecturaVigente = createMemo(() => !!detalle() && !detalleCargando() && !detalleError()
+    && !listaCargando() && !listaError() && (!resumenSel()?.headOid || resumenSel()!.headOid === detalle()!.headOid));
+  const estadoMostrado = () => lecturaVigente() ? conteo().state : 'unknown';
 
   function limpiarDetalle() {
     detalleSeq++;
@@ -265,6 +268,10 @@ export function CiStatusPanel(p: CiStatusPanelProps) {
 
   /** Primer paso: calcula el plan y lo muestra. Todavía no se llama a `rerunChecks`. */
   function pedirReejecucion(failedOnly: boolean) {
+    if (!lecturaVigente()) {
+      setRerunError('Actualiza el listado y el detalle antes de reejecutar: el SHA actual no está confirmado.');
+      return;
+    }
     const guardia = guardarReejecucion({ busy: rerunBusy(), checks: detalle()?.checks, failedOnly });
     if (!guardia.ok) {
       setRerunError(guardia.motivo);
@@ -279,7 +286,7 @@ export function CiStatusPanel(p: CiStatusPanelProps) {
     const plan = rerunPlan();
     const proyecto = p.project;
     const numero = prNumero();
-    if (!plan || rerunBusy() || numero === null) return;
+    if (!plan || rerunBusy() || numero === null || !lecturaVigente()) return;
     const seq = ++rerunSeq;
     // La interfaz sólo recoge el resultado si el plan sigue siendo el que se está mirando.
     const vigente = () => alive && seq === rerunSeq && p.project === proyecto && prNumero() === numero;
@@ -541,12 +548,13 @@ export function CiStatusPanel(p: CiStatusPanelProps) {
                   </Show>
 
                   <div class="ci-row ci-counts-row">
+                    <Show when={!lecturaVigente()}><p class="ci-muted" role="status" data-testid="ci-previous-reading">Última lectura conservada del SHA indicado; estado actual sin confirmar.</p></Show>
                     <div class="ci-counts" data-testid="ci-counts">
-                      <span class={`ci-state ${etiquetaEstadoChecks(conteo().state).tono}`} data-testid="ci-checks-state">
+                      <span class={`ci-state ${etiquetaEstadoChecks(estadoMostrado()).tono}`} data-testid="ci-checks-state">
                         <span class="ci-glyph" aria-hidden="true">
-                          {etiquetaEstadoChecks(conteo().state).glifo}
+                          {etiquetaEstadoChecks(estadoMostrado()).glifo}
                         </span>
-                        {etiquetaEstadoChecks(conteo().state).etiqueta}
+                        {etiquetaEstadoChecks(estadoMostrado()).etiqueta}
                       </span>
                       <span class="ci-count">
                         <b>{conteo().passed}</b> correctos

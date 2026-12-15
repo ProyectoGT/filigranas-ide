@@ -23,6 +23,7 @@ import { GithubCuenta, JevAjustes } from './Cuentas';
 import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
 import { ExtensionesPanel } from '../ui/ExtensionesPanel';
 import { IssuesPanel } from '../ui/IssuesPanel';
+import { CiStatusPanel } from '../ui/CiStatusPanel';
 import StudioComparador from '../ui/StudioComparador';
 import { sessionNumber } from '../data/pure';
 import { QA_VIEWPORT, QaConsole, QaDom, QaGlove, QaPanel, createQa } from './BrowserQa';
@@ -799,8 +800,9 @@ export function Larry(p: { app: App }) {
       ['ramas', 'Ramas', inv()?.branches.some(b => b.agents.some(x => x.active)) ? 'warn' : 'idle'],
       ['commits', 'Commits', a.w.commits.some(c => c.state === 'local') ? 'warn' : 'ok'],
       ...(a.real ? [['issues', 'Issues', 'idle'] as [string, string, string]] : []),
-      ['pr', 'Pull requests', prPrincipal() ? (prPrincipal()!.estado === 'draft' || prPrincipal()!.estado === 'open' ? 'warn' : 'ok') : 'idle'],
-      ['checks', 'Auditoría y pruebas', prPrincipal()?.mal ? 'bad' : prPrincipal() ? 'ok' : 'idle'],
+      ['pr', 'Pull requests', prPrincipal()?.estado === 'merged' ? 'ok' : prPrincipal()?.estado === 'open' || prPrincipal()?.estado === 'draft' ? 'warn' : 'idle'],
+      // La proyección de World no acredita el SHA actual. El panel consulta su propio detalle.
+      ['checks', 'Auditoría y pruebas', a.real ? 'idle' : prPrincipal()?.mal ? 'bad' : prPrincipal() ? 'ok' : 'idle'],
       ['release', a.real ? 'Etiquetas' : 'Release', a.w.releases.some(r => r.state === 'local') ? 'warn' : a.real ? 'idle' : a.w.releases.length ? 'ok' : 'idle'],
       ['deploy', 'Despliegue', deploys().some(d => d.status === 'failed' || d.status === 'uncertain') ? 'bad' : deploys().some(d => d.status === 'running' || d.status === 'planned') ? 'warn' : deploys().some(d => d.status === 'verified') ? 'ok' : 'idle'],
     ];
@@ -813,7 +815,7 @@ export function Larry(p: { app: App }) {
       case 'commits': return `${a.w.commits.filter(c => c.state === 'local').length} locales`;
       case 'issues': return 'GitHub';
       case 'pr': return prPrincipal() ? `#${prPrincipal()!.n} ${ETIQUETA_PR[prPrincipal()!.estado as keyof typeof ETIQUETA_PR]?.toLowerCase() ?? prPrincipal()!.estado}` : resumen().github === 'error' ? 'sin datos' : resumen().github === 'cargando' ? 'leyendo…' : 'ninguna';
-      case 'checks': return prPrincipal() ? `${prPrincipal()!.mal} con fallos` : 'sin datos';
+      case 'checks': return a.real ? 'CI por PR y SHA' : prPrincipal() ? `${prPrincipal()!.mal} con fallos` : 'sin datos';
       case 'release': return a.w.releases[0]?.v ?? '—';
       case 'deploy': return a.real ? (deploys().length ? `${deploys().length} entorno${deploys().length > 1 ? 's' : ''}` : (a.w.git?.branch ?? '—')) : (a.w.git?.branch ?? '—');
       default: return '';
@@ -859,7 +861,10 @@ export function Larry(p: { app: App }) {
             </Show>
           </div>
         </Show>
-        <Show when={st() === 'pr' || st() === 'checks'}>
+        <Show when={a.real && st() === 'checks'}>
+          <CiStatusPanel project={a.projectId()} projectName={a.project()?.name} initialPrNumber={prPrincipal()?.n ?? null} onStatusToast={t => a.toast(t)} />
+        </Show>
+        <Show when={st() === 'pr' || (!a.real && st() === 'checks')}>
           <div class="prs">
             <Show when={a.real && a.w.sync?.pulls === 'error'}><div class="callout bad"><Icon name="alert" size={16} /><div><strong>No se pudieron leer las pull requests</strong><span>{a.w.sync?.pullsMessage ?? 'Falló la lectura de GitHub'}. No es lo mismo que no tener ninguna; la lista puede estar desactualizada.</span></div></div></Show>
             <Show when={a.real}><Publicar app={a} /></Show>
