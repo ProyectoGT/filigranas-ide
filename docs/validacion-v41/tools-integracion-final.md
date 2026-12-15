@@ -16,7 +16,7 @@
 
 La conversación dueña se resuelve con la misma regla del brief visual (`resolveStudioTarget`), extraída a `destinoProyecto(a)` y compartida por los tres usos. Rechaza la operación si el contexto está cambiando, si no hay conversación o si la conversación activa es de otro proyecto. El brief visual conserva su comportamiento.
 
-**Acciones sin contrato, explicitadas y no inventadas:** no se pasa `onLinkTask`, así que no aparece «Vincular a tarea»; una nota visible en la etapa Issues indica que crear o actualizar issues y vincularlas a tareas, sesión o rama aún no tienen contrato en el núcleo. En Versiones, sin conversación del proyecto, una nota indica que el feedback a sesión queda deshabilitado, y el botón del propio comparador sigue deshabilitado.
+**Acciones sin contrato, explicitadas y no inventadas:** no se pasa `onLinkTask`, así que no aparece «Vincular a tarea»; crear, actualizar o vincular issues a tareas, sesión o rama no tiene contrato en el núcleo. Para el usuario, una nota visible en la etapa Issues lo dice orientado a acciones: «Puedes consultar issues y adjuntarlas a la conversación activa. Crear, editar y vincular issues a tareas estará disponible más adelante.» En Versiones, sin conversación del proyecto, una nota indica que el feedback a sesión queda deshabilitado, y el botón del propio comparador sigue deshabilitado.
 
 Se conservan Larry y Studio de demo sin cambios visibles, Pantalla/brief visual y región, y la separación entre Larry (Git/GitHub) y Studio (artefactos visuales). No se tocaron backend, contratos (`src/ipc.ts`), `styles.css`, `Workspace.tsx`, `contextoReal.ts`, CSS de los componentes ni pruebas de otros encargos.
 
@@ -24,7 +24,7 @@ Se conservan Larry y Studio de demo sin cambios visibles, Pantalla/brief visual 
 
 Una prueba de montaje real en Chromium headless: `createApp(new RealBackend())`, `appActions.selectProject` y `Larry`/`Studio` importados de `Tools.tsx`, sobre el IPC de Tauri controlado (`quickRun.harness.ts`). Hay dos proyectos: A, con la conversación 11, y B, sin conversación.
 
-1. Larry real muestra la etapa Issues, monta el panel, lee con `project=A`, incluye la nota de acciones sin contrato y no muestra el botón de vincular.
+1. Larry real muestra la etapa Issues, monta el panel, lee con `project=A`, incluye la nota de acciones disponibles y no muestra el botón de vincular.
 2. A→B: la lista tardía de A, resuelta estando en B, no se pinta. B muestra su error real (`gh: autenticación requerida`), no «Sin issues», y Reintentar lo recupera.
 3. En B, sin conversación, Adjuntar referencia avisa con «Referencia no adjuntada» y no escribe en el borrador de A.
 4. B→A: A se vuelve a leer, no aparece nada de B y la referencia `#5 · Cola de reintentos` llega al borrador de la sesión 11.

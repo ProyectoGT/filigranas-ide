@@ -84,7 +84,7 @@ const btn = (root: Element, texto: string) => [...root.querySelectorAll('button'
     ok(etapa, 'la etapa Issues existe en el recorrido real de Larry');
     etapa.click();
     await until(() => !!root.querySelector('.iss'), 'IssuesPanel montado desde Tools');
-    ok(/no tiene contrato/.test(root.querySelector('.entrega-body [role=note]')?.textContent ?? ''), 'acción sin contrato explicitada');
+    ok(/estará disponible más adelante/.test(root.querySelector('.entrega-body [role=note]')?.textContent ?? ''), 'acción sin contrato explicitada');
     ok(calls.some(c => c.cmd === 'issues_list_repo' && c.args.project === 'A'), 'lectura con el proyecto A');
 
     // 2. A→B→A: la lista tardía de A no aparece en B; B muestra su error real con Reintentar.

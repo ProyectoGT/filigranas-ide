@@ -846,7 +846,7 @@ export function Larry(p: { app: App }) {
         <Show when={st() === 'ramas'}><PanelRamas app={a} /></Show>
         <Show when={st() === 'cambios'}><PanelCambios app={a} /></Show>
         <Show when={a.real && st() === 'issues'}>
-          <p class="quiet" role="note">Consulta y adjunta issues al compositor de la conversación activa. Crear o actualizar issues y vincularlas a tareas, sesión o rama aún no tiene contrato en el núcleo.</p>
+          <p class="quiet" role="note">Puedes consultar issues y adjuntarlas a la conversación activa. Crear, editar y vincular issues a tareas estará disponible más adelante.</p>
           <IssuesPanel project={a.projectId()} onAttachRef={adjuntarIssue} />
         </Show>
         <Show when={st() === 'commits'}>
