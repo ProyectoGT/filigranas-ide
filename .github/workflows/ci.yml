@@ -42,6 +42,8 @@ jobs:
       - name: TypeScript tests (Windows)
         if: runner.os == 'Windows'
         # Bound concurrent Vite/Chromium processes on the Windows runner.
+        env:
+          FILIGRANAS_MOUNT_CHROMIUM: C:\Program Files\Google\Chrome\Application\chrome.exe
         run: node --experimental-strip-types --test --test-concurrency=2 tests/*.test.ts
       - name: Install Rust and Clippy
         run: rustup toolchain install 1.100.0 --profile minimal --component clippy
