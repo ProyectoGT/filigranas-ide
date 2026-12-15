@@ -35,3 +35,37 @@ Se conservan preparación/publicación en la etapa PR, revisión de cambios y ho
 No se ejecutaron Cargo/Clippy (sin cambios Rust), proveedores reales, reruns reales en GitHub ni ventana Tauri nativa. No se creó ni reemplazó ninguna `.app`. La verificación se limita al contrato existente: CheckRunItem no expone un SHA por job, y la identidad de sus checks depende del detalle PR/SHA devuelto por backend. La CI remota de la PR entregada queda pendiente; no se espera ni se consulta repetidamente. #273 conserva la propiedad del diagnóstico Chromium compartido.
 
 Configuración solicitada y disponible: `gpt-6.1-sol`, esfuerzo `medium`, servicio normal; no se pidió Fast/priority ni se cambió de modelo o saldo. Cuota leída mediante función aislada `readCodexRateLimits` (initialize/initialized/account/rateLimits/read y cierre auxiliar): al comienzo 61% ventana / 33% semanal, segunda lectura 50% / 31%, `ordinaryUsageAllowed: true`, sin límite informado. No se hicieron compras, recargas, resets pagados ni llamadas a API de pago.
+
+## Addendum: fallo Windows de `hilosFlow` (run 49620805781)
+
+**Firma.** `tests/hilosFlow.test.ts:580`, `FAIL TypeError: Failed to fetch dynamically imported module …/src/next3/data/real.ts`, 26 ms después de `entry_started`, sin errores HTTP ni de Vite y con 15 `network-failed` sin detalle. Es distinta del timeout de `Page.navigate`.
+
+**Qué significan las 15 entradas.** `formatMountDiagnostics` corta en 15. En #259 (run 49622216288) las cuentas completas son 17 y 18 scripts `ERR_BLOCKED_BY_CLIENT.Inspector` con `blockedOrigin` `null`, y nada más. La intercepción `Fetch` solo bloquea URL fuera del origen permitido. Todo el grafo de `real.ts` sale del origen de Vite (`http://127.0.0.1:<puerto>`). Por tanto esos scripts de origen opaco no forman parte del fallo de `real.ts`: son peticiones de otros targets de Edge que llenaban el recorte y tapaban la entrada de la página.
+
+**Reproducción.** Una inyección temporal en el proxy de `runtime.mjs` cortó la conexión de `real.ts` y dio el mismo mensaje exacto (`net::ERR_EMPTY_RESPONSE`, `Script`). Resultados, todos retirados antes del commit:
+
+| Caso | Resultado |
+|---|---|
+| Sin reintento, 1 corte | FAIL con la firma de CI |
+| Con reintento, 1 o 3 cortes (paridad y split) | PASS |
+| Con reintento, corte permanente | FAIL tras 4 `import_retry` registrados en fases |
+| Con reintento, aserción alterada | FAIL inmediato con la aserción, sin reintento |
+
+**Cambios.**
+
+- `hilosFlow.test.ts`: los imports de los dos montajes pasan por `retryImport`, el mismo mecanismo acotado de `deskPaletteSimpleMontaje` (#266). Son 4 intentos con esperas de 300, 600 y 900 ms, solo para el error de carga de módulo. Cada reintento queda en las fases. No se reintentan suites ni aserciones y no se amplían plazos.
+- `runtime.mjs` (cadena 3ddc903/ec41787 traída aquí):
+  - `documentPaused` y `documentResponses` cuentan solo el documento permitido de la página navegada. El `documentResponses=3` de #267 con un servidor que nunca responde venía de otros targets.
+  - `network-failed` añade `target` (`page`/`other`) y, para orígenes opacos, `blockedScheme` (solo el esquema).
+- Arnés: las cuentas incluyen target y esquema, y el recorte de 15 muestra primero las entradas de la página.
+- Prueba propia en `windowsChromiumTimeoutDiag.test.ts`: un script bloqueado se atribuye a `page` con su origen y sin ruta ni query. Falla con el runtime anterior (2 pass / 1 fail) y pasa con el nuevo.
+
+**Evidencia local (macOS, Chrome 159).**
+
+- `pnpm install --frozen-lockfile` y `pnpm build` correctos; se mantiene el aviso conocido `INEFFECTIVE_DYNAMIC_IMPORT`.
+- Dirigidas `hilosFlow`, `windowsChromiumTimeoutDiag`, `brainUiMontaje`, `browserQaRuntime`, `browserQaMontaje` y `cuentasMontaje`: **17 pass, 0 fail, 1 skip**.
+
+**Límites.**
+
+- No se ha visto en Edge/Windows qué esquema tienen los scripts de origen `null` ni la causa del corte de transporte. El siguiente fallo de Windows lo dirá con `target`/`blockedScheme`.
+- El reintento mitiga un fallo de transporte comprobado por inyección; no corrige su origen en Windows.
