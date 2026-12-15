@@ -1691,10 +1691,41 @@ export type RepoIssue = {
   fetchedAt: number;
 };
 
+export type IssueCreateInput = { title: string; body?: string; labels?: string[] };
+export type IssueUpdateInput = {
+  number: number;
+  title?: string | null;
+  body?: string | null;
+  state?: 'open' | 'closed' | null;
+  stateReason?: 'completed' | 'not_planned' | null;
+  addLabels?: string[];
+  removeLabels?: string[];
+};
+/** `confirmed` solo es verdadero cuando una lectura posterior acreditó el efecto. */
+export type IssueMutationResult = {
+  project: string;
+  repository: string;
+  action: 'create' | 'update';
+  outcome: 'created' | 'already_existed' | 'reconciled' | 'updated' | 'uncertain';
+  confirmed: boolean;
+  number: number | null;
+  url: string | null;
+  issue: IssueDetail | null;
+  error: string | null;
+  errorKind: string | null;
+  observedAt: number;
+};
+
 export const githubIssues = {
   listRepo: (project: string, state?: string, limit?: number) =>
     invoke<RepoIssues>('issues_list_repo', { project, state, limit }),
   detail: (project: string, number: number) => invoke<RepoIssue>('issues_detail', { project, number }),
+  reviewCreate: (project: string, input: IssueCreateInput) => invoke<Review>('issues_review_create', { project, input }),
+  create: (project: string, input: IssueCreateInput, proof: Proof) =>
+    invoke<IssueMutationResult>('issues_create', { project, input, proof }),
+  reviewUpdate: (project: string, input: IssueUpdateInput) => invoke<Review>('issues_review_update', { project, input }),
+  update: (project: string, input: IssueUpdateInput, proof: Proof) =>
+    invoke<IssueMutationResult>('issues_update', { project, input, proof }),
 };
 
 // Política de automatización (F3) y limpieza post-merge segura (F4).

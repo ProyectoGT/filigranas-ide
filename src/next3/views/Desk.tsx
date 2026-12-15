@@ -35,19 +35,33 @@ const VIEWS: Record<ActiveToolId, (p: { app: App }) => JSX.Element> = { flow: Fl
 function Bell(p: { app: App }) {
   const a = p.app;
   const [open, setOpen] = createSignal(false);
+  let container!: HTMLDivElement;
+  let trigger!: HTMLButtonElement;
+  const close = () => { setOpen(false); trigger.focus(); };
+  onMount(() => {
+    const outside = (e: PointerEvent) => { if (open() && !container.contains(e.target as Node)) setOpen(false); };
+    const key = (e: KeyboardEvent) => {
+      if (open() && !e.defaultPrevented && e.key === 'Escape' && !foreignDialogOwnsKeys(e.target, container)) {
+        e.preventDefault(); e.stopPropagation(); close();
+      }
+    };
+    document.addEventListener('pointerdown', outside);
+    document.addEventListener('keydown', key);
+    onCleanup(() => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', key); });
+  });
   const n = () => a.attention().length;
   // Agrupación por proyecto y tipo con la lógica de avisos del núcleo (notificaciones.ts).
   const ICON: Record<string, string> = { permission: 'lock', error: 'warn', decision: 'review', proposal: 'review' };
   const groups = () => agruparAvisos(a.attention().map(x => ({ proj: a.w.projects.find(p => p.id === x.projectId)?.name ?? '', project: x.projectId, icon: ICON[x.kind], t: x.title, s: x.detail, id: x.sessionId, act: x.sessionId ? 'session' : '', x } as any)));
   return (
-    <div class="bell">
-      <button class="attn-pill" classList={{ quiet: !n() }} onClick={() => setOpen(!open())} aria-expanded={open()} title={etiquetaContador(n())}><span class="attn-dot" />{n() ? n() + (n() === 1 ? ' te espera' : ' te esperan') : 'Nada te espera'}</button>
+    <div ref={container} class="bell">
+      <button ref={trigger} class="attn-pill" classList={{ quiet: !n() }} onClick={() => setOpen(!open())} aria-expanded={open()} title={etiquetaContador(n())}><span class="attn-dot" />{n() ? n() + (n() === 1 ? ' te espera' : ' te esperan') : 'Nada te espera'}</button>
       <Show when={open()}>
-        <ul class="attn-list glass" onMouseLeave={() => setOpen(false)}>
+        <ul class="attn-list glass">
           <For each={groups()} fallback={<li class="quiet">Todo en orden.</li>}>{g => <>
             <Show when={groups().length > 1}><li class="attn-group">{g.proyecto}</li></Show>
             <For each={g.items}>{y => { const x = (y as any).x as ReturnType<App['attention']>[number]; return (
-            <li onClick={() => { setOpen(false); if ((x as any).open) (x as any).open(); else if (x.kind === 'proposal') { a.setProject(x.projectId); a.openTool('brain'); } else a.openSession(x.sessionId, x.projectId); }}>
+            <li role="button" tabindex="0" onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.currentTarget.click(); } }} onClick={() => { setOpen(false); if ((x as any).open) (x as any).open(); else if (x.kind === 'proposal') { a.setProject(x.projectId); a.openTool('brain'); } else a.openSession(x.sessionId, x.projectId); }}>
               <span class={'dot ' + x.kind} /><div><b>{x.title}</b><span>{x.detail}</span></div>
             </li>); }}</For></>}</For>
         </ul>
@@ -82,14 +96,20 @@ export function Desk(p: { app: App }) {
   const centerWidth = () => { const w = (sel: string) => center?.querySelector<HTMLElement>(sel)?.getBoundingClientRect().width ?? 0; return w('.ws-slot') + w('.sheet-slot') || innerWidth; };
   const saveWidth = (w: number) => { try { localStorage.setItem(TOOL_SPLIT_KEY, String(w)); } catch { /* sin almacenamiento: el ancho vive en memoria */ } };
   const setWidth = (w: number, save: boolean) => { const v = clampWorkspaceWidth(w, centerWidth()); setWsW(v); if (save) saveWidth(v); };
+  let endDrag: (() => void) | undefined;
+  onCleanup(() => { endDrag?.(); document.documentElement.classList.remove('term-bottom', 'ws-free'); });
   const dragGutter = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    endDrag?.();
     e.preventDefault();
     const slot = center.querySelector<HTMLElement>('.ws-slot');
     const left = slot?.getBoundingClientRect().left ?? center.getBoundingClientRect().left;
     const move = (ev: PointerEvent) => setWidth(ev.clientX - left, false);
-    const up = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); setResizing(false); if (wsW()) saveWidth(wsW()!); };
+    const clean = () => { removeEventListener('pointermove', move); removeEventListener('pointerup', up); removeEventListener('pointercancel', up); removeEventListener('blur', up); endDrag = undefined; setResizing(false); };
+    const up = () => { clean(); if (wsW()) saveWidth(wsW()!); };
+    endDrag = clean;
     setResizing(true);
-    addEventListener('pointermove', move); addEventListener('pointerup', up);
+    addEventListener('pointermove', move); addEventListener('pointerup', up); addEventListener('pointercancel', up); addEventListener('blur', up);
   };
   const gutterKey = (e: KeyboardEvent) => {
     const d = e.key === 'ArrowLeft' ? -24 : e.key === 'ArrowRight' ? 24 : 0;
@@ -109,9 +129,9 @@ export function Desk(p: { app: App }) {
   onMount(() => {
     if (narrow()) a.setSideOpen(false);
     const key = (e: KeyboardEvent) => {
-      if (e.isComposing || e.keyCode === 229) return;
+      if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if ((e.target as Element | null)?.closest?.('.monaco-editor, .xterm')) return;
-      if (e.key !== 'Escape' && foreignDialogOwnsKeys(e.target, document.querySelector('.desk'))) return;
+      if (foreignDialogOwnsKeys(e.target, document.querySelector('.desk'))) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key === 'k') { e.preventDefault(); a.setPalette(!a.palette()); }
       else if (mod && e.key === '.') { e.preventDefault(); a.setFocus(!a.focus()); }

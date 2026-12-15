@@ -7,6 +7,8 @@ import { appActions, appState } from '../../app/store';
 import type { App } from '../store';
 
 export function Terminal(p: { app: App }) {
+  // Los parches montan aquí el xterm/PTY real. Hasta entonces no se simulan comandos.
+  if (p.app.real) return <div class="tool term"><p role="status">Esperando conexión del terminal de {p.app.project()?.name ?? 'este proyecto'}…</p></div>;
   const [lines, setLines] = createSignal(['$ pnpm test --filter permisos', '✓ 42 pruebas · 3.1 s', '$ git status -sb', '## sesion/permisos...origin/sesion/permisos [ahead 3]']);
   let inp!: HTMLInputElement;
   return <div class="tool term"><pre>{lines().join('\n')}</pre>
@@ -22,6 +24,15 @@ function RealArchivos(p: { app: App }) {
   const a = p.app;
   const [kids, setKids] = createSignal<Record<string, Entry[]>>({});
   const [open, setOpen] = createSignal<Record<string, boolean>>({});
+  const [loading, setLoading] = createSignal<Record<string, boolean>>({});
+  const [errors, setErrors] = createSignal<Record<string, string>>({});
+  let generation = 0;
+  let disposed = false;
+  createEffect(on(() => appState.activeProject, () => {
+    generation++;
+    setKids({}); setOpen({}); setLoading({}); setErrors({}); setRecovered(null); setMode('edit');
+  }));
+  onCleanup(() => { disposed = true; generation++; handle?.dispose(); });
   const [rev, setRev] = createSignal(0);
   const [recovered, setRecovered] = createSignal<null | { conflict: boolean }>(null);
   const [mode, setMode] = createSignal<'edit' | 'diff'>('edit');
@@ -32,7 +43,14 @@ function RealArchivos(p: { app: App }) {
     if (!e.dir) { await appActions.openFileInEditor(e.path); return; }
     const now = !open()[e.path];
     setOpen(o => ({ ...o, [e.path]: now }));
-    if (now && !kids()[e.path]) { try { const l = await ipcApi.listDir(e.path); setKids(k => ({ ...k, [e.path]: l })); } catch { setKids(k => ({ ...k, [e.path]: [] })); } }
+    if (now && !kids()[e.path] && !loading()[e.path]) {
+      const token = generation;
+      const current = () => !disposed && token === generation;
+      setLoading(l => ({ ...l, [e.path]: true })); setErrors(l => ({ ...l, [e.path]: '' }));
+      try { const l = await ipcApi.listDir(e.path); if (current()) setKids(k => ({ ...k, [e.path]: l })); }
+      catch (error) { if (current()) setErrors(l => ({ ...l, [e.path]: String(error) })); }
+      finally { if (current()) setLoading(l => ({ ...l, [e.path]: false })); }
+    }
   };
   // Al abrir un archivo: recupera su borrador conservado, si existe.
   createEffect(on(() => appState.openFile?.path, f => {
@@ -50,13 +68,14 @@ function RealArchivos(p: { app: App }) {
   };
   const showDiff = async () => {
     const f = path(); if (!f || !appState.activeProject) return;
+    const token = generation;
     if (mode() === 'diff') { setMode('edit'); handle?.show(f); return; }
     try {
       const current = appState.openFile;
       const d = current?.gitPath
         ? await git.diffRef(appState.activeProject, 'worktree', current.gitPath, { session: current.sessionId ?? null })
         : await git.diffTexts(appState.activeProject, f, null);
-      setMode('diff'); handle?.diff(f, d.old);
+      if (!disposed && token === generation && path() === f) { setMode('diff'); handle?.diff(f, d.old); }
     }
     catch (e) { a.toast({ tone: 'bad', title: 'Sin diff', detail: String(e) }); }
   };
@@ -65,9 +84,14 @@ function RealArchivos(p: { app: App }) {
     <For each={sorted(q.list)}>{e => <>
       <li classList={{ on: appState.openFile?.path === e.path, dir: e.dir }} style={{ 'padding-left': 10 + q.depth * 12 + 'px' }} onClick={() => void toggle(e)}>{e.name}{e.dir ? '/' : ''}</li>
       <Show when={e.dir && open()[e.path]}><Tree list={kids()[e.path] ?? []} depth={q.depth + 1} /></Show>
+      <Show when={e.dir && open()[e.path] && loading()[e.path]}><li role="status">Cargando carpeta…</li></Show>
+      <Show when={e.dir && open()[e.path] && errors()[e.path]}><li role="alert">{errors()[e.path]} <button onClick={() => { setOpen(o => ({ ...o, [e.path]: false })); void toggle(e); }}>Reintentar</button></li></Show>
     </>}</For>
   );
-  return <div class="tool files"><ul><Tree list={appState.workspaceFiles} depth={0} /></ul>
+  return <div class="tool files"><ul>
+    <Show when={appState.contextLoad.project === appState.activeProject && appState.contextLoad.loading}><li role="status">Cargando archivos…</li></Show>
+    <Show when={appState.contextLoad.project === appState.activeProject && appState.contextLoad.failed.includes('files')}><li role="alert">No se pudieron cargar los archivos.</li></Show>
+    <Tree list={appState.workspaceFiles} depth={0} /></ul>
     <div class="code-wrap">
       <Show when={appState.openFile} fallback={<pre class="code quiet">Elige un archivo del árbol.</pre>}>
         <header class="code-head"><span class="mono">{path().replace(appState.activeProject ?? '', '').replace(/^[\\/]+/, '')}</span><Show when={isDirty()}><span class="tag">sin guardar</span></Show><span class="grow" />
@@ -76,9 +100,9 @@ function RealArchivos(p: { app: App }) {
         <Show when={recovered()}>{r => <div class="callout settled editor-callout" classList={{ bad: r().conflict }}><Icon name="alert" size={16} /><div><strong>Borrador recuperado</strong><span>{r().conflict ? 'El archivo cambió en disco desde que guardaste el borrador. Revisa antes de guardar.' : 'Tenías cambios sin guardar en este archivo.'}</span></div></div>}</Show>
       </Show>
       <div class="editor-slot" classList={{ gone: !appState.openFile }} ref={el => queueMicrotask(() => {
+        if (disposed) return;
         handle = ed.mount(el); handle.onChange(() => setRev(r => r + 1)); handle.onSave(() => void save());
         if (path()) handle.show(path());
-        onCleanup(() => handle?.dispose());
       })} />
     </div>
   </div>;

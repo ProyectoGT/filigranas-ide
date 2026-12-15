@@ -60,3 +60,26 @@
 @media (max-width: 860px) {
   .desk.pair .tool-gutter { display: none; }
 }
+
+/* UX-39: neutraliza la hoja fija heredada y su reserva de 50vw.
+   Chat y herramienta reparten el mismo espacio; el ancho guardado sigue
+   limitado por los mínimos existentes (300/360), también tras un resize. */
+@media (min-width: 861px) {
+  .desk.pair main.center { padding: 0; }
+  .desk.pair main.center > .ws-slot {
+    flex: 0 0 clamp(300px, var(--ws-w, 380px), calc(100% - 368px)) !important;
+    min-width: 300px;
+    max-width: none;
+  }
+  .desk.pair main.center > .sheet-slot {
+    position: relative;
+    inset: auto;
+    width: auto;
+    max-width: none;
+    min-width: 360px;
+    flex: 1 1 0;
+    z-index: auto;
+    animation: none;
+  }
+  .desk.pair > .top { padding-right: calc(var(--wctl, 0px) + 10px); }
+}

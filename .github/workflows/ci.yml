@@ -37,7 +37,12 @@ jobs:
       - name: TypeScript and Vite
         run: pnpm build
       - name: TypeScript tests
+        if: runner.os != 'Windows'
         run: pnpm test
+      - name: TypeScript tests (Windows)
+        if: runner.os == 'Windows'
+        # Bound concurrent Vite/Chromium processes on the Windows runner.
+        run: node --experimental-strip-types --test --test-concurrency=2 tests/*.test.ts
       - name: Install Rust and Clippy
         run: rustup toolchain install 1.100.0 --profile minimal --component clippy
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
