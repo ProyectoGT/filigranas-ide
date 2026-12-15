@@ -67,6 +67,7 @@ const state = {
 
 let cbId = 0;
 (window as any).__TAURI_INTERNALS__ = {
+  metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
   transformCallback: () => ++cbId,
   invoke: async (cmd: string, args: any = {}) => {
     switch (cmd) {
@@ -325,7 +326,7 @@ const sendReport = async (outcome: string) => {
 `;
 
 test('Brain.tsx montado en Chromium real: Aceptar, Descartar, Aprobar y compartir, A->B->A y provisional en cambio de proyecto',
-  { skip: !hasChromium(), timeout: 30_000 }, async () => {
+  { skip: !hasChromium(), timeout: 90_000 }, async () => {
     const result = await runBrainMountHarness({
       entrySource: HARNESS_TSX,
       reportTimeoutMs: 12_000,

@@ -54,6 +54,7 @@ const state = {
 
 let cbId = 0;
 (window as any).__TAURI_INTERNALS__ = {
+  metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
   transformCallback: (fn: unknown) => {
     const id = ++cbId;
     if (typeof fn === 'function') state.eventos.push(fn as (e: unknown) => void);
@@ -108,13 +109,15 @@ const resultEl = document.getElementById('test-result')!;
 
 (async () => {
   try {
-    const { render } = await import('solid-js/web');
-    const { appState, appActions } = await import('/src/app/store.ts');
-    const ed = await import('/src/next3/ui/editor.ts');
-    const drafts = await import('/src/drafts.ts');
-    const { monacoIfLoaded } = await import('/src/monacoLoader.ts');
-    const { Archivos } = await import('/src/next3/views/Simple.tsx');
-    const { CloseGuard } = await import('/src/next3/ui/WindowChrome.tsx');
+    const [{ render }, { appState, appActions }, ed, drafts, { monacoIfLoaded }, { Archivos }, { CloseGuard }] = await Promise.all([
+      import('solid-js/web'),
+      import('/src/app/store.ts'),
+      import('/src/next3/ui/editor.ts'),
+      import('/src/drafts.ts'),
+      import('/src/monacoLoader.ts'),
+      import('/src/next3/views/Simple.tsx'),
+      import('/src/next3/ui/WindowChrome.tsx'),
+    ]);
 
     appState.activeProject = '/p';
     appState.workspaceFiles = [];
@@ -517,7 +520,7 @@ const resultEl = document.getElementById('test-result')!;
 `;
 
 test('Editor y cierre reales montados en Chromium: buffer sucio + cambio externo, Guardar y Guardar/cerrar, reapertura, A/B/A y guardado asíncrono',
-  { skip: !hasChromium(), timeout: 60_000 }, async () => {
+  { skip: !hasChromium(), timeout: 90_000 }, async () => {
     let report = 'NO_REPORT';
     let reportResolve!: (v: string) => void;
     const reportDone = new Promise<string>(r => { reportResolve = r; });

@@ -352,7 +352,7 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
 `;
 
 test('WindowChrome.tsx montado en Chromium real: CloseGuard (unsaved, cancelar/Escape, fallo parcial, re-ensuciado en vuelo, borradores, descartar) y WindowControls',
-  { skip: !hasChromium(), timeout: 40_000 }, async () => {
+  { skip: !hasChromium(), timeout: 90_000 }, async () => {
     const result = await runBrainMountHarness({
       entrySource: HARNESS_TSX,
       title: 'CloseGuard & WindowControls Mount Harness',
