@@ -66,3 +66,39 @@ Las mutaciones se restauraron antes de validar y no forman parte de los commits.
 - **N/V ventana nativa**: no se ejecutó Tauri, Rust, WKWebView ni WebView2, ni se creó, sustituyó o instaló ninguna `.app`. Chromium no acredita el recorrido nativo.
 - Redacción preventiva por patrones, sin garantía de detectar secretos arbitrarios sin formato reconocible. Las advertencias de contenido remoto/truncamiento permanecen visibles aunque se haya redactado.
 - La PR se entrega sin fusionar y **sin esperar ni consultar CI remota**; los resultados anteriores corresponden a comprobaciones locales.
+
+
+## Corrección mínima desde PR278 · 2026-12-15
+
+Base PR267: `01812dc6f0f6aaf530c8d63764943309980c9b20`. Se comparó con
+PR278 `86e9cd69232d60d903d2622c5062043c4e12123a` (autor BilalGates) y se
+trasladó únicamente su corrección de vigencia de lectura del panel. Se conserva
+el componente autónomo y su comentario original; no se traen Tools ni la
+integración de Larry. `data/ciEstado.ts` no necesita cambios.
+
+Un error de refresco conservaba el verde de la lectura anterior como estado
+actual. Ahora los checks retenidos siguen visibles con su SHA, pero el resumen
+es desconocido y muestra «Última lectura conservada…» mientras hay un error,
+una consulta pendiente o SHA discordantes entre listado y detalle. La misma
+guardia impide preparar o confirmar rerun hasta recuperar una lectura coherente.
+
+Evidencia local:
+
+- `pnpm install --frozen-lockfile`: correcto, sin cambios de lockfile.
+- Regresión añadida al montaje existente con panel original `01812dc`:
+  **9 pass / 1 fail / 0 skip**; fallo exacto «un refresco fallido no conserva el
+  verde como estado actual» (`/tmp/ci267-red.log`).
+- Con la corrección, `node --experimental-strip-types --test
+  tests/ciStatusPanelMontaje.test.ts tests/larry-resumen.test.ts`:
+  **20 pass / 0 fail / 0 skip** (`/tmp/ci267-green.log`). Verifica evidencia
+  retenida, bloqueo de preparar y confirmar un plan anterior al fallo,
+  recuperación del verde, refresco pendiente y discordancia de SHA.
+- La nueva guardia impide iniciar rerun durante un refresco. Por ello la carrera
+  de rerun A→B→A se monta aparte de las tres lecturas concurrentes; conserva la
+  aserción de que una respuesta invalidada no lance el siguiente runId.
+- `pnpm build`: correcto, TypeScript y Vite completados (`/tmp/ci267-build.log`).
+- `git diff --check`: correcto; solo panel, su prueba y este informe.
+- Se mantienen los timeouts y las aserciones de comportamiento; no se editan runtime, arnés,
+  diagnóstico Windows, hilos, backend ni aplicación instalada.
+
+La comprobación remota de CI queda pendiente; no se espera CI ni se fusiona la PR.

@@ -764,6 +764,28 @@ function fondoEfectivo(el: HTMLElement): string {
     assert(reruns().length === 0 && !testid('ci-rerun-confirm'), 'las guardias no llaman a rerunChecks ni abren confirmación');
     reportPhase('d_guardias_ok');
 
+    // Regresión 278 → 267: un verde previo no acredita una lectura que ha fallado.
+    armHold(K.detail(PROJECT_A, 4));
+    testid('ci-detail-refresh-btn')!.click();
+    await waitUntil(() => ipc.held.has(K.detail(PROJECT_A, 4)), 'detalle verde retenido');
+    ipc.held.get(K.detail(PROJECT_A, 4))!.resolve(detalle({ number: 4, state: 'MERGED', headOid: 'c0ffee1111111111', checks: [check({ name: 'verde-previo', conclusion: 'SUCCESS', runId: 55 })] }));
+    await waitUntil(() => texto().includes('verde-previo') && !!testid('ci-checks-state')?.classList.contains('ok'), 'lectura verde confirmada');
+    testid('ci-rerun-all-btn')!.click();
+    assert(!!testid('ci-rerun-confirm'), 'plan creado con lectura vigente');
+    ipc.detailFailOnce.add(PROJECT_A + ':4');
+    testid('ci-detail-refresh-btn')!.click();
+    await waitUntil(() => !!testid('ci-detail-error'), 'refresco del verde fallido');
+    assert(!testid('ci-checks-state')!.classList.contains('ok') && !!testid('ci-previous-reading'), 'un refresco fallido no conserva el verde como estado actual');
+    assert(testid('ci-sha')!.getAttribute('title') === 'c0ffee1111111111' && filas().length === 1, 'conserva evidencia del SHA y checks anteriores');
+    testid('ci-rerun-confirm-btn')!.click();
+    assert(reruns().length === 0, 'un plan anterior al fallo tampoco permite reejecutar');
+    testid('ci-rerun-cancel-btn')!.click();
+    testid('ci-rerun-all-btn')!.click();
+    assert(!testid('ci-rerun-confirm'), 'no prepara rerun con lectura fallida');
+    testid('ci-detail-retry-btn')!.click();
+    await waitUntil(() => !testid('ci-detail-error') && !!testid('ci-checks-state')?.classList.contains('ok'), 'lectura coherente recupera el verde');
+    reportPhase('d_verde_obsoleto_ok');
+
     selectPr('7');
     await waitUntil(() => filas().length === 8 && testid('ci-sha')?.textContent?.trim() === 'a1b2c3d', 'vuelta a #7');
     botonDe('ci-check-log-btn', 'build')!.click();
@@ -840,11 +862,12 @@ function fondoEfectivo(el: HTMLElement): string {
     testid('ci-detail-retry-btn')!.click();
     await waitUntil(() => ipc.held.has(K.detail(PROJECT_A, 7)), 'reintento de detalle retenido');
     testid('ci-rerun-all-btn')!.click();
-    assert(!!testid('ci-rerun-confirm'), 'plan pendiente antes de cambiar el SHA');
+    assert(!testid('ci-rerun-confirm') && !!testid('ci-previous-reading'), 'refresco pendiente: no se aprueba un SHA sin confirmar');
     ipc.held.get(K.detail(PROJECT_A, 7))!.resolve(detalle({ title: 'Checks del SHA nuevo', headOid: SHA_B, checks: [check({ name: 'nuevo-check', conclusion: 'SUCCESS', runId: 99 })] }));
     await waitUntil(() => filas().length === 1 && testid('ci-sha')?.textContent?.trim() === 'b1b2c3d', 'detalle real del SHA nuevo');
     assert(texto().includes('nuevo-check') && !testid('ci-log') && !testid('ci-rerun-confirm'), 'el SHA nuevo invalida log y confirmación anteriores');
     assert(testid('ci-desfase')!.textContent!.includes('El SHA de la PR cambió'), 'desfase de SHA visible');
+    assert(!testid('ci-checks-state')!.classList.contains('ok') && !!testid('ci-previous-reading'), 'listado y detalle discordantes no acreditan el SHA actual');
     reportPhase('d_actualizacion_parcial_sha_ok');
 
     // === (a2) No conectado, sin remoto GitHub y repositorio vacío ===
@@ -872,15 +895,12 @@ function fondoEfectivo(el: HTMLElement): string {
     armHold(K.detail(PROJECT_A, 7));
     armHold(K.log(PROJECT_A, 70012));
     armHold(K.list(PROJECT_A));
-    armHold(K.rerun(PROJECT_A, 5001));
-    testid('ci-detail-refresh-btn')!.click();
     botonDe('ci-check-log-btn', 'test (unit)')!.click();
-    testid('ci-rerun-failed-btn')!.click();
-    testid('ci-rerun-confirm-btn')!.click();
+    testid('ci-detail-refresh-btn')!.click();
     testid('ci-refresh-btn')!.click();
     await waitUntil(
-      () => ipc.held.has(K.detail(PROJECT_A, 7)) && ipc.held.has(K.log(PROJECT_A, 70012)) && ipc.held.has(K.list(PROJECT_A)) && ipc.held.has(K.rerun(PROJECT_A, 5001)),
-      'las cuatro peticiones de A retenidas en vuelo',
+      () => ipc.held.has(K.detail(PROJECT_A, 7)) && ipc.held.has(K.log(PROJECT_A, 70012)) && ipc.held.has(K.list(PROJECT_A)),
+      'las tres lecturas de A retenidas en vuelo',
     );
     // B usa el mismo número de PR: cambia el proyecto, no sólo la selección.
     setProject(PROJECT_B);
@@ -892,7 +912,6 @@ function fondoEfectivo(el: HTMLElement): string {
     setProject(PROJECT_A);
     await waitUntil(() => filas().length === 8 && testid('ci-sha')?.textContent?.trim() === 'a1b2c3d', 'A fresco antes de las respuestas antiguas');
     const rerunsAntesDeResolver = reruns().length;
-    ipc.held.get(K.rerun(PROJECT_A, 5001))!.resolve('STALE-A-RERUN');
     ipc.held.get(K.detail(PROJECT_A, 7))!.resolve(detalle({ title: 'STALE-A-DETAIL', headOid: 'deadbeefdeadbeef', checks: [check({ name: 'STALE_A_CHECK', conclusion: 'SUCCESS' })] }));
     ipc.held.get(K.log(PROJECT_A, 70012))!.resolve({ content: 'STALE-A-LOG', truncated: false, untrusted: true });
     ipc.held.get(K.list(PROJECT_A))!.resolve({ repository: 'org/STALE-A-LIST', authenticated: true, error: null, fetchedAt: 1, pulls: [pull({ number: 4242, title: 'STALE-A-LIST' })] });
@@ -900,7 +919,7 @@ function fondoEfectivo(el: HTMLElement): string {
     for (const marca of ['STALE-A-DETAIL', 'STALE_A_CHECK', 'STALE-A-LOG', 'STALE-A-LIST', 'STALE-A-RERUN', 'deadbeef']) {
       assert(!texto().includes(marca), marca + ' (respuesta tardía de A) descartada al volver a A');
     }
-    assert(reruns().length === rerunsAntesDeResolver, 'una reejecución invalidada no lanza el siguiente runId');
+    assert(reruns().length === rerunsAntesDeResolver, 'las respuestas de lectura no lanzan reejecuciones');
     assert(!testid('ci-log') && !testid('ci-rerun-message'), 'selección de log y reejecución limpias');
     setProject(PROJECT_B);
     await waitUntil(() => filas().length === 2 && testid('ci-sha')?.textContent?.trim() === 'b1b2c3d', 'B de nuevo');
@@ -918,6 +937,20 @@ function fondoEfectivo(el: HTMLElement): string {
     assert(!texto().includes('b-check') && !texto().includes('B-DETALLE') && select()!.options.length === 3, 'sin residuos de B al volver a A');
     assert(!testid('ci-log-content'), 'sin log residual');
     reportPhase('e_carrera_aba_ok');
+
+    // La guardia de lectura impide iniciar rerun durante un refresco: se prueba su carrera aparte.
+    armHold(K.rerun(PROJECT_A, 5001));
+    testid('ci-rerun-failed-btn')!.click();
+    testid('ci-rerun-confirm-btn')!.click();
+    await waitUntil(() => ipc.held.has(K.rerun(PROJECT_A, 5001)), 'rerun de A en vuelo');
+    setProject(PROJECT_B);
+    await waitUntil(() => texto().includes('B-DETALLE'), 'B durante rerun antiguo');
+    setProject(PROJECT_A);
+    await waitUntil(() => filas().length === 8 && testid('ci-sha')?.textContent?.trim() === 'a1b2c3d', 'A fresco durante rerun antiguo');
+    const rerunsAntesDeVolver = reruns().length;
+    ipc.held.get(K.rerun(PROJECT_A, 5001))!.resolve('STALE-A-RERUN');
+    await wait(150);
+    assert(reruns().length === rerunsAntesDeVolver && !testid('ci-rerun-message'), 'una reejecución invalidada no lanza el siguiente runId ni contamina A');
 
     // === Contraste de texto en Claro / Noche / Negro intenso ===
     botonDe('ci-check-log-btn', 'build')!.click();
