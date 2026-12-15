@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { createLogger, createServer as createViteServer, type ViteDevServer } from 'vite';
 import solid from 'vite-plugin-solid';
 
-const { launch, probe } = await import('../src-tauri/src/browser/runtime.mjs');
+import { launch, probe } from './mountChromium.ts';
 
 export function hasChromium(): boolean {
   try {
