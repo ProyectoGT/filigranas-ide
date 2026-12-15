@@ -45,6 +45,7 @@ export function insertBlockAtCaret(
   inserted: MessageBlock,
 ): MessageBlock[] {
   const list = blocks.map((b) => ({ ...b }));
+  if (!Number.isInteger(blockIndex) || blockIndex < 0 || (list.length > 0 && blockIndex >= list.length) || !Number.isFinite(offset)) return list;
   if (list.length === 0) {
     return [inserted, { kind: 'text', text: '' }];
   }
@@ -66,7 +67,7 @@ export function insertBlockAtCaret(
 }
 
 export function removeBlock(blocks: readonly MessageBlock[], index: number): MessageBlock[] {
-  if (index < 0 || index >= blocks.length) return blocks.map((b) => ({ ...b }));
+  if (!Number.isInteger(index) || index < 0 || index >= blocks.length) return blocks.map((b) => ({ ...b }));
   const next = blocks.filter((_, i) => i !== index).map((b) => ({ ...b }));
   // Fusionar bloques de texto que quedaron contiguos tras borrar un bloque intermedio.
   const merged: MessageBlock[] = [];
@@ -82,7 +83,7 @@ export function removeBlock(blocks: readonly MessageBlock[], index: number): Mes
 }
 
 export function moveBlock(blocks: readonly MessageBlock[], from: number, to: number): MessageBlock[] {
-  if (from < 0 || from >= blocks.length || to < 0 || to >= blocks.length || from === to) {
+  if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || from >= blocks.length || to < 0 || to >= blocks.length || from === to) {
     return blocks.map((b) => ({ ...b }));
   }
   const next = blocks.map((b) => ({ ...b }));

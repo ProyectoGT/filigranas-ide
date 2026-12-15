@@ -19,12 +19,18 @@ type Item = { id: string; type: string; content?: { text?: string }[] };
  * Un mensaje repetido solo se solapa si está al final del historial.
  */
 export function mergeLateHistory<T extends Item>(history: T[], current: T[], userText: (it: T) => string): T[] {
+  const unique = (list: T[]) => {
+    const ids = new Set<string>();
+    return list.filter((it) => !ids.has(it.id) && !!ids.add(it.id));
+  };
+  history = unique(history);
+  current = unique(current);
   if (!current.length) return history;
   const same = (h: T, c: T) => h.id === c.id
-    || (c.id.startsWith('local-') && h.type === 'userMessage' && c.type === 'userMessage' && userText(h) === userText(c));
+    || (c.id.startsWith('local-') && h.type === 'userMessage' && c.type === 'userMessage' && !!userText(c).trim() && userText(h) === userText(c));
   for (let k = Math.min(history.length, current.length); k > 0; k--) {
     const tail = history.slice(history.length - k);
-    if (tail.every((h, i) => same(h, current[i]))) return [...history.slice(0, history.length - k), ...current];
+    if (tail.every((h, i) => same(h, current[i]))) return unique([...history.slice(0, history.length - k), ...current]);
   }
   // Sin solape: lo que ya se ve y no está en el historial se conserva detrás.
   const known = new Set(history.map((h) => h.id));
