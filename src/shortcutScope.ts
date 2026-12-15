@@ -17,6 +17,7 @@ const DIALOG = '[role="dialog"], [aria-modal="true"]';
 const MODAL = '[aria-modal="true"]';
 const CELL = '.ws-cell';
 const EDITABLE = 'input, textarea, select, [contenteditable="true"], [contenteditable=""]';
+const EDITOR = '.monaco-editor, .xterm';
 
 const isElement = (value: unknown): value is ElementLike =>
   !!value && typeof (value as ElementLike).closest === 'function' && typeof (value as ElementLike).contains === 'function';
@@ -36,8 +37,14 @@ export function foreignDialogOwnsKeys(target: unknown, owner: unknown, root: Roo
   // Un campo editable de otra celda del workspace (p. ej. un comentario de PR en la
   // herramienta) también es dueño de sus teclas.
   const cell = owner.closest(CELL);
-  const editable = isElement(target) ? target.closest(EDITABLE) : null;
-  if (editable && cell && !cell.contains(editable)) return true;
+  const editable = isElement(target) ? target.closest(EDITOR) ?? target.closest(EDITABLE) : null;
+  if (editable && !owner.contains(editable) && !cell?.contains(editable)) return true;
   const modals = root ? Array.from(root.querySelectorAll(MODAL)) : [];
-  return modals.some((modal) => !modal.contains(owner));
+  return modals.some((modal) => {
+    // Los dobles de DOM de las pruebas no implementan geometría; en navegador un
+    // modal oculto/inert no puede apropiarse del teclado del escritorio.
+    if (typeof HTMLElement !== 'undefined' && modal instanceof HTMLElement &&
+      (modal.closest('[hidden], [inert], [aria-hidden="true"]') || !modal.getClientRects().length || getComputedStyle(modal).visibility === 'hidden')) return false;
+    return !modal.contains(owner);
+  });
 }
