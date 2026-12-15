@@ -1,12 +1,17 @@
 <!DOCTYPE html>
-<!-- Arnés de medición del terminal ACTUAL de Filigranas (RF-16 · CA-10 · DEC-01).
-     Renderer real: el mismo build @xterm/xterm 6.0.0 + addon-fit 0.11.0 y la misma
-     fuente embebida (src/styles/fonts.css) que usa `src/next3/ui/terminals.ts`.
+<!-- Arnés de medición del terminal de Filigranas (RF-16 · CA-10 · DEC-01 · Refs #172 #175 #170).
+     Renderer real: el mismo build @xterm/xterm 6.0.0 que usa `src/next3/ui/terminals.ts`
+     con EXACTAMENTE sus addons y opciones: addon-fit 0.11.0, addon-image 0.9.0 (Sixel+IIP
+     con límites seguros), addon-webgl 0.19.0 (con caída limpia al renderer DOM por
+     onContextLoss), addon-unicode11 0.9.0 (emoji ancho 2), addon-search 0.16.0 y
+     KittyGraphics — la clase real de src/next3/ui/kittyGraphics.ts, transpilada e
+     inyectada aquí por terminal-medir.mjs en el marcador de inyección KITTY del cuerpo.
+     (Abierto a mano sin medir, window.KittyGraphics no existe y el arnés lo declara.)
      Transporte controlado y etiquetado: este arnés inyecta los bytes directamente
      (fase «directo») o a través de un PTY real del anfitrión vía el relé HTTP local
      (fase «vivo»), en lugar del canal IPC de Tauri. No sustituye al emulador.
-     Óptico: node terminal-medir.mjs (arranca relé + Chrome headless y recoge
-     window.__resultado + captura). -->
+     Óptico: node terminal-medir.mjs (arranca relé + Chrome headless, inyecta
+     KittyGraphics, recoge window.__resultado + captura y evalúa el verde). -->
 <html lang="es">
 <head>
 <meta charset="utf-8">
@@ -15,6 +20,10 @@
 <link rel="stylesheet" href="../../src/styles/fonts.css">
 <script src="../../node_modules/@xterm/xterm/lib/xterm.js"></script>
 <script src="../../node_modules/@xterm/addon-fit/lib/addon-fit.js"></script>
+<script src="../../node_modules/@xterm/addon-image/lib/addon-image.js"></script>
+<script src="../../node_modules/@xterm/addon-webgl/lib/addon-webgl.js"></script>
+<script src="../../node_modules/@xterm/addon-unicode11/lib/addon-unicode11.js"></script>
+<script src="../../node_modules/@xterm/addon-search/lib/addon-search.js"></script>
 <style>
   html,body{margin:0;background:#f4f0e8;font:12px/1.4 sans-serif}
   #zona{width:620px;height:340px;padding:6px;background:#fff;border:1px solid #ccc}
@@ -25,14 +34,15 @@
 <body>
 <div id="zona"><div id="host" class="tt-xterm"></div></div>
 <div id="estado">arnez v4.1</div>
+<!-- KITTY -->
 <script>
-/* global Terminal, FitAddon */
+/* global Terminal, FitAddon, ImageAddon, WebglAddon, Unicode11Addon, SearchAddon, KittyGraphics */
 const q = new URLSearchParams(location.search);
 const RELE = q.get('rele');
 const REPO = q.get('repo') || '../..';
 const ESC = '\x1b';
 const log = [];
-const resultado = { arnez: 'terminal-protocolos-v41', fases: {} };
+const resultado = { arnez: 'terminal-gpu-kitty-sixel-v41', fases: {} };
 const esc = s => s.replace(/[^\x20-\x7e]/g, m => '\\x' + m.charCodeAt(0).toString(16).padStart(2, '0'));
 
 function apunte(msg) { log.push(msg); document.getElementById('estado').textContent = msg; }
@@ -58,6 +68,7 @@ try {
     fontFamily: 'Geist Mono, ui-monospace, Menlo, monospace', fontSize: 12.5, cursorBlink: true,
     theme: { background: '#00000000', foreground: cssVar('--ink') || '#1c1b19', cursor: cssVar('--acc') || '#3d43b8', selectionBackground: cssVar('--tint') || '#ebe7df' },
     allowTransparency: true,
+    allowProposedApi: true, /* igual que terminals.ts: necesario para term.unicode */
   });
   fit = new (window.FitAddon && window.FitAddon.FitAddon ? window.FitAddon.FitAddon : window.FitAddon)();
   term.loadAddon(fit);
@@ -68,23 +79,68 @@ try {
   document.title = 'ERROR-TOPE';
   throw e;
 }
-term.write(`\r\narnés v4.1 · ${term.cols}x${term.rows}\r\n`);
+
+/* --- addons y opciones EXACTOS de src/next3/ui/terminals.ts ------- */
+/* Los UMD de los addons exponen su espacio de nombres (window.X.X es la clase,
+   igual que window.FitAddon.FitAddon); se resuelve la clase con esa forma dual. */
+const claseAddon = (ns, nombre) => (ns && typeof ns[nombre] === 'function' ? ns[nombre] : ns);
+const ImageAddonCls = claseAddon(window.ImageAddon, 'ImageAddon');
+const WebglAddonCls = claseAddon(window.WebglAddon, 'WebglAddon');
+const Unicode11AddonCls = claseAddon(window.Unicode11Addon, 'Unicode11Addon');
+const SearchAddonCls = claseAddon(window.SearchAddon, 'SearchAddon');
+const rendererEstado = { renderer: 'dom', webglContextLost: false };
+let imageAddon = null;
+try {
+  imageAddon = new ImageAddonCls({
+    enableSizeReports: true, sixelSupport: true, sixelScrolling: true,
+    sixelPaletteLimit: 256, sixelSizeLimit: 10000000,
+    iipSupport: true, iipSizeLimit: 10000000,
+    pixelLimit: 4194304, storageLimit: 64, showPlaceholder: true,
+  });
+  term.loadAddon(imageAddon);
+} catch (e) { resultado.fases.addons = resultado.fases.addons || {}; resultado.fases.addons.image = String(e && e.message || e); }
+try {
+  const webgl = new WebglAddonCls();
+  webgl.onContextLoss(() => { try { webgl.dispose(); } catch { } rendererEstado.renderer = 'dom'; rendererEstado.webglContextLost = true; });
+  term.loadAddon(webgl);
+  rendererEstado.renderer = 'webgl';
+} catch (e) {
+  rendererEstado.renderer = 'dom';
+  rendererEstado.webglError = String(e && e.message || e);
+}
+let unicodeVersion = null;
+try {
+  term.loadAddon(new Unicode11AddonCls());
+  if (term.unicode) { term.unicode.activeVersion = '11'; unicodeVersion = '11'; }
+} catch (e) { unicodeVersion = null; }
+let searchAddon = null;
+try { searchAddon = new SearchAddonCls(); term.loadAddon(searchAddon); } catch (e) { searchAddon = null; }
+
+/* --- Kitty Graphics real (clase inyectada por terminal-medir.mjs) -- */
+let kittyRespond = null; // se fija por fase: onData (directo) o relé (vivo)
+let kitty = null;
+if (typeof window.KittyGraphics === 'function') {
+  kitty = new window.KittyGraphics(term, d => { if (kittyRespond) kittyRespond(d); });
+} else {
+  resultado.fases.addons = resultado.fases.addons || {};
+  resultado.fases.addons.kitty = 'sin window.KittyGraphics: ejecuta node scripts/validacion-v41/terminal-medir.mjs';
+}
+
+/* Toda escritura pasa por el envoltorio Kitty (como terminals.ts: ev.data → feed → term.write). */
+function escribe(datos) {
+  const rest = kitty ? kitty.feed(datos) : datos;
+  if (!rest) return Promise.resolve();
+  return new Promise(r => term.write(rest, r));
+}
+
+term.write(`\r\narnés v4.1 · ${term.cols}x${term.rows} · renderer ${rendererEstado.renderer}\r\n`);
 
 /* respuestas que genera el emulador (mismo canal que la app: onData → pty_write) */
 const onData = [];
 term.onData(d => onData.push(d));
+/* por defecto las respuestas kitty se capturan como si vinieran del canal de entrada */
+kittyRespond = d => onData.push(d);
 
-function escribe(datos) { return new Promise(r => term.write(datos, r)); }
-async function manda(f, nombre, bytes, esperaMs = 1000) {
-  onData.length = 0;
-  await escribe(bytes);
-  const t0 = Date.now();
-  while (Date.now() - t0 < esperaMs) {
-    if (onData.length) { await espera(180); break; }
-    await espera(50);
-  }
-  f[nombre] = { enviado: esc(bytes), respuesta: onData.length ? onData.map(esc).join('') : null };
-}
 function lineaTexto(y) {
   const l = term.buffer.active.getLine(y); let s = '';
   if (!l) return s;
@@ -106,11 +162,37 @@ function inventarioDOM() {
   };
 }
 
-/* imagen kitty 8x8 magenta en RGBA, base64 */
-const magenta = new Uint8Array(8 * 8 * 4);
-for (let i = 0; i < magenta.length; i += 4) { magenta[i] = 255; magenta[i + 3] = 255; }
-let KITTY_B64 = ''; for (let i = 0; i < magenta.length; i++) KITTY_B64 += String.fromCharCode(magenta[i]);
-KITTY_B64 = btoa(KITTY_B64);
+/* conteo de píxeles magenta en una capa del terminal */
+function cuentaColor(sel, test) {
+  const cv = host.querySelector(sel);
+  if (!cv || !cv.width || !cv.height) return 0;
+  const g = cv.getContext('2d');
+  if (!g) return -1;
+  const img = g.getImageData(0, 0, cv.width, cv.height);
+  let n = 0;
+  for (let i = 0; i < img.data.length; i += 4) if (test(img.data.subarray(i, i + 4))) n++;
+  return n;
+}
+const esMagenta = d => d[0] > 200 && d[1] < 80 && d[2] > 200 && d[3] > 200;
+
+/* payloads de imagen */
+function binB64(bytes) { let s = ''; for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]); return btoa(s); }
+const rgbaMagenta = (s, v) => { const b = new Uint8Array(s * v * 4); for (let i = 0; i < s * v; i++) { b[i * 4] = 255; b[i * 4 + 2] = 255; b[i * 4 + 3] = 255; } return binB64(b); };
+const rgbMagenta = (s, v) => { const b = new Uint8Array(s * v * 3); for (let i = 0; i < s * v; i++) { b[i * 3] = 255; b[i * 3 + 2] = 255; } return binB64(b); };
+/* imagen kitty 8x8 magenta en RGBA, base64 (f=32: 4 bytes por píxel) */
+const KITTY_B64 = rgbaMagenta(8, 8);
+const RGB_B64 = rgbMagenta(8, 8);
+
+async function manda(f, nombre, bytes, esperaMs = 1000) {
+  onData.length = 0;
+  await escribe(bytes);
+  const t0 = Date.now();
+  while (Date.now() - t0 < esperaMs) {
+    if (onData.length) { await espera(180); break; }
+    await espera(50);
+  }
+  f[nombre] = { enviado: esc(bytes), respuesta: onData.length ? onData.map(esc).join('') : null, crudo: onData.length ? onData.join('') : null };
+}
 
 /* ================================================================= */
 async function faseRenderer() {
@@ -124,37 +206,56 @@ async function faseRenderer() {
       webgl = { version: gl.getParameter(gl.VERSION), renderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null };
     } else webgl = { version: null, renderer: null, error: 'sin contexto' };
   } catch (e) { webgl = { error: String(e) }; }
-  const fuentes = [];
-  try { document.fonts.forEach(f => fuentes.push(`${f.family}:${f.status}`)); } catch { }
-  /* ¿contiene la fuente embebida los puntos de código PUA de Nerd Fonts?
-     Si el raster de '\ue0b0' con 'Geist Mono' es idéntico al de la fuente por
-     defecto del canvas (serif), el glifo vino de la reserva del sistema, no de
-     Geist Mono: la fuente embebida no lo tiene. El control 'A' debe diferir. */
-  function raster(texto, fuente) {
-    const c = document.createElement('canvas'); c.width = 24; c.height = 24;
-    const g = c.getContext('2d', { willReadFrequently: true });
-    g.font = `16px ${fuente}`; g.textBaseline = 'top'; g.fillText(texto, 2, 2);
-    return g.getImageData(0, 0, 24, 24).data.join(',');
-  }
-  let pua;
-  try {
-    const puaDeReserva = raster('\ue0b0', '"Geist Mono"') === raster('\ue0b0', 'serif');
-    const controlDifiere = raster('A', '"Geist Mono"') !== raster('A', 'serif');
-    pua = {
-      e0b0_igual_a_reserva_serif: puaDeReserva,
-      control_A_difiere: controlDifiere,
-      veredicto: puaDeReserva && controlDifiere ? 'Geist Mono embebida no cubre U+E0B0; el glifo visible es la reserva del sistema' : 'indeterminado',
-    };
-  } catch (e) { pua = { error: String(e) }; }
   resultado.fases.renderer = {
     userAgent: navigator.userAgent,
     devicePixelRatio: devicePixelRatio,
     dom: inventarioDOM(),
-    webglEntorno: webgl, // condición del navegador del arnés, no el renderer del terminal
+    webglEntorno: webgl, // condición del navegador del arnés
+    rendererTerminal: rendererEstado.renderer, // renderer REAL del terminal con los addons del producto
+    rendererWebglError: rendererEstado.webglError || null,
+    unicode: unicodeVersion,
+    search: !!searchAddon,
+    image: imageAddon ? { storageLimit: imageAddon.storageLimit } : null,
+    kitty: kitty ? { estado: kitty.state } : null,
     geistMonoCargada: document.fonts.check('12.5px "Geist Mono"'),
-    fuentes: fuentes,
-    nerdFontPua: pua,
   };
+}
+
+/* ================================================================= */
+async function faseGpu() {
+  /* Caída limpia: forzar la pérdida del contexto WebGL y medir el fallback al
+     renderer DOM sin perder la sesión. Registro fiel: si el entorno no dio
+     WebGL2, el fallback no se ejercita y se declara. */
+  const g = { rendererAntes: rendererEstado.renderer, webgl2Entorno: !!document.createElement('canvas').getContext('webgl2') };
+  if (rendererEstado.renderer !== 'webgl') {
+    g.fallback = {
+      aplicado: false,
+      motivo: rendererEstado.webglError ? 'addon WebGL falló: ' + rendererEstado.webglError : 'sin WebGL2 en el entorno; renderer dom fiel',
+    };
+    resultado.fases.gpu = g;
+    return;
+  }
+  const canvases = [...host.querySelectorAll('.xterm-screen canvas')];
+  let forzada = false;
+  for (const cv of canvases) {
+    const gl = cv.getContext('webgl2') || cv.getContext('webgl');
+    if (!gl) continue;
+    const ext = gl.getExtension('WEBGL_lose_context');
+    if (ext) { ext.loseContext(); forzada = true; }
+  }
+  g.perdidaForzada = forzada;
+  const t0 = Date.now();
+  while (Date.now() - t0 < 6000) { if (rendererEstado.webglContextLost) break; await espera(100); }
+  await espera(200);
+  g.fallback = {
+    aplicado: rendererEstado.webglContextLost,
+    rendererDespues: rendererEstado.renderer,
+    filasDom: host.querySelectorAll('.xterm-rows div').length,
+  };
+  await escribe('SESION-VIVA-TRAS-CAIDA\r\n');
+  await espera(300);
+  g.sesionViva = pantalla().some(l => l.includes('SESION-VIVA-TRAS-CAIDA'));
+  resultado.fases.gpu = g;
 }
 
 /* ================================================================= */
@@ -170,23 +271,76 @@ async function faseDirecto() {
   await manda(f, 'csi_18t_celdas', `${ESC}[18t`);
   await manda(f, 'csi_14t_pixeles', `${ESC}[14t`);
 
-  /* Kitty Graphics: consulta de soporte y transmisión de imagen con q=1 */
+  /* --- Kitty Graphics: negociación y silencio ---------------------- */
   await escribe(`${ESC}[2J${ESC}[H`);
-  await manda(f, 'kitty_query', `${ESC}_Gi=31,q=1,a=T,t=d,f=24,s=1,v=1,m=1;AAAA${ESC}\\`);
+  /* consulta estándar del spec (a=q, sin q=1): valida y responde i=31;OK sin pintar */
+  await manda(f, 'kitty_query', `${ESC}_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA${ESC}\\`);
   f.kitty_query_pantalla = pantalla().filter(s => s.trim()).slice(0, 2);
+  /* la misma consulta con q=1: el OK queda suprimido (respuesta null) */
+  await manda(f, 'kitty_query_q1', `${ESC}_Gi=34,s=1,v=1,a=q,t=d,f=24,q=1;AAAA${ESC}\\`);
+  /* con q=2 se suprimen también los errores (f=99 inválido, respuesta null) */
+  await manda(f, 'kitty_query_q2', `${ESC}_Gi=35,s=1,v=1,a=q,t=d,f=99,q=2;AAAA${ESC}\\`);
+  /* sin q, un parámetro inválido responde EINVAL:f */
+  await manda(f, 'kitty_error', `${ESC}_Gi=36,s=1,v=1,a=q,t=d,f=99;AAAA${ESC}\\`);
+
+  /* --- Kitty Graphics: imágenes reales ------------------------------ */
   await escribe(`${ESC}[2J${ESC}[H`);
-  await manda(f, 'kitty_imagen', `${ESC}_Gf=24,s=8,v=8,i=33,q=1,a=T;${KITTY_B64}${ESC}\\`);
-  f.kitty_imagen_pantalla = pantalla().filter(s => s.trim()).slice(0, 2);
+  /* 8x8 magenta en RGBA crudo, f=32 (4 bytes por píxel) */
+  await manda(f, 'kitty_imagen', `${ESC}_Gf=32,s=8,v=8,i=33,a=T;${KITTY_B64}${ESC}\\`);
+  f.kitty_imagen.pixeles = cuentaColor('.fil-kitty-layer', esMagenta);
   f.kitty_dom = inventarioDOM();
   await escribe(`${ESC}[2J${ESC}[H`);
+  /* 8x8 magenta en RGB crudo, f=24 (3 bytes por píxel) */
+  await manda(f, 'kitty_rgb', `${ESC}_Gf=24,s=8,v=8,i=34,a=T;${RGB_B64}${ESC}\\`);
+  f.kitty_rgb.pixeles = cuentaColor('.fil-kitty-layer', esMagenta);
+  await escribe(`${ESC}[2J${ESC}[H`);
+  /* fragmentos m=1 … m=0: acumula entre dos escrituras separadas */
+  const CH_B64 = rgbMagenta(4, 4); /* 48 bytes → 64 chars base64 sin relleno */
+  onData.length = 0;
+  await escribe(`${ESC}_Gi=40,f=24,s=4,v=4,a=T,m=1;${CH_B64.slice(0, 32)}${ESC}\\`);
+  f.kitty_chunk_pendiente = { crudo: onData.length ? onData.join('') : null, enVuelo: kitty ? kitty.state.pending : null };
+  await escribe(`${ESC}_Gi=40,m=0;${CH_B64.slice(32)}${ESC}\\`);
+  await espera(250);
+  f.kitty_chunked = { crudo: onData.length ? onData.join('') : null, pixeles: cuentaColor('.fil-kitty-layer', esMagenta) };
+  /* PNG f=100: decodificación asíncrona, pinta cuando está lista */
+  const pngCv = document.createElement('canvas');
+  pngCv.width = 4; pngCv.height = 4;
+  const pngCtx = pngCv.getContext('2d');
+  pngCtx.fillStyle = '#ff00ff';
+  pngCtx.fillRect(0, 0, 4, 4);
+  const PNG_B64 = pngCv.toDataURL('image/png').split(',')[1];
+  onData.length = 0;
+  await escribe(`${ESC}_Ga=T,f=100,i=41;${PNG_B64}${ESC}\\`);
+  await espera(600);
+  f.kitty_png = { crudo: onData.length ? onData.join('') : null, pixeles: cuentaColor('.fil-kitty-layer', esMagenta) };
+  /* APC partido entre dos lecturas del «PTY» */
+  onData.length = 0;
+  await escribe(`${ESC}_Gi=37,s=1,v=1,a=q,t=d,f=2`);
+  await escribe(`4;AAAA${ESC}\\`);
+  await espera(200);
+  f.kitty_apc_partido = { crudo: onData.length ? onData.join('') : null };
+  /* APC ajeno al protocolo Kitty: pasa byte a byte, no responde y no ensucia */
+  onData.length = 0;
+  await escribe(`${ESC}_@otro-protocolo${ESC}\\AJENO-VIVO\r\n`);
+  await espera(300);
+  f.kitty_apc_ajeno = { crudo: onData.length ? onData.join('') : null, pantalla: pantalla().filter(s => s.trim()).slice(0, 1) };
+  /* borrado d=a: sin respuesta, capa vaciada y caché a cero */
+  onData.length = 0;
+  await escribe(`${ESC}_Ga=d,d=a${ESC}\\`);
+  await espera(250);
+  f.kitty_delete = { crudo: onData.length ? onData.join('') : null, capaVacia: !host.querySelector('.fil-kitty-layer'), estado: kitty ? kitty.state : null };
+  await escribe(`${ESC}[2J${ESC}[H`);
 
-  /* Sixel: imagen real 8x8 (dos bandas de 6 filas) */
+  /* --- Sixel: imagen real 8x8 (dos bandas de 6 filas) --------------- */
   await manda(f, 'sixel_imagen', `${ESC}Pq"1;1;8;8#0;2;100;0;100#0!8~-!8~${ESC}\\`);
+  let sixelPx = 0;
+  for (let i = 0; i < 10 && !(sixelPx > 0); i++) { sixelPx = cuentaColor('.xterm-image-layer', esMagenta); if (!(sixelPx > 0)) await espera(300); }
+  f.sixel_imagen.pixeles = sixelPx;
   f.sixel_pantalla = pantalla().filter(s => s.trim()).slice(0, 2);
   f.sixel_dom = inventarioDOM();
   await escribe(`${ESC}[2J${ESC}[H`);
 
-  /* true color 24 bits + 256 colores de contraste */
+  /* --- true color 24 bits + 256 colores de contraste ---------------- */
   await escribe(`RGB:\r\n${ESC}[48;2;255;0;255m    ${ESC}[48;2;10;20;30m    ${ESC}[48;2;0;255;0m    ${ESC}[0m 24 bits\r\n${ESC}[48;5;201m      ${ESC}[0m 256 (201)\r\n`);
   await espera(150);
   f.truecolor_celdas = { fila1: celdas(1, 14), fila2_256: celdas(2, 8) };
@@ -194,7 +348,16 @@ async function faseDirecto() {
   const span = div && div.querySelector('span');
   f.truecolor_dom = span ? (span.style.backgroundColor || getComputedStyle(span).backgroundColor) : null;
 
-  /* unicode / ancho de celda / nerd fonts (PUA) */
+  /* --- búsqueda (SearchAddon del producto) --------------------------- */
+  await escribe('la aguja del arnes esta aqui\r\n');
+  await espera(250);
+  f.search = searchAddon ? {
+    findNext_true: searchAddon.findNext('aguja'),
+    findNext_false: searchAddon.findNext('inexistente-xyz'),
+    clearDecorations: (() => { try { searchAddon.clearDecorations(); return true; } catch (e) { return String(e); } })(),
+  } : null;
+
+  /* --- unicode / ancho de celda (Unicode 11 activo) ----------------- */
   await escribe(`${ESC}[2J${ESC}[H`);
   f.unicode = [];
   for (const [nombre, s] of [['ascii_x', 'x'], ['latin_enhe', 'ñ'], ['cjk', '你'], ['emoji', '👍'], ['zwj_familia', '👨‍👩‍👧‍👦'], ['combining', 'e\u0301'], ['pua_powerline', '\ue0b0'], ['nerd_md', '󰊙']]) {
@@ -239,8 +402,10 @@ async function faseVivo() {
   const f = { transporte: 'PTY real macOS vía relé HTTP (etiqueta: sustituye IPC de Tauri)' };
   let flujo = '';
   term.onData(d => { let b = ''; for (let i = 0; i < d.length; i++) b += String.fromCharCode(d.charCodeAt(i) & 0xff); void relePost('/write', { b64: btoa(b) }); });
-  /* como la app (terminalHost: ev.data → term.write): el flujo del PTY se pinta y también se parsea */
-  const bombea = (async () => { for (;;) { const trozo = await relePoll(); flujo += trozo; if (trozo) term.write(trozo); await espera(30); } })();
+  /* como la app (terminalHost: ev.data → kitty.feed → term.write): el flujo del
+     PTY se pinta, se parsea y las respuestas Kitty vuelven por la entrada del PTY */
+  kittyRespond = d => { let b = ''; for (let i = 0; i < d.length; i++) b += String.fromCharCode(d.charCodeAt(i) & 0xff); void relePost('/write', { b64: btoa(b) }); };
+  const bombea = (async () => { for (;;) { const trozo = await relePoll(); flujo += trozo; if (trozo) { const rest = kitty ? kitty.feed(trozo) : trozo; if (rest) term.write(rest); } await espera(30); } })();
   async function esperaMarca(re, ms) {
     const t0 = Date.now();
     while (Date.now() - t0 < ms) {
@@ -283,13 +448,51 @@ async function faseVivo() {
 
 /* ---- muro final para la captura ---------------------------------- */
 function muro() {
-  term.write(`${ESC}[2J${ESC}[H`);
-  term.write('RF-16 · muro de evidencia del terminal actual\r\n');
-  term.write(`${ESC}[48;2;255;0;255m magenta ${ESC}[48;2;10;20;30m oscuro ${ESC}[48;2;34;139;34m verde ${ESC}[48;5;201m 256 ${ESC}[0m · color 24 bits y paleta\r\n`);
-  term.write(`kitty 8x8 → ${ESC}_Gf=24,s=8,v=8,a=T;${KITTY_B64}${ESC}\\ (nada arriba = sin soporte)\r\n`);
-  term.write(`sixel 8x8 → ${ESC}Pq"1;1;8;8#0;2;100;0;100#0!8~-!8~${ESC}\\ (nada arriba = sin soporte)\r\n`);
-  term.write('PUA nerd: \ue0b0 \ue0b2 󰊙 · CJK: 你好 · emoji: 👍 👨‍👩‍👧‍👦\r\n');
-  term.write('borde TUI: ╔═╗║╚╝─│ (ncurses por PTY)\r\n');
+  const w = s => { const rest = kitty ? kitty.feed(s) : s; if (rest) term.write(rest); };
+  w(`${ESC}[2J${ESC}[H`);
+  w('RF-16 · muro de evidencia: WebGL→DOM, Kitty, Sixel, Unicode 11\r\n');
+  w(`${ESC}[48;2;255;0;255m magenta ${ESC}[48;2;10;20;30m oscuro ${ESC}[48;2;34;139;34m verde ${ESC}[48;5;201m 256 ${ESC}[0m · color 24 bits y paleta\r\n`);
+  w(`kitty 8x8 → ${ESC}_Gf=32,s=8,v=8,a=T;${KITTY_B64}${ESC}\\ (magenta arriba = soporte real)\r\n`);
+  w(`sixel 8x8 → ${ESC}Pq"1;1;8;8#0;2;100;0;100#0!8~-!8~${ESC}\\ (magenta arriba = soporte real)\r\n`);
+  w('PUA nerd: \ue0b0 \ue0b2 󰊙 · CJK: 你好 · emoji (ancho 2): 👍 👨‍👩‍👧‍👦\r\n');
+  w('borde TUI: ╔═╗║╚╝─│ (ncurses por PTY)\r\n');
+}
+
+/* ---- evaluación en verde ----------------------------------------- */
+function evaluaVerde() {
+  const d = resultado.fases.directo || {};
+  const gpu = resultado.fases.gpu || {};
+  const vivo = resultado.fases.vivo || {};
+  const v = {};
+  const crudo = (probe) => probe && probe.crudo;
+  v.kitty_negociacion = crudo(d.kitty_query) === `${ESC}_Gi=31;OK${ESC}\\`;
+  v.kitty_q1_supresion = d.kitty_query_q1 && !crudo(d.kitty_query_q1);
+  v.kitty_q2_supresion = d.kitty_query_q2 && !crudo(d.kitty_query_q2);
+  v.kitty_error = crudo(d.kitty_error) === `${ESC}_Gi=36;EINVAL:f${ESC}\\`;
+  v.kitty_rgba = crudo(d.kitty_imagen) === `${ESC}_Gi=33;OK${ESC}\\` && (d.kitty_imagen.pixeles || 0) > 0;
+  v.kitty_rgb = crudo(d.kitty_rgb) === `${ESC}_Gi=34;OK${ESC}\\` && (d.kitty_rgb.pixeles || 0) > 0;
+  v.kitty_chunked = d.kitty_chunked && crudo(d.kitty_chunked) === `${ESC}_Gi=40;OK${ESC}\\` && (d.kitty_chunked.pixeles || 0) > 0;
+  v.kitty_png = d.kitty_png && crudo(d.kitty_png) === `${ESC}_Gi=41;OK${ESC}\\` && (d.kitty_png.pixeles || 0) > 0;
+  v.kitty_apc_partido = d.kitty_apc_partido && crudo(d.kitty_apc_partido) === `${ESC}_Gi=37;OK${ESC}\\`;
+  v.kitty_apc_ajeno = d.kitty_apc_ajeno && !crudo(d.kitty_apc_ajeno) && (d.kitty_apc_ajeno.pantalla || []).some(l => l.includes('AJENO-VIVO'));
+  v.kitty_delete = d.kitty_delete && !crudo(d.kitty_delete) && d.kitty_delete.capaVacia === true;
+  v.sixel_da1 = crudo(d.da1) === `${ESC}[?62;4;9;22c`;
+  v.sixel_xtsm = d.xtsmgraphics_sixel && new RegExp(`^${ESC}\\[\\?2;0;\\d+;\\d+S$`).test(crudo(d.xtsmgraphics_sixel) || '');
+  v.sixel_pixeles = (d.sixel_imagen && d.sixel_imagen.pixeles > 0) || false;
+  v.webgl_estado = gpu.rendererAntes === 'webgl'
+    ? !!(gpu.fallback && gpu.fallback.aplicado && gpu.fallback.rendererDespues === 'dom' && gpu.sesionViva)
+    : !!(gpu.fallback && gpu.fallback.aplicado === false);
+  v.ventana_18t = d.csi_18t_celdas && new RegExp(`^${ESC}\\[8;\\d+;\\d+t$`).test(crudo(d.csi_18t_celdas) || '');
+  v.truecolor = d.truecolor_celdas && d.truecolor_celdas.fila1 && d.truecolor_celdas.fila1[0].bg === 0xff00ff && d.truecolor_celdas.fila1[4].bg === 0x0a141e;
+  v.unicode11 = d.unicode && (d.unicode.find(u => u.nombre === 'emoji') || {}).ancho === 2;
+  v.search = d.search && d.search.findNext_true === true && d.search.findNext_false === false && d.search.clearDecorations === true;
+  v.tui_ncurses = !!(vivo.tui_listo && vivo.tui_redim && vivo.tui_fin && vivo.tui_en_listo && vivo.tui_en_listo.borde);
+  v.sonda_kitty_ok = !!(vivo.sonda && atob(vivo.sonda.kitty_query || '') === `${ESC}_Gi=31;OK${ESC}\\`);
+  v.sonda_kitty_q1_nulo = !!(vivo.sonda && !vivo.sonda.kitty_query_q1);
+  v.sonda_sixel_da1 = !!(vivo.sonda && atob(vivo.sonda.da1 || '').includes(';4;'));
+  v.sonda_sixel_xtsm = !!(vivo.sonda && atob(vivo.sonda.xtsmgraphics_sixel || '').startsWith(`${ESC}[?2;0;`));
+  resultado.verde = v;
+  return v;
 }
 
 /* ================================================================= */
@@ -297,10 +500,19 @@ function muro() {
   try {
     apunte('fase renderer');
     await faseRenderer();
+    apunte('fase gpu (pérdida de contexto)');
+    await faseGpu();
     apunte('fase directo');
     await faseDirecto();
     apunte('fase vivo (PTY real)');
     await faseVivo();
+    apunte('verde');
+    const v = evaluaVerde();
+    resultado.resumen = {
+      verdes: Object.values(v).filter(Boolean).length,
+      totales: Object.keys(v).length,
+      rojos: Object.keys(v).filter(k => !v[k]),
+    };
     apunte('muro');
     muro();
     resultado.log = log;
@@ -309,6 +521,7 @@ function muro() {
   } catch (e) {
     resultado.log = log;
     resultado.error = String(e && e.stack || e);
+    try { evaluaVerde(); } catch { }
     window.__resultado = JSON.stringify(resultado);
     document.title = 'ERROR';
   }

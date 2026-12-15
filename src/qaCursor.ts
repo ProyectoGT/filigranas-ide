@@ -52,8 +52,10 @@ export function resolveQaCursorSpec(
 
 /** Calcula la posición CSS (left, top) alineando el hotspot exactamente con (targetX, targetY). */
 export function cursorPositionForTarget(targetX: number, targetY: number): { left: number; top: number } {
+  // Una coordenada no finita (escala aún sin medir, división por cero) no debe llegar al CSS como NaN.
+  const finite = (n: number) => (Number.isFinite(n) ? n : 0);
   return {
-    left: targetX - QA_CURSOR_HOTSPOT.x,
-    top: targetY - QA_CURSOR_HOTSPOT.y,
+    left: finite(targetX) - QA_CURSOR_HOTSPOT.x,
+    top: finite(targetY) - QA_CURSOR_HOTSPOT.y,
   };
 }

@@ -1,81 +1,121 @@
-# Terminal v4.1 · Compatibilidad medida del terminal actual
+# Terminal v4.1 · Compatibilidad medida: GPU, Sixel, Kitty, Unicode 11 y búsqueda
 
-**Ref.** RF-16 · CA-10 · Refs #172 · **Decisión DEC-01: sigue pendiente; este documento solo mide, no elige motor.**
-**Fecha:** 13 de diciembre de 2026 · **Plataforma:** macOS 27.2.1 (arm64, Apple M4) · **Base:** `f90e25c` (origin/main).
-**Autor de la medición:** GLM-5.3 (opencode-go), confirmado desde el recibo del despacho; sin esfuerzo ajustable documentado.
+**Ref.** RF-16 · CA-04 · CA-05 · Refs #172 #175 #170 · **Decisión DEC-01: habilitada la vía GPU con caída limpia; este documento mide lo que de verdad funciona.**
+**Fecha:** 14 de diciembre de 2026 · **Plataforma:** macOS 27.2.1 (arm64, Apple M4) · **Base:** `d0e5d9f` (origin/main).
+**Autor de la medición:** GLM-5.3 (opencode-go/glm-5.3), confirmado desde el recibo del despacho.
 
-## Qué se midió y con qué
+## Qué cambió respecto a la medición anterior (#213)
 
-El requisito pide **probar el renderer real antes de elegir motor** (RF-16) y **medir compatibilidad
-Kitty/Sixel… antes de decidir** (DEC-01). El «terminal actual» es el de la aplicación:
-`@xterm/xterm` 6.0.0 + `@xterm/addon-fit` 0.11.0 en el frontend, PTY de `portable-pty` en
-`src-tauri/src/pty.rs` (solo lectura), con `TERM=xterm-256color` y `COLORTERM=truecolor`.
+La medición anterior (PR #213) midió el terminal *tal cual estaba* y encontró: Kitty y Sixel sin
+negociar ni pintar, DA1 sin `;4;`, renderer DOM sin GPU, emoji de ancho 1 y sin búsqueda. Este cambio
+habilita en `src/next3/ui/terminals.ts` (y mide) exactamente lo que faltaba:
 
-Arnés (opt-in, reproducible, en `scripts/validacion-v41/`):
+| Pieza | Cómo está cableada |
+| --- | --- |
+| **WebGL (GPU)** | `@xterm/addon-webgl` 0.19.0. `WebglAddon` con `onContextLoss` → `dispose()` del addon: xterm restituye su renderer DOM solo, sin perder buffer ni bytes del PTY. El estado real (`webgl`/`dom` + `webglContextLost`) queda en `__filTerm.state(...)`: no se declara GPU que el entorno no dio. |
+| **Sixel + iTerm** | `@xterm/addon-image` 0.9.0 con `sixelSupport: true`, `iipSupport: true` y límites seguros: `pixelLimit` 4 Mpx, `storageLimit` 64 MB (FIFO), `sixelSizeLimit`/`iipSizeLimit` 10 MB. Con sixel activo, DA1 anuncia `;4;` y responde XTSMGRAPHICS; además activa los reportes de tamaño (CSI 14t/16t/18t). |
+| **Kitty Graphics** | Nuevo `src/next3/ui/kittyGraphics.ts`: xterm 6 no expone handler APC (sus typings lo dicen), así que envuelve el flujo **antes** de `term.write(...)`. Extrae `ESC _ G … ESC \` (o BEL), soporta paquetes partidos entre lecturas del PTY, deja intacto cualquier byte ajeno (otros APC incluidos, reexpedidos byte a byte) y responde por la entrada del PTY. |
+| **Unicode 11** | `@xterm/addon-unicode11` 0.9.0 con `term.unicode.activeVersion = '11'` (requiere `allowProposedApi`, ahora activo): `👍` mide ancho 2. |
+| **Búsqueda** | `@xterm/addon-search` 0.16.0 expuesto como `__filTerm.search(project, session, pane)` → `findNext`, `findPrevious`, `clearDecorations`, seguros aunque el addon aún no haya cargado. |
+
+**Kitty Graphics, detalle del cableado medido** (límites por defecto en `kittyGraphics.ts`:
+`maxDimension` 4096, `maxPixelsPerImage` 1 Mpx, `maxImages` 48 con expulsión FIFO,
+`maxTotalPixels` 4 Mpx, `controlLimit` 4096 y `payloadLimit` 2 M chars — payload mayor se descarta y
+responde `EINVAL:payload`, sin OOM):
+
+- Envolvente `ESC _ G <claves>[;<base64>] ESC \` (BEL también cierra). Acciones: `a=q` valida sin
+  pintar y responde `\x1b_Gi=31;OK\x1b\\`; `a=t` transmite y almacena; `a=T` (por defecto) además
+  pinta en la celda del cursor sobre la capa superpuesta `fil-kitty-layer`; `a=p,i=` repinta por id;
+  `a=d` borra (`d=a`/`A` todas, `d=i`/`I` por id, `d=c`/`C` en la celda del cursor) sin respuesta,
+  como en la referencia. Formatos `f=32` RGBA (por defecto), `f=24` RGB y `f=100` PNG (decodifica
+  en segundo plano y pinta al terminar, con la celda medida al transmitir). `t=d` directo; fragmentos
+  `m=1 … m=0` con una sola transmisión en vuelo. Silencio: `q=1` suprime OK, `q=2` suprime OK y
+  errores; `q=0` (por defecto) responde `OK` y `EINVAL:<motivo>`.
+- RIS (`ESC c`) limpia caché, pintados y capa; `dispose()` del terminal también.
+
+## Qué se mide y con qué
+
+Arnés (opt-in, reproducible, en `scripts/validacion-v41/`), mismo esqueleto que #213 con el óptico
+y las sondas corregidas:
 
 | Pieza | Papel |
 | --- | --- |
-| `terminal-arnez.html` | Carga el mismo build de xterm.js del `package.json` y la misma fuente embebida (`src/styles/fonts.css`) que usa `src/next3/ui/terminals.ts`, con las mismas opciones de `Terminal`. |
-| `terminal-relay.mjs` + `terminal-pty.py` | **Transporte controlado y etiquetado**: sustituye el canal IPC de Tauri por HTTP en 127.0.0.1 y `portable-pty` por el PTY del kernel macOS con la misma llamada `TIOCSWINSZ`. El relé de `pty.rs` es transparente en bytes (reenvío crudo con separación UTF-8 en `decode`, con pruebas propias en el módulo). |
-| `terminal-sonda.py` | Corre **dentro** del PTY real: envía las consultas y lee en su stdin las respuestas que genera el emulador. La negociación se mide por el camino completo (proceso → PTY → emulador → respuesta → PTY → proceso), no por un mock. |
-| `terminal-tui.py` | TUI real con ncurses (curses de la stdlib): marco en pantalla alternativa y redibujo por `SIGWINCH` con `os.get_terminal_size` + `curses.resizeterm`. |
-| `terminal-medir.mjs` | Óptico: arranca relé + Chrome headless (perfil temporal propio, no el del usuario), recoge `window.__resultado` por CDP, guarda transcript del PTY y una captura. |
+| `terminal-arnez.html` | Carga el mismo build de xterm.js del `package.json` con **exactamente los addons y opciones del producto** (fit, image, webgl, unicode11, search) y la clase real `KittyGraphics`, transpilada de `src/next3/ui/kittyGraphics.ts`. Toda escritura pasa por el envoltorio kitty; las respuestas vuelven por el canal de entrada (captura `onData` en la fase «directo», relé HTTP→PTY en la fase «vivo»). |
+| `terminal-relay.mjs` + `terminal-pty.py` | **Transporte controlado y etiquetado**: sustituye el IPC de Tauri por HTTP en 127.0.0.1 y `portable-pty` por el PTY del kernel macOS con la misma llamada `TIOCSWINSZ`. Sin cambios. |
+| `terminal-sonda.py` | Corre **dentro** del PTY real. Corregidas las dos sondas kitty del encargo: la consulta pasa a la forma estándar del spec (`\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\x1b\\`, antes enviaba `q=1,a=T,m=1`) y la imagen 8×8 pasa a declarar `f=32` con RGBA de 4 bytes por píxel y `q=1` (antes declaraba `f=24`). Añadida `kitty_query_q1` para medir la supresión. Las demás consultas intactas. |
+| `terminal-tui.py` | TUI real ncurses con SIGWINCH. Sin cambios. |
+| `terminal-medir.mjs` | Óptico: transpila `kittyGraphics.ts` (vite/oxc, sin dependencias nuevas), lo inyecta en el marcador KITTY del arnés (IIFE, sin fugas de globales), reescribe los assets a `file://`, arranca relé + Chrome headless (perfil temporal propio), recoge `window.__resultado` + captura + transcript, **evalúa 24 criterios en verde y sale con código 1 si alguno falla**. |
 
 Reproducción: `node scripts/validacion-v41/terminal-medir.mjs` (opcional `--headed`). No toca el
 checkout principal, no crea `.app`, no cambia shell, fuentes ni credenciales del sistema.
-Evidencia de esa ejecución: `terminal-captura.png` (visual) y `terminal-resultado.json` (crudo).
+Evidencia de la ejecución medida: `captura-terminal.png`, `transcript-pty.bin` y
+`resultado-terminal.json` (crudo copiado en `docs/validacion-v41/terminal-resultado.json`).
 
-## Resultados por protocolo
+## Resultado real de esta ejecución (14-dic-2026)
 
-Salvo indicación, todo lo siguiente está **medido dos veces**: en la fase «directo» (bytes
-inyectados al emulador; respuestas capturadas por `onData`, celdas leídas del buffer) y en la fase
-«vivo» (las mismas consultas lanzadas por un proceso real dentro de un PTY del kernel, con las
-respuestas leídas por ese proceso). Respuestas en crudo, no interpretadas.
+**`node scripts/validacion-v41/terminal-medir.mjs` → «verde: 24/24 criterios», código de salida 0.**
+Renderer del terminal en headless Chrome 159: **WebGL activo** (`ANGLE (Apple, ANGLE Metal
+Renderer: Apple M4)`); pérdida de contexto forzada con `WEBGL_lose_context` → `onContextLoss` →
+renderer DOM restituido (22 filas DOM) y la sesión siguió viva (`SESION-VIVA-TRAS-CAIDA` visible).
 
-| Protocolo | Negociación medida | Render/presentación medida | Estado |
-| --- | --- | --- | --- |
-| **Kitty Graphics** | `\x1b_Gi=31,q=1,…\x1b\\` (consulta de soporte): **sin respuesta**. Transmisión de imagen 8×8 RGBA con `q=1`: **sin respuesta**. La secuencia se consume en silencio: la pantalla queda limpia (sin basura). | Sin imagen: 0 lienzos, 0 `img`, ningún elemento nuevo en el DOM; captura sin cambio en la zona. | **No soportado** (ni negociación ni render). Herramientas que lo usen no rompen la pantalla, pero no pintan nada. |
-| **Sixel** | DA1 responde `\x1b[?1;2c` (VT100+AVO, **sin `;4;`**: no anuncia gráficos). XTSMGRAPHICS `\x1b[?2;1;0S`: **sin respuesta**. | Imagen Sixel 8×8 real (`ESC P q … ESC \`): sin respuesta, **consumida en silencio**, sin pintar (0 lienzos). | **No soportado** (ni anunciado ni renderizado). |
-| **True color 24 bits** | — (no se negocia; `COLORTERM=truecolor` lo declara `pty.rs` al hijo) | `SGR 48;2;255;0;255` → celda con modo RGB y valor exacto `0xFF00FF`; `48;2;10;20;30` → `0x0A141E`. El DOM pinta `rgb(255, 0, 255)`. La captura contiene 1315 px exactamente `(255,0,255)`, 808 px `(10,20,30)` y 687 px `(34,139,34)`. El color 256 (201) queda como paleta, como debe. | **Soportado**: valor exacto por celda y presentación visual verificada a nivel de píxel. |
-| **Unicode / Nerd Fonts** | — | Ancho de celda medido: ASCII y `ñ` = 1; CJK `你` = 2 (con celda de continuación correcta); **emoji `👍` = 1** (tabla de anchos antigua: no ocupa 2); **familia ZWJ `👨‍👩‍👧‍👦` = 4 celdas separadas** (sin agrupación por grafema); `e`+U+0301 = 1. PUA de Nerd Fonts (`U+E0B0`, `U+F0319`) = 1 celda. La Geist Mono embebida es **subconjunto latino** (`fonts.css`); el raster comparado no permite concluir cobertura de PUA (la reserva por glifo del navegador difiere entre contextos). | **Unicode parcial**: CJK y combinados bien; emoji y ZWJ con anchura/fragmentación imperfectas. Nerd Fonts: sin cobertura en la fuente embebida; depende de la reserva del sistema. |
-| **TUI / resize** | DECRQM: `?1049` → `1049;2$y`, `?2004` → `2004;2$y`, `?2026` → `2026;2$y` (modos reconocidos; en reposo reportan «reset»). OSC 11 (fondo) → `\x1b]11;rgb:0000/0000/0000\x1b\\` (negro; coherente con `background: #00000000` de la app). CPR `\x1b[6n` → `\x1b[1;1R`. `18t`/`14t` (tamaño en celdas/píxeles): **sin respuesta** (`windowOptions` no activado en la app). | ncurses real por PTY: entra en **pantalla alternativa**, dibuja el marco (`┌─ TUI-FILIGRA…`) y lo conserva. Redimensionado como hace la app (`term.resize` + `TIOCSWINSZ` al PTY): SIGWINCH → ncurses redibuja a **46×14** (verificado por el proceso hijo con `os.get_terminal_size`) y el marco persiste; vuelta limpia. Reflow en buffer principal: 80 columnas → 40 reenvuelve exacto. | **Soportado** para TUI y resize completo. El color de fondo que «ve» un TUI es negro (la transparencia de la app no se anuncia). |
-| **Renderer / GPU** | — | El build de xterm.js 6.0.0 **no contiene renderer WebGL** y el producto solo instala `addon-fit`: render **DOM** (22 filas `div`, 0 lienzos, texto en spans). GPU efectiva del terminal: **ninguna** (composición del navegador, sin canvas propio). Condiciones del arnés: WebGL disponible en el navegador de medición (`ANGLE Metal, Apple M4`), pero xterm no lo usa. | **Renderer DOM efectivo**; la opción GPU exigiría añadir un addon (decisión DEC-01, no adoptada aquí). |
+Todo lo siguiente está **medido dos veces** (fase «directo» inyectando bytes al emulador, y fase
+«vivo» con las mismas consultas lanzadas por un proceso real dentro de un PTY del kernel):
 
-Respuestas crudas de referencia: DA1 `\x1b[?1;2c`, DA2 `\x1b[>0;276;0c`, DA3 sin respuesta.
+| Protocolo | Antes (#213) | Ahora (medido) |
+| --- | --- | --- |
+| **Kitty Graphics** | Sin respuesta; bytes consumidos en silencio; 0 lienzos. | Consulta estándar `a=q` → `\x1b_Gi=31;OK\x1b\\` (directo **y por el PTY real**: la sonda la lee de su stdin). `q=1` y `q=2` suprimen (respuesta null, también por PTY). `f=99` → `\x1b_Gi=36;EINVAL:f\x1b\\`. RGBA `f=32` 8×8 → `OK` + **64 píxeles magenta** pintados en `fil-kitty-layer`; RGB `f=24` → `OK` + 64 px; PNG `f=100` → `OK` + píxeles tras decodificar; fragmentos `m=1…m=0` → `OK` + píxeles; APC partido entre lecturas → `OK`; APC ajeno (`ESC _ @…`) pasa intacto y el texto posterior sigue visible; `a=d,d=a` sin respuesta, capa vaciada y caché a 0. |
+| **Sixel** | DA1 `\x1b[?1;2c` (sin `;4;`); XTSMGRAPHICS sin respuesta; imagen sin pintar. | DA1 `\x1b[?62;4;9;22c` (**anuncia `;4;**`, directo y por PTY); XTSMGRAPHICS `\x1b[?2;0;602;330S` (y `\x1b[?2;0;600;374S` por PTY); imagen Sixel 8×8 real → **64 píxeles magenta** en la capa `xterm-image-layer` del addon. |
+| **Renderer / GPU** | DOM sin GPU; WebGL disponible en el navegador pero sin usar. | **WebGL activo** con `WebglAddon` (Metal). Pérdida de contexto → caída limpia al renderer DOM medida (`aplicado: true`, 22 filas DOM, sesión viva, sin perder bytes). Registro fiel: `rendererTerminal: webgl`, y `dom` si el entorno no da WebGL2. |
+| **Unicode** | Emoji `👍` ancho 1; familia ZWJ en 4 celdas sueltas. | Con Unicode 11: **`👍` ancho 2** (celda de continuación ancho 0 correcta); familia ZWJ `👨‍👩‍👧‍👦` = 8 celdas (2 por miembro); CJK y combinados igual de bien. PUA de Nerd Fonts sin cambio (fuente embebida subconjunto latino). |
+| **Búsqueda** | No existía. | `SearchAddon` real: `findNext('aguja')` → true, `findNext('inexistente')` → false, `clearDecorations()` ok. En el producto: `__filTerm.search(...)` por panel. |
+| **Tamaño de ventana** | `18t`/`14t` sin respuesta (`windowOptions` desactivado). | ImageAddon los activa: `\x1b[8;22;80t` y `\x1b[4;330;602t` (por PTY: `\x1b[8;22;80t`, `\x1b[4;374;600t`). |
+| **True color 24 bits** | Exacto por celda y píxel. | Sin cambio, sigue verde: `0xFF00FF`, `0x0A141E`, color 256 como paleta. |
+| **TUI / resize** | Pantalla alternativa, SIGWINCH 80×22→46×14 verificado por el hijo. | Sin cambio, sigue verde: TUI-LISTO/TUI-REDIM/TUI-FIN; reflow exacto 80→40. |
 
-## Lectura conjunta
+Cifras de negociación de referencia (crudo, fase directo / fase PTY): CPR `\x1b[6n` → `\x1b[4;1R`;
+DA2 `\x1b[>0;276;0c`; DA3 sin respuesta; OSC 11 → `\x1b]11;rgb:0000/0000/0000`; DECRQM
+`?1049/?2004/?2026` → `…;2$y`. Contadores kitty al final del arnés: `responses: 7, dropped: 0`.
 
-- El terminal actual **cumple** la base TUI: PTY real, true color 24 bits exacto (celda y píxel),
-  pantalla alternativa, reflow y redimensionado completo con procesos reales (ncurses) viendo la
-  geometría nueva por SIGWINCH.
-- El terminal actual **no cumple** la parte gráfica de RF-16: Kitty Graphics y Sixel no negocian ni
-  renderizan; sus bytes se consumen sin ensuciar la pantalla. Cualquier motor con imágenes exige
-  cambio de addon/alternativa (DEC-01, pendiente del usuario).
-- Unicode es utilizable pero imperfecto (emoji de ancho 1, familias ZWJ partidas en 4 celdas); los
-  glifos Nerd Fonts no están en la fuente embebida (subconjunto latino) y dependen de la reserva
-  del sistema.
-- Detalles de negociación que un motor futuro sí cubre hoy: modos `?1049`, `?2004` y `?2026`
-  reconocidos; OSC 11 responde negro; `18t`/`14t` sin respuesta (opción `windowOptions` desactivada).
+## Pruebas
 
-## Límites de esta medición
+- `node --experimental-strip-types --test tests/terminalContext.test.ts` (20 pruebas, nodo):
+  cableado sin DOM — WebGL con caída por `onContextLoss` sin tocar el PTY, opciones de ImageAddon,
+  Unicode 11, `__filTerm.search`, kitty q=0/q=1/q=2, EINVAL, RGBA/RGB/PNG, fragmentos `m=1`,
+  APC partido entre lecturas, ESC suelto reconstituido, APC ajeno intacto, borrado `d=a`/`d=i`,
+  RIS, límites estrictos y limpieza sin fugas.
+- `node --experimental-strip-types --test tests/terminalUiMontaje.test.ts` (2 pruebas, Chromium
+  headless real sobre IPC Tauri controlado): (1) montaje A→B→A sin GPU → caída fiel al DOM con
+  tema reactivo, resize, inflight y exit; (2) **con GPU**: WebGL real, pérdida de contexto forzada
+  (`WEBGL_lose_context`) → DOM con sesión viva, Kitty por el cableado real (q=0/1/2, RGBA/RGB/PNG,
+  chunked, APC partido/ajeno, delete), Sixel con DA1 `;4;` + píxeles, XTSMGRAPHICS, 18t, Unicode 11
+  medido por CPR (`\x1b[1;3R` tras `👍`), búsqueda y `dispose()` sin fugas de DOM/estado/PTY.
+- `pnpm test` completo: **386 pruebas, 0 fallos, 1 skip opt-in preexistente** (`browserQaRuntime`
+  exige `FILIGRANAS_REAL_BROWSER_QA=1`; ninguna prueba nueva usa skip).
 
-- **SSH real**: N/V. No existe un entorno de prueba propio sin tocar cuentas; el byte-stream por
-  SSH no se ha medido.
-- **Windows / Linux**: N/V. `pty.rs` tiene rama ConPTY pero no hay entorno en esta máquina.
-- **WKWebView (Tauri)**: el arnés mide en Chromium headless con el mismo build de xterm.js. El
-  renderer DOM no depende del motor gráfico, pero la disponibilidad de WebGL *dentro del WKWebView*
-  de la app no se ha medido; solo sería relevante si DEC-01 elige renderer GPU.
-- **Consumo (CA-10)**: esta es una medición de compatibilidad de protocolos, no de rendimiento; sin
-  benchmarks comparativos ni cifras de CPU/RAM/latencia (pendiente de una medición propia).
-- La cobertura de glifos PUA/Nerd Fonts no se pudo concluir del raster comparado (indeterminado);
-  se documenta el hecho del subconjunto latino y la captura visual.
-- DEC-01 (motor y estrategia de render/GPU) **no se decide aquí**: queda en manos del usuario.
+## Límites de esta medición (N/V)
 
-## Conclusión parcial de RF-16
+- **WKWebView (Tauri) con GPU nativa**: N/V. El arnés mide Chromium headless (`--headless=new`,
+  ANGLE Metal real en este Mac, no SwiftShader). El render WebGL **dentro del WKWebView** de la app
+  empaquetada no se ha medido; el cableado es el mismo (`WebglAddon` tras `term.open`), y si
+  WKWebView no da WebGL2 la caída al renderer DOM está medida en las pruebas. Falta la medición
+  visual en la app real.
+- **Windows / Linux**: N/V. `pty.rs` tiene rama ConPTY pero no hay entorno en esta máquina; los
+  addons (WebGL/Sixel/Kitty) son multiplataforma pero no se han medido allí.
+- **SSH en host real**: N/V. El byte-stream por SSH no se ha medido; la negociación kitty/sixel se
+  midió por PTY local completa (proceso → PTY → emulador → respuesta → PTY → proceso).
+- **Fuentes Nerd Fonts externas**: N/V. La Geist Mono embebida sigue siendo un subconjunto latino
+  sin PUA; los glifos Nerd dependen de la reserva del sistema (sin cambio respecto a #213).
+- **Rendimiento (CA-10)**: esta es una medición de compatibilidad de protocolos; sin benchmarks de
+  CPU/RAM/latencia del renderer WebGL frente a DOM (pendiente de medición propia).
+- **Kitty, lo no cubierto**: colocación virtual (`x=`/`y=`, `c=`), composición (`C=O`), compresión
+  (`o=z`), animaciones (`a=f`) y `d=n`/`d=p`/`d=f` no están implementados; los bytes que los usen
+  reciben `EINVAL` o se ignoran sin ensuciar la pantalla. El borrado responde en silencio (como en
+  la referencia) y `d=c` opera sobre la celda del cursor de la capa propia.
 
-Cubierto con evidencia: PTY real y contrato (ya documentados en `docs/aceptacion-v1.md`, no
-repetidos), true color 24 bits, TUI, resize con SIGWINCH verificado por el proceso hijo, pantalla
-alternativa, reflow, respuestas de negociación del emulador actual y renderer efectivo (DOM, sin
-GPU). Parcial por diseño: Unicode/emoji (anchos imperfectos) y Nerd Fonts (subconjunto latino).
-Pendiente de decisión de motor: Kitty Graphics y Sixel (sin soporte hoy; sin contaminación de
-pantalla), renderer GPU y `windowOptions`. Pendiente de entorno: SSH, Windows/Linux y WKWebView.
+## Conclusión de RF-16 / DEC-01
+
+Habilitado y medido con arnés real: GPU WebGL con caída limpia al DOM, Sixel anunciado por DA1
+(`;4;`) y pintado por píxel, Kitty Graphics negociado y pintado por el camino completo del PTY,
+Unicode 11 (emoji ancho 2) y búsqueda expuesta de forma segura. El contrato base (PTY, true color,
+TUI, resize con SIGWINCH, pantalla alternativa, reflow) sigue verde. Quedan como N/V: WKWebView
+nativa, Windows/Linux, SSH real, Nerd Fonts externas y el benchmark de rendimiento del renderer.

@@ -33,6 +33,8 @@ const MAX_UNAUTHENTICATED: usize = 8;
 const MAX_PER_DEVICE: usize = 8;
 const AUTH_DEADLINE: Duration = Duration::from_secs(5);
 const IDLE: Duration = Duration::from_secs(120);
+/// Un reenvío de una orden en curso espera su desenlace; menos que el plazo del cliente (4 s).
+const REPLAY_WAIT: Duration = Duration::from_secs(3);
 
 // ---------------------------------------------------------------- eventos
 
@@ -649,7 +651,14 @@ impl Session<'_> {
             text(p, "action")?, &p.get("payload").cloned().unwrap_or_else(|| json!({})).to_string(), Some(key), now,
         )?;
         pairing::process_remote_commands(&self.conn, now, &self.host.hooks, Some(id))?;
-        self.command_status(key)
+        // Reenvío tras vencer el plazo del cliente: otra conexión la ejecuta todavía. Se espera su
+        // desenlace (acotado) en vez de devolver el estado intermedio; nunca se ejecuta dos veces.
+        let deadline = Instant::now() + REPLAY_WAIT;
+        loop {
+            let status = self.command_status(key)?;
+            if status["status"] != "running" || Instant::now() >= deadline { return Ok(status); }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn command_status(&self, key: &str) -> CmdResult<Value> {
@@ -939,3 +948,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/remote_ci_delivery_auto/remote_host_inflight.rs"]
+mod inflight_tests;

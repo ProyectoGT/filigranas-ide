@@ -205,7 +205,7 @@ export async function dispatchComposerSend(deps: SendPipelineDeps): Promise<bool
   if (trimmed.startsWith('/') && !chips.length && deps.getSlashItems) {
     const query = trimmed.slice(1).split(/\s+/)[0] ?? '';
     const matches = deps.getSlashItems(query);
-    const exact = matches.find((m) => m.l.toLowerCase() === trimmed.toLowerCase()) ?? matches[0];
+    const exact = matches.find((m) => m.l.toLowerCase() === trimmed.toLowerCase());
     if (exact && exact.ok) {
       deps.setDraft(sid, '');
       exact.fn(deps.getSlashAnchor?.());
@@ -223,6 +223,17 @@ export async function dispatchComposerSend(deps: SendPipelineDeps): Promise<bool
   const metaBefore = deps.getSessionMeta(sid);
   const modelBefore = metaBefore?.model;
   const engineBefore = metaBefore?.engine ?? 'claude';
+  const chipsSnapshot = JSON.stringify(chips);
+  const draftUnchanged = () => (deps.getDraft(sid) ?? '') === rawDraft
+    && JSON.stringify(deps.getChips(sid) ?? []) === chipsSnapshot;
+  let cleared = false;
+  const restoreDraft = () => {
+    // El siguiente mensaje puede estar ya en edición mientras falla el anterior.
+    if (cleared && !(deps.getDraft(sid) ?? '') && !(deps.getChips(sid) ?? []).length) {
+      deps.setDraft(sid, rawDraft);
+      deps.setChips(sid, chips);
+    }
+  };
 
   try {
     // 3. Validación de visión para adaptadores sin soporte de imágenes
@@ -237,10 +248,9 @@ export async function dispatchComposerSend(deps: SendPipelineDeps): Promise<bool
       }
 
       // Comprobar si el usuario editó texto, fichas o modelo durante la espera
-      const draftNow = deps.getDraft(sid) ?? '';
-      const chipsNow = deps.getChips(sid) ?? [];
       const modelNow = deps.getSessionMeta(sid)?.model;
-      if (draftNow !== rawDraft || chipsNow.length !== chips.length || modelNow !== modelBefore) {
+      const engineNow = deps.getSessionMeta(sid)?.engine ?? 'claude';
+      if (!draftUnchanged() || modelNow !== modelBefore || engineNow !== engineBefore) {
         return false;
       }
 
@@ -261,6 +271,7 @@ export async function dispatchComposerSend(deps: SendPipelineDeps): Promise<bool
       }
       targetSid = resolved;
     }
+    if (!draftUnchanged()) return false;
 
     // Resolver motor y esfuerzo tras asegurar la sesión real (evita enviar el 'Medio' provisional previo).
     const metaAfter = deps.getSessionMeta(targetSid) ?? metaBefore;
@@ -270,6 +281,7 @@ export async function dispatchComposerSend(deps: SendPipelineDeps): Promise<bool
     // 5. Limpiar borrador del panel de origen (sin afectar al panel activo si cambió)
     deps.setDraft(sid, '');
     deps.setChips(sid, []);
+    cleared = true;
     deps.setSendError(sid, false);
 
     // 6. Enviar al transporte
@@ -283,8 +295,7 @@ export async function dispatchComposerSend(deps: SendPipelineDeps): Promise<bool
 
     if (!res.ok) {
       // Restaurar borrador y fichas exactos para reintento
-      deps.setDraft(sid, rawDraft);
-      deps.setChips(sid, chips);
+      restoreDraft();
       deps.setSendError(sid, true);
       if (res.error) deps.onToast(res.error);
       return false;
@@ -292,8 +303,7 @@ export async function dispatchComposerSend(deps: SendPipelineDeps): Promise<bool
 
     return true;
   } catch (err) {
-    deps.setDraft(sid, rawDraft);
-    deps.setChips(sid, chips);
+    restoreDraft();
     deps.setSendError(sid, true);
     deps.onToast(err instanceof Error ? err.message : String(err));
     return false;

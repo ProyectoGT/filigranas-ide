@@ -847,6 +847,20 @@ pub fn enqueue_session(app: &AppHandle, session: i64, prompt: String, effort: Op
     enqueue_session_with_blocks(app, session, prompt, effort, None)
 }
 
+/// Tope de un turno en cola (texto literal): evita filas desmesuradas en SQLite y en el proveedor.
+pub(crate) const MAX_QUEUED_PROMPT_BYTES: usize = 1024 * 1024;
+
+/// Un turno en cola lleva texto o bloques, y nunca más de `MAX_QUEUED_PROMPT_BYTES` de texto.
+fn validate_queued_prompt(prompt: &str, has_blocks: bool) -> CmdResult<()> {
+    if prompt.trim().is_empty() && !has_blocks {
+        return Err("el mensaje en cola no puede quedar vacío".into());
+    }
+    if prompt.len() > MAX_QUEUED_PROMPT_BYTES {
+        return Err(format!("el mensaje en cola es demasiado largo (máximo {} KiB)", MAX_QUEUED_PROMPT_BYTES / 1024));
+    }
+    Ok(())
+}
+
 fn ensure_queue_blocks_col(conn: &Connection) -> rusqlite::Result<()> {
     crate::db::add_columns(
         conn,
@@ -872,6 +886,8 @@ pub fn enqueue_queued_row(
     effort: Option<&str>,
     blocks_json: Option<&str>,
 ) -> CmdResult<i64> {
+    let has_blocks = blocks_json.map(str::trim).is_some_and(|b| !b.is_empty() && b != "[]");
+    validate_queued_prompt(prompt, has_blocks)?;
     ensure_queue_blocks_col(conn).map_err(err)?;
     let s = crate::db::session(conn, session)
         .map_err(err)?
@@ -953,6 +969,8 @@ pub fn enqueue_session_with_blocks(
         Some(list) if !list.is_empty() => Some(serde_json::to_string(&list).map_err(err)?),
         _ => None,
     };
+    // Antes de crear la tarea vinculada: un rechazo no deja encargos huérfanos.
+    validate_queued_prompt(&prompt, blocks_json.is_some())?;
     let run = {
         let state = app.state::<AppState>();
         let mut conn = state.db.lock().map_err(err)?;
@@ -1198,9 +1216,7 @@ pub fn edit_queued(
     effort: Option<&str>,
     blocks: Option<Vec<crate::attachments::MessageBlock>>,
 ) -> CmdResult<()> {
-    if prompt.trim().is_empty() && blocks.as_ref().is_none_or(|b| b.is_empty()) {
-        return Err("el mensaje en cola no puede quedar vacío".into());
-    }
+    validate_queued_prompt(prompt, blocks.as_ref().is_some_and(|b| !b.is_empty()))?;
     ensure_queue_blocks_col(conn).map_err(err)?;
     let (effective_prompt, next_blocks_json): (String, Option<String>) = match blocks {
         Some(b) if !b.is_empty() => {
@@ -1636,3 +1652,8 @@ mod queue_control_tests {
 #[cfg(test)]
 #[path = "../tests/autonomia_cola/runs.rs"]
 mod autonomia_cola_tests;
+
+/// CA-04 / CA-08 / H1: frontera de proyecto y validación de la cola.
+#[cfg(test)]
+#[path = "../tests/remote_ci_delivery_auto/runs.rs"]
+mod remote_ci_delivery_auto;

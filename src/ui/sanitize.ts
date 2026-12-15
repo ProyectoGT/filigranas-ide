@@ -20,6 +20,9 @@ const SAFE_URL_PROTOCOLS = new Set(['http:', 'https:', 'mailto:']);
 export function sanitizeUrl(raw: string): string | null {
   const trimmed = raw.trim();
   if (!trimmed) return null;
+  // WHATWG interpreta /\ como //; los controles también pueden desaparecer
+  // al navegar. Rechazarlos antes de aceptar rutas locales, incluso codificados.
+  if (/[\\\u0000-\u001f\u007f]/.test(trimmed) || /%(?:0[0-9a-f]|1[0-9a-f]|5c|7f)/i.test(trimmed)) return null;
   if (trimmed.startsWith('#') || (trimmed.startsWith('/') && !trimmed.startsWith('//'))) {
     return trimmed;
   }

@@ -2,7 +2,7 @@
 // HEAD y borradores que sobreviven a cerrar o recargar (src/drafts.ts). Mientras Monaco
 // carga, o si no puede cargar, un textarea mantiene la edición sin perder nada.
 import { dropDrafts, keepDrafts, localDraftStore, markClean, markDirty, pendingFiles, recovery, storedDraft } from '../../drafts';
-import { setMonacoThemeName } from '../../monacoThemeState';
+import { monacoThemeFor, setMonacoThemeName } from '../../monacoThemeState';
 
 type M = typeof import('../../monaco');
 let mod: M | null = null;
@@ -23,9 +23,9 @@ const schedulePersist = () => { clearTimeout(persistTimer); persistTimer = setTi
 addEventListener('beforeunload', persistDrafts);
 addEventListener('pagehide', persistDrafts);
 
-/** Monaco oscuro en Noche y en Negro intenso; claro sólo en Claro. */
+/** Un tema de Monaco por cada tema real: Claro, Noche y Negro intenso. */
 export function setEditorTheme(t: 'claro' | 'noche' | 'negro') {
-  setMonacoThemeName(t === 'claro' ? 'contraluz-light' : 'contraluz-dark');
+  setMonacoThemeName(monacoThemeFor(t));
   mod?.applyMonacoTheme();
 }
 
@@ -77,6 +77,9 @@ export function discard(path: string) {
 }
 
 const models = new Map<string, import('monaco-editor').editor.ITextModel>();
+/** Avisos de cambio de los montajes vivos. Los modelos sobreviven a los montajes (conservan deshacer),
+ * así que su listener no puede quedar atado al `onChange` del montaje que los creó. */
+const watchers = new Set<(path: string) => void>();
 const font = () => getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'ui-monospace, Menlo, monospace';
 
 export type Handle = { dispose(): void; show(path: string): void; diff(path: string, head: string | null): void; onChange(fn: (path: string) => void): void; onSave(fn: () => void): void };
@@ -96,18 +99,20 @@ export function mount(el: HTMLElement): Handle {
   let diffEd: import('monaco-editor').editor.IStandaloneDiffEditor | null = null;
   let host: HTMLDivElement | null = null;
   let gone = false;
+  const watcher = (p: string) => changeFn(p);
+  watchers.add(watcher);
 
   const model = (m: M, path: string) => {
     let x = models.get(path);
     if (!x || x.isDisposed()) {
       x = m.monaco.editor.createModel(content(path), m.languageFor(path));
-      x.onDidChangeContent(() => { edited(path, x!.getValue()); changeFn(path); });
+      x.onDidChangeContent(() => { edited(path, x!.getValue()); for (const w of [...watchers]) w(path); });
       models.set(path, x);
     } else if (x.getValue() !== content(path)) x.setValue(content(path));
     return x;
   };
   const render = () => {
-    if (!mod || !host || !cur) return;
+    if (gone || !mod || !host || !cur) return;
     const m = mod;
     if (diffHead !== null) {
       editor?.dispose(); editor = null;
@@ -133,9 +138,15 @@ export function mount(el: HTMLElement): Handle {
   }).catch(() => { /* sin Monaco: el textarea sigue editando con borradores */ });
 
   return {
-    dispose() { gone = true; editor?.dispose(); if (diffEd) { const p = diffEd.getModel(); diffEd.dispose(); p?.original.dispose(); } persistDrafts(); },
-    show(path) { cur = path; diffHead = null; if (host) render(); else ta.value = content(path); },
-    diff(path, head) { cur = path; diffHead = head; if (host) render(); else ta.value = content(path); },
+    dispose() {
+      if (gone) return;
+      gone = true; watchers.delete(watcher);
+      editor?.dispose(); editor = null;
+      if (diffEd) { const p = diffEd.getModel(); diffEd.dispose(); diffEd = null; p?.original.dispose(); }
+      persistDrafts();
+    },
+    show(path) { if (gone) return; cur = path; diffHead = null; if (host) render(); else ta.value = content(path); },
+    diff(path, head) { if (gone) return; cur = path; diffHead = head; if (host) render(); else ta.value = content(path); },
     onChange(fn) { changeFn = fn; },
     onSave(fn) { saveFn = fn; },
   };

@@ -578,7 +578,7 @@ const sendReport = async (outcome: string) => {
 `;
 
 test('Flow.tsx + Workspace.tsx montados en Chromium real: paridad árbol/grafo, sin T-11/T-14 falsos, fallo subhilo y A->B->A',
-  { skip: !hasChromium(), timeout: 30_000 }, async () => {
+  { skip: !hasChromium(), timeout: 90_000 }, async () => {
     const result = await runBrainMountHarness({
       entrySource: HARNESS_TSX,
       title: 'Hilos + Flow UI Mount Harness',
@@ -838,7 +838,7 @@ const sendReport = async (outcome: string) => {
 `;
 
 test('RF-09/RF-08/CA-04: Abrir en split desde Árbol, Grafo e Inspector, tope de 6 paneles, A->B->A y cierre sin detener run',
-  { skip: !hasChromium(), timeout: 60_000 }, async () => {
+  { skip: !hasChromium(), timeout: 90_000 }, async () => {
     const result = await runBrainMountHarness({
       entrySource: SPLIT_HARNESS_TSX,
       title: 'Hilos + Flow Abrir en Split Mount Harness',

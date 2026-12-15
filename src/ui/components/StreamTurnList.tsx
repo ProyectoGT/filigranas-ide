@@ -19,6 +19,7 @@ export type StreamTurnItem = {
   code?: string;
   timestamp?: number;
   tools?: TurnTool[];
+  reasoning?: string;
 };
 
 function stripInlineTags(htmlLike: string): string {

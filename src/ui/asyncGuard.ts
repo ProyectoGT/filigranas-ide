@@ -16,20 +16,24 @@ export function createAsyncLoadGuard() {
 
   return {
     begin(): AsyncLoadToken {
-      controller?.abort();
+      const previous = controller;
       generation += 1;
       const myGen = generation;
-      controller = new AbortController();
+      const mine = new AbortController();
+      controller = mine;
+      // abort dispara listeners síncronos que pueden iniciar otra generación.
+      previous?.abort();
       return {
         generation: myGen,
-        signal: controller.signal,
-        isCurrent: () => myGen === generation && !controller?.signal.aborted,
+        signal: mine.signal,
+        isCurrent: () => myGen === generation && !mine.signal.aborted,
       };
     },
     cancel(): void {
       generation += 1;
-      controller?.abort();
+      const previous = controller;
       controller = null;
+      previous?.abort();
     },
     currentGeneration: () => generation,
   };

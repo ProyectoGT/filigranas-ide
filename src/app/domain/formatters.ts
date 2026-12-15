@@ -10,22 +10,27 @@ const DIAS = [
 ];
 
 export function fechaLarga(d = new Date()): string {
+  if (!Number.isFinite(d.getTime())) return 'fecha desconocida';
   return `${DIAS[d.getDay()]} ${d.getDate()} de ${MESES[d.getMonth()]}`;
 }
 
 export function diaDelAno(d = new Date()): number {
-  const start = new Date(d.getFullYear(), 0, 0);
-  return Math.floor((d.getTime() - start.getTime()) / 86_400_000);
+  if (!Number.isFinite(d.getTime())) return 0;
+  const year = d.getFullYear();
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = [31, leap ? 29 : 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
+  return days.slice(0, d.getMonth()).reduce((sum, n) => sum + n, 0) + d.getDate();
 }
 
 export function hhmm(d = new Date()): string {
+  if (!Number.isFinite(d.getTime())) return '--:--';
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 export function hace(isoOrTs: string | number | null | undefined): string {
-  if (!isoOrTs) return 'ahora';
+  if (isoOrTs == null || isoOrTs === '') return 'ahora';
   const ts = typeof isoOrTs === 'number' ? isoOrTs : Date.parse(isoOrTs);
-  if (!Number.isFinite(ts)) return String(isoOrTs);
+  if (!Number.isFinite(ts) || ts < 0 || !Number.isFinite(new Date(ts).getTime())) return 'fecha desconocida';
   const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
   if (diffSec < 60) return 'hace un momento';
   const min = Math.floor(diffSec / 60);
@@ -37,7 +42,7 @@ export function hace(isoOrTs: string | number | null | undefined): string {
 }
 
 export function fmtTokens(n: number | undefined | null): string {
-  if (!n || n <= 0) return '0';
+  if (!n || !Number.isFinite(n) || n <= 0) return '0';
   if (n >= 1_000_000) return `${(n / 1_000_000).toFixed(1)}M`;
   if (n >= 1_000) return `${(n / 1_000).toFixed(1)}k`;
   return String(n);

@@ -9,7 +9,7 @@ import { validateBlocksForAdapter } from '../../orderedComposer';
 import { dispatchComposerSend, getSlashItems, type SlashCommandItem } from '../../app/domain/slashCommands';
 import { appActions, appState } from '../../app/store';
 import { localMessageId } from '../../localMessages';
-import { partsToDraft } from './pure';
+import { partsToDraft, sessionNumber } from './pure';
 import { insertIntoComposer } from './inserts';
 
 /** Parte de adjunto ya leída y validada (sólo modo real). */
@@ -43,8 +43,8 @@ export function slashItems(sid: string, query: string, hooks: SlashHooks): Slash
 
 /** Detiene la respuesta en curso (interrupción real del núcleo). */
 export function stop(sid: string) {
-  const num = Number(sid);
-  if (Number.isFinite(num)) void ipcSessions.interrupt(num).catch((e) => appActions.pushToast(String(e), 'error'));
+  const num = sessionNumber(sid);
+  if (num !== null) void ipcSessions.interrupt(num).catch((e) => appActions.pushToast(String(e), 'error'));
   // La cola queda en espera: detener no debe lanzar el siguiente mensaje.
   appActions.finishStream(sid, false);
 }
@@ -86,8 +86,8 @@ export async function send(sid: string, parts: readonly InPart[], hooks: SlashHo
     sendToBackend: async (target, text, effort, attachments: ChatAttachment[], blocks: MessageBlock[]) => {
       const local = localMessageId();
       appActions.appendTurn(target, { id: local, role: 'user', author: 'Tú', text: text || `[${attachments.length} adjunto(s)]`, timestamp: Date.now() });
-      const num = Number(target);
-      if (!Number.isFinite(num)) return { ok: true };
+      const num = sessionNumber(target);
+      if (num === null) return { ok: true };
       appActions.startStream(target);
       try {
         await ipcSessions.send(num, text, effort, null, attachments, appState.sessions[target]?.engine ?? 'claude', blocks.length ? blocks : null);

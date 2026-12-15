@@ -40,7 +40,8 @@ export function sidebarReference(workspace: Workspace, project: string, sessions
 }
 
 export function starterFrames(reference: CanvasFrame): CanvasPair {
-  const rows = reference.groups.flatMap((group) => group.rows);
+  // Copias: editar una variante nunca debe alterar las filas de la referencia ni de la otra variante.
+  const rows = reference.groups.flatMap((group) => group.rows.map((row) => ({ ...row })));
   const project = rows.find((row) => row.kind === 'folder' && row.active);
   const children = rows.filter((row) => row.indent > 0);
   const other = rows.filter((row) => row.kind === 'folder' && !row.active);
@@ -51,7 +52,7 @@ export function starterFrames(reference: CanvasFrame): CanvasPair {
     ].filter((group) => group.rows.length) },
     { ...reference, title: 'Sesiones primero', groups: [
       { title: 'Sesiones activas', rows: children.map((row) => ({ ...row, indent: 0 })) },
-      { title: 'Proyectos', rows: [...(project ? [project] : []), ...other] },
+      { title: 'Proyectos', rows: [...(project ? [{ ...project }] : []), ...other.map((row) => ({ ...row }))] },
     ].filter((group) => group.rows.length) },
   ];
 }

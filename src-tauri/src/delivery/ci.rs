@@ -53,6 +53,12 @@ pub struct CiDiagnosis {
     pub checks: Vec<DiagnosedCheck>,
 }
 
+/// SHA completo de Git (SHA-1 o SHA-256) normalizado a minúsculas. Un prefijo, un nombre de
+/// rama o un texto no hexadecimal nunca se correlaciona con un commit (LAR-09).
+pub(crate) fn full_sha(value: &str) -> Option<String> {
+    (matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())).then(|| value.to_ascii_lowercase())
+}
+
 /// Clasifica un check individual de CI combinando estado/conclusión, nombre del
 /// check/workflow y (opcionalmente) un fragmento de log tratado solo como datos.
 pub fn classify_check(check: &CheckRunItem, log_excerpt: Option<&str>) -> CiFailureClass {
@@ -165,7 +171,7 @@ pub fn diagnose_pr_snapshot(
     let pr_state = pr_json["state"].as_str().unwrap_or("UNKNOWN").to_string();
     let branch = pr_json["headRefName"].as_str().unwrap_or("").to_string();
     let base = pr_json["baseRefName"].as_str().unwrap_or("main").to_string();
-    let head_sha = pr_json["headRefOid"].as_str().unwrap_or("").to_string();
+    let head_sha = pr_json["headRefOid"].as_str().and_then(full_sha).unwrap_or_default();
 
     let (raw_checks, _, _, _, _) = parse_checks(&pr_json["statusCheckRollup"]);
     let mut checks = Vec::with_capacity(raw_checks.len());
@@ -298,16 +304,16 @@ pub fn mark_stale_attempts(
     pr_number: u64,
     current_head_sha: &str,
 ) -> CmdResult<usize> {
-    if current_head_sha.is_empty() {
+    let Some(current_head_sha) = full_sha(current_head_sha) else {
         return Ok(0);
-    }
+    };
     let changed = conn
         .execute(
             "UPDATE pr_autofix_attempts
              SET status = 'stale',
                  summary = COALESCE(summary, '') || ' [obsoleto: HEAD avanzó]',
                  updated_at = unixepoch()
-             WHERE project = ?1 AND pr_number = ?2 AND head_sha != ?3
+             WHERE project = ?1 AND pr_number = ?2 AND lower(head_sha) != ?3
                AND status IN ('queued', 'running', 'awaiting_ci')",
             params![project, pr_number as i64, current_head_sha],
         )
@@ -337,9 +343,9 @@ pub fn fetch_pr_ci_diagnosis(repo: &Path, pr_number: u64) -> CmdResult<CiDiagnos
 
 /// Consulta en solo lectura los check-runs de GitHub Actions directamente para un SHA completo.
 pub fn fetch_sha_ci_diagnosis(repo: &Path, head_sha: &str) -> CmdResult<CiDiagnosis> {
-    if head_sha.len() < 7 || !head_sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+    let Some(head_sha) = full_sha(head_sha) else {
         return Err("SHA de commit no válido para consultar CI".into());
-    }
+    };
     let slug = super::github_pr::repo_slug(repo)?;
     let endpoint = format!("repos/{slug}/commits/{head_sha}/check-runs");
     let raw = super::api::into_cmd(super::api::gh_checked(repo, &["api", &endpoint]))?;
@@ -361,11 +367,15 @@ pub fn fetch_sha_ci_diagnosis(repo: &Path, head_sha: &str) -> CmdResult<CiDiagno
         "state": "OPEN",
         "headRefName": "",
         "baseRefName": "",
-        "headRefOid": head_sha,
+        "headRefOid": &head_sha,
         "statusCheckRollup": rollup,
     });
     diagnose_pr_snapshot(&slug, 0, &synthetic_pr, &HashMap::new())
 }
+
+#[cfg(test)]
+#[path = "../../tests/delivery_ci_integrations/ci.rs"]
+mod v41_tests;
 
 #[cfg(test)]
 mod tests {
@@ -379,7 +389,7 @@ mod tests {
                 "state": "OPEN",
                 "headRefName": "feat/ci",
                 "baseRefName": "main",
-                "headRefOid": "1111222233334444",
+                "headRefOid": "1111222233334444555566667777888899990000",
                 "statusCheckRollup": rollup
             })
         };
@@ -474,11 +484,11 @@ mod tests {
         let conn = crate::db::open(Path::new(":memory:")).unwrap();
         conn.execute(
             "INSERT INTO pr_autofix_attempts(project, pr_number, head_sha, failure_signature, attempt_no, status)
-             VALUES('/p', 42, 'sha_old', 'sig1', 1, 'running')",
+             VALUES('/p', 42, '1111111111111111111111111111111111111111', 'sig1', 1, 'running')",
             [],
         )
         .unwrap();
-        let changed = mark_stale_attempts(&conn, "/p", 42, "sha_new").unwrap();
+        let changed = mark_stale_attempts(&conn, "/p", 42, "2222222222222222222222222222222222222222").unwrap();
         assert_eq!(changed, 1);
         let status: String = conn
             .query_row("SELECT status FROM pr_autofix_attempts WHERE id = 1", [], |r| r.get(0))

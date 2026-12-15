@@ -8,11 +8,13 @@ import { hhmm } from './domain/formatters';
 import { appActions, appState } from './store';
 
 type Approval = { requestId: unknown; method: string; params: any };
-type Thread = { sid: string; info: Opened; items: CItem[] };
+type Thread = { sid: string; project: string; info: Opened; items: CItem[] };
 
 const APPROVALS = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'];
 const PREFIX = 'codex-';
 const threads = new Map<string, Thread>();
+const disconnected = new Set<string>();
+let serverEpoch = 0;
 
 const requestKey = (id: unknown) => PREFIX + JSON.stringify(id);
 export const isCodexRequest = (requestId: string) => requestId.startsWith(PREFIX);
@@ -35,7 +37,8 @@ export function codexInfo(sid: string): Opened | null {
 }
 
 function toolOf(it: CItem): TurnTool | null {
-  const status = it.status === 'inProgress' ? 'running' : it.status === 'failed' || it.status === 'declined' ? 'failed' : 'ok';
+  const status = it.status === 'failed' || it.status === 'declined' || it.success === false || (it.exitCode != null && it.exitCode !== 0)
+    ? 'failed' : it.status === 'completed' ? 'ok' : 'running';
   if (it.type === 'commandExecution') return { id: it.id, kind: 'run', label: it.command ?? 'orden', status };
   if (it.type === 'fileChange') return { id: it.id, kind: 'edit', label: (it.changes ?? []).map((c) => c.path).join(', ') || 'archivos', status };
   if (it.type === 'webSearch') return { id: it.id, kind: 'browse', label: 'Búsqueda web', status };
@@ -45,9 +48,9 @@ function toolOf(it: CItem): TurnTool | null {
 
 export function codexTurns(items: readonly CItem[]): StreamTurnItem[] {
   const out: StreamTurnItem[] = [];
-  for (const it of items) {
+  for (const it of normalizeItems(items)) {
     if (it.type === 'userMessage') {
-      const text = (it.content ?? []).map((c) => c.text ?? '').filter(Boolean).join('\n');
+      const text = (Array.isArray(it.content) ? it.content : []).map((c) => typeof c?.text === 'string' ? c.text : '').filter(Boolean).join('\n');
       if (text.trim()) out.push({ id: it.id, role: 'user', author: 'Tú', text });
     } else if (it.type === 'agentMessage' || it.type === 'plan') {
       out.push({ id: it.id, role: 'agent', author: 'Codex', text: it.text ?? '' });
@@ -60,6 +63,14 @@ export function codexTurns(items: readonly CItem[]): StreamTurnItem[] {
     }
   }
   return out;
+}
+
+function normalizeItems(items: readonly CItem[]): CItem[] {
+  const byId = new Map<string, CItem>();
+  for (const item of items) {
+    if (item && typeof item.id === 'string' && item.id.trim() && typeof item.type === 'string') byId.set(item.id, item);
+  }
+  return [...byId.values()];
 }
 
 function paint(t: Thread, confirmOwn = false) {
@@ -79,36 +90,54 @@ function addApproval(t: Thread, a: Approval) {
 }
 
 const opening = new Map<string, Promise<Opened>>();
+const owners = new Map<string, string>();
 
 /** Abre (una vez) el hilo de la sesión y pinta su conversación. */
 export function openCodexSession(project: string, session: number): Promise<Opened> {
   const sid = String(session);
+  const owner = project.trim().replace(/\/+$/, '') || '/';
+  if (!project.trim() || !Number.isSafeInteger(session) || session < 0) return Promise.reject(new Error('Proyecto o sesión Codex inválidos'));
+  if (owners.has(sid) && owners.get(sid) !== owner) return Promise.reject(new Error('La sesión Codex pertenece a otro proyecto'));
+  owners.set(sid, owner);
   const known = codexInfo(sid);
-  if (known) return Promise.resolve(known);
+  if (known && !disconnected.has(sid)) return Promise.resolve(known);
   const running = opening.get(sid);
   if (running) return running;
+  const epoch = serverEpoch;
   const job = (async () => {
     const [info, previous] = await Promise.all([coordinator.open(project, session), chats.history(project, session).catch(() => [] as CItem[])]);
+    if (epoch !== serverEpoch) throw new Error('Apertura Codex obsoleta: el servidor se cerró');
+    if (!info || typeof info.threadId !== 'string' || !info.threadId.trim()) throw new Error('Hilo Codex inválido');
+    const existing = threads.get(info.threadId);
+    if (existing && (existing.sid !== sid || existing.project !== owner)) throw new Error('El hilo Codex pertenece a otra sesión o proyecto');
     if (info.rateLimits) window.dispatchEvent(new CustomEvent('filigranas:codex-rate-limits', { detail: info.rateLimits }));
-    const items = info.turns.flatMap((t) => t.items);
+    const items = normalizeItems((Array.isArray(info.turns) ? info.turns : []).flatMap((t) => t?.items ?? []));
     const ids = new Set(items.map((it) => it.id));
-    const t: Thread = { sid, info, items: [...(Array.isArray(previous) ? previous : []).filter((it) => !ids.has(it.id)), ...items] };
+    const t: Thread = { sid, project: owner, info, items: [...normalizeItems(Array.isArray(previous) ? previous : []).filter((it) => !ids.has(it.id)), ...items] };
+    for (const [id, old] of threads) if (old.sid === sid && id !== info.threadId) threads.delete(id);
     threads.set(info.threadId, t);
+    disconnected.delete(sid);
     paint(t);
     const model = info.pinnedModel ?? info.model;
     if (model) appActions.noteSessionModel(sid, model);
     if (info.activeTurn) appActions.startStream(sid);
     coordinatorJournal.pending(info.threadId).forEach((a) => addApproval(t, a));
-    void coordinator.pendingApprovals(info.threadId).then((l) => { if (Array.isArray(l)) l.forEach((a) => addApproval(t, a)); }, () => {});
+    void coordinator.pendingApprovals(info.threadId).then((l) => { if (epoch === serverEpoch && threads.get(info.threadId) === t && Array.isArray(l)) l.forEach((a) => addApproval(t, a)); }, () => {});
     return info;
-  })().finally(() => opening.delete(sid));
+  })().catch((error) => {
+    if (epoch === serverEpoch && !codexInfo(sid)) owners.delete(sid);
+    throw error;
+  }).finally(() => { if (opening.get(sid) === job) opening.delete(sid); });
   opening.set(sid, job);
   return job;
 }
 
 export function handleCodexEvent({ method, params, requestId }: CoordinatorEvent): void {
   if (method === 'server/closed') {
+    serverEpoch += 1;
+    opening.clear();
     for (const t of threads.values()) {
+      disconnected.add(t.sid);
       if (appState.streamingBySession[t.sid]) appActions.pushToast('Codex se ha cerrado; se volverá a abrir con el siguiente mensaje', 'warn');
       appActions.clearSessionPermissions(t.sid);
       appActions.finishStream(t.sid, false);
@@ -117,7 +146,7 @@ export function handleCodexEvent({ method, params, requestId }: CoordinatorEvent
     return;
   }
   const t = threads.get(params?.threadId);
-  if (!t) return;
+  if (!t || disconnected.has(t.sid)) return;
   if (APPROVALS.includes(method)) return addApproval(t, { requestId, method, params });
   const patch = (id: string, f: (it: CItem) => CItem) => { t.items = t.items.map((it) => (it.id === id ? f(it) : it)); };
   switch (method) {
@@ -131,6 +160,7 @@ export function handleCodexEvent({ method, params, requestId }: CoordinatorEvent
     }
     case 'item/started': case 'item/completed': {
       const item = params.item as CItem;
+      if (!item || typeof item.id !== 'string' || !item.id.trim() || typeof item.type !== 'string') break;
       const at = t.items.findIndex((it) => it.id === item.id);
       t.items = at >= 0 ? t.items.map((it, i) => (i === at ? item : it)) : [...t.items, item];
       paint(t, at < 0 && item.type === 'userMessage');

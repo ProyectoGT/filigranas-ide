@@ -6,6 +6,9 @@ use std::time::{Duration, Instant};
 // adaptadores (Claude Code y ACP). Lo usa el coordinador para seguir las
 // tareas que delega y esperar sus resultados.
 
+/// Tope del texto de un turno (en curso o final), en bytes.
+pub(crate) const MAX_TURN_TEXT: usize = 4 * 1024 * 1024;
+
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Track {
     pub running: bool,
@@ -17,6 +20,17 @@ pub struct Track {
     current: String,
     /// El proceso terminó sin cerrar el turno.
     pub exited: bool,
+}
+
+/// Conserva como mucho `max` bytes del final del texto, sin partir caracteres.
+fn keep_tail(text: &mut String, max: usize) {
+    if text.len() > max {
+        let mut start = text.len() - max;
+        while !text.is_char_boundary(start) {
+            start += 1;
+        }
+        text.drain(..start);
+    }
 }
 
 #[derive(Default)]
@@ -44,7 +58,13 @@ impl Tracker {
     }
 
     pub fn chunk(&self, id: i64, text: &str) {
-        self.update(id, |t| t.current.push_str(text));
+        self.update(id, |t| {
+            t.current.push_str(text);
+            // Recorta con holgura para no mover el búfer en cada fragmento.
+            if t.current.len() > MAX_TURN_TEXT + MAX_TURN_TEXT / 4 {
+                keep_tail(&mut t.current, MAX_TURN_TEXT);
+            }
+        });
     }
 
     /// Fin de turno. Sin texto final se usa lo acumulado por fragmentos.
@@ -55,7 +75,9 @@ impl Tracker {
             }
             t.running = false;
             t.turns += 1;
-            let text = text.map(str::to_string).unwrap_or_else(|| std::mem::take(&mut t.current));
+            let mut text = text.map(str::to_string).unwrap_or_else(|| std::mem::take(&mut t.current));
+            t.current.clear();
+            keep_tail(&mut text, MAX_TURN_TEXT);
             if !text.trim().is_empty() {
                 t.last = text;
             }
@@ -127,3 +149,8 @@ mod tests {
         assert!(t.get(2).exited && !t.get(2).running);
     }
 }
+
+/// RF-16 / H1: texto de turno acotado.
+#[cfg(test)]
+#[path = "../tests/github_pr_browser_pty_h1/tracker_limits.rs"]
+mod tracker_limits;
