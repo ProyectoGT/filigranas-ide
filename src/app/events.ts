@@ -49,7 +49,7 @@ export function iniciarDiarios(): Promise<void> {
   return journalStartup;
 }
 
-function handleSessionEvent(payload: SessionStreamPayload): void {
+export function handleSessionEvent(payload: SessionStreamPayload): void {
   const sid = String(payload.id);
   const event = normalizeSessionMsg(payload.msg);
 
@@ -70,13 +70,18 @@ function handleSessionEvent(payload: SessionStreamPayload): void {
     return;
   }
 
+  if (event.kind === 'reasoning_delta') {
+    appActions.appendReasoningDelta(sid, event.text);
+    return;
+  }
+
   if (event.kind === 'assistant_final') {
-    appActions.finalizeAssistantMessage(sid, event.text);
+    appActions.finalizeAssistantMessage(sid, event.text, event.reasoning);
     if (event.tools) appActions.appendTools(sid, event.tools);
     return;
   }
 
-  if (event.kind === 'tools') return appActions.appendTools(sid, event.tools);
+  if (event.kind === 'tools') return appActions.appendTools(sid, event.tools, event.reasoning);
   if (event.kind === 'tool_result') return appActions.setToolResults(sid, event.results);
   if (event.kind === 'user_chunk') {
     // Sólo al reproducir el historial: el mensaje propio en vivo ya está pintado.

@@ -194,6 +194,7 @@ export interface AppState {
   chatLayout: ChatLayout;
   turnsBySession: Record<string, StreamTurnItem[]>;
   streamingBySession: Record<string, boolean>;
+  reasoningBySession: Record<string, string>;
   drafts: Record<string, string>;
   chipsBySession: Record<string, ComposerChip[]>;
   queuedBySession: Record<string, QueuedMessage[]>;
@@ -338,6 +339,7 @@ function createInitialState(): AppState {
     chatLayout: { root: { kind: 'chat', key: 'main', session: null }, active: 'main' },
     turnsBySession: {},
     streamingBySession: {},
+    reasoningBySession: {},
     drafts: persisted?.drafts ?? {},
     chipsBySession: {},
     queuedBySession: {},
@@ -394,6 +396,8 @@ let servicesRead = 0;
 const historyLoadGuards = new Map<string, ReturnType<typeof createAsyncLoadGuard>>();
 /** Turno del agente que aún recibe fragmentos, por sesión. */
 const liveTurn = new Map<string, string>();
+/** Secuencia monotónica de lecturas/escrituras de permisos por sesión (RF-27). */
+const permSeqBySession = new Map<string, number>();
 let toastSeq = 0;
 
 function lastIndexWhere(list: readonly StreamTurnItem[] | undefined, match: (t: StreamTurnItem) => boolean): number {
@@ -687,7 +691,18 @@ export const appActions = {
     }
   },
 
+  liveTurnId(sid: string): string | undefined {
+    return liveTurn.get(sid);
+  },
+
   startStream(sid: string) {
+    setAppState('streamingBySession', sid, true);
+    applyThemeToDocument();
+  },
+
+  appendReasoningDelta(sid: string, delta: string) {
+    if (!delta) return;
+    setAppState('reasoningBySession', sid, (prev) => (prev ?? '') + delta);
     setAppState('streamingBySession', sid, true);
     applyThemeToDocument();
   },
@@ -695,7 +710,7 @@ export const appActions = {
   appendStreamDelta(sid: string, delta: string) {
     if (!delta) return;
     const existing = appState.turnsBySession[sid];
-    if (!existing?.length || existing[existing.length - 1].id !== liveTurn.get(sid)) {
+    if (!existing?.length || existing[existing.length - 1].role !== 'agent' || existing[existing.length - 1].id !== liveTurn.get(sid)) {
       const nextTurn: StreamTurnItem = {
         id: `st-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         role: 'agent',
@@ -713,12 +728,17 @@ export const appActions = {
     applyThemeToDocument();
   },
 
-  finalizeAssistantMessage(sid: string, text: string) {
+  finalizeAssistantMessage(sid: string, text: string, reasoning?: string) {
     if (!text) return;
+    const buffered = appState.reasoningBySession[sid];
+    const finalReasoning = reasoning?.trim() ? reasoning : (buffered?.trim() ? buffered : undefined);
+    if (buffered) setAppState('reasoningBySession', sid, '');
     const existing = appState.turnsBySession[sid];
     // El turno sigue abierto: puede haber acciones y más mensajes hasta `result`/`turn_end`.
     if (existing?.length && existing[existing.length - 1].id === liveTurn.get(sid)) {
-      setAppState('turnsBySession', sid, existing.length - 1, 'text', text);
+      const idx = existing.length - 1;
+      setAppState('turnsBySession', sid, idx, 'text', text);
+      if (finalReasoning) setAppState('turnsBySession', sid, idx, 'reasoning', finalReasoning);
       liveTurn.delete(sid);
       return;
     }
@@ -727,19 +747,35 @@ export const appActions = {
       role: 'agent',
       author: 'Agente',
       text,
+      ...(finalReasoning ? { reasoning: finalReasoning } : {}),
       timestamp: Date.now(),
     });
   },
 
   /** Añade acciones al último turno del agente (o abre uno si el último es del usuario). */
-  appendTools(sid: string, tools: TurnTool[]) {
+  appendTools(sid: string, tools: TurnTool[], reasoning?: string) {
     liveTurn.delete(sid);
+    const buffered = appState.reasoningBySession[sid];
+    const finalReasoning = reasoning?.trim() ? reasoning : (buffered?.trim() ? buffered : undefined);
+    if (buffered) setAppState('reasoningBySession', sid, '');
     const list = appState.turnsBySession[sid] ?? [];
     const last = list.length - 1;
     if (last >= 0 && list[last].role === 'agent') {
       setAppState('turnsBySession', sid, last, 'tools', (prev) => [...(prev ?? []).filter((t) => !tools.some((n) => n.id === t.id)), ...tools]);
+      if (finalReasoning) {
+        const prev = list[last].reasoning;
+        setAppState('turnsBySession', sid, last, 'reasoning', prev && prev !== finalReasoning ? `${prev}\n\n${finalReasoning}` : finalReasoning);
+      }
     } else {
-      this.appendTurn(sid, { id: `tl-${Date.now()}-${tools[0]?.id}`, role: 'agent', author: 'Agente', text: '', timestamp: Date.now(), tools });
+      this.appendTurn(sid, {
+        id: `tl-${Date.now()}-${tools[0]?.id}`,
+        role: 'agent',
+        author: 'Agente',
+        text: '',
+        ...(finalReasoning ? { reasoning: finalReasoning } : {}),
+        timestamp: Date.now(),
+        tools,
+      });
     }
   },
 
@@ -753,6 +789,7 @@ export const appActions = {
   /** Sustituye la conversación pintada (historial, replay o hilo de Codex). */
   setTurns(sid: string, turns: StreamTurnItem[]) {
     liveTurn.delete(sid);
+    if (appState.reasoningBySession[sid]) setAppState('reasoningBySession', sid, '');
     setAppState('turnsBySession', sid, turns);
   },
 
@@ -765,6 +802,13 @@ export const appActions = {
     const list = appState.turnsBySession[sid] ?? [];
     const last = list[list.length - 1];
     if (last?.role === 'user' && last.id === liveTurn.get(sid)) { this.setTurnText(sid, last.id, last.text + text); return; }
+    const buffered = appState.reasoningBySession[sid];
+    if (buffered?.trim() && last?.role === 'agent' && last.id === liveTurn.get(sid)) {
+      const idx = list.length - 1;
+      const prev = last.reasoning;
+      setAppState('turnsBySession', sid, idx, 'reasoning', prev && prev !== buffered ? `${prev}\n\n${buffered}` : buffered);
+    }
+    if (buffered) setAppState('reasoningBySession', sid, '');
     const id = `uc-${Date.now()}-${list.length}`;
     this.appendTurn(sid, { id, role: 'user', author: 'Tú', text, timestamp: Date.now() });
     liveTurn.set(sid, id);
@@ -773,6 +817,17 @@ export const appActions = {
   /** Cierra el turno. La cola sólo avanza si el turno acabó bien y seguía en marcha (no tras Detener). */
   finishStream(sid: string, dispatchQueue = true) {
     const wasStreaming = !!appState.streamingBySession[sid];
+    const buffered = appState.reasoningBySession[sid];
+    const liveId = liveTurn.get(sid);
+    if (buffered?.trim() && liveId) {
+      const list = appState.turnsBySession[sid] ?? [];
+      const last = list[list.length - 1];
+      if (last?.role === 'agent' && last.id === liveId) {
+        const prev = last.reasoning;
+        setAppState('turnsBySession', sid, list.length - 1, 'reasoning', prev && prev !== buffered ? `${prev}\n\n${buffered}` : buffered);
+      }
+    }
+    if (buffered) setAppState('reasoningBySession', sid, '');
     liveTurn.delete(sid);
     setAppState('streamingBySession', sid, false);
     applyThemeToDocument();
@@ -858,21 +913,31 @@ export const appActions = {
   async setSessionPermissionMode(sid: string, mode: 'readonly' | 'ask' | 'auto' | 'full') {
     const numId = Number(sid);
     if (!Number.isFinite(numId)) return false;
-    const res = await safeIpc(() => sessions.permissionMode(numId, mode, appState.activeProject));
+    const seq = (permSeqBySession.get(sid) ?? 0) + 1;
+    permSeqBySession.set(sid, seq);
+    const project = appState.sessions[sid]?.project ?? appState.activeProject;
+    const res = await safeIpc(() => sessions.permissionMode(numId, mode, project));
     if (!res.ok) {
       this.pushToast(res.error.message, 'error');
       return false;
     }
     // Manda el nivel efectivo del núcleo, que puede ser menor que el pedido.
-    setAppState('permModeBySession', sid, res.data as typeof mode);
+    if (permSeqBySession.get(sid) === seq) {
+      setAppState('permModeBySession', sid, res.data as typeof mode);
+    }
     return res.data === mode;
   },
 
   async loadPermissionMode(sid: string) {
     const numId = Number(sid);
     if (!Number.isFinite(numId)) return;
-    const res = await safeIpc(() => sessions.getPermissionMode(numId, appState.activeProject));
-    if (res.ok) setAppState('permModeBySession', sid, res.data as 'readonly' | 'ask' | 'auto' | 'full');
+    const seq = (permSeqBySession.get(sid) ?? 0) + 1;
+    permSeqBySession.set(sid, seq);
+    const project = appState.sessions[sid]?.project ?? appState.activeProject;
+    const res = await safeIpc(() => sessions.getPermissionMode(numId, project));
+    if (res.ok && permSeqBySession.get(sid) === seq) {
+      setAppState('permModeBySession', sid, res.data as 'readonly' | 'ask' | 'auto' | 'full');
+    }
   },
 
   updateOpenFileContent(content: string) {
