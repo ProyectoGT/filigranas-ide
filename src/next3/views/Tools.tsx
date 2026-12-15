@@ -21,6 +21,7 @@ import { Mark } from './Sidebar';
 import { PERMS, engineLabel } from '../data/sessionConfig';
 import { GithubCuenta, JevAjustes } from './Cuentas';
 import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
+import { ExtensionesPanel } from '../ui/ExtensionesPanel';
 import { QA_VIEWPORT, QaConsole, QaDom, QaGlove, QaPanel, createQa } from './BrowserQa';
 import { previewPendiente, tomarPreview, visita, type PreviewIntent } from '../ui/previewIntent';
 import {
@@ -951,15 +952,37 @@ export function Contenedores(p: { app: App }) {
   const cur = () => a.w.containers.find(c => c.id === a.modes.container && c.projectId === a.projectId()) ?? list()[0];
   const [cmd, setCmd] = createSignal('');
   const [confirm, setConfirm] = createSignal(false);
-  const spark = (v: number[]) => { if (!v.length) return ''; const m = Math.max(...v, 1); return v.map((x, i) => `${(i / (v.length - 1)) * 100},${30 - (x / m) * 28}`).join(' '); };
+  const [busy, setBusy] = createSignal(false);
+  let alive = true;
+  onCleanup(() => { alive = false; });
+  createEffect(on(() => [a.projectId(), cur()?.id], () => setConfirm(false)));
+  const spark = (v: number[]) => {
+    if (!v.length) return '';
+    const m = Math.max(...v, 1);
+    if (v.length === 1) {
+      const y = 30 - (v[0] / m) * 28;
+      return `0,${y} 100,${y}`;
+    }
+    return v.map((x, i) => `${(i / (v.length - 1)) * 100},${30 - (x / m) * 28}`).join(' ');
+  };
   const sync = () => (a.real ? a.w.sync : undefined);
   const listo = () => !sync() || (sync()!.project === a.projectId() && sync()!.docker === 'ok');
   // Acción sobre Docker: sólo se anuncia éxito tras confirmarlo el backend (que además refresca la lista).
   const set = async (state: string, nombre: string, okTitle: string) => {
+    if (busy()) return;
     const id = cur()?.id; if (!id) return;
-    if (!a.real) { a.setW('containers', c => c.id === id, 'state', state); return; }
-    try { await a.api.containerAction?.(id, state === 'running' ? 'start' : state === 'stopped' ? 'stop' : 'restart'); a.toast({ tone: 'ok', title: nombre + okTitle }); }
-    catch (e) { a.toast({ tone: 'bad', title: 'No se pudo actuar sobre ' + nombre, detail: String(e) }); }
+    if (!a.real) { a.setW('containers', c => c.id === id, 'state', state === 'restart' ? 'running' : state); return; }
+    setBusy(true);
+    try {
+      await a.api.containerAction?.(id, state === 'running' ? 'start' : state === 'stopped' ? 'stop' : 'restart');
+      if (!alive) return;
+      a.toast({ tone: 'ok', title: nombre + okTitle });
+    } catch (e) {
+      if (!alive) return;
+      a.toast({ tone: 'bad', title: 'No se pudo actuar sobre ' + nombre, detail: String(e) });
+    } finally {
+      if (alive) setBusy(false);
+    }
   };
   return (
     <div class="tool cont">
@@ -979,9 +1002,9 @@ export function Contenedores(p: { app: App }) {
               <header class="cont-head">
                 <div><h2 class="serif">{c().name}</h2><span>{c().image} · {c().ports.join(' · ') || 'sin puertos'} · {c().uptime}</span></div>
                 <span class="grow" />
-                <Show when={c().state === 'running'} fallback={<button class="btn solid" disabled={!listo()} onClick={() => void set('running', c().name, ' arrancado')}>Arrancar</button>}>
-                  <Show when={confirm()} fallback={<button class="btn quiet" onClick={() => setConfirm(true)}>Detener</button>}>
-                    <span class="confirm">¿Detener {c().name}? <button class="btn quiet" onClick={() => setConfirm(false)}>No</button><button class="btn danger" disabled={!listo()} onClick={() => { void set('stopped', c().name, ' detenido'); setConfirm(false); }}>Detener</button></span>
+                <Show when={c().state === 'running'} fallback={<button class="btn solid" disabled={!listo() || busy()} onClick={() => void set('running', c().name, ' arrancado')}>Arrancar</button>}>
+                  <Show when={confirm()} fallback={<><button class="btn quiet" disabled={!listo() || busy()} onClick={() => void set('restart', c().name, ' reiniciado')}>Reiniciar</button><button class="btn quiet" disabled={!listo() || busy()} onClick={() => setConfirm(true)}>Detener</button></>}>
+                    <span class="confirm">¿Detener {c().name}? <button class="btn quiet" disabled={busy()} onClick={() => setConfirm(false)}>No</button><button class="btn danger" disabled={!listo() || busy()} onClick={() => { setConfirm(false); void set('stopped', c().name, ' detenido'); }}>Detener</button></span>
                   </Show>
                 </Show>
               </header>
@@ -1010,13 +1033,25 @@ export function Contenedores(p: { app: App }) {
 /** Nivel real de una sesión: se lee del núcleo. «Control total» pide un segundo clic. */
 function PermRow(p: { id: string; title: string; agent: string }) {
   const [armed, setArmed] = createSignal(false);
+  let armTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearArm = () => {
+    if (armTimer !== null) { clearTimeout(armTimer); armTimer = null; }
+  };
   onMount(() => void appActions.loadPermissionMode(p.id));
+  onCleanup(clearArm);
   return (
     <div class="set-row"><div><b>{p.title}</b><span>{p.agent}</span></div><span class="grow" />
       <div class="seg-mini"><For each={PERMS}>{([m, l, d]) => (
         <button title={d} classList={{ on: appState.permModeBySession[p.id] === m }} onClick={() => {
-          if (m === 'full' && appState.permModeBySession[p.id] !== 'full' && !armed()) { setArmed(true); setTimeout(() => setArmed(false), 4000); return; }
-          setArmed(false); void appActions.setSessionPermissionMode(p.id, m);
+          if (m === 'full' && appState.permModeBySession[p.id] !== 'full' && !armed()) {
+            clearArm();
+            setArmed(true);
+            armTimer = setTimeout(() => { armTimer = null; setArmed(false); }, 4000);
+            return;
+          }
+          clearArm();
+          setArmed(false);
+          void appActions.setSessionPermissionMode(p.id, m);
         }}>{m === 'full' && armed() ? 'Confirmar' : l}</button>)}</For></div></div>
   );
 }
@@ -1139,7 +1174,7 @@ function JevOrquestacionProyecto(p: { app: App }) {
 
 export function Ajustes(p: { app: App }) {
   const a = p.app;
-  const secs: [string, string][] = [['modelos', 'Modelos'], ...(a.real ? [['github', 'GitHub'], ['jev', 'Jev']] : [['agentes', 'Agentes']]) as [string, string][], ['permisos', 'Permisos'], ['integraciones', 'Integraciones'], ...(a.real ? [['seguridad', 'Seguridad']] as [string, string][] : []), ['preferencias', 'Preferencias']];
+  const secs: [string, string][] = [['modelos', 'Modelos'], ...(a.real ? [['github', 'GitHub'], ['jev', 'Jev'], ['extensiones', 'Extensiones']] : [['agentes', 'Agentes']]) as [string, string][], ['permisos', 'Permisos'], ['integraciones', 'Integraciones'], ...(a.real ? [['seguridad', 'Seguridad']] as [string, string][] : []), ['preferencias', 'Preferencias']];
   const s = () => a.modes.settings;
   return (
     <div class="tool ajustes">
@@ -1171,6 +1206,9 @@ export function Ajustes(p: { app: App }) {
         <Show when={a.real && s() === 'jev'}>
           <h2 class="serif">Jev</h2><JevAjustes />
           <JevOrquestacionProyecto app={a} />
+        </Show>
+        <Show when={a.real && s() === 'extensiones'}>
+          <ExtensionesPanel project={() => a.projectId() || null} onToast={t => a.toast(t)} />
         </Show>
         <Show when={s() === 'agentes'}>
           <h2 class="serif">Agentes</h2>
