@@ -193,6 +193,19 @@ function assert(cond: unknown, msg: string): asserts cond {
 }
 
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+const transientImport = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed/i;
+async function retryImport(load: () => Promise<any>): Promise<any> {
+  let last: unknown;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try { return await load(); }
+    catch (e) {
+      last = e;
+      if (!transientImport.test(String(e))) throw e;
+      await wait(300 * (attempt + 1));
+    }
+  }
+  throw last;
+}
 async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 6000) {
   const t0 = Date.now();
   while (Date.now() - t0 < timeoutMs) {
@@ -215,8 +228,8 @@ const sendReport = async (outcome: string) => {
 
 const cases: Record<string, string> = {
   'Palette: Escape autónomo, foco, lista vacía y aislamiento': `
-    const { Palette } = await import('/src/next3/views/Palette.tsx');
-    const { Show } = await import('solid-js');
+    const { Palette } = await retryImport(() => import('/src/next3/views/Palette.tsx'));
+    const { Show } = await retryImport(() => import('solid-js'));
     const trigger = document.createElement('button'); document.body.append(trigger); trigger.focus();
     app.setW('sessions', [{ id: 'foreign', projectId: '/repo/beta', title: 'Sesión Beta', state: 'idle' }, { id: 'archived', projectId: '/repo/alfa', title: 'Sesión archivada', archived: 'archivada', state: 'idle' }] as any);
     app.setW('notes', [{ id: 'n-beta', projectId: '/repo/beta', title: 'Nota secreta Beta' }] as any);
@@ -242,8 +255,8 @@ const cases: Record<string, string> = {
     assert(opened === '101:/repo/alfa' && !app.palette(), 'Enter abre la sesión con su dueño explícito'); stop();
   `,
   'foco y atajos: ocultos, inert, tabindex, diálogos anidados y Monaco/xterm': `
-    const { getFocusableElements, installFocusTrap } = await import('/src/ui/components/A11yFocusTrap.ts');
-    const { foreignDialogOwnsKeys } = await import('/src/shortcutScope.ts');
+    const { getFocusableElements, installFocusTrap } = await retryImport(() => import('/src/ui/components/A11yFocusTrap.ts'));
+    const { foreignDialogOwnsKeys } = await retryImport(() => import('/src/shortcutScope.ts'));
     root.innerHTML = '<button id="prior">previo</button><div id="outer" role="dialog"><button id="first">primero</button><a href="#" tabindex="-1">no tab</a><fieldset disabled><button>disabled ancestor</button></fieldset><div hidden><button>hidden</button></div><div inert><button>inert</button></div><div style="display:none"><button>css</button></div><div id="inner" role="dialog"><button id="last">último</button></div></div>';
     const outer = root.querySelector('#outer')!, inner = root.querySelector('#inner')!, prior = root.querySelector('#prior')!;
     assert(getFocusableElements(outer).map(e => e.id).join() === 'first,last', 'Excluye tab negativo y ancestros ocultos/deshabilitados');
@@ -266,7 +279,7 @@ const cases: Record<string, string> = {
     for (const id of ['code', 'term']) assert(foreignDialogOwnsKeys(root.querySelector('#' + id), owner), 'El editor ajeno captura sus teclas: ' + id);
   `,
   'Desk: Bell por teclado/clic exterior, Focus y limpieza del divisor': `
-    const { Desk } = await import('/src/next3/views/Desk.tsx');
+    const { Desk } = await retryImport(() => import('/src/next3/views/Desk.tsx'));
     app.setSideOpen(false); app.openTool('archivos');
     const stop = render(() => <Desk app={app} />, root); await wait(100);
     const nativeAdd = window.addEventListener, nativeRemove = window.removeEventListener;
@@ -301,7 +314,7 @@ const cases: Record<string, string> = {
     window.addEventListener = nativeAdd; window.removeEventListener = nativeRemove;
   `,
   'Desk Bell: contador reactivo y navegación al proyecto dueño': `
-    const { Desk } = await import('/src/next3/views/Desk.tsx');
+    const { Desk } = await retryImport(() => import('/src/next3/views/Desk.tsx'));
     app.setSideOpen(false);
     const stop = render(() => <Desk app={app} />, root);
     assert(root.querySelector('.attn-pill').textContent.includes('Nada te espera'), 'Contador vacío veraz');
@@ -314,7 +327,7 @@ const cases: Record<string, string> = {
     stop();
   `,
   'projects: guardia concurrente, cancelación y errores de IPC': `
-    const { elegirRaizProyectos, clonarProyecto } = await import('/src/next3/data/projects.ts');
+    const { elegirRaizProyectos, clonarProyecto } = await retryImport(() => import('/src/next3/data/projects.ts'));
     const original = window.__TAURI_INTERNALS__.invoke;
     let releases = [], calls = 0;
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => {
@@ -341,7 +354,7 @@ const cases: Record<string, string> = {
     window.__TAURI_INTERNALS__.invoke = original;
   `,
   'Simple: Terminal veraz y Archivos con carga, error y A→B→A': `
-    const { Terminal, Archivos } = await import('/src/next3/views/Simple.tsx');
+    const { Terminal, Archivos } = await retryImport(() => import('/src/next3/views/Simple.tsx'));
     let stop = render(() => <Terminal app={app} />, root);
     assert(!root.textContent.includes('42 pruebas') && !root.textContent.includes('ahead 3') && !root.querySelector('form'), 'Terminal real no fabrica resultados ni acepta comandos demo');
     assert(root.textContent.includes('Alfa'), 'Terminal identifica Alfa');
@@ -379,7 +392,7 @@ for (const [name, scenario] of Object.entries(cases)) {
     const entrySource = SETUP + `
       (async () => { try {
         const [{ render }, { appActions }, { RealBackend }, { createApp }] = await Promise.all([
-          import('solid-js/web'), import('/src/app/store.ts'), import('/src/next3/data/real.ts'), import('/src/next3/store.ts'),
+          retryImport(() => import('solid-js/web')), retryImport(() => import('/src/app/store.ts')), retryImport(() => import('/src/next3/data/real.ts')), retryImport(() => import('/src/next3/store.ts')),
         ]);
         await appActions.loadWorkspace();
         const app = createApp(new RealBackend()); await app.boot(); await app.openSession('101', '/repo/alfa');
