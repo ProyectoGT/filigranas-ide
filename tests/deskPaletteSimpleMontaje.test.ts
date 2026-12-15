@@ -280,6 +280,7 @@ const cases: Record<string, string> = {
   `,
   'Desk: Bell por teclado/clic exterior, Focus y limpieza del divisor': `
     const { Desk } = await retryImport(() => import('/src/next3/views/Desk.tsx'));
+    document.documentElement.classList.add('calm');
     app.setSideOpen(false); app.openTool('archivos');
     const stop = render(() => <Desk app={app} />, root); await wait(100);
     const nativeAdd = window.addEventListener, nativeRemove = window.removeEventListener;
