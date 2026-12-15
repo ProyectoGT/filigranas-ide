@@ -96,7 +96,7 @@ class Pipe {
   call(method, params = {}, sessionId) {
     return new Promise((resolve, reject) => {
       const id = ++this.id;
-      const timer = setTimeout(() => { this.pending.delete(id); reject(Error('qa_timeout_uncertain')); }, this.timeoutMs);
+      const timer = setTimeout(() => { this.pending.delete(id); reject(Error('qa_timeout_uncertain: ' + method)); }, this.timeoutMs);
       timer.unref();
       this.pending.set(id, { resolve, reject, timer });
       this.child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
@@ -142,6 +142,7 @@ export async function launch(config) {
     const ready=new Map();
     const logs = [];
     const loaded=new Set();
+    const blocked=new Map();
     const log = entry => { logs.push(entry); if (logs.length > 200) logs.shift(); };
     cdp.listeners.push(msg => {
       if (msg.method==='Page.lifecycleEvent' && msg.params.name==='load') {
@@ -177,6 +178,11 @@ export async function launch(config) {
           if (config.httpsTarget) allowed=u.origin===config.httpsTarget.origin && ['GET','HEAD'].includes(r.method);
           else {localTarget(r.url,config.origins);allowed=true;}
         } catch {}
+        if (!allowed && msg.params.networkId) {
+          // Origin only: enough to name the blocked service without paths, queries or bodies.
+          let origin='invalid'; try { origin=new URL(r.url).origin; } catch {}
+          blocked.set(msg.params.networkId,origin); if(blocked.size>200)blocked.delete(blocked.keys().next().value);
+        }
         cdp.call(allowed?'Fetch.continueRequest':'Fetch.failRequest',allowed?{requestId:msg.params.requestId}:{requestId:msg.params.requestId,errorReason:'BlockedByClient'},msg.sessionId).catch(()=>{});
       }
       if (msg.method==='Page.javascriptDialogOpening') {
@@ -186,7 +192,11 @@ export async function launch(config) {
       // Do not retain console arguments, request bodies, headers, query strings or exception text.
       if (msg.method === 'Runtime.consoleAPICalled') log({ kind: 'console', level: msg.params.type });
       if (msg.method === 'Runtime.exceptionThrown') log({ kind: 'exception' });
-      if (msg.method === 'Network.loadingFailed') log({ kind: 'network-failed', cancelled: !!msg.params.canceled });
+      if (msg.method === 'Network.loadingFailed') {
+        const origin=blocked.get(msg.params.requestId); blocked.delete(msg.params.requestId);
+        log({ kind: 'network-failed', cancelled: !!msg.params.canceled, error: msg.params.errorText, resource: msg.params.type,
+          ...(msg.params.blockedReason ? { blockedReason: msg.params.blockedReason } : {}), ...(origin ? { blockedOrigin: origin } : {}) });
+      }
       if (msg.method === 'Network.responseReceived') {
         const u = new URL(msg.params.response.url);
         log({ kind: 'response', origin: u.origin, status: msg.params.response.status, type: msg.params.type,
