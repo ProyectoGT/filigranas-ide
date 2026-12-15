@@ -138,6 +138,13 @@ export async function launch(config) {
     const loaded=new Set();
     const blocked=new Map();
     const documents={paused:0,responses:0};
+    const permitted=(url,method)=>{
+      try {
+        const u=new URL(url);
+        if (config.httpsTarget) return u.origin===config.httpsTarget.origin && ['GET','HEAD'].includes(method);
+        localTarget(url,config.origins); return true;
+      } catch { return false; }
+    };
     const log = entry => { logs.push(entry); if (logs.length > 200) logs.shift(); };
     cdp.listeners.push(msg => {
       if (msg.method==='Page.lifecycleEvent' && msg.params.name==='load') {
@@ -167,17 +174,14 @@ export async function launch(config) {
       }
       if (msg.method==='Fetch.requestPaused') {
         const r=msg.params.request;
-        if (msg.params.resourceType==='Document') documents.paused++;
-        let allowed=false;
-        try {
-          const u=new URL(r.url);
-          if (config.httpsTarget) allowed=u.origin===config.httpsTarget.origin && ['GET','HEAD'].includes(r.method);
-          else {localTarget(r.url,config.origins);allowed=true;}
-        } catch {}
+        const allowed=permitted(r.url,r.method);
+        // Only the navigated page's own document: other browser targets (Edge internals) are not this navigation.
+        if (msg.params.resourceType==='Document' && msg.sessionId===session && allowed) documents.paused++;
         if (!allowed && msg.params.networkId) {
           // Origin only: enough to name the blocked service without paths, queries or bodies.
-          let origin='invalid'; try { origin=new URL(r.url).origin; } catch {}
-          blocked.set(msg.params.networkId,origin); if(blocked.size>200)blocked.delete(blocked.keys().next().value);
+          // Opaque origins ("null") keep just the scheme, e.g. edge: or chrome-extension:.
+          let origin='invalid', scheme; try { const u=new URL(r.url); origin=u.origin; if(origin==='null')scheme=u.protocol; } catch {}
+          blocked.set(msg.params.networkId,{origin,scheme}); if(blocked.size>200)blocked.delete(blocked.keys().next().value);
         }
         cdp.call(allowed?'Fetch.continueRequest':'Fetch.failRequest',allowed?{requestId:msg.params.requestId}:{requestId:msg.params.requestId,errorReason:'BlockedByClient'},msg.sessionId).catch(()=>{});
       }
@@ -189,12 +193,14 @@ export async function launch(config) {
       if (msg.method === 'Runtime.consoleAPICalled') log({ kind: 'console', level: msg.params.type });
       if (msg.method === 'Runtime.exceptionThrown') log({ kind: 'exception' });
       if (msg.method === 'Network.loadingFailed') {
-        const origin=blocked.get(msg.params.requestId); blocked.delete(msg.params.requestId);
+        const b=blocked.get(msg.params.requestId); blocked.delete(msg.params.requestId);
         log({ kind: 'network-failed', cancelled: !!msg.params.canceled, error: msg.params.errorText, resource: msg.params.type,
-          ...(msg.params.blockedReason ? { blockedReason: msg.params.blockedReason } : {}), ...(origin ? { blockedOrigin: origin } : {}) });
+          target: msg.sessionId===session ? 'page' : 'other',
+          ...(msg.params.blockedReason ? { blockedReason: msg.params.blockedReason } : {}), ...(b ? { blockedOrigin: b.origin } : {}),
+          ...(b?.scheme ? { blockedScheme: b.scheme } : {}) });
       }
       if (msg.method === 'Network.responseReceived') {
-        if (msg.params.type==='Document') documents.responses++;
+        if (msg.params.type==='Document' && msg.sessionId===session && permitted(msg.params.response.url,'GET')) documents.responses++;
         const u = new URL(msg.params.response.url);
         log({ kind: 'response', origin: u.origin, status: msg.params.response.status, type: msg.params.type,
           securityState:msg.params.response.securityState,tlsProtocol:msg.params.response.securityDetails?.protocol });
