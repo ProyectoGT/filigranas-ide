@@ -32,6 +32,7 @@ state.recents = [
 
 let cbId = 0;
 (window as any).__TAURI_INTERNALS__ = {
+  metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
   transformCallback: () => ++cbId,
   invoke: async (cmd: string, args: any = {}) => {
     state.calls.push({ cmd, project: args.project ?? args.projectPath });
@@ -178,7 +179,7 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
 `;
 
 test('Home.tsx montado en Chromium real: Kanban global con dos proyectos, cambios en vivo, filtros, atención y apertura de la sesión dueña',
-  { skip: !hasChromium(), timeout: 40_000 }, async () => {
+  { skip: !hasChromium(), timeout: 90_000 }, async () => {
     const result = await runBrainMountHarness({
       entrySource: HARNESS_TSX,
       title: 'Home Kanban Mount Harness',

@@ -153,6 +153,25 @@ monaco.editor.defineTheme('contraluz-light', {
   },
 });
 
+// Negro intenso (UX-34): negro neutro sin tinte, con los tokens de [data-fil=negro].
+monaco.editor.defineTheme('contraluz-negro', {
+  base: 'vs-dark', inherit: true,
+  rules: [
+    { token: '', foreground: 'ededed' }, { token: 'keyword', foreground: 'b0b0b0', fontStyle: 'bold' },
+    { token: 'string', foreground: 'd4d4d4' }, { token: 'number', foreground: 'e6c88a' },
+    { token: 'comment', foreground: '8a8a8a', fontStyle: 'italic' }, { token: 'type', foreground: 'ffffff' },
+    { token: 'delimiter', foreground: '9a9a9a' },
+  ],
+  colors: {
+    'editor.background': '#00000000', 'editor.foreground': '#ededed', 'editor.lineHighlightBackground': '#ffffff0a', 'editor.lineHighlightBorder': '#00000000',
+    'editor.selectionBackground': '#2e2e2e', 'editorCursor.foreground': '#ededed', 'editorLineNumber.foreground': '#8a8a8a', 'editorLineNumber.activeForeground': '#ededed',
+    'editorWidget.background': '#141414', 'editorWidget.border': '#262626', 'editorSuggestWidget.background': '#141414', 'editorSuggestWidget.border': '#262626',
+    'editorHoverWidget.background': '#141414', 'editorHoverWidget.border': '#262626', 'editorGutter.background': '#00000000',
+    'diffEditor.insertedLineBackground': '#ffffff10', 'diffEditor.removedLineBackground': '#ffffff06',
+    'diffEditor.insertedTextBackground': '#ffffff1a', 'diffEditor.removedTextBackground': '#ffffff0d', focusBorder: '#00000000',
+  },
+});
+
 /** Cambia el tema de todos los editores abiertos (sin perder modelo, deshacer ni worker). */
 export function applyMonacoTheme() {
   monaco.editor.setTheme(monacoThemeName());

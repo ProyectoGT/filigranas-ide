@@ -11,6 +11,9 @@
 //! 7. Nunca ejecutar `reset --hard`, `clean -fd` ni borrado forzado a ciegas.
 
 use std::path::Path;
+use std::sync::Mutex;
+
+use rusqlite::Connection;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -18,7 +21,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use crate::git::git;
 use crate::pr;
-use crate::{err, workspace::project_path, AppState, CmdResult};
+use crate::{err, AppState, CmdResult};
 
 #[derive(Clone, Debug)]
 pub struct MergedPrSnapshot {
@@ -398,9 +401,27 @@ fn fetch_pr_snapshot(repo: &Path, number: u64) -> CmdResult<MergedPrSnapshot> {
     let raw = pr::run(
         repo,
         "gh",
-        &["pr", "view", &num_s, "--repo", &slug, "--json", "number,state,headRefName,baseRefName,headRefOid,mergedAt,mergeCommit"],
+        &["pr", "view", &num_s, "--repo", &slug, "--json", "number,state,headRefName,baseRefName,headRefOid,mergedAt,mergeCommit,isCrossRepository"],
     )?;
     let v: Value = serde_json::from_str(&raw).map_err(|_| "GitHub no devolvió los datos de la PR")?;
+    parse_pr_snapshot(number, &v)
+}
+
+/// LAR-10: solo una PR del propio repositorio nombra ramas de `origin`. Una PR desde un fork
+/// (o sin el dato) nunca autoriza borrar una rama homónima, que sería trabajo ajeno.
+fn parse_pr_snapshot(number: u64, v: &Value) -> CmdResult<MergedPrSnapshot> {
+    if v["number"].as_u64() != Some(number) {
+        return Err(format!("GitHub devolvió otra PR distinta de la #{number}; limpieza bloqueada"));
+    }
+    match v["isCrossRepository"].as_bool() {
+        Some(false) => {}
+        Some(true) => {
+            return Err(format!(
+                "la PR #{number} viene de un fork: su rama no es de este repositorio y la limpieza se bloquea"
+            ))
+        }
+        None => return Err("GitHub no indicó si la PR viene de un fork; limpieza bloqueada".into()),
+    }
     Ok(MergedPrSnapshot {
         number,
         state: v["state"].as_str().unwrap_or("UNKNOWN").to_string(),
@@ -412,8 +433,13 @@ fn fetch_pr_snapshot(repo: &Path, number: u64) -> CmdResult<MergedPrSnapshot> {
     })
 }
 
-fn active_sessions_on_branch(state: &AppState, project: &str, branch: &str) -> CmdResult<Vec<String>> {
-    let conn = state.db.lock().map_err(err)?;
+/// H1/B-05: valida la ruta del proyecto en disco sin retener `state.db`.
+fn project_dir(db: &Mutex<Connection>, project: &str) -> CmdResult<String> {
+    crate::workspace::project_path_db(db, project)
+}
+
+fn active_sessions_on_branch(db: &Mutex<Connection>, project: &str, branch: &str) -> CmdResult<Vec<String>> {
+    let conn = db.lock().map_err(err)?;
     let sessions = crate::db::sessions(&conn, project).map_err(err)?;
     Ok(sessions
         .into_iter()
@@ -425,12 +451,12 @@ fn active_sessions_on_branch(state: &AppState, project: &str, branch: &str) -> C
 #[tauri::command]
 pub async fn delivery_cleanup_preview(app: AppHandle, project: String, pr_number: u64) -> CmdResult<CleanupPreview> {
     crate::background_read(app, move |state| {
-        let dir_str = project_path(&*state.db.lock().map_err(err)?, &project)?;
+        let dir_str = project_dir(&state.db, &project)?;
         let dir = Path::new(&dir_str);
         // Fetch seguro antes de evaluar el estado remoto.
         let _ = pr::run(dir, "git", &["fetch", "--all", "--prune"]);
         let snap = fetch_pr_snapshot(dir, pr_number)?;
-        let active = active_sessions_on_branch(state, &dir_str, &snap.branch)?;
+        let active = active_sessions_on_branch(&state.db, &dir_str, &snap.branch)?;
         evaluate_cleanup_plan(dir, &snap, &active, &[])
     })
     .await
@@ -441,11 +467,11 @@ pub async fn delivery_cleanup_execute(app: AppHandle, project: String, pr_number
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _gate = state.publication.try_lock().map_err(|_| "ya hay una operación Git en curso")?;
-        let dir_str = project_path(&*state.db.lock().map_err(err)?, &project)?;
+        let dir_str = project_dir(&state.db, &project)?;
         let dir = Path::new(&dir_str);
         pr::run(dir, "git", &["fetch", "--all", "--prune"])?;
         let snap = fetch_pr_snapshot(dir, pr_number)?;
-        let active = active_sessions_on_branch(&state, &dir_str, &snap.branch)?;
+        let active = active_sessions_on_branch(&state.db, &dir_str, &snap.branch)?;
         let (executed_steps, warnings) = execute_cleanup_plan(dir, &snap, &active, &[], expected_remote_oid.as_deref())?;
         let notes = if warnings.is_empty() {
             Some(executed_steps.join(" · "))
@@ -706,3 +732,8 @@ mod tests {
 #[cfg(test)]
 #[path = "../../tests/delivery_rf18/post_merge_limpieza.rs"]
 mod post_merge_limpieza;
+
+/// H1/B-05, LAR-10 y frontera A/B de la limpieza post-merge.
+#[cfg(test)]
+#[path = "../../tests/delivery_ci_integrations/post_merge.rs"]
+mod v41_tests;

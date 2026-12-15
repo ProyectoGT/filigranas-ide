@@ -240,6 +240,10 @@ pub fn legacy_credentials_status(state: tauri::State<crate::AppState>) -> CmdRes
 }
 
 #[cfg(test)]
+#[path = "../../tests/delivery_ci_integrations/legacy_credentials.rs"]
+mod v41_tests;
+
+#[cfg(test)]
 pub(crate) mod tests {
     use super::*;
     use std::{cell::{Cell, RefCell}, collections::BTreeMap};

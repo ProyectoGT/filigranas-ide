@@ -43,6 +43,12 @@ struct Pty {
 
 const SCROLLBACK: usize = 256 * 1024;
 const LOCAL_PRIORITY: Duration = Duration::from_secs(2);
+/// Tamaño máximo razonable de un terminal: evita que un cliente pida rejillas gigantes.
+pub(crate) const MAX_COLS: u16 = 1000;
+pub(crate) const MAX_ROWS: u16 = 500;
+/// Tope de una escritura remota y de la línea acumulada que se somete a la política.
+pub(crate) const MAX_REMOTE_WRITE: usize = 64 * 1024;
+const MAX_REMOTE_LINE: usize = 8192;
 
 /// Últimos KB de salida con la posición absoluta del final, para reconectar sin perder ni repetir.
 #[derive(Default)]
@@ -137,7 +143,7 @@ fn decode(pending: &mut Vec<u8>, chunk: &[u8]) -> String {
 }
 
 fn size(cols: u16, rows: u16) -> PtySize {
-    PtySize { cols: cols.max(2), rows: rows.max(1), pixel_width: 0, pixel_height: 0 }
+    PtySize { cols: cols.clamp(2, MAX_COLS), rows: rows.clamp(1, MAX_ROWS), pixel_width: 0, pixel_height: 0 }
 }
 
 /// Abre un terminal en el proyecto y devuelve su identificador.
@@ -412,6 +418,9 @@ impl Ptys {
     /// fragmento recibido. Es una barrera contra accidentes: un shell permite otras formas de
     /// ejecutar lo mismo, por eso además exige opt-in del host, rol `control` y lease.
     pub fn write_in_project(&self, id: u32, project: &str, data: &str) -> CmdResult<usize> {
+        if data.len() > MAX_REMOTE_WRITE {
+            return Err(format!("remote_terminal_payload_too_large: máximo {MAX_REMOTE_WRITE} bytes por escritura"));
+        }
         let writer = self.in_project(id, project, |pty| {
             if pty.local_input.is_some_and(|at| at.elapsed() < LOCAL_PRIORITY) {
                 return Err("remote_lease_busy: el usuario del host está escribiendo en este terminal".into());
@@ -421,7 +430,11 @@ impl Ptys {
                 return Err("remote_terminal_policy_denied: comando bloqueado por política de seguridad del host".into());
             }
             let rest = line.rsplit(['\r', '\n', '\x03', '\x15']).next().unwrap_or("");
-            pty.remote_line = if rest.len() > 8192 { String::new() } else { rest.into() };
+            // Falla cerrada: vaciar la línea acumulada dejaría pasar el resto de la orden sin filtro.
+            if rest.len() > MAX_REMOTE_LINE {
+                return Err(format!("remote_terminal_line_too_long: la línea remota supera {MAX_REMOTE_LINE} bytes sin salto"));
+            }
+            pty.remote_line = rest.into();
             Ok(pty.writer.clone())
         })?;
         let mut w = writer.lock().map_err(err)?;
@@ -633,3 +646,8 @@ mod tests {
         assert!(ptys.list_scopes().unwrap().is_empty());
     }
 }
+
+/// RF-16 / H1 / CA-08: límites de tamaño y escritura remota que falla cerrada.
+#[cfg(test)]
+#[path = "../tests/github_pr_browser_pty_h1/pty_limits.rs"]
+mod pty_limits;

@@ -77,7 +77,7 @@ export function summarizeEngineeringSnapshot(snap: EngineeringSnapshot): {
   const modeLabel = MODE_LABELS[snap.workspace.mode] ?? snap.workspace.mode;
   const riskLabel = RISK_LABELS[snap.workspace.riskProfile] ?? snap.workspace.riskProfile;
   const showRiskBadge = shouldShowRiskBadge(snap.workspace.mode, snap.workspace.riskProfile);
-  const baselineLabel = snap.activeRevision
+  const baselineLabel = snap.activeRevision?.status === 'approved'
     ? `R${snap.activeRevision.revisionNo} aprobada`
     : snap.revisions.length > 0
       ? `R${snap.revisions[0].revisionNo} (${snap.revisions[0].status}, sin baseline)`
@@ -123,7 +123,10 @@ export function canAcceptCandidate(
   if (gate.worktreeState === 'dirty' || gate.gateStatus === 'preliminary_dirty') {
     return { allowed: false, reason: 'Un árbol sucio nunca puede aceptarse como candidata entregable.' };
   }
-  if (gate.deliverable) {
+  if (gate.worktreeState !== 'clean' || !/^[a-f\d]{7,64}$/i.test(gate.candidateSha)) {
+    return { allowed: false, reason: 'Falta un SHA candidato válido y un árbol limpio comprobado.' };
+  }
+  if (hasCompleteGateEvidence(gate)) {
     return { allowed: true, reason: 'Gate completo superado; merge/publicación/despliegue siguen separados.' };
   }
   if (partialScope && scopeNote.trim().length > 0) {
@@ -133,6 +136,16 @@ export function canAcceptCandidate(
     allowed: false,
     reason: 'Gate bloqueado: resuelve los bloqueos o marca alcance parcial con nota explícita.',
   };
+}
+
+function hasCompleteGateEvidence(gate: GateSummaryInput): boolean {
+  const c = gate.counters;
+  const values = Object.values(c);
+  return gate.deliverable && gate.gateStatus === 'ready' && gate.worktreeState === 'clean'
+    && /^[a-f\d]{7,64}$/i.test(gate.candidateSha) && gate.blockingReasons.length === 0
+    && values.every((n) => Number.isSafeInteger(n) && n >= 0)
+    && c.requiredCriteria <= c.totalCriteria
+    && c.passed + c.failed + c.partial + c.blocked + c.stale + c.notRun + c.notApplicableJustified === c.totalCriteria;
 }
 
 /**
@@ -161,7 +174,7 @@ export function answerEngineeringQuery(
   }
 
   if (kind === 'deliverable') {
-    if (!snap.activeRevision) {
+    if (snap.activeRevision?.status !== 'approved') {
       return 'No entregable: no existe un baseline de alcance aprobado.';
     }
     if (!gate) {
@@ -170,7 +183,7 @@ export function answerEngineeringQuery(
     if (gate.worktreeState === 'dirty' || gate.gateStatus === 'preliminary_dirty') {
       return `No entregable (gate preliminar sobre árbol sucio en ${gate.candidateSha.slice(0, 7)}): se requiere commit limpio para aceptar candidata.`;
     }
-    if (gate.deliverable) {
+    if (hasCompleteGateEvidence(gate)) {
       return `Candidata lista para aceptación técnica en ${gate.candidateSha.slice(0, 7)} (R${snap.activeRevision.revisionNo}, ${gate.counters.passed}/${gate.counters.totalCriteria} criterios superados). Merge, publicación y despliegue siguen requiriendo autorización separada.`;
     }
     return `Bloqueado en ${gate.candidateSha.slice(0, 7)}: ${gate.blockingReasons.join('; ') || 'criterios obligatorios pendientes'}.`;
@@ -178,13 +191,13 @@ export function answerEngineeringQuery(
 
   // kind === 'pending'
   const gaps: string[] = [];
-  if (!snap.activeRevision) {
+  if (snap.activeRevision?.status !== 'approved') {
     gaps.push('aprobar baseline de alcance');
   }
   if (snap.counters.proposedDecisions > 0) {
     gaps.push(`${snap.counters.proposedDecisions} ADR(s) pendiente(s)`);
   }
-  if (gate && !gate.deliverable) {
+  if (gate && !hasCompleteGateEvidence(gate)) {
     const pendingCrit =
       gate.counters.failed + gate.counters.partial + gate.counters.blocked + gate.counters.stale + gate.counters.notRun;
     gaps.push(`${pendingCrit} criterio(s) sin evidencia vigente en ${gate.candidateSha.slice(0, 7)}`);

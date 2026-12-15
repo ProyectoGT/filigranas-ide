@@ -130,7 +130,17 @@ export function formatMountDiagnostics(result: MountHarnessResult): string {
     return false;
   });
   if (interestingLogs.length) {
-    parts.push(`browserErrors=${JSON.stringify(interestingLogs.slice(0, 15))}`);
+    // Resumen completo agrupado: los 15 primeros no bastan cuando hay ráfagas de fallos de red.
+    const counts = new Map<string, number>();
+    for (const entry of interestingLogs as any[]) {
+      const key = [entry.kind, entry.target, entry.error, entry.resource, entry.blockedReason, entry.blockedOrigin, entry.blockedScheme, entry.level, entry.status]
+        .filter(v => v !== undefined && v !== '').join('/');
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+    }
+    parts.push(`browserErrorCounts=${JSON.stringify(Object.fromEntries(counts))}`);
+    // Primero lo de la página navegada: el ruido de otros targets del navegador no debe tapar su fallo.
+    const pageFirst = [...interestingLogs].sort((x: any, y: any) => Number(x?.target === 'other') - Number(y?.target === 'other'));
+    parts.push(`browserErrors=${JSON.stringify(pageFirst.slice(0, 15))}`);
   }
   return parts.join(' | ');
 }
@@ -271,7 +281,9 @@ export async function runBrainMountHarness(options: MountHarnessOptions): Promis
     markPhase('vite_listening', origin);
 
     browser = await launch({ origins: [origin], headless: true });
-    markPhase('browser_launched');
+    // El motor real (Chrome o Edge según plataforma) forma parte del diagnóstico.
+    const engine = await browser.health().then((h: { product?: string }) => h.product ?? 'unknown', () => 'unknown');
+    markPhase('browser_launched', engine);
 
     await browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + VIRTUAL_HTML } });
     markPhase('navigate_done');

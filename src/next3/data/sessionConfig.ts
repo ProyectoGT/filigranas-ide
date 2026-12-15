@@ -36,12 +36,14 @@ const [pinned, setPinned] = createStore<Record<string, string | null>>(read('fn3
 const [acpHealth, setAcpHealth] = createStore<Record<string, ProviderHealth | undefined>>({});
 const [acpBySession, setAcpBySession] = createStore<Record<string, AcpOption[] | undefined>>({});
 const [effortsByModel, setEffortsByModel] = createStore<Record<string, ThoughtCache | undefined>>({});
+const [projectPermByProject, setProjectPermByProject] = createStore<Record<string, PermMode>>({});
 const [ui, setUi] = createStore<{ loading: boolean; projectPerm: PermMode }>({ loading: false, projectPerm: 'ask' });
 export { next, ui };
 
 let syncSeq = 0;
 let contextEpoch = 0;
 let createInFlight = false;
+let permOwnerProject: string | null = null;
 const loadSeq: Record<string, number> = {};
 const optionSeq: Record<string, number> = {};
 
@@ -261,21 +263,47 @@ export async function syncBar(sid: string | null) {
   const project = appState.activeProject;
   const epoch = ++contextEpoch;
   const seq = ++syncSeq;
+  if (permOwnerProject !== project && next.perm !== null) {
+    setNext('perm', null);
+    permOwnerProject = project;
+  }
   if (sid) {
     const eng = appState.sessions[sid]?.engine ?? 'claude';
     if (eng !== 'opencode' && !appState.effortBySession[sid]) appActions.setSessionEffort(sid, effortOf(sid, eng));
     await appActions.loadPermissionMode(sid);
     return;
   }
-  if (!project) return;
+  if (!project) {
+    setUi('projectPerm', 'ask');
+    return;
+  }
+  setUi('projectPerm', projectPermByProject[project] ?? 'ask');
   try {
     const mode = await sessions.getPermissionMode(null, project) as PermMode;
     if (contextEpoch !== epoch || syncSeq !== seq || appState.activeProject !== project) return;
+    setProjectPermByProject(project, mode);
     setUi('projectPerm', mode);
-  } catch { /* se muestra el prudente */ }
+  } catch {
+    if (contextEpoch === epoch && syncSeq === seq && appState.activeProject === project) {
+      setProjectPermByProject(project, 'ask');
+      setUi('projectPerm', 'ask');
+    }
+  }
 }
-export const permOf = (sid: string | null): PermMode => (sid ? appState.permModeBySession[sid] ?? 'ask' : next.perm ?? ui.projectPerm);
-export async function pickPerm(sid: string | null, mode: PermMode) { if (sid) await appActions.setSessionPermissionMode(sid, mode); else setNextChoice({ perm: mode }); }
+export const permOf = (sid: string | null): PermMode => {
+  if (sid) return appState.permModeBySession[sid] ?? 'ask';
+  const project = appState.activeProject;
+  const preSession = permOwnerProject === project ? next.perm : null;
+  const projectDefault = (project ? projectPermByProject[project] : undefined) ?? 'ask';
+  return preSession ?? projectDefault;
+};
+export async function pickPerm(sid: string | null, mode: PermMode) {
+  if (sid) await appActions.setSessionPermissionMode(sid, mode);
+  else {
+    permOwnerProject = appState.activeProject;
+    setNextChoice({ perm: mode });
+  }
+}
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -304,20 +332,27 @@ export async function loadModels(sid: string | null, engine: string, force = fal
       void appActions.loadProvidersAndJev();
       return;
     }
-    // Sin conversación abierta, cualquier otra del mismo proveedor puede dar el catálogo.
-    const from = sid ?? Object.values(appState.sessions).find((s) => s.engine === engine)?.id;
+    // Sin conversación abierta, cualquier otra del mismo proveedor puede dar el catálogo (priorizando el proyecto activo).
+    const allSessions = Object.values(appState.sessions);
+    const from = sid ?? (allSessions.find((s) => s.project === project && s.engine === engine) ?? allSessions.find((s) => s.engine === engine))?.id;
     if (from === undefined) return;
-    const num = Number(from), sProject = appState.sessions[String(from)]?.project;
+    const fromSid = String(from);
+    const optSeq = optionSeq[fromSid] ?? 0;
+    const num = Number(from), sProject = appState.sessions[fromSid]?.project;
     if (engine === 'codex' && sProject) {
       const o = await openCodexSession(sProject, num);
       if (loadSeq[engine] !== seq || appState.activeProject !== project) return;
       remember('codex', o.models ?? []);
-      pin(String(from), o.pinnedModel ?? null);
+      if ((optionSeq[fromSid] ?? 0) === optSeq) pin(fromSid, o.pinnedModel ?? null);
     } else if (engine === 'claude') {
       for (let i = 0; i < 8; i++) {
         const o = await sessions.claudeOptions(num);
         if (loadSeq[engine] !== seq || appState.activeProject !== project) return;
-        if (o.models.length) { remember('claude', o.models); pin(String(from), o.pinnedModel); return; }
+        if (o.models.length) {
+          remember('claude', o.models);
+          if ((optionSeq[fromSid] ?? 0) === optSeq) pin(fromSid, o.pinnedModel);
+          return;
+        }
         await wait(2000);
       }
     }
@@ -334,6 +369,7 @@ export async function loadModels(sid: string | null, engine: string, force = fal
 /** Fija el modelo en el proveedor. `null` vuelve al predeterminado. Lanza si el proveedor lo rechaza. */
 async function applyModel(sid: string, engine: string, model: string | null): Promise<AcpOption[] | null> {
   const num = Number(sid);
+  const seq = (optionSeq[sid] = (optionSeq[sid] ?? 0) + 1);
   if (engine === 'codex') {
     const o = codexInfo(sid);
     await coordinator.pinModel(appState.sessions[sid].project, num, model);
@@ -352,7 +388,6 @@ async function applyModel(sid: string, engine: string, model: string | null): Pr
     if (!model) return null;
     const project = appState.activeProject;
     const epoch = contextEpoch;
-    const seq = (optionSeq[sid] = (optionSeq[sid] ?? 0) + 1);
     const opts = await sessions.setOption(num, opencodeModelOpt(sid)?.id ?? 'model', model);
     if (contextEpoch !== epoch || optionSeq[sid] !== seq || !sameSessionIdentity(sid, project, 'opencode')) return null;
     recordOpencodeOptions(opts, sid);
@@ -406,7 +441,8 @@ export async function pickModel(sid: string | null, engine: string, model: strin
 export async function createConfigured(): Promise<{ sid: string; ready: boolean } | null> {
   if (createInFlight) return null;
   const project = appState.activeProject;
-  const { engine, model, effort, perm } = { ...next };
+  const { engine, model, effort } = { ...next };
+  const perm = permOwnerProject === project ? next.perm : null;
   if (!project) { appActions.pushToast('Elige un proyecto antes de empezar una conversación', 'warn'); return null; }
   if (engine === 'opencode' && isModelUnavailable(null, 'opencode')) {
     appActions.pushToast(`El modelo «${model}» ya no está disponible en OpenCode. Elige otro antes de enviar.`, 'error');
@@ -425,6 +461,7 @@ export async function createConfigured(): Promise<{ sid: string; ready: boolean 
       ready = await appActions.setSessionPermissionMode(sid, perm);
       if (!ready) appActions.pushToast('No se aplicó el nivel de permisos elegido. Revísalo antes de enviar.', 'warn');
       setNext('perm', null);
+      permOwnerProject = null;
     }
     if (model) {
       try {

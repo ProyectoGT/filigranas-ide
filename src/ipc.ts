@@ -206,10 +206,10 @@ export const studioArtifacts = {
     invoke<StudioArtifactPreview>('studio_artifact_preview', { project, artifactId, interactive }),
   review: (project: string, artifactId: number, reviewState: 'draft' | 'approved' | 'changes_requested' | 'discarded', note: string | null = null) =>
     invoke<StudioArtifact>('studio_artifact_review', { project, artifactId, reviewState, note }),
-  addComment: (artifactId: number, body: string, regionJson: string | null = null) =>
-    invoke<StudioArtifactComment>('studio_artifact_comment_add', { artifactId, regionJson, body }),
-  listComments: (artifactId: number) =>
-    invoke<StudioArtifactComment[]>('studio_artifact_comment_list', { artifactId }),
+  addComment: (artifactId: number, body: string, regionJson: string | null = null, project: string | null = null) =>
+    invoke<StudioArtifactComment>('studio_artifact_comment_add', { project, artifactId, regionJson, body }),
+  listComments: (artifactId: number, project: string | null = null) =>
+    invoke<StudioArtifactComment[]>('studio_artifact_comment_list', { project, artifactId }),
   sendFeedback: (input: {
     project: string;
     artifactId: number;
@@ -1691,10 +1691,41 @@ export type RepoIssue = {
   fetchedAt: number;
 };
 
+export type IssueCreateInput = { title: string; body?: string; labels?: string[] };
+export type IssueUpdateInput = {
+  number: number;
+  title?: string | null;
+  body?: string | null;
+  state?: 'open' | 'closed' | null;
+  stateReason?: 'completed' | 'not_planned' | null;
+  addLabels?: string[];
+  removeLabels?: string[];
+};
+/** `confirmed` solo es verdadero cuando una lectura posterior acreditó el efecto. */
+export type IssueMutationResult = {
+  project: string;
+  repository: string;
+  action: 'create' | 'update';
+  outcome: 'created' | 'already_existed' | 'reconciled' | 'updated' | 'uncertain';
+  confirmed: boolean;
+  number: number | null;
+  url: string | null;
+  issue: IssueDetail | null;
+  error: string | null;
+  errorKind: string | null;
+  observedAt: number;
+};
+
 export const githubIssues = {
   listRepo: (project: string, state?: string, limit?: number) =>
     invoke<RepoIssues>('issues_list_repo', { project, state, limit }),
   detail: (project: string, number: number) => invoke<RepoIssue>('issues_detail', { project, number }),
+  reviewCreate: (project: string, input: IssueCreateInput) => invoke<Review>('issues_review_create', { project, input }),
+  create: (project: string, input: IssueCreateInput, proof: Proof) =>
+    invoke<IssueMutationResult>('issues_create', { project, input, proof }),
+  reviewUpdate: (project: string, input: IssueUpdateInput) => invoke<Review>('issues_review_update', { project, input }),
+  update: (project: string, input: IssueUpdateInput, proof: Proof) =>
+    invoke<IssueMutationResult>('issues_update', { project, input, proof }),
 };
 
 // Política de automatización (F3) y limpieza post-merge segura (F4).

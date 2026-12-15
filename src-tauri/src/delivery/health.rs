@@ -1,4 +1,5 @@
 use std::path::{Component, Path};
+use std::sync::Mutex;
 
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -6,7 +7,7 @@ use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Manager, State};
 
-use crate::{err, p5_process, workspace::project_path, AppState, CmdResult};
+use crate::{err, p5_process, AppState, CmdResult};
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
@@ -106,7 +107,7 @@ fn finding(tool: &str, path: Option<String>, line: Option<u32>, rule: &str, seve
 }
 
 fn revision(value: &str) -> Option<String> {
-    (matches!(value.len(), 40 | 64) && value.bytes().all(|b| b.is_ascii_hexdigit())).then(|| value.into())
+    super::ci::full_sha(value)
 }
 
 fn identifier(value: &str) -> Option<&str> {
@@ -296,8 +297,9 @@ pub fn gate_summary(
         )
         .map_err(err)?;
 
+    // Correlación exacta del commit, sin depender de mayúsculas (LAR-10).
     for (run_id, rev, outcome) in latest_ids {
-        if rev.as_deref() != Some(head_sha) {
+        if !rev.as_deref().is_some_and(|rev| rev.eq_ignore_ascii_case(head_sha)) {
             stale_runs += 1;
             continue;
         }
@@ -321,7 +323,7 @@ pub fn gate_summary(
     }
 
     let blocking = open_errors > 0;
-    let short_sha = &head_sha[..head_sha.len().min(7)];
+    let short_sha: String = head_sha.chars().take(7).collect();
     let detail = if blocking {
         format!(
             "puerta de entrega bloqueada: {open_errors} hallazgo(s) SARIF de severidad error sin resolver en {short_sha}"
@@ -386,9 +388,10 @@ pub(crate) fn import_report(conn: &Connection, project: &str, session: Option<i6
         revision: revision.as_deref().and_then(self::revision), digest: Some(digest), outcome, findings }])
 }
 
-fn scope(state: &AppState, project: &str, session: Option<i64>) -> CmdResult<(String, String, Option<i64>)> {
-    let conn = state.db.lock().map_err(err)?;
-    let project = project_path(&conn, project)?;
+/// H1/B-05: la ruta se valida en disco sin `state.db`; después, un lock corto para la sesión.
+fn scope(db: &Mutex<Connection>, project: &str, session: Option<i64>) -> CmdResult<(String, String, Option<i64>)> {
+    let project = crate::workspace::project_path_db(db, project)?;
+    let conn = db.lock().map_err(err)?;
     if let Some(id) = session {
         let item = crate::db::session(&conn, id).map_err(err)?.filter(|item| item.project == project)
             .ok_or("la sesión no pertenece al proyecto")?;
@@ -400,12 +403,25 @@ fn scope(state: &AppState, project: &str, session: Option<i64>) -> CmdResult<(St
     }
 }
 
-fn stored_scope(conn: &Connection, project: &str, session: Option<i64>) -> CmdResult<(String, Option<crate::db::Session>)> {
-    let project = project_path(conn, project)?;
-    let item = session.map(|id| {
+/// Sesión (abierta o cerrada) que pertenece exactamente al proyecto ya validado.
+fn session_in(conn: &Connection, project: &str, session: Option<i64>) -> CmdResult<Option<crate::db::Session>> {
+    session.map(|id| {
         crate::db::session_any(conn, id).map_err(err)?.filter(|item| item.project == project)
             .ok_or_else(|| "la sesión no pertenece al proyecto".to_string())
-    }).transpose()?;
+    }).transpose()
+}
+
+#[cfg(test)]
+fn stored_scope(conn: &Connection, project: &str, session: Option<i64>) -> CmdResult<(String, Option<crate::db::Session>)> {
+    let project = crate::workspace::project_path(conn, project)?;
+    let item = session_in(conn, &project, session)?;
+    Ok((project, item))
+}
+
+/// H1/B-05: como `scope`, sin retener `state.db` durante la validación en disco.
+fn stored_scope_db(db: &Mutex<Connection>, project: &str, session: Option<i64>) -> CmdResult<(String, Option<crate::db::Session>)> {
+    let project = crate::workspace::project_path_db(db, project)?;
+    let item = session_in(&*db.lock().map_err(err)?, &project, session)?;
     Ok((project, item))
 }
 
@@ -445,8 +461,8 @@ fn list(conn: &Connection, project: &str, session: Option<i64>) -> CmdResult<Vec
 #[tauri::command]
 pub async fn health_list(app: AppHandle, project: String, session: Option<i64>) -> CmdResult<Vec<Run>> {
     crate::background_read(app, move |state| {
+        let (project, _) = stored_scope_db(&state.db, &project, session)?;
         let conn = state.db.lock().map_err(err)?;
-        let (project, _) = stored_scope(&conn, &project, session)?;
         list(&conn, &project, session)
     }).await
 }
@@ -455,10 +471,8 @@ pub async fn health_list(app: AppHandle, project: String, session: Option<i64>) 
 pub async fn health_file(app: AppHandle, project: String, session: Option<i64>, path: String) -> CmdResult<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        let (project, item) = stored_scope(&conn, &project, session)?;
+        let (project, item) = stored_scope_db(&state.db, &project, session)?;
         let cwd = item.as_ref().map_or(project.as_str(), |item| item.cwd());
-        drop(conn);
         let path = relative(&path).ok_or("ruta del hallazgo inválida")?;
         let root = Path::new(&cwd);
         let target = crate::paths::inside(root, &root.join(path))?;
@@ -471,7 +485,7 @@ pub async fn health_import(app: AppHandle, project: String, session: Option<i64>
     tauri::async_runtime::spawn_blocking(move || {
         if report.len() > 8 * 1024 * 1024 { return Err("el informe supera 8 MiB".into()); }
         let state = app.state::<AppState>();
-        let (project, cwd, task) = scope(&state, &project, session)?;
+        let (project, cwd, task) = scope(&state.db, &project, session)?;
         let evidence = parse_sarif(&report, Path::new(&cwd))?;
         let conn = state.db.lock().map_err(err)?;
         save(&conn, &project, session, task, evidence)
@@ -569,7 +583,7 @@ fn run_check(cwd: &Path, check: LocalCheck) -> CmdResult<Evidence> {
 pub async fn health_run(app: AppHandle, project: String, session: Option<i64>, check: LocalCheck) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let (project, cwd, task) = scope(&state, &project, session)?;
+        let (project, cwd, task) = scope(&state.db, &project, session)?;
         let evidence = run_check(Path::new(&cwd), check)?;
         let conn = state.db.lock().map_err(err)?;
         save(&conn, &project, session, task, vec![evidence])
@@ -583,8 +597,8 @@ pub fn health_resolve(state: State<AppState>, project: String, session: Option<i
         || (status != "open" && resolution.trim().is_empty()) {
         return Err("indica una resolución breve para cerrar o aceptar el hallazgo".into());
     }
+    let (project, _) = stored_scope_db(&state.db, &project, session)?;
     let conn = state.db.lock().map_err(err)?;
-    let (project, _) = stored_scope(&conn, &project, session)?;
     let changed = conn.execute(
         "INSERT INTO health_resolution(project,scope,fingerprint,status,resolution)
          SELECT r.project,ifnull(r.session,0),f.fingerprint,?5,?6 FROM health_runs r
@@ -599,10 +613,7 @@ pub fn health_resolve(state: State<AppState>, project: String, session: Option<i
 #[tauri::command]
 pub async fn health_ci(app: AppHandle, project: String, session: Option<i64>) -> CmdResult<Vec<crate::github::Pull>> {
     crate::background_read(app, move |state| {
-        let (project, item) = {
-            let conn = state.db.lock().map_err(err)?;
-            stored_scope(&conn, &project, session)?
-        };
+        let (project, item) = stored_scope_db(&state.db, &project, session)?;
         let cwd = item.as_ref().map_or(project.as_str(), |item| item.cwd());
         let branch = crate::pr::value(Path::new(cwd), &["symbolic-ref", "--quiet", "--short", "HEAD"]).ok()
             .or_else(|| item.as_ref().and_then(|item| item.branch.clone()));
@@ -617,6 +628,10 @@ pub(crate) fn tests_import_sarif_for_gate(conn: &Connection, project: &str, repo
     let ev = parse_sarif(report, Path::new("/tmp/project"))?;
     save(conn, project, None, None, ev)
 }
+
+#[cfg(test)]
+#[path = "../../tests/delivery_ci_integrations/health.rs"]
+mod v41_tests;
 
 #[cfg(test)]
 mod tests {

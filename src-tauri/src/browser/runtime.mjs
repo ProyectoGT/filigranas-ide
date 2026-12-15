@@ -24,10 +24,12 @@ export async function networkGate(origins, httpsTarget) {
   const sockets = new Set();
   let transferred=0;
   const account=chunk=>{transferred+=chunk.length;if(transferred>32*1024*1024){for(const s of sockets)s.destroy();}};
+  let received=0;
   const proxy = createServer((req, res) => {
     req.on('error', () => res.destroy()); res.on('error', () => {});
     let u;
     try { u = localTarget(req.url, origins); } catch { res.writeHead(403).end(); return; }
+    received++;
     const headers = { ...req.headers, host: u.host };
     delete headers['proxy-authorization']; delete headers['proxy-connection'];
     const upstream = request({ hostname: '127.0.0.1', port: u.port, path: u.pathname + u.search,
@@ -60,14 +62,14 @@ export async function networkGate(origins, httpsTarget) {
   });
   proxy.on('upgrade', (_, socket) => { socket.on('error',()=>{});socket.end('HTTP/1.1 403 Forbidden\r\n\r\n'); });
   await new Promise(resolve => proxy.listen(0, '127.0.0.1', resolve));
-  return { port: proxy.address().port, close() { for (const s of sockets) s.destroy(); proxy.closeAllConnections(); proxy.close(); } };
+  return { port: proxy.address().port, get received() { return received; }, close() { for (const s of sockets) s.destroy(); proxy.closeAllConnections(); proxy.close(); } };
 }
 
 class Pipe {
   id = 0; pending = new Map(); listeners = []; buffer = Buffer.alloc(0);
   constructor(child) {
     this.child = child;
-    const disconnected=()=> { for (const p of this.pending.values()) {clearTimeout(p.timer);p.reject(Error('qa_pipe_disconnected'));}this.pending.clear(); };
+    const disconnected=()=> { for (const p of this.pending.values()) {clearTimeout(p.timer);p.reject(Error('qa_pipe_disconnected'+(child.exitCode!==null||child.signalCode?` exit=${child.exitCode??child.signalCode}`:'')));}this.pending.clear(); };
     child.stdio[3].on('error',disconnected); child.stdio[4].on('error',disconnected);
     child.stdio[4].on('data', chunk => {
       this.buffer = Buffer.concat([this.buffer, chunk]);
@@ -87,7 +89,9 @@ class Pipe {
   call(method, params = {}, sessionId) {
     return new Promise((resolve, reject) => {
       const id = ++this.id;
-      const timer = setTimeout(() => { this.pending.delete(id); reject(Error('qa_timeout_uncertain')); }, 10000);
+      const started = Date.now();
+      // late>0 means this Node event loop, not the browser, held the reply back.
+      const timer = setTimeout(() => { this.pending.delete(id); reject(Error(`qa_timeout_uncertain: ${method} late=${Date.now() - started - 10000}ms`)); }, 10000);
       timer.unref();
       this.pending.set(id, { resolve, reject, timer });
       this.child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
@@ -132,6 +136,15 @@ export async function launch(config) {
     const ready=new Map();
     const logs = [];
     const loaded=new Set();
+    const blocked=new Map();
+    const documents={paused:0,responses:0};
+    const permitted=(url,method)=>{
+      try {
+        const u=new URL(url);
+        if (config.httpsTarget) return u.origin===config.httpsTarget.origin && ['GET','HEAD'].includes(method);
+        localTarget(url,config.origins); return true;
+      } catch { return false; }
+    };
     const log = entry => { logs.push(entry); if (logs.length > 200) logs.shift(); };
     cdp.listeners.push(msg => {
       if (msg.method==='Page.lifecycleEvent' && msg.params.name==='load') {
@@ -161,12 +174,15 @@ export async function launch(config) {
       }
       if (msg.method==='Fetch.requestPaused') {
         const r=msg.params.request;
-        let allowed=false;
-        try {
-          const u=new URL(r.url);
-          if (config.httpsTarget) allowed=u.origin===config.httpsTarget.origin && ['GET','HEAD'].includes(r.method);
-          else {localTarget(r.url,config.origins);allowed=true;}
-        } catch {}
+        const allowed=permitted(r.url,r.method);
+        // Only the navigated page's own document: other browser targets (Edge internals) are not this navigation.
+        if (msg.params.resourceType==='Document' && msg.sessionId===session && allowed) documents.paused++;
+        if (!allowed && msg.params.networkId) {
+          // Origin only: enough to name the blocked service without paths, queries or bodies.
+          // Opaque origins ("null") keep just the scheme, e.g. edge: or chrome-extension:.
+          let origin='invalid', scheme; try { const u=new URL(r.url); origin=u.origin; if(origin==='null')scheme=u.protocol; } catch {}
+          blocked.set(msg.params.networkId,{origin,scheme}); if(blocked.size>200)blocked.delete(blocked.keys().next().value);
+        }
         cdp.call(allowed?'Fetch.continueRequest':'Fetch.failRequest',allowed?{requestId:msg.params.requestId}:{requestId:msg.params.requestId,errorReason:'BlockedByClient'},msg.sessionId).catch(()=>{});
       }
       if (msg.method==='Page.javascriptDialogOpening') {
@@ -176,8 +192,15 @@ export async function launch(config) {
       // Do not retain console arguments, request bodies, headers, query strings or exception text.
       if (msg.method === 'Runtime.consoleAPICalled') log({ kind: 'console', level: msg.params.type });
       if (msg.method === 'Runtime.exceptionThrown') log({ kind: 'exception' });
-      if (msg.method === 'Network.loadingFailed') log({ kind: 'network-failed', cancelled: !!msg.params.canceled });
+      if (msg.method === 'Network.loadingFailed') {
+        const b=blocked.get(msg.params.requestId); blocked.delete(msg.params.requestId);
+        log({ kind: 'network-failed', cancelled: !!msg.params.canceled, error: msg.params.errorText, resource: msg.params.type,
+          target: msg.sessionId===session ? 'page' : 'other',
+          ...(msg.params.blockedReason ? { blockedReason: msg.params.blockedReason } : {}), ...(b ? { blockedOrigin: b.origin } : {}),
+          ...(b?.scheme ? { blockedScheme: b.scheme } : {}) });
+      }
       if (msg.method === 'Network.responseReceived') {
+        if (msg.params.type==='Document' && msg.sessionId===session && permitted(msg.params.response.url,'GET')) documents.responses++;
         const u = new URL(msg.params.response.url);
         log({ kind: 'response', origin: u.origin, status: msg.params.response.status, type: msg.params.type,
           securityState:msg.params.response.securityState,tlsProtocol:msg.params.response.securityDetails?.protocol });
@@ -248,7 +271,11 @@ export async function launch(config) {
       } else if (a.kind === 'navigate') {
         if (config.httpsTarget) {if(new URL(a.url).origin!==config.httpsTarget.origin)throw Error('qa_network_denied');}
         else localTarget(a.url, config.origins);
-        const result = await call('Page.navigate', { url: a.url });
+        // Stage reached when the commit never came: browser never asked, the gate never got it, or no response.
+        const result = await call('Page.navigate', { url: a.url }).catch(e => {
+          if (!String(e.message).startsWith('qa_timeout_uncertain')) throw e;
+          throw Error(`${e.message} documentPaused=${documents.paused} gateReceived=${gate.received} documentResponses=${documents.responses}`);
+        });
         if (result.errorText) throw Error('qa_navigation_failed: ' + result.errorText);
         // Wait for the real document, bounded. No automatic replay on timeout.
         for (let i = 0; i < 80; i++) {

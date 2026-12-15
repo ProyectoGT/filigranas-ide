@@ -33,12 +33,12 @@ const MAX_LIMIT: u32 = 100;
 /// Transporte `gh` inyectable: en producción cierra sobre
 /// `api::gh_checked` (timeout y límites de `pr::run`, cooldown de rate-limit);
 /// en pruebas sustituye el proceso por respuestas controladas.
-type GhExec<'a> = dyn Fn(&[&str]) -> Result<String, ApiError> + 'a;
+pub(super) type GhExec<'a> = dyn Fn(&[&str]) -> Result<String, ApiError> + 'a;
 
 const LIST_FIELDS: &str = "id,number,title,state,stateReason,url,author,labels,createdAt,updatedAt,closedAt,comments";
 const DETAIL_FIELDS: &str = "id,number,title,state,stateReason,body,url,author,labels,milestone,createdAt,updatedAt,closedAt,comments";
 
-fn now_ts() -> i64 {
+pub(super) fn now_ts() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs() as i64
 }
 
@@ -88,7 +88,7 @@ fn applied_limit(limit: Option<u32>) -> Result<u32, String> {
 }
 
 /// Identificador estable de la clase de error para consumidores posteriores.
-fn error_kind_id(kind: &ApiErrorKind) -> &'static str {
+pub(super) fn error_kind_id(kind: &ApiErrorKind) -> &'static str {
     match kind {
         ApiErrorKind::RateLimited { .. } => "rate_limited",
         ApiErrorKind::AuthRequired => "auth_required",
@@ -132,7 +132,7 @@ fn observed_auth(kind: &ApiErrorKind) -> Option<bool> {
 /// dato de identidad best-effort: si la observación falla devuelve `None`
 /// (desconocido), sin inventar datos ni afectar a la consulta de issues; el
 /// slug pedido/origin se conserva en `repository`.
-fn fetch_canonical_name(gh: &GhExec<'_>, slug: &str) -> Option<String> {
+pub(super) fn fetch_canonical_name(gh: &GhExec<'_>, slug: &str) -> Option<String> {
     let raw = gh(&["repo", "view", slug, "--json", "nameWithOwner"]).ok()?;
     let v: Value = serde_json::from_str(&raw).ok()?;
     v["nameWithOwner"].as_str().filter(|s| !s.is_empty()).map(str::to_string)
@@ -297,7 +297,7 @@ fn parse_issue_summary(v: &Value) -> Result<IssueSummary, ApiError> {
     })
 }
 
-fn invalid_response(message: &str) -> ApiError {
+pub(super) fn invalid_response(message: &str) -> ApiError {
     ApiError { kind: ApiErrorKind::Unknown, status: None, message: message.into() }
 }
 
@@ -369,7 +369,7 @@ fn fetch_issue_summaries(
 
 /// LEER una issue concreta en una sola llamada a `gh issue view`, verificando
 /// que el número devuelto es el consultado y que no es una PR disfrazada.
-fn fetch_issue_detail(gh: &GhExec<'_>, slug: &str, number: u64) -> Result<IssueDetail, ApiError> {
+pub(super) fn fetch_issue_detail(gh: &GhExec<'_>, slug: &str, number: u64) -> Result<IssueDetail, ApiError> {
     let num = number.to_string();
     let raw = gh(&["issue", "view", &num, "--repo", slug, "--json", DETAIL_FIELDS])?;
     let v: Value = serde_json::from_str(&raw)
@@ -384,7 +384,7 @@ fn fetch_issue_detail(gh: &GhExec<'_>, slug: &str, number: u64) -> Result<IssueD
     Ok(issue)
 }
 
-fn owner_repo(slug: &str) -> (String, String) {
+pub(super) fn owner_repo(slug: &str) -> (String, String) {
     match slug.split_once('/') {
         Some((owner, repo)) => (owner.into(), repo.into()),
         None => (slug.into(), String::new()),
