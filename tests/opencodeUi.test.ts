@@ -7,7 +7,7 @@ import solid from 'vite-plugin-solid';
 import { EXECUTION_PROVIDERS } from '../src/providers.ts';
 import { dispatchComposerSend, resolveEffortForSend } from '../src/app/domain/slashCommands.ts';
 
-const { launch, probe } = await import('../src-tauri/src/browser/runtime.mjs');
+import { launch, probe } from './mountChromium.ts';
 
 function hasChromium(): boolean {
   try {
