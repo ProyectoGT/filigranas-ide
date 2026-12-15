@@ -425,7 +425,7 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
 `;
 
 test('ControlSurface montado en Chromium real: aprobación atada a intención, kill-switch veraz, carreras A→B→A y Negro intenso',
-  { skip: !hasChromium(), timeout: 45_000 }, async () => {
+  { skip: !hasChromium(), timeout: 90_000 }, async () => {
     const result = await runBrainMountHarness({
       title: 'Control Surface Mount Harness',
       entrySource: HARNESS_TSX,

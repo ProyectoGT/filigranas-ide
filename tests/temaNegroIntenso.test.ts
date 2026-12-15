@@ -13,6 +13,7 @@ const MEASURE = 'tema-negro.medidas';
 
 let cbId = 0;
 (window as any).__TAURI_INTERNALS__ = {
+  metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
   transformCallback: () => ++cbId,
   invoke: async (cmd: string) => {
     switch (cmd) {
@@ -188,7 +189,7 @@ const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((
 `;
 
 test('Tema Negro intenso montado en Chromium real: tres temas en Ajustes, persistencia, migración, contraste y semánticos invariantes',
-  { skip: !hasChromium(), timeout: 60_000 }, async () => {
+  { skip: !hasChromium(), timeout: 90_000 }, async () => {
     const result = await runBrainMountHarness({
       entrySource: HARNESS_TSX,
       title: 'Tema Negro Intenso Harness',

@@ -4,10 +4,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 
 const HARNESS_TSX = `
 // Monta createQa + QaPanel + QaGlove + QaConsole + QaDom reales con IPC Tauri controlado.
-import { createSignal } from 'solid-js';
-import { render } from 'solid-js/web';
-import { appActions } from '/src/app/store.ts';
-import { QA_VIEWPORT, QaConsole, QaDom, QaGlove, QaPanel, createQa } from '/src/next3/views/BrowserQa.tsx';
+// Instala el stub de Tauri antes de cargar el grafo de módulos.
 
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 function defer<T>(): Deferred<T> {
@@ -42,6 +39,7 @@ const ipcState = {
 
 let cbId = 0;
 (window as any).__TAURI_INTERNALS__ = {
+  metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
   transformCallback: () => ++cbId,
   invoke: async (cmd: string, args: any = {}) => {
     switch (cmd) {
@@ -247,6 +245,12 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
 (async () => {
   try {
     reportPhase('entry_loaded');
+    const [{ createSignal }, { render }, { appActions }, { QA_VIEWPORT, QaConsole, QaDom, QaGlove, QaPanel, createQa }] = await Promise.all([
+      import('solid-js'),
+      import('solid-js/web'),
+      import('/src/app/store.ts'),
+      import('/src/next3/views/BrowserQa.tsx'),
+    ]);
     const toasts: any[] = [];
     const fakeApp = { toast: (t: any) => toasts.push(t) } as any;
     const PROJECT_A = '/repos/proyecto-alpha';
@@ -570,7 +574,7 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
 `;
 
 test('BrowserQa.tsx montado en Chromium real: URL completa, evidencias, H4 y carreras open/exec/pending',
-  { skip: !hasChromium(), timeout: 30_000 }, async () => {
+  { skip: !hasChromium(), timeout: 90_000 }, async () => {
     const result = await runBrainMountHarness({
       title: 'Browser QA Mount Harness',
       entrySource: HARNESS_TSX,

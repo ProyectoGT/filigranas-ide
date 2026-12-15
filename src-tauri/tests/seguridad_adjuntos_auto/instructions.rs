@@ -1,7 +1,10 @@
 //! CA-04 / CA-08 / H1: lectura de instrucciones (`instructions.rs`).
 //! Enlazado con `#[cfg(test)] #[path]` desde el módulo auditado.
 use super::*;
-use std::sync::{mpsc, Arc, Mutex};
+#[cfg(unix)]
+use std::sync::{mpsc, Arc};
+use std::sync::Mutex;
+#[cfg(unix)]
 use std::time::{Duration, Instant};
 
 fn temp(tag: &str) -> PathBuf {

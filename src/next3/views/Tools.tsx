@@ -21,6 +21,10 @@ import { Mark } from './Sidebar';
 import { PERMS, engineLabel } from '../data/sessionConfig';
 import { GithubCuenta, JevAjustes } from './Cuentas';
 import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
+import { ExtensionesPanel } from '../ui/ExtensionesPanel';
+import { IssuesPanel } from '../ui/IssuesPanel';
+import StudioComparador from '../ui/StudioComparador';
+import { sessionNumber } from '../data/pure';
 import { QA_VIEWPORT, QaConsole, QaDom, QaGlove, QaPanel, createQa } from './BrowserQa';
 import { previewPendiente, tomarPreview, visita, type PreviewIntent } from '../ui/previewIntent';
 import {
@@ -62,28 +66,68 @@ function Mock(p: { v: string }) {
 function ScreenSinUrl(p: { name: string }) {
   return <div class="empty-state center"><p>«{p.name}» no tiene una URL registrada</p><span>No hay vista que mostrar. La pantalla se registró sin dirección o el servicio que la servía ya no está disponible.</span></div>;
 }
+/** Conversación dueña del proyecto activo: destino de briefs, referencias de issues y feedback de Studio. */
+function destinoProyecto(a: App) {
+  return resolveStudioTarget({
+    real: a.real,
+    projectId: a.projectId(),
+    projectName: a.project()?.name,
+    activeProject: a.real ? appState.activeProject : a.projectId(),
+    syncProject: a.w.sync?.project,
+    contextLoading: a.real ? (appState.contextLoad.project === a.projectId() && appState.contextLoad.loading) : false,
+    activeSessionId: a.api.activeSession?.() || a.sessionId() || null,
+    worldSessions: a.w.sessions,
+    coreSessions: a.real ? appState.sessions : undefined,
+  });
+}
+type StudioModo = 'canvas' | 'compare' | 'system' | 'versions';
+// Modo real: «Versiones» abre el comparador de artifacts H4 (RF-13), haya o no pantallas registradas.
+const MODOS_REALES: [StudioModo, string, string][] = [['compare', 'Pantalla', 'expand'], ['versions', 'Versiones', 'studio']];
 export function Studio(p: { app: App }) {
   const loading = () => p.app.real && appState.contextLoad.project === p.app.projectId() && appState.contextLoad.loading;
   const failed = () => p.app.real && appState.contextLoad.project === p.app.projectId() && appState.contextLoad.failed.includes('studio');
+  const [versiones, setVersiones] = createSignal(false);
+  const cambiar = (m: StudioModo) => setVersiones(m === 'versions');
   return (
-    <Show
-      when={p.app.w.artifacts.length}
-      fallback={
-        <Show when={!loading()} fallback={<div class="empty-state center"><p>Cargando pantallas de Studio…</p><span>Sincronizando el proyecto activo.</span></div>}>
-          <Show when={!failed()} fallback={<div class="empty-state center"><p>No se pudieron cargar las pantallas de Studio</p><span>Reintenta la carga del proyecto para consultar sus pantallas registradas.</span></div>}>
-            <div class="empty-state center"><p>Sin pantallas en Studio</p><span>Cuando un agente registre una pantalla del proyecto, aparecerá aquí para revisarla.</span></div>
-          </Show>
-        </Show>
-      }
-    >
-      <StudioView app={p.app} />
+    <Show when={!(p.app.real && versiones())} fallback={<StudioVersiones app={p.app} onModo={cambiar} />}>
+      <Show
+        when={p.app.w.artifacts.length}
+        fallback={
+          <div class="tool studio">
+            <Show when={p.app.real}><header class="tool-head"><Segmented value="compare" onChange={cambiar} options={MODOS_REALES} /></header></Show>
+            <Show when={!loading()} fallback={<div class="empty-state center"><p>Cargando pantallas de Studio…</p><span>Sincronizando el proyecto activo.</span></div>}>
+              <Show when={!failed()} fallback={<div class="empty-state center"><p>No se pudieron cargar las pantallas de Studio</p><span>Reintenta la carga del proyecto para consultar sus pantallas registradas.</span></div>}>
+                <div class="empty-state center"><p>Sin pantallas en Studio</p><span>Cuando un agente registre una pantalla del proyecto, aparecerá aquí para revisarla.</span></div>
+              </Show>
+            </Show>
+          </div>
+        }
+      >
+        <StudioView app={p.app} onModo={cambiar} />
+      </Show>
     </Show>
   );
 }
-function StudioView(p: { app: App }) {
+/** Comparador de versiones de artifacts (RF-13) del proyecto activo; el feedback va a su conversación dueña. */
+function StudioVersiones(p: { app: App; onModo: (m: StudioModo) => void }) {
+  const a = p.app;
+  const sesion = createMemo(() => { const t = destinoProyecto(a); return t.ok ? sessionNumber(t.sessionId) : null; });
+  return (
+    <div class="tool studio">
+      <header class="tool-head">
+        <Segmented value="versions" onChange={p.onModo} options={MODOS_REALES} />
+        <Show when={!sesion()}><span class="quiet" role="note">Sin conversación activa de este proyecto: el feedback a sesión queda deshabilitado.</span></Show>
+      </header>
+      <div style={{ flex: '1', 'min-height': '0' }}>
+        <StudioComparador project={a.projectId()} projectName={a.project()?.name} activeSessionId={sesion()} onStatusToast={t => a.toast(t)} />
+      </div>
+    </div>
+  );
+}
+function StudioView(p: { app: App; onModo: (m: StudioModo) => void }) {
   const a = p.app;
   const [split, setSplit] = createSignal(50);
-  const [mode, setMode] = createSignal<'canvas' | 'compare' | 'system'>('compare');
+  const [mode, setMode] = createSignal<StudioModo>('compare');
   const [selRev, setSelRev] = createSignal(0);
   const art = createMemo(() => {
     selRev();
@@ -115,17 +159,7 @@ function StudioView(p: { app: App }) {
     real: a.real,
     screenApproved: screenMeta()?.approved,
   }));
-  const target = createMemo(() => resolveStudioTarget({
-    real: a.real,
-    projectId: a.projectId(),
-    projectName: a.project()?.name,
-    activeProject: a.real ? appState.activeProject : a.projectId(),
-    syncProject: a.w.sync?.project,
-    contextLoading: a.real ? (appState.contextLoad.project === a.projectId() && appState.contextLoad.loading) : false,
-    activeSessionId: a.api.activeSession?.() || a.sessionId() || null,
-    worldSessions: a.w.sessions,
-    coreSessions: a.real ? appState.sessions : undefined,
-  }));
+  const target = createMemo(() => destinoProyecto(a));
   const blockedTarget = createMemo(() => { const t = target(); return t.ok ? null : t; });
   let drag: { projectId: string; artifactId: string; x: number; y: number } | null = null;
   createEffect(on(owner, () => { drag = null; }));
@@ -154,7 +188,7 @@ function StudioView(p: { app: App }) {
   return (
     <div class="tool studio">
       <header class="tool-head">
-        <Segmented value={mode()} onChange={setMode} options={a.real ? [['compare', 'Pantalla', 'expand']] : [['canvas', 'Lienzo', 'canvas'], ['compare', 'Comparar', 'expand'], ['system', 'Sistema', 'studio']]} />
+        <Segmented value={mode()} onChange={m => (m === 'versions' ? p.onModo(m) : setMode(m))} options={a.real ? MODOS_REALES : [['canvas', 'Lienzo', 'canvas'], ['compare', 'Comparar', 'expand'], ['system', 'Sistema', 'studio']]} />
         <span class="flow-name">{art().name} <em>{a.real ? art().kind : `${art().kind} · ${art().by} · hace ${ago(art().updated)}`}</em></span>
         <span class="grow" />
         <Show when={!a.real}><button class="btn quiet" onClick={() => a.toast({ tone: 'info', title: 'Steve prepara dos variantes', detail: art().name })}><Icon name="sparkle" size={14} />Variantes</button>
@@ -764,6 +798,7 @@ export function Larry(p: { app: App }) {
       ['cambios', 'Cambios', cambios() === null ? 'idle' : a.w.changes.length ? 'warn' : 'ok'],
       ['ramas', 'Ramas', inv()?.branches.some(b => b.agents.some(x => x.active)) ? 'warn' : 'idle'],
       ['commits', 'Commits', a.w.commits.some(c => c.state === 'local') ? 'warn' : 'ok'],
+      ...(a.real ? [['issues', 'Issues', 'idle'] as [string, string, string]] : []),
       ['pr', 'Pull requests', prPrincipal() ? (prPrincipal()!.estado === 'draft' || prPrincipal()!.estado === 'open' ? 'warn' : 'ok') : 'idle'],
       ['checks', 'Auditoría y pruebas', prPrincipal()?.mal ? 'bad' : prPrincipal() ? 'ok' : 'idle'],
       ['release', a.real ? 'Etiquetas' : 'Release', a.w.releases.some(r => r.state === 'local') ? 'warn' : a.real ? 'idle' : a.w.releases.length ? 'ok' : 'idle'],
@@ -776,6 +811,7 @@ export function Larry(p: { app: App }) {
       case 'ramas': return inv() ? `${inv()!.branches.length} ramas` : a.w.sync?.branches === 'error' ? 'no disponible' : 'leyendo…';
       case 'cambios': return cambios() === null ? 'sin datos' : `${a.w.changes.length} archivos`;
       case 'commits': return `${a.w.commits.filter(c => c.state === 'local').length} locales`;
+      case 'issues': return 'GitHub';
       case 'pr': return prPrincipal() ? `#${prPrincipal()!.n} ${ETIQUETA_PR[prPrincipal()!.estado as keyof typeof ETIQUETA_PR]?.toLowerCase() ?? prPrincipal()!.estado}` : resumen().github === 'error' ? 'sin datos' : resumen().github === 'cargando' ? 'leyendo…' : 'ninguna';
       case 'checks': return prPrincipal() ? `${prPrincipal()!.mal} con fallos` : 'sin datos';
       case 'release': return a.w.releases[0]?.v ?? '—';
@@ -785,6 +821,16 @@ export function Larry(p: { app: App }) {
   };
   const st = () => a.modes.entrega;
   const [pushAsk, setPushAsk] = createSignal(false);
+  // LAR-07: la referencia de la issue va al borrador de la conversación dueña del proyecto, nunca a otra.
+  const adjuntarIssue = (ref: string) => {
+    const t = destinoProyecto(a);
+    if (!t.ok) {
+      a.toast({ tone: 'warn', title: 'Referencia no adjuntada', detail: t.state === 'incoherent' ? 'El proyecto se está actualizando; vuelve a intentarlo.' : `Abre una conversación de «${a.project()?.name ?? a.projectId()}» para adjuntar la issue.` });
+      return;
+    }
+    insertInto(t.sessionId, ref);
+    a.toast({ tone: 'ok', title: 'Issue en el compositor', detail: ref });
+  };
   return (
     <div class="tool entrega">
       <ol class="pipeline" classList={{ wide: stages().length > 6 }}>
@@ -799,6 +845,10 @@ export function Larry(p: { app: App }) {
         <Show when={st() === 'resumen'}><PanelResumen app={a} resumen={resumen} /></Show>
         <Show when={st() === 'ramas'}><PanelRamas app={a} /></Show>
         <Show when={st() === 'cambios'}><PanelCambios app={a} /></Show>
+        <Show when={a.real && st() === 'issues'}>
+          <p class="quiet" role="note">Puedes consultar issues y adjuntarlas a la conversación activa. Crear, editar y vincular issues a tareas estará disponible más adelante.</p>
+          <IssuesPanel project={a.projectId()} onAttachRef={adjuntarIssue} />
+        </Show>
         <Show when={st() === 'commits'}>
           <div class="commits">
             <For each={a.w.commits} fallback={<p class="quiet">Sin commits.</p>}>{c => <div class="commit" classList={{ local: c.state === 'local' }}><code>{c.sha}</code><b>{c.msg}</b><Show when={a.real} fallback={<><span>{c.files} archivos</span><span class="diff"><b>+{c.add}</b> <i>−{c.del}</i></span></>}><span>{(c as any).author}</span></Show><em>{c.state === 'local' ? 'local' : 'publicado'}</em></div>}</For>
@@ -951,15 +1001,37 @@ export function Contenedores(p: { app: App }) {
   const cur = () => a.w.containers.find(c => c.id === a.modes.container && c.projectId === a.projectId()) ?? list()[0];
   const [cmd, setCmd] = createSignal('');
   const [confirm, setConfirm] = createSignal(false);
-  const spark = (v: number[]) => { if (!v.length) return ''; const m = Math.max(...v, 1); return v.map((x, i) => `${(i / (v.length - 1)) * 100},${30 - (x / m) * 28}`).join(' '); };
+  const [busy, setBusy] = createSignal(false);
+  let alive = true;
+  onCleanup(() => { alive = false; });
+  createEffect(on(() => [a.projectId(), cur()?.id], () => setConfirm(false)));
+  const spark = (v: number[]) => {
+    if (!v.length) return '';
+    const m = Math.max(...v, 1);
+    if (v.length === 1) {
+      const y = 30 - (v[0] / m) * 28;
+      return `0,${y} 100,${y}`;
+    }
+    return v.map((x, i) => `${(i / (v.length - 1)) * 100},${30 - (x / m) * 28}`).join(' ');
+  };
   const sync = () => (a.real ? a.w.sync : undefined);
   const listo = () => !sync() || (sync()!.project === a.projectId() && sync()!.docker === 'ok');
   // Acción sobre Docker: sólo se anuncia éxito tras confirmarlo el backend (que además refresca la lista).
   const set = async (state: string, nombre: string, okTitle: string) => {
+    if (busy()) return;
     const id = cur()?.id; if (!id) return;
-    if (!a.real) { a.setW('containers', c => c.id === id, 'state', state); return; }
-    try { await a.api.containerAction?.(id, state === 'running' ? 'start' : state === 'stopped' ? 'stop' : 'restart'); a.toast({ tone: 'ok', title: nombre + okTitle }); }
-    catch (e) { a.toast({ tone: 'bad', title: 'No se pudo actuar sobre ' + nombre, detail: String(e) }); }
+    if (!a.real) { a.setW('containers', c => c.id === id, 'state', state === 'restart' ? 'running' : state); return; }
+    setBusy(true);
+    try {
+      await a.api.containerAction?.(id, state === 'running' ? 'start' : state === 'stopped' ? 'stop' : 'restart');
+      if (!alive) return;
+      a.toast({ tone: 'ok', title: nombre + okTitle });
+    } catch (e) {
+      if (!alive) return;
+      a.toast({ tone: 'bad', title: 'No se pudo actuar sobre ' + nombre, detail: String(e) });
+    } finally {
+      if (alive) setBusy(false);
+    }
   };
   return (
     <div class="tool cont">
@@ -979,9 +1051,9 @@ export function Contenedores(p: { app: App }) {
               <header class="cont-head">
                 <div><h2 class="serif">{c().name}</h2><span>{c().image} · {c().ports.join(' · ') || 'sin puertos'} · {c().uptime}</span></div>
                 <span class="grow" />
-                <Show when={c().state === 'running'} fallback={<button class="btn solid" disabled={!listo()} onClick={() => void set('running', c().name, ' arrancado')}>Arrancar</button>}>
-                  <Show when={confirm()} fallback={<button class="btn quiet" onClick={() => setConfirm(true)}>Detener</button>}>
-                    <span class="confirm">¿Detener {c().name}? <button class="btn quiet" onClick={() => setConfirm(false)}>No</button><button class="btn danger" disabled={!listo()} onClick={() => { void set('stopped', c().name, ' detenido'); setConfirm(false); }}>Detener</button></span>
+                <Show when={c().state === 'running'} fallback={<button class="btn solid" disabled={!listo() || busy()} onClick={() => void set('running', c().name, ' arrancado')}>Arrancar</button>}>
+                  <Show when={confirm()} fallback={<><button class="btn quiet" disabled={!listo() || busy()} onClick={() => void set('restart', c().name, ' reiniciado')}>Reiniciar</button><button class="btn quiet" disabled={!listo() || busy()} onClick={() => setConfirm(true)}>Detener</button></>}>
+                    <span class="confirm">¿Detener {c().name}? <button class="btn quiet" disabled={busy()} onClick={() => setConfirm(false)}>No</button><button class="btn danger" disabled={!listo() || busy()} onClick={() => { setConfirm(false); void set('stopped', c().name, ' detenido'); }}>Detener</button></span>
                   </Show>
                 </Show>
               </header>
@@ -1010,13 +1082,25 @@ export function Contenedores(p: { app: App }) {
 /** Nivel real de una sesión: se lee del núcleo. «Control total» pide un segundo clic. */
 function PermRow(p: { id: string; title: string; agent: string }) {
   const [armed, setArmed] = createSignal(false);
+  let armTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearArm = () => {
+    if (armTimer !== null) { clearTimeout(armTimer); armTimer = null; }
+  };
   onMount(() => void appActions.loadPermissionMode(p.id));
+  onCleanup(clearArm);
   return (
     <div class="set-row"><div><b>{p.title}</b><span>{p.agent}</span></div><span class="grow" />
       <div class="seg-mini"><For each={PERMS}>{([m, l, d]) => (
         <button title={d} classList={{ on: appState.permModeBySession[p.id] === m }} onClick={() => {
-          if (m === 'full' && appState.permModeBySession[p.id] !== 'full' && !armed()) { setArmed(true); setTimeout(() => setArmed(false), 4000); return; }
-          setArmed(false); void appActions.setSessionPermissionMode(p.id, m);
+          if (m === 'full' && appState.permModeBySession[p.id] !== 'full' && !armed()) {
+            clearArm();
+            setArmed(true);
+            armTimer = setTimeout(() => { armTimer = null; setArmed(false); }, 4000);
+            return;
+          }
+          clearArm();
+          setArmed(false);
+          void appActions.setSessionPermissionMode(p.id, m);
         }}>{m === 'full' && armed() ? 'Confirmar' : l}</button>)}</For></div></div>
   );
 }
@@ -1139,7 +1223,7 @@ function JevOrquestacionProyecto(p: { app: App }) {
 
 export function Ajustes(p: { app: App }) {
   const a = p.app;
-  const secs: [string, string][] = [['modelos', 'Modelos'], ...(a.real ? [['github', 'GitHub'], ['jev', 'Jev']] : [['agentes', 'Agentes']]) as [string, string][], ['permisos', 'Permisos'], ['integraciones', 'Integraciones'], ...(a.real ? [['seguridad', 'Seguridad']] as [string, string][] : []), ['preferencias', 'Preferencias']];
+  const secs: [string, string][] = [['modelos', 'Modelos'], ...(a.real ? [['github', 'GitHub'], ['jev', 'Jev'], ['extensiones', 'Extensiones']] : [['agentes', 'Agentes']]) as [string, string][], ['permisos', 'Permisos'], ['integraciones', 'Integraciones'], ...(a.real ? [['seguridad', 'Seguridad']] as [string, string][] : []), ['preferencias', 'Preferencias']];
   const s = () => a.modes.settings;
   return (
     <div class="tool ajustes">
@@ -1171,6 +1255,9 @@ export function Ajustes(p: { app: App }) {
         <Show when={a.real && s() === 'jev'}>
           <h2 class="serif">Jev</h2><JevAjustes />
           <JevOrquestacionProyecto app={a} />
+        </Show>
+        <Show when={a.real && s() === 'extensiones'}>
+          <ExtensionesPanel project={() => a.projectId() || null} onToast={t => a.toast(t)} />
         </Show>
         <Show when={s() === 'agentes'}>
           <h2 class="serif">Agentes</h2>

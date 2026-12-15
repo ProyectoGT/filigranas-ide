@@ -329,7 +329,10 @@ mod tests {
 
         fn conn(&self) -> Connection {
             let conn = Connection::open(&self.db_path).unwrap();
-            conn.busy_timeout(Duration::from_secs(2)).unwrap();
+            // Holgura para runners cargados (Windows CI): con 2 s el escritor
+            // perdedor podía agotar la espera de `BEGIN IMMEDIATE` y fallar con
+            // `database is locked` antes de llegar al conflicto de clave primaria.
+            conn.busy_timeout(Duration::from_secs(30)).unwrap();
             conn.execute_batch("PRAGMA foreign_keys = ON;").unwrap();
             conn
         }
@@ -376,14 +379,42 @@ mod tests {
         barrier.wait();
 
         let results = [t1.join().unwrap(), t2.join().unwrap()];
-        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1);
+        let errors: Vec<&String> = results.iter().filter_map(|r| r.as_ref().err()).collect();
+        assert_eq!(results.iter().filter(|r| r.is_ok()).count(), 1, "errores: {errors:?}");
         assert_eq!(
             results
                 .iter()
                 .filter(|r| matches!(r, Err(e) if e == "checkout_writer_busy"))
                 .count(),
-            1
+            1,
+            "el perdedor debe ver el conflicto de lease, no otro error: {errors:?}"
         );
+    }
+
+    /// Reproduce Windows CI: el ganador retiene `BEGIN IMMEDIATE` más de 2 s.
+    /// El perdedor debe esperar y ver `checkout_writer_busy`, no `database is locked`.
+    #[test]
+    fn slow_winner_still_yields_busy_conflict_not_database_locked() {
+        let f = Fixture::new();
+        let proj = crate::paths::to_string(&f.checkout_a);
+        let mut setup = f.conn();
+        let r1 = f.new_run(&mut setup, &proj, "s1");
+        let r2 = f.new_run(&mut setup, &proj, "s2");
+        drop(setup);
+
+        let mut winner = f.conn();
+        let tx = winner
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .unwrap();
+        let mut c2 = f.conn();
+        let p2 = f.checkout_a.clone();
+        let loser = thread::spawn(move || acquire(&mut c2, &p2, r2, Some(2)));
+        thread::sleep(Duration::from_millis(2500));
+        acquire_in_tx(&tx, &f.checkout_a, r1, Some(1)).unwrap();
+        tx.commit().unwrap();
+        drop(winner);
+
+        assert_eq!(loser.join().unwrap().unwrap_err(), "checkout_writer_busy");
     }
 
     #[test]

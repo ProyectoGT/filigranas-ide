@@ -8,6 +8,7 @@ pub mod ci;
 pub mod coauthor;
 pub mod delivery_auto;
 pub mod github;
+pub mod github_issue_mutations;
 pub mod github_issues;
 pub mod github_login;
 pub mod github_pr;

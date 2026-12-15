@@ -30,7 +30,18 @@ export function swapKeptParts<P extends { kind: string }>(kept: Map<string, P[]>
 }
 
 /** Las tarjetas de recuerdos del lienzo se llaman `c<id>`; cualquier otra es propia del usuario. */
-export const noteOf = (cardId: string) => (/^c\d+$/.test(cardId) ? Number(cardId.slice(1)) : null);
+export const noteOf = (cardId: string) => {
+  if (!/^c(0|[1-9]\d*)$/.test(cardId)) return null;
+  const id = Number(cardId.slice(1));
+  return Number.isSafeInteger(id) ? id : null;
+};
+
+/** Id numérico de una sesión del núcleo, o null si no es un entero decimal seguro (`''` no es la sesión 0). */
+export function sessionNumber(sid: string): number | null {
+  if (!/^(0|[1-9]\d*)$/.test(sid)) return null;
+  const n = Number(sid);
+  return Number.isSafeInteger(n) ? n : null;
+}
 
 type Edge = { from: string; to: string; proposed?: boolean };
 type Link = { id: number | null; from: number; to: number };
@@ -43,15 +54,27 @@ export function linkPlan(edges: readonly Edge[], links: readonly Link[]): { crea
     const f = noteOf(e.from), t = noteOf(e.to);
     if (f !== null && t !== null && f !== t) want.add(`${f}>${t}`);
   }
-  const have = new Map(links.map(l => [`${l.from}>${l.to}`, l]));
+  // Todas las relaciones de cada par: un duplicado no debe ocultar a otro.
+  const have = new Map<string, Link[]>();
+  for (const l of links) { const k = `${l.from}>${l.to}`; have.set(k, [...(have.get(k) ?? []), l]); }
   const create = [...want].filter(k => !have.has(k)).map(k => k.split('>').map(Number) as [number, number]);
-  const remove = [...have].filter(([k, l]) => !want.has(k) && l.id !== null).map(([, l]) => l.id as number);
-  return { create, remove };
+  const remove: number[] = [];
+  for (const [k, ls] of have) {
+    // Se conserva una sola relación de cada par deseado (la primera); el resto se retira.
+    const extra = want.has(k) ? ls.slice(1) : ls;
+    for (const l of extra) if (l.id !== null) remove.push(l.id);
+  }
+  return { create, remove: [...new Set(remove)].sort((a, b) => a - b) };
 }
 
 /** Destino de QA: la URL completa va al runtime; la allowlist de la política solo recibe el origen. */
 export function qaTarget(raw: string): { url: string; origin: string; pageKey: string } | null {
-  try { const u = new URL(raw); return { url: u.href, origin: u.origin, pageKey: (u.pathname || '/') + u.search }; } catch { return null; }
+  try {
+    const u = new URL(raw.trim());
+    // Sólo páginas web con origen real: javascript:, file:, data:, blob: o about: no son destinos de QA.
+    if ((u.protocol !== 'http:' && u.protocol !== 'https:') || !u.hostname) return null;
+    return { url: u.href, origin: u.origin, pageKey: (u.pathname || '/') + u.search };
+  } catch { return null; }
 }
 
 /** Acciones de QA que cambian la página: necesitan concesión (qa_mutation_grant) antes de ejecutarse. */

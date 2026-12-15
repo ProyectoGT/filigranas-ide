@@ -127,6 +127,16 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 4000) {
 }
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 
+/* El montaje base mide el camino SIN GPU: WebGL neutralizado para forzar la
+   caída fiel al renderer DOM (WebglAddon activa y falla; xterm sigue en DOM).
+   El camino CON GPU (activación real, onContextLoss, Kitty/Sixel por PTY) lo
+   mide el segundo test de este archivo. */
+const realGetContext = HTMLCanvasElement.prototype.getContext;
+HTMLCanvasElement.prototype.getContext = function (type: string, ...rest: any[]) {
+  if (type === 'webgl2' || type === 'webgl') return null;
+  return realGetContext.call(this, type as any, ...rest);
+} as any;
+
 function readRowsText(host: HTMLElement): string {
   return host.querySelector('.xterm-rows')?.textContent ?? '';
 }
@@ -167,6 +177,11 @@ function readTerminalFg(host: HTMLElement): string {
     const hostA = T.host('/p/alfa', '7', '1a') as HTMLDivElement;
     stage.replaceChildren(hostA);
     await waitUntil(() => state.opens.length === 1 && !!hostA.querySelector('.xterm-rows'), 'terminal A montado y PTY abierto');
+    const stA = T.state('/p/alfa', '7', '1a');
+    assert(stA && stA.renderer === 'dom', 'sin WebGL2 disponible el renderer real debe declararse dom');
+    assert(stA.unicode === '11', 'Unicode 11 debe quedar activo');
+    assert(stA.sixel === true, 'ImageAddon con Sixel/IIP debe quedar cargado');
+    assert(!!T.search('/p/alfa', '7', '1a'), 'los controles de búsqueda deben quedar expuestos');
     const ptyA = state.opens[0];
     assert(ptyA.project === '/p/alfa' && ptyA.session === 7, 'A debe abrir con session=7 (worktree)');
     assert(T.cwd('/p/alfa', '7') === '/wt/alfa-7', 'cwd de A debe ser su worktree');
@@ -292,7 +307,7 @@ const ROOT_HTML = `
 `;
 
 test(
-  'RF-16 / FE-02 / UX-34 / CA-10: montaje real de xterm 6.0.0 en Chromium headless (A->B->A, tema reactivo, resize, inflight, exit)',
+  'RF-16 / FE-02 / UX-34 / CA-10: montaje real de xterm 6.0.0 en Chromium headless, sin GPU cae fiel al renderer DOM (A->B->A, tema reactivo, resize, inflight, exit)',
   { skip: !hasChromium(), timeout: 30_000 },
   async () => {
     const result = await runBrainMountHarness({
@@ -300,6 +315,331 @@ test(
       title: 'Terminal UI Montaje RF-16',
       rootHtml: ROOT_HTML,
       reportTimeoutMs: 15_000,
+    });
+    assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));
+    assert.deepEqual(result.httpErrors, [], formatMountDiagnostics(result));
+  },
+);
+
+/* Segundo montaje: el camino CON GPU y los protocolos gráficos, a través del
+   cableado real de src/next3/ui/terminals.ts (KittyGraphics + addons) sobre el
+   IPC Tauri controlado. Cubre: WebGL real con pérdida de contexto y caída limpia
+   al renderer DOM sin perder bytes del PTY, Kitty (q=0/q=1/q=2, RGBA/RGB/PNG,
+   fragmentos m=1, APC partido y ajeno, borrado), Sixel con DA1 «;4;» y píxeles
+   reales, XTSMGRAPHICS, 18t, Unicode 11 medido por CPR y SearchAddon. */
+const HARNESS_GPU_TSX = `
+const callbacks = new Map<number, (msg: any) => void>();
+let cbSeq = 0;
+let nextPtyId = 1;
+
+const state = {
+  opens: [] as { id: number; chId: number; seq: number }[],
+  writes: [] as { id: number; data: string }[],
+  resizes: [] as { id: number; cols: number; rows: number }[],
+  closes: [] as number[],
+};
+
+function emitPty(ptyId: number, ev: any) {
+  const rec = state.opens.find(o => o.id === ptyId);
+  if (!rec) throw new Error('PTY no encontrado: ' + ptyId);
+  const cb = callbacks.get(rec.chId);
+  if (cb) cb({ index: rec.seq++, message: ev });
+}
+
+(window as any).__TAURI_INTERNALS__ = {
+  metadata: {
+    currentWindow: { label: 'main' },
+    currentWebview: { label: 'main', windowLabel: 'main' },
+  },
+  transformCallback: (cb: (msg: any) => void) => {
+    const id = ++cbSeq;
+    callbacks.set(id, cb);
+    return id;
+  },
+  unregisterCallback: (id: number) => { callbacks.delete(id); },
+  invoke: async (cmd: string, args: any = {}) => {
+    switch (cmd) {
+      case 'get_workspace':
+        return {
+          hostId: 'h',
+          root: '/p',
+          groups: [],
+          projects: [
+            { projectId: 'gpu', name: 'GPU', path: '/p/gpu', groupId: null, archived: false },
+          ],
+        };
+      case 'session_list':
+        return [];
+      case 'pty_open': {
+        const id = nextPtyId++;
+        state.opens.push({ id, chId: args.onEvent?.id ?? -1, seq: 0 });
+        return id;
+      }
+      case 'pty_write':
+        state.writes.push({ id: args.id, data: args.data });
+        return null;
+      case 'pty_resize':
+        state.resizes.push({ id: args.id, cols: args.cols, rows: args.rows });
+        return null;
+      case 'pty_close':
+        state.closes.push(args.id);
+        return null;
+      default:
+        return null;
+    }
+  },
+};
+
+function assert(cond: unknown, msg: string): asserts cond {
+  if (!cond) throw new Error(msg);
+}
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 5000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < timeoutMs) {
+    if (fn()) return;
+    await wait(40);
+  }
+  throw new Error('Timeout: ' + msg);
+}
+const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
+const resultados: { nombre: string; ok: boolean; detalle: string }[] = [];
+const R = (nombre: string, ok: boolean, detalle = '') => {
+  resultados.push({ nombre, ok, detalle });
+  if (!ok) reportPhase('fallo:' + nombre, detalle);
+};
+const rowsText = (h: HTMLElement) => (h.querySelector('.xterm-rows')?.textContent ?? '');
+
+function cuentaColor(h: HTMLElement, sel: string, test: (d: Uint8ClampedArray) => boolean): number {
+  const cv = h.querySelector(sel) as HTMLCanvasElement | null;
+  if (!cv || !cv.width || !cv.height) return 0;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return -1;
+  const img = ctx.getImageData(0, 0, cv.width, cv.height);
+  let n = 0;
+  for (let i = 0; i < img.data.length; i += 4) if (test(img.data.subarray(i, i + 4))) n++;
+  return n;
+}
+const esMagenta = (d: Uint8ClampedArray) => d[0] > 200 && d[1] < 80 && d[2] > 200 && d[3] > 200;
+
+function binB64(bytes: Uint8Array): string {
+  let s = '';
+  for (let i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+  return btoa(s);
+}
+const rgbaMagenta = (s: number, v: number) => {
+  const b = new Uint8Array(s * v * 4);
+  for (let i = 0; i < s * v; i++) { b[i * 4] = 255; b[i * 4 + 2] = 255; b[i * 4 + 3] = 255; }
+  return binB64(b);
+};
+const rgbMagenta = (s: number, v: number) => {
+  const b = new Uint8Array(s * v * 3);
+  for (let i = 0; i < s * v; i++) { b[i * 3] = 255; b[i * 3 + 2] = 255; }
+  return binB64(b);
+};
+
+(async () => {
+  try {
+    reportPhase('entry_started');
+    const { installTerminals } = await import('/src/next3/ui/terminals.ts');
+    installTerminals();
+    const T = (window as any).__filTerm;
+    assert(T, '__filTerm debe quedar instalado');
+    const stage = document.getElementById('term-stage') as HTMLDivElement;
+    const host = T.host('/p/gpu', '', 'g1') as HTMLDivElement;
+    stage.replaceChildren(host);
+    await waitUntil(() => state.opens.length === 1 && !!host.querySelector('.xterm-screen'), 'terminal montado y PTY abierto');
+    const ptyId = state.opens[0].id;
+
+    /* 1) Renderer real: con WebGL2 en el entorno debe activarse; si no, dom fiel. */
+    const glProbe = document.createElement('canvas');
+    const glCtx = !!glProbe.getContext('webgl2');
+    let glInfo = null as any;
+    if (glCtx) {
+      const gl = glProbe.getContext('webgl2')!;
+      const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+      glInfo = { version: gl.getParameter(gl.VERSION), renderer: dbg ? gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) : null };
+    }
+    const st0 = T.state('/p/gpu', '', 'g1');
+    assert(st0, 'estado del terminal disponible');
+    R('renderer_real', st0.renderer === (glCtx ? 'webgl' : 'dom'), 'esperado=' + (glCtx ? 'webgl' : 'dom') + ' real=' + st0.renderer + ' entorno=' + JSON.stringify(glInfo));
+    R('unicode11', st0.unicode === '11', 'unicode=' + st0.unicode);
+    R('sixel_addon', st0.sixel === true, 'sixel=' + st0.sixel);
+
+    /* 2) Pérdida de contexto WebGL → caída limpia al renderer DOM. */
+    if (st0.renderer === 'webgl') {
+      const canvases = Array.from(host.querySelectorAll('.xterm-screen canvas')) as HTMLCanvasElement[];
+      let perdida = false;
+      for (const cv of canvases) {
+        const gl = (cv.getContext('webgl2') || cv.getContext('webgl')) as WebGLRenderingContext | null;
+        if (!gl) continue;
+        const ext = gl.getExtension('WEBGL_lose_context');
+        if (ext) { ext.loseContext(); perdida = true; }
+      }
+      assert(perdida, 'debe poder forzar la pérdida del contexto WebGL');
+      await waitUntil(() => T.state('/p/gpu', '', 'g1').webglContextLost === true, 'onContextLoss debe dispararse y caer a DOM', 8000);
+      const st1 = T.state('/p/gpu', '', 'g1');
+      R('webgl_fallback', st1.renderer === 'dom' && st1.webglContextLost === true, 'renderer=' + st1.renderer);
+    } else {
+      R('webgl_fallback', true, 'sin WebGL2 en el entorno: renderer dom fiel');
+    }
+
+    /* 3) La sesión sigue viva tras la caída: los bytes del PTY siguen pintándose. */
+    emitPty(ptyId, { kind: 'data', data: 'VIVO-GPU\\r\\n' });
+    await waitUntil(() => rowsText(host).includes('VIVO-GPU'), 'el texto del PTY debe renderizarse tras la caída', 5000);
+    R('sesion_viva', true);
+
+    /* 4) Unicode 11 medido por CPR: el emoji debe ocupar 2 celdas. */
+    emitPty(ptyId, { kind: 'data', data: '\\x1b[2J\\x1b[1;1H' });
+    const wB = state.writes.length;
+    emitPty(ptyId, { kind: 'data', data: '👍\\x1b[6n' });
+    let cpr = '';
+    await waitUntil(() => {
+      cpr = state.writes.slice(wB).map(w => w.data).join('');
+      return /\\[\\d+;\\d+R/.test(cpr);
+    }, 'CPR tras emoji', 4000);
+    R('unicode11_cpr', /\\[1;3R/.test(cpr), 'CPR=' + JSON.stringify(cpr));
+
+    /* 5) Kitty Graphics por el cableado real (emitPty → kitty.feed → respuestas al PTY). */
+    async function kittyProbe(bytes: string, esperaMs = 250): Promise<string> {
+      const before = state.writes.length;
+      emitPty(ptyId, { kind: 'data', data: bytes });
+      await wait(esperaMs);
+      return state.writes.slice(before).map(w => w.data).join('');
+    }
+    let resp = await kittyProbe('\\x1b_Gi=31,s=1,v=1,a=q,t=d,f=24;AAAA\\x1b\\\\');
+    R('kitty_q0_ok', resp === '\\x1b_Gi=31;OK\\x1b\\\\', 'resp=' + JSON.stringify(resp));
+    resp = await kittyProbe('\\x1b_Gi=34,s=1,v=1,a=q,t=d,f=24,q=1;AAAA\\x1b\\\\');
+    R('kitty_q1_suprimido', resp === '', 'resp=' + JSON.stringify(resp));
+    resp = await kittyProbe('\\x1b_Gi=35,s=1,v=1,a=q,t=d,f=99,q=2;AAAA\\x1b\\\\');
+    R('kitty_q2_suprimido', resp === '', 'resp=' + JSON.stringify(resp));
+    resp = await kittyProbe('\\x1b_Gi=36,s=1,v=1,a=q,t=d,f=99;AAAA\\x1b\\\\');
+    R('kitty_error', resp === '\\x1b_Gi=36;EINVAL:f\\x1b\\\\', 'resp=' + JSON.stringify(resp));
+
+    const antesPartido = state.writes.length;
+    emitPty(ptyId, { kind: 'data', data: '\\x1b_Gi=37,s=1,v=1,a=q,t=d,f=2' });
+    emitPty(ptyId, { kind: 'data', data: '4;AAAA\\x1b\\\\' });
+    await wait(250);
+    R('kitty_apc_partido', state.writes.slice(antesPartido).map(w => w.data).join('') === '\\x1b_Gi=37;OK\\x1b\\\\', 'APC entre lecturas');
+
+    const antesAjeno = state.writes.length;
+    emitPty(ptyId, { kind: 'data', data: '\\x1b_@otro\\x1b\\\\AJENO-VIVO\\r\\n' });
+    await wait(300);
+    R('kitty_apc_ajeno', state.writes.slice(antesAjeno).map(w => w.data).join('') === '' && rowsText(host).includes('AJENO-VIVO'), 'APC ajeno sin respuesta y texto visible');
+
+    emitPty(ptyId, { kind: 'data', data: '\\x1b[2J\\x1b[1;1H' });
+    resp = await kittyProbe('\\x1b_Gf=32,s=8,v=8,i=33,a=T;' + rgbaMagenta(8, 8) + '\\x1b\\\\');
+    R('kitty_rgba_ok', resp === '\\x1b_Gi=33;OK\\x1b\\\\', 'resp=' + JSON.stringify(resp));
+    await wait(150);
+    const pxRgba = cuentaColor(host, '.fil-kitty-layer', esMagenta);
+    R('kitty_rgba_pinta', pxRgba > 0, 'pixeles=' + pxRgba);
+    const stK = T.state('/p/gpu', '', 'g1');
+    R('kitty_rgba_estado', stK.kitty.stored === 1 && stK.kitty.painted === 1, JSON.stringify(stK.kitty));
+
+    resp = await kittyProbe('\\x1b_Gf=24,s=8,v=8,i=34,a=T;' + rgbMagenta(8, 8) + '\\x1b\\\\');
+    R('kitty_rgb_ok', resp === '\\x1b_Gi=34;OK\\x1b\\\\', 'resp=' + JSON.stringify(resp));
+
+    const CH = rgbMagenta(4, 4);
+    const antesChunk = state.writes.length;
+    emitPty(ptyId, { kind: 'data', data: '\\x1b_Gi=40,f=24,s=4,v=4,a=T,m=1;' + CH.slice(0, 32) + '\\x1b\\\\' });
+    await wait(150);
+    R('kitty_chunk_pendiente', state.writes.slice(antesChunk).map(w => w.data).join('') === '', 'con m=1 no responde');
+    R('kitty_chunk_envuelo', T.state('/p/gpu', '', 'g1').kitty.pending === true, 'transmisión en vuelo');
+    emitPty(ptyId, { kind: 'data', data: '\\x1b_Gi=40,m=0;' + CH.slice(32) + '\\x1b\\\\' });
+    await wait(250);
+    R('kitty_chunk_ok', state.writes.slice(antesChunk).map(w => w.data).join('') === '\\x1b_Gi=40;OK\\x1b\\\\', 'm=0 finaliza y responde');
+
+    const pngCv = document.createElement('canvas');
+    pngCv.width = 4; pngCv.height = 4;
+    const pngCtx = pngCv.getContext('2d')!;
+    pngCtx.fillStyle = '#ff00ff';
+    pngCtx.fillRect(0, 0, 4, 4);
+    const pngB64 = pngCv.toDataURL('image/png').split(',')[1];
+    resp = await kittyProbe('\\x1b_Ga=T,f=100,i=41;' + pngB64 + '\\x1b\\\\');
+    R('kitty_png_ok', resp === '\\x1b_Gi=41;OK\\x1b\\\\', 'resp=' + JSON.stringify(resp));
+    await wait(600);
+    const stPng = T.state('/p/gpu', '', 'g1');
+    R('kitty_png_pinta', stPng.kitty.painted === 4 && cuentaColor(host, '.fil-kitty-layer', esMagenta) > 0, 'painted=' + stPng.kitty.painted + ' dropped=' + stPng.kitty.dropped);
+
+    resp = await kittyProbe('\\x1b_Ga=d,d=a\\x1b\\\\');
+    R('kitty_delete', resp === '' && !host.querySelector('.fil-kitty-layer'), 'borrado sin respuesta y capa vaciada');
+    const stD = T.state('/p/gpu', '', 'g1');
+    R('kitty_delete_estado', stD.kitty.stored === 0 && stD.kitty.painted === 0, JSON.stringify(stD.kitty));
+
+    /* 6) Sixel real: DA1 anuncia «;4;», XTSMGRAPHICS responde y pinta píxeles. */
+    async function esperaRespuesta(bytes: string, re: RegExp, ms = 3000): Promise<string> {
+      const before = state.writes.length;
+      emitPty(ptyId, { kind: 'data', data: bytes });
+      const t0 = Date.now();
+      while (Date.now() - t0 < ms) {
+        const joined = state.writes.slice(before).map(w => w.data).join('');
+        if (re.test(joined)) return joined;
+        await wait(60);
+      }
+      return state.writes.slice(before).map(w => w.data).join('');
+    }
+    emitPty(ptyId, { kind: 'data', data: '\\x1b[2J\\x1b[1;1H' });
+    const da1 = await esperaRespuesta('\\x1b[c', /c$/);
+    R('da1_sixel', da1.includes('\\x1b[?62;4;9;22c'), 'DA1=' + JSON.stringify(da1));
+    const xtsm = await esperaRespuesta('\\x1b[?2;1;0S', /S$/);
+    R('xtsmgraphics', /^\\x1b\\[\\?2;0;\\d+;\\d+S$/.test(xtsm), 'XTSM=' + JSON.stringify(xtsm));
+    const t18 = await esperaRespuesta('\\x1b[18t', /t$/);
+    R('csi_18t', /^\\x1b\\[8;\\d+;\\d+t$/.test(t18), '18t=' + JSON.stringify(t18));
+    emitPty(ptyId, { kind: 'data', data: '\\x1bPq"1;1;8;8#0;2;100;0;100#0!8~-!8~\\x1b\\\\' });
+    let sixelPx = 0;
+    const tSixel = Date.now();
+    while (Date.now() - tSixel < 6000) {
+      sixelPx = cuentaColor(host, '.xterm-image-layer', esMagenta);
+      if (sixelPx > 0) break;
+      await wait(300);
+    }
+    R('sixel_pinta', sixelPx > 0, 'pixeles sixel=' + sixelPx);
+
+    /* 7) True color 24 bits por celda (con cualquiera de los renderers). */
+    emitPty(ptyId, { kind: 'data', data: '\\x1b[2J\\x1b[1;1H' });
+    emitPty(ptyId, { kind: 'data', data: '\\x1b[48;2;255;0;255m    \\x1b[0m 24bits\\r\\n' });
+    await wait(250);
+    R('truecolor_rows', rowsText(host).includes('24bits'), 'filas visibles');
+
+    /* 8) SearchAddon expuesto por __filTerm.search. */
+    emitPty(ptyId, { kind: 'data', data: 'la aguja esta aqui\\r\\n' });
+    await waitUntil(() => rowsText(host).includes('aguja'), 'texto base para búsqueda', 4000);
+    const ctl = T.search('/p/gpu', '', 'g1');
+    assert(ctl, 'controles de búsqueda disponibles');
+    R('search_next', ctl.findNext('aguja') === true, '');
+    R('search_missing', ctl.findNext('inexistente-xyz') === false, '');
+    ctl.clearDecorations();
+    R('search_clear', true, '');
+
+    /* 9) Dispose: sin fugas de DOM ni de estado. */
+    T.retain('/p/gpu', '', []);
+    await wait(250);
+    R('dispose_dom', !host.querySelector('.xterm-screen') && !host.querySelector('.fil-kitty-layer'), 'DOM del terminal retirado');
+    R('dispose_estado', T.state('/p/gpu', '', 'g1') === null && T.search('/p/gpu', '', 'g1') === null, 'estado y controles retirados');
+    R('dispose_pty', state.closes.includes(ptyId), 'PTY cerrado');
+
+    const fallos = resultados.filter(r => !r.ok);
+    if (fallos.length) {
+      await (window as any).__brainReport('FAIL: ' + fallos.map(r => r.nombre + ' (' + r.detalle + ')').join(' | '));
+    } else {
+      reportPhase('resumen', resultados.length + ' criterios en verde');
+      await (window as any).__brainReport('PASS');
+    }
+  } catch (err: any) {
+    await (window as any).__brainReport('FAIL: ' + (err?.stack || err?.message || String(err)) + ' || resultados=' + JSON.stringify(resultados));
+  }
+})();
+`;
+
+test(
+  'RF-16 / DEC-01 / CA-04 / CA-05: WebGL real con caída limpia, Sixel (DA1 «;4;» + píxeles), Kitty (q=0/1/2, RGBA/RGB/PNG, chunked, APC partido/ajeno, delete), Unicode 11 (CPR) y Search en Chromium headless',
+  { skip: !hasChromium(), timeout: 90_000 },
+  async () => {
+    const result = await runBrainMountHarness({
+      entrySource: HARNESS_GPU_TSX,
+      title: 'Terminal GPU/Kitty/Sixel RF-16',
+      rootHtml: ROOT_HTML,
+      reportTimeoutMs: 45_000,
     });
     assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));
     assert.deepEqual(result.httpErrors, [], formatMountDiagnostics(result));

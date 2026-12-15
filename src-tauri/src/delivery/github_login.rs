@@ -269,6 +269,25 @@ pub(crate) async fn github_profile_open(login: String) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || crate::pr::open_browser(&format!("https://github.com/{login}"))).await.map_err(err)?
 }
 
+const TOKEN_PREFIXES: [&str; 7] = ["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "sk-"];
+
+/// Primera línea útil del error de `gh auth logout`, acotada y sin tokens (RF-23): se
+/// redactan las palabras con prefijo de token y la que sigue a `Bearer`.
+fn logout_error(text: &str) -> String {
+    let line = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("GitHub CLI no cerró la sesión");
+    let mut after_bearer = false;
+    let words: Vec<&str> = line
+        .split(' ')
+        .map(|word| {
+            let bare = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
+            let secret = after_bearer || TOKEN_PREFIXES.iter().any(|p| bare.starts_with(p));
+            after_bearer = bare.eq_ignore_ascii_case("bearer");
+            if secret { "[redactado]" } else { word }
+        })
+        .collect();
+    words.join(" ").chars().take(200).collect()
+}
+
 #[tauri::command]
 pub(crate) async fn github_logout(login: String) -> CmdResult<()> {
     if !valid_login(&login) {
@@ -277,11 +296,15 @@ pub(crate) async fn github_logout(login: String) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         match crate::tools::run_for("gh", &["auth", "logout", "--hostname", "github.com", "--user", &login], Duration::from_secs(20)) {
             Some((true, _)) => Ok(()),
-            Some((false, text)) => Err(text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("GitHub CLI no cerró la sesión").chars().take(200).collect()),
+            Some((false, text)) => Err(logout_error(&text)),
             None => Err("no se pudo abrir GitHub CLI".into()),
         }
     }).await.map_err(err)?
 }
+
+#[cfg(test)]
+#[path = "../../tests/delivery_ci_integrations/github_login.rs"]
+mod v41_tests;
 
 #[cfg(test)]
 mod tests {

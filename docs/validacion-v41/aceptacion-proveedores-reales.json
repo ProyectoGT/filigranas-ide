@@ -1,0 +1,348 @@
+{
+  "schema": "filigranas.validacion-v41.proveedores-reales/1",
+  "generatedAt": "2026-12-14T11:20:00.904Z",
+  "headSha": "d0e5d9f84767b3e0c026daafdff7fac34ee450c2",
+  "host": "darwin-arm64",
+  "node": "v26.14.0",
+  "phase": "1",
+  "paidQuotaSpent": false,
+  "githubMutations": 0,
+  "summary": {
+    "PASS": 14,
+    "FAIL": 2,
+    "NOT_EXECUTED_BY_POLICY": 5
+  },
+  "results": [
+    {
+      "id": "cli-claude-version",
+      "phase": 1,
+      "group": "descubrimiento",
+      "reqs": [
+        "RF-04",
+        "CA-01"
+      ],
+      "title": "claude --version",
+      "quota": 0,
+      "command": "claude --version",
+      "status": "PASS",
+      "ms": 19,
+      "exitCode": 0,
+      "evidence": "2.1.346 (Claude Code)"
+    },
+    {
+      "id": "cli-codex-version",
+      "phase": 1,
+      "group": "descubrimiento",
+      "reqs": [
+        "RF-04",
+        "CA-01"
+      ],
+      "title": "codex --version",
+      "quota": 0,
+      "command": "codex --version",
+      "status": "PASS",
+      "ms": 71,
+      "exitCode": 0,
+      "evidence": "codex-cli 0.177.1"
+    },
+    {
+      "id": "cli-opencode-version",
+      "phase": 1,
+      "group": "descubrimiento",
+      "reqs": [
+        "RF-04",
+        "CA-01"
+      ],
+      "title": "opencode --version",
+      "quota": 0,
+      "command": "opencode --version",
+      "status": "PASS",
+      "ms": 43,
+      "exitCode": 0,
+      "evidence": "opencode v2.5.1"
+    },
+    {
+      "id": "cli-agy-version",
+      "phase": 1,
+      "group": "descubrimiento",
+      "reqs": [
+        "RF-04",
+        "CA-01"
+      ],
+      "title": "agy --version",
+      "quota": 0,
+      "command": "agy --version",
+      "status": "PASS",
+      "ms": 55,
+      "exitCode": 0,
+      "evidence": "1.5.30"
+    },
+    {
+      "id": "cli-gh-version",
+      "phase": 1,
+      "group": "descubrimiento",
+      "reqs": [
+        "RF-04",
+        "CA-01"
+      ],
+      "title": "gh --version",
+      "quota": 0,
+      "command": "gh --version",
+      "status": "PASS",
+      "ms": 30,
+      "exitCode": 0,
+      "evidence": "gh version 2.101.0 (2026-09-15)\nhttps://github.com/cli/cli/releases/tag/v2.101.0"
+    },
+    {
+      "id": "gh-auth-status",
+      "phase": 1,
+      "group": "descubrimiento",
+      "reqs": [
+        "RF-18",
+        "CA-01"
+      ],
+      "title": "gh auth status (token saneado)",
+      "quota": 0,
+      "command": "gh auth status --hostname github.com",
+      "status": "PASS",
+      "ms": 376,
+      "exitCode": 0,
+      "evidence": "github.com\n  ✓ Logged in to github.com account BilalGates (keyring)\n  - Active account: true\n  - Git operations protocol: https\n  - Token: [REDACTED]  - Token scopes: 'gist', 'read:org', 'repo', 'workflow'"
+    },
+    {
+      "id": "cargo-real-tools",
+      "phase": 1,
+      "group": "descubrimiento",
+      "reqs": [
+        "RF-04",
+        "CA-01"
+      ],
+      "title": "tools::tests::real_tools (versión y sesión de cada CLI, 0 cuota)",
+      "quota": 0,
+      "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact tools::tests::real_tools --nocapture",
+      "status": "PASS",
+      "ms": 1275,
+      "exitCode": 0,
+      "evidence": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.14s\n     Running unittests src/lib.rs (src-tauri/target/debug/build/filigranas/f1179326b95bb1be/out/filigranas_lib-f1179326b95bb1be)\n\nrunning 1 test\ncodex      instalada=true sesión=Some(true) · codex-cli 0.177.1\nclaude     instalada=true sesión=Some(true) · 2.1.346 (Claude Code)\nopencode   instalada=true sesión=Some(false) · Claude Agent    Claude Agent                stored\nagy        instalada=true sesión=None · 1.5.30\ndevin      instalada=false sesión=None · no está instalada o no está en el PATH\ngh         instalada=true sesión=Some(true) · gh version 2.101.0 (2026-09-15)\ntest tools::tests::real_tools ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 873 filtered out; finished in 1.07s"
+    },
+    {
+      "id": "github-issues-read-only",
+      "phase": 1,
+      "group": "github",
+      "reqs": [
+        "RF-18",
+        "LAR-07"
+      ],
+      "title": "GitHub real solo lectura (0 mutaciones)",
+      "quota": 0,
+      "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact delivery::github_issues::tests::real_github_issues_read_only --nocapture",
+      "status": "PASS",
+      "ms": 2501,
+      "exitCode": 0,
+      "evidence": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.14s\n     Running unittests src/lib.rs (src-tauri/target/debug/build/filigranas/f1179326b95bb1be/out/filigranas_lib-f1179326b95bb1be)\n\nrunning 1 test\nREPO_ALIAS: pedido=bilalgates/filigranas-ide canonico=ProyectoGT/filigranas-ide\nISSUES_REAL: repo=bilalgates/filigranas-ide count=9\n  #176 [OPEN] Nueva identidad de Filigranas (https://github.com/ProyectoGT/filigranas-ide/issues/176)\n  #175 [OPEN] Issue 5 — Consolidación y continuación del roadmap original (https://github.com/ProyectoGT/filigranas-ide/issues/175)\n  #174 [OPEN] Issue 4 — Certificación de Jev y cierre de gates (https://github.com/ProyectoGT/filigranas-ide/issues/174)\n  #173 [OPEN] Issue 3 — Certificación de las integraciones H3 y H4 (https://github.com/ProyectoGT/filigranas-ide/issues/173)\n  #172 [OPEN] Issue 2 — Validación nativa de agentes y experiencia de trabajo (https://github.com/ProyectoGT/filigranas-ide/issues/172)\nDETAIL_REAL: #176 id=I_kwDOVvsjHc8AAAABmvF6Bw titulo=Nueva identidad de Filigranas\ntest delivery::github_issues::tests::real_github_issues_read_only ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 873 filtered out; finished in 2.32s"
+    },
+    {
+      "id": "codex-app-server-sandbox",
+      "phase": 1,
+      "group": "codex",
+      "reqs": [
+        "RF-04",
+        "CA-08"
+      ],
+      "title": "Codex app-server + sandbox real (sin modelo, hilo ni prompt)",
+      "quota": 0,
+      "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact codex::tests::real_codex_sandbox_command_exec_enforces_readonly_and_workspace_write --nocapture",
+      "status": "PASS",
+      "ms": 463,
+      "exitCode": 0,
+      "evidence": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s\n     Running unittests src/lib.rs (src-tauri/target/debug/build/filigranas/f1179326b95bb1be/out/filigranas_lib-f1179326b95bb1be)\n\nrunning 1 test\ntest codex::tests::real_codex_sandbox_command_exec_enforces_readonly_and_workspace_write ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 873 filtered out; finished in 0.29s"
+    },
+    {
+      "id": "agy-sandbox-native",
+      "phase": 1,
+      "group": "antigravity",
+      "reqs": [
+        "RF-04",
+        "CA-08"
+      ],
+      "title": "Antigravity: política macOS sobre operaciones nativas y descendientes",
+      "quota": 0,
+      "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact antigravity::tests::macos_policy_is_effective_for_native_operations_and_descendants --nocapture",
+      "status": "PASS",
+      "ms": 193,
+      "exitCode": 0,
+      "evidence": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s\n     Running unittests src/lib.rs (src-tauri/target/debug/build/filigranas/f1179326b95bb1be/out/filigranas_lib-f1179326b95bb1be)\n\nrunning 1 test\ntest antigravity::tests::macos_policy_is_effective_for_native_operations_and_descendants ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 873 filtered out; finished in 0.04s"
+    },
+    {
+      "id": "agy-acp-no-mcp-autostart",
+      "phase": 1,
+      "group": "antigravity",
+      "reqs": [
+        "RF-04",
+        "CA-08"
+      ],
+      "title": "Antigravity real: agy acp initialize + session/new, sin MCP no autorizado (sends no model prompt)",
+      "quota": 0,
+      "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact antigravity::tests::real_antigravity_does_not_autostart_workspace_mcp --nocapture",
+      "status": "FAIL",
+      "ms": 4373,
+      "exitCode": 101,
+      "evidence": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s\n     Running unittests src/lib.rs (src-tauri/target/debug/build/filigranas/f1179326b95bb1be/out/filigranas_lib-f1179326b95bb1be)\n\nrunning 1 test\n\nthread 'antigravity::tests::real_antigravity_does_not_autostart_workspace_mcp' (22763326) panicked at src/antigravity.rs:304:113:\ncalled `Result::unwrap()` on an `Err` value: \"[-32000] Authentication required\"\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest antigravity::tests::real_antigravity_does_not_autostart_workspace_mcp ... FAILED\n\nfailures:\n\nfailures:\n    antigravity::tests::real_antigravity_does_not_autostart_workspace_mcp\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 873 filtered out; finished in 4.21s\n\nerror: test failed, to rerun pass `--lib`",
+      "diagnosis": "Si responde \"Authentication required\", agy no tiene sesión válida en el perfil gestionado del sandbox: iniciar sesión con `agy acp --login` (acción del usuario) y repetir. No se toca la credencial personal."
+    },
+    {
+      "id": "agy-studio-policy",
+      "phase": 1,
+      "group": "antigravity",
+      "reqs": [
+        "RF-04",
+        "RF-13",
+        "CA-08"
+      ],
+      "title": "Antigravity Studio: política contiene descendientes sin modelo",
+      "quota": 0,
+      "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact antigravity::tests::studio_policy_contains_descendants_without_a_model --nocapture",
+      "status": "PASS",
+      "ms": 196,
+      "exitCode": 0,
+      "evidence": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.12s\n     Running unittests src/lib.rs (src-tauri/target/debug/build/filigranas/f1179326b95bb1be/out/filigranas_lib-f1179326b95bb1be)\n\nrunning 1 test\ntest antigravity::tests::studio_policy_contains_descendants_without_a_model ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 873 filtered out; finished in 0.03s"
+    },
+    {
+      "id": "opencode-acp-initialize",
+      "phase": 1,
+      "group": "opencode",
+      "reqs": [
+        "RF-04"
+      ],
+      "title": "OpenCode ACP: solo initialize en directorio temporal (sin session/prompt)",
+      "quota": 0,
+      "command": "opencode acp  # stdin: {\"method\":\"initialize\"} y cierre",
+      "status": "PASS",
+      "ms": 1657,
+      "evidence": "initialize result={\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true,\"mcpCapabilities\":{\"http\":true,\"sse\":false},\"promptCapabilities\":{\"embeddedContext\":true,\"image\":true},\"sessionCapabilities\":{\"additionalDirectories\":{},\"close\":{},\"delete\":{},\"fork\":{},\"list\":{},\"resume\":{}},\"_meta\":{\"opencode/child-session-updates\":true}},\"agentInfo\":{\"name\":\"OpenCode\",\"version\":\"2.5.1\"},\"authMethods\":[\"opencode-login\"]}\nmethods_sent=[\"initialize\"]\nprocess_group_alive_after_SIGTERM=false\nstderr_tail="
+    },
+    {
+      "id": "studio-chrome-loopback",
+      "phase": 1,
+      "group": "studio",
+      "reqs": [
+        "RF-13",
+        "RF-14"
+      ],
+      "title": "Studio: captura real con Chrome sobre loopback 127.0.0.1",
+      "quota": 0,
+      "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact studio::design::tests::captures_real_local_page_at_the_requested_size --nocapture",
+      "status": "PASS",
+      "ms": 1116,
+      "exitCode": 0,
+      "evidence": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s\n     Running unittests src/lib.rs (src-tauri/target/debug/build/filigranas/f1179326b95bb1be/out/filigranas_lib-f1179326b95bb1be)\n\nrunning 1 test\ntest studio::design::tests::captures_real_local_page_at_the_requested_size ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 873 filtered out; finished in 0.93s"
+    },
+    {
+      "id": "browser-qa-public-https",
+      "phase": 1,
+      "group": "studio",
+      "reqs": [
+        "RF-14"
+      ],
+      "title": "Browser QA: GET de solo lectura a https://example.com (red pública, inocuo)",
+      "quota": 0,
+      "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact browser::qa_runtime::tests::real_public_https_browser --nocapture",
+      "status": "PASS",
+      "ms": 938,
+      "exitCode": 0,
+      "evidence": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.14s\n     Running unittests src/lib.rs (src-tauri/target/debug/build/filigranas/f1179326b95bb1be/out/filigranas_lib-f1179326b95bb1be)\n\nrunning 1 test\n{\"status\":\"passed\",\"evidenceDir\":\"/var/folders/q2/k8wk_5c1239_hdng4l62hv080000gn/T/filigranas-qa-public-789e67e5-cc71-4f3c-910a-2fde3f003ff2\",\"headSha\":\"d0e5d9f84767b3e0c026daafdff7fac34ee450c2\",\"pinnedIp\":\"104.20.23.154\"}\n\ntest browser::qa_runtime::tests::real_public_https_browser ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 873 filtered out; finished in 0.77s"
+    },
+    {
+      "id": "sbx-claude-policy-lifecycle",
+      "phase": 1,
+      "group": "sandbox",
+      "reqs": [
+        "RF-06",
+        "CA-09"
+      ],
+      "title": "sbx: microVM claude, política de red y diff (zero API quota)",
+      "quota": 0,
+      "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact sandbox::tests::real_sbx_claude_policy_and_diff_lifecycle --nocapture",
+      "status": "FAIL",
+      "ms": 1118,
+      "exitCode": 101,
+      "evidence": "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.13s\n     Running unittests src/lib.rs (src-tauri/target/debug/build/filigranas/f1179326b95bb1be/out/filigranas_lib-f1179326b95bb1be)\n\nrunning 1 test\nEVIDENCE_DIRECTORY=/var/folders/q2/k8wk_5c1239_hdng4l62hv080000gn/T/filigranas-h41-claude-4627a539-56b9-4f51-96e2-f1838f7264d9 (synthetic worktree; real sbx claude microVM; zero API quota)\n\nthread 'sandbox::tests::real_sbx_claude_policy_and_diff_lifecycle' (22766339) panicked at src/sandbox.rs:2301:9:\nsbx_daemon_stopped_or_unavailable\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\ntest sandbox::tests::real_sbx_claude_policy_and_diff_lifecycle ... FAILED\n\nfailures:\n\nfailures:\n    sandbox::tests::real_sbx_claude_policy_and_diff_lifecycle\n\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 873 filtered out; finished in 0.95s\n\nerror: test failed, to rerun pass `--lib`",
+      "diagnosis": "sbx_daemon_stopped_or_unavailable: sbx v0.55.x está instalado pero su daemon (`sbx daemon`) no estaba en marcha; no se arranca desde la batería para no cambiar el estado de la máquina. Arrancarlo y repetir con `--only sbx-claude-policy-lifecycle`."
+    },
+    {
+      "id": "paid-claude-permission",
+      "phase": 2,
+      "group": "fase2",
+      "reqs": [
+        "RF-04",
+        "CA-06"
+      ],
+      "title": "Claude: turno real con permiso",
+      "quota": "paid-turn",
+      "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact claude::tests::real_claude_permission --nocapture",
+      "status": "NOT_EXECUTED_BY_POLICY",
+      "ms": 0,
+      "evidence": "requiere --with-paid-turn + FILIGRANAS_PAID_TURN y aprobación expresa del usuario"
+    },
+    {
+      "id": "paid-codex-turn",
+      "phase": 2,
+      "group": "fase2",
+      "reqs": [
+        "RF-04",
+        "CA-06"
+      ],
+      "title": "Codex: turno real app-server",
+      "quota": "paid-turn",
+      "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact codex::tests::real_codex_turn --nocapture",
+      "status": "NOT_EXECUTED_BY_POLICY",
+      "ms": 0,
+      "evidence": "requiere --with-paid-turn + FILIGRANAS_PAID_TURN y aprobación expresa del usuario"
+    },
+    {
+      "id": "paid-opencode-turn",
+      "phase": 2,
+      "group": "fase2",
+      "reqs": [
+        "RF-04",
+        "CA-06"
+      ],
+      "title": "OpenCode: turno real ACP",
+      "quota": "paid-turn",
+      "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact acp::tests::real_opencode_turn --nocapture",
+      "status": "NOT_EXECUTED_BY_POLICY",
+      "ms": 0,
+      "evidence": "requiere --with-paid-turn + FILIGRANAS_PAID_TURN y aprobación expresa del usuario"
+    },
+    {
+      "id": "paid-agy-tiny-prompt",
+      "phase": 2,
+      "group": "fase2",
+      "reqs": [
+        "RF-04",
+        "RF-13",
+        "CA-06"
+      ],
+      "title": "Antigravity: one tiny model prompt (Studio)",
+      "quota": "paid-turn",
+      "command": "cargo test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact antigravity::tests::real_studio_structured_turn --nocapture",
+      "status": "NOT_EXECUTED_BY_POLICY",
+      "ms": 0,
+      "evidence": "requiere --with-paid-turn + FILIGRANAS_PAID_TURN y aprobación expresa del usuario"
+    },
+    {
+      "id": "paid-next3-nativo",
+      "phase": 2,
+      "group": "fase2",
+      "reqs": [
+        "CA-06"
+      ],
+      "title": "tests/next3_nativo.mjs con perfil aislado (identifier com.filigranas.ide.next3prueba)",
+      "quota": "paid-turn",
+      "command": "FILIGRANAS_NEXT3_RESULTADO=$TMP/next3.json FILIGRANAS_NEXT3_RAIZ=$TMP/raiz node tests/next3_nativo.mjs  # + tauri dev --no-watch --config '{\"identifier\":\"com.filigranas.ide.next3prueba\",...}' por fase",
+      "status": "NOT_EXECUTED_BY_POLICY",
+      "ms": 0,
+      "evidence": "manual: requiere tauri dev con perfil aislado y aprobación expresa"
+    }
+  ]
+}

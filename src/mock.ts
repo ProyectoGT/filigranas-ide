@@ -802,6 +802,29 @@ mockIPC(
           fetchedAt: Date.now() / 1000, issues,
         };
       }
+      case 'issues_review_create':
+      case 'issues_review_update':
+        return { id: 'mock-issue-review', message: 'Revisión simulada de issue', code: '0123456789ab' };
+      case 'issues_create':
+      case 'issues_update': {
+        // Paridad con `IssueMutationResult`: resultado confirmado por lectura posterior.
+        const input = (a.input ?? {}) as { number?: number; title?: string; body?: string; state?: string; stateReason?: string; labels?: string[]; addLabels?: string[] };
+        const create = cmd === 'issues_create';
+        const number = create ? 9 : input.number ?? 8;
+        const closed = !create && input.state === 'closed';
+        const issue = {
+          id: `I_kwDOmockBitacolaAissue0${number}`, number, title: input.title ?? 'Cola de reintentos',
+          state: closed ? 'CLOSED' : 'OPEN', stateReason: closed ? (input.stateReason ?? 'completed').toUpperCase() : null,
+          url: `https://github.com/demo/bitacola/issues/${number}`, author: 'Bilal', body: input.body ?? null,
+          labels: input.labels ?? input.addLabels ?? [], milestone: null, commentsCount: 0,
+          createdAt: '2026-12-01T10:00:00Z', updatedAt: new Date().toISOString(), closedAt: closed ? new Date().toISOString() : null,
+        };
+        return {
+          project: a.project, repository: 'demo/bitacola', action: create ? 'create' : 'update',
+          outcome: create ? 'created' : 'updated', confirmed: true, number, url: issue.url, issue,
+          error: null, errorKind: null, observedAt: Date.now() / 1000,
+        };
+      }
       case 'issues_detail':
         return {
           project: a.project, repository: 'demo/bitacola', owner: 'demo', repo: 'bitacola', canonical: 'demo/bitacola',

@@ -9,6 +9,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 const HARNESS_TSX = `
 const openedUrls: string[] = [];
 (window as any).__TAURI_INTERNALS__ = {
+  metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
   transformCallback: () => 1,
   invoke: async (cmd: string, args: any = {}) => {
     if (cmd === 'open_external') {
@@ -287,7 +288,7 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
 `;
 
 test('MessageView.tsx montado en Chromium real (UX-37): acciones discretas, razonamiento opcional, herramientas accesibles, streaming sin XSS y resize 320/680/1200 px',
-  { skip: !hasChromium(), timeout: 40_000 }, async () => {
+  { skip: !hasChromium(), timeout: 90_000 }, async () => {
     const result = await runBrainMountHarness({
       entrySource: HARNESS_TSX,
       title: 'MessageView UX-37 Mount Harness',

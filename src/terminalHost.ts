@@ -24,6 +24,11 @@ export type LiveTerminal = {
 const parked = new Map<string, LiveTerminal>();
 let detaching = false;
 
+/** Un cierre que falla no debe dejar aparcados al resto ni al terminal que lo sustituye. */
+function disposeQuietly(live: LiveTerminal) {
+  try { live.dispose(); } catch (e) { console.warn('[terminalHost] cierre de terminal aparcado fallido', e); }
+}
+
 export const terminalHost = {
   get detaching() { return detaching; },
   beginDetach() { detaching = true; },
@@ -31,8 +36,8 @@ export const terminalHost = {
   park(key: string, live: LiveTerminal) {
     live.el.remove();
     const prev = parked.get(key);
-    if (prev && prev !== live) prev.dispose();
     parked.set(key, live);
+    if (prev && prev !== live) disposeQuietly(prev);
   },
   take(key: string): LiveTerminal | null {
     const live = parked.get(key) ?? null;
@@ -43,8 +48,8 @@ export const terminalHost = {
   closeParked(keep: (key: string) => boolean = () => false) {
     for (const [key, live] of parked) {
       if (keep(key)) continue;
-      live.dispose();
       parked.delete(key);
+      disposeQuietly(live);
     }
   },
   get parkedCount() { return parked.size; },

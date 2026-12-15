@@ -23,7 +23,7 @@ export function insertText(parts: readonly Part[], active: number, pos: number |
   let i = parts[active]?.kind === 'text' ? active : parts.map(x => x.kind).lastIndexOf('text');
   const out: Part[] = [...parts];
   if (i < 0) { out.push({ kind: 'text', text: '' }); i = out.length - 1; pos = null; }
-  const cur = (out[i] as { text: string }).text, at = pos == null ? cur.length : Math.min(pos, cur.length);
+  const cur = (out[i] as { text: string }).text, at = pos == null || Number.isNaN(pos) ? cur.length : Math.max(0, Math.min(Math.floor(pos), cur.length));
   const before = appendText(cur.slice(0, at), text, sep), rest = cur.slice(at);
   const glue = rest && !/^\s/.test(rest) ? ' ' : '';
   out[i] = { kind: 'text', text: before + glue + rest };

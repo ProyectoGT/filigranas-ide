@@ -280,9 +280,7 @@ export async function runBrainMountHarness(options: MountHarnessOptions): Promis
     const origin = `http://127.0.0.1:${addr.port}`;
     markPhase('vite_listening', origin);
 
-    // Windows CI under parallel load can exceed the 10 s production CDP timeout during
-    // Page.enable/navigate; the harness widens it without touching production/QA defaults.
-    browser = await launch({ origins: [origin], headless: true, commandTimeoutMs: 30_000 });
+    browser = await launch({ origins: [origin], headless: true });
     // El motor real (Chrome o Edge según plataforma) forma parte del diagnóstico.
     const engine = await browser.health().then((h: { product?: string }) => h.product ?? 'unknown', () => 'unknown');
     markPhase('browser_launched', engine);
