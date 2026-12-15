@@ -341,7 +341,29 @@ test('chatSplits: intención acotada por proyecto y openSessionInSplitLayout res
   if (focusAtLimit.ok) assert.equal(focusAtLimit.mode, 'focused');
 });
 
+// Única tolerancia de transporte de los montajes: el error de carga de módulo de Chromium
+// (Failed to fetch dynamically imported module, net::ERR_EMPTY_RESPONSE observado en Windows CI).
+// Acotado a 4 intentos (300/600/900 ms), cada reintento queda en las fases y cualquier otro error,
+// incluidas las aserciones, se propaga sin reintentar. Un fallo permanente agota los intentos.
+const RETRY_IMPORT = `
+const transientImport = /Failed to fetch dynamically imported module|error loading dynamically imported module|Importing a module script failed/i;
+async function retryImport(load: () => Promise<any>): Promise<any> {
+  let last: unknown;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    try { return await load(); }
+    catch (e) {
+      last = e;
+      if (!transientImport.test(String(e))) throw e;
+      (window as any).__brainPhase?.('import_retry', String(attempt + 1) + ': ' + String(e));
+      if (attempt < 3) await new Promise(r => setTimeout(r, 300 * (attempt + 1)));
+    }
+  }
+  throw last;
+}
+`;
+
 const HARNESS_TSX = `
+${RETRY_IMPORT}
 // Monta Flow.tsx + Workspace.tsx reales con createApp + RealBackend + appActions e IPC Tauri controlado.
 const state = {
   failSubsession: true,
@@ -461,12 +483,12 @@ const sendReport = async (outcome: string) => {
       { Flow },
       { Workspace },
     ] = await Promise.all([
-      import('solid-js/web'),
-      import('/src/app/store.ts'),
-      import('/src/next3/data/real.ts'),
-      import('/src/next3/store.ts'),
-      import('/src/next3/views/Flow.tsx'),
-      import('/src/next3/views/Workspace.tsx'),
+      retryImport(() => import('solid-js/web')),
+      retryImport(() => import('/src/app/store.ts')),
+      retryImport(() => import('/src/next3/data/real.ts')),
+      retryImport(() => import('/src/next3/store.ts')),
+      retryImport(() => import('/src/next3/views/Flow.tsx')),
+      retryImport(() => import('/src/next3/views/Workspace.tsx')),
     ]);
     reportPhase('imports_done');
 
@@ -588,6 +610,7 @@ test('Flow.tsx + Workspace.tsx montados en Chromium real: paridad árbol/grafo, 
   });
 
 const SPLIT_HARNESS_TSX = `
+${RETRY_IMPORT}
 // Monta Flow.tsx + Workspace.tsx reales en Chromium headless para verificar Abrir en split (RF-09/RF-08/CA-04).
 // Instala __TAURI_INTERNALS__ (con metadata de ventana para Windows CI) ANTES de los imports dinámicos.
 localStorage.clear();
@@ -706,13 +729,13 @@ const sendReport = async (outcome: string) => {
       { Workspace },
       { requestSplitSession },
     ] = await Promise.all([
-      import('solid-js/web'),
-      import('/src/app/store.ts'),
-      import('/src/next3/data/real.ts'),
-      import('/src/next3/store.ts'),
-      import('/src/next3/views/Flow.tsx'),
-      import('/src/next3/views/Workspace.tsx'),
-      import('/src/next3/data/chatSplits.ts'),
+      retryImport(() => import('solid-js/web')),
+      retryImport(() => import('/src/app/store.ts')),
+      retryImport(() => import('/src/next3/data/real.ts')),
+      retryImport(() => import('/src/next3/store.ts')),
+      retryImport(() => import('/src/next3/views/Flow.tsx')),
+      retryImport(() => import('/src/next3/views/Workspace.tsx')),
+      retryImport(() => import('/src/next3/data/chatSplits.ts')),
     ]);
     reportPhase('split_imports_done');
 
