@@ -324,16 +324,7 @@ pub(crate) fn redact_log(input: &str, max_bytes: usize) -> (String, bool) {
     };
     let mut out = String::with_capacity(slice.len());
     for line in slice.lines() {
-        let lower = line.to_ascii_lowercase();
-        let has_token = line.contains("ghp_")
-            || line.contains("gho_")
-            || line.contains("ghu_")
-            || line.contains("ghs_")
-            || line.contains("ghr_")
-            || line.contains("github_pat_")
-            || line.contains("AKIA")
-            || line.contains("-----BEGIN ")
-            || (lower.contains("authorization:") && lower.contains("bearer "));
+        let has_token = crate::diag::line_has_secret(line);
         if has_token {
             out.push_str("[línea redactada por seguridad]\n");
         } else {
@@ -445,6 +436,164 @@ fn fetch_merge_settings(repo: &Path, slug: &str) -> MergeSettings {
 fn auth_error(message: &str) -> bool {
     message.contains("gh auth login") || message.contains("not logged into")
         || message.contains("HTTP 401") || message.contains("Bad credentials")
+}
+
+
+/// Destino de un log de CI: exactamente un job o una ejecución.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LogTarget {
+    Job(u64),
+    Run(u64),
+}
+
+pub(crate) const MAX_COMMENT_CHARS: usize = 65_536;
+pub(crate) const RERUN_MAX_PER_WINDOW: usize = 3;
+pub(crate) const RERUN_PROJECT_MAX_PER_WINDOW: usize = 10;
+pub(crate) const RERUN_WINDOW_SECS: i64 = 15 * 60;
+pub(crate) const RERUN_MIN_SPACING_SECS: i64 = 30;
+
+pub(crate) fn valid_pr_number(number: u64) -> CmdResult<u64> {
+    if number == 0 || number > u64::from(u32::MAX) {
+        return Err("número de Pull Request no válido".into());
+    }
+    Ok(number)
+}
+
+/// Identificadores de Actions y de comentarios: positivos y representables como `i64`.
+fn valid_github_id(id: u64, what: &str) -> CmdResult<u64> {
+    if id == 0 || id > i64::MAX as u64 {
+        return Err(format!("{what} no válido"));
+    }
+    Ok(id)
+}
+
+pub(crate) fn log_target(job_id: Option<u64>, run_id: Option<u64>) -> CmdResult<LogTarget> {
+    match (job_id, run_id) {
+        (Some(j), None) => Ok(LogTarget::Job(valid_github_id(j, "jobId")?)),
+        (None, Some(r)) => Ok(LogTarget::Run(valid_github_id(r, "runId")?)),
+        (Some(_), Some(_)) => Err("indica solo jobId o runId para consultar el log de CI, no ambos".into()),
+        (None, None) => Err("se necesita jobId o runId para consultar el log de CI".into()),
+    }
+}
+
+pub(crate) fn valid_comment_body(body: &str) -> CmdResult<String> {
+    let body = body.trim();
+    if body.is_empty() {
+        return Err("el comentario no puede estar vacío".into());
+    }
+    if body.chars().count() > MAX_COMMENT_CHARS {
+        return Err(format!("el comentario supera {MAX_COMMENT_CHARS} caracteres"));
+    }
+    Ok(body.to_string())
+}
+
+fn valid_login(login: &str) -> bool {
+    (1..=39).contains(&login.len())
+        && login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        && !login.starts_with('-')
+        && !login.ends_with('-')
+}
+
+fn valid_team_slug(slug: &str) -> bool {
+    (1..=100).contains(&slug.len())
+        && slug.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+        && !slug.starts_with('-')
+}
+
+/// Revisores como logins (`ana`) o equipos (`org/equipo`), sin opciones ni listas incrustadas.
+pub(crate) fn valid_reviewers(reviewers: Vec<String>) -> CmdResult<Vec<String>> {
+    let clean: Vec<String> = reviewers.into_iter().map(|r| r.trim().trim_start_matches('@').to_string()).filter(|r| !r.is_empty()).collect();
+    if clean.is_empty() {
+        return Err("indica al menos un revisor".into());
+    }
+    if clean.len() > 15 {
+        return Err("como mucho 15 revisores por petición".into());
+    }
+    for r in &clean {
+        let ok = match r.split_once('/') {
+            Some((org, team)) => valid_login(org) && valid_team_slug(team),
+            None => valid_login(r),
+        };
+        if !ok {
+            return Err(format!("revisor no válido: «{r}»"));
+        }
+    }
+    Ok(clean)
+}
+
+/// Reejecuciones admitidas por proyecto en la ventana: `(run_id, instante)`.
+#[derive(Default)]
+pub(crate) struct RerunLedger {
+    by_project: std::collections::HashMap<String, Vec<(u64, i64)>>,
+}
+
+impl RerunLedger {
+    /// Admite y registra una reejecución, o explica qué límite la impide.
+    fn admit(&mut self, project: &str, run_id: u64, now: i64) -> CmdResult<()> {
+        let entries = self.by_project.entry(project.to_string()).or_default();
+        entries.retain(|&(_, at)| now - at < RERUN_WINDOW_SECS);
+        let last = entries.iter().filter(|(rid, _)| *rid == run_id).map(|&(_, at)| at).max();
+        if let Some(last) = last {
+            let wait = RERUN_MIN_SPACING_SECS - (now - last);
+            if wait > 0 {
+                return Err(format!("rerun_limit: espera {wait} s antes de volver a reejecutar esta ejecución"));
+            }
+        }
+        if entries.iter().filter(|(rid, _)| *rid == run_id).count() >= RERUN_MAX_PER_WINDOW {
+            return Err(format!("rerun_limit: esta ejecución ya se reejecutó {RERUN_MAX_PER_WINDOW} veces en {} min", RERUN_WINDOW_SECS / 60));
+        }
+        if entries.len() >= RERUN_PROJECT_MAX_PER_WINDOW {
+            return Err(format!("rerun_limit: el proyecto alcanzó {RERUN_PROJECT_MAX_PER_WINDOW} reejecuciones en {} min", RERUN_WINDOW_SECS / 60));
+        }
+        entries.push((run_id, now));
+        Ok(())
+    }
+}
+
+fn rerun_ledger() -> &'static std::sync::Mutex<RerunLedger> {
+    static LEDGER: std::sync::OnceLock<std::sync::Mutex<RerunLedger>> = std::sync::OnceLock::new();
+    LEDGER.get_or_init(Default::default)
+}
+
+/// Reejecuta una ejecución de Actions tras validar el identificador, comprobar
+/// que pertenece al repositorio del proyecto (`--repo` y URL), que ha terminado
+/// y que quedan límites. El intento cuenta aunque `gh` falle después.
+pub(crate) fn rerun_checks_with_policy(
+    exec: &dyn Fn(&[&str]) -> CmdResult<String>,
+    ledger: &std::sync::Mutex<RerunLedger>,
+    project: &str,
+    slug: &str,
+    run_id: u64,
+    failed_only: bool,
+    now: i64,
+) -> CmdResult<String> {
+    let run_id = valid_github_id(run_id, "runId").map_err(|e| format!("rerun_invalid_run: {e}"))?;
+    let rid = run_id.to_string();
+    let raw = exec(&["run", "view", &rid, "--repo", slug, "--json", "databaseId,status,conclusion,url"])?;
+    let v: Value = serde_json::from_str(&raw).map_err(|_| "rerun_run_mismatch: GitHub no devolvió la ejecución pedida")?;
+    let url = v["url"].as_str().unwrap_or("").to_ascii_lowercase();
+    let path = format!("/{}/actions/runs/{rid}", slug.to_ascii_lowercase());
+    let same_repo = url.match_indices(&path).any(|(i, _)| matches!(url[i + path.len()..].chars().next(), None | Some('/' | '?' | '#')));
+    if v["databaseId"].as_u64() != Some(run_id) || !same_repo {
+        return Err(format!("rerun_run_mismatch: la ejecución {rid} no pertenece a {slug}"));
+    }
+    if v["status"].as_str() != Some("completed") {
+        return Err(format!("rerun_run_active: la ejecución {rid} sigue en curso"));
+    }
+    if failed_only && matches!(v["conclusion"].as_str(), Some("success" | "skipped" | "neutral")) {
+        return Err(format!("rerun_nothing_failed: la ejecución {rid} no tiene jobs fallidos"));
+    }
+    ledger.lock().map_err(err)?.admit(project, run_id, now)?;
+    let mut args = vec!["run", "rerun", &rid, "--repo", slug];
+    if failed_only {
+        args.push("--failed");
+    }
+    Ok(exec(&args)?.trim().to_string())
+}
+
+/// `gh` con cooldown de rate-limit y errores clasificados y redactados.
+fn gh(dir: &Path, args: &[&str]) -> CmdResult<String> {
+    super::api::into_cmd(super::api::gh_checked(dir, args))
 }
 
 fn has_release_workflow(repo: &Path) -> bool {
@@ -782,6 +931,10 @@ pub async fn pr_create_for_branch(
 #[tauri::command]
 pub async fn pr_update(app: AppHandle, project: String, number: u64, title: Option<String>, body: Option<String>) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
+        let number = valid_pr_number(number)?;
+        if body.as_deref().is_some_and(|b| b.chars().count() > MAX_COMMENT_CHARS) {
+            return Err(format!("la descripción supera {MAX_COMMENT_CHARS} caracteres"));
+        }
         let state = app.state::<AppState>();
         let dir_str = project_path(&*state.db.lock().map_err(err)?, &project)?;
         let dir = Path::new(&dir_str);
@@ -797,7 +950,7 @@ pub async fn pr_update(app: AppHandle, project: String, number: u64, title: Opti
             args.push(b);
         }
         let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        pr::run(dir, "gh", &refs)?;
+        gh(dir, &refs)?;
         let _ = app.emit("project-changed", ());
         Ok(())
     })
@@ -808,6 +961,7 @@ pub async fn pr_update(app: AppHandle, project: String, number: u64, title: Opti
 #[tauri::command]
 pub async fn pr_set_draft(app: AppHandle, project: String, number: u64, draft: bool) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
+        let number = valid_pr_number(number)?;
         let state = app.state::<AppState>();
         let dir_str = project_path(&*state.db.lock().map_err(err)?, &project)?;
         let dir = Path::new(&dir_str);
@@ -817,7 +971,7 @@ pub async fn pr_set_draft(app: AppHandle, project: String, number: u64, draft: b
         if draft {
             args.push("--undo");
         }
-        pr::run(dir, "gh", &args)?;
+        gh(dir, &args)?;
         let _ = app.emit("project-changed", ());
         Ok(())
     })
@@ -828,16 +982,14 @@ pub async fn pr_set_draft(app: AppHandle, project: String, number: u64, draft: b
 #[tauri::command]
 pub async fn pr_comment(app: AppHandle, project: String, number: u64, body: String) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
-        let body = body.trim().to_string();
-        if body.is_empty() {
-            return Err("el comentario no puede estar vacío".into());
-        }
+        let number = valid_pr_number(number)?;
+        let body = valid_comment_body(&body)?;
         let state = app.state::<AppState>();
         let dir_str = project_path(&*state.db.lock().map_err(err)?, &project)?;
         let dir = Path::new(&dir_str);
         let slug = repo_slug(dir)?;
         let num = number.to_string();
-        pr::run(dir, "gh", &["pr", "comment", &num, "--repo", &slug, "--body", &body])?;
+        gh(dir, &["pr", "comment", &num, "--repo", &slug, "--body", &body])?;
         let _ = app.emit("project-changed", ());
         Ok(())
     })
@@ -848,16 +1000,15 @@ pub async fn pr_comment(app: AppHandle, project: String, number: u64, body: Stri
 #[tauri::command]
 pub async fn pr_reply_thread(app: AppHandle, project: String, number: u64, comment_id: u64, body: String) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
-        let body = body.trim().to_string();
-        if body.is_empty() {
-            return Err("la respuesta no puede estar vacía".into());
-        }
+        let number = valid_pr_number(number)?;
+        let comment_id = valid_github_id(comment_id, "comentario")?;
+        let body = valid_comment_body(&body).map_err(|e| e.replace("el comentario", "la respuesta"))?;
         let state = app.state::<AppState>();
         let dir_str = project_path(&*state.db.lock().map_err(err)?, &project)?;
         let dir = Path::new(&dir_str);
         let slug = repo_slug(dir)?;
         let endpoint = format!("repos/{slug}/pulls/{number}/comments/{comment_id}/replies");
-        pr::run(dir, "gh", &["api", "-X", "POST", &endpoint, "-f", &format!("body={body}")])?;
+        gh(dir, &["api", "-X", "POST", &endpoint, "-f", &format!("body={body}")])?;
         let _ = app.emit("project-changed", ());
         Ok(())
     })
@@ -868,17 +1019,15 @@ pub async fn pr_reply_thread(app: AppHandle, project: String, number: u64, comme
 #[tauri::command]
 pub async fn pr_request_reviewers(app: AppHandle, project: String, number: u64, reviewers: Vec<String>) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
-        let clean: Vec<String> = reviewers.into_iter().map(|r| r.trim().trim_start_matches('@').to_string()).filter(|r| !r.is_empty()).collect();
-        if clean.is_empty() {
-            return Err("indica al menos un revisor".into());
-        }
+        let number = valid_pr_number(number)?;
+        let clean = valid_reviewers(reviewers)?;
         let state = app.state::<AppState>();
         let dir_str = project_path(&*state.db.lock().map_err(err)?, &project)?;
         let dir = Path::new(&dir_str);
         let slug = repo_slug(dir)?;
         let num = number.to_string();
         let joined = clean.join(",");
-        pr::run(dir, "gh", &["pr", "edit", &num, "--repo", &slug, "--add-reviewer", &joined])?;
+        gh(dir, &["pr", "edit", &num, "--repo", &slug, "--add-reviewer", &joined])?;
         let _ = app.emit("project-changed", ());
         Ok(())
     })
@@ -894,12 +1043,13 @@ pub async fn pr_set_state(app: AppHandle, project: String, number: u64, action: 
             "reopen" => "reopen",
             _ => return Err("acción no válida (usa close o reopen)".into()),
         };
+        let number = valid_pr_number(number)?;
         let state = app.state::<AppState>();
         let dir_str = project_path(&*state.db.lock().map_err(err)?, &project)?;
         let dir = Path::new(&dir_str);
         let slug = repo_slug(dir)?;
         let num = number.to_string();
-        pr::run(dir, "gh", &["pr", cmd, &num, "--repo", &slug])?;
+        gh(dir, &["pr", cmd, &num, "--repo", &slug])?;
         let _ = app.emit("project-changed", ());
         Ok(())
     })
@@ -914,14 +1064,10 @@ pub async fn pr_rerun_checks(app: AppHandle, project: String, run_id: u64, faile
         let dir_str = project_path(&*state.db.lock().map_err(err)?, &project)?;
         let dir = Path::new(&dir_str);
         let slug = repo_slug(dir)?;
-        let rid = run_id.to_string();
-        let mut args = vec!["run", "rerun", &rid, "--repo", &slug];
-        if failed_only {
-            args.push("--failed");
-        }
-        let out = super::api::into_cmd(super::api::gh_checked(dir, &args))?;
+        let exec = |args: &[&str]| gh(dir, args);
+        let out = rerun_checks_with_policy(&exec, rerun_ledger(), &dir_str, &slug, run_id, failed_only, now_ts())?;
         let _ = app.emit("project-changed", ());
-        Ok(out.trim().to_string())
+        Ok(out)
     })
     .await
     .map_err(err)?
@@ -930,16 +1076,13 @@ pub async fn pr_rerun_checks(app: AppHandle, project: String, run_id: u64, faile
 #[tauri::command]
 pub async fn pr_check_log(app: AppHandle, project: String, job_id: Option<u64>, run_id: Option<u64>) -> CmdResult<CheckLog> {
     crate::background_read(app, move |state| {
+        let target = log_target(job_id, run_id)?;
         let dir_str = project_path(&*state.db.lock().map_err(err)?, &project)?;
         let dir = Path::new(&dir_str);
         let slug = repo_slug(dir)?;
-        let raw = if let Some(jid) = job_id {
-            super::api::into_cmd(super::api::gh_checked(dir, &["api", &format!("repos/{slug}/actions/jobs/{jid}/logs")]))?
-        } else if let Some(rid) = run_id {
-            let rid_s = rid.to_string();
-            super::api::into_cmd(super::api::gh_checked(dir, &["run", "view", &rid_s, "--repo", &slug, "--log-failed"]))?
-        } else {
-            return Err("se necesita jobId o runId para consultar el log de CI".into());
+        let raw = match target {
+            LogTarget::Job(jid) => gh(dir, &["api", &format!("repos/{slug}/actions/jobs/{jid}/logs")])?,
+            LogTarget::Run(rid) => gh(dir, &["run", "view", &rid.to_string(), "--repo", &slug, "--log-failed"])?,
         };
         let (content, truncated) = redact_log(&raw, 120 * 1024);
         Ok(CheckLog { content, truncated, untrusted: true })
@@ -969,6 +1112,7 @@ fn validate_merge_method(method: &str) -> CmdResult<&'static str> {
 pub async fn pr_review_merge_number(app: AppHandle, project: String, number: u64, method: String) -> CmdResult<Review> {
     tauri::async_runtime::spawn_blocking(move || {
         let method = validate_merge_method(&method)?;
+        let number = valid_pr_number(number)?;
         let state = app.state::<AppState>();
         let dir_str = project_path(&*state.db.lock().map_err(err)?, &project)?;
         let dir = Path::new(&dir_str);
@@ -1014,6 +1158,7 @@ pub async fn pr_review_merge_number(app: AppHandle, project: String, number: u64
 pub async fn pr_merge_number(app: AppHandle, project: String, number: u64, method: String, proof: Proof) -> CmdResult<Value> {
     tauri::async_runtime::spawn_blocking(move || {
         let method = validate_merge_method(&method)?;
+        let number = valid_pr_number(number)?;
         let state = app.state::<AppState>();
         let _gate = state.publication.try_lock().map_err(|_| "ya hay una operación de publicación en curso")?;
         let dir_str = project_path(&*state.db.lock().map_err(err)?, &project)?;
@@ -1371,3 +1516,9 @@ mod tests {
 #[cfg(test)]
 #[path = "../../tests/delivery_rf18/github_pr_ci.rs"]
 mod github_pr_ci;
+
+/// LAR-09 / RF-18 / CA-08 / H1: redacción ampliada, límites de reejecución y
+/// validación de entradas sin red ni `gh` reales.
+#[cfg(test)]
+#[path = "../../tests/github_pr_browser_pty_h1/github_pr_policies.rs"]
+mod github_pr_policies;

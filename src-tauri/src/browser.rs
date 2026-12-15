@@ -10,6 +10,8 @@ use tauri::{
 use crate::{err, AppState, CmdResult};
 
 const PREFIX: &str = "integrated-browser-";
+/// Tope de posición y tamaño lógico del área nativa del navegador.
+const MAX_BOUND: f64 = 16384.0;
 pub mod qa_runtime;
 pub use qa_runtime::QaRuntimes;
 
@@ -146,6 +148,9 @@ impl Bounds {
         if [self.x, self.y, self.width, self.height].iter().any(|n| !n.is_finite())
             || self.x < 0.0 || self.y < 0.0 || self.width < 64.0 || self.height < 64.0 {
             return Err("Browser no dispone de un área visible válida. Amplía el panel o vuelve a abrirlo.".into());
+        }
+        if [self.x, self.y, self.width, self.height].iter().any(|&n| n > MAX_BOUND) {
+            return Err(format!("browser_bounds_too_large: el área de Browser supera {MAX_BOUND} px lógicos."));
         }
         Ok(())
     }
@@ -506,3 +511,8 @@ mod tests {
     }
 
 }
+
+/// RF-14 / CA-08: área nativa acotada.
+#[cfg(test)]
+#[path = "../tests/github_pr_browser_pty_h1/browser_bounds.rs"]
+mod browser_bounds;

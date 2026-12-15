@@ -145,6 +145,20 @@ fn probe_dependencies_using(node: &str) -> CmdResult<()> {
     result
 }
 
+/// H1 / B-05: escribe la evidencia en disco sin retener `state.db` y solo
+/// después la registra con el cerrojo. Si el disco falla no queda registro.
+fn persist_evidence(
+    db: &std::sync::Mutex<rusqlite::Connection>,
+    file: &std::path::Path,
+    bytes: &[u8],
+    write: impl FnOnce(&std::path::Path, &[u8]) -> std::io::Result<()>,
+    record: impl FnOnce(&rusqlite::Connection) -> CmdResult<()>,
+) -> CmdResult<()> {
+    write(file, bytes).map_err(err)?;
+    let conn = db.lock().map_err(err)?;
+    record(&conn)
+}
+
 fn prune_expired(app: &AppHandle, root: &std::path::Path) -> CmdResult<()> {
     std::fs::create_dir_all(root).map_err(err)?;
     let canonical = root.canonicalize().map_err(err)?;
@@ -682,13 +696,19 @@ pub async fn browser_qa_command(
         if updated != 1 {
             return Err("qa_sequence_denied".into());
         }
+    }
+    {
+        let state = app.state::<AppState>();
         let file = rt.evidence_dir.join(format!("{sequence:04}.json"));
-        std::fs::write(&file,serde_json::to_vec(&json!({"runId":run_id,"headSha":rt.sha,"sequence":sequence,"status":"pending","kind":payload["kind"]})).map_err(err)?).map_err(err)?;
-        conn.execute(
-            "INSERT INTO qa_evidence(run_id,sequence,status,path) VALUES(?1,?2,'pending',?3)",
-            params![run_id, sequence, file.to_string_lossy()],
-        )
-        .map_err(err)?;
+        let pending = serde_json::to_vec(&json!({"runId":run_id,"headSha":rt.sha,"sequence":sequence,"status":"pending","kind":payload["kind"]})).map_err(err)?;
+        persist_evidence(&state.db, &file, &pending, |p, b| std::fs::write(p, b), |conn| {
+            conn.execute(
+                "INSERT INTO qa_evidence(run_id,sequence,status,path) VALUES(?1,?2,'pending',?3)",
+                params![run_id, sequence, file.to_string_lossy()],
+            )
+            .map(|_| ())
+            .map_err(err)
+        })?;
     }
     let worker = rt.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
@@ -712,8 +732,7 @@ pub async fn browser_qa_command(
         }
     };
     let state = app.state::<AppState>();
-    let conn = state.db.lock().map_err(err)?;
-    active(&conn, &rt)?;
+    active(&*state.db.lock().map_err(err)?, &rt)?;
     let status = if result["status"] == "observed" {
         if assertion {
             "passed"
@@ -729,13 +748,17 @@ pub async fn browser_qa_command(
         return Err("qa_observation_too_large".into());
     }
     let file = rt.evidence_dir.join(format!("{sequence:04}.json"));
-    std::fs::write(&file, serde_json::to_vec_pretty(&evidence).map_err(err)?).map_err(err)?;
-    conn.execute(
-        "UPDATE qa_evidence SET status=?3 WHERE run_id=?1 AND sequence=?2",
-        params![run_id, sequence, status],
-    )
-    .map_err(err)?;
+    let observed = serde_json::to_vec_pretty(&evidence).map_err(err)?;
+    persist_evidence(&state.db, &file, &observed, |p, b| std::fs::write(p, b), |conn| {
+        conn.execute(
+            "UPDATE qa_evidence SET status=?3 WHERE run_id=?1 AND sequence=?2",
+            params![run_id, sequence, status],
+        )
+        .map(|_| ())
+        .map_err(err)
+    })?;
     if mutating && result["status"] != "observed" {
+        let conn = state.db.lock().map_err(err)?;
         automation::reconcile_action(
             &conn,
             rt.action_id,
@@ -1077,3 +1100,8 @@ mod tests {
         );
     }
 }
+
+/// H1 / B-05 / RF-14: evidencia QA escrita sin retener `state.db`.
+#[cfg(test)]
+#[path = "../../tests/github_pr_browser_pty_h1/qa_evidence_h1.rs"]
+mod qa_evidence_h1;
