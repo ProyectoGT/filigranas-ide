@@ -67,7 +67,15 @@ jobs:
         run: node .release-controller/scripts/release/prepare.mjs
       - run: pnpm install --frozen-lockfile
       - run: pnpm build
-      - run: pnpm test
+      - name: TypeScript tests
+        if: runner.os != 'Windows'
+        run: pnpm test
+      - name: TypeScript tests (Windows)
+        if: runner.os == 'Windows'
+        # Match CI to avoid contention between Chromium mounts and cold Vite transforms.
+        env:
+          FILIGRANAS_MOUNT_CHROMIUM: C:\Program Files\Google\Chrome\Application\chrome.exe
+        run: node --experimental-strip-types --test --test-concurrency=1 tests/*.test.ts
       - run: rustup toolchain install 1.100.0 --profile minimal --component clippy --target ${{ matrix.target }}
       - run: cargo +1.100.0 test --locked --manifest-path src-tauri/Cargo.toml
       - run: cargo +1.100.0 clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
