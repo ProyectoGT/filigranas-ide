@@ -99,8 +99,8 @@ DA2 `\x1b[>0;276;0c`; DA3 sin respuesta; OSC 11 → `\x1b]11;rgb:0000/0000/0000`
   empaquetada no se ha medido; el cableado es el mismo (`WebglAddon` tras `term.open`), y si
   WKWebView no da WebGL2 la caída al renderer DOM está medida en las pruebas. Falta la medición
   visual en la app real.
-- **Windows / Linux**: N/V. `pty.rs` tiene rama ConPTY pero no hay entorno en esta máquina; los
-  addons (WebGL/Sixel/Kitty) son multiplataforma pero no se han medido allí.
+- **Windows**: ver el [ensayo nativo posterior](#webview2-nativo-en-windows).
+- **Linux**: N/V.
 - **SSH en host real**: N/V. El byte-stream por SSH no se ha medido; la negociación kitty/sixel se
   midió por PTY local completa (proceso → PTY → emulador → respuesta → PTY → proceso).
 - **Fuentes Nerd Fonts externas**: N/V. La Geist Mono embebida sigue siendo un subconjunto latino
@@ -118,4 +118,55 @@ Habilitado y medido con arnés real: GPU WebGL con caída limpia al DOM, Sixel a
 (`;4;`) y pintado por píxel, Kitty Graphics negociado y pintado por el camino completo del PTY,
 Unicode 11 (emoji ancho 2) y búsqueda expuesta de forma segura. El contrato base (PTY, true color,
 TUI, resize con SIGWINCH, pantalla alternativa, reflow) sigue verde. Quedan como N/V: WKWebView
-nativa, Windows/Linux, SSH real, Nerd Fonts externas y el benchmark de rendimiento del renderer.
+nativa, Linux, SSH real, Nerd Fonts externas y el benchmark de rendimiento del renderer.
+
+## WebView2 nativo en Windows
+
+Se ejecutó RF-16 en Windows 11 Pro (compilación 26300) con WebView2, un perfil sintético aislado y
+dos proyectos. Cada variante completó 21 comprobaciones en el primer arranque y 21 tras reiniciar.
+En las tres, xterm usó WebGL con ANGLE sobre Intel Iris Xe y Direct3D 11. La pérdida de contexto forzada
+activó el render DOM y conservó el RGB exacto `rgb(1, 183, 211)`. El emoji llegó por ConPTY y se encontró
+con la búsqueda de xterm. Al volver al proyecto se conservaron el terminal y su búfer. Tras salir
+del shell, la interfaz abrió otra PTY en el mismo proyecto.
+
+| Variante | Kitty APC recibido | Sixel DCS recibido | Píxeles magenta por imagen y arranque |
+| --- | --- | --- | --- |
+| ConPTY del sistema (`conhost.exe` 10.0.26100.9949) | No | No | 0 |
+| ConPTY de la compilación 1.25.2603.03002, en una copia de ensayo | Sí | Sí | 64 de 64 |
+| ConPTY estable 1.25.261109001 de NuGet, en una copia de ensayo | Sí | Sí | 64 de 64 |
+
+Las tres variantes usaron el mismo ejecutable de ensayo (SHA-256
+`94c92d7610a1aba17d884af71dc9463780c2068439e1a4b1ab4887d6eb101355`). El contraste inicial usó los
+dos componentes firmados de Microsoft presentes en la instalación local de VS Code. El ensayo
+posterior usó el paquete x64 de [Microsoft.Windows.Console.ConPTY 1.25.261109001](https://www.nuget.org/packages/Microsoft.Windows.Console.ConPTY/1.25.261109001),
+publicado por Microsoft con licencia MIT. Se verificó Authenticode en los dos archivos y la ruta,
+versión y huella de la DLL cargada por Filigranas en ambos arranques.
+
+| Archivo oficial | SHA-256 |
+| --- | --- |
+| Paquete NuGet | `3D77F535DF848E44225C2A8912AC844FECB23F3057732B639F3034B587496F09` |
+| `runtimes/win-x64/native/conpty.dll` | `E971856F89748DC3B458125E9AFDD79B5E9574A7C937676116D3CBBD3B71F492` |
+| `build/native/runtimes/x64/OpenConsole.exe` | `B17E48B07EF153B420F0A6E178BACD31FB4C3390E21AE746586213FC0719A775` |
+
+Para reproducir el ensayo, prepara [el binario de WebView2 con perfil aislado](persistencia.md#7-ensayo-nativo-de-windows-y-ampliación-a-sqlite-v2)
+y ejecuta desde la raíz con Python 3 y Node disponibles. Para el contraste, usa otra carpeta de ensayo
+con una copia de ese binario, deja junto a él ambos archivos x64 del paquete oficial tras comprobar
+sus hashes y firmas, y activa `FILIGRANAS_H5_TERMINAL_SIDECAR=1`. Usa un perfil nuevo en cada variante.
+
+```powershell
+$env:FILIGRANAS_H5_TERMINAL_PYTHON = (Get-Command python).Source
+node scripts/validacion-v41/windows-h5-nativo.mjs src-tauri/target/h5-webview/filigranas-h5.exe
+```
+
+El arnés indica la ubicación de `terminal-webview2.json`. El informe registra qué secuencias de
+protocolo llegaron por ConPTY, los píxeles, el renderer, la transición tras perder WebGL y la DLL
+cargada. Con `FILIGRANAS_H5_TERMINAL_SIDECAR=1` exige ambas secuencias y 64 píxeles de cada imagen en
+los dos arranques.
+
+También se generó un NSIS x64 de ensayo sin firma con `pnpm tauri bundle --debug --bundles nsis`,
+una configuración local que asignó los dos recursos oficiales a sus nombres de archivo y el
+ejecutable con identificador de ensayo. El instalador resultante mide 9.414.085 bytes y su SHA-256
+es `4ad3cf4be4996216f2b3663c74b551778c37429b4aa75c60a67d05e2cf62b541`. El script NSIS generado incluye
+los dos archivos junto al ejecutable en `$INSTDIR` y los elimina al desinstalar. Quedan pendientes
+la incorporación al proceso de distribución, la instalación y el arranque en un entorno limpio,
+además de WKWebView, Linux y SSH en un host real.

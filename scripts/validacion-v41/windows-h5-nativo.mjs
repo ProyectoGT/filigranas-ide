@@ -28,11 +28,22 @@ assert.ok(!vscode || (!soakSeconds && !historicalProfile), 'T53 usa un perfil nu
 const t53Runs = [];
 const v1Checks = [];
 const acceptV1 = process.env.FILIGRANAS_H5_V1 === '1';
+const terminalPython = process.env.FILIGRANAS_H5_TERMINAL_PYTHON;
+assert.ok(!terminalPython || (!soakSeconds && !vscode && !acceptV1), 'RF-16 se ejecuta en una tanda funcional independiente');
+const terminalChecks = [];
 assert.ok(!acceptV1 || (!soakSeconds && !vscode), 'V1 se ejecuta en una tanda funcional independiente');
 const projectsToCreate = soakSeconds > 0 ? ['alfa', 'beta', 'gamma', 'delta', 'epsilon'] : ['alfa', 'beta'];
 if (acceptV1) projectsToCreate.push('entrega');
 const folder = await mkdtemp(join(tmpdir(), 'filigranas-h5-nativo-'));
 const root = join(folder, 'repos');
+let terminalCommand;
+if (terminalPython) {
+  const interpreter = resolve(terminalPython);
+  const probe = join(folder, 'terminal-rf16.py');
+  assert.ok([interpreter, probe].every(path => !/["%!\r\n]/.test(path)), 'Ruta no utilizable desde cmd');
+  await copyFile(new URL('./windows-h5-terminal.py', import.meta.url), probe);
+  terminalCommand = '"' + interpreter + '" "' + probe + '"';
+}
 const appData = join(dirname(binary), 'h5-qa-profile');
 await mkdir(appData);
 if (historicalProfile) await copyFile(historicalProfile, join(appData, 'filigranas.db'));
@@ -85,12 +96,13 @@ const ids = [];
 const streams = ['', ''];
 let benchmark;
 let t53;
+let terminal;
 const progress = label => fetch('/__h5_progress', { method: 'POST', body: label });
 await progress('cliente de prueba cargado');
 function check(name, ok) { checks.push({ name, ok }); if (!ok) throw Error(name); }
 try {
   check('identificador de ensayo', await getIdentifier() === 'com.filigranas.ide.h5ensayo');
-  const { root, stage, appData, projectCount, soakSeconds, t53Enabled, acceptV1 } = await fetch('/__h5_setup').then(r => r.json());
+  const { root, stage, appData, projectCount, soakSeconds, t53Enabled, acceptV1, terminalCommand } = await fetch('/__h5_setup').then(r => r.json());
   check('ruta de perfil aislada', (await normalize(await appDataDir())).toLowerCase() === (await normalize(appData)).toLowerCase());
   const workspace = stage === 'primera' ? await api.setRoot(root) : await api.workspace();
   const projects = workspace.projects;
@@ -201,6 +213,26 @@ try {
     return text.includes('contenido alfa') && text.includes('alfa conservado') && diff;
   }, 'diff real en Monaco');
   check('original y modificación en el diff de Monaco', !!comparison);
+  if (terminalCommand) {
+    await progress('RF-16: render, transporte y reapertura de ConPTY');
+    const { terminalGraphics } = await import('/scripts/validacion-v41/windows-h5-terminal.mjs');
+    const liveSession = (await sessions.list(a.path)).find(s => (s.title || s.name) === title);
+    terminal = await terminalGraphics({
+      project: a.path, session: String(liveSession.id), command: terminalCommand, waitFor, check,
+      async readRaw(command) {
+        const seek = streams[0].length;
+        await pty.write(ids[0], command + '\r');
+        return waitFor(() => {
+          const output = streams[0].slice(seek);
+          return output.includes('RF16-END') && output;
+        }, 'sonda RF-16 por el canal de ConPTY');
+      },
+      async switchAwayAndBack() { await select(b); await openAlfa(); },
+    });
+    const moduleReply = await fetch('/__h5_conpty');
+    if (!moduleReply.ok) throw Error('No se pudo identificar la biblioteca de ConPTY');
+    terminal.conpty = await moduleReply.json();
+  }
   if (acceptV1) {
     await progress('V1: Larry, Code Health, Studio y Brain');
     const { acceptanceV1 } = await import('/scripts/validacion-v41/windows-h5-v1.mjs');
@@ -280,7 +312,7 @@ try {
   }
 } catch (error) { checks.push({ name: 'ejecución', ok: false, error: String(error) }); }
 finally { await Promise.allSettled(ids.map(id => pty.close(id))); }
-await fetch('/__h5_result', { method: 'POST', body: JSON.stringify({ checks, benchmark, t53 }) });
+await fetch('/__h5_result', { method: 'POST', body: JSON.stringify({ checks, benchmark, t53, terminal }) });
 await getCurrentWindow().close();
 `;
 
@@ -291,8 +323,18 @@ const server = await createServer({
     configureServer(vite) {
       vite.middlewares.use('/__h5_setup', (_req, res) => {
         res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify({ root, stage, appData, projectCount: projectsToCreate.length, soakSeconds, t53Enabled: Boolean(vscode), acceptV1 }));
+        res.end(JSON.stringify({ root, stage, appData, projectCount: projectsToCreate.length, soakSeconds, t53Enabled: Boolean(vscode), acceptV1, terminalCommand }));
       });
+      if (terminalCommand) {
+        vite.middlewares.use('/__h5_conpty', async (_req, res) => {
+          res.setHeader('content-type', 'application/json');
+          try {
+            res.end(JSON.stringify(await inspectConPty(nativePid)));
+          } catch (error) {
+            res.writeHead(500).end(JSON.stringify({ error: error.message }));
+          }
+        });
+      }
       if (vscode) {
         vite.middlewares.use('/__h5_memory', async (_req, res) => {
           res.setHeader('content-type', 'application/json');
@@ -337,6 +379,16 @@ async function readWindowsProcesses(command, variables) {
     env: { ...env, ...variables }, encoding: 'utf8', windowsHide: true, timeout: 30_000,
   });
   return JSON.parse(stdout);
+}
+
+function inspectConPty(pid) {
+  return readWindowsProcesses(
+    "$ErrorActionPreference = 'Stop'\n" +
+    "$modules = @((Get-Process -Id ([int]$env:FILIGRANAS_RF16_PID)).Modules | Where-Object ModuleName -eq 'conpty.dll')\n" +
+    "$rows = @(foreach ($module in $modules) { @{ path = $module.FileName; version = $module.FileVersionInfo.FileVersion; sha256 = (Get-FileHash -LiteralPath $module.FileName).Hash } })\n" +
+    "ConvertTo-Json -InputObject $rows -Compress",
+    { FILIGRANAS_RF16_PID: String(pid) },
+  );
 }
 
 function sampleWindowsTree(pid) {
@@ -445,10 +497,22 @@ try {
       await pendingSample;
       assert.deepEqual(outcome, { code: 0, signal: null }, 'Salida del binario y resultado recibido: ' + JSON.stringify(report));
       const expectedChecks = (phase === 'reinicio' && soakSeconds > 0 ? 16 : 15)
-        + (acceptV1 ? (phase === 'primera' ? 11 : 7) : 0);
+        + (acceptV1 ? (phase === 'primera' ? 11 : 7) : 0) + (terminalPython ? 6 : 0);
       assert.ok(report?.checks.length === expectedChecks && report.checks.every(check => check.ok), JSON.stringify(report));
       console.log(JSON.stringify({ phase, checks: report.checks }));
       if (acceptV1) v1Checks.push({ phase, checks: report.checks });
+      if (terminalPython) {
+        if (process.env.FILIGRANAS_H5_TERMINAL_SIDECAR === '1') {
+          assert.deepEqual(report.terminal.conpty.map(module => resolve(module.path).toLowerCase()),
+            [join(dirname(binary), 'conpty.dll').toLowerCase()], 'No se cargó la biblioteca junto al binario');
+          assert.ok(report.terminal.frames.kitty && report.terminal.frames.sixel,
+            'El ConPTY adyacente debe entregar las secuencias Kitty y Sixel');
+          assert.deepEqual([report.terminal.rendered.kittyPixels, report.terminal.rendered.sixelPixels],
+            [64, 64], 'WebView2 debe pintar los 64 píxeles de cada protocolo');
+        }
+        terminalChecks.push({ phase, checks: report.checks, ...report.terminal });
+        console.log(JSON.stringify({ terminalRF16: terminalChecks.at(-1) }));
+      }
       if (vscode) {
         assert.ok(report.t53?.memory?.rootRss > 0, JSON.stringify(report.t53));
         const observed = new Map(nativeSample.filter(item => item.started).map(item => [item.pid, item]));
@@ -475,6 +539,15 @@ try {
     } finally {
       if (!outcome) app.kill();
     }
+  }
+  if (terminalPython) {
+    const evidence = join(folder, 'terminal-webview2.json');
+    await writeFile(evidence, JSON.stringify({
+      source: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim(),
+      binarySha256: createHash('sha256').update(executable).digest('hex'),
+      runs: terminalChecks,
+    }, null, 2) + '\n');
+    console.log(JSON.stringify({ terminalEvidence: evidence }));
   }
   if (acceptV1) {
     assert.equal(gitEntrega('rev-list', '--count', 'HEAD'), '2');
