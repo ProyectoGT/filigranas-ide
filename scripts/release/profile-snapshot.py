@@ -1,5 +1,6 @@
 """Respaldo SQLite coherente e inventario privado para validar una actualización."""
 import argparse
+from collections import Counter
 from contextlib import closing
 import hashlib
 import json
@@ -72,9 +73,10 @@ def compare(before, after):
     new = load_inventory(after)
     for name, table in old.items():
         current = new.get(name, {'rows': 0, 'hashes': [], 'identities': []})
+        missing_rows = Counter(table['hashes']) - Counter(current['hashes'])
         print(json.dumps({'table': name, 'before': table['rows'], 'after': current['rows'],
                           'missing_identities': len(set(table['identities']) - set(current['identities'])),
-                          'changed_or_missing_rows': len(set(table['hashes']) - set(current['hashes']))}))
+                          'changed_or_missing_rows': sum(missing_rows.values())}))
     # Los metadatos de turnos y sesiones pueden cambiar al cerrar o reabrir.
     # La comparación informa diferencias para revisión y no declara aceptación automática.
 

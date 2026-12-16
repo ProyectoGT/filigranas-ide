@@ -374,6 +374,38 @@ test('A→B: el respaldo del perfil es privado, no filtra conversaciones y detec
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('A→B: detecta que falta una fila repetida aunque el total no cambie', () => {
+  const dir = tempDir('profile-duplicates');
+  const tool = join(scripts, 'profile-snapshot.py');
+  try {
+    const db = join(dir, 'filigranas.db');
+    const before = join(dir, 'antes');
+    const after = join(dir, 'despues');
+    const seed = py(['-c', `import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("CREATE TABLE events (body TEXT)")
+    db.execute("INSERT INTO events VALUES ('uno'), ('uno'), ('dos')")
+`, db]);
+    assert.equal(seed.status, 0, seed.stderr);
+    const first = py([tool, 'snapshot', '--database', db, '--output', before]);
+    assert.equal(first.status, 0, first.stderr);
+
+    const change = py(['-c', `import sqlite3, sys
+with sqlite3.connect(sys.argv[1]) as db:
+    db.execute("UPDATE events SET body = 'dos' WHERE rowid = 1")
+`, db]);
+    assert.equal(change.status, 0, change.stderr);
+    const second = py([tool, 'snapshot', '--database', db, '--output', after]);
+    assert.equal(second.status, 0, second.stderr);
+
+    const report = py([tool, 'compare', before, after]);
+    assert.equal(report.status, 0, report.stderr);
+    assert.deepEqual(JSON.parse(report.stdout), {
+      table: 'events', before: 3, after: 3, missing_identities: 0, changed_or_missing_rows: 1,
+    });
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('A→B: un perfil ausente o corrupto falla sin dejar una carpeta de evidencia incompleta', () => {
   const dir = tempDir('profile-error');
   const tool = join(scripts, 'profile-snapshot.py');
