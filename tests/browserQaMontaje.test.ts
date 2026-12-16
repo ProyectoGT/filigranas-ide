@@ -592,6 +592,25 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     assertOk(toasts.at(-1)?.tone === 'bad', 'un resultado QA fallido se presenta como fallo al finalizar');
     reportPhase('case7_failed_runtime_report_ok');
 
+    await qaRef.open();
+    const beforeControl = qaRef.run()!;
+    const leaseId = qaRef.session()!.id;
+    const secondUrl = FULL_URL + '&second=1';
+    assertOk(await qaRef.exec({ kind: 'navigate', url: secondUrl }), 'navegación antes de tomar el control');
+    await qaRef.control('take_control');
+    const beforePausedCommand = ipcState.commandCalls.length;
+    const pausedCommand = await qaRef.exec({ kind: 'logs' });
+    await qaRef.control('resume');
+    const resumed = qaRef.run()!;
+    assertOk(resumed.runId !== beforeControl.runId, 'reanudar arranca un Chromium ligado al lease nuevo');
+    assertOk(qaRef.session()?.id === leaseId, 'reanudar mantiene la sesión de QA');
+    assertOk(resumed.url === secondUrl && resumed.sequence === 1,
+      'reanudar navega a la última URL confirmada con una secuencia nueva');
+    assertOk(pausedCommand === false && ipcState.commandCalls.length === beforePausedCommand + 1,
+      'mientras el usuario tiene el control solo se envía la navegación del Chromium nuevo');
+    await qaRef.control('stop');
+    reportPhase('case8_resume_new_lease_ok');
+
     await sendReport('PASS');
   } catch (err: any) {
     const msg = 'FAIL: ' + (err?.stack || err?.message || String(err));

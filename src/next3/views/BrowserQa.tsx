@@ -62,9 +62,9 @@ export function createQa(a: App, target: () => string) {
     }
   });
 
-  async function open() {
+  async function open(previous?: { session: QaSession; url: string }) {
     const project = appState.activeProject;
-    const t = qaTarget(target());
+    const t = qaTarget(previous?.url ?? target());
     if (!project || !t) {
       a.toast({ tone: 'warn', title: 'Elige una URL local', detail: 'QA solo actúa sobre un origen autorizado.' });
       return;
@@ -77,12 +77,14 @@ export function createQa(a: App, target: () => string) {
     if (prevRun) {
       setRun(null);
       setCapture(null);
-      void browserQa.stop(prevRun.runId).catch(() => {});
+      const stopped = browserQa.stop(prevRun.runId).catch(() => {});
+      if (previous) await stopped;
     }
     let openedSession: QaSession | null = null;
     let startedRunId: string | null = null;
     try {
-      let s = await qaPolicy.openSession(project, 'filigranas', t.pageKey, [t.origin]);
+      if (!isActiveEpoch(opEpoch, project)) return;
+      let s = previous?.session ?? await qaPolicy.openSession(project, 'filigranas', t.pageKey, [t.origin]);
       openedSession = s;
       if (!isActiveEpoch(opEpoch, project)) {
         void qaPolicy.control(s.id, 'stop').catch(() => {});
@@ -158,16 +160,30 @@ export function createQa(a: App, target: () => string) {
       }
       return;
     }
-    if (!s) return;
+    if (!s || busy()) return;
+    if (action === 'resume') {
+      const r = run();
+      if (r?.project === appState.activeProject && s.status !== 'running') {
+        await open({ session: s, url: r.url });
+      }
+      return;
+    }
     const opEpoch = epoch;
     const sid = s.id;
+    setBusy(true);
     try {
       const next = await qaPolicy.control(sid, action);
       if (disposed || epoch !== opEpoch || session()?.id !== sid) return;
+      epoch += 1;
+      clearClickTimer();
       setSession(next);
       setCursor(c => ({ ...c, state: action === 'take_control' ? 'user_control' : 'idle' }));
+      setBusy(false);
     } catch (e) {
-      if (!disposed && epoch === opEpoch) fail(e);
+      if (!disposed && epoch === opEpoch) {
+        setBusy(false);
+        fail(e);
+      }
     }
   }
   async function finish() {
@@ -194,7 +210,7 @@ export function createQa(a: App, target: () => string) {
   /** Ejecuta un paso. Las mutaciones piden antes la concesión H4 (tu aprobación expresa). */
   async function exec(cmd: QaRuntimeCommand, approved = false, expectedRunId?: string): Promise<boolean> {
     const r = run(), s = session();
-    if (!r || !s) return false;
+    if (!r || s?.status !== 'running') return false;
     if (expectedRunId && r.runId !== expectedRunId) return false;
     if (r.project !== appState.activeProject) {
       fail('Este run QA pertenece a otro proyecto: deténlo antes de usarlo aquí.');
@@ -347,10 +363,10 @@ export function QaPanel(p: { qa: Qa }) {
         <div class="qa-bar">
           <span class="qa-badge"><span class={'mark mark-' + (q.session()?.status === 'running' ? 'running' : q.session()?.status === 'user_control' ? 'waiting' : 'idle')} />{q.session()?.status === 'user_control' ? 'Tienes el control' : q.session()?.status === 'paused' ? 'En pausa' : 'QA en marcha'} · {q.run()!.headSha.slice(0, 7)}</span>
           <span class="grow" />
-          <Show when={q.session()?.status === 'running'} fallback={<button class="btn quiet sm" onClick={() => void q.control('resume')}>Reanudar</button>}>
-            <button class="btn quiet sm" onClick={() => void q.control('take_control')}>Tomar el control</button><button class="btn quiet sm" onClick={() => void q.control('pause')}>Pausar</button>
+          <Show when={q.session()?.status === 'running'} fallback={<button class="btn quiet sm" disabled={q.busy()} onClick={() => void q.control('resume')}>Reanudar</button>}>
+            <button class="btn quiet sm" disabled={q.busy()} onClick={() => void q.control('take_control')}>Tomar el control</button><button class="btn quiet sm" disabled={q.busy()} onClick={() => void q.control('pause')}>Pausar</button>
           </Show>
-          <button class="btn quiet sm" onClick={() => void q.finish()}>Finalizar</button><button class="btn danger sm" onClick={() => void q.control('stop')}>Detener</button>
+          <button class="btn quiet sm" disabled={q.busy() || q.session()?.status !== 'running'} onClick={() => void q.finish()}>Finalizar</button><button class="btn danger sm" onClick={() => void q.control('stop')}>Detener</button>
         </div>
         <p class="quiet qa-evidence" data-run-id={q.run()!.runId}>Prueba en Chromium aislado (proyecto {q.run()!.project.split(/[\\/]/).pop()}, run <code>{q.run()!.runId}</code>): <code>{q.run()!.url}</code>. {runCapture() ? `Última captura del runtime: ${runCapture()!.sha.slice(0, 12)} · ${Math.round(runCapture()!.bytes / 1024)} KB (paso ${runCapture()!.seq}).` : 'Aún sin captura del runtime.'} La vista de la izquierda es una vista previa independiente, no la página probada.</p>
         <form class="qa-cmd" onSubmit={e => { e.preventDefault(); void submit(); }}>
