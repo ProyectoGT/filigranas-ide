@@ -14,7 +14,7 @@ Antes de ejecutar la certificación real, el equipo debe aprovisionar los recurs
 
 | Recurso | Integración | Entorno / Dispositivo | Permisos mínimos exactos del token / cuenta | Configuración requerida | Coste aprox. | Responsable |
 |---|---|---|---|---|---|---|
-| **Instancia Coolify de staging** (issue #153) | Coolify (`T67`–`T74`) | Servidor staging accesible por HTTPS con certificado TLS válido, proyecto de ensayo y 1 app (`application`) + 1 stack (`compose`) de prueba | API Key de Coolify dedicada a la instancia de ensayo (sin acceso a producción; usuario de servicio o cuenta separada de producción) | HTTPS público o accesible desde el host de prueba; endpoint `/health` con código 200; historial con al menos 2 imágenes desplegadas para probar rollback | 0 €: solo un servidor que ya exista (no alquilar VPS) | **Bilal** (asignado en issue #153) |
+| **Instancia Coolify de staging** (issue #173) | Coolify (`T67`–`T74`) | Servidor staging accesible por HTTPS con certificado TLS válido, proyecto de ensayo y 1 app (`application`) + 1 stack (`compose`) de prueba | API Key de Coolify dedicada a la instancia de ensayo (sin acceso a producción; usuario de servicio o cuenta separada de producción) | HTTPS público o accesible desde el host de prueba; endpoint `/health` con código 200; historial con al menos 2 imágenes desplegadas para probar rollback | 0 €: solo un servidor que ya exista (no alquilar VPS) | Seguimiento en #173 |
 | **Zona DNS de ensayo en Cloudflare** | Cloudflare (`T93`–`T99`) | Dominio de ensayo en cuenta Cloudflare (nunca dominio de producción) | API Token con ámbito restringido (**Zone-scoped**) a **una única zona de ensayo**: `Zone:Zone:Read` + `Zone:DNS:Edit` + `Zone:Zone Settings:Read`. **Prohibido** `Account:*`, `All zones`, `SSL and Certificates:Edit` o Global API Key | 1 registro MX/TXT sintético de correo preexistente (para verificar que nunca se toca); modo SSL `Full (Strict)` en zona; sin Tunnel/Access salvo ensayo P2 aparte | 0 €: plan Free y un dominio que ya exista (no comprar) | Por asignar (equipo infra) |
 | **Repositorio GitHub de ensayo con Actions** | GitHub y CI (`GH-01`, `CI-01`–`CI-03`) | Repositorio de ensayo (**público**, sin datos privados y separado del repo principal) con workflow CI rápido (`pass` y `fail` reproducible) | Fine-grained PAT limitado **solo al repo de ensayo**: `Contents: Read & Write`, `Pull requests: Read & Write`, `Checks: Read`, `Actions: Read & Write` (solo para rerun de checks); o sesión `gh auth login` con cuenta de ensayo limitada a ese repo | Protección de rama en `main` con 1 check requerido; sin secretos de producción en Actions | 0 € (repositorio público, ejecutores estándar) | Por asignar (mantenedor repo) |
 | **Pareja de equipos Mac + Windows en LAN privada** | Remote (`T56`–`T66`, `RM-06`) y Llavero OS | 1 Mac (macOS 14+, Apple Silicon o Intel) como host + 1 ThinkPad Windows 11 como cliente en la misma LAN privada (o Tailscale privado autorizado) | Sin token externo: emparejamiento mTLS con invitación de 1 uso (5 min); clave privada generada en el dispositivo y guardada en Keychain / Credential Manager | Firewall local permitiendo el puerto del servidor Remote en LAN privada y UDP `47615` solo en subred LAN; relojes sincronizados (NTP) | 0 € (equipos existentes del equipo) | Por asignar (usuario / QA) |
@@ -113,7 +113,7 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 
 ### 4.1 Coolify (`T67`–`T74` y latencia `p95 ≤ 30 s`)
 
-> Asignado a **Bilal** (issue #153). Anotar resultados reales también en `docs/transformacion/h4/coolify.md`.
+> El ensayo de Coolify se sigue en #173. La #153 corresponde a la prueba anterior de Dokploy. Anotar resultados reales también en `docs/transformacion/h4/coolify.md`.
 
 #### T67 · Conexión real, versión, credencial revocada y anti-SSRF
 - **ID:** `T67` (`DP-01`, `SEC-01`)
@@ -434,7 +434,7 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 - **Pruebas en `infraestructura real` aprobadas:** `1 / 21` en esta matriz (`T79` con modelo va aparte: no ejecutado)
 - **Pruebas en `mock` / `loopback`:** no contabilizadas para certificación.
 - **Bloqueantes abiertos:**
-  - Instancia Coolify de staging (issue #153, Bilal).
+  - Instancia Coolify de staging (issue #173).
   - Zona DNS de ensayo y token scoped en Cloudflare.
   - Pareja real Mac host + ThinkPad Windows en LAN privada (`RM-06`).
 - **No ejecutado por decisión del usuario (sin gasto):** turno real con modelo dentro de `sbx` (`T79`). El gate que dependa de él sigue sin declararse.
