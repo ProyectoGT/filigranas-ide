@@ -6,6 +6,7 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
 
 const MAX_TEXT: u64 = 512 * 1024;
@@ -148,7 +149,7 @@ fn tree(out: &mut Vec<Document>, root: &Path, dir: &Path, scope: &str, category:
 }
 
 fn inventory(
-    conn: &Connection,
+    installed: Installed,
     home: &Path,
     project: Option<&Path>,
     resources: Option<&Path>,
@@ -272,7 +273,7 @@ fn inventory(
             );
         }
     }
-    for installed in capabilities::installed(conn)?.into_values() {
+    for installed in installed.into_values() {
         let m = installed.manifest;
         let root = capabilities::version_dir(store, &m);
         for file in m
@@ -318,7 +319,18 @@ fn inventory(
 
 fn read_file(root: &Path, path: &Path) -> CmdResult<String> {
     let safe = crate::paths::inside(root, path)?;
-    let file = std::fs::File::open(safe).map_err(err)?;
+    // Fail-closed sin bloquear: un FIFO o dispositivo nunca se abre como fuente.
+    if !std::fs::metadata(&safe).map_err(err)?.is_file() {
+        return Err("la fuente no es un archivo regular".into());
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.open(safe).map_err(err)?;
     if !file.metadata().map_err(err)?.is_file() {
         return Err("la fuente no es un archivo regular".into());
     }
@@ -349,24 +361,55 @@ fn read(doc: Document) -> CmdResult<String> {
     }
 }
 
+type Installed = std::collections::BTreeMap<String, capabilities::Installed>;
+
+/// Única sección con `state.db` tomado (H1/B-05): resuelve el proyecto y copia las
+/// extensiones instaladas. El recorrido y la lectura de disco ocurren sin el lock.
+fn scope(db: &Mutex<Connection>, project: Option<String>) -> CmdResult<(Option<String>, Installed)> {
+    let conn = db.lock().map_err(err)?;
+    let project = project
+        .map(|p| crate::workspace::project_path(&conn, &p))
+        .transpose()?;
+    Ok((project, capabilities::installed(&conn)?))
+}
+
+/// Fuentes visibles para el ámbito pedido.
+fn list_sources(
+    db: &Mutex<Connection>,
+    home: &Path,
+    project: Option<String>,
+    resources: Option<&Path>,
+    store: &Path,
+) -> CmdResult<Vec<Source>> {
+    let (project, installed) = scope(db, project)?;
+    inventory(installed, home, project.as_deref().map(Path::new), resources, store)
+        .map(|docs| docs.into_iter().map(|d| d.info).collect())
+}
+
+/// Lee una fuente resolviendo su id contra el inventario actual (allowlist).
+fn read_source(
+    db: &Mutex<Connection>,
+    home: &Path,
+    project: Option<String>,
+    resources: Option<&Path>,
+    store: &Path,
+    id: &str,
+) -> CmdResult<String> {
+    let (project, installed) = scope(db, project)?;
+    let doc = inventory(installed, home, project.as_deref().map(Path::new), resources, store)?
+        .into_iter()
+        .find(|d| d.info.id == id)
+        .ok_or("fuente desconocida o fuera del ámbito actual")?;
+    read(doc)
+}
+
 #[tauri::command]
 pub async fn instructions_list(app: AppHandle, project: Option<String>) -> CmdResult<Vec<Source>> {
     let home = app.path().home_dir().map_err(err)?;
     let resources = skills::resource_root(&app);
     let store = capabilities::store(&app)?;
     crate::background_read(app, move |state| {
-        let conn = state.db.lock().map_err(err)?;
-        let project = project
-            .map(|p| crate::workspace::project_path(&conn, &p))
-            .transpose()?;
-        inventory(
-            &conn,
-            &home,
-            project.as_deref().map(Path::new),
-            resources.as_deref(),
-            &store,
-        )
-        .map(|docs| docs.into_iter().map(|d| d.info).collect())
+        list_sources(&state.db, &home, project, resources.as_deref(), &store)
     })
     .await
 }
@@ -381,21 +424,7 @@ pub async fn instructions_read(
     let resources = skills::resource_root(&app);
     let store = capabilities::store(&app)?;
     crate::background_read(app, move |state| {
-        let conn = state.db.lock().map_err(err)?;
-        let project = project
-            .map(|p| crate::workspace::project_path(&conn, &p))
-            .transpose()?;
-        let doc = inventory(
-            &conn,
-            &home,
-            project.as_deref().map(Path::new),
-            resources.as_deref(),
-            &store,
-        )?
-        .into_iter()
-        .find(|d| d.info.id == id)
-        .ok_or("fuente desconocida o fuera del ámbito actual")?;
-        read(doc)
+        read_source(&state.db, &home, project, resources.as_deref(), &store, &id)
     })
     .await
 }
@@ -411,7 +440,7 @@ mod tests {
         std::fs::write(root.join("AGENTS.md"), "project rules").unwrap();
         std::fs::write(root.join("private.md"), "not instructions").unwrap();
         std::fs::write(root.join(".claude/rules/style.md"), "style").unwrap();
-        let docs = inventory(&conn, &root, Some(&root), None, &root).unwrap();
+        let docs = inventory(capabilities::installed(&conn).unwrap(), &root, Some(&root), None, &root).unwrap();
         assert!(!docs
             .iter()
             .any(|d| Path::new(&d.info.source).ends_with("private.md")));
@@ -424,7 +453,7 @@ mod tests {
             .unwrap();
         assert_eq!(read(policies).unwrap(), capabilities::POLICIES);
         for (name, _, body) in skills::instruction_sources() {
-            let doc = inventory(&conn, &root, None, None, &root)
+            let doc = inventory(capabilities::installed(&conn).unwrap(), &root, None, None, &root)
                 .unwrap()
                 .into_iter()
                 .find(|d| d.info.id == format!("resources/skills/{name}/SKILL.md"))
@@ -439,7 +468,7 @@ mod tests {
         let resources = Path::new(env!("CARGO_MANIFEST_DIR")).join("resources/skills");
         let root = std::env::temp_dir().join(format!("instructions-refs-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&root).unwrap();
-        let docs = inventory(&conn, &root, None, Some(&resources), &root).unwrap();
+        let docs = inventory(capabilities::installed(&conn).unwrap(), &root, None, Some(&resources), &root).unwrap();
         let nested = docs
             .iter()
             .filter(|d| {
@@ -511,3 +540,7 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/seguridad_adjuntos_auto/instructions.rs"]
+mod seguridad_adjuntos_auto;
