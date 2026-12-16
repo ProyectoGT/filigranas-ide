@@ -112,6 +112,17 @@ function executable(explicitCandidates) {
   return found;
 }
 
+/**
+ * Entorno del navegador QA. Con `__COMPAT_LAYER` (p. ej. `DetectorsAppHealth`, que Windows
+ * hereda a procesos lanzados desde algunos editores) Edge se relanza sin la capa y el proceso
+ * lanzado sale con 0: la tubería CDP muere y el navegador real queda huérfano.
+ */
+export function browserEnv(env = process.env) {
+  const out = { ...env };
+  for (const key of Object.keys(out)) if (key.toUpperCase() === '__COMPAT_LAYER') delete out[key];
+  return out;
+}
+
 export function probe(candidates) { return {status:'available',node:process.version,browser:executable(candidates),platform:process.platform}; }
 
 export async function launch(config, { candidates, localTimeoutMs } = {}) {
@@ -128,7 +139,7 @@ export async function launch(config, { candidates, localTimeoutMs } = {}) {
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--disable-features=DnsOverHttps,UseDnsHttpsSvcbAlpn',
       ...(config.headless ? ['--headless=new'] : []), 'about:blank'],
-    { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true });
+    { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true, env: browserEnv() });
     const cdp = new Pipe(child);
     let session;
     let target;
