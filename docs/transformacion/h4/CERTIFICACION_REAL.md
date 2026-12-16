@@ -406,7 +406,7 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 
 | ID Prueba | Integración / Área | Entorno (`mock` / `loopback` / `infraestructura real`) | Estado (`PENDIENTE` / `APROBADO` / `FALLO` / `BLOQUEADO` / `NO EJECUTADO`) | Métrica clave (latencia / muestras) | Evidencia (ruta local o enlace sin secretos) | ¿Certifica? (`SÍ` solo si `infraestructura real` + `APROBADO`) |
 |---|---|---|---|---|---|---|
-| `CERT-VAULT-01` (Win) | Llavero Windows | `infraestructura real` | `PENDIENTE` | 1280 B roundtrip | | `NO` |
+| `CERT-VAULT-01` (Win) | Llavero Windows | `infraestructura real` | `APROBADO` | 1280 B guardados, reemplazados y borrados | [Ensayo del 16 de diciembre](#ensayos-de-windows-del-16-de-diciembre) | `SÍ` |
 | `CERT-VAULT-01` (Mac) | Llavero macOS | `infraestructura real` | `PENDIENTE` | 1280 B roundtrip | | `NO` |
 | `CERT-KS-01` | Kill-switch y aprobaciones | `infraestructura real` | `PENDIENTE` | parada ≤ 10 s | | `NO` |
 | `T67` | Coolify (conexión/SSRF) | `infraestructura real` | `PENDIENTE` | — | | `NO` |
@@ -431,7 +431,7 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
 
 ### Resumen de cierre (solo rellenar tras ejecutar en infraestructura real)
 
-- **Pruebas en `infraestructura real` aprobadas:** `0 / 21` (`T79` con modelo va aparte: no ejecutado)
+- **Pruebas en `infraestructura real` aprobadas:** `1 / 21` en esta matriz (`T79` con modelo va aparte: no ejecutado)
 - **Pruebas en `mock` / `loopback`:** no contabilizadas para certificación.
 - **Bloqueantes abiertos:**
   - Instancia Coolify de staging (issue #153, Bilal).
@@ -439,3 +439,11 @@ Todos los secretos se almacenan exclusivamente en el llavero del sistema operati
   - Pareja real Mac host + ThinkPad Windows en LAN privada (`RM-06`).
 - **No ejecutado por decisión del usuario (sin gasto):** turno real con modelo dentro de `sbx` (`T79`). El gate que dependa de él sigue sin declararse.
 - **Declaración:** Este documento **no** declara superados `G-H4` ni `G-OA3`.
+
+
+### Ensayos de Windows del 16 de diciembre
+
+Revisión de la rama de ensayo `12f106d`, basada en `main@b13467a`.
+
+- `CERT-VAULT-01` (Windows): `integrations::secrets::tests::real_os_vault_roundtrip` pasó en el Administrador de credenciales, con un identificador de prueba único. Resultado: `VAULT_ROUNDTRIP save=true replace=true delete=true`.
+- Browser QA: `real_public_https_browser` pasó con Chromium real, la resolución pública fijada a la IP autorizada y una lectura de `https://example.com`. Los tres casos de `browserQaRuntime.test.ts` también pasaron con Chromium real sobre la web sintética local. El ciclo detectó el fallo, verificó la corrección, capturó los dos temas y bloqueó la redirección al puerto ajeno, con cero accesos al destino no autorizado. Falta el recorrido completo en staging, con intervención del usuario y reinicio del proceso, para certificar `CERT-QA-01` y `CERT-QA-02`.
