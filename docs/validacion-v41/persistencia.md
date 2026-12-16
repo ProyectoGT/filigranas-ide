@@ -182,6 +182,12 @@ sin solicitar permisos. Ocho sesiones de diez completaron un turno en esa pasada
 seguían en curso al concluir los dos minutos. El ensayo usó un intermediario para registrar el transporte y sirve para diagnosticar el
 cierre de turnos.
 
+La primera ejecución larga conservó diez sesiones con resultados y registró, en su último
+informe de avance, 110 turnos completos, 5.823 fragmentos y 1.019 cambios de proyecto a los
+17 minutos. Una edición de `src/ipc.ts` en el mismo worktree provocó una recarga de Vite que
+interrumpió la prueba. Para repetirla se usa un checkout dedicado al SHA del ensayo y el
+servidor de desarrollo con recarga en caliente desactivada.
+
 ## 8. Recorrido nativo de V1 en Windows
 
 El 16 de diciembre de 2026 pasaron 26 comprobaciones en el primer arranque y 22 tras reiniciar WebView2, con tres repositorios sintéticos. Se comprobó la ruta de datos aislada mediante IPC y se abrió su SQLite final en modo de solo lectura. `integrity_check` y la comprobación de claves foráneas pasaron. Había dos recuerdos de Brain, un informe SARIF con su resolución, dos PNG aprobados y cero turnos.

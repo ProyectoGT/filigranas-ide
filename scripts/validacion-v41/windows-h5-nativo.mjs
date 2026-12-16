@@ -342,7 +342,7 @@ await getCurrentWindow().close();
 `;
 
 const server = await createServer({
-  server: { host: '127.0.0.1', port: 14584, strictPort: true, watch: null },
+  server: { host: '127.0.0.1', port: 14584, strictPort: true, hmr: false, ws: false, watch: null },
   plugins: [{
     name: 'filigranas-h5',
     configureServer(vite) {
