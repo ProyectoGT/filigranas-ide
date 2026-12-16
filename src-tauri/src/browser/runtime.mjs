@@ -16,7 +16,7 @@ export function localTarget(raw, origins) {
   return u;
 }
 
-export async function networkGate(origins, httpsTarget) {
+export async function networkGate(origins, httpsTarget, localTimeoutMs = 10000) {
   for (const origin of origins) {
     if (origin === httpsTarget?.origin && new URL(origin).protocol === 'https:') continue;
     localTarget(origin, origins);
@@ -33,7 +33,7 @@ export async function networkGate(origins, httpsTarget) {
     const headers = { ...req.headers, host: u.host };
     delete headers['proxy-authorization']; delete headers['proxy-connection'];
     const upstream = request({ hostname: '127.0.0.1', port: u.port, path: u.pathname + u.search,
-      method: req.method, headers, timeout: 10000 }, reply => {
+      method: req.method, headers, timeout: localTimeoutMs }, reply => {
       reply.on('data',account);
       res.writeHead(reply.statusCode, reply.headers); reply.pipe(res);
     });
@@ -116,6 +116,8 @@ export function probe(candidates) { return {status:'available',node:process.vers
 
 export async function launch(config, candidates) {
   const gate = await networkGate(config.origins, config.httpsTarget);
+export async function launch(config, { candidates, localTimeoutMs } = {}) {
+  const gate = await networkGate(config.origins, config.httpsTarget, localTimeoutMs);
   const profile = config.profileDir || await mkdtemp(join(tmpdir(), 'filigranas-qa-'));
   if (config.profileDir) await mkdir(profile, { recursive: false });
   let child;
