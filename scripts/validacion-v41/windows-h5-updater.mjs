@@ -61,7 +61,9 @@ function json(res, body) {
   res.end(JSON.stringify(body));
 }
 const server = await createServer({
-  configFile: false, server: { host: '127.0.0.1', port: 14584, strictPort: true, hmr: false },
+  configFile: false,
+  optimizeDeps: { noDiscovery: true, include: [] },
+  server: { host: '127.0.0.1', port: 14584, strictPort: true, hmr: false, watch: null },
   plugins: [{
     name: 'filigranas-h5-updater',
     configureServer(vite) {

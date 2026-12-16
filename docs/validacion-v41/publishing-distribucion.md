@@ -129,10 +129,32 @@ dos respaldos previos y de la base final. `rotation-evidence.json` guarda las co
 las solicitudes al canal local. El canal de bucle local está limitado a la variante Windows de
 depuración con la opción `h5-updater`, el identificador de ensayo y el perfil relativo indicado.
 
-Se comprobó la compilación Windows con la opción de ensayo y los metadatos de A en el binario
-x64 y su lanzador NSIS. El recorrido completo queda pendiente de generar el puente y B y
-lanzar la actualización. La certificación H5 requiere repetirla con artefactos publicados y
-firmados, en las plataformas del plan y con un perfil histórico de uso real.
+### Resultado en Windows x64
+
+Se validaron las versiones incrustadas y las firmas de actualización de los tres NSIS. El
+primer intento rechazó correctamente la clave desconocida y luego expiró al consultar de nuevo
+el manifiesto local. Se desactivó el escaneo de dependencias de Vite en el arnés y se repitió
+con los mismos instaladores en otra carpeta.
+
+| Versión | Canal consultado | SHA-256 del NSIS |
+| --- | --- | --- |
+| A · 0.2.901 | `channel-stable` | `e9d30b60ed34ddb5b237df050f091790345d6ab0b0e1cf45b26a02928cd3fb0b` |
+| Puente · 0.2.902 | `channel-stable-v2` | `2f922cbf18a0cd1dc548c7f4a9b805b2aa02e32cbd3e51ad69ba4969ae9ad41a` |
+| B · 0.2.903 | `channel-stable-v2` | `06cf23bee2533bb605858b05a090201e6853fcbf13ff5c37b9381b797beae111` |
+
+A rechazó B cuando se le ofreció directamente con la clave nueva y aceptó el puente firmado
+con la clave original. Tras el reinicio, el puente consultó dos veces el manifiesto para
+seleccionar la clave nueva y rechazó la descarga con un byte añadido. Instaló después el paquete
+firmado correcto. B arrancó automáticamente, conservó solo la clave nueva y dejó de ofrecerse
+como actualización. El registro de Windows y los metadatos PE confirmaron la versión B instalada.
+
+El proyecto sintético reapareció tras ambos saltos. Los dos respaldos `pre-update` y la base
+final devolvieron `ok` en `PRAGMA integrity_check` y conservaron la raíz del proyecto. Se
+desinstaló la variante de ensayo, se verificó la retirada de su registro y se conservaron el
+perfil sintético y `rotation-evidence.json` en la carpeta temporal.
+
+La certificación H5 requiere repetir el recorrido con artefactos publicados y firmas de
+plataforma, en Windows y macOS y con un perfil histórico de uso real.
 
 ## Evaluación Linux para H5 (HALL-149 / DEC-09)
 
