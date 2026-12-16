@@ -13,6 +13,7 @@ import {
 } from '../data/chatSplits';
 import '../ui/SplitWorkspace.css';
 import { Composer } from '../ui/Composer';
+import { SessionBar } from '../ui/SessionBar';
 import { MessageView } from '../ui/MessageView';
 import { Navigator } from '../ui/Navigator';
 import { CIcon } from '../ui/Icon';
@@ -206,6 +207,7 @@ export function Workspace(p: { app: App; compact: boolean }) {
   const reading = () => (
         <div class="reading" classList={{ 'cs-host': !splits.multi() }}>
           <Show when={!splits.multi()}><SplitTools ops={paneOps} paneKey={splits.active().key} /></Show>
+          <Show when={a.real && !splits.multi()}><div class="cs-head"><SessionBar app={a} compact={p.compact} top /></div></Show>
           <div class="scroll" ref={bindScroller} onScroll={() => { measure(); if (a.real && a.sessionId() && scroller) appActions.setScrollPosition(a.sessionId()!, scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 40 ? -1 : scroller.scrollTop); }}>
             <div class="column">
               <Show when={a.session()} fallback={<div class="empty-state"><p class="serif">Ninguna conversación abierta</p><span>{a.project() ? `Escribe abajo para empezar una en ${a.project()!.name}, o elige una de la izquierda.` : 'Elige o crea un proyecto en la columna izquierda.'}</span></div>}>
@@ -306,7 +308,7 @@ export function Workspace(p: { app: App; compact: boolean }) {
         <Show when={ctx() && !p.compact}><Context app={a} /></Show>
       </div>
       <Show when={!splits.multi()}>
-        <div class="dock"><Composer app={a} compact={p.compact} /></div>
+        <div class="dock"><Composer app={a} compact={p.compact} bar={false} /></div>
       </Show>
     </section>
   );
@@ -392,6 +394,7 @@ function SplitView(p: { app: App; splits: ChatSplits; ops: PaneOps; onBrain: (id
       <div class="cs-node cs-pane" classList={{ active: active() }} data-pane={q.k} data-session={sid() ?? ''}
         onPointerDown={() => { if (!active()) p.ops.focus(q.k); }}>
         <div class="cs-bar">
+          <Show when={p.app.real && sid()}><SessionBar app={p.app} sessionId={sid()} compact top /></Show>
           <select class="cs-pick" aria-label="Conversación del panel" title={title()} value={sid() ?? ''}
             onChange={e => { const v = e.currentTarget.value; if (v) p.ops.assign(q.k, v); }}>
             <Show when={!sid()}><option value="">Elige una conversación</option></Show>
@@ -460,7 +463,7 @@ function PaneChat(p: { app: App; sid: string; onBrain: (id: string) => void; onO
         </div>
       </div>
       <div class="cs-dock">
-        <Composer app={a} sessionId={p.sid} compact />
+        <Composer app={a} sessionId={p.sid} compact bar={false} />
       </div>
     </div>
   );

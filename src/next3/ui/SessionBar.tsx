@@ -8,7 +8,7 @@ import { Icon } from './Icon';
 
 type Menu = 'model' | 'effort' | 'perm';
 
-export function SessionBar(p: { app: App; compact?: boolean; sessionId?: string | null }) {
+export function SessionBar(p: { app: App; compact?: boolean; sessionId?: string | null; top?: boolean }) {
   const a = p.app;
   const [menu, setMenu] = createSignal<Menu | null>(null);
   const [view, setView] = createSignal<string | null>(null);
@@ -50,7 +50,7 @@ export function SessionBar(p: { app: App; compact?: boolean; sessionId?: string 
   };
 
   return (
-    <div class="sbar" ref={root}>
+    <div class="sbar" classList={{ top: !!p.top }} ref={root}>
       <button class="sb sb-model" classList={{ on: menu() === 'model', bad: modelUnavailable() }} aria-haspopup="dialog" aria-expanded={menu() === 'model'} title="Proveedor y modelo" onClick={() => toggle('model')}>
         <b>{cfg.engineLabel(engine())}</b><span>{cfg.modelLabel(sid(), engine())}</span><Icon name="chevron" size={12} /></button>
       <button class="sb sb-effort" classList={{ on: menu() === 'effort', bad: effortUnavailable() }} aria-haspopup="dialog" aria-expanded={menu() === 'effort'} title="Nivel de razonamiento" onClick={() => toggle('effort')}>

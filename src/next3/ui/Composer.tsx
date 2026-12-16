@@ -20,7 +20,8 @@ const TOOLS: [ToolId, string, string][] = [
 ];
 const kb = (n: number) => (n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB');
 
-export function Composer(p: { app: App; compact?: boolean; sessionId?: string | null }) {
+/** `bar={false}`: la barra de modelo/esfuerzo/permisos vive en la cabecera del split (UX-35). */
+export function Composer(p: { app: App; compact?: boolean; sessionId?: string | null; bar?: boolean }) {
   const a = p.app;
   const targetSid = () => (p.sessionId !== undefined ? p.sessionId : a.sessionId());
   const targetSession = () => (p.sessionId === undefined ? a.session() : p.sessionId ? a.w.sessions?.find(s => s.id === p.sessionId) : undefined);
@@ -71,9 +72,17 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
   const trigger = createMemo(() => { const m = /(^|\s)([@/])([^\s@/]{0,32})$/.exec(cur()); return m ? { ch: m[2], q: m[3].toLowerCase() } : null; });
   const strip = () => { setText(active(), cur().replace(/([@/])[^\s@/]{0,32}$/, '')); syncDraft(); };
   const insertRef = (v: string) => { setText(active(), cur().replace(/@[^\s@/]{0,32}$/, v + ' ')); syncDraft(); };
+  // La barra puede estar en el composer o en la cabecera de su split: se busca en el ancestro más cercano que la contenga.
+  const barButton = (sel: string): HTMLElement | null => {
+    for (let n: HTMLElement | null | undefined = root; n; n = n.parentElement) {
+      const hit = n.querySelector(sel) as HTMLElement | null;
+      if (hit) return hit;
+    }
+    return null;
+  };
   const hooks: real.SlashHooks = {
-    openModel: () => (root?.querySelector('.sb-model') as HTMLElement | null)?.click(),
-    openPerms: () => (root?.querySelector('.sb-perm') as HTMLElement | null)?.click(),
+    openModel: () => barButton('.sb-model')?.click(),
+    openPerms: () => barButton('.sb-perm')?.click(),
     toggleFocus: () => a.setFocus(!a.focus()),
     toggleConsole: () => a.openTool('terminal'),
   };
@@ -369,7 +378,7 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
           <button class="send stop" aria-label="Detener" onClick={() => { const sid = targetSid(); if (a.real) { if (sid) real.stop(sid); return; } a.toast({ tone: 'info', title: 'Detención solicitada', detail: (targetSession()?.agent ?? a.session()?.agent) + ' terminará el paso actual' }); }}><Icon name="stop" size={14} /></button>
         </Show>
       </div>
-      <Show when={a.real}><SessionBar app={a} compact={p.compact} sessionId={p.sessionId} /></Show>
+      <Show when={a.real && p.bar !== false}><SessionBar app={a} compact={p.compact} sessionId={p.sessionId} /></Show>
     </div>
   );
 }

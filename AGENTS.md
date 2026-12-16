@@ -8,10 +8,10 @@
 
 ## Trabajo en paralelo entre sesiones
 
-- La carpeta principal `filigranas-ide` es del usuario: está en la rama de integración (ahora `fix/lote-correcciones`) y ahí ejecuta `pnpm app`. Ninguna sesión cambia de rama ni edita archivos en ella.
+- La carpeta principal `filigranas-ide` es del usuario: está en la rama de integración (`main`) y ahí ejecuta `pnpm app`. Ninguna sesión cambia de rama ni edita archivos en ella.
 - Cada sesión trabaja en su propio worktree, creado desde la rama de integración:
-  `git fetch && git worktree add ../filigranas-ide-worktrees/<tema> -b sesion/<tema> origin/fix/lote-correcciones`, y después `pnpm install --frozen-lockfile` dentro del worktree.
-- Para entregar: `git fetch && git rebase origin/fix/lote-correcciones && git push origin HEAD:fix/lote-correcciones`. No abras PR salvo que el usuario lo pida.
+  `git fetch && git worktree add ../filigranas-ide-worktrees/<tema> -b sesion/<tema> origin/main`, y después `pnpm install --frozen-lockfile` dentro del worktree.
+- Para entregar: `git fetch && git rebase origin/main`, push de la rama `sesion/<tema>` y PR contra `main`; se integra cuando la CI esté en verde.
 - Al terminar, desde la carpeta principal: `git worktree remove ../filigranas-ide-worktrees/<tema>` y `git branch -D sesion/<tema>`.
 
 ## Commits del repositorio
