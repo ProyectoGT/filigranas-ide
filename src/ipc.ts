@@ -2824,3 +2824,17 @@ export const integrations = {
   killSwitch: (paused: boolean) => invoke<KillSwitchReport>('automation_kill_switch', { paused }),
   encargos: (project: string, limit?: number) => invoke<EncargoListItem[]>('h3_encargos_list', { project, limit }),
 };
+
+/** RF-28: copias del perfil. `label`: `manual`, `pre-restore` o `pre-vN` (antes de una migración). */
+export type DataBackup = { file: string; label: string; size: number; modified: number | null };
+export type RestoreStatus = { pending: boolean; schemaVersion: number | null };
+export const dataBackups = {
+  list: () => invoke<DataBackup[]>('data_backups_list'),
+  create: () => invoke<DataBackup[]>('data_backup_create'),
+  exportTo: (file: string, dest: string) => invoke<void>('data_backup_export', { file, dest }),
+  /** Restaura una copia propia (`file`) o importa un archivo (`path`) en el próximo arranque. */
+  schedule: (src: { file: string } | { path: string }) =>
+    invoke<RestoreStatus>('data_restore_schedule', { file: 'file' in src ? src.file : null, path: 'path' in src ? src.path : null }),
+  cancel: () => invoke<RestoreStatus>('data_restore_cancel'),
+  status: () => invoke<RestoreStatus>('data_restore_status'),
+};

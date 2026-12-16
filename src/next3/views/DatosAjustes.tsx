@@ -1,0 +1,86 @@
+// RF-28: Ajustes › Datos. Copias del perfil, exportar, importar y restaurar en el próximo arranque.
+// Nada sustituye la base abierta: restaurar o importar deja un pendiente que el núcleo aplica al
+// abrir Filigranas, tras guardar la base vigente como copia «pre-restore».
+import { For, Show, createSignal, onMount } from 'solid-js';
+import { open, save } from '@tauri-apps/plugin-dialog';
+import { dataBackups, type DataBackup, type RestoreStatus } from '../../ipc';
+import { etiquetaCopia, fechaCopia, nombreExportacion, tamano } from '../data/datos';
+
+const msg = (e: unknown) => (e instanceof Error ? e.message : typeof e === 'string' ? e : 'Error desconocido');
+
+export function DatosAjustes() {
+  const [copias, setCopias] = createSignal<DataBackup[] | null>(null);
+  const [error, setError] = createSignal<string | null>(null);
+  const [pendiente, setPendiente] = createSignal<RestoreStatus | null>(null);
+  const [busy, setBusy] = createSignal(false);
+  const [nota, setNota] = createSignal<{ ok: boolean; text: string } | null>(null);
+  const [confirmar, setConfirmar] = createSignal<string | null>(null);
+
+  const cargar = async () => {
+    try {
+      const [l, s] = await Promise.all([dataBackups.list(), dataBackups.status()]);
+      setCopias(l); setPendiente(s); setError(null);
+    } catch (e) { setError(msg(e)); }
+  };
+  onMount(() => void cargar());
+
+  const hacer = async (f: () => Promise<string | null>) => {
+    if (busy()) return;
+    setBusy(true); setNota(null);
+    try { const t = await f(); if (t) setNota({ ok: true, text: t }); }
+    catch (e) { setNota({ ok: false, text: msg(e) }); }
+    finally { setBusy(false); }
+  };
+
+  const crear = () => hacer(async () => { setCopias(await dataBackups.create()); return 'Copia creada y comprobada.'; });
+  const exportar = (b: DataBackup) => hacer(async () => {
+    const dest = await save({ defaultPath: nombreExportacion(b), filters: [{ name: 'Copia de Filigranas', extensions: ['sqlite3'] }] });
+    if (!dest) return null;
+    await dataBackups.exportTo(b.file, dest);
+    return `Exportada a ${dest}. Contiene datos privados del perfil: guárdala en un lugar seguro.`;
+  });
+  const restaurar = (b: DataBackup) => {
+    if (confirmar() !== b.file) { setConfirmar(b.file); return; }
+    setConfirmar(null);
+    void hacer(async () => { setPendiente(await dataBackups.schedule({ file: b.file })); return 'Restauración programada. Se aplicará la próxima vez que abras Filigranas.'; });
+  };
+  const importar = () => hacer(async () => {
+    const path = await open({ multiple: false, directory: false, filters: [{ name: 'Copia de Filigranas', extensions: ['sqlite3', 'db'] }] });
+    if (!path || Array.isArray(path)) return null;
+    setPendiente(await dataBackups.schedule({ path }));
+    return 'Archivo validado. Se importará la próxima vez que abras Filigranas.';
+  });
+  const cancelar = () => hacer(async () => { setPendiente(await dataBackups.cancel()); return 'Restauración cancelada; no se cambiará nada.'; });
+
+  return (
+    <div class="datos" data-datos>
+      <p class="quiet">Copias completas del perfil: proyectos, sesiones, borradores, Brain, ajustes y registros. No incluyen las claves del almacén seguro del sistema.</p>
+      <Show when={pendiente()?.pending}>
+        <div class="callout warn" role="status" data-restore-pending>
+          <div><strong>Restauración pendiente</strong><span>Se aplicará al abrir Filigranas de nuevo. La base actual se guardará antes como copia.</span></div>
+          <button class="btn quiet" disabled={busy()} onClick={() => void cancelar()}>Cancelar</button>
+        </div>
+      </Show>
+      <div class="set-row">
+        <div><b>Copias de seguridad</b><span>Se comprueba la integridad de cada copia al crearla</span></div>
+        <span class="grow" />
+        <button class="btn quiet" disabled={busy()} onClick={() => void importar()}>Importar…</button>
+        <button class="btn solid" disabled={busy()} onClick={() => void crear()}>Crear copia</button>
+      </div>
+      <Show when={error()}><p class="card-err" role="alert">No se pudieron leer las copias: {error()} <button class="btn quiet" onClick={() => void cargar()}>Reintentar</button></p></Show>
+      <Show when={copias()} fallback={<Show when={!error()}><p class="quiet" role="status">Leyendo copias…</p></Show>}>
+        <div class="set-rows">
+          <For each={copias()!} fallback={<p class="quiet">Todavía no hay copias. Crea una antes de cambios importantes.</p>}>{b => (
+            <div class="set-row" data-copia={b.file}>
+              <div><b>{etiquetaCopia(b.label)}</b><span>{fechaCopia(b)} · {tamano(b.size)}</span></div>
+              <span class="grow" />
+              <button class="btn quiet" disabled={busy()} onClick={() => void exportar(b)}>Exportar…</button>
+              <button class="btn quiet" disabled={busy()} classList={{ warn: confirmar() === b.file }} onClick={() => restaurar(b)}>{confirmar() === b.file ? 'Pulsa otra vez para confirmar' : 'Restaurar'}</button>
+            </div>
+          )}</For>
+        </div>
+      </Show>
+      <Show when={nota()}>{n => <p class={n().ok ? 'card-ok' : 'card-err'} role={n().ok ? 'status' : 'alert'}>{n().text}</p>}</Show>
+    </div>
+  );
+}
