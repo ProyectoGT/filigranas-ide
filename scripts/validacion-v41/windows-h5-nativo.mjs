@@ -26,7 +26,11 @@ assert.ok(Number.isSafeInteger(soakSeconds) && soakSeconds >= 0, 'FILIGRANAS_H5_
 const vscode = process.env.FILIGRANAS_H5_T53_CODE_EXE;
 assert.ok(!vscode || (!soakSeconds && !historicalProfile), 'T53 usa un perfil nuevo y una carga breve');
 const t53Runs = [];
+const v1Checks = [];
+const acceptV1 = process.env.FILIGRANAS_H5_V1 === '1';
+assert.ok(!acceptV1 || (!soakSeconds && !vscode), 'V1 se ejecuta en una tanda funcional independiente');
 const projectsToCreate = soakSeconds > 0 ? ['alfa', 'beta', 'gamma', 'delta', 'epsilon'] : ['alfa', 'beta'];
+if (acceptV1) projectsToCreate.push('entrega');
 const folder = await mkdtemp(join(tmpdir(), 'filigranas-h5-nativo-'));
 const root = join(folder, 'repos');
 const appData = join(dirname(binary), 'h5-qa-profile');
@@ -40,6 +44,28 @@ for (const name of projectsToCreate) {
   execFileSync('git', ['-C', project, 'config', 'core.autocrlf', 'false'], { windowsHide: true });
   execFileSync('git', ['-C', project, 'add', '--', 'README.md'], { windowsHide: true });
   execFileSync('git', ['-C', project, '-c', 'user.name=Ensayo H5', '-c', 'user.email=h5@example.invalid', '-c', 'commit.gpgsign=false', 'commit', '--quiet', '-m', 'Perfil de ensayo'], { windowsHide: true });
+}
+const entrega = join(root, 'entrega');
+function gitEntrega(...args) {
+  return execFileSync('git', ['-C', entrega, ...args], { encoding: 'utf8', windowsHide: true }).trim();
+}
+if (acceptV1) {
+  gitEntrega('switch', '-c', 'ensayo-h5');
+  gitEntrega('config', 'user.name', 'Ensayo H5');
+  gitEntrega('config', 'user.email', 'h5@example.invalid');
+  gitEntrega('config', 'commit.gpgsign', 'false');
+  gitEntrega('config', 'core.hooksPath', '.git/hooks');
+  await writeFile(join(entrega, 'nota-h5.md'), 'Documento sintético del ensayo\n');
+  await writeFile(join(entrega, '.git', 'hooks', 'commit-msg'), [
+    '#!/bin/sh',
+    'if grep -q "rechazo del hook" "$1"; then',
+    '  echo h5-hook-rechazo >&2',
+    '  echo rechazado >> .git/h5-hook.log',
+    '  exit 1',
+    'fi',
+    'echo aceptado >> .git/h5-hook.log',
+    '',
+  ].join('\n'), { mode: 0o755 });
 }
 
 let stage = 'primera';
@@ -64,7 +90,7 @@ await progress('cliente de prueba cargado');
 function check(name, ok) { checks.push({ name, ok }); if (!ok) throw Error(name); }
 try {
   check('identificador de ensayo', await getIdentifier() === 'com.filigranas.ide.h5ensayo');
-  const { root, stage, appData, projectCount, soakSeconds, t53Enabled } = await fetch('/__h5_setup').then(r => r.json());
+  const { root, stage, appData, projectCount, soakSeconds, t53Enabled, acceptV1 } = await fetch('/__h5_setup').then(r => r.json());
   check('ruta de perfil aislada', (await normalize(await appDataDir())).toLowerCase() === (await normalize(appData)).toLowerCase());
   const workspace = stage === 'primera' ? await api.setRoot(root) : await api.workspace();
   const projects = workspace.projects;
@@ -76,7 +102,9 @@ try {
   if (stage === 'primera') {
     await tasks.save(a.path, { id: null, parentId: null, title: 'Tarea H5', goal: 'Persistir', criteria: 'Recuperar tras reiniciar', priority: 'normal', risk: 'low', status: 'ready', verification: '', tests: null, dependencies: [] });
     await sessions.create(a.path, 'claude');
-    await brain.saveCanvas(a.path, JSON.stringify({ cards: [{ id: 'h5', title: 'H5' }], groups: [], edges: [] }));
+    const card = acceptV1 ? { id: 'h5', title: 'H5', text: 'Ficha de ensayo', x: 40, y: 40, w: 220, tone: 'text', at: Date.now() }
+      : { id: 'h5', title: 'H5' };
+    await brain.saveCanvas(a.path, JSON.stringify({ cards: [card], groups: [], edges: [] }));
     await api.writeText(file(a), 'alfa conservado\n', null, 'contenido alfa\n');
   }
   check('tarea del proyecto correcto', (await tasks.list(a.path)).some(t => t.title === 'Tarea H5') && (await tasks.list(b.path)).length === 0);
@@ -173,6 +201,23 @@ try {
     return text.includes('contenido alfa') && text.includes('alfa conservado') && diff;
   }, 'diff real en Monaco');
   check('original y modificación en el diff de Monaco', !!comparison);
+  if (acceptV1) {
+    await progress('V1: Larry, Code Health, Studio y Brain');
+    const { acceptanceV1 } = await import('/scripts/validacion-v41/windows-h5-v1.mjs');
+    await acceptanceV1(projects, stage, check);
+    const brainTab = await waitFor(() => document.querySelector('.sheet.shown button[aria-label="Brain"]'), 'pestaña Brain');
+    brainTab.click();
+    const card = await waitFor(() => {
+      const item = document.querySelector('.sheet-brain.shown .cv-card[data-id="h5"]');
+      return normalized(item).includes('Ficha de ensayo') && item.getBoundingClientRect().width > 0 && item;
+    }, 'tarjeta visible del lienzo Brain');
+    const query = document.querySelector('.sheet-brain.shown #brain-q');
+    query.value = 'Ficha de ensayo';
+    query.dispatchEvent(new Event('input', { bubbles: true }));
+    const hit = await waitFor(() => [...document.querySelectorAll('.sheet-brain.shown .cv-results li')]
+      .find(row => normalized(row).includes('H5')), 'resultado de la búsqueda en el lienzo');
+    check('el lienzo de Brain muestra la tarjeta persistida y la recupera por búsqueda', !!card && !!hit);
+  }
   if (t53Enabled) {
     const diffMs = Math.round(performance.now() - diffStart);
     await Promise.all(ids.splice(0).map(id => pty.close(id)));
@@ -246,7 +291,7 @@ const server = await createServer({
     configureServer(vite) {
       vite.middlewares.use('/__h5_setup', (_req, res) => {
         res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify({ root, stage, appData, projectCount: projectsToCreate.length, soakSeconds, t53Enabled: Boolean(vscode) }));
+        res.end(JSON.stringify({ root, stage, appData, projectCount: projectsToCreate.length, soakSeconds, t53Enabled: Boolean(vscode), acceptV1 }));
       });
       if (vscode) {
         vite.middlewares.use('/__h5_memory', async (_req, res) => {
@@ -399,9 +444,11 @@ try {
       }
       await pendingSample;
       assert.deepEqual(outcome, { code: 0, signal: null }, 'Salida del binario y resultado recibido: ' + JSON.stringify(report));
-      const expectedChecks = phase === 'reinicio' && soakSeconds > 0 ? 16 : 15;
+      const expectedChecks = (phase === 'reinicio' && soakSeconds > 0 ? 16 : 15)
+        + (acceptV1 ? (phase === 'primera' ? 11 : 7) : 0);
       assert.ok(report?.checks.length === expectedChecks && report.checks.every(check => check.ok), JSON.stringify(report));
       console.log(JSON.stringify({ phase, checks: report.checks }));
+      if (acceptV1) v1Checks.push({ phase, checks: report.checks });
       if (vscode) {
         assert.ok(report.t53?.memory?.rootRss > 0, JSON.stringify(report.t53));
         const observed = new Map(nativeSample.filter(item => item.started).map(item => [item.pid, item]));
@@ -428,6 +475,25 @@ try {
     } finally {
       if (!outcome) app.kill();
     }
+  }
+  if (acceptV1) {
+    assert.equal(gitEntrega('rev-list', '--count', 'HEAD'), '2');
+    assert.equal(gitEntrega('diff-tree', '--no-commit-id', '--name-only', '-r', 'HEAD'), 'nota-h5.md');
+    assert.equal(gitEntrega('remote'), '');
+    assert.equal(gitEntrega('status', '--porcelain'), '');
+    const hooks = (await readFile(join(entrega, '.git', 'h5-hook.log'), 'utf8')).trim().split(/\r?\n/);
+    assert.deepEqual(hooks, ['rechazado', 'aceptado']);
+    const evidence = join(folder, 'v1-nativo.json');
+    await writeFile(evidence, JSON.stringify({
+      source: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim(),
+      binarySha256: createHash('sha256').update(executable).digest('hex'),
+      acceptanceSha256: createHash('sha256').update(await readFile(new URL('./windows-h5-v1.mjs', import.meta.url))).digest('hex'),
+      head: gitEntrega('rev-parse', 'HEAD'),
+      paths: ['nota-h5.md'],
+      hooks,
+      checks: v1Checks,
+    }, null, 2) + '\n');
+    console.log(JSON.stringify({ v1Evidence: evidence }));
   }
   if (vscode) {
     await server.close();

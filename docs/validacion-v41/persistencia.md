@@ -132,4 +132,21 @@ El 16 de diciembre, WebView2 completó 15 comprobaciones en el primer arranque y
 
 La suma de los conjuntos de trabajo puede contar páginas compartidas varias veces. Las métricas se obtuvieron en Windows 11 Pro x64, compilación 26300, con un Intel Core i7-1355U y 31,7 GiB de RAM. El binario aislado tenía SHA-256 `acf92408559452f7d03a16515a1b732ab32aba6f6aa615289d5cd9b1934a3e67`. El control externo detectó cambios en los metadatos de la base diaria mientras la aplicación instalada se ejecutaba en paralelo. Se comprobó la ruta de datos del arnés por IPC y se cotejaron las sesiones en su SQLite dedicado. El control de metadatos diarios quedó inconcluso en esta tanda.
 
-Para repetir, preparar el binario y una carpeta de perfil libre como en la reproducción anterior. Pasar `FILIGRANAS_H5_SOAK_SECONDS=180` en el entorno de la orden de Node y omitir el argumento de perfil histórico. El arnés imprime la ruta de `estabilidad-webview2.json` con las muestras, las latencias y la comprobación de cierre. Quedan pendientes las ocho horas nativas con streaming de T50, la verificación del presupuesto del plan bajo esa carga y el contraste con Orca y VS Code.
+Para repetir, preparar el binario y una carpeta de perfil libre como en la reproducción anterior. Pasar `FILIGRANAS_H5_SOAK_SECONDS=180` en el entorno de la orden de Node y omitir el argumento de perfil histórico. El arnés imprime la ruta de `estabilidad-webview2.json` con las muestras, las latencias y la comprobación de cierre. Quedan pendientes las ocho horas nativas con streaming de T50, la verificación del presupuesto del plan bajo esa carga y el contraste completo con Orca y VS Code.
+
+## 8. Recorrido nativo de V1 en Windows
+
+El 16 de diciembre de 2026 pasaron 26 comprobaciones en el primer arranque y 22 tras reiniciar WebView2, con tres repositorios sintéticos. Se comprobó la ruta de datos aislada mediante IPC y se abrió su SQLite final en modo de solo lectura. `integrity_check` y la comprobación de claves foráneas pasaron. Había dos recuerdos de Brain, un informe SARIF con su resolución, dos PNG aprobados y cero turnos.
+
+- **P3 · Larry y publicación.** La agrupación local seleccionó solo `nota-h5.md`. El hook de Git rechazó el primer mensaje y conservó el SHA y el índice. Tras desindexar mediante IPC y corregir el mensaje, Larry creó un único commit local, `c8ed0e5295ad14025f0c9decd8c868ca1ae88488`, con el archivo previsto y con el hook activo. Tras reiniciar, el borrador de PR recuperó ese SHA como comprobado por Larry y mostró el bloqueo por falta de `origin`. El repositorio sintético quedó limpio.
+- **P5 · Code Health y Studio.** Se importó dos veces el mismo SARIF. Tras reiniciar quedó un único informe asociado a `README.md:1` con su resolución. Studio exigió confirmar las restricciones para aprobar la segunda imagen. Después de reiniciar se recuperaron ambas imágenes de 128 × 96 píxeles y la segunda seguía seleccionada como aprobada. La prueba cubre la importación, la decisión y la lectura de las imágenes por IPC.
+- **P6 · Brain.** FTS5 recuperó «Decisión de catálogo» con la consulta `catalogo` y mantuvo separados los recuerdos de los dos proyectos. La vista previa de la tarea conservó la fuente y el grafo consultado por IPC devolvió las aristas de ámbito y procedencia esperadas. La interfaz actual de Brain mostró la tarjeta persistida al abrir el lienzo y la devolvió en su búsqueda tras reiniciar.
+
+Para reproducir, preparar el [binario WebView2 aislado](#reproducción-del-recorrido-webview2) y dejar libre su carpeta `h5-qa-profile`. Con Node 26, ejecutar el arnés desde la raíz con esta opción:
+
+```powershell
+$env:FILIGRANAS_H5_V1 = '1'
+node scripts/validacion-v41/windows-h5-nativo.mjs src-tauri/target/h5-webview/filigranas-h5.exe
+```
+
+El ensayo imprime la ruta de `v1-nativo.json`, con las comprobaciones, las huellas SHA-256 y el commit de ensayo. El binario usado tenía SHA-256 `94c92d7610a1aba17d884af71dc9463780c2068439e1a4b1ab4887d6eb101355`. La navegación gráfica histórica por nodos de tarea y PR, la comparación visual con proveedor y la publicación real en GitHub requieren sus propios recorridos.

@@ -47,6 +47,8 @@ Para reproducir las pruebas en el árbol actual, usa los [comandos de desarrollo
 - Actualización del 28 de noviembre de 2026: el catálogo de rutas se sustituyó por el contexto administrado de [capacidades](capacidades.md). Los métodos de rol se inyectan con su texto, Antigravity recibe las políticas fundamentales al abrir cada sesión del proveedor, y las pruebas `capabilities::tests` sustituyen a las de catálogo.
 - La captura del bundle confirmó el arranque, pero el indicador de compartir ventana tapó los botones en esa toma. El cambio de configuración Tauri añadió recursos de skills y la captura de referencia. La configuración de ventana y `window.rs` conservan las medidas ya aprobadas.
 
+La [repetición nativa de Windows del 16 de diciembre](validacion-v41/persistencia.md#8-recorrido-nativo-de-v1-en-windows) registra el alcance actual de Larry, Code Health, Studio y Brain sobre tres repositorios sintéticos.
+
 ## Resumen final de aceptación de Filigranas V2
 
 19 de noviembre de 2026 · macOS arm64 · `codex/v2-p0` · código probado en `1dc0696`. Pasaron `npm run build`, Clippy con `-D warnings`, 82 pruebas Rust de la suite ordinaria y 16 comprobaciones en un bundle aislado. Las pruebas dirigidas de Codex, Claude, OpenCode, consulta de GitHub, captura en Chrome y HTTP de Jev también pasaron. Un arranque sin instrumentación migró una copia de la base de P5 y conservó sus registros.
