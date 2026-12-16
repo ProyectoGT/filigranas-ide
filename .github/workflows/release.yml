@@ -79,7 +79,7 @@ jobs:
         env:
           CHANNEL: ${{ steps.inputs.outputs.channel }}
           RELEASE_SOURCE_SHA: ${{ steps.inputs.outputs.sha }}
-        run: node scripts/release/prepare.mjs
+        run: node scripts/release/prepare.mjs --source-config
       - name: Restore verified recovery provenance
         if: inputs.recovery_run != ''
         run: cp release-artifacts/release-info.json release-info.json

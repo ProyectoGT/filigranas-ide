@@ -7,6 +7,10 @@ on:
         type: choice
         options: [development, stable]
         default: development
+      generation:
+        description: Channel generation (1 for the original channel)
+        type: string
+        default: '1'
       version:
         description: Exact published version (without v); download only
         type: string
@@ -14,7 +18,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: updater-download-${{ inputs.channel }}
+  group: updater-download-${{ inputs.channel }}-${{ inputs.generation }}
   cancel-in-progress: true
 jobs:
   download:
@@ -30,6 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1
         with:
           node-version: '26.0.0'
@@ -47,9 +52,13 @@ jobs:
             src-tauri/target
           key: ci-v2-${{ matrix.os }}-rust-1.100.0-${{ hashFiles('src-tauri/Cargo.lock') }}-${{ github.sha }}
           restore-keys: ci-v2-${{ matrix.os }}-rust-1.100.0-${{ hashFiles('src-tauri/Cargo.lock') }}-
+      - name: Resolve versioned channel and source signing key
+        env:
+          RELEASE_PROBE_CHANNEL: ${{ inputs.channel }}
+          RELEASE_PROBE_GENERATION: ${{ inputs.generation }}
+          RELEASE_PROBE_VERSION: ${{ inputs.version }}
+        run: node scripts/release/updater-probe.mjs
       - name: Check and download through the real updater without installing
         env:
-          FILIGRANAS_UPDATER_PUBLIC_KEY: ${{ vars.UPDATER_PUBLIC_KEY }}
-          RELEASE_PROBE_ENDPOINT: https://github.com/ProyectoGT/filigranas-ide/releases/download/channel-${{ inputs.channel }}/latest.json
           RELEASE_PROBE_VERSION: ${{ inputs.version }}
         run: cargo +1.100.0 test --locked --manifest-path src-tauri/Cargo.toml --test updater_download -- --ignored --nocapture

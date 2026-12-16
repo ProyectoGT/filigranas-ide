@@ -13,7 +13,7 @@ fn published_updater_downloads_all_targets() {
         .config_mut()
         .plugins
         .0
-        .insert("updater".into(), serde_json::json!({ "pubkey": key }));
+        .insert("updater".into(), serde_json::json!({ "pubkey": key, "requireSignedVersion": true }));
     let app = tauri::test::mock_builder()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .build(context)

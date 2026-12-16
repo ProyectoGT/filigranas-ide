@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { digest } from './publish.mjs';
+import { rotationInfo, sameRotation, sourceUpdater } from './updater-channels.mjs';
 import { assertSourceTag } from './verify-upload.mjs';
 import { verifyPackage } from './verify-artifacts.mjs';
 
@@ -89,8 +90,9 @@ export function verifyPublishedRelease(tag, { platformSignatures = false } = {})
   const info = JSON.parse(files.get('release-info.json'));
   if (`v${info.version}` !== tag || info.channel !== (release.prerelease ? 'development' : 'stable') || !/^[0-9a-f]{40}$/.test(info.sha)) throw Error('Public provenance differs');
   assertSourceTag(api(`git/ref/tags/${tag}`), info.sha);
-  const key = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json')).plugins.updater.pubkey;
-  validateReleaseBytes(info, JSON.parse(files.get('latest.json')), files, key);
+  const updater = sourceUpdater(info.sha);
+  if (!sameRotation(info.rotation, rotationInfo(updater))) throw Error('Public rotation differs from validated source');
+  validateReleaseBytes(info, JSON.parse(files.get('latest.json')), files, updater.pubkey);
   console.log(`Verified public downloads, checksums, updater signatures and three platforms: ${tag} ${info.sha}`);
   if (platformSignatures) {
     for (const name of verifyPlatformSignatures(files)) console.log(`Verified platform signature: ${name}`);

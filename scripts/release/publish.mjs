@@ -5,6 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { assertSourceTag } from './verify-upload.mjs';
 import { checkChannel } from './channel-guard.mjs';
+import { publicationTags, sameRotation } from './updater-channels.mjs';
 
 export const digest = bytes => `sha256:${createHash('sha256').update(bytes).digest('hex')}`;
 export function uniqueRelease(releases, tag) {
@@ -20,7 +21,7 @@ export function assertPackagedProvenance(info, files) {
     try { return JSON.parse(file.bytes); } catch { throw Error(`Unreadable packaged ${name === 'latest.json' ? 'manifest' : 'provenance'}`); }
   };
   const packaged = read('release-info.json');
-  if (packaged.version !== info.version || packaged.sha !== info.sha || packaged.channel !== info.channel) throw Error('Packaged provenance differs from validated source');
+  if (packaged.version !== info.version || packaged.sha !== info.sha || packaged.channel !== info.channel || !sameRotation(packaged.rotation, info.rotation)) throw Error('Packaged provenance differs from validated source');
   if (read('latest.json').version !== info.version) throw Error('Packaged manifest version differs from validated source');
 }
 export function publishRelease({ info, files, notes, remote }) {
@@ -56,13 +57,14 @@ export function publishRelease({ info, files, notes, remote }) {
   if (release.draft) remote.publish(release.id, info.channel);
   for (const file of files) if (digest(remote.download(tag, file.name)) !== digest(file.bytes)) throw Error(`Public download integrity failed: ${file.name}`);
   remote.guard();
-  const channelTag = `channel-${info.channel}`;
-  let channel = uniqueRelease(remote.releases(), channelTag);
-  if (!channel) channel = remote.create(channelTag, info.sha, 'Manifiesto de actualizaciones de Filigranas.', false);
-  if (channel.draft || !channel.prerelease || channel.assets.some(a => a.name !== 'latest.json')) throw Error('Invalid channel release');
   const manifest = expected.get('latest.json');
-  if (channel.assets[0]?.digest !== digest(manifest.bytes)) remote.pointer(channelTag, manifest);
-  if (digest(remote.download(channelTag, 'latest.json')) !== digest(manifest.bytes)) throw Error('Public channel download differs');
+  for (const tag of publicationTags(info)) {
+    let channel = uniqueRelease(remote.releases(), tag);
+    if (!channel) channel = remote.create(tag, info.sha, 'Manifiesto de actualizaciones de Filigranas.', false);
+    if (channel.draft || !channel.prerelease || channel.assets.length > 1 || channel.assets.some(a => a.name !== 'latest.json')) throw Error('Invalid channel release');
+    if (channel.assets[0]?.digest !== digest(manifest.bytes)) remote.pointer(tag, manifest);
+    if (digest(remote.download(tag, 'latest.json')) !== digest(manifest.bytes)) throw Error('Public channel download differs');
+  }
   return { tag, sha: info.sha, channel: info.channel, assets: files.length };
 }
 // Presentation stays separate from tags, signed packages and updater URLs.

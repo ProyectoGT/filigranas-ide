@@ -86,8 +86,9 @@ pub async fn update_check(app: AppHandle, selected: Option<String>) -> CmdResult
     if chosen != previous_channel {
         *updates.0.lock().map_err(err)? = None;
     }
-    let endpoint = format!("{REPO}/releases/download/channel-{chosen}/latest.json");
-    let candidate = check_candidate(&app, endpoint.parse().map_err(err)?, chosen == "stable").await?;
+    let updater = app.config().plugins.0.get("updater");
+    let endpoint = channel_endpoint(updater, &chosen)?;
+    let candidate = check_candidate(&app, endpoint, chosen == "stable").await?;
     if let Some(update) = candidate {
         if !trusted_url(update.download_url.as_str()) {
             return Err("origen de descarga no autorizado".into());
@@ -102,6 +103,18 @@ pub async fn update_check(app: AppHandle, selected: Option<String>) -> CmdResult
         *updates.0.lock().map_err(err)? = None;
     }
     status(&app, &state, &updates)
+}
+
+fn channel_endpoint(config: Option<&serde_json::Value>, channel: &str) -> CmdResult<reqwest::Url> {
+    let tag = match config.and_then(|config| config.get("channelGeneration")) {
+        None => format!("channel-{channel}"),
+        Some(value) => match value.as_u64().and_then(|n| u32::try_from(n).ok()) {
+            Some(1) => format!("channel-{channel}"),
+            Some(generation) if generation > 1 => format!("channel-{channel}-v{generation}"),
+            _ => return Err("Generación del canal de actualizaciones inválida".into()),
+        },
+    };
+    format!("{REPO}/releases/download/{tag}/latest.json").parse().map_err(err)
 }
 
 // Minisign repeats the public key's eight-byte identifier in each signature.
@@ -472,6 +485,23 @@ mod tests {
             assert!(check_candidate(overlap.handle(), endpoint, true).await.unwrap().is_none());
             server.join().unwrap();
         });
+    }
+
+    #[test]
+    fn updater_channel_uses_the_compiled_generation() {
+        let config = serde_json::json!({ "channelGeneration": 2 });
+        assert_eq!(
+            channel_endpoint(Some(&config), "development").unwrap().as_str(),
+            "https://github.com/ProyectoGT/filigranas-ide/releases/download/channel-development-v2/latest.json"
+        );
+        assert_eq!(
+            channel_endpoint(None, "stable").unwrap().as_str(),
+            "https://github.com/ProyectoGT/filigranas-ide/releases/download/channel-stable/latest.json"
+        );
+        for value in [serde_json::json!(0), serde_json::json!(-1), serde_json::json!("2"), serde_json::Value::Null] {
+            let config = serde_json::json!({ "channelGeneration": value });
+            assert!(channel_endpoint(Some(&config), "stable").is_err());
+        }
     }
 
     #[test]

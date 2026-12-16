@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import { targets, verifyArtifacts } from './verify-artifacts.mjs';
+import { rotationInfo, sameRotation, sourceUpdater } from './updater-channels.mjs';
 
 export function validateArtifactRun(run, artifacts, jobs, { recovery = false } = {}) {
   if (run.path !== '.github/workflows/release.yml' || run.head_branch !== 'main' || run.event !== 'workflow_dispatch' || (recovery && (run.status !== 'completed' || !['success', 'failure', 'cancelled'].includes(run.conclusion)))) throw Error('Untrusted release run');
@@ -50,8 +51,9 @@ export function downloadArtifacts(id, { recovery = false, output = 'release-arti
     execFileSync('git', ['merge-base', '--is-ancestor', info.sha, run.head_sha]);
   }
   const publicKey = process.env.FILIGRANAS_UPDATER_PUBLIC_KEY;
-  const configured = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json')).plugins.updater.pubkey;
-  if (publicKey?.trim() !== configured.trim()) throw Error('Verification key differs from configured updater key');
+  const updater = sourceUpdater(info.sha);
+  if (!sameRotation(info.rotation, rotationInfo(updater))) throw Error('Artifact rotation differs from validated source');
+  if (publicKey?.trim() !== updater.pubkey.trim()) throw Error('Verification key differs from configured updater key');
   verifyArtifacts(output, info, publicKey);
   fs.writeFileSync(path.join(output, 'release-info.json'), JSON.stringify(info, null, 2));
   if (process.env.GITHUB_OUTPUT) fs.appendFileSync(process.env.GITHUB_OUTPUT, `sha=${info.sha}\nchannel=${info.channel}\nversion=${info.version}\nsequence=${run.run_number}\n`);

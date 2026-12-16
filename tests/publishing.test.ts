@@ -2,13 +2,14 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash, generateKeyPairSync, sign } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { publishRelease, digest } from '../scripts/release/publish.mjs';
 import { checkChannel } from '../scripts/release/channel-guard.mjs';
 import { verifyPackage, targets } from '../scripts/release/verify-artifacts.mjs';
 import { validateArtifactRun } from '../scripts/release/download-artifacts.mjs';
+import { rotationInfo } from '../scripts/release/updater-channels.mjs';
 
 const info = { sha: 'a'.repeat(40), channel: 'development', version: '0.2.71-dev.0' };
 function fixture(channel = 'development') {
@@ -44,6 +45,151 @@ for (const channel of ['development', 'stable']) {
     assert.equal(f.state.releases[0].prerelease, channel === 'development');
   });
 }
+
+test('un cliente antiguo conserva el puente y el canal nuevo avanza tras un fallo parcial', () => {
+  const fixtures = JSON.parse(readFileSync('src-tauri/tests/updater-rotation.json', 'utf8'));
+  const keyA = fixtures.bridge.publicKey;
+  const keyB = fixtures.rotated.publicKey;
+  const bridgeRotation = rotationInfo({ pubkey: keyA, channelGeneration: 2, channelBridge: true, rotationPubkeys: [keyB] });
+  const activeRotation = rotationInfo({ pubkey: keyB, channelGeneration: 2 });
+  for (const channel of ['development', 'stable']) {
+    const f = fixture(channel);
+    f.run();
+    const version = (n: number) => '0.2.' + n + (channel === 'development' ? '-dev.0' : '');
+    const bridge = { ...f.provenance, version: version(90), sha: 'b'.repeat(40), rotation: bridgeRotation };
+    const rotated = { ...f.provenance, version: version(91), sha: 'c'.repeat(40), rotation: activeRotation };
+    const guard = (next: any) => checkChannel(next, {
+      releases: f.remote.releases(),
+      asset: (id: number) => JSON.parse(f.state.bytes.get(id)),
+      ancestor: () => {},
+      updater: () => ({ pubkey: keyA }),
+    });
+    const filesFor = (next: any) => f.files.map(file => ({ ...file, bytes: Buffer.from(
+      file.name === 'release-info.json' ? JSON.stringify(next) : file.name === 'latest.json' ? JSON.stringify({ version: next.version }) : file.bytes,
+    ) }));
+    const run = (next: any) => publishRelease({
+      info: next, files: filesFor(next), notes: 'rotación',
+      remote: { ...f.remote, guard: () => guard(next) },
+    });
+    const previous = 'channel-' + channel;
+    const active = previous + '-v2';
+    const current = (tag: string) => JSON.parse(f.remote.download(tag, 'latest.json')).version;
+
+    assert.throws(() => run(rotated), /bridge to both/);
+    const wrongBridge = { ...bridge, rotation: rotationInfo({ pubkey: keyB, channelGeneration: 2, channelBridge: true, rotationPubkeys: [keyA] }) };
+    assert.throws(() => run(wrongBridge), /previous channel key/);
+    const write = f.remote.pointer;
+    f.remote.pointer = (tag: string, file: any) => {
+      if (tag === previous) throw Error('Legacy pointer interrupted');
+      write(tag, file);
+    };
+    assert.throws(() => run(bridge), /interrupted/);
+    assert.equal(current(previous), f.provenance.version);
+    assert.equal(current(active), bridge.version);
+    assert.throws(() => run(rotated), /bridge to both/);
+
+    f.remote.pointer = (tag: string, file: any) => {
+      if (tag === previous) {
+        f.state.releases.find((r: any) => r.tag_name === previous).assets = [{ name: 'latest.json', state: 'starter', size: 0 }];
+        throw Error('Legacy clobber interrupted after deletion');
+      }
+      write(tag, file);
+    };
+    assert.throws(() => run(bridge), /after deletion/);
+    assert.throws(() => run(rotated), /bridge to both/);
+    f.remote.pointer = write;
+    run(bridge);
+    assert.equal(current(previous), bridge.version);
+    assert.equal(current(active), bridge.version);
+    assert.throws(() => run({ ...rotated, rotation: rotationInfo({ pubkey: keyA, channelGeneration: 2 }) }), /not trusted/);
+    assert.throws(() => publishRelease({ info: rotated, files: filesFor({ ...rotated, rotation: bridgeRotation }), notes: '', remote: f.remote }), /provenance/);
+    run(rotated);
+    assert.equal(current(previous), bridge.version);
+    assert.equal(current(active), rotated.version);
+    const pointers = f.state.pointers;
+    run(rotated);
+    assert.equal(f.state.pointers, pointers);
+    assert.throws(() => run({ ...f.provenance, version: version(92), sha: 'd'.repeat(40) }), /generation rollback/);
+
+    const legacy = f.state.releases.find((r: any) => r.tag_name === previous);
+    legacy.assets[0].digest = 'sha256:unmatched';
+    assert.throws(() => run({ ...rotated, version: version(92), sha: 'd'.repeat(40) }), /manifest differs/);
+  }
+});
+
+test('la primera publicación de Estable puede sembrar los dos canales con el puente', () => {
+  const fixtures = JSON.parse(readFileSync('src-tauri/tests/updater-rotation.json', 'utf8'));
+  const bridge = {
+    ...info, channel: 'stable', version: '0.2.90',
+    rotation: rotationInfo({
+      pubkey: fixtures.bridge.publicKey,
+      channelGeneration: 2,
+      channelBridge: true,
+      rotationPubkeys: [fixtures.rotated.publicKey],
+    }),
+  };
+  assert.doesNotThrow(() => checkChannel(bridge, { releases: [], asset: () => assert.fail(), ancestor: () => {} }));
+  assert.throws(() => checkChannel({ ...bridge, rotation: { ...bridge.rotation, generation: 3 } }, {
+    releases: [], asset: () => assert.fail(), ancestor: () => {},
+  }), /Previous updater channel is missing/);
+});
+
+
+
+test('el controlador y la sonda leen la clave del tag seleccionado, incluso tras el cambio de clave', () => {
+  const fixtures = JSON.parse(readFileSync('src-tauri/tests/updater-rotation.json', 'utf8'));
+  const scripts = resolve('scripts/release');
+  const dir = mkdtempSync(join(tmpdir(), 'filigranas-updater-routing-'));
+  const git = (...args: string[]) => execFileSync('git', args, { cwd: dir, encoding: 'utf8' }).trim();
+  const files = (config: object) => {
+    writeFileSync(join(dir, 'src-tauri/tauri.conf.json'), JSON.stringify({ bundle: {}, plugins: { updater: config } }));
+    git('add', 'src-tauri/tauri.conf.json');
+    git('-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '-qm', 'updater');
+    return git('rev-parse', 'HEAD');
+  };
+  try {
+    mkdirSync(join(dir, 'src-tauri'));
+    git('init', '-q');
+    const configA = { pubkey: fixtures.bridge.publicKey, channelGeneration: 2, channelBridge: true, rotationPubkeys: [fixtures.rotated.publicKey] };
+    const bridgeSha = files(configA);
+    git('tag', 'v0.2.90-dev.0', bridgeSha);
+    const configB = { pubkey: fixtures.rotated.publicKey, channelGeneration: 2 };
+    const rotatedSha = files(configB);
+    git('tag', 'v0.2.91-dev.0', rotatedSha);
+    const output = join(dir, 'probe-env');
+    const probe = (version: string, generation: string) => {
+      writeFileSync(output, '');
+      execFileSync(process.execPath, [join(scripts, 'updater-probe.mjs')], {
+        cwd: dir, stdio: 'pipe', env: { ...process.env, RELEASE_PROBE_VERSION: version, RELEASE_PROBE_CHANNEL: 'development', RELEASE_PROBE_GENERATION: generation, GITHUB_ENV: output },
+      });
+      return readFileSync(output, 'utf8').trim().split('\n');
+    };
+    assert.deepEqual(probe('0.2.90-dev.0', '1'), [
+      'RELEASE_PROBE_ENDPOINT=https://github.com/ProyectoGT/filigranas-ide/releases/download/channel-development/latest.json',
+      'FILIGRANAS_UPDATER_PUBLIC_KEY=' + configA.pubkey,
+    ]);
+    assert.deepEqual(probe('0.2.91-dev.0', '2'), [
+      'RELEASE_PROBE_ENDPOINT=https://github.com/ProyectoGT/filigranas-ide/releases/download/channel-development-v2/latest.json',
+      'FILIGRANAS_UPDATER_PUBLIC_KEY=' + configB.pubkey,
+    ]);
+    assert.throws(() => probe('0.2.91-dev.0', '1'), /does not publish to this channel/);
+
+    writeFileSync(join(dir, 'package.json'), '{}');
+    for (const file of ['Cargo.toml', 'Cargo.lock']) writeFileSync(join(dir, 'src-tauri', file), 'name = "filigranas"\nversion = "0.1.0"\n');
+    execFileSync(process.execPath, [join(scripts, 'prepare.mjs'), '--source-config'], {
+      cwd: dir, env: { ...process.env, CHANNEL: 'development', RELEASE_SEQUENCE: '90', RELEASE_SOURCE_SHA: bridgeSha, GITHUB_OUTPUT: '', FILIGRANAS_UPDATER_PUBLIC_KEY: '' },
+    });
+    const packaged = JSON.parse(readFileSync(join(dir, 'release-info.json'), 'utf8'));
+    assert.equal(packaged.sha, bridgeSha);
+    assert.deepEqual(packaged.rotation, rotationInfo(configA));
+  } finally {
+    const resolved = realpathSync(dir);
+    assert.equal(dirname(resolved), realpathSync(tmpdir()));
+    assert.ok(basename(resolved).startsWith('filigranas-updater-routing-'));
+    rmSync(resolved, { recursive: true, force: true });
+  }
+});
+
 test('borrador parcial se recupera sin sobrescribir assets válidos ni reservar otro tag', () => {
   const f = fixture(); f.state.failUpload = 3;
   assert.throws(f.run, /interrupted/);
