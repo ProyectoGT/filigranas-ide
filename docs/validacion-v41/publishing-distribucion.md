@@ -85,3 +85,15 @@ Cada prueba nueva se ejecutó antes de corregir el código y falló: 6 de 13 en 
 `Get-AuthenticodeSignature` devolvió `NotSigned` para el instalador Windows de esa release. La firma Tauri se verificó como parte del canal de actualización. Siguen pendientes la firma Authenticode del instalador, la comprobación de notarización macOS y la instalación y actualización nativas de la candidata H5.
 
 La prueba de red `published_updater_downloads_all_targets` descargó y validó los tres destinos con el plugin real de Tauri. También comprobó que la versión actual evita descargas repetidas y que Stable ignora la prerelease de Development. El ensayo terminó antes de extraer o ejecutar los instaladores.
+
+### Verificar las firmas de plataforma del paquete publicado
+
+Ejecutar en Windows o macOS, con la etiqueta exacta de la candidata:
+
+```sh
+node scripts/release/verify-public-release.mjs v0.2.81-dev.0 --platform-signatures
+```
+
+La opción comprueba la firma Authenticode incluida en el instalador Windows o, en macOS, las firmas de los dos DMG, la evaluación de Gatekeeper y sus tickets de notarización. Se revisan los mismos archivos que pasan las comprobaciones públicas de procedencia, hashes y firmas del actualizador. El comando usa archivos temporales y devuelve un error si la plataforma o el instalador no pasan la comprobación. [Authenticode en PowerShell](https://learn.microsoft.com/en-us/powershell/module/microsoft.powershell.security/get-authenticodesignature?view=powershell-5.1) · [Firma y notarización en Apple](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow/)
+
+En Windows, el control positivo con un ejecutable de Chrome con firma incluida pasó. El instalador publicado de Filigranas 0.2.81-dev.0 pasó la comprobación de descargas y firmas del actualizador y fue rechazado por Authenticode con `NotSigned`. Los 45 casos de las suites de distribución, incluida la comprobación simulada de ambos DMG, pasaron. Falta ejecutar la opción sobre los DMG desde macOS y verificar el binario instalado y la experiencia de instalación en ambas plataformas.

@@ -9,7 +9,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, wri
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { digest, publishRelease } from '../scripts/release/publish.mjs';
-import { validateReleaseBytes } from '../scripts/release/verify-public-release.mjs';
+import { validateReleaseBytes, verifyPlatformSignatures } from '../scripts/release/verify-public-release.mjs';
 import { assessRecovery, assertRecoveryCurrent } from '../scripts/release/recover-run.mjs';
 
 const scripts = resolve('scripts/release');
@@ -174,6 +174,49 @@ test('CA-11: la verificación pública acepta la matriz exacta y rechaza hash, v
     mutate(r);
     assert.throws(() => validateReleaseBytes(r.info, r.manifest, r.files, r.key), undefined, scenario);
   }
+});
+
+test('CA-11: Authenticode exige una firma válida en el propio instalador', () => {
+  const { files } = publicRelease();
+  let temporaryFile = '';
+  let status = 'Valid:Authenticode';
+  const run = (command: string, args: string[], options: { env: NodeJS.ProcessEnv }) => {
+    assert.equal(command, 'powershell.exe');
+    assert.match(args.at(-1) ?? '', /Get-AuthenticodeSignature -LiteralPath/);
+    temporaryFile = options.env.FILIGRANAS_SIGNATURE_FILE ?? '';
+    assert.deepEqual(readFileSync(temporaryFile), files.get('x86_64-pc-windows-msvc-Filigranas_0.2.92_x64-setup.exe'));
+    return status;
+  };
+  assert.deepEqual(verifyPlatformSignatures(files, { platform: 'win32', run }), ['x86_64-pc-windows-msvc-Filigranas_0.2.92_x64-setup.exe']);
+  assert.equal(existsSync(temporaryFile), false);
+  for (const bad of ['NotSigned:None', 'HashMismatch:Authenticode', 'Valid:Catalog']) {
+    status = bad;
+    assert.throws(() => verifyPlatformSignatures(files, { platform: 'win32', run }), /Invalid Authenticode signature/);
+    assert.equal(existsSync(temporaryFile), false);
+  }
+});
+
+test('CA-11: macOS exige firma, Gatekeeper y notarización en los dos DMG', () => {
+  const { files } = publicRelease();
+  const calls: string[] = [];
+  const paths = new Set<string>();
+  const run = (command: string, args: string[]) => {
+    const path = args.at(-1) ?? '';
+    paths.add(path);
+    calls.push(command);
+    return '';
+  };
+  assert.equal(verifyPlatformSignatures(files, { platform: 'darwin', run }).length, 2);
+  assert.deepEqual(calls, ['codesign', 'spctl', 'xcrun', 'codesign', 'spctl', 'xcrun']);
+  assert.equal(paths.size, 2);
+  const missingTicket = (command: string, args: string[]) => {
+    run(command, args);
+    if (command === 'xcrun') throw Error('ticket missing');
+    return '';
+  };
+  assert.throws(() => verifyPlatformSignatures(files, { platform: 'darwin', run: missingTicket }), /ticket missing/);
+  assert.ok([...paths].every(path => !existsSync(path)));
+  assert.throws(() => verifyPlatformSignatures(files, { platform: 'linux', run }), /requires Windows or macOS/);
 });
 
 // ---------- recover-run: recuperación sólo ante fallo de asignación, nunca tras publicar ----------

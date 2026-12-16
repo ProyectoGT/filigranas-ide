@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import { execFileSync } from 'node:child_process';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { digest } from './publish.mjs';
 import { assertSourceTag } from './verify-upload.mjs';
@@ -29,7 +31,49 @@ export function validateReleaseBytes(info, manifest, files, key) {
     verifyPackage(files.get(name), entry.signature, key, info.version);
   }
 }
-export function verifyPublishedRelease(tag) {
+export function verifyPlatformSignatures(files, { platform = process.platform, run = execFileSync } = {}) {
+  if (platform !== 'win32' && platform !== 'darwin') throw Error('Platform signature verification requires Windows or macOS');
+  const windows = platform === 'win32';
+  const suffix = windows ? '-setup.exe' : '.dmg';
+  const installers = [...files].filter(([name]) => name.endsWith(suffix));
+  if (installers.length !== (windows ? 1 : 2)) throw Error('Platform installer matrix differs');
+
+  const directory = fs.mkdtempSync(join(tmpdir(), 'filigranas-platform-signature-'));
+  const options = { encoding: 'utf8', timeout: 60_000, windowsHide: true };
+  try {
+    for (const [index, [name, bytes]] of installers.entries()) {
+      const path = join(directory, `installer-${index}.${windows ? 'exe' : 'dmg'}`);
+      try {
+        fs.writeFileSync(path, bytes);
+        if (windows) {
+          // Windows PowerShell must load its own modules, even when Node came from PowerShell 7.
+          const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'psmodulepath'));
+          env.FILIGRANAS_SIGNATURE_FILE = path;
+          const command = [
+            "$ErrorActionPreference = 'Stop'",
+            '$signature = Get-AuthenticodeSignature -LiteralPath $env:FILIGRANAS_SIGNATURE_FILE -ErrorAction Stop',
+            "[Console]::WriteLine(('{0}:{1}' -f $signature.Status, $signature.SignatureType))",
+          ].join('; ');
+          const status = run('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], { ...options, env }).trim();
+          if (status !== 'Valid:Authenticode') throw Error(`Invalid Authenticode signature for ${name}: ${status}`);
+        } else {
+          run('codesign', ['--verify', '--strict', path], options);
+          run('spctl', ['--assess', '--type', 'open', '--context', 'context:primary-signature', path], options);
+          run('xcrun', ['stapler', 'validate', path], options);
+        }
+      } catch (error) {
+        throw Error(`Platform signature check failed for ${name}: ${error.message}`, { cause: error });
+      } finally {
+        fs.rmSync(path, { force: true });
+      }
+    }
+  } finally {
+    fs.rmdirSync(directory);
+  }
+  return installers.map(([name]) => name);
+}
+
+export function verifyPublishedRelease(tag, { platformSignatures = false } = {}) {
   if (!/^v0\.2\.[1-9][0-9]*(-dev\.0)?$/.test(tag || '')) throw Error('Canonical release tag required');
   const repo = process.env.GITHUB_REPOSITORY || 'ProyectoGT/filigranas-ide';
   const api = suffix => JSON.parse(execFileSync('gh', ['api', `repos/${repo}/${suffix}`]));
@@ -48,6 +92,11 @@ export function verifyPublishedRelease(tag) {
   const key = JSON.parse(fs.readFileSync('src-tauri/tauri.conf.json')).plugins.updater.pubkey;
   validateReleaseBytes(info, JSON.parse(files.get('latest.json')), files, key);
   console.log(`Verified public downloads, checksums, updater signatures and three platforms: ${tag} ${info.sha}`);
+  if (platformSignatures) {
+    for (const name of verifyPlatformSignatures(files)) console.log(`Verified platform signature: ${name}`);
+  }
   return info;
 }
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) verifyPublishedRelease(process.argv[2]);
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  verifyPublishedRelease(process.argv[2], { platformSignatures: process.argv.slice(3).includes('--platform-signatures') });
+}
