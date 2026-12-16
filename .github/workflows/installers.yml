@@ -96,9 +96,20 @@ jobs:
       - name: Remove packages restored from cache
         shell: bash
         run: rm -rf "src-tauri/target/${{ matrix.target }}/release/bundle"
+      - name: Stage Microsoft ConPTY
+        if: runner.os == 'Windows'
+        id: conpty
+        shell: pwsh
+        env:
+          BUILD_TARGET: ${{ matrix.target }}
+        run: |
+          $stage = Join-Path $env:RUNNER_TEMP "filigranas-conpty-$env:GITHUB_RUN_ATTEMPT"
+          $config = & ./.release-controller/scripts/release/stage-conpty.ps1 -Target $env:BUILD_TARGET -OutputDirectory $stage
+          "config=$config" >> $env:GITHUB_OUTPUT
       - name: Build signed updater packages
         shell: bash
         env:
+          CONPTY_CONFIG: ${{ steps.conpty.outputs.config }}
           RUSTUP_TOOLCHAIN: 1.100.0
           FILIGRANAS_UPDATER_PUBLIC_KEY: ${{ vars.UPDATER_PUBLIC_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
@@ -118,7 +129,12 @@ jobs:
           if [ "$RUNNER_OS" = macOS ] && [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
             export APPLE_SIGNING_IDENTITY=-
           fi
-          pnpm tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+          config=()
+          if [ "$RUNNER_OS" = Windows ]; then
+            test -n "$CONPTY_CONFIG"
+            config+=(--config "$CONPTY_CONFIG")
+          fi
+          pnpm tauri build --ci --target ${{ matrix.target }} --bundles ${{ matrix.bundles }} "${config[@]}"
       - name: Verify macOS bundle signature
         if: runner.os == 'macOS'
         shell: bash

@@ -193,6 +193,14 @@ aplicaciones instaladas. El desinstalador conservó la preferencia del último d
 instalación. Se verificó que esa clave contenía únicamente la ruta temporal del ensayo y se
 retiró. El perfil sintético se conservó como evidencia.
 
-Quedan pendientes incorporar ConPTY al proceso de distribución, verificar el instalador firmado
+El [flujo de instaladores](../../.github/workflows/installers.yml) prepara este paquete oficial
+en Windows x64 antes de la compilación, verifica la huella del paquete y las huellas y firmas
+de los dos binarios, e incluye la licencia MIT en `licenses/`. El NSIS local generado con
+esa configuración contiene los tres archivos y conserva los recursos existentes de Tauri.
+Su SHA-256 es `8d42ae4473915756c94a6690ca38c87d8e7f7c73937f679fbfc4306c41979bab`.
+Se verificaron los archivos extraídos y se comprobó que un paquete alterado se rechaza antes
+de extraerlo.
+
+Quedan pendientes ejecutar el flujo de publicación autenticado, verificar el instalador firmado
 en un Windows limpio, comprobar la actualización real y repetir las pruebas con WKWebView, Linux
 y SSH en un host real.
