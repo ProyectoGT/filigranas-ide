@@ -9,6 +9,13 @@ pub const MAX_REPAIRS_PER_INCIDENT: i64 = 3;
 pub const MAX_STAGING_DEPLOYS_PER_INCIDENT: i64 = 2;
 /// Intento inicial más una repetición por cada reparación posible.
 pub const MAX_ATTEMPTS_PER_OPERATION: i64 = 1 + MAX_REPAIRS_PER_INCIDENT;
+/// Límites de campos persistidos (H1/CA-08): un dato hostil no puede inflar SQLite ni el IPC.
+const MAX_INTENT: usize = 256 * 1024;
+const MAX_OBSERVED: usize = 4096;
+const MAX_KEY: usize = 512;
+const MAX_PROVIDER: usize = 64;
+const MAX_TEXT: usize = 1024;
+const MAX_SHA: usize = 128;
 const GLOBAL_PAUSE_KEY: &str = "automation.global-paused";
 
 const KINDS: [&str; 3] = ["repair", "staging_deploy", "external_mutation"];
@@ -133,6 +140,39 @@ pub struct ReserveRequest {
     pub intent_json: String,
 }
 
+fn bounded(name: &str, value: &str, max: usize) -> CmdResult<()> {
+    if value.chars().count() > max || value.chars().any(char::is_control) {
+        return Err(format!("automation_invalid_field: {name} supera {max} caracteres o contiene caracteres de control"));
+    }
+    Ok(())
+}
+
+fn validate_request(req: &ReserveRequest) -> CmdResult<()> {
+    if !KINDS.contains(&req.kind.as_str()) {
+        return Err("tipo de acción automática no válido".into());
+    }
+    bounded("incidentKey", &req.incident_key, MAX_KEY)?;
+    bounded("provider", &req.provider, MAX_PROVIDER)?;
+    bounded("targetKey", &req.target_key, MAX_KEY)?;
+    bounded("objective", req.objective.as_deref().unwrap_or(""), MAX_TEXT)?;
+    if let Some(policy) = &req.policy {
+        if policy.is_empty() || policy.len() > MAX_PROVIDER
+            || !policy.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || matches!(b, b'_' | b'-' | b'.'))
+        {
+            return Err("automation_invalid_field: policy no válida".into());
+        }
+    }
+    if let Some(sha) = &req.head_sha {
+        if sha.is_empty() || sha.len() > MAX_SHA || !sha.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-' | b'.')) {
+            return Err("automation_invalid_field: headSha no válido".into());
+        }
+    }
+    if req.intent_json.len() > MAX_INTENT {
+        return Err(format!("automation_invalid_field: intentJson supera {MAX_INTENT} bytes"));
+    }
+    Ok(())
+}
+
 pub fn is_global_paused(conn: &Connection) -> CmdResult<bool> {
     Ok(db::get_setting(conn, GLOBAL_PAUSE_KEY)
         .map_err(err)?
@@ -153,6 +193,10 @@ pub fn revoke_scope(conn: &Connection, scope_kind: &str, scope_value: &str, reas
     let value = scope_value.trim();
     if value.is_empty() {
         return Err("el destino o proveedor a revocar no puede estar vacío".into());
+    }
+    bounded("scopeValue", value, MAX_KEY)?;
+    if reason.chars().count() > MAX_TEXT {
+        return Err(format!("automation_invalid_field: reason supera {MAX_TEXT} caracteres"));
     }
     conn.execute(
         "INSERT INTO automation_revocations(scope_kind, scope_value, reason)
@@ -227,7 +271,9 @@ pub fn reserve_operation(conn: &mut Connection, req: ReserveRequest, resolved_pr
         .optional()
         .map_err(err)?;
     if let Some((id, key, status)) = latest {
-        if key.starts_with(op.intent) && !matches!(status.as_str(), "failed" | "cancelled") {
+        // La clave es `{intent}-{n}`: compara la intención exacta, nunca por prefijo.
+        let same_intent = key.rsplit_once('-').is_some_and(|(intent, _)| intent == op.intent);
+        if same_intent && !matches!(status.as_str(), "failed" | "cancelled") {
             return read_action(&tx, id);
         }
     }
@@ -252,6 +298,7 @@ pub fn reserve_operation(conn: &mut Connection, req: ReserveRequest, resolved_pr
 }
 
 fn reserve_in_tx(tx: &Connection, req: &ReserveRequest, resolved_project: &str) -> CmdResult<AutomationAction> {
+    validate_request(req)?;
     let incident = req.incident_key.trim();
     let provider = req.provider.trim();
     let target = req.target_key.trim();
@@ -359,7 +406,8 @@ fn reserve_in_tx(tx: &Connection, req: &ReserveRequest, resolved_project: &str) 
         params![root_id, req.kind, provider, target, req.head_sha, req.intent_json],
     );
     if let Err(rusqlite::Error::SqliteFailure(code, _)) = inserted {
-        if code.code == rusqlite::ErrorCode::ConstraintViolation {
+        // Solo el índice único de destino activo significa «ocupado»; un CHECK o NOT NULL es otro error.
+        if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_UNIQUE {
             return Err("automation_target_busy: ya existe una mutación activa o incierta en este destino".into());
         }
         return Err(err(rusqlite::Error::SqliteFailure(code, None)));
@@ -372,6 +420,8 @@ pub fn reconcile_action(conn: &Connection, action_id: i64, status: &str, observe
     if !TERMINAL_OR_UNCERTAIN.contains(&status) && status != "running" {
         return Err("estado de reconciliación no válido".into());
     }
+    let observed: Option<String> = observed.map(|o| o.chars().take(MAX_OBSERVED).collect());
+    let observed = observed.as_deref();
     let cur = read_action(conn, action_id)?;
     // Máquina de estados estricta: nunca reembolsar presupuesto (running/failed/succeeded/uncertain -> cancelled)
     // ni resucitar estados terminales (cancelled/failed/succeeded -> running).
@@ -689,3 +739,7 @@ mod tests {
         assert!(cancelled.starts_with("automation_incident_cancelled:"), "{cancelled}");
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/seguridad_adjuntos_auto/automation.rs"]
+mod seguridad_adjuntos_auto;

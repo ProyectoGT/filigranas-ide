@@ -37,7 +37,14 @@ jobs:
       - name: TypeScript and Vite
         run: pnpm build
       - name: TypeScript tests
+        if: runner.os != 'Windows'
         run: pnpm test
+      - name: TypeScript tests (Windows)
+        if: runner.os == 'Windows'
+        # Cold Vite transforms and the Chromium proxy contend on Windows under parallel mounts.
+        env:
+          FILIGRANAS_MOUNT_CHROMIUM: C:\Program Files\Google\Chrome\Application\chrome.exe
+        run: node --experimental-strip-types --test --test-concurrency=1 tests/*.test.ts
       - name: Install Rust and Clippy
         run: rustup toolchain install 1.100.0 --profile minimal --component clippy
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

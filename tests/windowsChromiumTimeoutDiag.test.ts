@@ -56,7 +56,9 @@ test('un script bloqueado se atribuye a la página navegada con su origen y sin 
   try {
     await browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + '/' } });
     const { observation } = await browser.command({ sequence: 2, action: { kind: 'logs' } });
-    const failed = observation.logs.filter((e: { kind: string }) => e.kind === 'network-failed');
+    // Edge can report failures from its own targets in the same log.
+    const failed = observation.logs.filter((e: { kind: string; target?: string }) =>
+      e.kind === 'network-failed' && e.target === 'page');
     assert.deepEqual(failed.map((e: Record<string, unknown>) => [e.target, e.resource, e.blockedOrigin, e.blockedScheme]),
       [['page', 'Script', 'http://127.0.0.1:1', undefined]]);
     assert.doesNotMatch(JSON.stringify(observation.logs), /privado|q=1/);

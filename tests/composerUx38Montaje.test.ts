@@ -187,6 +187,7 @@ function pickFiles(input: HTMLInputElement, files: File[]) {
   try {
     reportPhase('entry_started');
     localStorage.clear();
+    document.documentElement.classList.add('calm');
     const [
       { render },
       { appState, appActions },
@@ -325,8 +326,7 @@ function pickFiles(input: HTMLInputElement, files: File[]) {
     setTextarea(area(0)!, '/bra');
     await waitUntil(() => suggestLabels().includes('brain'), '/bra sugiere herramienta real brain');
     dispatchKey(area(0)!, 'Enter');
-    await wait(25);
-    ok(app.tool() === 'brain', '/brain abrió herramienta brain real');
+    await waitUntil(() => app.tool() === 'brain', '/brain abrió herramienta brain real');
     ok(area(0)!.value.trim() === '', 'tras abrir herramienta /brain el compositor queda limpio');
     reportPhase('case2_suggest_ok');
 
