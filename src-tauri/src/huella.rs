@@ -59,14 +59,18 @@ fn detect(name: &str, out: &mut BTreeSet<&'static str>) {
     }
 }
 
+fn hidden(entry: &std::fs::DirEntry) -> bool {
+    entry.file_name().as_encoded_bytes().starts_with(b".")
+}
+
 /// Calcula la huella sin caché. Una ruta inexistente devuelve una huella vacía.
 pub fn calcular(root: &Path) -> Huella {
     let mut marcadores = BTreeSet::new();
     let mut dirs = Vec::new();
     let Ok(entries) = std::fs::read_dir(root) else { return Huella::default() };
-    for entry in entries.flatten().take(MAX_ENTRIES) {
+    // Las entradas ocultas no gastan el tope: el resultado no depende del orden de `read_dir`.
+    for entry in entries.flatten().filter(|e| !hidden(e)).take(MAX_ENTRIES) {
         let name = entry.file_name().to_string_lossy().to_string();
-        if name.starts_with('.') { continue; }
         detect(&name, &mut marcadores);
         let is_dir = entry.file_type().is_ok_and(|t| t.is_dir());
         if is_dir && !SKIP.contains(&name.as_str()) && !name.ends_with(".xcodeproj") && !name.ends_with(".xcworkspace") {
@@ -75,9 +79,8 @@ pub fn calcular(root: &Path) -> Huella {
     }
     for dir in dirs {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
-        for entry in entries.flatten().take(MAX_ENTRIES) {
-            let name = entry.file_name().to_string_lossy().to_string();
-            if !name.starts_with('.') { detect(&name, &mut marcadores); }
+        for entry in entries.flatten().filter(|e| !hidden(e)).take(MAX_ENTRIES) {
+            detect(&entry.file_name().to_string_lossy(), &mut marcadores);
         }
     }
     Huella { marcadores }
@@ -131,3 +134,7 @@ mod tests {
         for dir in [apple, web, tauri] { std::fs::remove_dir_all(dir).unwrap(); }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/git_services_tls_tools_h1/huella_h1.rs"]
+mod git_services_tls_tools_h1_tests;

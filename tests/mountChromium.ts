@@ -8,8 +8,6 @@ const runtimeOptions = candidates ? { candidates, localTimeoutMs: 30_000 } : und
 // A configured CI executable must exist. Report configuration errors instead of skipping mounts.
 if (candidates) probeRuntime(candidates);
 
-export function launch(config: Parameters<typeof launchRuntime>[0]) {
-  return launchRuntime(config, candidates);
 export async function launch(config: Parameters<typeof launchRuntime>[0]) {
   try {
     return await launchRuntime(config, runtimeOptions);

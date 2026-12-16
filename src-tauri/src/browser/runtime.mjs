@@ -114,8 +114,6 @@ function executable(explicitCandidates) {
 
 export function probe(candidates) { return {status:'available',node:process.version,browser:executable(candidates),platform:process.platform}; }
 
-export async function launch(config, candidates) {
-  const gate = await networkGate(config.origins, config.httpsTarget);
 export async function launch(config, { candidates, localTimeoutMs } = {}) {
   const gate = await networkGate(config.origins, config.httpsTarget, localTimeoutMs);
   const profile = config.profileDir || await mkdtemp(join(tmpdir(), 'filigranas-qa-'));
