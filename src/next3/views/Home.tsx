@@ -168,7 +168,7 @@ export function Home(p: { app: App }) {
           <div class="hv-board">
             <For each={KANBAN_COLUMNS}>{col => (
               <section class="hv-col" aria-label={col.label}>
-                <header class="hv-col-head"><span class={'hv-dot ' + col.id} />{col.label}<span class="hv-num">{counts()[col.id]}</span></header>
+                <header class="hv-col-head"><span class={'hv-dot ' + col.id} classList={{ quieto: !counts()[col.id] }} />{col.label}<span class="hv-num">{counts()[col.id]}</span></header>
                 <For each={cards().filter(c => c.column === col.id)} fallback={<p class="hv-empty">Sin sesiones</p>}>{c => (
                   <button class="hv-card" onClick={() => open(c)} title={c.title} data-session={c.sessionId ?? undefined} data-project={c.projectId} data-attention={c.attentionKind ?? undefined}>
                     <div class="hv-project">
