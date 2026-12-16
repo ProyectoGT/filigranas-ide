@@ -96,15 +96,24 @@ Base de producto del binario y de la matriz Rust: `b13467ac299324235fcb418d17165
 
 ### Reproducción del recorrido WebView2
 
-Desde la raíz, con Node 26 y las dependencias instaladas, compilar el binario de ensayo como proceso de desarrollo. La ruta relativa `h5-qa-profile` se resuelve junto al ejecutable y debe estar libre en cada ejecución.
+Desde la raíz, con Node 26 y las dependencias instaladas, compilar el binario de desarrollo y copiarlo a una ruta exclusiva de ensayo. Cargo puede sobrescribir el ejecutable de `target/debug` al ejecutar otras pruebas. Antes de arrancar, el arnés comprueba el identificador, la ruta de datos y la URL de ensayo incrustados. `h5-qa-profile` se resuelve junto a la copia y debe estar libre en cada ejecución.
 
 ```powershell
 $env:TAURI_CONFIG = '{"identifier":"com.filigranas.ide.h5ensayo","build":{"devUrl":"http://127.0.0.1:14584/__h5","beforeDevCommand":null},"app":{"appDirectoriesOverride":"h5-qa-profile","windows":[{"label":"main","title":"Filigranas H5","visible":false,"width":1440,"height":900}]}}'
 cargo +1.100.0 build --locked --manifest-path src-tauri/Cargo.toml --bin filigranas
+if ($LASTEXITCODE -ne 0) { throw 'Falló la compilación del binario aislado' }
 Remove-Item Env:TAURI_CONFIG
-node scripts/validacion-v41/windows-h5-nativo.mjs src-tauri/target/debug/filigranas.exe
+New-Item -ItemType Directory -Force src-tauri/target/h5-webview | Out-Null
+Copy-Item -ErrorAction Stop src-tauri/target/debug/filigranas.exe src-tauri/target/h5-webview/filigranas-h5.exe
+node scripts/validacion-v41/windows-h5-nativo.mjs src-tauri/target/h5-webview/filigranas-h5.exe
 ```
 
 Para repetir con datos históricos, materializar el SQL sintético de la fixture v2 en un archivo SQLite nuevo, conservar el perfil del ensayo anterior en otra carpeta y pasar la ruta de la base sintética como segundo argumento. El arnés copia esa base al directorio de ensayo antes de arrancar y conserva el original. La prueba cubre arranque, migración y reinicio del binario de desarrollo. Siguen pendientes los instaladores firmados, el recorrido de ventanas y gráficos, los turnos reales y el ensayo con una copia anonimizada de un perfil de uso real.
 
 La batería ordinaria de Rust de la rama de ensayo dio 974 pruebas correctas y 0 fallos. Se omitieron 30 pruebas optativas, incluidas las que necesitan red o preparación externa. Las 24 comprobaciones dirigidas de editor, cierre y respaldo de la rama consolidada también pasaron.
+
+### Interfaz nativa y diff desde Archivos
+
+En los dos perfiles se repitieron 15 comprobaciones en el primer arranque y otras 15 tras reiniciar. En WebView2 se validaron el cambio alfa→beta→alfa, la conservación de la conversación al entrar y salir de Focus, la apertura del archivo en Monaco y la presencia de las versiones original y modificada en el diff.
+
+El ensayo reprodujo el fallo de «Cambios» al abrir un archivo desde el árbol. El editor enviaba una ruta absoluta a un comando Git que espera una ruta relativa. Tras el arreglo, el árbol muestra el diff real y se conservan las rutas del worktree en los archivos abiertos desde Entrega. El control previo rechazó el ejecutable de desarrollo habitual antes de ejecutarlo. En las dos tandas corregidas se cotejaron los metadatos de la base diaria sin abrirla y permanecieron iguales.
