@@ -269,7 +269,7 @@ fn ca04_credencial_ausente_o_fallo_no_se_maquilla_como_exito() {
     let sin_modelo = Settings { model: None, ..settings };
     assert_eq!(decide(&sin_modelo, &signals, &efforts, false, |_| unreachable!()).source, "unconfigured");
     // Configurar sin credencial devuelve error, nunca un modo activo.
-    let error = configure(Change { mode: Mode::Active, policy: Policy::Balanced, timeout_secs: 3, consent: true, light_model: None },
+    let error = configure(Change { mode: Mode::Active, policy: Policy::Balanced, timeout_secs: 3, consent: true, light_model: None, advisor: None, advisor_daily: None },
         |_| Err(typesafe::Failure::Credential)).err().unwrap();
     assert!(error.contains("clave"), "{error}");
 }

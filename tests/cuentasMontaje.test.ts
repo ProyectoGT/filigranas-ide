@@ -396,9 +396,17 @@ function findButton(root: ParentNode, label: string): HTMLButtonElement {
     consentBox.click();
     await waitUntil(() => !!root.querySelector('[data-jev-consent="granted"]'), 'consentimiento marcado');
     assert(!findButton(root, 'Guardar cambios').disabled, 'Guardar cambios se habilita con consentimiento');
+    // RF-06: asesor T2 y límite diario configurables; un límite fuera de 1..100 deshabilita Guardar.
+    (root.querySelector('[aria-label="Asesor T2"]') as HTMLInputElement).click();
+    const dailyInput = root.querySelector('[aria-label="Consultas T2 al día"]') as HTMLInputElement;
+    dailyInput.value = '0'; dailyInput.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    await waitUntil(() => findButton(root, 'Guardar cambios').disabled, 'límite diario 0 rechazado en la UI');
+    dailyInput.value = '7'; dailyInput.dispatchEvent(new InputEvent('input', { bubbles: true }));
+    await waitUntil(() => !findButton(root, 'Guardar cambios').disabled, 'límite diario 7 aceptado');
     findButton(root, 'Guardar cambios').click();
     await waitUntil(() => ipcState.configureCalls.length === 1 && root.querySelector('[role="status"]')?.textContent?.includes('Jev activado'), 'Jev activado tras consentimiento');
     assert(ipcState.configureCalls[0].mode === 'active' && ipcState.configureCalls[0].consent === true, 'jev_configure debe recibir mode=active y consent=true');
+    assert(ipcState.configureCalls[0].advisor === true && ipcState.configureCalls[0].advisorDaily === 7, 'jev_configure debe recibir el asesor T2 y su límite diario');
     assert(root.textContent?.includes('Activo · jev-latest'), 'estado debe reflejar Activo y modelo');
     reportPhase('configure_ok');
 

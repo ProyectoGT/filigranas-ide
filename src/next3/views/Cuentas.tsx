@@ -274,6 +274,10 @@ export function JevAjustes() {
   const [policy, setPolicy] = createSignal<JevSettings['policy']>('balanced');
   const [secs, setSecs] = createSignal(3);
   const [light, setLight] = createSignal('');
+  // RF-06: asesor T2 (TypeSafe) y su límite diario, aplicados por Jev en el siguiente encargo.
+  const [t2, setT2] = createSignal(false);
+  const [daily, setDaily] = createSignal(20);
+  const dailyOk = () => Number.isInteger(daily()) && daily() >= 1 && daily() <= 100;
   const [consent, setConsent] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [note, setNote] = createSignal<{ ok: boolean; text: string } | null>(null);
@@ -298,6 +302,8 @@ export function JevAjustes() {
     setPolicy(s.settings.policy);
     setSecs(s.settings.timeoutSecs);
     setLight(s.settings.lightModel ?? '');
+    setT2(!!s.advisor?.enabled);
+    setDaily(s.advisor?.daily ?? 20);
   };
 
   const loadInitial = () => {
@@ -420,6 +426,8 @@ export function JevAjustes() {
     const reqSecs = secs();
     const reqLight = light() || null;
     const reqConsent = remote() && consent();
+    const reqT2 = remote() && t2();
+    const reqDaily = daily();
     void act(async () => {
       const next = await jev.configure({
         mode: reqMode,
@@ -427,6 +435,8 @@ export function JevAjustes() {
         timeoutSecs: reqSecs,
         lightModel: reqLight,
         consent: reqConsent,
+        advisor: reqT2,
+        advisorDaily: reqDaily,
       });
       if (!alive || sEpoch !== statusEpoch) return null;
       adopt(next);
@@ -540,13 +550,23 @@ export function JevAjustes() {
               <input type="checkbox" checked={consent()} onChange={e => setConsent(e.currentTarget.checked)} />
               <span>Autorizo consultar el catálogo y enviar a api.typesafe.ai el riesgo, la prioridad, el tamaño aproximado y el estado del turno anterior de mis tareas automáticas, además de la política, el rol, el tamaño aproximado del encargo delegado y los proveedores autenticados disponibles. No se envían archivos, prompts ni credenciales de otros proveedores.</span>
             </label>
+            <div class="set-row" data-jev-t2={t2() ? 'on' : 'off'}>
+              <div><b>Asesor T2 · TypeSafe</b><span>Solo en decisiones ambiguas de impacto alto, con un tope del 2 % de los tokens del encargo; si falla o se agota, Jev sigue con T0/T1{s().advisor ? ` · ${s().advisor!.usedToday} de ${s().advisor!.daily} consultas hoy` : ''}</span></div>
+              <span class="grow" />
+              <input type="checkbox" aria-label="Asesor T2" checked={t2()} onChange={e => setT2(e.currentTarget.checked)} />
+            </div>
+            <div class="set-row">
+              <div><b>Consultas T2 al día</b><span>Límite diario (1–100); cuenta también las consultas que no se aplicaron</span></div>
+              <span class="grow" />
+              <input class="field" type="number" min="1" max="100" aria-label="Consultas T2 al día" value={daily()} onInput={e => setDaily(Number(e.currentTarget.value))} />
+            </div>
             <p class="quiet" data-jev-consent={consent() ? 'granted' : 'required'}>
               {consent() ? 'Consentimiento marcado para aplicar cambios.' : 'Marca el consentimiento explícito para activar el asesor remoto.'}
             </p>
           </Show>
         </div>
         <Show when={remote() && !hasKey()}><p class="card-err">Guarda primero tu clave de TypeSafe.</p></Show>
-        <button class="btn solid" disabled={busy() || !Number.isInteger(secs()) || secs() < 1 || secs() > 10 || (remote() && (!consent() || !hasKey()))} onClick={save}>Guardar cambios</button>
+        <button class="btn solid" disabled={busy() || !Number.isInteger(secs()) || secs() < 1 || secs() > 10 || !dailyOk() || (remote() && (!consent() || !hasKey()))} onClick={save}>Guardar cambios</button>
         <Show when={note()}>{n => <p class={n().ok ? 'card-ok' : 'card-err'} role={n().ok ? 'status' : 'alert'}>{n().text}</p>}</Show>
       </>}</Match>
     </Switch>
