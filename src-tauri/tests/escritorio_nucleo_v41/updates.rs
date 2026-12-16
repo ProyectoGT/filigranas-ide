@@ -111,6 +111,7 @@ fn install_gate_reports_blockers_and_rejects_executions_while_installing() {
 #[test]
 fn trusted_origins_reject_encoded_and_control_tricks() {
     assert!(trusted_url(
+        REPO,
         "https://github.com/ProyectoGT/filigranas-ide/releases/download/v1.2.3/app.tar.gz"
     ));
     for url in [
@@ -132,6 +133,6 @@ fn trusted_origins_reject_encoded_and_control_tricks() {
         "https://github.com/ProyectoGT/filigranas-ide/releases/download/v1/a%2f%2e%2e",
         "https://github.com/ProyectoGT/filigranas-ide/releases/download/v1/%2E%2E/x",
     ] {
-        assert!(!trusted_url(url), "debe rechazar {url:?}");
+        assert!(!trusted_url(REPO, url), "debe rechazar {url:?}");
     }
 }

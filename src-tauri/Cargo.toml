@@ -12,6 +12,8 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 p0-acceptance = []
 # Ensayos de H4 (scripts/h4/ensayo.mjs). Sin efecto en release.
 cert-tool = []
+# Ensayo nativo de rotación de claves H5. La ruta local solo existe en depuración Windows.
+h5-updater = []
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

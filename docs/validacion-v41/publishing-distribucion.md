@@ -98,6 +98,42 @@ La opción comprueba la firma Authenticode incluida en el instalador Windows o, 
 
 En Windows, el control positivo con un ejecutable de Chrome con firma incluida pasó. El instalador publicado de Filigranas 0.2.81-dev.0 pasó la comprobación de descargas y firmas del actualizador y fue rechazado por Authenticode con `NotSigned`. Los 45 casos de las suites de distribución, incluida la comprobación simulada de ambos DMG, pasaron. Falta ejecutar la opción sobre los DMG desde macOS y verificar el binario instalado y la experiencia de instalación en ambas plataformas.
 
+## Ensayo nativo de rotación en Windows
+
+El ensayo construye tres instaladores NSIS de depuración: A (`0.2.901`), puente (`0.2.902`) y
+B (`0.2.903`). Firma A y el puente con la clave efímera original y B con la nueva. A consulta el
+canal de primera generación. El puente acepta las dos claves y consulta la segunda generación.
+B conserva la clave nueva. Las claves privadas se mantienen en la memoria del proceso de
+compilación. El manifiesto de artefactos contiene solo material público y sus huellas.
+
+Desde la raíz del worktree de ensayo, con Node 26 y las dependencias de Rust disponibles
+localmente, ejecutar:
+
+```powershell
+node scripts/validacion-v41/windows-h5-updater-build.mjs
+```
+
+El generador indica la carpeta temporal que contiene `packages.json` y los instaladores. Para
+validar los saltos, instalar primero A bajo el nombre «Filigranas H5 actualizador» en un directorio
+nuevo con `/S /D=<directorio-nuevo>`. El propio arnés arranca A y reserva el perfil relativo
+`h5-updater-profile` junto a ese ejecutable.
+
+```powershell
+node scripts/validacion-v41/windows-h5-updater.mjs <ruta-a-packages.json> <ruta-a-filigranas.exe>
+```
+
+El recorrido comprueba el rechazo de la clave nueva antes de instalar el puente y el rechazo de
+un paquete alterado. Usa el IPC de Filigranas para descargar e instalar las actualizaciones.
+Comprueba el arranque en cada versión, el proyecto del perfil y la integridad SQLite de los
+dos respaldos previos y de la base final. `rotation-evidence.json` guarda las comprobaciones y
+las solicitudes al canal local. El canal de bucle local está limitado a la variante Windows de
+depuración con la opción `h5-updater`, el identificador de ensayo y el perfil relativo indicado.
+
+Se comprobó la compilación Windows con la opción de ensayo y los metadatos de A en el binario
+x64 y su lanzador NSIS. El recorrido completo queda pendiente de generar el puente y B y
+lanzar la actualización. La certificación H5 requiere repetirla con artefactos publicados y
+firmados, en las plataformas del plan y con un perfil histórico de uso real.
+
 ## Evaluación Linux para H5 (HALL-149 / DEC-09)
 
 La matriz que construye y verifica instaladores en esta revisión solo contiene macOS arm64, macOS Intel y Windows x64. Los jobs Ubuntu preparan la release, auditan dependencias y publican. El manifiesto y el verificador rechazan paquetes Linux. El frontend y parte del núcleo tienen rutas compatibles con Unix, incluido el lector de CPU y RAM de Linux. El almacén de credenciales del núcleo devuelve «Almacén seguro no disponible» en Linux, así que las integraciones que dependen de él tienen un requisito de implementación pendiente.

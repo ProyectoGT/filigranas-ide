@@ -87,10 +87,11 @@ pub async fn update_check(app: AppHandle, selected: Option<String>) -> CmdResult
         *updates.0.lock().map_err(err)? = None;
     }
     let updater = app.config().plugins.0.get("updater");
-    let endpoint = channel_endpoint(updater, &chosen)?;
+    let repo = update_repository(&app);
+    let endpoint = channel_endpoint(repo, updater, &chosen)?;
     let candidate = check_candidate(&app, endpoint, chosen == "stable").await?;
     if let Some(update) = candidate {
-        if !trusted_url(update.download_url.as_str()) {
+        if !trusted_url(repo, update.download_url.as_str()) {
             return Err("origen de descarga no autorizado".into());
         }
         let mut slot = updates.0.lock().map_err(err)?;
@@ -105,7 +106,11 @@ pub async fn update_check(app: AppHandle, selected: Option<String>) -> CmdResult
     status(&app, &state, &updates)
 }
 
-fn channel_endpoint(config: Option<&serde_json::Value>, channel: &str) -> CmdResult<reqwest::Url> {
+fn channel_endpoint(
+    repo: &str,
+    config: Option<&serde_json::Value>,
+    channel: &str,
+) -> CmdResult<reqwest::Url> {
     let tag = match config.and_then(|config| config.get("channelGeneration")) {
         None => format!("channel-{channel}"),
         Some(value) => match value.as_u64().and_then(|n| u32::try_from(n).ok()) {
@@ -114,7 +119,7 @@ fn channel_endpoint(config: Option<&serde_json::Value>, channel: &str) -> CmdRes
             _ => return Err("Generación del canal de actualizaciones inválida".into()),
         },
     };
-    format!("{REPO}/releases/download/{tag}/latest.json").parse().map_err(err)
+    format!("{repo}/releases/download/{tag}/latest.json").parse().map_err(err)
 }
 
 // Minisign repeats the public key's eight-byte identifier in each signature.
@@ -210,18 +215,27 @@ impl Drop for Operation<'_> {
 
 /// Repositorio actual de las Releases.
 const REPO: &str = "https://github.com/ProyectoGT/filigranas-ide";
-/// Orígenes de descarga aceptados (H0 / HALL-130: se retira `BilalGates` para eliminar
-/// el vector de *repo jacking*; únicamente se confía en la organización `ProyectoGT`).
-const TRUSTED_ORIGINS: [&str; 1] = [
-    "https://github.com/ProyectoGT/filigranas-ide/releases/download/v",
-];
+fn update_repository(_app: &AppHandle) -> &'static str {
+    #[cfg(all(windows, debug_assertions, feature = "h5-updater"))]
+    {
+        use tauri::utils::config::AppDirectoriesOverride;
+        let config = _app.config();
+        if config.identifier == "com.filigranas.ide.h5updater"
+            && matches!(&config.app.app_directories_override,
+                Some(AppDirectoriesOverride::Root(path)) if path == std::path::Path::new("h5-updater-profile"))
+        {
+            return "http://127.0.0.1:14584/h5-updater";
+        }
+    }
+    REPO
+}
 
-fn trusted_url(url: &str) -> bool {
+fn trusted_url(repo: &str, url: &str) -> bool {
     if url.bytes().any(|b| b <= 0x20 || b == 0x7f) {
         return false;
     }
     let lower = url.to_ascii_lowercase();
-    TRUSTED_ORIGINS.iter().any(|origin| url.starts_with(origin))
+    url.strip_prefix(repo).is_some_and(|path| path.starts_with("/releases/download/v"))
         && !url.contains(['?', '#', '@', '\\'])
         && !url.contains("/../")
         && !url.ends_with("/..")
@@ -491,16 +505,16 @@ mod tests {
     fn updater_channel_uses_the_compiled_generation() {
         let config = serde_json::json!({ "channelGeneration": 2 });
         assert_eq!(
-            channel_endpoint(Some(&config), "development").unwrap().as_str(),
+            channel_endpoint(REPO, Some(&config), "development").unwrap().as_str(),
             "https://github.com/ProyectoGT/filigranas-ide/releases/download/channel-development-v2/latest.json"
         );
         assert_eq!(
-            channel_endpoint(None, "stable").unwrap().as_str(),
+            channel_endpoint(REPO, None, "stable").unwrap().as_str(),
             "https://github.com/ProyectoGT/filigranas-ide/releases/download/channel-stable/latest.json"
         );
         for value in [serde_json::json!(0), serde_json::json!(-1), serde_json::json!("2"), serde_json::Value::Null] {
             let config = serde_json::json!({ "channelGeneration": value });
-            assert!(channel_endpoint(Some(&config), "stable").is_err());
+            assert!(channel_endpoint(REPO, Some(&config), "stable").is_err());
         }
     }
 
@@ -549,6 +563,7 @@ mod tests {
     #[test]
     fn rejects_untrusted_release_origins() {
         assert!(trusted_url(
+            REPO,
             "https://github.com/ProyectoGT/filigranas-ide/releases/download/v0.2.40/app.tar.gz"
         ));
         for url in [
@@ -565,7 +580,7 @@ mod tests {
             "https://evil.test/app",
             "https://github.com/other/repo/releases/download/v1/a",
         ] {
-            assert!(!trusted_url(url), "debe rechazar {url}");
+            assert!(!trusted_url(REPO, url), "debe rechazar {url}");
         }
     }
 }
