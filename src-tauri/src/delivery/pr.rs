@@ -979,14 +979,22 @@ mod tests {
     fn real_github_pull() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap();
         let exec = |program: &str, args: &[&str]| run(repo, program, args);
-        let target = Target { branch: "codex/integrar-main".into(), head: String::new(),
-            url: "https://github.com/BilalGates/filigranas-ide.git".into(), repository: "bilalgates/filigranas-ide".into() };
+        let target = Target {
+            branch: "test/h4-ci-fail-recovery".into(),
+            head: String::new(),
+            url: "https://github.com/ProyectoGT/filigranas-h4-ensayo-ci.git".into(),
+            repository: "proyectogt/filigranas-h4-ensayo-ci".into(),
+        };
         let db = Mutex::new(crate::db::open(Path::new(":memory:")).unwrap());
         let remote = Github { target: &target, project: "repo", db: &db, exec: &exec };
-        let known = remote.list().unwrap().into_iter().find(|pull| pull.number == 6).unwrap();
+        let known = remote.list().unwrap().into_iter().find(|pull| pull.number == 1)
+            .expect("debe encontrarse la PR fusionada del repositorio de ensayo H4");
         let info = remote.observe(&known).unwrap();
         assert_eq!(info.state, "MERGED");
         assert_eq!(info.base, "main");
+        assert_eq!(info.head, known.head);
+        assert!(info.checks_known);
+        assert_eq!(info.checks_state, "success");
     }
 }
 
