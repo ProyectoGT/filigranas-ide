@@ -64,7 +64,7 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
     if (!v.project) return;
     try {
       const lista = await localServices.detect(v.project);
-      if (vigente(v)) setSugerencias(lista);
+      if (vigente(v)) setSugerencias(Array.isArray(lista) ? lista : []);
     } catch { if (vigente(v)) setSugerencias([]); }
   }
   const usarSugerencia = (x: ServiceSuggestion) => setForm({ nombre: x.name, comando: x.command, puerto: x.port ? String(x.port) : '', error: '' });
