@@ -57,6 +57,15 @@ jobs:
           restore-keys: ci-v2-${{ matrix.os }}-rust-1.100.0-${{ hashFiles('src-tauri/Cargo.lock') }}-
       - name: Rust and Tauri tests
         run: cargo +1.100.0 test --locked --manifest-path src-tauri/Cargo.toml
+      - name: Controlled orchestration reports
+        shell: bash
+        run: |
+          cargo +1.100.0 test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact capabilities::tests::measure_context --nocapture
+          cargo +1.100.0 test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact capabilities::oa_banco::oa_banco
+          cargo +1.100.0 test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact capabilities::oa_banco_h3::oa_h3_banco_comparado
+      - name: Native Windows credential probe
+        if: runner.os == 'Windows'
+        run: cargo +1.100.0 test --locked --manifest-path src-tauri/Cargo.toml --lib -- --ignored --exact integrations::secrets::tests::real_os_vault_roundtrip --nocapture
       # H4: WKWebView y llavero reales, en un llavero temporal y sin secretos.
       - name: Native macOS probes
         if: runner.os == 'macOS'
@@ -91,6 +100,8 @@ jobs:
       - uses: pnpm/action-setup@0e279bb959325dab635dd2c09392533439d90093 # v6.0.8
       - name: Validate GitHub Actions workflows
         run: go run github.com/rhysd/actionlint/cmd/actionlint@v1.7.12 -color
+      - name: Audit ignored Rust tests
+        run: node scripts/validacion-v41/auditar-pruebas-omitidas.mjs
       - name: pnpm audit
         run: pnpm audit --audit-level=high
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
