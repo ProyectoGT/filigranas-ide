@@ -83,3 +83,12 @@
   }
   .desk.pair > .top { padding-right: calc(var(--wctl, 0px) + 10px); }
 }
+
+/* UX-35: modelo y esfuerzo arriba a la izquierda de cada split; los menús abren hacia abajo. */
+.reading.cs-host > .cs-head { position: absolute; top: 6px; left: 10px; z-index: 5; max-width: calc(100% - 120px); }
+.reading.cs-host:has(> .cs-head) > .scroll { padding-top: 30px; }
+.cs-head .sbar, .cs-bar .sbar { padding: 0; flex: none; max-width: 100%; }
+.cs-bar .sbar { max-width: 62%; }
+.cs-bar .sbar + .cs-pick { max-width: 38%; color: var(--ink3); }
+.sbar.top .sb-menu { bottom: auto; top: calc(100% + 6px); width: min(340px, 86vw); }
+.cs-bar .sbar .sb-model b { display: none; }
