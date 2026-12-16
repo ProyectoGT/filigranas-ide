@@ -98,6 +98,26 @@ La opción comprueba la firma Authenticode incluida en el instalador Windows o, 
 
 En Windows, el control positivo con un ejecutable de Chrome con firma incluida pasó. El instalador publicado de Filigranas 0.2.81-dev.0 pasó la comprobación de descargas y firmas del actualizador y fue rechazado por Authenticode con `NotSigned`. Los 45 casos de las suites de distribución, incluida la comprobación simulada de ambos DMG, pasaron. Falta ejecutar la opción sobre los DMG desde macOS y verificar el binario instalado y la experiencia de instalación en ambas plataformas.
 
+### Comprobar firmas en una candidata local
+
+El verificador local lee `release-info.json` y la carpeta de los artefactos de una compilación
+Stable. Con el destino en `TARGET` y su clave pública en `FILIGRANAS_UPDATER_PUBLIC_KEY`:
+
+```sh
+node scripts/release/platform-signature-proof.mjs release-artifacts
+```
+
+En Windows se pasa el ejecutable compilado en `RELEASE_NATIVE_BINARY`. Se verifican el NSIS
+y el ejecutable con Authenticode. En macOS se verifican el DMG y el `.app` extraído del paquete
+del actualizador con las herramientas nativas. Cada comprobante vincula los hashes de los
+archivos examinados al destino, versión y controlador de compilación. La opción `--check`
+coteja ese comprobante con los bytes de la carpeta de artefactos.
+
+Se comprobó en Windows que el verificador acepta una firma Authenticode incluida y rechaza el
+NSIS local sin firma. Las pruebas automatizadas simulan las herramientas de macOS y comprueban
+que un cambio de contenido o procedencia invalida el comprobante. Queda pendiente ejecutar el
+verificador en macOS sobre artefactos notarizados de Filigranas y activar su uso en publicación.
+
 ## Ensayo nativo de rotación en Windows
 
 El ensayo construye tres instaladores NSIS de depuración: A (`0.2.901`), puente (`0.2.902`) y

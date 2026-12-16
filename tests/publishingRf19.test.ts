@@ -11,6 +11,8 @@ import { join, resolve } from 'node:path';
 import { digest, publishRelease } from '../scripts/release/publish.mjs';
 import { validateReleaseBytes, verifyPlatformSignatures } from '../scripts/release/verify-public-release.mjs';
 import { assessRecovery, assertRecoveryCurrent } from '../scripts/release/recover-run.mjs';
+import { verifyPlatformFile } from '../scripts/release/verify-platform-signatures.mjs';
+import { checkPlatformProof, platformProofName } from '../scripts/release/platform-signature-proof.mjs';
 
 const scripts = resolve('scripts/release');
 const python = process.platform === 'win32' ? 'python' : 'python3';
@@ -217,6 +219,44 @@ test('CA-11: macOS exige firma, Gatekeeper y notarización en los dos DMG', () =
   assert.throws(() => verifyPlatformSignatures(files, { platform: 'darwin', run: missingTicket }), /ticket missing/);
   assert.ok([...paths].every(path => !existsSync(path)));
   assert.throws(() => verifyPlatformSignatures(files, { platform: 'linux', run }), /requires Windows or macOS/);
+});
+
+test('CA-11: el .app del actualizador exige firma profunda, Gatekeeper y ticket', () => {
+  const app = 'Filigranas.app';
+  const calls: string[][] = [];
+  verifyPlatformFile(app, { platform: 'darwin', run: (command: string, args: string[]) => {
+    calls.push([command, ...args]);
+    return '';
+  } });
+  assert.deepEqual(calls, [
+    ['codesign', '--verify', '--deep', '--strict', app],
+    ['spctl', '--assess', '--type', 'execute', app],
+    ['xcrun', 'stapler', 'validate', app],
+  ]);
+});
+
+test('CA-11: la evidencia de plataforma está vinculada al paquete y al controlador', () => {
+  const temp = tempDir('platform-proof');
+  try {
+    const target = 'x86_64-pc-windows-msvc';
+    const name = target + '-Filigranas_0.2.92_x64-setup.exe';
+    const info = { channel: 'stable', version: '0.2.92', build_run_id: '13', controller_sha: SHA };
+    const dir = join(temp, target);
+    const artifact = join(dir, name);
+    const proof = join(dir, platformProofName(target));
+    const bytes = Buffer.from('installed bytes');
+    mkdirSync(dir);
+    writeFileSync(artifact, bytes);
+    writeFileSync(proof, JSON.stringify({
+      target, version: info.version, run: info.build_run_id, controller: SHA,
+      files: [{ name, sha256: createHash('sha256').update(bytes).digest('hex') }],
+    }));
+    assert.equal(checkPlatformProof(temp, info, target), proof);
+    assert.throws(() => checkPlatformProof(temp, { ...info, build_run_id: '14' }, target), /proof differs/);
+    assert.throws(() => checkPlatformProof(temp, { ...info, controller_sha: 'b'.repeat(40) }, target), /proof differs/);
+    writeFileSync(artifact, 'altered bytes');
+    assert.throws(() => checkPlatformProof(temp, info, target), /proof differs/);
+  } finally { rmSync(temp, { recursive: true, force: true }); }
 });
 
 // ---------- recover-run: recuperación sólo ante fallo de asignación, nunca tras publicar ----------
