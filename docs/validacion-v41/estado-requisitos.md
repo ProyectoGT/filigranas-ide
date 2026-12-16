@@ -6,6 +6,41 @@
 **Alcance:** solo documentación de evidencia. No se modificó código de producto, no se compiló Rust y no se creó ni sustituyó ninguna `.app`. Se re-ejecutaron `pnpm install --frozen-lockfile`, `pnpm build` y `pnpm test`; los resultados Rust se citan de `docs/validacion-v41/` y de las 22 PRs integradas.
 **Revisión 3 (2026-12-13):** base actualizada a `c7d4b42` (PRs #199..#220 integradas con CI 3/3 verde). 30/30 RF tienen alguna evidencia; 0/78 filas alcanzan aceptación completa. Quedan cuatro encargos en curso: RF-23 Cuentas, UX-34 negro intenso, UX-39/RF-08 splits y RF-21 contenedores.
 
+**Revisión 4 (2026-12-16):** base `main @ b13467a` (#280) más las PR #281 (UX-35) y RF-15 de esta sesión. Las §4–§9 siguientes conservan el texto de la revisión 3; **esta sección prevalece** donde lo contradiga. Sigue sin haber filas `verificado`: ninguna prueba cubre a la vez ventana nativa, proveedor real, UI y N-V.
+
+### 0. Cambios desde la revisión 3
+
+| Filas | Cambio | Evidencia vigente |
+|---|---|---|
+| RF-15 | **implementado** (antes parcial): propuestas de comando deterministas (`package.json` con gestor por lockfile, `Cargo.toml`, `manage.py`), puerto anunciado en la salida (con ANSI), sondeo TCP de 150 ms sin bloqueos tomados, preview con puerto efectivo y «Enviar error al chat» al borrador de la sesión activa del mismo proyecto, sin coste de IA. Falta recarga en caliente propia (depende del servidor del proyecto) y recorrido nativo. | `src-tauri/src/services.rs` (`services_detect`, `announced_port`, `probe_ports`, `rf15_tests` 5/5); `src/next3/ui/quickRunCiclo.ts`; `tests/quickRunRf15.test.ts` 4/4; quick-run.md, quickrun-ci-estabilidad.md, git-services-tls-tools-h1.md |
+| UX-35 | **implementado** (antes parcial): modelo/esfuerzo/permisos arriba a la izquierda de cada split; el composer ya no duplica el control. | PR #281; `src/next3/views/Workspace.tsx`, `src/next3/ui/SessionBar.tsx`; diseno-vs-mockup.md |
+| RF-10, CA-12 | Observar **retirado** con paridad en Pulso y Ajustes › Jev (#248). | retiro-observar-archivar-focus.md, auditoria-retiradas-ca12.md, ca12-paridad-final.md |
+| RF-02 | Archivar proyecto con acción visible. | retiro-observar-archivar-focus.md, desk-palette-simple-ux.md |
+| RF-08, UX-39 | Splits multichat sobre sesiones canónicas y paneles sin solape; «Ampliar» ya no oculta el chat. | splits-paneles.md, paneles-solape-final.md, hilos-flow.md |
+| UX-34 | Tema negro intenso integrado. | tema-negro-intenso.md, auditoria-retiradas-ca12.md |
+| RF-11, RF-21 | Panel Extensiones en Ajustes y blindaje de Contenedores. | extensiones-contenedores-rf11-rf21.md, contenedores-sandbox.md |
+| RF-23 | Cuentas/Conexiones con estados distinguidos; login y health de delivery. | cuentas-conexiones.md, delivery-ci-integrations.md, conexiones-seguridad-spec-navigator.md |
+| RF-13 | Comparador de versiones en Studio integrado en Tools. | studio-comparador-rf13.md, tools-integracion-final.md, canvas-editor-runtime-ts.md |
+| RF-16 | Medición GPU/Sixel/Kitty/Unicode 11/búsqueda; DEC-01 sigue abierta. | terminal-protocolos.md, terminal-ui-ciclo.md |
+| RF-27, UX-37 | `reasoning` real, `Session.paused` y precedencia global/proyecto/sesión. | reasoning-y-precedencia-rf27.md, chat-messageview-ux37.md |
+| RF-18, LAR-07 | Issues: lectura, filtros, detalle, creación y actualización desde la app. | issues-ui-lar07.md, issues-mutaciones-final.md, tools-integracion-final.md |
+| LAR-09, LAR-10 | Panel CI por SHA en Larry; post-merge en delivery. | ci-panel-integracion-final.md, delivery-ci-integrations.md |
+| LAR-CA-01..10, LAR-05 | Coautoría por procedencia verificable y panel editable de trailers. | coautoria-lar-ca.md, coautoria-ui-lar-ca.md |
+| RF-04, CA-06 | Fase 1 con proveedores reales (0 cuota); proveedores/runtime frente a H1/B-05. | aceptacion-proveedores-reales.md, runtime-providers-h1.md, opencode-ui.md |
+| RF-03, CA-02, CA-04 | Núcleo TS, proyección de contexto A/B/A y respuestas confirmadas. | nucleo-dominio-ts.md, contexto-aba-final.md |
+| RF-24, RF-22, CA-08 | Autonomía, Remote en CI y locks H1/B-05. | adjuntos-instrucciones-automatizacion-ci.md, remote-ci-delivery-auto-runs.md, h1-brain-policies-remote-ci.md, studio-delegate-qa-h1.md |
+| RF-14 | Browser/PTY/PR frente a H1. | github-pr-browser-pty-h1.md, browser-qa.md |
+| UX-31, CA-05 | Comparación de la app de producción con el mockup v4 (Chromium, no ventana nativa). | diseno-vs-mockup.md, diseno-vs-mockup-resultado.json |
+| CA-01 | Estabilidad de montajes Chromium en CI (macOS/Windows). En el Windows local de esta sesión Chromium termina al arrancar (`qa_browser_exited`), también en `main`; esas suites se acreditan en CI. | ci-chromium-timeouts.md, windows-chromium-timeout.md, ci-estabilidad-arneses.md |
+
+### 0.1 Pendiente real tras la revisión 4
+
+- **Aceptación nativa** (ventana Tauri, perfil real) de todas las filas: sigue sin ejecutarse; es la carencia común a las 78.
+- **Decisiones abiertas** DEC-01..DEC-10: condicionan RF-16 (motor de terminal), RF-19/LAR-10 (Publishing), RF-21 (Docker), RF-30 (Linux).
+- **RF-14** simuladores iOS/Android y **RF-22** cliente remoto completo/Linux: N/V.
+- **RF-28** exportación/importación entre equipos y restauración desde UI: no existen.
+- **RF-06** techo estricto de gasto T2 y límite diario configurable.
+
 Este documento contrasta la base indicada con las 78 filas del contrato: RF-01..RF-30, UX-31..UX-44, LAR-01..LAR-12, LAR-CA-01..LAR-CA-10 y CA-01..CA-12. El JSON adjunto contiene la misma información en formato máquina, con evidencia, prueba, resultado y límite por fila.
 
 ---
