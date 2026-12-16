@@ -159,8 +159,19 @@ reparto por proyectos. La siguiente pasada confirmó que OpenCode dejó de recor
 directorios y que llama.cpp empezó inferencia, pero agotó el límite de cierre de uno de los
 turnos. En el pico muestreado, la raíz de Filigranas usaba 51,8 MiB y la suma del árbol,
 incluidas páginas compartidas, 6.655,7 MiB. OpenCode aportaba 5.634,4 MiB y WebView2 668,3 MiB.
-La suma no incluye el servidor de inferencia, que se ejecuta en otro proceso. El ensayo no
-acredita el presupuesto de memoria ni las ocho horas nativas de T50.
+La suma no incluye el servidor de inferencia, que se ejecuta en otro proceso.
+
+En el siguiente ensayo, la ventana de carga prevista fue de cuatro minutos. La base aislada
+registró cuatro turnos completos en cuatro sesiones distintas y 131 fragmentos de texto
+persistidos. La sesión inicial quedó interrumpida al superar su plazo de cierre, con el mensaje
+del usuario persistido y sin fragmentos del agente. Una comprobación directa de OpenCode, con un
+proceso nuevo que reabrió una sesión del mismo modelo local, llegó a `end_turn` con 85 fragmentos.
+El fallo sigue por localizar en la carga nativa. SQLite devolvió `ok` en la comprobación de
+integridad. Las 26 muestras del árbol llegaron a 8.807,7 MiB de RSS agregado, de los que
+7.740,6 MiB correspondían a OpenCode y 690,6 MiB a WebView2. El proceso principal usaba
+53,3 MiB en esa muestra. Al terminar el arnés ya no estaban activos sus procesos de inferencia,
+OpenCode ni Filigranas de ensayo. El presupuesto de memoria y las ocho horas nativas de T50
+siguen pendientes.
 
 ## 8. Recorrido nativo de V1 en Windows
 
