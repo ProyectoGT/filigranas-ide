@@ -66,15 +66,28 @@ impl Identity {
     }
 
     pub fn client_config(&self, host_fingerprint: &str) -> CmdResult<Arc<ClientConfig>> {
+        let fingerprint = pinned_fingerprint(host_fingerprint)?;
         let provider = Arc::new(provider::default_provider());
         let mut config = ClientConfig::builder_with_provider(provider.clone())
             .with_protocol_versions(&[&rustls::version::TLS13])
             .map_err(err)?
             .dangerous() // Sustituye la PKI pública por la huella fijada; no desactiva la verificación.
-            .with_custom_certificate_verifier(Arc::new(PinnedHost { provider, fingerprint: host_fingerprint.into() }))
+            .with_custom_certificate_verifier(Arc::new(PinnedHost { provider, fingerprint }))
             .with_client_cert_resolver(Arc::new(rustls::client::AlwaysResolvesClientRawPublicKeys::new(self.key.clone())));
         config.resumption = rustls::client::Resumption::disabled();
         Ok(Arc::new(config))
+    }
+}
+
+/// Huella SHA-256 que se fija: 64 dígitos hexadecimales, sin espacios alrededor y en minúsculas
+/// (la grafía de `sha256_hex`). Una huella mal formada es un error propio antes de marcar, no un
+/// fallo de certificado indistinguible de un host suplantado.
+fn pinned_fingerprint(raw: &str) -> CmdResult<String> {
+    let fingerprint = raw.trim().to_ascii_lowercase();
+    if fingerprint.len() == 64 && fingerprint.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(fingerprint)
+    } else {
+        Err("remote_fingerprint_invalid: la huella del host no es un SHA-256 hexadecimal".into())
     }
 }
 
@@ -207,3 +220,7 @@ mod tests {
         assert!(read_frame(&mut [0xff, 0xff, 0xff, 0xff].as_slice(), MAX_FRAME).is_err());
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/git_services_tls_tools_h1/remote_tls_h1.rs"]
+mod git_services_tls_tools_h1_tests;

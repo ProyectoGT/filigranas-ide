@@ -1,7 +1,20 @@
 use tauri::WebviewWindow;
 
-/// Referencia aprobada de ChatGPT: margen hasta el borde del botón y
-/// distancia entre sus centros, en puntos lógicos de macOS (no píxeles Retina).
+/// Norma del semáforo (UX-42, `semaforo-macos.md`): margen superior e izquierdo hasta el borde
+/// del botón y distancia entre centros, en puntos lógicos de macOS (no píxeles Retina).
+/// `trafficLightPosition` de `tauri.conf.json` debe coincidir con el margen.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const TRAFFIC_LIGHT_MARGIN: f64 = 16.0;
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+const TRAFFIC_LIGHT_SPACING: f64 = 23.0;
+
+/// Borde izquierdo deseado del botón `index` (cerrar, minimizar, zoom).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn traffic_light_x(index: usize) -> f64 {
+    TRAFFIC_LIGHT_MARGIN + index as f64 * TRAFFIC_LIGHT_SPACING
+}
+
+/// Referencia aprobada de ChatGPT.
 #[cfg(target_os = "macos")]
 fn layout_traffic_lights(window: &WebviewWindow) {
     use objc2_app_kit::{NSView, NSWindow, NSWindowButton};
@@ -17,10 +30,10 @@ fn layout_traffic_lights(window: &WebviewWindow) {
         let Some(button) = native.standardWindowButton(kind) else { continue };
         let in_window = button.convertRect_toView(button.bounds(), None);
         let mut frame = NSView::frame(&button);
-        let desired_x = 16.0 + i as f64 * 23.0;
+        let desired_x = traffic_light_x(i);
         let actual_top = native.frame().size.height - in_window.origin.y - in_window.size.height;
         frame.origin.x += desired_x - in_window.origin.x;
-        frame.origin.y += actual_top - 16.0;
+        frame.origin.y += actual_top - TRAFFIC_LIGHT_MARGIN;
         button.setFrameOrigin(frame.origin);
     }
 }
@@ -83,3 +96,7 @@ pub fn apply_effects(window: &WebviewWindow) {
     #[cfg(not(any(target_os = "macos", target_os = "windows")))]
     let _ = window.set_background_color(Some(tauri::window::Color(0, 0, 0, 255)));
 }
+
+#[cfg(test)]
+#[path = "../tests/git_services_tls_tools_h1/window_h1.rs"]
+mod git_services_tls_tools_h1_tests;

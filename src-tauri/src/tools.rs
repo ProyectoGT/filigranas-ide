@@ -100,24 +100,62 @@ pub(crate) fn run_for(name: &str, args: &[&str], limit: Duration) -> Option<(boo
     Some((status.success(), strip_ansi(&text)))
 }
 
+/// Quita secuencias de terminal (CSI, OSC como los enlaces de `gh`, y escapes de dos bytes) y
+/// cualquier byte de control salvo tabulador y saltos de línea.
 fn strip_ansi(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut chars = text.chars().peekable();
     while let Some(c) = chars.next() {
         if c == '\u{1b}' {
-            // Secuencia CSI: ESC [ … letra final.
-            if chars.peek() == Some(&'[') {
-                chars.next();
-                for d in chars.by_ref() {
-                    if d.is_ascii_alphabetic() {
-                        break;
+            match chars.next() {
+                // CSI: ESC [ … letra final.
+                Some('[') => {
+                    for d in chars.by_ref() {
+                        if d.is_ascii_alphabetic() {
+                            break;
+                        }
                     }
                 }
+                // OSC: ESC ] … BEL o ST (ESC y barra invertida).
+                Some(']') => {
+                    while let Some(d) = chars.next() {
+                        if d == '\u{7}' || (d == '\u{1b}' && chars.next_if_eq(&'\\').is_some()) {
+                            break;
+                        }
+                    }
+                }
+                _ => {}
             }
             continue;
         }
-        out.push(c);
+        if !c.is_control() || matches!(c, '\t' | '\n' | '\r') {
+            out.push(c);
+        }
     }
+    out
+}
+
+/// Prefijos de credenciales que una CLI puede imprimir en un error o en su estado.
+const TOKEN_PREFIXES: [&str; 11] = ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "sk-", "xoxb-", "xoxp-", "xoxa-", "glpat-"];
+
+/// Sustituye cada credencial reconocible por una marca: el detalle se muestra en la interfaz.
+fn redact(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut word = String::new();
+    let flush = |word: &mut String, out: &mut String| {
+        let secret = TOKEN_PREFIXES.iter().any(|p| word.starts_with(p) && word.len() >= p.len() + 16);
+        out.push_str(if secret { "[token oculto]" } else { word });
+        word.clear();
+    };
+    for c in text.chars() {
+        if c.is_ascii_alphanumeric() || matches!(c, '_' | '-') {
+            word.push(c);
+        } else {
+            flush(&mut word, &mut out);
+            out.push(c);
+        }
+    }
+    flush(&mut word, &mut out);
     out
 }
 
@@ -134,7 +172,7 @@ fn logged_in(id: &str, ok: bool, text: &str) -> bool {
 }
 
 fn first_line(text: &str) -> String {
-    strip_ansi(text)
+    redact(&strip_ansi(text))
         .lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with(['┌', '│', '{'])).unwrap_or("").chars().take(120).collect()
 }
 
@@ -324,7 +362,7 @@ fn in_use(app: &AppHandle, id: &str) -> bool {
 }
 
 fn last_line(text: &str) -> String {
-    text.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("sin salida").chars().take(160).collect()
+    redact(&strip_ansi(text)).lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("sin salida").chars().take(160).collect()
 }
 
 /// Resultado de una actualización a partir de las versiones y la salida.
@@ -527,3 +565,7 @@ mod usage_link_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/git_services_tls_tools_h1/tools_h1.rs"]
+mod git_services_tls_tools_h1_tests;

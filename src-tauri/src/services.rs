@@ -186,8 +186,14 @@ pub struct ServiceProcesses {
 }
 
 impl ServiceProcesses {
+    /// No espera nunca al registro: `update_blockers` la llama con `state.db` tomada, y una
+    /// acción en curso (que lanza o detiene un proceso) cuenta como servicio en ejecución.
     pub fn has_running(&self) -> CmdResult<bool> {
-        let projects = self.projects.lock().map_err(err)?;
+        let projects = match self.projects.try_lock() {
+            Ok(projects) => projects,
+            Err(std::sync::TryLockError::WouldBlock) => return Ok(true),
+            Err(e) => return Err(err(e)),
+        };
         for process in projects.values().flat_map(HashMap::values) {
             if process.lock().map_err(err)?.child.is_some() { return Ok(true); }
         }
@@ -264,19 +270,21 @@ pub async fn service_save(app: AppHandle, project: String, form: ServiceForm) ->
     }).await.map_err(err)?
 }
 
+/// H1 / B-05: `state.db` nunca se retiene mientras se espera al registro de procesos ni mientras
+/// se comprueba un proceso. El registro serializa la configuración de los servicios del proyecto:
+/// se toma primero y la base solo dentro, para leer y escribir (orden registro → base).
 fn save(db: &Mutex<rusqlite::Connection>, runtime: &ServiceProcesses, project: &str, form: ServiceForm) -> CmdResult<String> {
-    let conn = db.lock().map_err(err)?;
-    let project = project_path(&conn, project)?;
-    let mut services = read(&conn, &project)?;
+    let project = project_path(&*db.lock().map_err(err)?, project)?;
     let name = form.name.trim();
     let command = form.command.trim();
     if name.is_empty() || name.len() > 120 || command.is_empty() || command.len() > 8192 || form.port == Some(0) {
         return Err("Comprueba el nombre, el comando y el puerto.".into());
     }
+    let registry = runtime.projects.lock().map_err(err)?;
+    let mut services = read(&*db.lock().map_err(err)?, &project)?;
     if services.iter().any(|s| Some(&s.id) != form.id.as_ref() && s.name.to_lowercase() == name.to_lowercase()) {
         return Err("Ya existe un servicio con ese nombre.".into());
     }
-    let registry = runtime.projects.lock().map_err(err)?;
     let id = form.id.clone().unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
     let service = Service { id: id.clone(), name: name.into(), command: command.into(), port: form.port };
     if form.id.is_some() {
@@ -286,7 +294,7 @@ fn save(db: &Mutex<rusqlite::Connection>, runtime: &ServiceProcesses, project: &
     } else {
         services.push(service);
     }
-    write(&conn, &project, &services)?;
+    write(&*db.lock().map_err(err)?, &project, &services)?;
     Ok(id)
 }
 
@@ -318,20 +326,20 @@ pub async fn service_action(app: AppHandle, project: String, id: String, action:
 fn act(db: &Mutex<rusqlite::Connection>, runtime: &ServiceProcesses, project: &str, id: String, action: ServiceAction, expected_run: Option<&str>) -> CmdResult<ServiceOutcome> {
     let _update = crate::updates::PROCESS_GATE.lock().map_err(err)?;
     if crate::updates::INSTALLING.load(std::sync::atomic::Ordering::SeqCst) { return Err("instalando actualización".into()); }
-    let conn = db.lock().map_err(err)?;
-    let project = project_path(&conn, project)?;
-    let mut services = read(&conn, &project)?;
-    let index = services.iter().position(|s| s.id == id).ok_or("Servicio desconocido")?;
+    // H1 / B-05: la base se toma solo para resolver, leer y escribir; nunca mientras se espera al
+    // registro ni mientras se comprueba, lanza o detiene un proceso (orden registro → base).
+    let project = project_path(&*db.lock().map_err(err)?, project)?;
     let mut registry = runtime.projects.lock().map_err(err)?;
+    let mut services = read(&*db.lock().map_err(err)?, &project)?;
+    let index = services.iter().position(|s| s.id == id).ok_or("Servicio desconocido")?;
     let processes = registry.entry(project.clone()).or_default();
     if matches!(action, ServiceAction::Remove) {
         require_stopped(Some(processes), &id)?;
         services.remove(index);
-        write(&conn, &project, &services)?;
+        write(&*db.lock().map_err(err)?, &project, &services)?;
         processes.remove(&id);
         return Ok(ServiceOutcome { outcome: "removed", run: None, pid: None });
     }
-    drop(conn);
     let guarded = expected_run.is_some() && matches!(action, ServiceAction::Stop | ServiceAction::Restart);
     let mut stopped = None;
     if let Some(process) = processes.get(&id) {
@@ -629,3 +637,7 @@ mod tests {
         assert_eq!(fx.act(project, &id, ServiceAction::Remove).unwrap(), ServiceOutcome { outcome: "removed", run: None, pid: None });
     }
 }
+
+#[cfg(test)]
+#[path = "../tests/git_services_tls_tools_h1/services_h1.rs"]
+mod git_services_tls_tools_h1_tests;
