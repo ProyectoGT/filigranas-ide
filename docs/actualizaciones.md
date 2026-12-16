@@ -75,6 +75,16 @@ El token efímero de Actions tiene contents read salvo en el trabajo de publicac
 
 La publicación comprueba de nuevo que el repositorio es público. Si pasa a privado, se bloquea. Las descargas privadas requerirían un servicio autenticado o URLs temporales y una decisión de distribución. Un PAT embebido en la app expondría el acceso. No cambiar el repositorio a público como mecanismo de despliegue.
 
+## Preparación de la rotación Minisign (HALL-137)
+
+La clave principal sigue en `plugins.updater.pubkey`. La compilación de transición puede incluir más claves públicas en la lista opcional `plugins.updater.rotationPubkeys`, con el mismo formato base64 que genera Tauri. La aplicación selecciona una clave incorporada por el identificador de la firma. Tauri comprueba después la firma del paquete y la versión incluida en el comentario firmado. Si la selección requiere volver a consultar el manifiesto, el cliente exige la misma versión, URL y firma en las dos lecturas. Una firma nueva también invalida una descarga anterior guardada en memoria.
+
+Para planear el corte de una clave A a otra B, la compilación puente debe estar firmada con A e incorporar A y B. Antes de publicar paquetes firmados con B, el canal de las instalaciones que solo confían en A debe seguir ofreciendo el puente, incluso para equipos que vuelvan a conectarse después del corte. El puente debe poder seguir un manifiesto que avance con B. Estas dos rutas requieren separar los destinos de publicación y verificar el recorrido en ambos sistemas antes de activar la rotación. El flujo de publicación actual sigue usando un manifiesto por canal.
+
+El ensayo local usa `cargo +1.100.0 test --locked --manifest-path src-tauri/Cargo.toml --lib updates::tests::updater_key_rotation_verifies_both_versions_with_the_real_plugin -- --exact`. Las claves públicas y las firmas en `src-tauri/tests/updater-rotation.json` corresponden a dos archivos de texto de prueba firmados con `tauri signer sign --app-version`. El ensayo ejecuta el plugin real con un servidor local y un identificador de versión simulado. La aceptación de H5 requiere además paquetes de aplicación firmados, instalación A→puente→B y reapertura de SQLite. [Documentación del actualizador Tauri](https://v2.tauri.app/plugin/updater/)
+
+El 16 de diciembre de 2026 la prueba de Windows descargó dos cargas sintéticas con sus claves respectivas. Rechazó bytes alterados, una clave desconocida y una versión anunciada superior a la firmada. También detectó un cambio de manifiesto entre consultas. En GitHub, los tres destinos de Development `v0.2.81-dev.0` anunciaron el identificador de la clave principal incorporada. La URL pública de Stable devolvió 404 y GitHub no encontró la release `channel-stable`.
+
 ## Activación y primera instalación
 
 1. Revisar e integrar los cambios mediante el flujo habitual del IDE. Configurar entornos, variables, secretos y protección de rama.

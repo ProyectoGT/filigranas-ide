@@ -1,4 +1,5 @@
 use crate::{db, err, AppState, CmdResult};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use std::sync::{
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -85,40 +86,15 @@ pub async fn update_check(app: AppHandle, selected: Option<String>) -> CmdResult
     if chosen != previous_channel {
         *updates.0.lock().map_err(err)? = None;
     }
-    let key = app
-        .config()
-        .plugins
-        .0
-        .get("updater")
-        .and_then(|config| config.get("pubkey"))
-        .and_then(|key| key.as_str())
-        .filter(|key| !key.is_empty())
-        .ok_or(
-            "Esta compilación todavía no tiene configurada la clave pública de actualizaciones.",
-        )?;
     let endpoint = format!("{REPO}/releases/download/channel-{chosen}/latest.json");
-    let stable = chosen == "stable";
-    let candidate = app
-        .updater_builder()
-        .pubkey(key)
-        .endpoints(vec![endpoint.parse().map_err(err)?])
-        .map_err(err)?
-        .timeout(std::time::Duration::from_secs(30))
-        .version_comparator(move |current, remote| {
-            remote.version > current && (!stable || remote.version.pre.is_empty())
-        })
-        .build()
-        .map_err(err)?
-        .check()
-        .await
-        .map_err(err)?;
+    let candidate = check_candidate(&app, endpoint.parse().map_err(err)?, chosen == "stable").await?;
     if let Some(update) = candidate {
         if !trusted_url(update.download_url.as_str()) {
             return Err("origen de descarga no autorizado".into());
         }
         let mut slot = updates.0.lock().map_err(err)?;
         if slot.as_ref().is_none_or(|saved| {
-            saved.0.version != update.version || saved.0.download_url != update.download_url
+            !same_package(&saved.0, &update)
         }) {
             *slot = Some((update, None));
         }
@@ -126,6 +102,80 @@ pub async fn update_check(app: AppHandle, selected: Option<String>) -> CmdResult
         *updates.0.lock().map_err(err)? = None;
     }
     status(&app, &state, &updates)
+}
+
+// Minisign repeats the public key's eight-byte identifier in each signature.
+// This is only a key selector. Tauri verifies the signed bytes and version.
+fn minisign_key_id(encoded: &str, signature: bool) -> Option<[u8; 8]> {
+    let text = STANDARD.decode(encoded).ok()?;
+    let record = STANDARD
+        .decode(std::str::from_utf8(&text).ok()?.lines().nth(1)?)
+        .ok()?;
+    match (signature, record.len(), record.get(..2)?) {
+        (false, 42, b"Ed") | (true, 74, b"Ed" | b"ED") => record[2..10].try_into().ok(),
+        _ => None,
+    }
+}
+
+fn trusted_update_keys(config: Option<&serde_json::Value>) -> CmdResult<Vec<([u8; 8], &str)>> {
+    let config = config.ok_or("Esta compilación no tiene configuración de actualizaciones")?;
+    let primary = config.get("pubkey").and_then(|key| key.as_str())
+        .filter(|key| !key.is_empty())
+        .ok_or("Esta compilación todavía no tiene configurada la clave pública de actualizaciones.")?;
+    let mut keys = vec![primary];
+    if let Some(alternates) = config.get("rotationPubkeys") {
+        for key in alternates.as_array().ok_or("rotationPubkeys debe ser una lista")? {
+            keys.push(key.as_str().ok_or("Clave pública de rotación inválida")?);
+        }
+    }
+    let mut indexed = Vec::new();
+    for key in keys {
+        let id = minisign_key_id(key, false).ok_or("Clave pública de actualización inválida")?;
+        if indexed.iter().any(|(known, _)| *known == id) {
+            return Err("Identificadores de actualización duplicados".into());
+        }
+        indexed.push((id, key));
+    }
+    Ok(indexed)
+}
+
+async fn check_candidate<R: tauri::Runtime>(
+    app: &AppHandle<R>,
+    endpoint: reqwest::Url,
+    stable: bool,
+) -> CmdResult<Option<Update>> {
+    let keys = trusted_update_keys(app.config().plugins.0.get("updater"))?;
+    let check = |key: &str| -> CmdResult<_> {
+        app.updater_builder()
+            .pubkey(key)
+            .endpoints(vec![endpoint.clone()])
+            .map_err(err)?
+            .timeout(std::time::Duration::from_secs(30))
+            .version_comparator(move |current, remote| {
+                remote.version > current && (!stable || remote.version.pre.is_empty())
+            })
+            .build()
+            .map_err(err)
+    };
+    let Some(candidate) = check(keys[0].1)?.check().await.map_err(err)? else {
+        return Ok(None);
+    };
+    let id = minisign_key_id(&candidate.signature, true).ok_or("Firma de actualización inválida")?;
+    if id == keys[0].0 {
+        return Ok(Some(candidate));
+    }
+    let (_, key) = keys.iter().find(|(known, _)| *known == id)
+        .ok_or("La actualización usa una clave de firma desconocida")?;
+    // The plugin binds its verifier when building the updater. Recheck with the
+    // selected key and reject a channel change between the two manifest reads.
+    let rotated = check(key)?.check().await.map_err(err)?
+        .filter(|rotated| same_package(&candidate, rotated))
+        .ok_or("El manifiesto de actualización cambió durante la comprobación. Vuelve a buscar.")?;
+    Ok(Some(rotated))
+}
+
+fn same_package(a: &Update, b: &Update) -> bool {
+    a.version == b.version && a.download_url == b.download_url && a.signature == b.signature
 }
 
 #[derive(Default)]
@@ -303,6 +353,127 @@ pub async fn update_install(app: AppHandle, confirmed: bool) -> CmdResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct SignedFixture {
+        version: String,
+        public_key: String,
+        signature: String,
+        payload: String,
+    }
+
+    fn updater_app(
+        version: &str,
+        key: &SignedFixture,
+        alternate: Option<&SignedFixture>,
+    ) -> tauri::App<tauri::test::MockRuntime> {
+        let mut context = tauri::test::mock_context(tauri::test::noop_assets());
+        context.package_info_mut().version = version.parse().unwrap();
+        context.config_mut().plugins.0.insert(
+            "updater".into(),
+            serde_json::json!({
+                "pubkey": key.public_key,
+                "rotationPubkeys": alternate.into_iter().map(|fixture| &fixture.public_key).collect::<Vec<_>>(),
+                "requireSignedVersion": true,
+                "dangerousInsecureTransportProtocol": true,
+            }),
+        );
+        tauri::test::mock_builder()
+            .plugin(tauri_plugin_updater::Builder::new().build())
+            .build(context)
+            .unwrap()
+    }
+
+    fn serve_update(
+        manifests: &[(&str, &SignedFixture)],
+        package: Option<&str>,
+    ) -> (reqwest::Url, std::thread::JoinHandle<()>) {
+        use std::{io::{BufRead, BufReader, Write}, net::TcpListener, time::Duration};
+
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        listener.set_nonblocking(true).unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let artifact = format!("{base}/package");
+        let mut responses: Vec<_> = manifests.iter().map(|(version, fixture)| {
+            ("/manifest", serde_json::json!({
+                "version": version,
+                "url": artifact,
+                "signature": fixture.signature,
+            }).to_string())
+        }).collect();
+        if let Some(package) = package {
+            responses.push(("/package", package.into()));
+        }
+        let server = std::thread::spawn(move || {
+            for (path, body) in responses {
+                let deadline = std::time::Instant::now() + Duration::from_secs(15);
+                let mut stream = loop {
+                    match listener.accept() {
+                        Ok((stream, _)) => break stream,
+                        Err(err) if err.kind() == std::io::ErrorKind::WouldBlock
+                            && std::time::Instant::now() < deadline => std::thread::sleep(Duration::from_millis(10)),
+                        Err(err) => panic!("No llegó la solicitud para {path}: {err}"),
+                    }
+                };
+                stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+                let mut reader = BufReader::new(&stream);
+                let mut line = String::new();
+                reader.read_line(&mut line).unwrap();
+                assert_eq!(line.split_whitespace().nth(1), Some(path));
+                while !line.is_empty() && line != "\r\n" {
+                    line.clear();
+                    reader.read_line(&mut line).unwrap();
+                }
+                write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
+            }
+        });
+        (format!("{base}/manifest").parse().unwrap(), server)
+    }
+
+    #[test]
+    fn updater_key_rotation_verifies_both_versions_with_the_real_plugin() {
+        let fixtures: std::collections::BTreeMap<String, SignedFixture> =
+            serde_json::from_str(include_str!("../tests/updater-rotation.json")).unwrap();
+        let (bridge, rotated) = (&fixtures["bridge"], &fixtures["rotated"]);
+        tauri::async_runtime::block_on(async {
+            let legacy = updater_app("0.2.89", bridge, None);
+            let overlap = updater_app(&bridge.version, bridge, Some(rotated));
+            for (client, fixture, reads) in [(&legacy, bridge, 1), (&overlap, rotated, 2)] {
+                let manifests = vec![(fixture.version.as_str(), fixture); reads];
+                let (endpoint, server) = serve_update(&manifests, Some(&fixture.payload));
+                let candidate = check_candidate(client.handle(), endpoint, true).await.unwrap().unwrap();
+                assert_eq!(candidate.version, fixture.version);
+                assert_eq!(candidate.download(|_, _| {}, || {}).await.unwrap(), fixture.payload.as_bytes());
+                assert!(candidate.verify(b"tampered update bytes").is_err());
+                server.join().unwrap();
+            }
+
+            let (endpoint, server) = serve_update(&[(&rotated.version, rotated)], None);
+            let error = check_candidate(legacy.handle(), endpoint, true).await.err().unwrap();
+            assert!(error.contains("clave de firma desconocida"));
+            server.join().unwrap();
+
+            let (endpoint, server) = serve_update(&[(&rotated.version, rotated), ("0.2.92", rotated)], None);
+            let error = check_candidate(overlap.handle(), endpoint, true).await.err().unwrap();
+            assert!(error.contains("manifiesto de actualización cambió"));
+            server.join().unwrap();
+
+            let wrong_version = [("0.2.92", rotated); 2];
+            let (endpoint, server) = serve_update(&wrong_version, Some(&rotated.payload));
+            let falsely_announced = check_candidate(overlap.handle(), endpoint, true).await.unwrap().unwrap();
+            assert!(matches!(
+                falsely_announced.download(|_, _| {}, || {}).await,
+                Err(tauri_plugin_updater::Error::SignedVersionMismatch { .. })
+            ));
+            server.join().unwrap();
+
+            let (endpoint, server) = serve_update(&[(&bridge.version, bridge)], None);
+            assert!(check_candidate(overlap.handle(), endpoint, true).await.unwrap().is_none());
+            server.join().unwrap();
+        });
+    }
+
     #[test]
     fn concurrent_operations_are_rejected_and_retry_is_possible() {
         let operation = UpdateOperation::default();
