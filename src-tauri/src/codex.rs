@@ -74,6 +74,46 @@ fn is_pm_codex_thread(sessions: &HashMap<String, i64>, projects: &HashMap<String
     !sessions.contains_key(thread) && projects.contains_key(thread)
 }
 
+/// H1 / B-05: el lector del app-server clasifica una aprobación mientras retiene
+/// `shared`. Solo lee SQLite por el pool WAL: nunca espera al mutex escritor
+/// `state.db`, que otro hilo puede retener. Ante cualquier error, cierra (PM).
+fn approval_manager(pool: &db::DbReadPool, sessions: &HashMap<String, i64>, projects: &HashMap<String, String>, thread: &str) -> bool {
+    if let Some(id) = sessions.get(thread) {
+        pool.read(|conn| crate::chat::is_pm(conn, *id)).unwrap_or(true)
+    } else if let Some(project) = projects.get(thread) {
+        pool.read(|conn| crate::chat::manager(conn, project, None)).unwrap_or(true)
+    } else {
+        is_pm_codex_thread(sessions, projects, thread)
+    }
+}
+
+/// RF-03: un turno efímero solo es un éxito si Codex lo da por completado sin error.
+/// Un turno interrumpido o fallido sin mensaje no se presenta como respuesta válida.
+fn structured_reply(params: &Value, last: String) -> CmdResult<String> {
+    completed_turn(params)?;
+    if last.trim().is_empty() {
+        return Err("codex terminó el turno sin respuesta".into());
+    }
+    Ok(last)
+}
+
+fn completed_turn(params: &Value) -> CmdResult<()> {
+    if let Some(message) = params.pointer("/turn/error/message").and_then(Value::as_str) {
+        return Err(message.to_string());
+    }
+    if params.pointer("/turn/error").is_some_and(|e| !e.is_null()) {
+        return Err("codex terminó el turno con un error".into());
+    }
+    match params.pointer("/turn/status").and_then(Value::as_str) {
+        None | Some("completed") => Ok(()),
+        Some(status) => Err(format!("codex terminó el turno sin completarlo ({status})")),
+    }
+}
+
+#[cfg(test)]
+#[path = "../tests/runtime_providers_h1/codex.rs"]
+mod runtime_providers_h1;
+
 struct Server {
     rpc: Arc<Rpc>,
     child: Child,
@@ -358,9 +398,7 @@ impl Codex {
                             last = params.pointer("/item/text").and_then(Value::as_str).unwrap_or("").to_string();
                         }
                         "turn/completed" => {
-                            if let Some(e) = params.pointer("/turn/error/message").and_then(Value::as_str) {
-                                return Err(e.to_string());
-                            }
+                            completed_turn(&params)?;
                             return Ok(crate::composer::LightReply {
                                 text: last,
                                 provider: "codex".into(),
@@ -421,10 +459,7 @@ impl Codex {
                         last = params.pointer("/item/text").and_then(Value::as_str).unwrap_or("").to_string();
                     }
                     "turn/completed" => {
-                        if let Some(e) = params.pointer("/turn/error/message").and_then(Value::as_str) {
-                            return Err(e.to_string());
-                        }
-                        return Ok(last);
+                        return structured_reply(&params, last);
                     }
                     _ => {}
                 }
@@ -557,13 +592,7 @@ impl Codex {
                     // Garantía arquitectónica: el Project Manager en Codex NUNCA ejecuta
                     // comandos ni modifica archivos; toda solicitud de ejecución/edición se rechaza.
                     let thread = params["threadId"].as_str().unwrap_or("").to_string();
-                    let manager = {
-                        let state = handle.state::<AppState>();
-                        let conn = state.db.lock().unwrap_or_else(|e| e.into_inner());
-                        if let Some(id) = sh.sessions.get(&thread) { crate::chat::is_pm(&conn, *id).unwrap_or(true) }
-                        else if let Some(project) = sh.projects.get(&thread) { crate::chat::manager(&conn, project, None).unwrap_or(true) }
-                        else { is_pm_codex_thread(&sh.sessions, &sh.projects, &thread) }
-                    };
+                    let manager = approval_manager(&handle.state::<AppState>().db_read, &sh.sessions, &sh.projects, &thread);
                     if manager {
                         let _ = rpc.respond(id.clone(), json!({ "decision": "decline" }));
                         Event {

@@ -139,16 +139,47 @@ pub(crate) fn login_path() -> Option<&'static str> {
         #[cfg(unix)]
         {
             let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
-            let out = command(shell).args(["-ilc", "printf '\\n<<%s>>' \"$PATH\""]).stdin(Stdio::null()).output().ok()?;
-            let text = String::from_utf8_lossy(&out.stdout);
-            let start = text.rfind("<<")? + 2;
-            let end = start + text[start..].find(">>")?;
-            Some(text[start..end].to_string())
+            let mut probe = command(shell);
+            probe.args(["-ilc", "printf '\\n<<%s>>' \"$PATH\""]);
+            capture_marked_path(probe, LOGIN_PATH_LIMIT)
         }
         #[cfg(not(unix))]
         None
     })
     .as_deref()
+}
+
+/// Plazo del shell de inicio que descubre el `PATH`. Un `.zshrc` bloqueado no puede
+/// dejar colgado cada arranque de proveedor (el resultado se guarda en un `OnceLock`).
+#[cfg(unix)]
+const LOGIN_PATH_LIMIT: Duration = Duration::from_secs(10);
+
+/// Ejecuta la sonda del `PATH` y devuelve el texto entre `<<` y `>>`.
+#[cfg(unix)]
+fn capture_marked_path(mut probe: Command, limit: Duration) -> Option<String> {
+    use std::io::Read;
+    use std::os::unix::process::CommandExt;
+    let mut child = probe.process_group(0).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
+    let stdout = child.stdout.take()?;
+    let (sender, received) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout.take(256 * 1024).read_to_end(&mut bytes);
+        let _ = sender.send(bytes);
+    });
+    let bytes = received.recv_timeout(limit).ok();
+    // Antes de recoger al hijo su pid sigue reservado: el grupo no puede ser ajeno.
+    // Así no quedan vivos trabajos en segundo plano lanzados por los ficheros rc.
+    unsafe {
+        libc::kill(-(child.id() as i32), libc::SIGKILL);
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    let bytes = bytes?;
+    let text = String::from_utf8_lossy(&bytes);
+    let start = text.rfind("<<")? + 2;
+    let end = start + text[start..].find(">>")?;
+    Some(text[start..end].to_string())
 }
 
 fn updating() -> &'static (Mutex<HashSet<&'static str>>, Condvar) {
@@ -229,6 +260,10 @@ pub(crate) struct ChildProcess(pub std::process::Child);
 impl std::ops::Deref for ChildProcess { type Target=std::process::Child; fn deref(&self)->&Self::Target { &self.0 } }
 impl std::ops::DerefMut for ChildProcess { fn deref_mut(&mut self)->&mut Self::Target { &mut self.0 } }
 impl Drop for ChildProcess { fn drop(&mut self) { finish_child(&mut self.0); } }
+
+#[cfg(test)]
+#[path = "../tests/runtime_providers_h1/cli.rs"]
+mod runtime_providers_h1;
 
 #[cfg(test)]
 mod tests {
