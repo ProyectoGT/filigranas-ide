@@ -2,11 +2,13 @@
 // El binario debe usar el identificador com.filigranas.ide.h5ensayo y devUrl
 // http://127.0.0.1:14584/__h5 y un perfil relativo h5-qa-profile nuevo. Consulte docs/validacion-v41/persistencia.md.
 import assert from 'node:assert/strict';
-import { execFileSync, spawn } from 'node:child_process';
+import { execFile, execFileSync, spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { promisify } from 'node:util';
 import { createServer } from 'vite';
 
 const binary = process.argv[2] && resolve(process.argv[2]);
@@ -18,12 +20,15 @@ for (const marker of ['com.filigranas.ide.h5ensayo', 'h5-qa-profile', 'http://12
   assert.ok(executable.includes(marker), 'Binario rechazado antes de iniciar: falta la configuración de ensayo ' + marker);
 }
 const historicalProfile = process.argv[3] && resolve(process.argv[3]);
+const soakSeconds = Number(process.env.FILIGRANAS_H5_SOAK_SECONDS ?? 0);
+assert.ok(Number.isSafeInteger(soakSeconds) && soakSeconds >= 0, 'FILIGRANAS_H5_SOAK_SECONDS debe ser un entero no negativo');
+const projectsToCreate = soakSeconds > 0 ? ['alfa', 'beta', 'gamma', 'delta', 'epsilon'] : ['alfa', 'beta'];
 const folder = await mkdtemp(join(tmpdir(), 'filigranas-h5-nativo-'));
 const root = join(folder, 'repos');
 const appData = join(dirname(binary), 'h5-qa-profile');
 await mkdir(appData);
 if (historicalProfile) await copyFile(historicalProfile, join(appData, 'filigranas.db'));
-for (const name of ['alfa', 'beta']) {
+for (const name of projectsToCreate) {
   const project = join(root, name);
   await mkdir(project, { recursive: true });
   execFileSync('git', ['init', '--quiet', '--initial-branch=main', project], { windowsHide: true });
@@ -35,6 +40,7 @@ for (const name of ['alfa', 'beta']) {
 
 let stage = 'primera';
 let report;
+let soakStart;
 const entry = '\0filigranas-h5';
 const source = String.raw`
 import { getIdentifier } from '/node_modules/@tauri-apps/api/app.js';
@@ -43,18 +49,21 @@ import { getCurrentWindow } from '/node_modules/@tauri-apps/api/window.js';
 import { Channel } from '/node_modules/@tauri-apps/api/core.js';
 import { api, brain, git, pty, sessions, tasks } from '/src/ipc.ts';
 const checks = [];
+const ids = [];
+const streams = ['', ''];
+let benchmark;
 const progress = label => fetch('/__h5_progress', { method: 'POST', body: label });
 await progress('cliente de prueba cargado');
 function check(name, ok) { checks.push({ name, ok }); if (!ok) throw Error(name); }
 try {
   check('identificador de ensayo', await getIdentifier() === 'com.filigranas.ide.h5ensayo');
-  const { root, stage, appData } = await fetch('/__h5_setup').then(r => r.json());
+  const { root, stage, appData, projectCount, soakSeconds } = await fetch('/__h5_setup').then(r => r.json());
   check('ruta de perfil aislada', (await normalize(await appDataDir())).toLowerCase() === (await normalize(appData)).toLowerCase());
   const workspace = stage === 'primera' ? await api.setRoot(root) : await api.workspace();
   const projects = workspace.projects;
   const a = projects.find(p => p.name === 'alfa');
   const b = projects.find(p => p.name === 'beta');
-  check('proyectos descubiertos', projects.length === 2 && !!a && !!b);
+  check('proyectos descubiertos', projects.length === projectCount && !!a && !!b);
   const file = p => p.path + '/README.md';
   check('archivos separados', (await api.readText(file(a))).includes('alfa') && await api.readText(file(b)) === 'contenido beta\n');
   if (stage === 'primera') {
@@ -70,9 +79,7 @@ try {
   const [changed, untouched] = await Promise.all([git.status(a.path), git.status(b.path)]);
   const diff = await git.diffTexts(a.path, 'README.md', null);
   check('diff de Git aislado', changed.changes.some(c => c.path === 'README.md') && untouched.changes.length === 0 && diff.old.includes('contenido alfa') && diff.new.includes('alfa conservado'));
-  const ids = [];
-  const streams = ['', ''];
-  try {
+  {
     for (const [index, project] of [a, b].entries()) {
       const channel = new Channel(event => { if (event.kind === 'data') streams[index] += event.data; });
       ids.push(await pty.open(project.path, null, 100, 30, channel));
@@ -91,7 +98,7 @@ try {
       await new Promise(resolve => setTimeout(resolve, 50));
     }
     check('dos PTY aisladas con salida real', streams[0].includes('alfa conservado') && !streams[0].includes('contenido beta') && streams[1].includes('contenido beta') && !streams[1].includes('alfa conservado'));
-  } finally { await Promise.allSettled(ids.map(id => pty.close(id))); }
+  }
   await progress('comprobaciones IPC completas');
   await import('/src/main.ts');
   await progress('módulo de la interfaz cargado');
@@ -156,8 +163,46 @@ try {
     return text.includes('contenido alfa') && text.includes('alfa conservado') && diff;
   }, 'diff real en Monaco');
   check('original y modificación en el diff de Monaco', !!comparison);
+  if (stage === 'reinicio' && soakSeconds > 0) {
+    await progress('preparando 100 sesiones históricas y 10 chats abiertos');
+    for (const project of projects) {
+      for (let i = 0; i < 20; i++) {
+        const historic = await sessions.create(project.path, 'claude');
+        await sessions.close(historic.id);
+      }
+      for (let count = (await sessions.list(project.path)).length; count < 2; count++) {
+        await sessions.create(project.path, 'claude');
+      }
+    }
+    const openChats = (await Promise.all(projects.map(p => sessions.list(p.path)))).reduce((count, items) => count + items.length, 0);
+    check('diez chats abiertos sin enviar turnos', openChats === 10);
+    await progress('carga nativa iniciada');
+    const start = performance.now();
+    const latenciesMs = [];
+    let switches = 0;
+    while (performance.now() - start < soakSeconds * 1000) {
+      const project = projects[(switches + 1) % projects.length];
+      const clickAt = performance.now();
+      await select(project);
+      await waitFor(() => {
+        const context = window.__filigranasDebug.state.contextLoad;
+        return context.project === project.path && !context.loading &&
+          projectRow(project).querySelectorAll('.srow-main').length === 2;
+      }, 'dos conversaciones y contexto de ' + project.name);
+      latenciesMs.push(Math.round(performance.now() - clickAt));
+      if (++switches % projects.length === 0) {
+        const seek = streams.map(s => s.length);
+        await Promise.all(ids.map(id => pty.write(id, 'type README.md\r')));
+        await waitFor(() => streams[0].slice(seek[0]).includes('alfa conservado') &&
+          streams[1].slice(seek[1]).includes('contenido beta'), 'terminales independientes durante la carga');
+      }
+      await new Promise(resolve => setTimeout(resolve, 400));
+    }
+    benchmark = { seconds: (performance.now() - start) / 1000, projects: projects.length, openChats, closedChats: 100, switches, latenciesMs, modelTurns: 0 };
+  }
 } catch (error) { checks.push({ name: 'ejecución', ok: false, error: String(error) }); }
-await fetch('/__h5_result', { method: 'POST', body: JSON.stringify(checks) });
+finally { await Promise.allSettled(ids.map(id => pty.close(id))); }
+await fetch('/__h5_result', { method: 'POST', body: JSON.stringify({ checks, benchmark }) });
 await getCurrentWindow().close();
 `;
 
@@ -168,11 +213,12 @@ const server = await createServer({
     configureServer(vite) {
       vite.middlewares.use('/__h5_setup', (_req, res) => {
         res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify({ root, stage, appData }));
+        res.end(JSON.stringify({ root, stage, appData, projectCount: projectsToCreate.length, soakSeconds }));
       });
       vite.middlewares.use('/__h5_progress', async (req, res) => {
         let body = '';
         for await (const chunk of req) body += chunk;
+        if (body === 'carga nativa iniciada') soakStart = Date.now();
         console.log(stage + ': ' + body);
         res.writeHead(204).end();
       });
@@ -193,11 +239,70 @@ const server = await createServer({
   }],
 });
 
+// Read only the test process and its descendants. Include creation time so a
+// reused Windows PID cannot be mistaken for a helper that outlived the run.
+const runFile = promisify(execFile);
+async function readWindowsProcesses(command, variables) {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.toLowerCase() !== 'psmodulepath'));
+  const { stdout } = await runFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', command], {
+    env: { ...env, ...variables }, encoding: 'utf8', windowsHide: true, timeout: 30_000,
+  });
+  return JSON.parse(stdout);
+}
+
+function sampleWindowsTree(pid) {
+  return readWindowsProcesses(String.raw`
+    $ErrorActionPreference = 'Stop'
+    $root = [int]$env:FILIGRANAS_SOAK_ROOT_PID
+    $processes = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,WorkingSetSize)
+    $byPid = @{}
+    foreach ($p in $processes) { $byPid[[int]$p.ProcessId] = $p }
+    $byParent = $processes | Group-Object -Property ParentProcessId -AsHashTable -AsString
+    $pending = [System.Collections.Generic.Queue[int]]::new()
+    $pending.Enqueue($root)
+    $visited = [System.Collections.Generic.HashSet[int]]::new()
+    while ($pending.Count -gt 0) {
+      $current = $pending.Dequeue()
+      if (-not $visited.Add($current)) { continue }
+      $parent = $byPid[$current]
+      foreach ($child in $byParent[[string]$current]) {
+        # A child older than the process now using its parent PID belongs to an earlier run.
+        if ($parent.CreationDate -and $child.CreationDate -and $child.CreationDate -lt $parent.CreationDate) { continue }
+        $pending.Enqueue([int]$child.ProcessId)
+      }
+    }
+    $sample = @(foreach ($p in $processes) {
+      if ($visited.Contains([int]$p.ProcessId)) {
+        $started = if ($p.CreationDate) { $p.CreationDate.ToUniversalTime().Ticks.ToString() } else { $null }
+        @{ pid = $p.ProcessId; started = $started; rss = $p.WorkingSetSize }
+      }
+    })
+    ConvertTo-Json -InputObject $sample -Compress
+  `, { FILIGRANAS_SOAK_ROOT_PID: String(pid) });
+}
+
+function survivingProcesses(observed) {
+  if (!observed.size) return [];
+  return readWindowsProcesses(String.raw`
+    $ErrorActionPreference = 'Stop'
+    $observed = ConvertFrom-Json $env:FILIGRANAS_SOAK_OBSERVED
+    $live = @{}
+    foreach ($p in Get-CimInstance Win32_Process -Property ProcessId,CreationDate) {
+      if ($p.CreationDate) { $live[[int]$p.ProcessId] = $p.CreationDate.ToUniversalTime().Ticks.ToString() }
+    }
+    $remaining = @(foreach ($entry in $observed) {
+      if ($live[[int]$entry.pid] -eq $entry.started) { $entry.pid }
+    })
+    ConvertTo-Json -InputObject $remaining -Compress
+  `, { FILIGRANAS_SOAK_OBSERVED: JSON.stringify([...observed.values()]) });
+}
+
 await server.listen();
 try {
   for (const phase of ['primera', 'reinicio']) {
     stage = phase;
     report = undefined;
+    soakStart = undefined;
     const app = spawn(binary, [], {
       env: { ...process.env, WEBVIEW2_USER_DATA_FOLDER: join(folder, 'webview') },
       stdio: 'inherit',
@@ -207,11 +312,56 @@ try {
     app.once('exit', (code, signal) => { outcome = { code, signal }; });
     app.once('error', error => { outcome = { error: error.message }; });
     try {
-      const deadline = Date.now() + 120_000;
-      while (!outcome && Date.now() < deadline) await delay(100);
+      const deadline = Date.now() + 120_000 + (phase === 'reinicio' ? soakSeconds * 1000 : 0);
+      const samples = [];
+      const sampleErrors = [];
+      const observed = new Map();
+      let pendingSample;
+      let nextSample = 0;
+      while (!outcome && Date.now() < deadline) {
+        if (soakStart && !pendingSample && Date.now() >= nextSample) {
+          const seconds = Math.round((Date.now() - soakStart) / 1000);
+          pendingSample = sampleWindowsTree(app.pid).then(processes => {
+            const root = processes.find(p => p.pid === app.pid);
+            if (!root) return;
+            for (const process of processes) {
+              if (process.started) observed.set(process.pid, { pid: process.pid, started: process.started });
+            }
+            samples.push({
+              seconds, rootRss: root.rss,
+              totalRss: processes.reduce((total, p) => total + p.rss, 0),
+              processes: processes.length,
+              unidentifiedProcesses: processes.filter(p => !p.started).length,
+            });
+          }).catch(error => {
+            sampleErrors.push({ seconds, code: error.code ?? null, signal: error.signal ?? null });
+          }).finally(() => {
+            nextSample = Date.now() + 10_000;
+            pendingSample = undefined;
+          });
+        }
+        await delay(100);
+      }
+      await pendingSample;
       assert.deepEqual(outcome, { code: 0, signal: null }, 'Salida del binario y resultado recibido: ' + JSON.stringify(report));
-      assert.ok(Array.isArray(report) && report.length === 15 && report.every(check => check.ok), JSON.stringify(report));
-      console.log(JSON.stringify({ phase, checks: report }));
+      const expectedChecks = phase === 'reinicio' && soakSeconds > 0 ? 16 : 15;
+      assert.ok(report?.checks.length === expectedChecks && report.checks.every(check => check.ok), JSON.stringify(report));
+      console.log(JSON.stringify({ phase, checks: report.checks }));
+      if (report.benchmark) {
+        assert.ok(samples.length > 0, 'No se pudo muestrear el proceso nativo');
+        await delay(3000);
+        const remaining = await survivingProcesses(observed);
+        const evidence = join(folder, 'estabilidad-webview2.json');
+        const gitState = args => execFileSync('git', args, { encoding: 'utf8', windowsHide: true }).trim();
+        const source = {
+          commit: gitState(['rev-parse', 'HEAD']),
+          dirty: !!gitState(['status', '--porcelain']),
+          binarySha256: createHash('sha256').update(executable).digest('hex'),
+        };
+        await writeFile(evidence, JSON.stringify({ source, ...report.benchmark, samples, sampleErrors, remaining }, null, 2) + '\n');
+        assert.deepEqual(remaining, [], 'Procesos de ensayo aún vivos: ' + evidence);
+        console.log(JSON.stringify({ stabilityEvidence: evidence, samples: samples.length, switches: report.benchmark.switches }));
+      }
     } finally {
       if (!outcome) app.kill();
     }

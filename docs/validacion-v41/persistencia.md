@@ -117,3 +117,19 @@ La batería ordinaria de Rust de la rama de ensayo dio 974 pruebas correctas y 0
 En los dos perfiles se repitieron 15 comprobaciones en el primer arranque y otras 15 tras reiniciar. En WebView2 se validaron el cambio alfa→beta→alfa, la conservación de la conversación al entrar y salir de Focus, la apertura del archivo en Monaco y la presencia de las versiones original y modificada en el diff.
 
 El ensayo reprodujo el fallo de «Cambios» al abrir un archivo desde el árbol. El editor enviaba una ruta absoluta a un comando Git que espera una ruta relativa. Tras el arreglo, el árbol muestra el diff real y se conservan las rutas del worktree en los archivos abiertos desde Entrega. El control previo rechazó el ejecutable de desarrollo habitual antes de ejecutarlo. En las dos tandas corregidas se cotejaron los metadatos de la base diaria sin abrirla y permanecieron iguales.
+
+### Estabilidad breve con cinco proyectos en Windows
+
+El 16 de diciembre, WebView2 completó 15 comprobaciones en el primer arranque y 16 tras reiniciar. En el segundo arranque se usaron cinco repositorios Git sintéticos, dos ConPTY, diez chats abiertos y cien sesiones cerradas. SQLite confirmó las cantidades, la integridad y las claves foráneas del perfil aislado. Hubo cero turnos de modelo.
+
+| Medición | Resultado |
+| --- | --- |
+| Duración y cambios de proyecto | 180,6 s y 99 cambios |
+| Tiempo desde el clic hasta que el contexto y los chats están visibles | Mediana 1.008 ms, p95 3.384 ms, máximo 8.828 ms |
+| Memoria residente de Filigranas | 47,9–50,6 MiB |
+| Suma de memoria residente del árbol de procesos | 942,9–1.046,4 MiB |
+| Muestreo y cierre | 11 muestras CIM válidas, 0 errores, 0 procesos observados todavía activos al cerrar |
+
+La suma de los conjuntos de trabajo puede contar páginas compartidas varias veces. Las métricas se obtuvieron en Windows 11 Pro x64, compilación 26300, con un Intel Core i7-1355U y 31,7 GiB de RAM. El binario aislado tenía SHA-256 `acf92408559452f7d03a16515a1b732ab32aba6f6aa615289d5cd9b1934a3e67`. El control externo detectó cambios en los metadatos de la base diaria mientras la aplicación instalada se ejecutaba en paralelo. Se comprobó la ruta de datos del arnés por IPC y se cotejaron las sesiones en su SQLite dedicado. El control de metadatos diarios quedó inconcluso en esta tanda.
+
+Para repetir, preparar el binario y una carpeta de perfil libre como en la reproducción anterior. Pasar `FILIGRANAS_H5_SOAK_SECONDS=180` en el entorno de la orden de Node y omitir el argumento de perfil histórico. El arnés imprime la ruta de `estabilidad-webview2.json` con las muestras, las latencias y la comprobación de cierre. Quedan pendientes las ocho horas nativas con streaming de T50, la verificación del presupuesto del plan bajo esa carga y el contraste con Orca y VS Code.
