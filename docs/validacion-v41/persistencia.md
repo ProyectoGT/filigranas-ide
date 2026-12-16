@@ -106,3 +106,5 @@ node scripts/validacion-v41/windows-h5-nativo.mjs src-tauri/target/debug/filigra
 ```
 
 Para repetir con datos históricos, materializar el SQL sintético de la fixture v2 en un archivo SQLite nuevo, conservar el perfil del ensayo anterior en otra carpeta y pasar la ruta de la base sintética como segundo argumento. El arnés copia esa base al directorio de ensayo antes de arrancar y conserva el original. La prueba cubre arranque, migración y reinicio del binario de desarrollo. Siguen pendientes los instaladores firmados, el recorrido de ventanas y gráficos, los turnos reales y el ensayo con una copia anonimizada de un perfil de uso real.
+
+La batería ordinaria de Rust de la rama de ensayo dio 974 pruebas correctas y 0 fallos. Se omitieron 30 pruebas optativas, incluidas las que necesitan red o preparación externa. Las 24 comprobaciones dirigidas de editor, cierre y respaldo de la rama consolidada también pasaron.
