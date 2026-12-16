@@ -91,6 +91,10 @@ let cbId = 0;
         state.disk[args.path] = args.content;
         return null;
       }
+      case 'git_diff_texts': {
+        if (args.path !== 'docs/README.md') throw new Error('Git requiere una ruta relativa: ' + args.path);
+        return { old: 'versión HEAD', new: 'versión del árbol' };
+      }
       case 'editor_unsaved': state.unsaved.push(args.count); return null;
       case 'close_confirmed': state.closed++; return null;
       case 'plugin:event|listen': return null;
@@ -516,6 +520,20 @@ const resultEl = document.getElementById('test-result')!;
       guardar(); // el reintento desde la visita vigente completa sin pérdida
       await waitUntil(() => state.disk['/p/mismo.txt'] === 'v1' && ed.dirty('/p/mismo.txt') === false, 'el reintento limpia la visita actual');
       assert2(appState.openFile?.content === 'v1', 'y sí confirma la entrada de la visita donde se pidió');
+    }
+
+    // «Cambios» desde Archivos debe enviar una ruta Git relativa a partir de la ruta del sistema.
+    {
+      limpiar();
+      const separator = appState.platform === 'win' ? String.fromCharCode(92) : '/';
+      const project = appState.platform === 'win' ? 'C:' + separator + 'ensayo' : '/p';
+      await appActions.selectProject(project);
+      const path = [project, 'docs', 'README.md'].join(separator);
+      escribirDisco(path, 'versión del árbol');
+      assert2(await abrir(path), 'archivo del proyecto abierto');
+      boton(vistaRoot, 'Cambios').click();
+      await waitUntil(() => [...vistaRoot.querySelectorAll('button')].some(b => b.textContent === 'Editar'), 'diff abierto en ' + appState.platform);
+      boton(vistaRoot, 'Editar').click();
     }
 
     resultEl.textContent = 'PASS';

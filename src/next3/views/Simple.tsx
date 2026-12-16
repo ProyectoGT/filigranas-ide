@@ -67,14 +67,20 @@ function RealArchivos(p: { app: App }) {
     setRev(r => r + 1);
   };
   const showDiff = async () => {
-    const f = path(); if (!f || !appState.activeProject) return;
+    const f = path();
+    const project = appState.activeProject;
+    if (!f || !project) return;
     const token = generation;
     if (mode() === 'diff') { setMode('edit'); handle?.show(f); return; }
     try {
       const current = appState.openFile;
+      const gitSeparators = (value: string) => appState.platform === 'win' ? value.replaceAll('\\', '/') : value;
+      const root = gitSeparators(project).replace(/\/+$/, '') + '/';
+      const file = gitSeparators(f);
+      if (!current?.gitPath && !file.startsWith(root)) throw new Error('El archivo no pertenece al proyecto activo.');
       const d = current?.gitPath
-        ? await git.diffRef(appState.activeProject, 'worktree', current.gitPath, { session: current.sessionId ?? null })
-        : await git.diffTexts(appState.activeProject, f, null);
+        ? await git.diffRef(project, 'worktree', current.gitPath, { session: current.sessionId ?? null })
+        : await git.diffTexts(project, file.slice(root.length), null);
       if (!disposed && token === generation && path() === f) { setMode('diff'); handle?.diff(f, d.old); }
     }
     catch (e) { a.toast({ tone: 'bad', title: 'Sin diff', detail: String(e) }); }
