@@ -24,7 +24,16 @@ const HARNESS_HTML = `<!doctype html>
     <div id="root" style="width:1000px;height:700px;position:relative"></div>
     <div id="guard-root"></div>
     <pre id="test-result">RUNNING</pre>
-    <script type="module" src="${VIRTUAL_ENTRY}"></script>
+    <script>
+      // El recorrido informa de su resultado por separado de la navegación inicial.
+      window.addEventListener('load', () => {
+        import(${JSON.stringify(VIRTUAL_ENTRY)}).catch(error => {
+          const message = 'FAIL: ' + (error?.stack || String(error));
+          document.getElementById('test-result').textContent = message;
+          return fetch('/__editor_ui_report__', { method: 'POST', body: message });
+        });
+      }, { once: true });
+    </script>
   </body>
 </html>`;
 
