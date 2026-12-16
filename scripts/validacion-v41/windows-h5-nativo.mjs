@@ -10,6 +10,7 @@ import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { createServer } from 'vite';
+import { measureVsCode } from './windows-t53-vscode.mjs';
 
 const binary = process.argv[2] && resolve(process.argv[2]);
 assert.ok(process.platform === 'win32' && binary, 'Indica el binario nativo de ensayo para Windows');
@@ -22,6 +23,9 @@ for (const marker of ['com.filigranas.ide.h5ensayo', 'h5-qa-profile', 'http://12
 const historicalProfile = process.argv[3] && resolve(process.argv[3]);
 const soakSeconds = Number(process.env.FILIGRANAS_H5_SOAK_SECONDS ?? 0);
 assert.ok(Number.isSafeInteger(soakSeconds) && soakSeconds >= 0, 'FILIGRANAS_H5_SOAK_SECONDS debe ser un entero no negativo');
+const vscode = process.env.FILIGRANAS_H5_T53_CODE_EXE;
+assert.ok(!vscode || (!soakSeconds && !historicalProfile), 'T53 usa un perfil nuevo y una carga breve');
+const t53Runs = [];
 const projectsToCreate = soakSeconds > 0 ? ['alfa', 'beta', 'gamma', 'delta', 'epsilon'] : ['alfa', 'beta'];
 const folder = await mkdtemp(join(tmpdir(), 'filigranas-h5-nativo-'));
 const root = join(folder, 'repos');
@@ -41,9 +45,11 @@ for (const name of projectsToCreate) {
 let stage = 'primera';
 let report;
 let soakStart;
+let nativePid;
+let nativeSample;
 const entry = '\0filigranas-h5';
 const source = String.raw`
-import { getIdentifier } from '/node_modules/@tauri-apps/api/app.js';
+import { getIdentifier, getVersion } from '/node_modules/@tauri-apps/api/app.js';
 import { appDataDir, normalize } from '/node_modules/@tauri-apps/api/path.js';
 import { getCurrentWindow } from '/node_modules/@tauri-apps/api/window.js';
 import { Channel } from '/node_modules/@tauri-apps/api/core.js';
@@ -52,12 +58,13 @@ const checks = [];
 const ids = [];
 const streams = ['', ''];
 let benchmark;
+let t53;
 const progress = label => fetch('/__h5_progress', { method: 'POST', body: label });
 await progress('cliente de prueba cargado');
 function check(name, ok) { checks.push({ name, ok }); if (!ok) throw Error(name); }
 try {
   check('identificador de ensayo', await getIdentifier() === 'com.filigranas.ide.h5ensayo');
-  const { root, stage, appData, projectCount, soakSeconds } = await fetch('/__h5_setup').then(r => r.json());
+  const { root, stage, appData, projectCount, soakSeconds, t53Enabled } = await fetch('/__h5_setup').then(r => r.json());
   check('ruta de perfil aislada', (await normalize(await appDataDir())).toLowerCase() === (await normalize(appData)).toLowerCase());
   const workspace = stage === 'primera' ? await api.setRoot(root) : await api.workspace();
   const projects = workspace.projects;
@@ -147,6 +154,7 @@ try {
   }
   const readme = await waitFor(() => [...document.querySelectorAll('.sheet-archivos.shown .files li')]
     .find(row => row.textContent.trim() === 'README.md'), 'README en el árbol');
+  const editorStart = performance.now();
   readme.click();
   const normalized = element => element?.textContent?.replace(/\s+/g, ' ') ?? '';
   const monaco = await waitFor(() => {
@@ -154,8 +162,10 @@ try {
     return normalized(lines).includes('alfa conservado') && lines;
   }, 'Monaco con el contenido de alfa');
   check('archivo abierto en Monaco nativo', !!monaco);
+  const editorMs = Math.round(performance.now() - editorStart);
   const changes = await waitFor(() => [...document.querySelectorAll('.sheet-archivos.shown .code-head button')]
     .find(button => button.textContent.trim() === 'Cambios'), 'botón Cambios');
+  const diffStart = performance.now();
   changes.click();
   const comparison = await waitFor(() => {
     const diff = document.querySelector('.sheet-archivos.shown .monaco-diff-editor');
@@ -163,6 +173,29 @@ try {
     return text.includes('contenido alfa') && text.includes('alfa conservado') && diff;
   }, 'diff real en Monaco');
   check('original y modificación en el diff de Monaco', !!comparison);
+  if (t53Enabled) {
+    const diffMs = Math.round(performance.now() - diffStart);
+    await Promise.all(ids.splice(0).map(id => pty.close(id)));
+    await progress('T53: editor y diff verificados');
+    const chosen = (await sessions.list(a.path)).find(s => (s.title || s.name) === title);
+    const button = await waitFor(() => document.querySelector('.ws button[aria-label="Terminal"]'), 'acceso Terminal');
+    button.click();
+    const host = await waitFor(() => document.querySelector('.sheet-terminal.shown .tt-x[data-pid]'), 'panel de terminal');
+    const terminal = () => window.__filTerm.search(a.path, String(chosen.id), host.dataset.pid);
+    const input = await waitFor(() => host.querySelector('.xterm-helper-textarea'), 'entrada xterm');
+    await waitFor(() => terminal()?.findNext('alfa>'), 'prompt de cmd de alfa');
+    const paste = new DataTransfer();
+    paste.setData('text/plain', 'type README.md\n');
+    input.focus();
+    const terminalStart = performance.now();
+    input.dispatchEvent(new ClipboardEvent('paste', { clipboardData: paste, bubbles: true, cancelable: true }));
+    await waitFor(() => terminal()?.findNext('alfa conservado'), 'salida real de cmd de alfa');
+    const terminalMs = Math.round(performance.now() - terminalStart);
+    t53 = { version: await getVersion(), renderer: navigator.userAgent, editorMs, diffMs, terminalMs,
+      viewport: { width: innerWidth, height: innerHeight, visibility: document.visibilityState } };
+    await progress('T53: salida del terminal verificada');
+    t53.memory = await fetch('/__h5_memory').then(response => response.json());
+  }
   if (stage === 'reinicio' && soakSeconds > 0) {
     await progress('preparando 100 sesiones históricas y 10 chats abiertos');
     for (const project of projects) {
@@ -202,7 +235,7 @@ try {
   }
 } catch (error) { checks.push({ name: 'ejecución', ok: false, error: String(error) }); }
 finally { await Promise.allSettled(ids.map(id => pty.close(id))); }
-await fetch('/__h5_result', { method: 'POST', body: JSON.stringify({ checks, benchmark }) });
+await fetch('/__h5_result', { method: 'POST', body: JSON.stringify({ checks, benchmark, t53 }) });
 await getCurrentWindow().close();
 `;
 
@@ -213,8 +246,19 @@ const server = await createServer({
     configureServer(vite) {
       vite.middlewares.use('/__h5_setup', (_req, res) => {
         res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify({ root, stage, appData, projectCount: projectsToCreate.length, soakSeconds }));
+        res.end(JSON.stringify({ root, stage, appData, projectCount: projectsToCreate.length, soakSeconds, t53Enabled: Boolean(vscode) }));
       });
+      if (vscode) {
+        vite.middlewares.use('/__h5_memory', async (_req, res) => {
+          res.setHeader('content-type', 'application/json');
+          try {
+            nativeSample = await sampleWindowsTree(nativePid);
+            res.end(JSON.stringify(summarizeMemory(nativePid, nativeSample)));
+          } catch (error) {
+            res.writeHead(500).end(JSON.stringify({ error: error.message }));
+          }
+        });
+      }
       vite.middlewares.use('/__h5_progress', async (req, res) => {
         let body = '';
         for await (const chunk of req) body += chunk;
@@ -281,6 +325,16 @@ function sampleWindowsTree(pid) {
   `, { FILIGRANAS_SOAK_ROOT_PID: String(pid) });
 }
 
+function summarizeMemory(pid, processes) {
+  const parent = processes.find(p => p.pid === pid);
+  assert.ok(parent, 'No se encontró el proceso de la aplicación al muestrear');
+  return {
+    rootRss: parent.rss,
+    totalRss: processes.reduce((total, item) => total + item.rss, 0),
+    processes: processes.length,
+  };
+}
+
 function survivingProcesses(observed) {
   if (!observed.size) return [];
   return readWindowsProcesses(String.raw`
@@ -308,6 +362,7 @@ try {
       stdio: 'inherit',
       windowsHide: true,
     });
+    nativePid = app.pid;
     let outcome;
     app.once('exit', (code, signal) => { outcome = { code, signal }; });
     app.once('error', error => { outcome = { error: error.message }; });
@@ -347,6 +402,14 @@ try {
       const expectedChecks = phase === 'reinicio' && soakSeconds > 0 ? 16 : 15;
       assert.ok(report?.checks.length === expectedChecks && report.checks.every(check => check.ok), JSON.stringify(report));
       console.log(JSON.stringify({ phase, checks: report.checks }));
+      if (vscode) {
+        assert.ok(report.t53?.memory?.rootRss > 0, JSON.stringify(report.t53));
+        const observed = new Map(nativeSample.filter(item => item.started).map(item => [item.pid, item]));
+        await delay(3000);
+        assert.deepEqual(await survivingProcesses(observed), [], 'Quedaron procesos WebView2 del ensayo');
+        t53Runs.push({ phase, ...report.t53 });
+        console.log(JSON.stringify({ filigranasT53: t53Runs.at(-1) }));
+      }
       if (report.benchmark) {
         assert.ok(samples.length > 0, 'No se pudo muestrear el proceso nativo');
         await delay(3000);
@@ -365,6 +428,38 @@ try {
     } finally {
       if (!outcome) app.kill();
     }
+  }
+  if (vscode) {
+    await server.close();
+    const project = join(root, 'alfa');
+    const fixtureBytes = await readFile(join(project, 'README.md'));
+    assert.equal(fixtureBytes.toString('utf8'), 'alfa conservado\n');
+    const comparison = { source: {
+      commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim(),
+      binarySha256: createHash('sha256').update(executable).digest('hex'),
+      nativeHarnessSha256: createHash('sha256').update(await readFile(new URL(import.meta.url))).digest('hex'),
+      vscodeHarnessSha256: createHash('sha256').update(await readFile(new URL('./windows-t53-vscode.mjs', import.meta.url))).digest('hex'),
+      fixtureSha256: createHash('sha256').update(fixtureBytes).digest('hex'),
+    }, filigranas: t53Runs, vscode: [] };
+    const evidence = join(folder, 't53-editor-terminal-git.json');
+    const save = () => writeFile(evidence, JSON.stringify(comparison, null, 2) + '\n');
+    await save();
+    for (const trial of ['primera', 'segunda']) {
+      const fixture = join(folder, trial);
+      await mkdir(fixture);
+      let observed;
+      const measured = await measureVsCode(vscode, fixture, project, async pid => {
+        const processes = await sampleWindowsTree(pid);
+        observed = new Map(processes.filter(item => item.started).map(item => [item.pid, item]));
+        return summarizeMemory(pid, processes);
+      });
+      await delay(3000);
+      assert.deepEqual(await survivingProcesses(observed), [], 'Quedaron procesos de VS Code del ensayo');
+      assert.deepEqual(await readFile(join(project, 'README.md')), fixtureBytes, 'Cambió la fixture durante la medición');
+      comparison.vscode.push({ trial, ...measured });
+      await save();
+    }
+    console.log(JSON.stringify({ t53Evidence: evidence, ...comparison }));
   }
   console.log(JSON.stringify({ evidence: folder, profile: appData, historicalProfile: Boolean(historicalProfile) }));
 } finally {
