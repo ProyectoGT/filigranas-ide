@@ -14,6 +14,9 @@
 |---|---|---|
 | RF-15 | **implementado** (antes parcial): propuestas de comando deterministas (`package.json` con gestor por lockfile, `Cargo.toml`, `manage.py`), puerto anunciado en la salida (con ANSI), sondeo TCP de 150 ms sin bloqueos tomados, preview con puerto efectivo y «Enviar error al chat» al borrador de la sesión activa del mismo proyecto, sin coste de IA. Falta recarga en caliente propia (depende del servidor del proyecto) y recorrido nativo. | `src-tauri/src/services.rs` (`services_detect`, `announced_port`, `probe_ports`, `rf15_tests` 5/5); `src/next3/ui/quickRunCiclo.ts`; `tests/quickRunRf15.test.ts` 4/4; quick-run.md, quickrun-ci-estabilidad.md, git-services-tls-tools-h1.md |
 | UX-35 | **implementado** (antes parcial): modelo/esfuerzo/permisos arriba a la izquierda de cada split; el composer ya no duplica el control. | PR #281; `src/next3/views/Workspace.tsx`, `src/next3/ui/SessionBar.tsx`; diseno-vs-mockup.md |
+| RF-06 | **PR #284 abierta.** Hallazgo: `jev.t2` no se escribía desde la app, así que T2 no podía activarse. Interruptor del asesor y límite diario configurable (1–100) en Ajustes › Jev; techo estricto reservando el mayor consumo observado. La carrera entre turnos no existe en la práctica (`en_turno` recibe la conexión bloqueada por el llamador). Sigue sin prueba con TypeSafe real. | `src-tauri/src/jev/{asesor,mod}.rs`; `cargo test --lib jev` 102/0 (1 ignored); `tests/cuentasMontaje.test.ts` 2/2 |
+| RF-28 | **PR #285 abierta.** Ajustes › Datos: crear, listar, exportar, importar y restaurar copias del perfil. La restauración se aplica al arrancar, antes de abrir la base y tras guardar una copia `pre-restore`. Falta recorrido nativo (diálogos y reinicio). | `src-tauri/src/data_backup.rs` 4/4; `db::` 25/25; `tests/datosRf28.test.ts` 3/3 |
+| CA-10 (diffs) | **PR #283 abierta.** Larry pliega los tramos sin cambios (contexto 3) y pagina en bloques de 2 000 filas. Un cambio en 20 000 líneas pasa de 20 001 nodos a 9. | `src/next3/data/diffVista.ts`; `tests/diffVista.test.ts` 5/5; suites Larry 49/49 |
 | RF-10, CA-12 | Observar **retirado** con paridad en Pulso y Ajustes › Jev (#248). | retiro-observar-archivar-focus.md, auditoria-retiradas-ca12.md, ca12-paridad-final.md |
 | RF-02 | Archivar proyecto con acción visible. | retiro-observar-archivar-focus.md, desk-palette-simple-ux.md |
 | RF-08, UX-39 | Splits multichat sobre sesiones canónicas y paneles sin solape; «Ampliar» ya no oculta el chat. | splits-paneles.md, paneles-solape-final.md, hilos-flow.md |
@@ -38,8 +41,8 @@
 - **Aceptación nativa** (ventana Tauri, perfil real) de todas las filas: sigue sin ejecutarse; es la carencia común a las 78.
 - **Decisiones abiertas** DEC-01..DEC-10: condicionan RF-16 (motor de terminal), RF-19/LAR-10 (Publishing), RF-21 (Docker), RF-30 (Linux).
 - **RF-14** simuladores iOS/Android y **RF-22** cliente remoto completo/Linux: N/V.
-- **RF-28** exportación/importación entre equipos y restauración desde UI: no existen.
-- **RF-06** techo estricto de gasto T2 y límite diario configurable.
+- **RF-06/RF-28/CA-10 (diffs):** implementados en PR #284, #285 y #283, pendientes de integrar y de recorrido nativo.
+- **Objetivos de rendimiento nativos** (RAM < 150 MB, CPU < 1 %, arranque < 1 s, p95 ≤ 16,7 ms, 8 h, 0 huérfanos): sin medir en la app nativa; solo hay medición en Chromium headless (rendimiento.md).
 
 Este documento contrasta la base indicada con las 78 filas del contrato: RF-01..RF-30, UX-31..UX-44, LAR-01..LAR-12, LAR-CA-01..LAR-CA-10 y CA-01..CA-12. El JSON adjunto contiene la misma información en formato máquina, con evidencia, prueba, resultado y límite por fila.
 
