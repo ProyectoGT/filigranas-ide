@@ -74,3 +74,14 @@ cargo clean --manifest-path src-tauri/Cargo.toml
 - **Fuera de SQLite.** Los borradores del editor viven en `localStorage` (`filigranas.borradores`, `src/drafts.ts`) y el texto sin enviar del chat solo está en memoria. Esta prueba no los cubre.
 - **Pendiente:** el ensayo nativo con una copia de un perfil real (#172/#175) y los perfiles 0.2.70 (v2) y anteriores, para los que no hay fixtures (`docs/recuperacion/REGISTRO.md`).
 - **Copias de reintentos.** Cada intento fallido deja su propia copia `0o600` y nada las rota. Es lo previsto para no perder datos, pero ocupan disco.
+
+
+## 6. Repetición en Windows sobre la candidata del 16 de diciembre
+
+Base `origin/main` en `0c53cbc`, con CI de rama principal correcta. Se usaron exclusivamente perfiles históricos poblados con datos sintéticos.
+
+- `persistencia_rf28` dio 3/3. Las filas originales se conservaron en los tres perfiles (33, 33 y 34) y coincidieron sus huellas por tabla. La reapertura, la restauración, la reversión ante un fallo y la copia de datos pendientes en WAL pasaron.
+- La matriz adicional dio 6/6 en `migracion_v8_tests`, 2/2 en `historical_profile` y 2/2 en `development_profile`. El caso opcional con una base externa quedó omitido. Windows no verifica los permisos POSIX de los respaldos.
+- `pnpm install --frozen-lockfile` y `pnpm build` pasaron. Las suites `publishingRf19`, `publishing` y `release` dieron 43/43. El comparador de inventarios devolvía cero cambios al sustituir una fila repetida por otra ya existente, con el total intacto. El caso falló con el código anterior y ahora identifica una fila cambiada. El formato de inventarios permanece compatible.
+
+Queda pendiente repetir el recorrido nativo con una copia anonimizada de un perfil de uso real. En esta ejecución no había una disponible.
