@@ -167,6 +167,32 @@ También se generó un NSIS x64 de ensayo sin firma con `pnpm tauri bundle --deb
 una configuración local que asignó los dos recursos oficiales a sus nombres de archivo y el
 ejecutable con identificador de ensayo. El instalador resultante mide 9.414.085 bytes y su SHA-256
 es `4ad3cf4be4996216f2b3663c74b551778c37429b4aa75c60a67d05e2cf62b541`. El script NSIS generado incluye
-los dos archivos junto al ejecutable en `$INSTDIR` y los elimina al desinstalar. Quedan pendientes
-la incorporación al proceso de distribución, la instalación y el arranque en un entorno limpio,
-además de WKWebView, Linux y SSH en un host real.
+los dos archivos junto al ejecutable en `$INSTDIR` y los elimina al desinstalar.
+
+### Extracción, instalación y desinstalación del NSIS de ensayo
+
+Se extrajeron `filigranas.exe`, `conpty.dll` y `OpenConsole.exe` directamente del NSIS con
+[7-Zip 26.06](https://github.com/ip7z/7zip/releases/tag/26.06). Los dos componentes oficiales
+conservaban las huellas de la tabla anterior y su firma Authenticode válida de Microsoft.
+El ejecutable extraído tiene SHA-256
+`93fa8521970275efe6e7fdbe895060ab1199d7b2918ddd264b36924a38985e71`. Difiere del binario
+de entrada en los tres bytes del marcador de formato que Tauri parcheó de `UNK` a `NSS`.
+
+Se repitió el arnés del commit `dbb38cc` primero desde la extracción y después desde una instalación
+para el usuario actual con `/S /D=<carpeta-temporal-nueva>`, identidad `Filigranas H5 ensayo`
+y perfil sintético. Se verificaron el destino registrado y las tres huellas de los binarios instalados.
+
+| Ejecución | Primer arranque | Reinicio | Kitty y Sixel por arranque |
+| --- | --- | --- | --- |
+| Binario extraído | 21/21 | 21/21 | 64 de 64 píxeles por protocolo |
+| Binario instalado | 21/21 | 21/21 | 64 de 64 píxeles por protocolo |
+
+En ambos casos se comprobó la DLL cargada desde la carpeta del ejecutable y la caída de WebGL
+a DOM. Tras `uninstall.exe /S` desaparecieron los tres binarios, el desinstalador y la entrada de
+aplicaciones instaladas. El desinstalador conservó la preferencia del último directorio de
+instalación. Se verificó que esa clave contenía únicamente la ruta temporal del ensayo y se
+retiró. El perfil sintético se conservó como evidencia.
+
+Quedan pendientes incorporar ConPTY al proceso de distribución, verificar el instalador firmado
+en un Windows limpio, comprobar la actualización real y repetir las pruebas con WKWebView, Linux
+y SSH en un host real.
