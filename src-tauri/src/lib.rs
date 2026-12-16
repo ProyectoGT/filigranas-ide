@@ -704,6 +704,7 @@ pub fn run() {
             services::services_list,
             services::service_save,
             services::service_action,
+            services::services_detect,
             containers::containers_list,
             containers::container_link,
             containers::container_unlink,

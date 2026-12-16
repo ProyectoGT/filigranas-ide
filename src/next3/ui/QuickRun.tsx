@@ -2,10 +2,10 @@
 // sobre el runtime existente (localServices) y controla en lote solo los que inició él mismo.
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
 import { createStore } from 'solid-js/store';
-import { localServices, type LocalService, type ServiceAction } from '../../ipc';
+import { localServices, type LocalService, type ServiceAction, type ServiceSuggestion } from '../../ipc';
 import { appActions, appState } from '../../app/store';
 import { Icon } from './Icon';
-import { ETIQUETA, RUN_CAMBIADO, confirmar, esPropio, estadoServicio, nombreProyecto, paraIniciar, propiedad, propiosEnMarcha, puerto, resumen, soltar, type QrCarga, type QrFallo } from './quickRunCiclo';
+import { ETIQUETA, RUN_CAMBIADO, confirmar, esPropio, estadoServicio, nombreProyecto, paraIniciar, propiedad, propiosEnMarcha, puerto, puertoEfectivo, resumen, soltar, textoPuerto, errorParaChat, sesionDestino, type QrCarga, type QrFallo } from './quickRunCiclo';
 import { pedirPreview } from './previewIntent';
 import type { App } from '../store';
 import './QuickRun.css';
@@ -28,6 +28,7 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
   const [registro, setRegistro] = createSignal<{ id: string; texto: string | null } | null>(null);
   const [aviso, setAviso] = createSignal('');
   const [form, setForm] = createStore({ nombre: '', comando: '', puerto: '', error: '' });
+  const [sugerencias, setSugerencias] = createSignal<ServiceSuggestion[]>([]);
 
   // Cada visita a un proyecto tiene su generación; una respuesta de otra visita o tras desmontar no toca estos controles.
   let vivo = true;
@@ -50,11 +51,37 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
       if (!vigente(v) || n !== lectura) return;
       setServicios(lista);
       setCarga('ok');
+      if (!lista.length) void detectar(v);
       const r = registro();
       if (r && logsFor === r.id) setRegistro({ id: r.id, texto: lista.find(s => s.id === r.id)?.logs ?? null });
     } catch {
       if (vigente(v) && n === lectura) setCarga('error');
     }
+  }
+
+  // RF-15: propuestas deterministas leídas de los archivos del proyecto; no guardan ni ejecutan nada.
+  async function detectar(v: { project: string | null; gen: number }) {
+    if (!v.project) return;
+    try {
+      const lista = await localServices.detect(v.project);
+      if (vigente(v)) setSugerencias(lista);
+    } catch { if (vigente(v)) setSugerencias([]); }
+  }
+  const usarSugerencia = (x: ServiceSuggestion) => setForm({ nombre: x.name, comando: x.command, puerto: x.port ? String(x.port) : '', error: '' });
+
+  // RF-15: lleva el final del registro al borrador de la sesión activa del mismo proyecto. El usuario decide enviarlo.
+  async function enviarAlChat(s: LocalService) {
+    const v = visita();
+    if (!v.project || !p.app) return;
+    const sid = p.app.session()?.id ?? null;
+    const destino = sesionDestino(sid, sid ? appState.sessions[sid]?.project : undefined, v.project);
+    if (!destino) { setAviso('Abre una conversación de este proyecto para enviarle el error.'); setAbierto(true); return; }
+    let logs: string | null = null;
+    try { logs = (await localServices.list(v.project, s.id)).find(x => x.id === s.id)?.logs ?? null; } catch { /* se envía sin registro */ }
+    if (!vigente(v)) return;
+    const previo = appState.drafts[destino] ?? '';
+    appActions.setDraft(destino, (previo.trim() ? previo.trimEnd() + '\n\n' : '') + errorParaChat(s, logs));
+    setAviso(`Error de ${s.name} añadido al borrador de la conversación. Revísalo y envíalo cuando quieras.`);
   }
 
   createEffect(on(proyecto, () => {
@@ -72,7 +99,7 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
     }
   });
   function reiniciarVisita() {
-    setAbierto(false); setServicios([]); setFallos([]); setRegistro(null); setAviso(''); setCarga('cargando');
+    setAbierto(false); setServicios([]); setSugerencias([]); setFallos([]); setRegistro(null); setAviso(''); setCarga('cargando');
     setForm({ nombre: '', comando: '', puerto: '', error: '' });
   }
 
@@ -202,7 +229,7 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
     return 'Quick Run · ' + ETIQUETA[x.estado];
   };
   const marca = () => ({ ocupado: '…', cargando: '…', desconocido: '?', parcial: '!', fallo: '!', enMarcha: String(r().enMarcha), vacio: '', parado: '' }[r().estado]);
-  const url = (s: LocalService) => (s.port ? `http://127.0.0.1:${s.port}/` : '');
+  const url = (s: LocalService) => { const port = puertoEfectivo(s); return port ? `http://127.0.0.1:${port}/` : ''; };
   const copiar = (t: string) => { void navigator.clipboard?.writeText(t).catch(() => {}); };
   // Abre la URL elegida en el Browser del mismo proyecto y visita. No comprueba el puerto ni lo da por listo.
   function abrirPreview(s: LocalService) {
@@ -268,8 +295,11 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
                       <button class="btn quiet" aria-expanded={registro()?.id === s.id} onClick={() => void verRegistro(s.id)}>Registro</button>
                     </div>
                     <code class="qr-cmd">{s.command}</code>
-                    <Show when={s.port}>
-                      <div class="qr-port"><span>Puerto {s.port} configurado · no comprobado</span><code>{url(s)}</code><button class="btn quiet" onClick={() => copiar(url(s))}>Copiar URL</button><Show when={p.app}><button class="btn quiet" data-preview={s.id} onClick={() => abrirPreview(s)}>Abrir preview</button></Show></div>
+                    <Show when={(s.state === 'failed' || s.state === 'exited' && s.exitCode !== 0) && p.app}>
+                      <div class="qr-port"><button class="btn quiet" data-chat-error={s.id} onClick={() => void enviarAlChat(s)}>Enviar error al chat</button></div>
+                    </Show>
+                    <Show when={puertoEfectivo(s)}>
+                      <div class="qr-port" data-puerto-abierto={s.portOpen == null ? '' : String(s.portOpen)}><span>{textoPuerto(s)}</span><code>{url(s)}</code><button class="btn quiet" onClick={() => copiar(url(s))}>Copiar URL</button><Show when={p.app}><button class="btn quiet" data-preview={s.id} onClick={() => abrirPreview(s)}>Abrir preview</button></Show></div>
                     </Show>
                     <Show when={registro()?.id === s.id}>
                       <pre class="qr-log">{registro()!.texto ?? (carga() === 'error' ? 'Registro no disponible.' : 'Sin salida registrada.')}</pre>
@@ -281,6 +311,11 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
             <Show when={carga() === 'ok' && !servicios().length}>
               <form class="qr-form" onSubmit={guardar}>
                 <p>Este proyecto no tiene servicios configurados. Añade el comando con el que ya lo arrancas; guardarlo no lo ejecuta.</p>
+                <Show when={sugerencias().length}>
+                  <div class="qr-batch" data-sugerencias>
+                    <For each={sugerencias()}>{x => <button type="button" class="btn quiet" title={`Detectado en ${x.source}`} onClick={() => usarSugerencia(x)}><code>{x.command}</code></button>}</For>
+                  </div>
+                </Show>
                 <input placeholder="Nombre (p. ej. web)" aria-label="Nombre del servicio" value={form.nombre} onInput={e => setForm('nombre', e.currentTarget.value)} />
                 <input class="mono" placeholder="Comando" aria-label="Comando de arranque" value={form.comando} onInput={e => setForm('comando', e.currentTarget.value)} spellcheck={false} />
                 <input placeholder="Puerto (opcional)" aria-label="Puerto" inputmode="numeric" value={form.puerto} onInput={e => setForm('puerto', e.currentTarget.value)} />
