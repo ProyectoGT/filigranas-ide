@@ -27,6 +27,7 @@ export async function prepareModelSoak(projects, model) {
     if (msg.type === 'update' && msg.update?.sessionUpdate === 'agent_message_chunk' && msg.update.content?.text) {
       turn.chunks++;
       metrics.receivedChunks++;
+      turn.noteProgress();
     } else if (msg.type === 'error') {
       turn.complete(Error(String(msg.message)));
     } else if (msg.type === 'turn_end') {
@@ -40,13 +41,21 @@ export async function prepareModelSoak(projects, model) {
 
   async function send(entry) {
     const completion = new Promise((resolve, reject) => {
-      const turn = { chunks: 0, complete(error) {
-        clearTimeout(timer);
-        running.delete(entry.id);
-        if (error) reject(error);
-        else resolve(turn.chunks);
-      } };
-      const timer = setTimeout(() => turn.complete(Error('Turno sin cierre en sesión ' + entry.id)), 180_000);
+      let timer;
+      const turn = {
+        chunks: 0,
+        noteProgress() {
+          clearTimeout(timer);
+          timer = setTimeout(() => turn.complete(Error('Turno sin progreso en sesión ' + entry.id)), 180_000);
+        },
+        complete(error) {
+          clearTimeout(timer);
+          running.delete(entry.id);
+          if (error) reject(error);
+          else resolve(turn.chunks);
+        },
+      };
+      turn.noteProgress();
       running.set(entry.id, turn);
       metrics.maxConcurrent = Math.max(metrics.maxConcurrent, running.size);
       const prompt = 'Explain binary search in one sentence of 12 words. Do not use tools.';
@@ -62,19 +71,27 @@ export async function prepareModelSoak(projects, model) {
 
   return {
     start(deadline) {
-      // Both inference slots stay active without submitting two writers to one checkout.
-      const laneProjects = [projects.filter((_, i) => i % 2 === 0), projects.filter((_, i) => i % 2 === 1)];
-      const lanes = laneProjects.map(group => metrics.sessions.filter(entry => group.some(project => project.name === entry.project)));
-      workers = lanes.map(async lane => {
-        for (let cursor = 0; !stopped && performance.now() < deadline; cursor++) {
+      const queue = [...metrics.sessions];
+      const busyProjects = new Set();
+      // Share the queue between the two inference slots while keeping one writer per checkout.
+      async function worker() {
+        while (!stopped && performance.now() < deadline) {
+          const index = queue.findIndex(entry => !busyProjects.has(entry.project));
+          if (index < 0) throw Error('No hay un checkout libre para el siguiente turno');
+          const [entry] = queue.splice(index, 1);
+          busyProjects.add(entry.project);
           try {
-            await send(lane[cursor % lane.length]);
+            await send(entry);
           } catch (error) {
             failure ??= error;
             stopped = true;
+          } finally {
+            busyProjects.delete(entry.project);
+            queue.push(entry);
           }
         }
-      });
+      }
+      workers = [worker(), worker()];
     },
     verify() { if (failure) throw failure; },
     progress() { return { turns: metrics.turns, chunks: metrics.receivedChunks, active: running.size }; },

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { mkdir, mkdtemp, open } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -83,6 +83,17 @@ try {
     FILIGRANAS_H5_SOAK_SECONDS: String(seconds),
   };
   delete env.PATH;
+  if (process.env.FILIGRANAS_H5_T50_TRACE_ACP === '1') {
+    const traceBin = join(work, 'trace-bin');
+    await mkdir(traceBin);
+    await writeFile(join(traceBin, 'opencode.cmd'),
+      '@echo off\r\n"%FILIGRANAS_T50_TRACE_NODE%" "%FILIGRANAS_T50_TRACE_SCRIPT%" %*\r\n');
+    env.Path = traceBin + ';' + env.Path;
+    env.FILIGRANAS_T50_TRACE_NODE = process.execPath;
+    env.FILIGRANAS_T50_TRACE_SCRIPT = fileURLToPath(new URL('./windows-h5-t50-acp-trace.mjs', import.meta.url));
+    env.FILIGRANAS_T50_OPENCODE = opencode;
+    env.FILIGRANAS_T50_TRACE_DIR = work;
+  }
   const runner = fileURLToPath(new URL('./windows-h5-nativo.mjs', import.meta.url));
   const child = spawn(process.execPath, [runner, binary], { env, windowsHide: true, stdio: 'inherit' });
   const result = await new Promise((resolve, reject) => {

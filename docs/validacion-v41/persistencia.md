@@ -147,7 +147,9 @@ Fija el modelo local y permisos de solo lectura en las diez sesiones antes de en
 Los dos turnos concurrentes usan proyectos distintos para respetar la exclusión de escrituras
 por checkout. Registra fragmentos ACP y cambios de vista durante la carga. OpenCode usa un
 directorio de inicio, configuración y datos temporales, con la búsqueda de instrucciones
-externas desactivada.
+externas desactivada. Una cola compartida asigna los turnos a dos inferencias y reserva cada
+checkout mientras dura su turno. El plazo de inactividad se mide desde el último fragmento
+del modelo.
 
 ```powershell
 node scripts/validacion-v41/windows-h5-t50-local.mjs <filigranas-h5.exe> <llama-server.exe> <opencode.exe> <modelo.gguf> <segundos>
@@ -172,6 +174,13 @@ integridad. Las 26 muestras del árbol llegaron a 8.807,7 MiB de RSS agregado, d
 53,3 MiB en esa muestra. Al terminar el arnés ya no estaban activos sus procesos de inferencia,
 OpenCode ni Filigranas de ensayo. El presupuesto de memoria y las ocho horas nativas de T50
 siguen pendientes.
+
+Con `FILIGRANAS_H5_T50_TRACE_ACP=1` se puede registrar la ida y vuelta de cada llamada ACP,
+sin guardar el texto ni las credenciales. En la pasada diagnóstica de dos minutos, la primera
+sesión de alfa envió `session/prompt`, recibió 12 fragmentos y cerró con `end_turn` tras 38,0 s,
+sin solicitar permisos. Ocho sesiones de diez completaron un turno en esa pasada, contando el cierre de los que
+seguían en curso al concluir los dos minutos. El ensayo usó un intermediario para registrar el transporte y sirve para diagnosticar el
+cierre de turnos.
 
 ## 8. Recorrido nativo de V1 en Windows
 
