@@ -77,3 +77,9 @@ Cada prueba nueva se ejecutó antes de corregir el código y falló: 6 de 13 en 
 | Instalador Linux | Pendiente de **DEC-09**. Ahora un destino Linux se rechaza de forma explícita en lugar de declararse soportado. |
 | Integración de Publishing en la UI (`Tools.tsx`) y su separación de Larry | Pendiente de **DEC-04**. `src/` queda fuera de este encargo. |
 | Workflows (`release.yml`, `installers.yml`) | Fuera de la reserva. Solo se leyeron para confirmar cómo usan los scripts: `prepare.mjs` en el job `prepare` se ejecuta sobre el checkout del controlador y no sobre el SHA, y por eso no se le exige `HEAD == RELEASE_SOURCE_SHA`. |
+
+## Comprobación de la release Development del 16 de diciembre
+
+`node scripts/release/verify-public-release.mjs v0.2.81-dev.0` verificó los artefactos públicos para macOS arm64, macOS Intel y Windows x64, sus hashes y las firmas del actualizador. `release-info.json` vincula la versión a `0c53cbc8d2a2f6fb45e8525055c53f22659c3342`. El nuevo `main@b13467a` posterior a la #280 tiene CI correcta y queda pendiente una release construida desde ese SHA. [Release Development 0.2.81](https://github.com/ProyectoGT/filigranas-ide/releases/tag/v0.2.81-dev.0) · [CI de main](https://github.com/ProyectoGT/filigranas-ide/actions/runs/49881115239)
+
+`Get-AuthenticodeSignature` devolvió `NotSigned` para el instalador Windows de esa release. La firma Tauri se verificó como parte del canal de actualización. Siguen pendientes la firma Authenticode del instalador, la comprobación de notarización macOS y la instalación y actualización nativas de la candidata H5.
