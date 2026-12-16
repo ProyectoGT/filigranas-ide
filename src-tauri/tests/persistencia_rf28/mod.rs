@@ -4,7 +4,7 @@
 //! `main.rs`: Cargo no lo compila como prueba de integración aparte. Nunca abre un perfil
 //! del usuario: cada caso crea y borra su propio directorio temporal.
 //!
-//! Cubre, para `v0.2.78-dev.0` (v3 Dokploy), `f75ece5` (v8 Dokploy) y `v0.2.79-dev.0`
+//! Cubre, para `v0.2.70-dev.0` (v2 Dokploy), `v0.2.78-dev.0` (v3 Dokploy), `f75ece5` (v8 Dokploy) y `v0.2.79-dev.0`
 //! (v8 Coolify) más datos sintéticos sin vista activa (sesiones cerradas y pausadas,
 //! historial, transcripciones, adjuntos de Studio, Brain y sus relaciones, skills,
 //! ajustes y disposición, tareas y ejecuciones pausadas, esperas de cuota, ramas):
@@ -25,14 +25,14 @@ const PROJECT: &str = "/sintetico/proyecto-a";
 const H4_REV: &str = "db.h4_schema_rev";
 
 /// Generados por el `db::open` de cada revisión (`scripts/recuperacion/generar-perfil-historico.sh`).
-const HISTORICAL: [(&str, &str, i64); 3] = [
+const HISTORICAL: [(&str, &str, i64); 4] = [
+    ("v0.2.70-dev.0 v2 Dokploy", include_str!("../fixtures/perfiles-historicos/v0.2.70-dev.0-v2-dokploy.sql"), 2),
     ("v0.2.78-dev.0 v3 Dokploy", include_str!("../fixtures/perfiles-historicos/v0.2.78-dev.0-v3-dokploy.sql"), 3),
     ("f75ece5 v8 Dokploy", include_str!("../fixtures/perfiles-historicos/f75ece5-v8-dokploy.sql"), 8),
     ("v0.2.79-dev.0 v8 Coolify", include_str!("../fixtures/perfiles-historicos/v0.2.79-dev.0-v8-coolify.sql"), 8),
 ];
 
-/// Datos que ninguna vista muestra al arrancar, escritos con el esquema histórico (v3 es el
-/// más antiguo; todas sus columnas siguen existiendo en v8).
+/// Datos que ninguna vista muestra al arrancar, escritos con las columnas presentes en v2.
 const SIN_VISTA: &str = r#"
 INSERT INTO sessions(id,project,engine,name,provider_session,closed,paused,worktree,branch,base,base_commit,task,title) VALUES
   (2,'/sintetico/proyecto-a','codex','Cerrada','prov-cerrada',1,NULL,'/sintetico/wt-cerrada','sesion/cerrada','main','0000000000000000000000000000000000000001','tarea cerrada','Sesión cerrada sin vista'),
@@ -47,9 +47,9 @@ INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status,plan_id,pr
   (1,'/sintetico/proyecto-a','Tarea pausada','Objetivo','Criterio','high','medium','ready',1,'prompt pausado','claude','senior'),
   (2,'/sintetico/proyecto-a','Tarea bloqueada','Objetivo','Criterio','normal','low','blocked',NULL,NULL,NULL,NULL);
 INSERT INTO task_sessions(session_id,task_id) VALUES (3,1);
-INSERT INTO task_runs(id,task_id,session_id,scope,project,provider,started_ms,outcome,retry,prompt,queue_order) VALUES
-  (1,1,3,'session:3','/sintetico/proyecto-a','claude',1700000000000,'paused',0,'prompt pausado',1),
-  (2,2,2,'session:2','/sintetico/proyecto-a','codex',1700000000000,'completed',0,'hecho',0);
+INSERT INTO task_runs(id,task_id,session_id,scope,project,provider,started_ms,outcome,retry,prompt) VALUES
+  (1,1,3,'session:3','/sintetico/proyecto-a','claude',1700000000000,'paused',0,'prompt pausado'),
+  (2,2,2,'session:2','/sintetico/proyecto-a','codex',1700000000000,'completed',0,'hecho');
 INSERT INTO quota_waits(id,project,scope,provider,reason,policy,attempt,max_attempts,next_retry_ms,paused,status,created_ms,updated_ms) VALUES
   (1,'/sintetico/proyecto-a','session:3','claude','cuota','esperar',1,3,1700000600000,1,'paused',1700000000000,1700000000000);
 INSERT INTO skill_assignments(scope,role,skill,enabled) VALUES
@@ -97,6 +97,9 @@ impl Perfil {
         Connection::open(p.db()).unwrap().execute_batch(sql).unwrap();
         let conn = Connection::open(p.db()).unwrap();
         conn.execute_batch(SIN_VISTA).unwrap();
+        if version(&conn) >= 3 {
+            conn.execute("UPDATE task_runs SET queue_order=1 WHERE id=1", []).unwrap();
+        }
         let canvas = r#"{"cards":[{"id":"libre","text":"tarjeta propia"}],"groups":[]}"#;
         if tables(&conn).contains(&"brain_canvas".to_string()) {
             conn.execute("INSERT INTO brain_canvas(project,layout) VALUES(?1,?2)", [PROJECT, canvas]).unwrap();
@@ -259,7 +262,7 @@ fn perfiles_historicos_migran_conservando_datos_sin_vista_y_restauran_desde_la_c
         assert_eq!(huellas(&migrated), after, "{label}: restaurar y migrar da el mismo resultado");
         sin_vista_presente(label, &migrated);
         assert_eq!(p.backups().len(), 2, "{label}: la nueva migración vuelve a copiar sin reemplazar la anterior");
-        eprintln!("RF28 matriz {label}: v{from}->v{SCHEMA_VERSION} tablas_antes={} tablas_despues={} filas_antes={} filas_despues={} copia=0o600",
+        eprintln!("RF28 matriz {label}: v{from}->v{SCHEMA_VERSION} tablas_antes={} tablas_despues={} filas_antes={} filas_despues={}",
             before.len(), after.len(), before.values().map(|v| v.1).sum::<i64>(), after.values().map(|v| v.1).sum::<i64>());
     }
 }
@@ -301,7 +304,7 @@ fn fallo_tardio_de_migracion_revierte_todo_y_conserva_la_copia() {
 
 #[test]
 fn copia_de_perfil_migrado_incluye_wal_es_privada_y_no_reemplaza_otra() {
-    let (label, sql, _) = HISTORICAL[2];
+    let &(label, sql, _) = HISTORICAL.last().unwrap();
     let p = Perfil::historico(sql);
     let conn = open(&p.db()).unwrap();
     // Datos solo en WAL: la copia debe leerlos sin checkpoint previo.
