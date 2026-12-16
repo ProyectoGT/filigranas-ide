@@ -134,6 +134,34 @@ La suma de los conjuntos de trabajo puede contar páginas compartidas varias vec
 
 Para repetir, preparar el binario y una carpeta de perfil libre como en la reproducción anterior. Pasar `FILIGRANAS_H5_SOAK_SECONDS=180` en el entorno de la orden de Node y omitir el argumento de perfil histórico. El arnés imprime la ruta de `estabilidad-webview2.json` con las muestras, las latencias y la comprobación de cierre. Quedan pendientes las ocho horas nativas con streaming de T50, la verificación del presupuesto del plan bajo esa carga y el contraste completo con Orca y VS Code.
 
+### T50 con inferencia local y streaming ACP
+
+El modelo de ensayo es [Qwen2.5-Coder-0.5B-Instruct-GGUF](https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF),
+cuantización Q4_K_M, revisión `ebb2015119c907b064c512bf053e945850b5875f` (491.400.064 bytes).
+El lanzador exige el SHA-256 `1d9614638d18024d0fbb36575a15f1302a3adf044df10345688ec4f6e1c4ff32`.
+Llama.cpp `418fe97b5` sirvió el modelo en loopback. La prueba directa recibió 9 fragmentos SSE y
+OpenCode 1.19.6 recibió 46 fragmentos de texto por ACP con `end_turn`.
+
+El arnés conserva cinco repositorios, cien sesiones históricas, diez chats abiertos y dos PTY.
+Fija el modelo local y permisos de solo lectura en las diez sesiones antes de enviar turnos.
+Los dos turnos concurrentes usan proyectos distintos para respetar la exclusión de escrituras
+por checkout. Registra fragmentos ACP y cambios de vista durante la carga. OpenCode usa un
+directorio de inicio, configuración y datos temporales, con la búsqueda de instrucciones
+externas desactivada.
+
+```powershell
+node scripts/validacion-v41/windows-h5-t50-local.mjs <filigranas-h5.exe> <llama-server.exe> <opencode.exe> <modelo.gguf> <segundos>
+```
+
+La primera pasada con modelo detectó la búsqueda de skills en directorios personales de Claude
+y un rechazo `checkout_writer_busy`. Se interrumpió, se desactivó la búsqueda y se corrigió el
+reparto por proyectos. La siguiente pasada confirmó que OpenCode dejó de recorrer esos
+directorios y que llama.cpp empezó inferencia, pero agotó el límite de cierre de uno de los
+turnos. En el pico muestreado, la raíz de Filigranas usaba 51,8 MiB y la suma del árbol,
+incluidas páginas compartidas, 6.655,7 MiB. OpenCode aportaba 5.634,4 MiB y WebView2 668,3 MiB.
+La suma no incluye el servidor de inferencia, que se ejecuta en otro proceso. El ensayo no
+acredita el presupuesto de memoria ni las ocho horas nativas de T50.
+
 ## 8. Recorrido nativo de V1 en Windows
 
 El 16 de diciembre de 2026 pasaron 26 comprobaciones en el primer arranque y 22 tras reiniciar WebView2, con tres repositorios sintéticos. Se comprobó la ruta de datos aislada mediante IPC y se abrió su SQLite final en modo de solo lectura. `integrity_check` y la comprobación de claves foráneas pasaron. Había dos recuerdos de Brain, un informe SARIF con su resolución, dos PNG aprobados y cero turnos.

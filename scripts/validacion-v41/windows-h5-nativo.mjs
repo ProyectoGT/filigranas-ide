@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -31,6 +31,8 @@ const acceptV1 = process.env.FILIGRANAS_H5_V1 === '1';
 const terminalPython = process.env.FILIGRANAS_H5_TERMINAL_PYTHON;
 assert.ok(!terminalPython || (!soakSeconds && !vscode && !acceptV1), 'RF-16 se ejecuta en una tanda funcional independiente');
 const terminalChecks = [];
+const soakModel = process.env.FILIGRANAS_H5_SOAK_LOCAL_MODEL;
+assert.ok(!soakModel || (soakSeconds > 0 && soakModel === 'h5local/qwen-t50'), 'T50 requiere el modelo local y una duración positiva');
 assert.ok(!acceptV1 || (!soakSeconds && !vscode), 'V1 se ejecuta en una tanda funcional independiente');
 const projectsToCreate = soakSeconds > 0 ? ['alfa', 'beta', 'gamma', 'delta', 'epsilon'] : ['alfa', 'beta'];
 if (acceptV1) projectsToCreate.push('entrega');
@@ -102,7 +104,7 @@ await progress('cliente de prueba cargado');
 function check(name, ok) { checks.push({ name, ok }); if (!ok) throw Error(name); }
 try {
   check('identificador de ensayo', await getIdentifier() === 'com.filigranas.ide.h5ensayo');
-  const { root, stage, appData, projectCount, soakSeconds, t53Enabled, acceptV1, terminalCommand } = await fetch('/__h5_setup').then(r => r.json());
+  const { root, stage, appData, projectCount, soakSeconds, soakModel, t53Enabled, acceptV1, terminalCommand } = await fetch('/__h5_setup').then(r => r.json());
   check('ruta de perfil aislada', (await normalize(await appDataDir())).toLowerCase() === (await normalize(appData)).toLowerCase());
   const workspace = stage === 'primera' ? await api.setRoot(root) : await api.workspace();
   const projects = workspace.projects;
@@ -111,16 +113,17 @@ try {
   check('proyectos descubiertos', projects.length === projectCount && !!a && !!b);
   const file = p => p.path + '/README.md';
   check('archivos separados', (await api.readText(file(a))).includes('alfa') && await api.readText(file(b)) === 'contenido beta\n');
+  const engine = soakModel ? 'opencode' : 'claude';
   if (stage === 'primera') {
     await tasks.save(a.path, { id: null, parentId: null, title: 'Tarea H5', goal: 'Persistir', criteria: 'Recuperar tras reiniciar', priority: 'normal', risk: 'low', status: 'ready', verification: '', tests: null, dependencies: [] });
-    await sessions.create(a.path, 'claude');
+    await sessions.create(a.path, engine);
     const card = acceptV1 ? { id: 'h5', title: 'H5', text: 'Ficha de ensayo', x: 40, y: 40, w: 220, tone: 'text', at: Date.now() }
       : { id: 'h5', title: 'H5' };
     await brain.saveCanvas(a.path, JSON.stringify({ cards: [card], groups: [], edges: [] }));
     await api.writeText(file(a), 'alfa conservado\n', null, 'contenido alfa\n');
   }
   check('tarea del proyecto correcto', (await tasks.list(a.path)).some(t => t.title === 'Tarea H5') && (await tasks.list(b.path)).length === 0);
-  check('sesión del proyecto correcto', (await sessions.list(a.path)).some(s => s.engine === 'claude') && (await sessions.list(b.path)).length === 0);
+  check('sesión del proyecto correcto', (await sessions.list(a.path)).some(s => s.engine === engine) && (await sessions.list(b.path)).length === 0);
   check('lienzo del proyecto correcto', JSON.parse(await brain.canvas(a.path)).cards.some(c => c.id === 'h5') && await brain.canvas(b.path) === null);
   check('archivo conservado', await api.readText(file(a)) === 'alfa conservado\n');
   const [changed, untouched] = await Promise.all([git.status(a.path), git.status(b.path)]);
@@ -281,34 +284,56 @@ try {
         await sessions.close(historic.id);
       }
       for (let count = (await sessions.list(project.path)).length; count < 2; count++) {
-        await sessions.create(project.path, 'claude');
+        await sessions.create(project.path, engine);
       }
     }
     const openChats = (await Promise.all(projects.map(p => sessions.list(p.path)))).reduce((count, items) => count + items.length, 0);
-    check('diez chats abiertos sin enviar turnos', openChats === 10);
+    check(soakModel ? 'diez chats de OpenCode abiertos' : 'diez chats abiertos sin enviar turnos', openChats === 10);
+    let streamsModel;
+    if (soakModel) {
+      await progress('fijando el modelo local en las diez sesiones');
+      const { prepareModelSoak } = await import('/scripts/validacion-v41/windows-h5-t50-stream.mjs');
+      streamsModel = await prepareModelSoak(projects, soakModel);
+    }
     await progress('carga nativa iniciada');
     const start = performance.now();
+    const deadline = start + soakSeconds * 1000;
+    streamsModel?.start(deadline);
     const latenciesMs = [];
     let switches = 0;
-    while (performance.now() - start < soakSeconds * 1000) {
-      const project = projects[(switches + 1) % projects.length];
-      const clickAt = performance.now();
-      await select(project);
-      await waitFor(() => {
-        const context = window.__filigranasDebug.state.contextLoad;
-        return context.project === project.path && !context.loading &&
-          projectRow(project).querySelectorAll('.srow-main').length === 2;
-      }, 'dos conversaciones y contexto de ' + project.name);
-      latenciesMs.push(Math.round(performance.now() - clickAt));
-      if (++switches % projects.length === 0) {
-        const seek = streams.map(s => s.length);
-        await Promise.all(ids.map(id => pty.write(id, 'type README.md\r')));
-        await waitFor(() => streams[0].slice(seek[0]).includes('alfa conservado') &&
-          streams[1].slice(seek[1]).includes('contenido beta'), 'terminales independientes durante la carga');
+    let nextHeartbeat = start + 60_000;
+    try {
+      while (performance.now() < deadline) {
+        streamsModel?.verify();
+        if (streamsModel && performance.now() >= nextHeartbeat) {
+          const heartbeat = { seconds: Math.round((performance.now() - start) / 1000), switches, ...streamsModel.progress() };
+          await progress('T50 ' + JSON.stringify(heartbeat));
+          nextHeartbeat += 60_000;
+        }
+        const project = projects[(switches + 1) % projects.length];
+        const clickAt = performance.now();
+        await select(project);
+        await waitFor(() => {
+          const context = window.__filigranasDebug.state.contextLoad;
+          return context.project === project.path && !context.loading &&
+            projectRow(project).querySelectorAll('.srow-main').length === 2;
+        }, 'dos conversaciones y contexto de ' + project.name);
+        latenciesMs.push(Math.round(performance.now() - clickAt));
+        if (++switches % projects.length === 0) {
+          const seek = streams.map(s => s.length);
+          await Promise.all(ids.map(id => pty.write(id, 'type README.md\r')));
+          await waitFor(() => streams[0].slice(seek[0]).includes('alfa conservado') &&
+            streams[1].slice(seek[1]).includes('contenido beta'), 'terminales independientes durante la carga');
+        }
+        await new Promise(resolve => setTimeout(resolve, 400));
       }
-      await new Promise(resolve => setTimeout(resolve, 400));
+    } finally {
+      const elapsed = (performance.now() - start) / 1000;
+      const streaming = await streamsModel?.finish();
+      benchmark = { seconds: elapsed, drainSeconds: (performance.now() - start) / 1000 - elapsed,
+        projects: projects.length, openChats, closedChats: 100, switches, latenciesMs,
+        modelTurns: streaming?.turns ?? 0, streaming };
     }
-    benchmark = { seconds: (performance.now() - start) / 1000, projects: projects.length, openChats, closedChats: 100, switches, latenciesMs, modelTurns: 0 };
   }
 } catch (error) { checks.push({ name: 'ejecución', ok: false, error: String(error) }); }
 finally { await Promise.allSettled(ids.map(id => pty.close(id))); }
@@ -323,7 +348,7 @@ const server = await createServer({
     configureServer(vite) {
       vite.middlewares.use('/__h5_setup', (_req, res) => {
         res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify({ root, stage, appData, projectCount: projectsToCreate.length, soakSeconds, t53Enabled: Boolean(vscode), acceptV1, terminalCommand }));
+        res.end(JSON.stringify({ root, stage, appData, projectCount: projectsToCreate.length, soakSeconds, soakModel, t53Enabled: Boolean(vscode), acceptV1, terminalCommand }));
       });
       if (terminalCommand) {
         vite.middlewares.use('/__h5_conpty', async (_req, res) => {
@@ -350,6 +375,9 @@ const server = await createServer({
         let body = '';
         for await (const chunk of req) body += chunk;
         if (body === 'carga nativa iniciada') soakStart = Date.now();
+        if (soakModel && body.startsWith('T50 ')) {
+          await appendFile(join(folder, 'estabilidad-webview2-avance.jsonl'), body.slice(4) + '\n');
+        }
         console.log(stage + ': ' + body);
         res.writeHead(204).end();
       });
@@ -357,6 +385,9 @@ const server = await createServer({
         let body = '';
         for await (const chunk of req) body += chunk;
         report = JSON.parse(body);
+        if (soakModel && stage === 'reinicio') {
+          await writeFile(join(folder, 'estabilidad-webview2-comprobaciones.json'), JSON.stringify(report, null, 2) + '\n');
+        }
         res.writeHead(204).end();
       });
       vite.middlewares.use('/__h5', async (_req, res) => {
@@ -395,7 +426,7 @@ function sampleWindowsTree(pid) {
   return readWindowsProcesses(String.raw`
     $ErrorActionPreference = 'Stop'
     $root = [int]$env:FILIGRANAS_SOAK_ROOT_PID
-    $processes = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,WorkingSetSize)
+    $processes = @(Get-CimInstance Win32_Process -Property ProcessId,ParentProcessId,CreationDate,WorkingSetSize,Name)
     $byPid = @{}
     foreach ($p in $processes) { $byPid[[int]$p.ProcessId] = $p }
     $byParent = $processes | Group-Object -Property ParentProcessId -AsHashTable -AsString
@@ -415,7 +446,7 @@ function sampleWindowsTree(pid) {
     $sample = @(foreach ($p in $processes) {
       if ($visited.Contains([int]$p.ProcessId)) {
         $started = if ($p.CreationDate) { $p.CreationDate.ToUniversalTime().Ticks.ToString() } else { $null }
-        @{ pid = $p.ProcessId; started = $started; rss = $p.WorkingSetSize }
+        @{ pid = $p.ProcessId; started = $started; rss = $p.WorkingSetSize; image = $p.Name }
       }
     })
     ConvertTo-Json -InputObject $sample -Compress
@@ -470,21 +501,33 @@ try {
       const observed = new Map();
       let pendingSample;
       let nextSample = 0;
-      while (!outcome && Date.now() < deadline) {
+      while (!outcome && Date.now() < (
+        soakModel && phase === 'reinicio'
+          ? (soakStart ? soakStart + soakSeconds * 1000 + 180_000 : deadline + 180_000)
+          : deadline
+      )) {
         if (soakStart && !pendingSample && Date.now() >= nextSample) {
           const seconds = Math.round((Date.now() - soakStart) / 1000);
-          pendingSample = sampleWindowsTree(app.pid).then(processes => {
+          pendingSample = sampleWindowsTree(app.pid).then(async processes => {
             const root = processes.find(p => p.pid === app.pid);
             if (!root) return;
             for (const process of processes) {
               if (process.started) observed.set(process.pid, { pid: process.pid, started: process.started });
             }
-            samples.push({
+            const sample = {
               seconds, rootRss: root.rss,
               totalRss: processes.reduce((total, p) => total + p.rss, 0),
               processes: processes.length,
               unidentifiedProcesses: processes.filter(p => !p.started).length,
-            });
+            };
+            if (soakModel) {
+              sample.rssByImage = {};
+              for (const p of processes) {
+                sample.rssByImage[p.image] = (sample.rssByImage[p.image] ?? 0) + p.rss;
+              }
+              await appendFile(join(folder, 'estabilidad-webview2-muestras.jsonl'), JSON.stringify(sample) + '\n');
+            }
+            samples.push(sample);
           }).catch(error => {
             sampleErrors.push({ seconds, code: error.code ?? null, signal: error.signal ?? null });
           }).finally(() => {
