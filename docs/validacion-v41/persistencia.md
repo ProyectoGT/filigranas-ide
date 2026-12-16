@@ -85,3 +85,24 @@ Base `origin/main` en `0c53cbc`, con CI de rama principal correcta. Se usaron ex
 - `pnpm install --frozen-lockfile` y `pnpm build` pasaron. Las suites `publishingRf19`, `publishing` y `release` dieron 43/43. El comparador de inventarios devolvía cero cambios al sustituir una fila repetida por otra ya existente, con el total intacto. El caso falló con el código anterior y ahora identifica una fila cambiada. El formato de inventarios permanece compatible.
 
 Queda pendiente repetir el recorrido nativo con una copia anonimizada de un perfil de uso real. En esta ejecución no había una disponible.
+
+## 7. Ensayo nativo de Windows y ampliación a SQLite v2
+
+Base de producto del binario y de la matriz Rust: `b13467ac299324235fcb418d17165ccec3137059` (merge de #280). El recorrido usa WebView2 y los comandos IPC del producto en modo desarrollo. Se ejecutó sobre un perfil vacío y sobre una copia sintética v2. Hubo diez comprobaciones correctas en el primer arranque y diez al reiniciar en cada perfil.
+
+- Los dos repositorios de ensayo conservaron su separación en archivos, tareas, sesión de Claude local, lienzo de Brain, diffs de Git y salida de dos terminales ConPTY. La creación de la sesión no envió ningún turno ni usó cuota.
+- La base histórica se generó ejecutando el `db::open` de `v0.2.70-dev.0` (`5e21067`). En el ensayo WebView2, el respaldo conserva el esquema v2 y las diez filas originales en 81 tablas ordinarias. La base migrada a v8 contiene los mismos datos, con integridad y claves foráneas correctas, y el reinicio no genera otro respaldo.
+- La matriz `persistencia_rf28` pasó 3/3 con cuatro perfiles históricos. En el caso v2, que añade ejemplos de historial, sesiones y tareas sin vista activa, se conservaron 33/33 filas y se verificó la restauración, el fallo inducido y el reintento.
+
+### Reproducción del recorrido WebView2
+
+Desde la raíz, con Node 26 y las dependencias instaladas, compilar el binario de ensayo como proceso de desarrollo. La ruta relativa `h5-qa-profile` se resuelve junto al ejecutable y debe estar libre en cada ejecución.
+
+```powershell
+$env:TAURI_CONFIG = '{"identifier":"com.filigranas.ide.h5ensayo","build":{"devUrl":"http://127.0.0.1:14584/__h5","beforeDevCommand":null},"app":{"appDirectoriesOverride":"h5-qa-profile","windows":[{"label":"main","title":"Filigranas H5","visible":false,"width":1440,"height":900}]}}'
+cargo +1.100.0 build --locked --manifest-path src-tauri/Cargo.toml --bin filigranas
+Remove-Item Env:TAURI_CONFIG
+node scripts/validacion-v41/windows-h5-nativo.mjs src-tauri/target/debug/filigranas.exe
+```
+
+Para repetir con datos históricos, materializar el SQL sintético de la fixture v2 en un archivo SQLite nuevo, conservar el perfil del ensayo anterior en otra carpeta y pasar la ruta de la base sintética como segundo argumento. El arnés copia esa base al directorio de ensayo antes de arrancar y conserva el original. La prueba cubre arranque, migración y reinicio del binario de desarrollo. Siguen pendientes los instaladores firmados, el recorrido de ventanas y gráficos, los turnos reales y el ensayo con una copia anonimizada de un perfil de uso real.

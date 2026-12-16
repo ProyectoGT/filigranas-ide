@@ -39,11 +39,12 @@ en `scripts/recuperacion/datos-sinteticos-perfil*.sql`.
 
 | Fixture | Revisión | SQLite | SHA-256 |
 |---|---|---|---|
+| `v0.2.70-dev.0-v2-dokploy.sql` | release 0.2.70 (`5e21067`) | v2 | `d667cd2975bda2a48c27f3b0f5189211232dadb3ed59dd2fb8df0caa67f4d96e` |
 | `v0.2.78-dev.0-v3-dokploy.sql` | release 0.2.78 (`39f37c2`) | v3 | `8a0ae267460060c1fae3df6caf67cbcbc5fad78277ccae660d9cc67efe1317bd` |
 | `f75ece5-v8-dokploy.sql` | `f75ece5` (v8 de desarrollo con Dokploy) | v8 | `da7ad9879721cbc6f20fb419b1aea14b1e486746a60efb0982c979f2e9dd5daa` |
 | `v0.2.79-dev.0-v8-coolify.sql` | release 0.2.79 (`490e10d`) | v8 | `3ef3d574e15499a0cf59a5dfa85e86f6d5dc6ca2ce68195c29664d208295ef17` |
 
-Pendiente: perfiles de 0.2.70 (v2) y anteriores a la ruta `src-tauri/src/db.rs` actual.
+El perfil v2 se comprobó en la [matriz de persistencia y el ensayo WebView2](../validacion-v41/persistencia.md#7-ensayo-nativo-de-windows-y-ampliación-a-sqlite-v2). Los perfiles anteriores siguen pendientes.
 
 ## Hallazgos
 
