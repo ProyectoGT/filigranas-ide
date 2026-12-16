@@ -31,6 +31,8 @@ const ipcState = {
   grantDeferred: null as Deferred<any> | null,
   deferCommand: false,
   commandDeferred: null as Deferred<any> | null,
+  nextCommandFailure: null as string | null,
+  finishStatus: 'succeeded',
   nextCapturePayload: {
     sha256: 'abc123def4567890abcdef1234567890abcdef1234567890abcdef1234567890',
     bytes: 24576,
@@ -99,7 +101,7 @@ let cbId = 0;
       }
       case 'browser_qa_finish': {
         ipcState.finishCalls.push(args.runId);
-        return { status: 'evidencia registrada', runId: args.runId };
+        return { status: ipcState.finishStatus, runId: args.runId, assertionsPassed: 1, failures: ipcState.finishStatus === 'failed' ? 1 : 0 };
       }
       case 'qa_mutation_grant': {
         ipcState.grantCalls.push(args);
@@ -130,12 +132,22 @@ let cbId = 0;
           return await ipcState.commandDeferred.promise;
         }
         const kind = args.action?.kind;
+        if (ipcState.nextCommandFailure) {
+          const error = ipcState.nextCommandFailure;
+          ipcState.nextCommandFailure = null;
+          return {
+            runId: args.runId,
+            headSha: '832adfd81b007d5d506e4c94aa8751f04eab7b31',
+            sequence: args.sequence,
+            result: { status: 'failed', error },
+          };
+        }
         if (kind === 'navigate') {
           return {
             runId: args.runId,
             headSha: '832adfd81b007d5d506e4c94aa8751f04eab7b31',
             sequence: args.sequence,
-            result: { status: 'ok', observation: { url: args.action.url } },
+            result: { status: 'observed', observation: { url: args.action.url } },
           };
         }
         if (kind === 'inspect') {
@@ -143,7 +155,7 @@ let cbId = 0;
             runId: args.runId,
             headSha: '832adfd81b007d5d506e4c94aa8751f04eab7b31',
             sequence: args.sequence,
-            result: { status: 'ok', observation: { x: 220, y: 140, selector: args.action.selector } },
+            result: { status: 'observed', observation: { x: 220, y: 140, selector: args.action.selector } },
           };
         }
         if (kind === 'logs') {
@@ -151,7 +163,7 @@ let cbId = 0;
             runId: args.runId,
             headSha: '832adfd81b007d5d506e4c94aa8751f04eab7b31',
             sequence: args.sequence,
-            result: { status: 'ok', observation: { logs: [{ kind: 'console', level: 'warning' }] } },
+            result: { status: 'observed', observation: { logs: [{ kind: 'console', level: 'warning' }] } },
           };
         }
         if (kind === 'dom') {
@@ -159,7 +171,7 @@ let cbId = 0;
             runId: args.runId,
             headSha: '832adfd81b007d5d506e4c94aa8751f04eab7b31',
             sequence: args.sequence,
-            result: { status: 'ok', observation: { nodes: [{ role: 'button', name: 'Reservar' }] } },
+            result: { status: 'observed', observation: { nodes: [{ role: 'button', name: 'Reservar' }] } },
           };
         }
         if (kind === 'capture') {
@@ -168,7 +180,7 @@ let cbId = 0;
             headSha: '832adfd81b007d5d506e4c94aa8751f04eab7b31',
             sequence: args.sequence,
             result: {
-              status: 'ok',
+              status: 'observed',
               observation: {
                 artifact: 'evidencia.png',
                 sha256: ipcState.nextCapturePayload.sha256,
@@ -189,7 +201,7 @@ let cbId = 0;
           runId: args.runId,
           headSha: '832adfd81b007d5d506e4c94aa8751f04eab7b31',
           sequence: args.sequence,
-          result: { status: 'ok', observation: {} },
+          result: { status: 'observed', observation: {} },
         };
       }
       case 'task_flow':
@@ -563,6 +575,22 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     assertOk(ipcState.stopCalls.includes('run-orphan-aba'), 'open() huérfano A->B->A detiene run-orphan-aba');
     assertOk(qaRef.run() === null, 'open() huérfano A->B->A no instala run obsoleto');
     reportPhase('case6_open_race_ok');
+
+    await qaRef.open();
+    const beforeFailure = qaRef.run()!.sequence;
+    const urlBeforeFailure = qaRef.run()!.url;
+    ipcState.nextCommandFailure = 'qa_origin_denied';
+    const rejected = await qaRef.exec({ kind: 'navigate', url: FULL_URL + '&denied=1' });
+    assertOk(rejected === false, 'el estado failed del runtime no cuenta como éxito');
+    assertOk(qaRef.run()?.sequence === beforeFailure + 1, 'el fallo observado consume su secuencia');
+    assertOk(qaRef.run()?.url === urlBeforeFailure, 'una navegación fallida conserva la última URL confirmada');
+    assertOk(qaRef.steps().at(-1)?.status === 'failed' && qaRef.steps().at(-1)?.detail === 'qa_origin_denied',
+      'el panel muestra el código de fallo del runtime');
+    assertOk(await qaRef.exec({ kind: 'logs' }), 'el run sigue utilizable después de registrar el fallo');
+    ipcState.finishStatus = 'failed';
+    await qaRef.finish();
+    assertOk(toasts.at(-1)?.tone === 'bad', 'un resultado QA fallido se presenta como fallo al finalizar');
+    reportPhase('case7_failed_runtime_report_ok');
 
     await sendReport('PASS');
   } catch (err: any) {

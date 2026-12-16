@@ -181,7 +181,12 @@ export function createQa(a: App, target: () => string) {
     try {
       const out = await browserQa.finish(r.runId, ACTOR);
       if (disposed || epoch !== opEpoch) return;
-      a.toast({ tone: 'ok', title: 'QA finalizado', detail: String((out as any).status ?? 'evidencia registrada') });
+      const passed = out.status === 'succeeded';
+      a.toast({
+        tone: passed ? 'ok' : 'bad',
+        title: passed ? 'QA finalizado' : 'QA con fallos',
+        detail: out.assertionsPassed + ' comprobaciones correctas · ' + out.failures + ' fallos',
+      });
     } catch (e) {
       if (!disposed && epoch === opEpoch) fail(e);
     }
@@ -226,8 +231,18 @@ export function createQa(a: App, target: () => string) {
     try {
       const out = await browserQa.command(runId, ACTOR, seq, cmd, token);
       if (!isActiveRun(opEpoch, runId, project)) return false;
-      setRun(cur => (cur && cur.runId === runId ? { ...cur, sequence: out.sequence, headSha: out.headSha, url: cmd.kind === 'navigate' ? cmd.url : cur.url } : cur));
-      const obs = ((out.result as any)?.observation ?? {}) as any;
+      const observed = out.result.status === 'observed';
+      setRun(cur => (cur && cur.runId === runId ? {
+        ...cur, sequence: out.sequence, headSha: out.headSha,
+        url: observed && cmd.kind === 'navigate' ? cmd.url : cur.url,
+      } : cur));
+      if (!observed) {
+        const detail = out.result.error ?? 'El runtime QA no confirmó el paso.';
+        setSteps(l => l.map(x => x.seq === seq ? { ...x, status: 'failed', detail } : x));
+        if ('selector' in cmd) setCursor(c => ({ ...c, state: 'idle' }));
+        return false;
+      }
+      const obs = (out.result.observation ?? {}) as any;
       if (typeof obs.x === 'number' && typeof obs.y === 'number') {
         clearClickTimer();
         setCursor({ x: obs.x, y: obs.y, state: MUTATING.has(cmd.kind) ? 'clicking' : 'idle' });
