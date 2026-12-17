@@ -54,7 +54,7 @@ export function DatosAjustes() {
 
   return (
     <div class="datos" data-datos>
-      <p class="quiet">Copias completas del perfil: proyectos, sesiones, borradores, Brain, ajustes y registros. No incluyen las claves del almacén seguro del sistema.</p>
+      <p class="quiet">Copias de la base de datos del perfil: proyectos, sesiones, borradores, Brain, ajustes y registros. No incluyen las claves del almacén seguro del sistema ni los archivos de Studio guardados en disco.</p>
       <Show when={pendiente()?.pending}>
         <div class="callout warn" role="status" data-restore-pending>
           <div><strong>Restauración pendiente</strong><span>Se aplicará al abrir Filigranas de nuevo. La base actual se guardará antes como copia.</span></div>
