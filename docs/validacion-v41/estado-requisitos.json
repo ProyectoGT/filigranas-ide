@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 4,
+  "revision": 5,
   "title": "Estado de requisitos v4.1 — evidencia local",
   "generated_at": "2026-12-13T03:38:53Z",
   "base": {
@@ -417,7 +417,7 @@
       ],
       "observed": "Presupuesto acumulado por sesión, límite diario, consentimiento revocado, red caída, 429, respuesta inválida y confianza fuera de rango degradan a T0 sin consulta externa. Varios defectos se reprodujeron en rojo y se corrigieron.",
       "platform": "macOS arm64",
-      "notes": "Parcial por límites concretos: no hay techo estricto de gasto (una consulta puede rebasar el tope con sus propios tokens y dos turnos concurrentes pueden leer el mismo saldo), el límite diario de 20 no es configurable y la prueba real de TypeSafe sigue ignorada. No es certificación con proveedor real.",
+      "notes": "Parcial por límites concretos: no hay techo estricto de gasto (una consulta puede rebasar el tope con sus propios tokens y dos turnos concurrentes pueden leer el mismo saldo), el límite diario de 20 no es configurable y la prueba real de TypeSafe sigue ignorada. No es certificación con proveedor real. R5: #284 integrada; prueba con TypeSafe real bloqueada por credenciales.",
       "review": "c7d4b42 · actualizada con #199"
     },
     {
@@ -578,7 +578,7 @@
       ],
       "observed": "Quick Run en cabecera inicia, detiene y reinicia solo servicios propios por `run`, relee el estado real, distingue desconocido/parcial, permite alta mínima y abre preview en el Browser. La cabecera mide 48 pt en 6 anchos.",
       "platform": "macOS arm64",
-      "notes": "Parcial: faltan detección automática de comandos y puertos, comprobación de que el puerto responde, recarga en caliente y envío de errores al chat. El servicio solo guarda el puerto, así que la preview es la URL raíz. Prueba en Chromium, no ventana nativa.",
+      "notes": "Parcial: faltan detección automática de comandos y puertos, comprobación de que el puerto responde, recarga en caliente y envío de errores al chat. El servicio solo guarda el puerto, así que la preview es la URL raíz. Prueba en Chromium, no ventana nativa. R5: #282 integrada; falta recorrido nativo (#292).",
       "review": "c7d4b42 · actualizada con #202 y #207",
       "limit": "Sin recarga en caliente propia (depende del servidor del proyecto) ni recorrido en ventana nativa."
     },
@@ -597,7 +597,7 @@
       ],
       "observed": "Medido con PTY real: true color 24 bits exacto, TUI y resize completo, pantalla alternativa y reflow. Kitty Graphics y Sixel no negocian ni renderizan; el renderer efectivo es DOM, sin GPU.",
       "platform": "macOS arm64",
-      "notes": "Parcial: Kitty/Sixel sin soporte, GPU no adoptada, SSH/Windows/Linux/WKWebView N/V, Unicode/emoji y Nerd Fonts imperfectos. DEC-01 sigue abierta; este corte solo mide, no elige motor.",
+      "notes": "Parcial: Kitty/Sixel sin soporte, GPU no adoptada, SSH/Windows/Linux/WKWebView N/V, Unicode/emoji y Nerd Fonts imperfectos. DEC-01 sigue abierta; este corte solo mide, no elige motor. R5/DEC-01: Kitty, Sixel y GPU no imprescindible pospuestos; se mantiene el motor actual.",
       "review": "c7d4b42 · actualizada con #213"
     },
     {
@@ -648,7 +648,7 @@
       ],
       "observed": "La UI de Larry muestra tags y el estado «release sin confirmar»; no se ejecutó una publicación real ni se vinculó tag/release al SHA de forma visible.",
       "platform": "macOS arm64; scripts, sin release real",
-      "notes": "Sin cambios en #199..#220. Staging real y confirmación de release siguen pendientes (DEC-04).",
+      "notes": "Sin cambios en #199..#220. Staging real y confirmación de release siguen pendientes (DEC-04). R5/DEC-04: consolidar sin rediseño ni ampliación; staging bloqueado por credenciales.",
       "review": "c7d4b42 · revisada; sin cambios"
     },
     {
@@ -682,7 +682,7 @@
       ],
       "observed": "UI, DTO y confirmación existen; crear/ejecutar/exportar con cleanup real no se ejecutó.",
       "platform": "macOS arm64; Docker no usado",
-      "notes": "La integración de contenedores está en curso en su worktree; no se duplica. La elección Docker propio/sistema sigue pendiente (DEC-08).",
+      "notes": "La integración de contenedores está en curso en su worktree; no se duplica. La elección Docker propio/sistema sigue pendiente (DEC-08). R5/DEC-08: Docker del sistema; motor propio descartado. Falta validación con Docker real (#173).",
       "review": "c7d4b42 · revisada; encargo en curso"
     },
     {
@@ -699,7 +699,7 @@
       ],
       "observed": "Protocolo y seguridad tienen base; no se ejecutó continuidad Mac–Windows ni operación PTY remota real.",
       "platform": "macOS arm64; sin segundo dispositivo",
-      "notes": "Sin cambios en #199..#220. Linux y el cliente remoto completo siguen N/V.",
+      "notes": "Sin cambios en #199..#220. Linux y el cliente remoto completo siguen N/V. R5/DEC-09: Linux pospuesto.",
       "review": "c7d4b42 · revisada; sin cambios"
     },
     {
@@ -804,7 +804,7 @@
       ],
       "observed": "Tres perfiles históricos (v3 Dokploy, v8 Dokploy y v8 Coolify) migran conservando todas las tablas y datos sin vista activa, con copia previa 0o600, rollback total ante fallo tardío, reapertura idempotente y restauración manual idéntica.",
       "platform": "macOS arm64",
-      "notes": "Parcial: exportación/importación completa entre equipos y restauración desde UI no existen; los borradores del editor (localStorage) y el texto sin enviar no se cubren; falta ensayo con copia de perfil real y perfiles v2. No se declara aceptación nativa.",
+      "notes": "Parcial: exportación/importación completa entre equipos y restauración desde UI no existen; los borradores del editor (localStorage) y el texto sin enviar no se cubren; falta ensayo con copia de perfil real y perfiles v2. No se declara aceptación nativa. R5: PR #285 abierta (#289); falta CI verde y recorrido nativo.",
       "review": "c7d4b42 · actualizada con #219"
     },
     {
@@ -838,7 +838,7 @@
       ],
       "observed": "Pipeline e instaladores existen; #218 midió binario release (12,9 MiB), dist sin chunk mock, arranque frío/caliente, heap, CPU en reposo y cierre limpio en Apple M4.",
       "platform": "macOS arm64; sin Windows/Linux",
-      "notes": "Parcial: Linux, GPU, firma/paquete real, actualización A→B, WKWebView/.app y actividad multi-hora siguen N/V. Cifras de un equipo, no promedios.",
+      "notes": "Parcial: Linux, GPU, firma/paquete real, actualización A→B, WKWebView/.app y actividad multi-hora siguen N/V. Cifras de un equipo, no promedios. R5/DEC-09: Linux pospuesto; compatibilidad arquitectónica conservada.",
       "review": "c7d4b42 · actualizada con #218"
     },
     {
@@ -1238,7 +1238,7 @@
       ],
       "observed": "La UI dice «release sin confirmar»; tag/release no se vinculan al SHA de forma visible.",
       "platform": "macOS arm64",
-      "notes": "Sin cambios en #199..#220. Merge/tag/release reales y la separación Larry/Publishing siguen pendientes (DEC-04).",
+      "notes": "Sin cambios en #199..#220. Merge/tag/release reales y la separación Larry/Publishing siguen pendientes (DEC-04). R5/DEC-04: consolidar sin rediseño ni ampliación.",
       "review": "c7d4b42 · revisada; sin cambios"
     },
     {
@@ -1616,7 +1616,7 @@
       ],
       "observed": "Medición real en equipo de uso: binario release 12,9 MiB, build 4,3–6,0 s, arranque frío/caliente, heap 3,7 MB, CPU en reposo 1,58% y cierre limpio sin procesos. La parte de render de terminal se midió en #213.",
       "platform": "macOS arm64",
-      "notes": "Parcial: Chromium headless, no WKWebView/.app; sin GPU, Windows/Linux, actividad multi-hora ni interacción con widgets del Desk; n=1 equipo. No se imponen umbrales nuevos.",
+      "notes": "Parcial: Chromium headless, no WKWebView/.app; sin GPU, Windows/Linux, actividad multi-hora ni interacción con widgets del Desk; n=1 equipo. No se imponen umbrales nuevos. R5: #283 integrada; falta recorrido nativo (#292).",
       "review": "c7d4b42 · actualizada con #218"
     },
     {
@@ -1632,7 +1632,7 @@
       ],
       "observed": "La matriz de instaladores y el updater existen; no se ejecutó instalación, firma, hash ni actualización A→B.",
       "platform": "macOS arm64; sin Windows/Linux",
-      "notes": "Sin cambios en #199..#220. Linux sigue pendiente de decisión (DEC-09); firma/integridad reales N/V.",
+      "notes": "Sin cambios en #199..#220. Linux sigue pendiente de decisión (DEC-09); firma/integridad reales N/V. R5/DEC-09: Linux pospuesto; instaladores Windows/macOS pendientes.",
       "review": "c7d4b42 · revisada; sin cambios"
     },
     {
@@ -1653,5 +1653,139 @@
       "notes": "Parcial: `DemoBackend`/`demo.ts` y las fixtures aisladas siguen en el árbol pendientes de decisión; la auditoría completa de retiradas con consumidores y datos preservados no está cerrada.",
       "review": "c7d4b42 · actualizada con #206 y #208"
     }
-  ]
+  ],
+  "revision_5": {
+    "date": "2026-12-17",
+    "base": {
+      "branch": "main",
+      "sha": "c0bb2da",
+      "merge_pr": 288
+    },
+    "issue": 291,
+    "note": "Registra decisiones de producto e integración. No cambia ninguna fila a verificado: una decisión acota el alcance, no aporta evidencia.",
+    "decisions": [
+      {
+        "id": "DEC-01",
+        "decision": "Mantener el motor de terminal actual; Kitty, Sixel y GPU no imprescindible pospuestos.",
+        "rows": [
+          "RF-16"
+        ],
+        "scope_status": "pospuesto"
+      },
+      {
+        "id": "DEC-04",
+        "decision": "Consolidar Publishing sin rediseño ni ampliación de alcance.",
+        "rows": [
+          "RF-19",
+          "LAR-10"
+        ],
+        "scope_status": "en alcance; staging bloqueado por credenciales"
+      },
+      {
+        "id": "DEC-08",
+        "decision": "Usar el Docker del sistema; sin motor propio.",
+        "rows": [
+          "RF-21"
+        ],
+        "scope_status": "en alcance; motor propio descartado"
+      },
+      {
+        "id": "DEC-09",
+        "decision": "Linux oficial pospuesto hasta estabilizar Windows y macOS; se conserva la compatibilidad arquitectónica.",
+        "rows": [
+          "RF-30",
+          "CA-11",
+          "RF-22"
+        ],
+        "scope_status": "Linux pospuesto"
+      }
+    ],
+    "blocked_external": {
+      "reason": "Faltan credenciales de staging de Coolify, Cloudflare y TypeSafe",
+      "rows": [
+        "RF-06",
+        "RF-14",
+        "RF-19",
+        "CA-06",
+        "CA-09"
+      ],
+      "issues": [
+        173,
+        174
+      ]
+    },
+    "open_decisions": [
+      "DEC-02",
+      "DEC-03",
+      "DEC-05",
+      "DEC-06",
+      "DEC-07",
+      "DEC-10"
+    ],
+    "integration": [
+      {
+        "pr": 282,
+        "rows": [
+          "RF-15"
+        ],
+        "state": "integrada",
+        "sha": "dd4fbfd"
+      },
+      {
+        "pr": 283,
+        "rows": [
+          "CA-10"
+        ],
+        "state": "integrada",
+        "sha": "d8b1074"
+      },
+      {
+        "pr": 284,
+        "rows": [
+          "RF-06"
+        ],
+        "state": "integrada",
+        "sha": "1319313"
+      },
+      {
+        "pr": 285,
+        "rows": [
+          "RF-28"
+        ],
+        "state": "abierta",
+        "issue": 289,
+        "note": "CI roja por mockJevStatus duplicado tras resolver conflicto con #284"
+      }
+    ],
+    "native_validation_issue": 292,
+    "local_tests_windows": {
+      "date": "2026-12-17",
+      "platform": "Windows 11",
+      "ts_full_pr285": {
+        "tests": 532,
+        "pass": 515,
+        "fail": 14,
+        "skipped": 3,
+        "concurrency": 1
+      },
+      "chromium_mounts": {
+        "failures_in_full_run": 12,
+        "cause": "qa_timeout_uncertain Target.setAutoAttach 16-62 ms",
+        "isolated_main_c0bb2da": "30/30",
+        "isolated_pr285": "30/30",
+        "classification": "intermitencia de tiempo bajo carga; no regresión"
+      },
+      "release_fixture": {
+        "failures": 2,
+        "cause": "firma global de git heredada por el fixture",
+        "fix_pr": 296,
+        "issue": 294,
+        "after_fix": "12/12"
+      },
+      "rust": {
+        "executed": false,
+        "reason": "Panda bloquea ejecutables nuevos generados por cargo en los worktrees; se acredita por CI"
+      }
+    }
+  }
 }

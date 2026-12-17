@@ -6,6 +6,41 @@
 **Alcance:** solo documentación de evidencia. No se modificó código de producto, no se compiló Rust y no se creó ni sustituyó ninguna `.app`. Se re-ejecutaron `pnpm install --frozen-lockfile`, `pnpm build` y `pnpm test`; los resultados Rust se citan de `docs/validacion-v41/` y de las 22 PRs integradas.
 **Revisión 3 (2026-12-13):** base actualizada a `c7d4b42` (PRs #199..#220 integradas con CI 3/3 verde). 30/30 RF tienen alguna evidencia; 0/78 filas alcanzan aceptación completa. Quedan cuatro encargos en curso: RF-23 Cuentas, UX-34 negro intenso, UX-39/RF-08 splits y RF-21 contenedores.
 
+**Revisión 5 (2026-12-17):** base `main @ c0bb2da` (#288). Registra las decisiones de producto DEC-01, DEC-04, DEC-08 y DEC-09 y el estado de integración. **Prevalece** sobre las revisiones anteriores donde las contradiga. No cambia ninguna fila a `verificado`: una decisión acota el alcance, no aporta evidencia. Seguimiento en #291.
+
+### R5. Decisiones de producto
+
+| Decisión | Contenido | Filas | Efecto en la matriz |
+|---|---|---|---|
+| DEC-01 | Se mantiene el motor de terminal actual. Kitty, Sixel y las mejoras de GPU no imprescindibles quedan **pospuestas**. | RF-16 | Sigue `parcial`. Kitty, Sixel y GPU salen del alcance actual como **pospuestos**, no como hechos. Lo que queda en alcance: SSH, Windows y WKWebView con el motor actual. |
+| DEC-04 | Publishing se consolida sin rediseño ni ampliación de alcance. | RF-19, LAR-10 | Siguen `parcial`. Solo cabe cerrar el flujo existente (tag o release ligado al SHA y confirmación real); no se abre un flujo Publishing nuevo. Staging real **bloqueado** por credenciales. |
+| DEC-08 | Se usa el Docker del sistema; no se desarrolla un motor propio. | RF-21 | Sigue `parcial`. La alternativa de motor propio queda descartada; falta la validación con el Docker del sistema real (#173). |
+| DEC-09 | El soporte oficial de Linux queda **pospuesto** hasta estabilizar Windows y macOS; se conserva la compatibilidad arquitectónica. | RF-30, CA-11, RF-22 | Siguen `parcial`. Linux deja de contar como carencia del alcance actual y se registra como **pospuesto**. Instaladores, firma y actualización A→B en Windows y macOS siguen pendientes. |
+
+**Validaciones externas bloqueadas:** las pruebas que necesitan credenciales de staging de Coolify, Cloudflare o TypeSafe (RF-06, RF-14, RF-19, CA-06, CA-09; issues #173 y #174) quedan **bloqueadas** hasta disponer de ellas. No se declaran aceptadas ni descartadas.
+
+**DEC-02, DEC-03, DEC-05, DEC-06, DEC-07 y DEC-10** siguen abiertas.
+
+### R5. Integración desde la revisión 4
+
+| PR | Filas relacionadas | Estado |
+|---|---|---|
+| #282 | RF-15 Quick Run | Integrada (`dd4fbfd`). Falta recorrido nativo (#292). |
+| #283 | CA-10 diffs grandes | Integrada (`d8b1074`). Falta recorrido nativo (#292). |
+| #284 | RF-06 asesor T2 | Integrada (`1319313`). Prueba con TypeSafe real **bloqueada** por credenciales. |
+| #286, #287, #288 | CA-01 (Browser QA en Windows), CA-10 (CPU en reposo), UX-39 (barra de sesión) | Integradas. |
+| #285 | RF-28 copias, exportación, importación y restauración | **Abierta** (issue #289): la CI falla por un `mockJevStatus` duplicado tras resolver el conflicto con #284. Falta recorrido nativo. |
+
+Los objetivos de rendimiento nativos y la aceptación en ventana nativa siguen sin medir; la validación de Windows y macOS se sigue en #292.
+
+### R5. Pruebas locales en Windows 11 (2026-12-17)
+
+- **Suite TS completa** en la rama de #285 (con `main` fusionado), `--test-concurrency=1` como la CI de Windows: 532 tests, 515 pasan, 14 fallan y 3 se omiten. Ninguno de los fallos es de RF-28:
+  - **12 montajes de Chromium** (`qa_timeout_uncertain: Target.setAutoAttach`, 16–62 ms tarde). Ejecutados aparte, los 8 archivos afectados pasan **30/30 tanto en `main` (`c0bb2da`) como en #285**. Es una intermitencia de tiempo bajo la carga de la suite completa, no una regresión. En la CI pasan.
+  - **2 de `release.test.ts`:** el fixture heredaba la firma global de git del desarrollador. Corregido en #296 (#294): 12/12.
+- **Suite Rust:** no ejecutable en este equipo. El antivirus (Panda) bloquea los ejecutables que cargo genera de nuevo (build scripts, binarios de test y release) en `…\filigranas-ide-worktrees\*\src-tauri\target\`. El mismo `build_script_build.exe` (mismo hash y tamaño) se ejecuta en el `target` antiguo de la carpeta principal. Los resultados Rust se acreditan por la CI.
+- **Hallazgos de la review de #285:** 1, 5 y 6 corregidos en la PR; el resto, en #293.
+
 **Revisión 4 (2026-12-16):** base `main @ b13467a` (#280) más las PR #281 (UX-35) y RF-15 de esta sesión. Las §4–§9 siguientes conservan el texto de la revisión 3; **esta sección prevalece** donde lo contradiga. Sigue sin haber filas `verificado`: ninguna prueba cubre a la vez ventana nativa, proveedor real, UI y N-V.
 
 ### 0. Cambios desde la revisión 3
