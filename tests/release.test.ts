@@ -14,7 +14,7 @@ test('versionado de CI sincroniza manifiestos sin modificar main y distingue can
     writeFileSync(join(dir, 'src-tauri/tauri.conf.json'), '{"version":"0.1.0","bundle":{}}');
     for (const file of ['Cargo.toml', 'Cargo.lock']) writeFileSync(join(dir, 'src-tauri', file), 'name = "filigranas"\nversion = "0.1.0"\n');
     execFileSync('git', ['init', '-q', dir]);
-    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '--allow-empty', '-qm', 'fixture'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'fixture'], { cwd: dir });
     for (const channel of ['development', 'stable']) {
       execFileSync(process.execPath, [join(scripts, 'prepare.mjs')], { cwd: dir, env: { ...process.env, CHANNEL: channel, GITHUB_RUN_NUMBER: '12', GITHUB_OUTPUT: '' } });
       const expected = channel === 'stable' ? '0.2.12' : '0.2.12-dev.0';
@@ -36,7 +36,7 @@ test('versionado de CI cambia Cargo con saltos CRLF (checkout de Windows) y fall
     writeFileSync(join(dir, 'src-tauri/tauri.conf.json'), '{"version":"0.1.0","bundle":{}}');
     for (const file of ['Cargo.toml', 'Cargo.lock']) writeFileSync(join(dir, 'src-tauri', file), '[package]\r\nname = "filigranas"\r\nversion = "0.1.0"\r\n');
     execFileSync('git', ['init', '-q', dir]);
-    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', 'commit', '--allow-empty', '-qm', 'fixture'], { cwd: dir });
+    execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.test', '-c', 'commit.gpgsign=false', 'commit', '--allow-empty', '-qm', 'fixture'], { cwd: dir });
     const run = () => execFileSync(process.execPath, [join(scripts, 'prepare.mjs')], { cwd: dir, stdio: 'pipe', env: { ...process.env, CHANNEL: 'development', GITHUB_RUN_NUMBER: '23', GITHUB_OUTPUT: '' } });
     run();
     for (const file of ['Cargo.toml', 'Cargo.lock']) assert.ok(readFileSync(join(dir, 'src-tauri', file), 'utf8').includes('version = "0.2.23-dev.0"\r\n'));
