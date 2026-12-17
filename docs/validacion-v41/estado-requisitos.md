@@ -17,7 +17,7 @@
 | DEC-08 | Se usa el Docker del sistema; no se desarrolla un motor propio. | RF-21 | Sigue `parcial`. **Decisión parcial:** solo resuelve la parte de Docker (Docker del sistema; motor propio descartado). Sandboxes, Tailscale/SSH/Remote y simuladores (resto de DEC-08) **siguen abiertos**. Falta la validación con el Docker del sistema real (#173). |
 | DEC-09 | El soporte oficial de Linux queda **pospuesto** hasta estabilizar Windows y macOS; se conserva la compatibilidad arquitectónica. | RF-30, CA-11, RF-22 | Siguen `parcial`. Linux deja de contar como carencia del alcance actual y se registra como **pospuesto**. Instaladores, firma y actualización A→B en Windows y macOS siguen pendientes. |
 
-**Validaciones externas bloqueadas:** las pruebas que necesitan credenciales de staging de Coolify, Cloudflare o TypeSafe (RF-20 Infraestructura, RF-23 Conexiones, RF-06, RF-19, CA-06 y CA-09; issues #173 y #174) quedan **bloqueadas** hasta disponer de ellas. No se declaran aceptadas ni descartadas.
+**Validaciones externas bloqueadas:** las pruebas que necesitan credenciales de staging de Coolify, Cloudflare o TypeSafe (RF-20 Infraestructura, RF-23 Conexiones, RF-05 y RF-06 —T2 con TypeSafe—, RF-19, CA-06 y CA-09; issues #173 y #174) quedan **bloqueadas** hasta disponer de ellas. No se declaran aceptadas ni descartadas.
 
 **DEC-02, DEC-03, DEC-05, DEC-06, DEC-07 y DEC-10** siguen abiertas, igual que la parte de DEC-08 que no es Docker. En el JSON, las notas «R5» de cada fila prevalecen sobre el texto anterior de esa misma nota.
 
@@ -29,15 +29,17 @@
 | #283 | CA-10 diffs grandes | Integrada (`d8b1074`). Falta recorrido nativo (#292). |
 | #284 | RF-06 asesor T2 | Integrada (`1319313`). Prueba con TypeSafe real **bloqueada** por credenciales. |
 | #286, #287, #288 | CA-01 (Browser QA en Windows), CA-10 (CPU en reposo), UX-39 (barra de sesión) | Integradas. |
-| #285 | RF-28 copias, exportación, importación y restauración | **Abierta** (issue #289). El `mockJevStatus` duplicado que rompía la CI está corregido en f1fc25c: CI de Windows en verde; la de macOS está pendiente de relanzar porque no se asignó runner. Hallazgos de la review: 1, 5 y 6 corregidos; el resto, en #293. Falta recorrido nativo. |
+| #285 | RF-28 copias, exportación, importación y restauración | **Abierta** (issue #289). El `mockJevStatus` duplicado que rompía la CI está corregido en f1fc25c: CI de Windows en verde; la de macOS se relanzó porque no se asignó runner. Hallazgos de la review: 1, 5 y 6 corregidos; el resto, en #293. Falta recorrido nativo. |
+
+**Totales vigentes por filas** (los de §1 y §3 no se actualizaron cuando RF-15 y UX-35 subieron en la R4): 0 `verificado`, **26 `implementado`, 50 `parcial`** y 2 `no-verificado` (RF 8/22, UX 7/6/1). La aceptación completa sigue en 0/78.
 
 Los objetivos de rendimiento nativos y la aceptación en ventana nativa siguen sin medir; la validación de Windows y macOS se sigue en #292.
 
 ### R5. Pruebas locales en Windows 11 (2026-12-17)
 
 - **Suite TS completa** en la rama de #285 (con `main` fusionado), `--test-concurrency=1` como la CI de Windows: 532 tests, 515 pasan, 14 fallan y 3 se omiten. Ninguno de los fallos es de RF-28:
-  - **12 montajes de Chromium** (`qa_timeout_uncertain: Target.setAutoAttach`, 16–62 ms tarde). Ejecutados aparte, los 8 archivos afectados pasan **30/30 tanto en `main` (`c0bb2da`) como en #285**. La suite completa sobre `main` (`c0bb2da`) da 529 tests, 520 pasan, 5 fallan y 4 se omiten: 3 montajes de Chromium (con un conjunto distinto) y los 2 de `release.test.ts`. Son **intermitencias preexistentes** de los arneses bajo carga, no regresiones (#298). En la CI de #296 también apareció una (1/529).
-  - **2 de `release.test.ts`:** el fixture heredaba la firma global de git del desarrollador. Corregido en #296 (#294): 12/12.
+  - **12 montajes de Chromium** (`qa_timeout_uncertain: Target.setAutoAttach`, 16–62 ms tarde). Ejecutados aparte, los 8 archivos afectados pasan **30/30 tanto en `main` (`c0bb2da`) como en #285**. La suite completa sobre `main` (`c0bb2da`) da 529 tests, 520 pasan, 5 fallan y 4 se omiten: 3 montajes de Chromium (con un conjunto distinto) y los 2 de `release.test.ts`. Los de Chromium son **intermitencias preexistentes** de los arneses bajo carga, no regresiones (#298); los 2 de `release.test.ts` son deterministas y se deben a la firma global (#294). En la CI de #296 apareció una de Chromium (1/529, job 154222518005).
+  - **2 de `release.test.ts`:** el fixture heredaba la firma global de git del desarrollador. Corrección en #296 (abierta, #294): 12/12 en local.
 - **Suite Rust:** no ejecutable en este equipo. El antivirus (Panda) bloquea los ejecutables que cargo genera de nuevo (build scripts, binarios de test y release) en `…\filigranas-ide-worktrees\*\src-tauri\target\`. El mismo `build_script_build.exe` (mismo hash y tamaño) se ejecuta en el `target` antiguo de la carpeta principal. Los resultados Rust se acreditan por la CI.
 - **Hallazgos de la review de #285:** 1, 5 y 6 corregidos en la PR; el resto, en #293.
 

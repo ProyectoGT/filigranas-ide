@@ -247,15 +247,15 @@
       "RF": {
         "total": 30,
         "verificado": 0,
-        "implementado": 7,
-        "parcial": 23,
+        "implementado": 8,
+        "parcial": 22,
         "no-verificado": 0
       },
       "UX": {
         "total": 14,
         "verificado": 0,
-        "implementado": 6,
-        "parcial": 7,
+        "implementado": 7,
+        "parcial": 6,
         "no-verificado": 1
       },
       "LAR": {
@@ -282,8 +282,8 @@
     },
     "totals": {
       "verificado": 0,
-      "implementado": 24,
-      "parcial": 52,
+      "implementado": 26,
+      "parcial": 50,
       "no-verificado": 2
     },
     "presence_note": "`implementado` + `parcial` solo indican presencia de implementación o evidencia local; no son cobertura de implementación, no ponderan y no miden desarrollo completado. La aceptación se cuenta solo con la matriz completa acreditada (nativa, proveedor real, UI y N-V).",
@@ -307,7 +307,8 @@
       "UX-39/RF-08 splits",
       "RF-21 contenedores"
     ],
-    "evidence_coverage_note": "Cobertura de evidencia: 30/30 RF y 76/78 filas tienen alguna implementación o evidencia automatizada; 24/78 están implementadas y 52/78 parciales. Es presencia/cobertura, no aceptación ni porcentaje de desarrollo."
+    "evidence_coverage_note": "Cobertura de evidencia: 30/30 RF y 76/78 filas tienen alguna implementación o evidencia automatizada; 24/78 están implementadas y 52/78 parciales. Es presencia/cobertura, no aceptación ni porcentaje de desarrollo.",
+    "totals_note": "Recalculado desde las filas en la R5 (RF-15 y UX-35 subieron en la R4 sin actualizar los totales)."
   },
   "rows": [
     {
@@ -397,7 +398,7 @@
       ],
       "observed": "Jev conserva gates, fijaciones y presupuesto; #199 refuerza la contabilidad T2 y el retorno a T0/T1.",
       "platform": "macOS arm64; contrato Rust",
-      "notes": "Falta certificación operativa con un encargo real que demuestre T0/T1/T2, intervención y relevo. No se declara aceptado.",
+      "notes": "Falta certificación operativa con un encargo real que demuestre T0/T1/T2, intervención y relevo. No se declara aceptado. R5 (prevalece): la certificación T2 depende de TypeSafe real, bloqueada por credenciales (#174).",
       "review": "c7d4b42 · actualizada con #199"
     },
     {
@@ -578,7 +579,7 @@
       ],
       "observed": "Quick Run en cabecera inicia, detiene y reinicia solo servicios propios por `run`, relee el estado real, distingue desconocido/parcial, permite alta mínima y abre preview en el Browser. La cabecera mide 48 pt en 6 anchos.",
       "platform": "macOS arm64",
-      "notes": "Parcial: faltan detección automática de comandos y puertos, comprobación de que el puerto responde, recarga en caliente y envío de errores al chat. El servicio solo guarda el puerto, así que la preview es la URL raíz. Prueba en Chromium, no ventana nativa. R5 (prevalece): #282 integrada; falta recorrido nativo (#292).",
+      "notes": "Parcial: faltan detección automática de comandos y puertos, comprobación de que el puerto responde, recarga en caliente y envío de errores al chat. El servicio solo guarda el puerto, así que la preview es la URL raíz. Prueba en Chromium, no ventana nativa. R5 (prevalece): #282 integrada; la frase inicial «Parcial: faltan detección…» queda superada; solo faltan recarga en caliente propia y recorrido nativo (#292).",
       "review": "c7d4b42 · actualizada con #202 y #207",
       "limit": "Sin recarga en caliente propia (depende del servidor del proyecto) ni recorrido en ventana nativa."
     },
@@ -716,7 +717,7 @@
       ],
       "observed": "La UI centraliza parte de las conexiones; login, caducidad, desconexión y reconexión reales no se ejecutaron.",
       "platform": "macOS arm64",
-      "notes": "La revisión de Cuentas/Conexiones está en curso en su worktree; no se duplica. No se declara aceptada. R5 (prevalece): validación con proveedores reales bloqueada por credenciales (#173, #174).",
+      "notes": "La revisión de Cuentas/Conexiones está en curso en su worktree; no se duplica. No se declara aceptada. R5 (prevalece): validación con proveedores reales bloqueada por credenciales (#173).",
       "review": "c7d4b42 · revisada; encargo en curso"
     },
     {
@@ -1547,7 +1548,7 @@
       ],
       "observed": "Presupuesto T2 acumulado, degradación y consentimiento están probados; un turno real de OpenCode confirmó modelo/variante; el banco de contexto mide 51% de reducción estimada. No hay banco de encargos reales con tokens observados.",
       "platform": "macOS arm64",
-      "notes": "Parcial: no se afirma ahorro facturado. T0/T1/T2 con encargos reales y comparación de tokens observados siguen pendientes; DEC-07 abierta.",
+      "notes": "Parcial: no se afirma ahorro facturado. T0/T1/T2 con encargos reales y comparación de tokens observados siguen pendientes; DEC-07 abierta. R5 (prevalece): T2 con TypeSafe real bloqueado por credenciales (#174).",
       "review": "c7d4b42 · actualizada con #199, #205 y #215"
     },
     {
@@ -1616,7 +1617,7 @@
       ],
       "observed": "Medición real en equipo de uso: binario release 12,9 MiB, build 4,3–6,0 s, arranque frío/caliente, heap 3,7 MB, CPU en reposo 1,58% y cierre limpio sin procesos. La parte de render de terminal se midió en #213.",
       "platform": "macOS arm64",
-      "notes": "Parcial: Chromium headless, no WKWebView/.app; sin GPU, Windows/Linux, actividad multi-hora ni interacción con widgets del Desk; n=1 equipo. No se imponen umbrales nuevos. R5 (prevalece): #283 integrada; falta recorrido nativo (#292).",
+      "notes": "Parcial: Chromium headless, no WKWebView/.app; sin GPU, Windows/Linux, actividad multi-hora ni interacción con widgets del Desk; n=1 equipo. No se imponen umbrales nuevos. R5 (prevalece): #283 (diffs grandes) y #287 (CPU en reposo) integradas; falta medición nativa (#292).",
       "review": "c7d4b42 · actualizada con #218"
     },
     {
@@ -1705,6 +1706,7 @@
       "rows": [
         "RF-20",
         "RF-23",
+        "RF-05",
         "RF-06",
         "RF-19",
         "CA-06",
@@ -1796,18 +1798,10 @@
       },
       "chromium_mounts": {
         "failures_in_full_run": 12,
-        "cause": "qa_timeout_uncertain Target.setAutoAttach 16-62 ms",
+        "cause": "qa_timeout_uncertain, qa_navigation_timeout e importación dinámica de Vite fallida (#298)",
         "isolated_main_c0bb2da": "30/30",
         "isolated_pr285": "30/30",
         "classification": "intermitencia preexistente de los arneses bajo carga; no regresión",
-        "full_run_main_c0bb2da": {
-          "tests": 529,
-          "pass": 520,
-          "fail": 5,
-          "skipped": 4,
-          "chromium_fail": 3,
-          "release_fail": 2
-        },
         "issue": 298
       },
       "release_fixture": {
@@ -1815,11 +1809,20 @@
         "cause": "firma global de git heredada por el fixture",
         "fix_pr": 296,
         "issue": 294,
-        "after_fix": "12/12"
+        "after_fix": "12/12",
+        "fix_pr_state": "abierta"
       },
       "rust": {
         "executed": false,
         "reason": "Panda bloquea ejecutables nuevos generados por cargo en los worktrees; se acredita por CI"
+      },
+      "ts_full_main_c0bb2da": {
+        "tests": 529,
+        "pass": 520,
+        "fail": 5,
+        "skipped": 4,
+        "chromium_fail": 3,
+        "release_fail": 2
       }
     },
     "precedence": "revision_5 y las notas 'R5' de cada fila prevalecen sobre el texto anterior de esa misma nota y sobre las secciones de revisiones previas"
