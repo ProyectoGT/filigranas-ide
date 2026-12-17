@@ -1,12 +1,16 @@
 <!--
-Título: <tipo>(<alcance>): <descripción en imperativo, minúscula, sin punto>
+Título: <tipo>(<alcance>): <descripción en imperativo, minúscula, sin punto> (#<issue>)
 Tipos: feat, fix, refactor, docs, test, build o chore.
 Escribe en español. No incluyas secretos, rutas personales ni datos de clientes.
 -->
 
+## Issue
+
+<!-- Closes #n solo si se cumplen todos los criterios de aceptación; si queda alguna validación, Refs #n. -->
+
 ## Qué cambia y por qué
 
-<!-- El problema o el objetivo, y la solución en dos o tres frases. -->
+<!-- El objetivo y la justificación técnica: por qué esta solución y no otra, en dos o tres frases. -->
 
 ## Cambios principales
 
@@ -42,10 +46,15 @@ Escribe en español. No incluyas secretos, rutas personales ni datos de clientes
 
 <!-- Qué se comprobó a mano y con qué resultado. -->
 
-## Riesgos y pendientes
+## Riesgos y posibles regresiones
 
-<!-- Qué puede fallar, qué queda fuera y cómo deshacerlo si hace falta. -->
+<!-- Qué puede fallar y cómo deshacerlo si hace falta. -->
 
-## Relacionado
+## Validaciones pendientes
 
-<!-- Issues, PR o decisiones (por ejemplo, Closes #123). -->
+<!-- Lo que no se ha comprobado todavía (ventana nativa, macOS, credenciales externas). Si hay algo, usa Refs y no Closes. -->
+
+## Code review
+
+<!-- Quién revisó (persona, Copilot o agente y modelo en un contexto limpio) y enlace a sus hallazgos.
+Una CI verde no sustituye la review. No se integra sin review independiente ni sin autorización del usuario. -->

@@ -6,16 +6,76 @@
 - Usa una sola instalación de Filigranas en macOS. Para verificar cambios, usa las pruebas, el navegador o el modo de desarrollo desde el repositorio. Crear otra aplicación `.app` o reemplazar la instalada requiere autorización expresa del usuario.
 - Usa `pnpm install --frozen-lockfile` y `pnpm build` desde la raíz del repositorio.
 
-## Trabajo en paralelo entre sesiones
+## Filosofía: mantenimiento y mejora continua
 
-- La carpeta principal `filigranas-ide` es del usuario: está en la rama de integración (`main`) y ahí ejecuta `pnpm app`. Ninguna sesión cambia de rama ni edita archivos en ella.
-- Cada sesión trabaja en su propio worktree, creado desde la rama de integración:
-  `git fetch && git worktree add ../filigranas-ide-worktrees/<tema> -b sesion/<tema> origin/main`, y después `pnpm install --frozen-lockfile` dentro del worktree.
-- Para entregar: `git fetch && git rebase origin/main`, push de la rama `sesion/<tema>` y PR contra `main`; se integra cuando la CI esté en verde.
-- Al terminar, desde la carpeta principal: `git worktree remove ../filigranas-ide-worktrees/<tema>` y `git branch -D sesion/<tema>`.
+Filigranas está en mantenimiento: se perfecciona la aplicación que existe en lugar de reinventarla.
 
-## Commits del repositorio
+- Estabilidad antes que funcionalidades nuevas; refinamiento antes que rediseño; simplificación antes que complejidad.
+- Se trabaja sobre necesidades reales con evidencias, no sobre ideas especulativas ni suposiciones.
+- La experiencia de usuario pesa más que una métrica técnica aislada.
+- Los cambios son incrementales y preservan lo que ya funciona.
+- Decide el usuario; los agentes ejecutan.
+- No se abren bloques funcionales nuevos, rediseños ni arquitecturas nuevas sin una necesidad demostrada y una issue aprobada por el usuario.
+- No se amplía el alcance por iniciativa propia: lo que aparezca fuera de alcance se registra como issue nueva.
 
-- Cuando el usuario pida crear commits, el propio agente revisa el diff, agrupa los cambios, redacta los mensajes y crea los commits locales, con los hooks activos. No depende de ninguna herramienta externa como GitHub Copilot. Si se está en la rama principal, crea antes una rama.
-- Separa los cambios independientes por tipo y unidad funcional (`feat`, `fix`, `refactor`, `docs`, `test`, `build` o `chore`) siguiendo la [referencia de Larry](src-tauri/resources/skills/github-flow/references/larry.md). Mantén juntos los cambios inseparables y omite siempre `Co-authored-by`.
-- Comprueba después los commits nuevos, las rutas de cada uno y el estado del árbol de trabajo. Publicar requiere autorización aparte.
+## Flujo obligatorio
+
+**Issue → rama/worktree → implementación → pruebas → PR → code review independiente → correcciones → aprobación del usuario → merge → cierre de la issue → limpieza.**
+
+Ninguna tarea empieza sin issue y ninguna PR se integra sin code review independiente y sin autorización del usuario.
+
+### 1. Issues: fuente de verdad del trabajo
+
+- Antes de empezar, busca una issue que cubra el trabajo (`gh issue list --search`). Reutilízala o actualízala y crea una nueva solo si no existe.
+- Una issue por unidad de trabajo coherente, no por commit. Usa las [plantillas](.github/ISSUE_TEMPLATE): contexto, objetivo, alcance, criterios de aceptación, dependencias y evidencias de validación.
+- Etiquetas: un tipo (`bug`, `enhancement`, `documentation`, `proceso`) y una prioridad justificada en el cuerpo:
+  - `P0`: bloquea el uso diario o arriesga datos.
+  - `P1`: necesario para la versión estable.
+  - `P2`: mejora incremental.
+- Añade si corresponde un estado: `validación pendiente`, `bloqueado` (credenciales, acceso o decisión) o `pospuesto` (decisión de producto).
+- El agente crea, actualiza, vincula y cierra sus issues. Registra las evidencias como comentarios: comandos, resultados, enlaces a la CI y capturas.
+- Una issue se cierra solo cuando se cumplen **todos** sus criterios con evidencia. Lo pospuesto o bloqueado queda abierto con su etiqueta; no se marca como hecho.
+
+### 2. Ramas, worktrees y commits
+
+- La carpeta principal `filigranas-ide` es del usuario: está en `main` y ahí ejecuta `pnpm app`. Ninguna sesión cambia de rama ni edita archivos en ella.
+- Cada issue se trabaja en su propio worktree, creado desde `main`:
+  `git fetch && git worktree add ../filigranas-ide-worktrees/filigranas-<n>-<tema> -b <tipo>/<n>-<tema> origin/main`, y después `pnpm install --frozen-lockfile` dentro del worktree.
+  Ejemplo para la issue #310: rama `fix/310-quick-run-startup`, worktree `filigranas-310-quick-run`.
+- Las ramas existentes (`sesion/<tema>`) no se renombran.
+- Commits: el propio agente revisa el diff, agrupa los cambios y crea commits locales firmados, con los hooks activos. No depende de herramientas externas como GitHub Copilot.
+  - Separa los cambios independientes por tipo y unidad funcional (`feat`, `fix`, `refactor`, `docs`, `test`, `build` o `chore`), siguiendo la [referencia de Larry](src-tauri/resources/skills/github-flow/references/larry.md).
+  - Mantén juntos los cambios inseparables y omite siempre `Co-authored-by`.
+  - Añade el número de la issue al final del mensaje: `fix(quick-run): handle missing command (#310)`.
+- Los cambios son pequeños, trazables y reversibles. Comprueba después los commits nuevos, las rutas de cada uno y el estado del árbol de trabajo.
+
+### 3. Pruebas antes de la PR
+
+- `pnpm build`, `pnpm test`, `cargo test --locked --manifest-path src-tauri/Cargo.toml` y `cargo clippy --locked --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings`, según la zona tocada.
+- Un fallo se clasifica como regresión o como preexistente comparándolo con `main`. Nunca se borra ni se desactiva un test para conseguir una CI verde.
+
+### 4. Pull Request
+
+- Rama al día con `origin/main` (`git rebase origin/main` si no estaba publicada; `git merge origin/main` si ya lo estaba). Haz el push de la rama y abre la PR contra `main` con la [plantilla](.github/pull_request_template.md).
+- La PR incluye la issue, el objetivo, la justificación técnica, las pruebas con sus resultados, los riesgos, las validaciones pendientes y capturas si hay cambios visuales.
+- `Closes #n` solo si la PR cumple todos los criterios de aceptación. Si queda alguna validación (nativa, macOS, credenciales), usa `Refs #n` y la issue sigue abierta.
+
+### 5. Code review independiente
+
+- El implementador nunca es el único que valida su trabajo, y una CI verde no equivale a una review aprobada.
+- Pídela con lo que haya disponible: la review de Copilot en GitHub, otro agente o sesión que no haya escrito el código (por ejemplo, `/code-review` de Claude Code o Codex en un contexto limpio) o una persona.
+- El revisor analiza el diff real con su contexto: criterios de aceptación, corrección, seguridad, rendimiento, regresiones y cobertura de pruebas.
+- Los hallazgos quedan registrados en la PR (`gh pr review --comment` o un comentario) firmados con el revisor real (agente, modelo y alcance revisado). Nunca se simula una review ni una aprobación.
+- Los hallazgos bloqueantes se corrigen antes de integrar y su respuesta queda en la PR. Si después de la review hay cambios sustanciales, se pide otra.
+- Si no se puede conseguir una review independiente, la PR queda abierta y se informa del bloqueo.
+
+### 6. Integración y limpieza
+
+- **Ninguna PR se fusiona ni ninguna release se publica sin autorización expresa del usuario.** Antes de pedirla, comprueba la CI, la review y los criterios de aceptación.
+- Tras el merge, verifica que la issue se cerró (o ciérrala con la evidencia) solo si no quedan criterios pendientes.
+- Limpia desde la carpeta principal, después de comprobar que la rama está integrada y sin trabajo pendiente: `git worktree remove ../filigranas-ide-worktrees/<worktree>` y `git branch -D <rama>`.
+- Las reglas de protección y los permisos del repositorio solo los cambia el usuario.
+
+### 7. Continuidad entre sesiones
+
+- Al cerrar la sesión, deja en cada issue abierta un comentario con el estado, lo pendiente y el siguiente paso exacto. La siguiente sesión empieza por `gh issue list` y `gh pr list`.
