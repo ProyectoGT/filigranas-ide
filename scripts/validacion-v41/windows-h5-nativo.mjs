@@ -1,23 +1,27 @@
 // Recorrido H5 sin proveedores en una ventana WebView2 de ensayo.
 // El binario debe usar el identificador com.filigranas.ide.h5ensayo y devUrl
-// http://127.0.0.1:14584/__h5 y un perfil relativo h5-qa-profile nuevo. Consulte docs/validacion-v41/persistencia.md.
+// http://127.0.0.1:14584/__h5 (14585 para Browser QA) y un perfil relativo h5-qa-profile nuevo.
+// Consulte docs/validacion-v41/persistencia.md.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { appendFile, copyFile, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { promisify } from 'node:util';
 import { createServer } from 'vite';
 import { measureVsCode } from './windows-t53-vscode.mjs';
+import { makeQaFixture } from './windows-h5-qa-fixture.mjs';
 
 const binary = process.argv[2] && resolve(process.argv[2]);
 assert.ok(process.platform === 'win32' && binary, 'Indica el binario nativo de ensayo para Windows');
 // Tauri incrusta esta configuración al compilar. Cargo puede sobrescribir
 // target/debug/filigranas.exe con el binario normal al ejecutar otras pruebas.
 const executable = await readFile(binary);
-for (const marker of ['com.filigranas.ide.h5ensayo', 'h5-qa-profile', 'http://127.0.0.1:14584/__h5']) {
+const browserQaEnabled = process.env.FILIGRANAS_H5_BROWSER_QA === '1';
+const port = browserQaEnabled ? 14585 : 14584;
+for (const marker of ['com.filigranas.ide.h5ensayo', 'h5-qa-profile', `http://127.0.0.1:${port}/__h5`]) {
   assert.ok(executable.includes(marker), 'Binario rechazado antes de iniciar: falta la configuración de ensayo ' + marker);
 }
 const historicalProfile = process.argv[3] && resolve(process.argv[3]);
@@ -31,6 +35,8 @@ const acceptV1 = process.env.FILIGRANAS_H5_V1 === '1';
 const terminalPython = process.env.FILIGRANAS_H5_TERMINAL_PYTHON;
 assert.ok(!terminalPython || (!soakSeconds && !vscode && !acceptV1), 'RF-16 se ejecuta en una tanda funcional independiente');
 const terminalChecks = [];
+assert.ok(!browserQaEnabled || (!soakSeconds && !historicalProfile && !vscode && !acceptV1 && !terminalPython),
+  'Browser QA usa un perfil nuevo y una tanda independiente');
 const soakModel = process.env.FILIGRANAS_H5_SOAK_LOCAL_MODEL;
 assert.ok(!soakModel || (soakSeconds > 0 && soakModel === 'h5local/qwen-t50'), 'T50 requiere el modelo local y una duración positiva');
 assert.ok(!acceptV1 || (!soakSeconds && !vscode), 'V1 se ejecuta en una tanda funcional independiente');
@@ -99,12 +105,13 @@ const streams = ['', ''];
 let benchmark;
 let t53;
 let terminal;
+let browserQa;
 const progress = label => fetch('/__h5_progress', { method: 'POST', body: label });
 await progress('cliente de prueba cargado');
 function check(name, ok) { checks.push({ name, ok }); if (!ok) throw Error(name); }
 try {
   check('identificador de ensayo', await getIdentifier() === 'com.filigranas.ide.h5ensayo');
-  const { root, stage, appData, projectCount, soakSeconds, soakModel, t53Enabled, acceptV1, terminalCommand } = await fetch('/__h5_setup').then(r => r.json());
+  const { root, stage, appData, projectCount, soakSeconds, soakModel, t53Enabled, acceptV1, terminalCommand, browserQaOrigin } = await fetch('/__h5_setup').then(r => r.json());
   check('ruta de perfil aislada', (await normalize(await appDataDir())).toLowerCase() === (await normalize(appData)).toLowerCase());
   const workspace = stage === 'primera' ? await api.setRoot(root) : await api.workspace();
   const projects = workspace.projects;
@@ -276,6 +283,10 @@ try {
     await progress('T53: salida del terminal verificada');
     t53.memory = await fetch('/__h5_memory').then(response => response.json());
   }
+  if (stage === 'reinicio' && browserQaOrigin) {
+    const { verifyBrowserQa } = await import('/scripts/validacion-v41/windows-h5-browser-qa.mjs');
+    browserQa = await verifyBrowserQa(b.path, browserQaOrigin, progress, check);
+  }
   if (stage === 'reinicio' && soakSeconds > 0) {
     await progress('preparando 100 sesiones históricas y 10 chats abiertos');
     for (const project of projects) {
@@ -337,18 +348,19 @@ try {
   }
 } catch (error) { checks.push({ name: 'ejecución', ok: false, error: String(error) }); }
 finally { await Promise.allSettled(ids.map(id => pty.close(id))); }
-await fetch('/__h5_result', { method: 'POST', body: JSON.stringify({ checks, benchmark, t53, terminal }) });
+await fetch('/__h5_result', { method: 'POST', body: JSON.stringify({ checks, benchmark, t53, terminal, browserQa }) });
 await getCurrentWindow().close();
 `;
 
+let qaFixture;
 const server = await createServer({
-  server: { host: '127.0.0.1', port: 14584, strictPort: true, hmr: false, ws: false, watch: null },
+  server: { host: '127.0.0.1', port, strictPort: true, hmr: false, ws: false, watch: null },
   plugins: [{
     name: 'filigranas-h5',
     configureServer(vite) {
       vite.middlewares.use('/__h5_setup', (_req, res) => {
         res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify({ root, stage, appData, projectCount: projectsToCreate.length, soakSeconds, soakModel, t53Enabled: Boolean(vscode), acceptV1, terminalCommand }));
+        res.end(JSON.stringify({ root, stage, appData, projectCount: projectsToCreate.length, soakSeconds, soakModel, t53Enabled: Boolean(vscode), acceptV1, terminalCommand, browserQaOrigin: qaFixture?.origin }));
       });
       if (terminalCommand) {
         vite.middlewares.use('/__h5_conpty', async (_req, res) => {
@@ -479,8 +491,9 @@ function survivingProcesses(observed) {
   `, { FILIGRANAS_SOAK_OBSERVED: JSON.stringify([...observed.values()]) });
 }
 
-await server.listen();
 try {
+  if (browserQaEnabled) qaFixture = await makeQaFixture();
+  await server.listen();
   for (const phase of ['primera', 'reinicio']) {
     stage = phase;
     report = undefined;
@@ -540,7 +553,7 @@ try {
       await pendingSample;
       assert.deepEqual(outcome, { code: 0, signal: null }, 'Salida del binario y resultado recibido: ' + JSON.stringify(report));
       const expectedChecks = (phase === 'reinicio' && soakSeconds > 0 ? 16 : 15)
-        + (acceptV1 ? (phase === 'primera' ? 11 : 7) : 0) + (terminalPython ? 6 : 0);
+        + (acceptV1 ? (phase === 'primera' ? 11 : 7) : 0) + (terminalPython ? 6 : 0) + (qaFixture && phase === 'reinicio' ? 9 : 0);
       assert.ok(report?.checks.length === expectedChecks && report.checks.every(check => check.ok), JSON.stringify(report));
       console.log(JSON.stringify({ phase, checks: report.checks }));
       if (acceptV1) v1Checks.push({ phase, checks: report.checks });
@@ -563,6 +576,37 @@ try {
         assert.deepEqual(await survivingProcesses(observed), [], 'Quedaron procesos WebView2 del ensayo');
         t53Runs.push({ phase, ...report.t53 });
         console.log(JSON.stringify({ filigranasT53: t53Runs.at(-1) }));
+      }
+      if (qaFixture && phase === 'reinicio') {
+        assert.deepEqual(qaFixture.observations.cookieChecks, [true, false], 'Cada ejecución tiene cookies aisladas');
+        assert.equal(qaFixture.observations.blockedOriginHits, 0, 'Se intentó alcanzar el origen restringido');
+        const { success, restricted, lease, resumed } = report.browserQa;
+        for (const id of [success.outcome.runId, restricted.runId, lease.runId, resumed.runId]) {
+          assert.match(id, /^[a-f0-9-]+$/);
+          await assert.rejects(stat(join(appData, 'qa-evidence', id, 'profile')), { code: 'ENOENT' },
+            'El perfil temporal de Chromium debe desaparecer al cerrar el ensayo');
+        }
+        assert.match(success.capture.sha256, /^[a-f0-9]{64}$/);
+        assert.equal(success.capture.artifact, success.capture.sha256 + '.png');
+        const artifact = join(appData, 'qa-evidence', success.outcome.runId, success.capture.artifact);
+        const png = await readFile(artifact);
+        assert.equal(png.subarray(1, 4).toString(), 'PNG');
+        assert.equal(createHash('sha256').update(png).digest('hex'), success.capture.sha256);
+        const evidence = join(folder, 'browser-qa-webview2.json');
+        await writeFile(evidence, JSON.stringify({
+          source: {
+            commit: execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8', windowsHide: true }).trim(),
+            dirty: Boolean(execFileSync('git', ['status', '--porcelain'], { encoding: 'utf8', windowsHide: true }).trim()),
+            binarySha256: createHash('sha256').update(executable).digest('hex'),
+            scripts: Object.fromEntries(await Promise.all(
+              ['windows-h5-nativo.mjs', 'windows-h5-browser-qa.mjs', 'windows-h5-qa-fixture.mjs'].map(async name => [
+                name, createHash('sha256').update(await readFile(new URL(name, import.meta.url))).digest('hex'),
+              ]),
+            )),
+          },
+          runs: report.browserQa, requests: qaFixture.observations, artifact,
+        }, null, 2) + '\n');
+        console.log(JSON.stringify({ browserQaEvidence: evidence }));
       }
       if (report.benchmark) {
         assert.ok(samples.length > 0, 'No se pudo muestrear el proceso nativo');
@@ -645,5 +689,6 @@ try {
   }
   console.log(JSON.stringify({ evidence: folder, profile: appData, historicalProfile: Boolean(historicalProfile) }));
 } finally {
+  qaFixture?.close();
   await server.close();
 }

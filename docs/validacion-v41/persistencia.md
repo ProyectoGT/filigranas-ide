@@ -112,6 +112,22 @@ Para repetir con datos históricos, materializar el SQL sintético de la fixture
 
 La batería ordinaria de Rust de la rama de ensayo dio 974 pruebas correctas y 0 fallos. Se omitieron 30 pruebas optativas, incluidas las que necesitan red o preparación externa. Las 24 comprobaciones dirigidas de editor, cierre y respaldo de la rama consolidada también pasaron.
 
+### Browser QA en Windows
+
+El 17 de diciembre de 2026 pasaron 15 comprobaciones en el primer arranque y 24 tras reiniciar WebView2, nueve de ellas propias de Browser QA. El recorrido usa el IPC de Filigranas, Node 26 y un Chromium instalado con un perfil temporal por ejecución. Dos servidores sintéticos escuchan solo en loopback.
+
+La prueba confirmó que el puerto debe estar registrado como servicio del proyecto. Verificó concesiones de un solo uso, una captura PNG con SHA-256, errores de consola y HTTP, cookies aisladas y el bloqueo de una redirección. Tomar el control revocó la concesión pendiente y bloqueó la reanudación hasta revisar el intento. Tras comprobar que el clic revocado se había rechazado, el arnés registró la revisión con el IPC del producto y reabrió la misma sesión en otro Chromium. Se eliminaron los cuatro perfiles temporales.
+
+Para reproducir, usa el binario de ensayo anterior con `http://127.0.0.1:14585/__h5` como `devUrl`, cópialo a una carpeta con `h5-qa-profile` libre y ejecuta desde la raíz:
+
+```powershell
+$env:FILIGRANAS_H5_BROWSER_QA = '1'
+node scripts/validacion-v41/windows-h5-nativo.mjs src-tauri/target/h5-browser-qa/filigranas-h5.exe
+Remove-Item Env:FILIGRANAS_H5_BROWSER_QA
+```
+
+El arnés imprime la ruta de `browser-qa-webview2.json` y registra allí la ubicación de la captura. La certificación de los entornos de staging queda en el [protocolo H4](../transformacion/h4/CERTIFICACION_REAL.md).
+
 ### Interfaz nativa y diff desde Archivos
 
 En los dos perfiles se repitieron 15 comprobaciones en el primer arranque y otras 15 tras reiniciar. En WebView2 se validaron el cambio alfa→beta→alfa, la conservación de la conversación al entrar y salir de Focus, la apertura del archivo en Monaco y la presencia de las versiones original y modificada en el diff.
