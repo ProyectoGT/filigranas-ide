@@ -629,6 +629,9 @@ kbd { font-size: 11px; color: var(--ink3); }
 .diff-head b { font-family: 'Geist Mono', monospace; font-weight: 500; overflow-wrap: anywhere; }
 .diffview-wrap { border-radius: 12px; background: var(--raise); box-shadow: var(--shadow); overflow: hidden; }
 .diffview-wrap .diffview { box-shadow: none; border-radius: 0; max-height: 62vh; overflow: auto; }
+.diffview .fold { display: block; width: 100%; padding: 2px 16px; color: var(--ink3); background: var(--tint); font: inherit; text-align: left; cursor: pointer; }
+.diffview .fold:hover { color: var(--ink); }
+.diffview-wrap .diff-more { margin: 8px 12px; }
 .st.bad { color: var(--bad); } .st.warn { color: var(--warn); } .st.ok { color: var(--ok); }
 @media (max-width: 900px) { .cambios-split { grid-template-columns: 1fr; } .change-list { max-height: none; } }
 
