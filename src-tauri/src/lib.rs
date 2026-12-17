@@ -1,4 +1,5 @@
 mod app_icon;
+mod data_backup;
 mod acp;
 mod acp_projection;
 mod admission;
@@ -245,6 +246,12 @@ pub fn run() {
                 Err(error) => return Err(error.into()),
             };
             let db_path = data_dir.join("filigranas.db");
+            // RF-28: una restauración pendiente se aplica antes de abrir, con el perfil ya bloqueado.
+            match data_backup::apply_pending(&data_dir) {
+                Ok(true) => eprintln!("[datos] copia restaurada; la base anterior queda como copia pre-restore"),
+                Ok(false) => {}
+                Err(error) => eprintln!("[datos] no se aplicó la restauración pendiente; se conserva la base actual: {error}"),
+            }
             let conn = db::open(&db_path)?;
             studio::extract_legacy_blobs(&conn, &data_dir).map_err(std::io::Error::other)?;
             if let Err(error) = integrations::legacy_credentials::protect(&conn, &db_path) { eprintln!("credenciales heredadas: {error}"); }
@@ -704,6 +711,12 @@ pub fn run() {
             services::services_list,
             services::service_save,
             services::service_action,
+            data_backup::data_backups_list,
+            data_backup::data_backup_create,
+            data_backup::data_backup_export,
+            data_backup::data_restore_schedule,
+            data_backup::data_restore_cancel,
+            data_backup::data_restore_status,
             services::services_detect,
             containers::containers_list,
             containers::container_link,

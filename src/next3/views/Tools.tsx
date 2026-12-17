@@ -21,6 +21,7 @@ import { EXECUTION_PROVIDERS } from '../../providers';
 import { Mark } from './Sidebar';
 import { PERMS, engineLabel } from '../data/sessionConfig';
 import { GithubCuenta, JevAjustes } from './Cuentas';
+import { DatosAjustes } from './DatosAjustes';
 import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
 import { ExtensionesPanel } from '../ui/ExtensionesPanel';
 import { IssuesPanel } from '../ui/IssuesPanel';
@@ -1238,7 +1239,7 @@ function JevOrquestacionProyecto(p: { app: App }) {
 
 export function Ajustes(p: { app: App }) {
   const a = p.app;
-  const secs: [string, string][] = [['modelos', 'Modelos'], ...(a.real ? [['github', 'GitHub'], ['jev', 'Jev'], ['extensiones', 'Extensiones']] : [['agentes', 'Agentes']]) as [string, string][], ['permisos', 'Permisos'], ['integraciones', 'Integraciones'], ...(a.real ? [['seguridad', 'Seguridad']] as [string, string][] : []), ['preferencias', 'Preferencias']];
+  const secs: [string, string][] = [['modelos', 'Modelos'], ...(a.real ? [['github', 'GitHub'], ['jev', 'Jev'], ['extensiones', 'Extensiones']] : [['agentes', 'Agentes']]) as [string, string][], ['permisos', 'Permisos'], ['integraciones', 'Integraciones'], ...(a.real ? [['seguridad', 'Seguridad'], ['datos', 'Datos']] as [string, string][] : []), ['preferencias', 'Preferencias']];
   const s = () => a.modes.settings;
   return (
     <div class="tool ajustes">
@@ -1307,6 +1308,7 @@ export function Ajustes(p: { app: App }) {
             <RealConexiones />
           </Show>
         </Show>
+        <Show when={a.real && s() === 'datos'}><h2 class="serif">Datos</h2><DatosAjustes /></Show>
         <Show when={a.real && s() === 'seguridad'}>
           <h2 class="serif">Seguridad</h2>
           <RealSeguridad />

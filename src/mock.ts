@@ -208,6 +208,8 @@ const mockWorks = new Map<string, WorkSession>();
 let nextWork = 1;
 
 let mockJevSettings = { mode: 'local', policy: 'balanced', timeoutSecs: 3, model: null, lightModel: null };
+let mockBackups: { file: string; label: string; size: number; modified: number | null }[] = [];
+let mockRestorePending = false;
 let mockJevAdvisor = { enabled: false, daily: 20, usedToday: 0 };
 const mockJevStatus = () => ({ settings: mockJevSettings, supported: false, service: 'Filigranas IDE TypeSafe', account: 'jev', codexModels: [], advisor: mockJevAdvisor });
 let mockCliAuto = true;
@@ -1555,6 +1557,22 @@ mockIPC(
       case 'tools_auto_update':
         if (typeof a.enabled === 'boolean') mockCliAuto = a.enabled;
         return mockCliAuto;
+      case 'data_backups_list':
+        return mockBackups;
+      case 'data_backup_create':
+        mockBackups = [{ file: `filigranas.db.manual-${crypto.randomUUID()}.sqlite3`, label: 'manual', size: 524288, modified: Math.floor(Date.now() / 1000) }, ...mockBackups];
+        return mockBackups;
+      case 'data_backup_export':
+        return null;
+      case 'data_restore_schedule':
+        if (a.file && !mockBackups.some((b) => b.file === a.file)) return fail('Copia de seguridad desconocida');
+        mockRestorePending = true;
+        return { pending: true, schemaVersion: 8 };
+      case 'data_restore_cancel':
+        mockRestorePending = false;
+        return { pending: false, schemaVersion: null };
+      case 'data_restore_status':
+        return { pending: mockRestorePending, schemaVersion: mockRestorePending ? 8 : null };
       case 'services_list':
         return (mockServices.get(a.project) ?? []).map((service) =>
           ({ ...service, logs: service.id === a.logsFor ? service.logs : null }));
