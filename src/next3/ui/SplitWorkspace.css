@@ -88,7 +88,13 @@
 .reading.cs-host > .cs-head { position: absolute; top: 6px; left: 10px; z-index: 5; max-width: calc(100% - 120px); }
 .reading.cs-host:has(> .cs-head) > .scroll { padding-top: 30px; }
 .cs-head .sbar, .cs-bar .sbar { padding: 0; flex: none; max-width: 100%; }
+/* Cabecera estrecha (herramienta abierta): modelo y permisos se reparten el encogimiento con elipsis
+   en vez de pintar encima del esfuerzo; en compacto el agente se omite, igual que en el composer. */
+.cs-head .sb-model, .cs-head .sb-perm { overflow: hidden; flex: 0 1 auto; min-width: 0; }
+.cs-head .sb-model span, .cs-head .sb-perm span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ws.compact .cs-head .sb-model b { display: none; }
 .cs-bar .sbar { max-width: 62%; }
 .cs-bar .sbar + .cs-pick { max-width: 38%; color: var(--ink3); }
-.sbar.top .sb-menu { bottom: auto; top: calc(100% + 6px); width: min(340px, 86vw); }
+/* `sb-top`, no `top`: `.top` es la cabecera de la ventana y `.desk.pair .top` reserva medio ancho a la derecha. */
+.sbar.sb-top .sb-menu { bottom: auto; top: calc(100% + 6px); width: min(340px, 86vw); }
 .cs-bar .sbar .sb-model b { display: none; }
