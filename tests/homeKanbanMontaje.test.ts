@@ -94,6 +94,13 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     const mark = (sid: string) => card(sid)?.querySelector('.mark')?.getAttribute('aria-label') ?? '';
     const visible = () => [...root.querySelectorAll('.hv-card')].map(c => c.getAttribute('data-session')).sort();
     const columns = () => [...root.querySelectorAll('.hv-col')].map(c => c.getAttribute('aria-label'));
+    // CA-10 · UX-43: el punto de una columna solo respira si hay algo en ella.
+    const puntos = () => [...root.querySelectorAll('.hv-col')].map(c => ({
+      col: c.getAttribute('aria-label'), n: c.querySelector('.hv-num')?.textContent?.trim(),
+      quieto: c.querySelector('.hv-col-head .hv-dot')?.classList.contains('quieto') }));
+    const puntosVeraces = (paso: string) => {
+      for (const p of puntos()) assert(p.quieto === (p.n === '0'), paso + ': ' + p.col + ' con ' + p.n + ' y quieto=' + p.quieto);
+    };
 
     // 1. Dos proyectos y varias sesiones, cada una en su columna real.
     await waitUntil(() => !!card('13') && !!card('1'), 'tarjetas de A y B montadas');
@@ -106,6 +113,7 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     assert(card('1')!.dataset.project === A && card('12')!.dataset.project === B, 'cada tarjeta conserva su proyecto dueño');
     assert(card('12')!.textContent!.includes('Beta') && card('1')!.textContent!.includes('Alfa'), 'la tarjeta nombra su proyecto');
     assert(root.querySelectorAll('.hv-card').length === 6, 'sin duplicar sesiones canónicas y recientes');
+    puntosVeraces('inicial');
     reportPhase('initial_ok');
 
     // 2. Cambios reales en vivo, sin recargar ni volver a montar Inicio.
@@ -145,6 +153,8 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     await waitUntil(() => visible().join() === '11,12,13', 'filtro proyecto B: ' + visible().join());
     pick('Filtrar estado', 'attention');
     await waitUntil(() => visible().join() === '12,13', 'B + atención: ' + visible().join());
+    assert(puntos().some(p => p.n === '0'), 'con el filtro hay columnas vacías: ' + JSON.stringify(puntos()));
+    puntosVeraces('B + atención');
     assert(columns().join() === 'Pendiente,En ejecución,Atención,Completado', 'las cuatro columnas siguen montadas');
     assert(Math.abs(board().getBoundingClientRect().width - width) < 1, 'el tablero no cambia de ancho al filtrar');
     pick('Filtrar proyecto', 'all');
