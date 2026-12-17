@@ -43,8 +43,8 @@ Ninguna tarea empieza sin issue y ninguna PR se integra sin code review independ
   `git fetch && git worktree add ../filigranas-ide-worktrees/filigranas-<n>-<tema> -b <tipo>/<n>-<tema> origin/main`, y después `pnpm install --frozen-lockfile` dentro del worktree.
   Ejemplo para la issue #310: rama `fix/310-quick-run-startup`, worktree `filigranas-310-quick-run`.
 - Las ramas existentes (`sesion/<tema>`) no se renombran.
-- Commits: el propio agente revisa el diff, agrupa los cambios y crea commits locales, con los hooks activos y sin desactivar la firma configurada. No depende de herramientas externas como GitHub Copilot.
-  - Separa los cambios independientes por tipo y unidad funcional (`feat`, `fix`, `refactor`, `docs`, `test`, `build` o `chore`). Para agrupar y redactar, sigue la [referencia de Larry](src-tauri/resources/skills/github-flow/references/larry.md). Su sección «Seguridad» (sin `push` ni `rebase`) es el contrato de Larry dentro de la app; en este repositorio el push y el rebase se rigen por la sección 4.
+- Commits: el propio agente revisa el diff, agrupa los cambios y crea commits locales, con los hooks activos y sin desactivar la firma configurada (los repositorios temporales de los tests pueden prescindir de ella). No depende de herramientas externas como GitHub Copilot.
+  - Separa los cambios independientes por tipo y unidad funcional (`feat`, `fix`, `refactor`, `docs`, `test`, `build` o `chore`). Para agrupar y redactar, sigue la [referencia de Larry](src-tauri/resources/skills/github-flow/references/larry.md). Su sección «Seguridad» también se aplica aquí (rutas concretas en `git add`, nada de `--no-verify`, `amend` ni `reset --hard`), salvo en el push y el rebase, que en este repositorio se rigen por la sección 4.
   - Mantén juntos los cambios inseparables y omite siempre `Co-authored-by`.
   - Añade el número de la issue al final del mensaje, dentro del límite de 72 caracteres: `fix(quick-run): handle missing command (#310)`.
 - Los cambios son pequeños, trazables y reversibles. Comprueba después los commits nuevos, las rutas de cada uno y el estado del árbol de trabajo.
@@ -66,14 +66,14 @@ Ninguna tarea empieza sin issue y ninguna PR se integra sin code review independ
 - El implementador nunca es el único que valida su trabajo, y una CI verde no equivale a una review aprobada.
 - Pídela con lo que haya disponible: la review de Copilot en GitHub, otro agente o sesión que no haya escrito el código (por ejemplo, `/code-review` de Claude Code o Codex en un contexto limpio) o una persona.
 - El revisor analiza el diff real con su contexto: criterios de aceptación, corrección, seguridad, rendimiento, regresiones y cobertura de pruebas.
-- Los hallazgos quedan registrados en la PR con `gh pr review --comment`, identificando al revisor real (agente, modelo y commit revisado). Si es posible, los bloqueantes se publican además como comentarios en la línea del diff, para que queden como conversaciones que hay que resolver. Nunca se simula una review ni una aprobación.
+- Los hallazgos quedan registrados en la PR con `gh pr review --comment`, identificando al revisor real (agente, modelo y commit revisado). Si es posible, los bloqueantes se publican además como comentarios en la línea del diff (`gh api repos/<repo>/pulls/<n>/reviews` con `comments`), para que queden como conversaciones que hay que resolver. Cada conversación la resuelve quien la abrió o el usuario, no quien implementa la corrección. Nunca se simula una review ni una aprobación.
 - Los hallazgos bloqueantes se corrigen antes de integrar y su respuesta queda en la PR. Si después de la review hay cambios sustanciales, se pide otra.
 - Si no se puede conseguir una review independiente, la PR queda abierta y se informa del bloqueo.
 
 ### 6. Integración y limpieza
 
 - **Ninguna PR se fusiona ni ninguna release se publica sin autorización expresa del usuario.** Antes de pedirla, comprueba la CI, la review y los criterios de aceptación.
-- Todas las PR se publican con la cuenta del usuario, así que GitHub no puede registrar su aprobación como review. La aprobación es su autorización expresa: quien fusiona la deja anotada en la PR («Merge autorizado por el usuario el <fecha>»).
+- Todas las PR se publican con la cuenta del usuario, así que GitHub no puede registrar su aprobación como review. La aprobación es su autorización expresa: antes de fusionar, quien lo hace la deja anotada en la PR («Merge autorizado por el usuario el <fecha>», citando o enlazando la autorización).
 - Tras el merge, verifica que la issue se cerró (o ciérrala con la evidencia) solo si no quedan criterios pendientes.
 - Limpia desde la carpeta principal después de comprobar que la PR está fusionada (`gh pr view <n> --json state,mergedAt`; con squash, `git branch --merged` no lo detecta) y que no queda trabajo sin publicar: `git fetch --prune`, `git worktree remove ../filigranas-ide-worktrees/<worktree>` y `git branch -D <rama>`.
 - Las reglas de protección y los permisos del repositorio solo los cambia el usuario.
