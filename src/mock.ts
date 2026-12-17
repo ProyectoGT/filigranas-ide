@@ -208,7 +208,6 @@ const mockWorks = new Map<string, WorkSession>();
 let nextWork = 1;
 
 let mockJevSettings = { mode: 'local', policy: 'balanced', timeoutSecs: 3, model: null, lightModel: null };
-const mockJevStatus = () => ({ settings: mockJevSettings, supported: false, service: 'Filigranas IDE TypeSafe', account: 'jev', codexModels: [] });
 let mockBackups: { file: string; label: string; size: number; modified: number | null }[] = [];
 let mockRestorePending = false;
 let mockJevAdvisor = { enabled: false, daily: 20, usedToday: 0 };
