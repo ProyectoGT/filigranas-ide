@@ -188,6 +188,14 @@ informe de avance, 110 turnos completos, 5.823 fragmentos y 1.019 cambios de pro
 interrumpió la prueba. Para repetirla se usa un checkout dedicado al SHA del ensayo y el
 servidor de desarrollo con recarga en caliente desactivada.
 
+En el reinicio fijado en `62ff199`, una lectura puntual de memoria residente privada en
+Windows dio 20,1 MB en Filigranas, 513,9 MB en sus seis procesos WebView2 y 4.048,3 MB en
+sus diez procesos OpenCode. Filigranas y WebView2 sumaban 534,0 MB en esa muestra.
+El [working set de Windows](https://learn.microsoft.com/en-us/windows/win32/memory/working-set)
+incluye páginas compartidas. Esta lectura complementa el RSS agregado del arnés y corresponde
+al binario de desarrollo durante T50. Quedan por medir la tendencia de las ocho horas y el
+consumo del artefacto de distribución.
+
 ## 8. Recorrido nativo de V1 en Windows
 
 El 16 de diciembre de 2026 pasaron 26 comprobaciones en el primer arranque y 22 tras reiniciar WebView2, con tres repositorios sintéticos. Se comprobó la ruta de datos aislada mediante IPC y se abrió su SQLite final en modo de solo lectura. `integrity_check` y la comprobación de claves foráneas pasaron. Había dos recuerdos de Brain, un informe SARIF con su resolución, dos PNG aprobados y cero turnos.
