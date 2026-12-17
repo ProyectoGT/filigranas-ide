@@ -23,7 +23,7 @@ impl Asesor for Falso {
 fn conn(ajustes: &[&str]) -> Connection {
     let c = Connection::open_in_memory().unwrap();
     c.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-        CREATE TABLE jev_decisions (tier TEXT, evidence_json TEXT, created_at INTEGER DEFAULT (unixepoch()));").unwrap();
+        CREATE TABLE jev_decisions (tier TEXT, evidence_json TEXT, created_at INTEGER DEFAULT (unixepoch()), cost_tokens INTEGER NOT NULL DEFAULT 0);").unwrap();
     for k in ajustes { c.execute("INSERT INTO settings VALUES (?1, '1')", [k]).unwrap(); }
     c
 }
@@ -131,7 +131,7 @@ fn anotar_consulta(c: &Connection, run: i64, r: &Resultado) {
 
 fn conn_runs(ajustes: &[&str]) -> Connection {
     let c = conn(ajustes);
-    c.execute_batch("ALTER TABLE jev_decisions ADD COLUMN run_id INTEGER; ALTER TABLE jev_decisions ADD COLUMN cost_tokens INTEGER NOT NULL DEFAULT 0;
+    c.execute_batch("ALTER TABLE jev_decisions ADD COLUMN run_id INTEGER;
         CREATE TABLE task_runs (id INTEGER PRIMARY KEY, session_id INTEGER);").unwrap();
     c
 }
@@ -169,13 +169,12 @@ fn rf06_presupuesto_acumulado_por_sesion() {
     }
     assert_eq!(tokens_t2_sesion(&c, 7), Ok(1_800));
     assert_eq!(tokens_t2_sesion(&c, 8), Ok(0), "otra sesión no comparte presupuesto");
-    let r = consultar(&c, &[&a], &n, consulta());
-    anotar_consulta(&c, 1, &r);
-    assert_eq!(tokens_t2_sesion(&c, 7), Ok(2_100));
+    // Techo estricto: 1 800 + 300 (mayor consumo observado) > 2 000 → se rechaza antes de consultar.
     let antes = a.llamadas.get();
     let r = consultar(&c, &[&a], &n, consulta());
-    assert!(r.motivo.contains("presupuesto de Jev agotado"), "{}", r.motivo);
+    assert!(r.motivo.contains("presupuesto de Jev insuficiente"), "{}", r.motivo);
     assert_eq!((r.tier, r.asesor, a.llamadas.get()), ("T0", None, antes), "sin consulta externa");
+    assert_eq!(tokens_t2_sesion(&c, 7), Ok(1_800), "el tope nunca se rebasa");
 }
 
 /// RF-06: revocar el consentimiento de H1 (modo `local` o sin modelo) o desactivar T2 impide la
@@ -288,4 +287,34 @@ fn rf06_contabilidad_ilegible_no_consulta() {
     c.execute_batch("CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL); INSERT INTO settings VALUES ('jev.t2','1');").unwrap();
     assert!(consultar(&c, &[&a], &necesidad(), consulta()).motivo.starts_with(CONTABILIDAD_ILEGIBLE));
     assert_eq!(a.llamadas.get(), 0, "ninguna llamada externa con la contabilidad desconocida");
+}
+
+/// RF-06: el límite diario es configurable (1..=100); un valor ausente, ilegible o fuera de rango usa 20.
+#[test]
+fn rf06_limite_diario_configurable() {
+    let c = conn_runs(&[T2_ACTIVO]);
+    assert_eq!(diarias_max(&c), DIARIAS_MAX);
+    for malo in ["0", "101", "x", "-3"] {
+        c.execute("INSERT INTO settings VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [DIARIAS_AJUSTE, malo]).unwrap();
+        assert_eq!(diarias_max(&c), DIARIAS_MAX, "{malo}");
+    }
+    c.execute("UPDATE settings SET value='3' WHERE key=?1", [DIARIAS_AJUSTE]).unwrap();
+    let duda = Falso::new("p", Clase::ModeloPropio, ok("high", 0.5));
+    for _ in 0..3 { let r = consultar(&c, &[&duda], &necesidad(), consulta()); anotar_consulta(&c, 1, &r); }
+    let r = consultar(&c, &[&duda], &necesidad(), consulta());
+    assert!(r.motivo.contains("límite diario"), "{}", r.motivo);
+    assert_eq!(duda.llamadas.get(), 3);
+}
+
+/// RF-06: sin historial no hay reserva (primera consulta permitida); una suma negativa es ilegible, no 0.
+#[test]
+fn rf06_reserva_sin_historial_y_contabilidad_negativa() {
+    let c = conn_runs(&[T2_ACTIVO]);
+    let a = Falso::new("p", Clase::ModeloPropio, ok("high", 0.9));
+    let mut n = necesidad();
+    n.tokens_t2_encargo = 1_999;
+    assert_eq!(consultar(&c, &[&a], &n, consulta()).tier, "T2", "sin historial cabe la primera consulta");
+    c.execute("INSERT INTO jev_decisions (tier, evidence_json, cost_tokens) VALUES ('T0', ?1, -5)", [json!({"asesor": "p"}).to_string()]).unwrap();
+    let r = consultar(&c, &[&a], &necesidad(), consulta());
+    assert!(r.motivo.starts_with(CONTABILIDAD_ILEGIBLE), "{}", r.motivo);
 }

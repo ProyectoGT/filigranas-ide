@@ -10,7 +10,10 @@ use serde_json::{json, Value};
 /// Consentimiento de texto para modelos propios o locales (el de señales es `jev.routing.v2`, de H1).
 pub const CONSENTIMIENTO_TEXTO: &str = "jev.advisor.text.v1";
 pub const T2_ACTIVO: &str = "jev.t2";
+/// Límite diario por defecto; configurable en `jev.t2.diarias` (RF-06).
 pub const DIARIAS_MAX: u32 = 20;
+pub const DIARIAS_AJUSTE: &str = "jev.t2.diarias";
+pub const DIARIAS_TOPE: u32 = 100;
 /// ≤ 2 % de los tokens del encargo (OA-NF-05).
 pub const FRACCION_ENCARGO: f64 = 0.02;
 pub const CONFIANZA_UMBRAL: f64 = 0.65;
@@ -77,6 +80,19 @@ pub struct Resultado {
     pub ms: u64,
 }
 
+/// RF-06: límite diario vigente. Un valor ausente, ilegible o fuera de 1..=100 vuelve al valor por defecto.
+pub fn diarias_max(conn: &Connection) -> u32 {
+    ajuste(conn, DIARIAS_AJUSTE).and_then(|v| v.parse().ok()).filter(|d| (1..=DIARIAS_TOPE).contains(d)).unwrap_or(DIARIAS_MAX)
+}
+
+/// RF-06: mayor consumo observado de una consulta de este asesor. Se reserva antes de consultar
+/// para que una consulta no rebase el tope del encargo con sus propios tokens.
+fn reserva(conn: &Connection, asesor: &str) -> Result<u64, String> {
+    let t: Option<i64> = conn.query_row("SELECT max(cost_tokens) FROM jev_decisions WHERE json_extract(evidence_json,'$.asesor') = ?1",
+        [asesor], |r| r.get(0)).map_err(|e| e.to_string())?;
+    u64::try_from(t.unwrap_or(0)).map_err(|_| format!("consumo negativo ({})", t.unwrap_or(0)))
+}
+
 fn ajuste(conn: &Connection, clave: &str) -> Option<String> {
     conn.query_row("SELECT value FROM settings WHERE key=?1", [clave], |r| r.get(0)).ok()
 }
@@ -117,7 +133,7 @@ pub fn probar_contrato(a: &dyn Asesor, casos: &[Consulta]) -> (bool, Value) {
 
 /// Consultas T2 de las últimas 24 h: las aplicadas (`tier='T2'`) y también las hechas que
 /// volvieron a T0 (fallo, confianza baja o fuera de opciones), que llevan `evidence.asesor`.
-fn usadas_hoy(conn: &Connection, asesor: Option<&str>) -> Result<u32, String> {
+pub fn usadas_hoy(conn: &Connection, asesor: Option<&str>) -> Result<u32, String> {
     conn.query_row("SELECT count(*) FROM jev_decisions WHERE (tier='T2' OR json_extract(evidence_json,'$.asesor') IS NOT NULL)
         AND created_at > unixepoch()-86400 AND (?1 IS NULL OR json_extract(evidence_json,'$.asesor') = ?1)", params![asesor], |r| r.get(0))
         .map_err(|e| e.to_string())
@@ -146,9 +162,10 @@ pub fn consultar(conn: &Connection, asesores: &[&dyn Asesor], n: &Necesidad, mut
         Err(e) => return ilegible(e),
     };
     if previos >= tope { return t0(format!("presupuesto de Jev agotado en el encargo ({tope} tokens)")); }
+    let diarias = diarias_max(conn);
     match usadas_hoy(conn, None) {
         Err(e) => return ilegible(e),
-        Ok(u) if u >= DIARIAS_MAX => return t0("límite diario de consultas T2 alcanzado".into()),
+        Ok(u) if u >= diarias => return t0("límite diario de consultas T2 alcanzado".into()),
         Ok(_) => {}
     }
     let texto = activo(conn, CONSENTIMIENTO_TEXTO);
@@ -163,11 +180,18 @@ pub fn consultar(conn: &Connection, asesores: &[&dyn Asesor], n: &Necesidad, mut
         if !permitido { continue; }
         match usadas_hoy(conn, Some(a.id())) {
             Err(e) => return ilegible(e),
-            Ok(u) if u < DIARIAS_MAX => { elegido = Some(a); break; }
+            Ok(u) if u < diarias => { elegido = Some(a); break; }
             Ok(_) => {}
         }
     }
     let Some(a) = elegido else { return t0("ningún asesor disponible con consentimiento y contrato".into()) };
+    // Techo estricto: el saldo debe cubrir también el mayor consumo observado de una consulta de este asesor.
+    match reserva(conn, a.id()) {
+        Err(e) => return ilegible(e),
+        Ok(r) if previos.saturating_add(r) > tope =>
+            return t0(format!("presupuesto de Jev insuficiente para otra consulta ({previos}+{r} > {tope} tokens)")),
+        Ok(_) => {}
+    }
     if a.clase() == Clase::Senales || !texto { c.objetivo = None; }
     if let Some(o) = c.objetivo.as_mut() { *o = o.chars().take(OBJETIVO_MAX).collect(); }
     let inicio = Instant::now();

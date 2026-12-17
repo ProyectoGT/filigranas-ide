@@ -1331,7 +1331,9 @@ export type JevSettings = {
   model: string | null;
   lightModel: string | null;
 };
-export type JevStatus = { settings: JevSettings; supported: boolean; service: string; account: string; codexModels: string[]; credential: 'available' | 'missing_or_locked' };
+/** RF-06: asesor T2 tal como lo aplicará Jev; `usedToday` cuenta también las consultas no aplicadas. */
+export type JevAdvisor = { enabled: boolean; daily: number; usedToday: number };
+export type JevStatus = { settings: JevSettings; supported: boolean; service: string; account: string; codexModels: string[]; credential: 'available' | 'missing_or_locked'; advisor?: JevAdvisor | null };
 export type JevStatusbar = { mode: JevSettings['mode']; used: number; limit: number };
 export type JevUsage = { tokens: number; costUsd: number | null };
 export const jev = {
@@ -1342,7 +1344,7 @@ export const jev = {
   euroRate: () => invoke<number>('jev_euro_rate'),
   status: () => invoke<JevStatus>('jev_status'),
   statusbar: () => invoke<JevStatusbar>('jev_statusbar'),
-  configure: (change: Omit<JevSettings, 'model'> & { consent: boolean }) => invoke<JevStatus>('jev_configure', { change }),
+  configure: (change: Omit<JevSettings, 'model'> & { consent: boolean; advisor?: boolean; advisorDaily?: number }) => invoke<JevStatus>('jev_configure', { change }),
 };
 export const taskPlans = {
   create: (project: string, input: TaskPlanInput) => invoke<number>('task_plan_create', { project, input }),
