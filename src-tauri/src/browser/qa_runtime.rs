@@ -6,8 +6,8 @@ use serde_json::{json, Value};
 use std::{
     collections::HashMap,
     io::{BufRead, BufReader, Read, Write},
-    path::PathBuf,
-    process::{Child, ChildStdin, Stdio},
+    path::{Path, PathBuf},
+    process::{Child, ChildStdin, Command, Stdio},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex,
@@ -94,6 +94,16 @@ fn verify_revision(rt: &Runtime) -> CmdResult<()> {
     Ok(())
 }
 
+fn node_command(node: &str, script: &Path, mode: &str) -> Command {
+    let mut command = crate::cli::command(node);
+    // Node 26 puede fallar al resolver de nuevo una ruta extendida de Windows.
+    // El módulo de entrada lo escribe Filigranas y solo importa módulos internos de Node.
+    #[cfg(windows)]
+    command.arg("--preserve-symlinks-main");
+    command.arg(script).arg(mode);
+    command
+}
+
 fn probe_dependencies() -> CmdResult<()> {
     probe_dependencies_using("node")
 }
@@ -103,9 +113,7 @@ fn probe_dependencies_using(node: &str) -> CmdResult<()> {
         std::env::temp_dir().join(format!("filigranas-qa-probe-{}.mjs", uuid::Uuid::new_v4()));
     std::fs::write(&script, include_str!("runtime.mjs")).map_err(err)?;
     let result = (|| {
-        let mut child = crate::cli::command(node)
-            .arg(&script)
-            .arg("--probe")
+        let mut child = node_command(node, &script, "--probe")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -415,10 +423,8 @@ pub async fn browser_qa_start(
         )?;
         return Err(err(e));
     }
-    let mut command = crate::cli::command("node");
+    let mut command = node_command("node", &script, "--broker");
     command
-        .arg(&script)
-        .arg("--broker")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
