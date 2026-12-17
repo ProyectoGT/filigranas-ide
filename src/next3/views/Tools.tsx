@@ -5,6 +5,7 @@ import { appActions, appState } from '../../app/store';
 import { THEMES } from '../types';
 import { PROVIDERS, quota } from '../data/quota';
 import { insertInto } from '../data/composer';
+import { paginar, plegar } from '../data/diffVista';
 import { controlActions, globallyPaused, pendingAttention } from '../../app/control/controlStore';
 import { Icon } from '../ui/Icon';
 import { ETIQUETA_PR, estadoPr, type EstadoPublicacion, type Publicacion } from '../data/entrega';
@@ -535,6 +536,10 @@ function PanelCambios(p: { app: App }) {
   const [sel, setSel] = createSignal<{ path: string; orig: string | null } | null>(null);
   const [lado, setLado] = createSignal<LadoDiff>('arbol');
   const [diff, setDiff] = createSignal<{ fase: 'cargando' | 'ok' | 'error'; old: string; new: string; error: string | null } | null>(null);
+  // Diffs grandes: pliegues abiertos y páginas visibles; se reinician con cada diff nuevo.
+  const [abiertos, setAbiertos] = createSignal<ReadonlySet<number>>(new Set());
+  const [paginas, setPaginas] = createSignal(1);
+  createEffect(on(diff, () => { setAbiertos(new Set<number>()); setPaginas(1); }));
   const [version, setVersion] = createSignal(0);
   let pedidoStatus = 0;
   let pedidoDiff = 0;
@@ -660,7 +665,12 @@ function PanelCambios(p: { app: App }) {
     if (a.real && d?.fase === 'error') return <div class="callout bad"><Icon name="alert" size={16} /><div><strong>No se puede mostrar el diff</strong><span>{d.error}</span></div></div>;
     const f = filas();
     if (!f.length) return <p class="quiet">Sin diferencias de texto en este lado.</p>;
-    return <><Show when={comparacion()?.limited}><p class="quiet">El cálculo alcanzó su límite de tiempo; la comparación puede agrupar cambios sin detalle.</p></Show><div class="diffview-wrap"><pre class="diffview">{f.map(l => <span class={l.tipo}>{l.texto + '\n'}</span>)}</pre></div></>;
+    const { visibles, restantes } = paginar(plegar(f, abiertos()), paginas());
+    const abrir = (desde: number) => setAbiertos(s => new Set([...s, desde]));
+    return <><Show when={comparacion()?.limited}><p class="quiet">El cálculo alcanzó su límite de tiempo; la comparación puede agrupar cambios sin detalle.</p></Show><div class="diffview-wrap"><pre class="diffview">{visibles.map(l => l.tipo === 'fold' && 'desde' in l
+      ? <button type="button" class="fold" data-fold={l.desde} title="Mostrar las líneas sin cambios" onClick={() => abrir(l.desde)}>{l.texto}</button>
+      : <span class={l.tipo}>{l.texto + '\n'}</span>)}</pre>
+      <Show when={restantes}><button type="button" class="btn quiet diff-more" onClick={() => setPaginas(n => n + 1)}>Mostrar {restantes.toLocaleString('es')} líneas más</button></Show></div></>;
   };
 
   createEffect(on(filtro, () => {

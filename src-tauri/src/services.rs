@@ -41,7 +41,24 @@ pub struct ServiceView {
     logs: Option<String>,
     /// Identidad de la última ejecución, independiente del PID para que su reutilización no la confunda.
     run: Option<String>,
+    /// RF-15: puerto anunciado por el propio proceso en su salida (`localhost:5173`), si lo hay.
+    detected_port: Option<u16>,
+    /// RF-15: el puerto efectivo (configurado o detectado) acepta conexiones. `None` si no aplica.
+    port_open: Option<bool>,
 }
+
+/// Comando de arranque propuesto a partir de los archivos del proyecto. Proponer no guarda ni ejecuta.
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServiceSuggestion {
+    name: String,
+    command: String,
+    port: Option<u16>,
+    source: &'static str,
+}
+
+const PROBE: Duration = Duration::from_millis(150);
+const LOG_SCAN: usize = 16 * 1024;
 
 /// Resultado inequívoco de una acción: quien la pide sabe si inició él la ejecución o ya existía.
 #[derive(Debug, PartialEq, Serialize)]
@@ -231,7 +248,9 @@ fn write(conn: &rusqlite::Connection, project: &str, services: &[Service]) -> Cm
 pub async fn services_list(app: AppHandle, project: String, logs_for: Option<String>) -> CmdResult<Vec<ServiceView>> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        list(&state.db, &state.services, &project, logs_for.as_deref())
+        let mut views = list(&state.db, &state.services, &project, logs_for.as_deref())?;
+        probe_ports(&mut views);
+        Ok(views)
     }).await.map_err(err)?
 }
 
@@ -246,20 +265,118 @@ fn list(db: &Mutex<rusqlite::Connection>, runtime: &ServiceProcesses, project: &
     let processes = registry.get(&project);
     services.into_iter().map(|service| {
         let show_logs = logs_for == Some(service.id.as_str());
-        let mut view = ServiceView { service, state: "stopped", pid: None, exit_code: None, logs: None, run: None };
+        let mut view = ServiceView { service, state: "stopped", pid: None, exit_code: None, logs: None, run: None, detected_port: None, port_open: None };
         if let Some(process) = processes.and_then(|p| p.get(&view.service.id)) {
             let process = process.lock().map_err(err)?;
             view.state = process.state;
             view.pid = process.child.as_ref().map(Child::id);
             view.exit_code = process.exit_code;
             view.run = Some(process.run.clone());
+            let mut logs = process.logs.lock().map_err(err)?;
+            let bytes = logs.make_contiguous();
+            if process.child.is_some() {
+                view.detected_port = announced_port(&String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(LOG_SCAN)..]));
+            }
             if show_logs {
-                let mut logs = process.logs.lock().map_err(err)?;
-                view.logs = Some(String::from_utf8_lossy(logs.make_contiguous()).into_owned());
+                view.logs = Some(String::from_utf8_lossy(bytes).into_owned());
             }
         }
         Ok(view)
     }).collect()
+}
+
+/// RF-15: sondeo TCP local con plazo corto. Se llama sin ningún bloqueo tomado.
+fn probe_ports(views: &mut [ServiceView]) {
+    for view in views.iter_mut().filter(|v| v.state == "running") {
+        if let Some(port) = view.service.port.or(view.detected_port) {
+            view.port_open = Some(port_answers(port));
+        }
+    }
+}
+
+fn port_answers(port: u16) -> bool {
+    use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpStream};
+    [SocketAddr::from((Ipv4Addr::LOCALHOST, port)), SocketAddr::from((Ipv6Addr::LOCALHOST, port))]
+        .iter()
+        .any(|addr| TcpStream::connect_timeout(addr, PROBE).is_ok())
+}
+
+/// Quita secuencias ANSI CSI (`ESC [ … letra`): Vite colorea el puerto en mitad de la URL.
+fn strip_ansi(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\u{1b}' && chars.peek() == Some(&'[') {
+            chars.next();
+            for n in chars.by_ref() { if n.is_ascii_alphabetic() { break; } }
+        } else {
+            out.push(c);
+        }
+    }
+    out
+}
+
+/// Último puerto anunciado en la salida como `host:puerto` de loopback o comodín.
+fn announced_port(text: &str) -> Option<u16> {
+    const HOSTS: [&str; 5] = ["localhost:", "127.0.0.1:", "0.0.0.0:", "[::1]:", "[::]:"];
+    let clean = strip_ansi(text);
+    let mut found = None;
+    for host in HOSTS {
+        for (at, _) in clean.match_indices(host) {
+            let digits: String = clean[at + host.len()..].chars().take_while(char::is_ascii_digit).take(6).collect();
+            if let Ok(port @ 1..) = digits.parse::<u16>() {
+                if found.is_none_or(|(pos, _)| at > pos) { found = Some((at, port)); }
+            }
+        }
+    }
+    found.map(|(_, port)| port)
+}
+
+#[tauri::command]
+pub async fn services_detect(app: AppHandle, project: String) -> CmdResult<Vec<ServiceSuggestion>> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<AppState>();
+        let project = project_path(&*state.db.lock().map_err(err)?, &project)?;
+        Ok(detect(std::path::Path::new(&project)))
+    }).await.map_err(err)?
+}
+
+/// RF-15: detección determinista, sin IA. Solo lee archivos de la raíz del proyecto.
+fn detect(dir: &std::path::Path) -> Vec<ServiceSuggestion> {
+    let mut out = Vec::new();
+    if let Ok(text) = std::fs::read_to_string(dir.join("package.json")) {
+        if let Ok(json) = serde_json::from_str::<serde_json::Value>(&text) {
+            let runner = if dir.join("pnpm-lock.yaml").exists() { "pnpm" }
+                else if dir.join("yarn.lock").exists() { "yarn" }
+                else if dir.join("bun.lock").exists() || dir.join("bun.lockb").exists() { "bun run" }
+                else { "npm run" };
+            if let Some(scripts) = json.get("scripts").and_then(|v| v.as_object()) {
+                for key in ["dev", "start", "serve"] {
+                    if let Some(script) = scripts.get(key).and_then(|v| v.as_str()) {
+                        out.push(ServiceSuggestion { name: key.into(), command: format!("{runner} {key}"), port: script_port(script), source: "package.json" });
+                    }
+                }
+            }
+        }
+    }
+    if dir.join("Cargo.toml").exists() && dir.join("src/main.rs").exists() {
+        out.push(ServiceSuggestion { name: "cargo".into(), command: "cargo run".into(), port: None, source: "Cargo.toml" });
+    }
+    if dir.join("manage.py").exists() {
+        out.push(ServiceSuggestion { name: "django".into(), command: "python manage.py runserver".into(), port: Some(8000), source: "manage.py" });
+    }
+    out
+}
+
+/// Puerto explícito en el script (`--port 3000`, `-p 3000`, `--port=3000`, `PORT=3000`).
+fn script_port(script: &str) -> Option<u16> {
+    let words: Vec<&str> = script.split_whitespace().collect();
+    words.iter().enumerate().find_map(|(i, w)| {
+        let value = if let Some(v) = w.strip_prefix("--port=").or_else(|| w.strip_prefix("PORT=")) { Some(v) }
+            else if *w == "--port" || *w == "-p" { words.get(i + 1).copied() }
+            else { None };
+        value.and_then(|v| v.parse::<u16>().ok()).filter(|p| *p > 0)
+    })
 }
 
 #[tauri::command]
@@ -641,3 +758,61 @@ mod tests {
 #[cfg(test)]
 #[path = "../tests/git_services_tls_tools_h1/services_h1.rs"]
 mod git_services_tls_tools_h1_tests;
+
+#[cfg(test)]
+mod rf15_tests {
+    use super::*;
+
+    #[test]
+    fn announced_port_reads_the_last_loopback_url_even_with_ansi_colour() {
+        let vite = "  \u{1b}[32m➜\u{1b}[39m  Local:   \u{1b}[36mhttp://localhost:\u{1b}[1m5173\u{1b}[22m/\u{1b}[39m\n";
+        assert_eq!(announced_port(vite), Some(5173));
+        assert_eq!(announced_port("listening on 0.0.0.0:3000\nrestarted on http://127.0.0.1:3001/"), Some(3001));
+        assert_eq!(announced_port("[::1]:8080 ready"), Some(8080));
+        assert_eq!(announced_port("version 1.2:3 no port, localhost: ready, localhost:0"), None);
+        assert_eq!(announced_port("localhost:99999"), None);
+    }
+
+    #[test]
+    fn script_port_reads_explicit_flags_only() {
+        assert_eq!(script_port("vite --port 4000"), Some(4000));
+        assert_eq!(script_port("next dev -p 3001"), Some(3001));
+        assert_eq!(script_port("astro dev --port=4321"), Some(4321));
+        assert_eq!(script_port("PORT=8080 node server.js"), Some(8080));
+        assert_eq!(script_port("vite"), None);
+        assert_eq!(script_port("vite --port"), None);
+    }
+
+    #[test]
+    fn detect_proposes_commands_with_the_project_package_manager() {
+        let dir = std::env::temp_dir().join(format!("fil-rf15-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::write(dir.join("package.json"), r#"{"scripts":{"build":"vite build","dev":"vite --port 4000","start":"node s.js"}}"#).unwrap();
+        std::fs::write(dir.join("pnpm-lock.yaml"), "").unwrap();
+        std::fs::write(dir.join("Cargo.toml"), "").unwrap();
+        std::fs::write(dir.join("src/main.rs"), "").unwrap();
+        let found = detect(&dir);
+        std::fs::remove_dir_all(&dir).unwrap();
+        let commands: Vec<_> = found.iter().map(|s| (s.command.as_str(), s.port)).collect();
+        assert_eq!(commands, vec![("pnpm dev", Some(4000)), ("pnpm start", None), ("cargo run", None)]);
+    }
+
+    #[test]
+    fn detect_on_an_empty_or_broken_project_proposes_nothing() {
+        let dir = std::env::temp_dir().join(format!("fil-rf15-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert!(detect(&dir).is_empty());
+        std::fs::write(dir.join("package.json"), "{ roto").unwrap();
+        assert!(detect(&dir).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn port_probe_distinguishes_listening_from_closed() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        assert!(port_answers(port));
+        drop(listener);
+        assert!(!port_answers(port));
+    }
+}

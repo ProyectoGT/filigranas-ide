@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 3,
+  "revision": 4,
   "title": "Estado de requisitos v4.1 — evidencia local",
   "generated_at": "2026-12-13T03:38:53Z",
   "base": {
@@ -566,10 +566,11 @@
       "id": "RF-15",
       "group": "RF",
       "title": "Quick Run: un botón, detección de comandos, servicios, puertos, preview, logs",
-      "state": "parcial",
+      "state": "implementado",
       "evidence": [
         "src-tauri/src/services.rs; src-tauri/src/pty.rs; src/next3/ui/QuickRun.tsx; src/next3/ui/previewIntent.ts",
-        "PR #202 (e4bb212), PR #207 (e72a326) y docs/validacion-v41/quick-run.md"
+        "PR #202 (e4bb212), PR #207 (e72a326) y docs/validacion-v41/quick-run.md",
+        "Revisión 4: services_detect, announced_port, probe_ports (rf15_tests 5/5); quickRunCiclo puertoEfectivo/textoPuerto/errorParaChat/sesionDestino; tests/quickRunRf15.test.ts 4/4"
       ],
       "tests": [
         "services 4/4; quickRun 7/7; quickRunPreview 1/1; quickRunCabecera 6/6 aislado",
@@ -578,7 +579,8 @@
       "observed": "Quick Run en cabecera inicia, detiene y reinicia solo servicios propios por `run`, relee el estado real, distingue desconocido/parcial, permite alta mínima y abre preview en el Browser. La cabecera mide 48 pt en 6 anchos.",
       "platform": "macOS arm64",
       "notes": "Parcial: faltan detección automática de comandos y puertos, comprobación de que el puerto responde, recarga en caliente y envío de errores al chat. El servicio solo guarda el puerto, así que la preview es la URL raíz. Prueba en Chromium, no ventana nativa.",
-      "review": "c7d4b42 · actualizada con #202 y #207"
+      "review": "c7d4b42 · actualizada con #202 y #207",
+      "limit": "Sin recarga en caliente propia (depende del servidor del proyecto) ni recorrido en ventana nativa."
     },
     {
       "id": "RF-16",
@@ -910,11 +912,12 @@
       "id": "UX-35",
       "group": "UX",
       "title": "Izquierda: búsqueda, Inicio, proyectos, sesiones, Pulso, Ajustes; superior: modelo, Quick Run, Hilos, avisos, Focus",
-      "state": "parcial",
+      "state": "implementado",
       "evidence": [
         "src/next3/views/Sidebar.tsx:166: Pulso sobre Ajustes",
         "src/next3/views/Desk.tsx:103: Quick Run en cabecera",
-        "src/next3/ui/SessionBar.tsx: modelo/esfuerzo dentro del composer"
+        "src/next3/ui/SessionBar.tsx: modelo/esfuerzo dentro del composer",
+        "Revisión 4: PR #281, SessionBar en la cabecera de cada split; Composer bar={false}"
       ],
       "tests": [
         "Pulso y Quick Run con montaje en Chromium; inspección de UI sin recorrido nativo"
@@ -922,7 +925,8 @@
       "observed": "Pulso y Quick Run ya están en la composición; el selector de modelo/esfuerzo sigue en el composer, no arriba a la izquierda por split.",
       "platform": "macOS arm64",
       "notes": "Parcial: falta mover modelo/esfuerzo arriba a la izquierda y validar la composición en ventana nativa. Hilos, notificaciones y Focus están.",
-      "review": "c7d4b42 · actualizada con #204 y #207"
+      "review": "c7d4b42 · actualizada con #204 y #207",
+      "limit": "Falta comparación en ventana nativa."
     },
     {
       "id": "UX-36",

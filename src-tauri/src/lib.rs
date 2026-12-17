@@ -717,6 +717,7 @@ pub fn run() {
             data_backup::data_restore_schedule,
             data_backup::data_restore_cancel,
             data_backup::data_restore_status,
+            services::services_detect,
             containers::containers_list,
             containers::container_link,
             containers::container_unlink,

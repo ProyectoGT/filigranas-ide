@@ -198,7 +198,7 @@ mod tests {
                 write!(stream, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n{body}", body.len()).unwrap();
             }
         });
-        let settings = configure(Change { mode: Mode::Active, policy: Policy::Balanced, timeout_secs: 2, consent: true, light_model: None }, |timeout| {
+        let settings = configure(Change { mode: Mode::Active, policy: Policy::Balanced, timeout_secs: 2, consent: true, light_model: None, advisor: None, advisor_daily: None }, |timeout| {
             request(&format!("{url}/v1/models"), false, "fixture-token", timeout, None)
         }).unwrap();
         let signals = Signals { risk: "low", priority: "normal", scope: "small", history: "fresh", ambiguous_failure: false };

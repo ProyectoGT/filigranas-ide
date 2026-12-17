@@ -69,6 +69,41 @@ pub struct Change {
     timeout_secs: u32,
     consent: bool,
     light_model: Option<String>,
+    /// RF-06: asesor T2 (TypeSafe). Ausente = sin cambios; solo puede activarse fuera del modo local.
+    #[serde(default)]
+    advisor: Option<bool>,
+    /// RF-06: límite diario de consultas T2 (1..=100). Ausente = sin cambios.
+    #[serde(default)]
+    advisor_daily: Option<u32>,
+}
+
+/// RF-06: estado del asesor T2 tal como lo leerá `asesor::consultar`.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Advisor { enabled: bool, daily: u32, used_today: u32 }
+
+fn advisor(conn: &Connection) -> Advisor {
+    Advisor {
+        enabled: db::get_setting(conn, asesor::T2_ACTIVO).ok().flatten().is_some_and(|v| matches!(v.as_str(), "1" | "true" | "on")),
+        daily: asesor::diarias_max(conn),
+        used_today: asesor::usadas_hoy(conn, None).unwrap_or(0),
+    }
+}
+
+/// Aplica el cambio del asesor. El modo local lo desactiva siempre: sin consentimiento no hay consulta externa.
+fn apply_advisor(conn: &Connection, mode: Mode, enabled: Option<bool>, daily: Option<u32>) -> CmdResult<()> {
+    if let Some(d) = daily {
+        if !(1..=asesor::DIARIAS_TOPE).contains(&d) {
+            return Err(format!("El límite diario de consultas T2 debe estar entre 1 y {}", asesor::DIARIAS_TOPE));
+        }
+        db::set_setting(conn, asesor::DIARIAS_AJUSTE, &d.to_string()).map_err(err)?;
+    }
+    if mode == Mode::Local {
+        db::set_setting(conn, asesor::T2_ACTIVO, "0").map_err(err)?;
+    } else if let Some(on) = enabled {
+        db::set_setting(conn, asesor::T2_ACTIVO, if on { "1" } else { "0" }).map_err(err)?;
+    }
+    Ok(())
 }
 
 #[derive(Serialize)]
@@ -80,6 +115,7 @@ pub struct Status {
     #[serde(rename = "codexModels")]
     codex_models: Vec<String>,
     credential: &'static str,
+    advisor: Option<Advisor>,
 }
 
 impl Status {
@@ -89,8 +125,11 @@ impl Status {
             service: credential::SERVICE, account: credential::ACCOUNT,
             codex_models,
             credential: if credential::read().is_some() { "available" } else { "missing_or_locked" },
+            advisor: None,
         }
     }
+
+    fn with_advisor(mut self, conn: &Connection) -> Self { self.advisor = Some(advisor(conn)); self }
 }
 
 fn settings(conn: &Connection) -> rusqlite::Result<Settings> {
@@ -100,8 +139,13 @@ fn settings(conn: &Connection) -> rusqlite::Result<Settings> {
 
 #[tauri::command]
 pub fn jev_status(state: State<AppState>) -> CmdResult<Status> {
-    let saved = settings(&*state.db.lock().map_err(err)?).map_err(err)?;
-    Ok(Status::new(saved, state.codex.jev_models()?))
+    let (saved, adv) = {
+        let conn = state.db.lock().map_err(err)?;
+        (settings(&conn).map_err(err)?, advisor(&conn))
+    };
+    let mut status = Status::new(saved, state.codex.jev_models()?);
+    status.advisor = Some(adv);
+    Ok(status)
 }
 
 #[tauri::command]
@@ -123,6 +167,7 @@ pub async fn jev_credential_delete(app: AppHandle) -> CmdResult<()> {
         saved.mode = Mode::Local;
         saved.model = None;
         let conn = state.db.lock().map_err(err)?;
+        apply_advisor(&conn, Mode::Local, None, None)?;
         db::set_setting(&conn, SETTING, &serde_json::to_string(&saved).map_err(err)?).map_err(err)
     }).await.map_err(err)?
 }
@@ -202,12 +247,20 @@ pub async fn jev_configure(app: AppHandle, change: Change) -> CmdResult<Status> 
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let _gate = state.jev_gate.lock().map_err(err)?;
+        let (advisor_on, advisor_daily) = (change.advisor, change.advisor_daily);
         let settings = configure(change, |timeout| {
             let key = credential::read().ok_or(Failure::Credential)?;
             typesafe::models(&key, timeout)
         })?;
-        db::set_setting(&*state.db.lock().map_err(err)?, SETTING, &serde_json::to_string(&settings).map_err(err)?).map_err(err)?;
-        Ok(Status::new(settings, state.codex.jev_models()?))
+        let mode = settings.mode;
+        {
+            let conn = state.db.lock().map_err(err)?;
+            apply_advisor(&conn, mode, advisor_on, advisor_daily)?;
+            db::set_setting(&conn, SETTING, &serde_json::to_string(&settings).map_err(err)?).map_err(err)?;
+        }
+        let models = state.codex.jev_models()?;
+        let conn = state.db.lock().map_err(err)?;
+        Ok(Status::new(settings, models).with_advisor(&conn))
     }).await.map_err(err)?
 }
 
@@ -897,6 +950,26 @@ pub fn classify_composer(state: &AppState, signals: &Value) -> ComposerClassific
 mod tests {
     use super::*;
 
+    /// RF-06: el asesor T2 se activa desde Ajustes solo fuera del modo local; el límite diario se valida.
+    #[test]
+    fn rf06_advisor_toggle_and_daily_limit_from_settings() {
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let a = advisor(&conn);
+        assert_eq!((a.enabled, a.daily, a.used_today), (false, asesor::DIARIAS_MAX, 0));
+        apply_advisor(&conn, Mode::Active, Some(true), Some(5)).unwrap();
+        let a = advisor(&conn);
+        assert_eq!((a.enabled, a.daily), (true, 5));
+        apply_advisor(&conn, Mode::Active, None, None).unwrap();
+        assert!(advisor(&conn).enabled, "sin cambio pedido, se conserva");
+        apply_advisor(&conn, Mode::Local, Some(true), None).unwrap();
+        assert!(!advisor(&conn).enabled, "el modo local nunca deja T2 activo");
+        for malo in [0, 101] {
+            assert!(apply_advisor(&conn, Mode::Active, Some(true), Some(malo)).is_err());
+        }
+        assert_eq!(advisor(&conn).daily, 5, "un valor rechazado no cambia nada");
+        assert!(!advisor(&conn).enabled, "un cambio rechazado no activa T2");
+    }
+
     #[test]
     fn f48_revocation_between_read_and_gate_blocks_the_query() {
         let conn = db::open(std::path::Path::new(":memory:")).unwrap();
@@ -907,7 +980,7 @@ mod tests {
             // Control positivo: sin cambios, la copia sigue autorizada.
             assert!(still_authorized(&conn, &captured));
             // Desactivación Local terminada antes de que el selector tome el gate.
-            let local = configure(Change { mode: Mode::Local, policy: Policy::Balanced, timeout_secs: 3, consent: false, light_model: None }, |_| unreachable!()).unwrap();
+            let local = configure(Change { mode: Mode::Local, policy: Policy::Balanced, timeout_secs: 3, consent: false, light_model: None, advisor: None, advisor_daily: None }, |_| unreachable!()).unwrap();
             db::set_setting(&conn, SETTING, &serde_json::to_string(&local).unwrap()).unwrap();
             assert!(!still_authorized(&conn, &captured), "{mode:?} revocado no consulta");
         }
@@ -1013,7 +1086,7 @@ mod tests {
     }
 
     fn change(mode: Mode, consent: bool) -> Change {
-        Change { mode, consent, policy: Policy::Balanced, timeout_secs: 2, light_model: None }
+        Change { mode, consent, policy: Policy::Balanced, timeout_secs: 2, light_model: None, advisor: None, advisor_daily: None }
     }
 
     fn modes() -> Vec<String> {

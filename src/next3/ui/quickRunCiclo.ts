@@ -81,3 +81,31 @@ export function estadoServicio(s: LocalService): string {
   if (s.state === 'exited') return 'Terminó' + (s.exitCode != null ? ` (código ${s.exitCode})` : '');
   return 'Parado';
 }
+
+/** RF-15: puerto efectivo; el configurado manda sobre el anunciado en la salida. */
+export const puertoEfectivo = (s: LocalService): number | null => s.port ?? s.detectedPort ?? null;
+
+/** RF-15: texto del puerto sin afirmar más de lo comprobado. */
+export function textoPuerto(s: LocalService): string {
+  const p = puertoEfectivo(s);
+  if (!p) return '';
+  const origen = s.port ? 'configurado' : 'detectado en la salida';
+  if (s.state !== 'running' || s.portOpen == null) return `Puerto ${p} ${origen} · no comprobado`;
+  return `Puerto ${p} ${origen} · ${s.portOpen ? 'responde' : 'no responde todavía'}`;
+}
+
+const MAX_LINEAS = 40;
+const MAX_CHARS = 4000;
+
+/** RF-15: borrador para el chat con el final del registro de un servicio que falló. No se envía solo. */
+export function errorParaChat(s: LocalService, logs: string | null): string {
+  const lineas = (logs ?? '').replace(/\x1b\[[0-9;?]*[A-Za-z]/g, '').split(/\r?\n/).filter(l => l.trim()).slice(-MAX_LINEAS);
+  let cola = lineas.join('\n');
+  if (cola.length > MAX_CHARS) cola = cola.slice(-MAX_CHARS);
+  const cabecera = `El servicio «${s.name}» (\`${s.command}\`) ${estadoServicio(s).toLowerCase()}.`;
+  return cola ? `${cabecera}\n\nFinal del registro:\n\`\`\`\n${cola.replace(/```/g, "'''")}\n\`\`\`\n` : `${cabecera}\nNo dejó salida en el registro.\n`;
+}
+
+/** RF-15: el error solo va a la sesión activa si es del mismo proyecto que el servicio. */
+export const sesionDestino = (sid: string | null, sesionProyecto: string | undefined, proyecto: string | null): string | null =>
+  sid && proyecto && sesionProyecto === proyecto ? sid : null;

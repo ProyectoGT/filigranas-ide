@@ -211,6 +211,8 @@ let mockJevSettings = { mode: 'local', policy: 'balanced', timeoutSecs: 3, model
 const mockJevStatus = () => ({ settings: mockJevSettings, supported: false, service: 'Filigranas IDE TypeSafe', account: 'jev', codexModels: [] });
 let mockBackups: { file: string; label: string; size: number; modified: number | null }[] = [];
 let mockRestorePending = false;
+let mockJevAdvisor = { enabled: false, daily: 20, usedToday: 0 };
+const mockJevStatus = () => ({ settings: mockJevSettings, supported: false, service: 'Filigranas IDE TypeSafe', account: 'jev', codexModels: [], advisor: mockJevAdvisor });
 let mockCliAuto = true;
 let mockCodexVersion = 'codex-cli 0.169.0';
 /** Simula el aviso del bucle automático: `__mockCliUpdates()` en la consola. */
@@ -1530,7 +1532,9 @@ mockIPC(
         return mockJevStatus();
       case 'jev_configure':
         if (a.change.mode !== 'local') fail('Jev requiere un almacén de credenciales del sistema');
+        if (a.change.advisorDaily != null && !(Number.isInteger(a.change.advisorDaily) && a.change.advisorDaily >= 1 && a.change.advisorDaily <= 100)) fail('El límite diario de consultas T2 debe estar entre 1 y 100');
         mockJevSettings = { mode: 'local', policy: a.change.policy, timeoutSecs: a.change.timeoutSecs, model: null, lightModel: null };
+        mockJevAdvisor = { ...mockJevAdvisor, enabled: false, daily: a.change.advisorDaily ?? mockJevAdvisor.daily };
         return mockJevStatus();
       case 'tools_status':
         return [
@@ -1573,6 +1577,8 @@ mockIPC(
       case 'services_list':
         return (mockServices.get(a.project) ?? []).map((service) =>
           ({ ...service, logs: service.id === a.logsFor ? service.logs : null }));
+      case 'services_detect':
+        return [{ name: 'dev', command: 'pnpm dev', port: 5173, source: 'package.json' }];
       case 'service_save': {
         const services = mockServices.get(a.project) ?? [];
         const id = a.form.id ?? crypto.randomUUID();
