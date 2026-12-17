@@ -1995,7 +1995,13 @@ export type LocalService = Omit<ServiceForm, 'id'> & {
   logs: string | null;
   /** Identidad de la última ejecución, independiente del PID. */
   run: string | null;
+  /** RF-15: puerto anunciado por el proceso en su salida. */
+  detectedPort?: number | null;
+  /** RF-15: el puerto efectivo acepta conexiones; null/ausente si no aplica. */
+  portOpen?: boolean | null;
 };
+/** RF-15: comando propuesto a partir de los archivos del proyecto; proponer no guarda ni ejecuta. */
+export type ServiceSuggestion = { name: string; command: string; port: number | null; source: string };
 /** Con `expectedRun`, Stop y Restart se rechazan («La ejecución cambió.») si la ejecución viva es otra. */
 export type ServiceOutcome = {
   outcome: 'started' | 'already_running' | 'stopped' | 'restarted' | 'not_running' | 'removed';
@@ -2007,6 +2013,7 @@ export const localServices = {
   save: (project: string, form: ServiceForm) => invoke<string>('service_save', { project, form }),
   action: (project: string, id: string, action: ServiceAction, expectedRun: string | null = null) =>
     invoke<ServiceOutcome>('service_action', { project, id, action, expectedRun }),
+  detect: (project: string) => invoke<ServiceSuggestion[]>('services_detect', { project }),
 };
 
 export type DockerContainer = {

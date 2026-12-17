@@ -100,6 +100,9 @@ let cb = 0;
         const pid = s.pid; if (s.state !== 'running') s.pid = null;
         return { outcome: alive ? 'restarted' : 'started', run: s.run, pid };
       }
+      case 'services_detect':
+        // RF-15: solo C (vacío) tiene propuestas; proponer no guarda ni ejecuta.
+        return args.project === 'C' ? [{ name: 'dev', command: 'pnpm dev', port: 5173, source: 'package.json' }] : [];
       case 'service_save': {
         calls.push({ cmd, project: args.project, form: args.form });
         if (ctl.holdSave) await ctl.holdSave.promise;
@@ -212,6 +215,11 @@ const actions = (p?: string) => calls.filter(c => c.cmd === 'service_action' && 
     run().click();
     await until(() => !!root.querySelector('.qr-form'), 'formulario de alta mínima');
     const inputs = root.querySelectorAll('.qr-form input') as NodeListOf<HTMLInputElement>;
+    // RF-15: la propuesta detectada rellena el formulario sin guardar ni ejecutar.
+    await until(() => !!root.querySelector('.qr-form [data-sugerencias] button'), 'propuesta detectada en C');
+    (root.querySelector('.qr-form [data-sugerencias] button') as HTMLButtonElement).click();
+    await until(() => inputs[1].value === 'pnpm dev' && inputs[2].value === '5173', 'propuesta copiada al formulario');
+    ok(!calls.some(c => c.cmd === 'service_save') && actions().length === n, 'usar la propuesta no guarda ni ejecuta');
     const type = (el: HTMLInputElement, v: string) => { el.value = v; el.dispatchEvent(new InputEvent('input', { bubbles: true })); };
     type(inputs[0], 'web'); type(inputs[1], 'pnpm dev'); type(inputs[2], '99999');
     btn(root, 'Guardar servicio')!.click();

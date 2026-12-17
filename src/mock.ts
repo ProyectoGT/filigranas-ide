@@ -1555,6 +1555,8 @@ mockIPC(
       case 'services_list':
         return (mockServices.get(a.project) ?? []).map((service) =>
           ({ ...service, logs: service.id === a.logsFor ? service.logs : null }));
+      case 'services_detect':
+        return [{ name: 'dev', command: 'pnpm dev', port: 5173, source: 'package.json' }];
       case 'service_save': {
         const services = mockServices.get(a.project) ?? [];
         const id = a.form.id ?? crypto.randomUUID();
