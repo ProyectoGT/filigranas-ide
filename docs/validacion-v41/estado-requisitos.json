@@ -417,7 +417,7 @@
       ],
       "observed": "Presupuesto acumulado por sesión, límite diario, consentimiento revocado, red caída, 429, respuesta inválida y confianza fuera de rango degradan a T0 sin consulta externa. Varios defectos se reprodujeron en rojo y se corrigieron.",
       "platform": "macOS arm64",
-      "notes": "Parcial por límites concretos: no hay techo estricto de gasto (una consulta puede rebasar el tope con sus propios tokens y dos turnos concurrentes pueden leer el mismo saldo), el límite diario de 20 no es configurable y la prueba real de TypeSafe sigue ignorada. No es certificación con proveedor real. R5: #284 integrada; prueba con TypeSafe real bloqueada por credenciales.",
+      "notes": "Parcial por límites concretos: no hay techo estricto de gasto (una consulta puede rebasar el tope con sus propios tokens y dos turnos concurrentes pueden leer el mismo saldo), el límite diario de 20 no es configurable y la prueba real de TypeSafe sigue ignorada. No es certificación con proveedor real. R5 (prevalece): #284 integrada: límite diario configurable (1–100) y techo estricto; prueba con TypeSafe real bloqueada por credenciales.",
       "review": "c7d4b42 · actualizada con #199"
     },
     {
@@ -578,7 +578,7 @@
       ],
       "observed": "Quick Run en cabecera inicia, detiene y reinicia solo servicios propios por `run`, relee el estado real, distingue desconocido/parcial, permite alta mínima y abre preview en el Browser. La cabecera mide 48 pt en 6 anchos.",
       "platform": "macOS arm64",
-      "notes": "Parcial: faltan detección automática de comandos y puertos, comprobación de que el puerto responde, recarga en caliente y envío de errores al chat. El servicio solo guarda el puerto, así que la preview es la URL raíz. Prueba en Chromium, no ventana nativa. R5: #282 integrada; falta recorrido nativo (#292).",
+      "notes": "Parcial: faltan detección automática de comandos y puertos, comprobación de que el puerto responde, recarga en caliente y envío de errores al chat. El servicio solo guarda el puerto, así que la preview es la URL raíz. Prueba en Chromium, no ventana nativa. R5 (prevalece): #282 integrada; falta recorrido nativo (#292).",
       "review": "c7d4b42 · actualizada con #202 y #207",
       "limit": "Sin recarga en caliente propia (depende del servidor del proyecto) ni recorrido en ventana nativa."
     },
@@ -597,7 +597,7 @@
       ],
       "observed": "Medido con PTY real: true color 24 bits exacto, TUI y resize completo, pantalla alternativa y reflow. Kitty Graphics y Sixel no negocian ni renderizan; el renderer efectivo es DOM, sin GPU.",
       "platform": "macOS arm64",
-      "notes": "Parcial: Kitty/Sixel sin soporte, GPU no adoptada, SSH/Windows/Linux/WKWebView N/V, Unicode/emoji y Nerd Fonts imperfectos. DEC-01 sigue abierta; este corte solo mide, no elige motor. R5/DEC-01: Kitty, Sixel y GPU no imprescindible pospuestos; se mantiene el motor actual.",
+      "notes": "Parcial: Kitty/Sixel sin soporte, GPU no adoptada, SSH/Windows/Linux/WKWebView N/V, Unicode/emoji y Nerd Fonts imperfectos. DEC-01 sigue abierta; este corte solo mide, no elige motor. R5 (prevalece)/DEC-01: Kitty, Sixel y GPU no imprescindible pospuestos; se mantiene el motor actual.",
       "review": "c7d4b42 · actualizada con #213"
     },
     {
@@ -648,7 +648,7 @@
       ],
       "observed": "La UI de Larry muestra tags y el estado «release sin confirmar»; no se ejecutó una publicación real ni se vinculó tag/release al SHA de forma visible.",
       "platform": "macOS arm64; scripts, sin release real",
-      "notes": "Sin cambios en #199..#220. Staging real y confirmación de release siguen pendientes (DEC-04). R5/DEC-04: consolidar sin rediseño ni ampliación; staging bloqueado por credenciales.",
+      "notes": "Sin cambios en #199..#220. Staging real y confirmación de release siguen pendientes (DEC-04). R5 (prevalece)/DEC-04: consolidar sin rediseño ni ampliación; staging bloqueado por credenciales.",
       "review": "c7d4b42 · revisada; sin cambios"
     },
     {
@@ -665,7 +665,7 @@
       ],
       "observed": "Base y migraciones históricas existen; no se ejecutó vinculación, despliegue ni reconciliación real de staging.",
       "platform": "macOS arm64; proveedores no conectados",
-      "notes": "Sin cambios en #199..#220. La verificación con proveedor vigente y staging real sigue pendiente.",
+      "notes": "Sin cambios en #199..#220. La verificación con proveedor vigente y staging real sigue pendiente. R5 (prevalece): validación con Coolify/Cloudflare bloqueada por credenciales de staging (#173).",
       "review": "c7d4b42 · revisada; sin cambios"
     },
     {
@@ -682,7 +682,7 @@
       ],
       "observed": "UI, DTO y confirmación existen; crear/ejecutar/exportar con cleanup real no se ejecutó.",
       "platform": "macOS arm64; Docker no usado",
-      "notes": "La integración de contenedores está en curso en su worktree; no se duplica. La elección Docker propio/sistema sigue pendiente (DEC-08). R5/DEC-08: Docker del sistema; motor propio descartado. Falta validación con Docker real (#173).",
+      "notes": "La integración de contenedores está en curso en su worktree; no se duplica. La elección Docker propio/sistema sigue pendiente (DEC-08). R5 (prevalece)/DEC-08: Docker del sistema; motor propio descartado. Falta validación con Docker real (#173).",
       "review": "c7d4b42 · revisada; encargo en curso"
     },
     {
@@ -699,7 +699,7 @@
       ],
       "observed": "Protocolo y seguridad tienen base; no se ejecutó continuidad Mac–Windows ni operación PTY remota real.",
       "platform": "macOS arm64; sin segundo dispositivo",
-      "notes": "Sin cambios en #199..#220. Linux y el cliente remoto completo siguen N/V. R5/DEC-09: Linux pospuesto.",
+      "notes": "Sin cambios en #199..#220. Linux y el cliente remoto completo siguen N/V. R5 (prevalece)/DEC-09: Linux pospuesto.",
       "review": "c7d4b42 · revisada; sin cambios"
     },
     {
@@ -716,7 +716,7 @@
       ],
       "observed": "La UI centraliza parte de las conexiones; login, caducidad, desconexión y reconexión reales no se ejecutaron.",
       "platform": "macOS arm64",
-      "notes": "La revisión de Cuentas/Conexiones está en curso en su worktree; no se duplica. No se declara aceptada.",
+      "notes": "La revisión de Cuentas/Conexiones está en curso en su worktree; no se duplica. No se declara aceptada. R5 (prevalece): validación con proveedores reales bloqueada por credenciales (#173, #174).",
       "review": "c7d4b42 · revisada; encargo en curso"
     },
     {
@@ -804,7 +804,7 @@
       ],
       "observed": "Tres perfiles históricos (v3 Dokploy, v8 Dokploy y v8 Coolify) migran conservando todas las tablas y datos sin vista activa, con copia previa 0o600, rollback total ante fallo tardío, reapertura idempotente y restauración manual idéntica.",
       "platform": "macOS arm64",
-      "notes": "Parcial: exportación/importación completa entre equipos y restauración desde UI no existen; los borradores del editor (localStorage) y el texto sin enviar no se cubren; falta ensayo con copia de perfil real y perfiles v2. No se declara aceptación nativa. R5: PR #285 abierta (#289); falta CI verde y recorrido nativo.",
+      "notes": "Parcial: exportación/importación completa entre equipos y restauración desde UI no existen; los borradores del editor (localStorage) y el texto sin enviar no se cubren; falta ensayo con copia de perfil real y perfiles v2. No se declara aceptación nativa. R5 (prevalece): PR #285 abierta (#289); falta CI verde y recorrido nativo.",
       "review": "c7d4b42 · actualizada con #219"
     },
     {
@@ -838,7 +838,7 @@
       ],
       "observed": "Pipeline e instaladores existen; #218 midió binario release (12,9 MiB), dist sin chunk mock, arranque frío/caliente, heap, CPU en reposo y cierre limpio en Apple M4.",
       "platform": "macOS arm64; sin Windows/Linux",
-      "notes": "Parcial: Linux, GPU, firma/paquete real, actualización A→B, WKWebView/.app y actividad multi-hora siguen N/V. Cifras de un equipo, no promedios. R5/DEC-09: Linux pospuesto; compatibilidad arquitectónica conservada.",
+      "notes": "Parcial: Linux, GPU, firma/paquete real, actualización A→B, WKWebView/.app y actividad multi-hora siguen N/V. Cifras de un equipo, no promedios. R5 (prevalece)/DEC-09: Linux pospuesto; compatibilidad arquitectónica conservada.",
       "review": "c7d4b42 · actualizada con #218"
     },
     {
@@ -991,7 +991,7 @@
       ],
       "observed": "Sigue existiendo el modo ampliado que oculta la conversación; los splits multichat están en curso.",
       "platform": "macOS arm64",
-      "notes": "Desviación vigente: «Ampliar» oculta el chat y el contrato pide herramientas bajo demanda sin modo separado. No se duplica el encargo de splits.",
+      "notes": "Desviación vigente: «Ampliar» oculta el chat y el contrato pide herramientas bajo demanda sin modo separado. No se duplica el encargo de splits. R5 (prevalece): #288 integrada (barra de sesión sin solape); falta recorrido nativo (#292).",
       "review": "c7d4b42 · revisada; encargo en curso"
     },
     {
@@ -1238,7 +1238,7 @@
       ],
       "observed": "La UI dice «release sin confirmar»; tag/release no se vinculan al SHA de forma visible.",
       "platform": "macOS arm64",
-      "notes": "Sin cambios en #199..#220. Merge/tag/release reales y la separación Larry/Publishing siguen pendientes (DEC-04). R5/DEC-04: consolidar sin rediseño ni ampliación.",
+      "notes": "Sin cambios en #199..#220. Merge/tag/release reales y la separación Larry/Publishing siguen pendientes (DEC-04). R5 (prevalece)/DEC-04: consolidar sin rediseño ni ampliación.",
       "review": "c7d4b42 · revisada; sin cambios"
     },
     {
@@ -1462,7 +1462,7 @@
       ],
       "observed": "JS re-ejecutado en c7d4b42: install, build y test en verde (278/279, 1 skip opt-in). Rust no se re-ejecutó (prohibido en este encargo): se citan las suites y Clippy de las PRs integradas. La primera pasada de `pnpm test` tuvo un timeout de quickRunCabecera bajo carga, no reproducido aislado ni en la segunda pasada.",
       "platform": "macOS arm64",
-      "notes": "Implementado, no verificado: no hay una re-ejecución completa de cargo test/Clippy sobre c7d4b42 ni se consultó la CI del merge; el verde de cada PR no se presenta como aceptación del SHA de merge. El flake queda registrado.",
+      "notes": "Implementado, no verificado: no hay una re-ejecución completa de cargo test/Clippy sobre c7d4b42 ni se consultó la CI del merge; el verde de cada PR no se presenta como aceptación del SHA de merge. El flake queda registrado. R5 (prevalece): #286 integrada; intermitencias de arneses Chromium en #298.",
       "review": "c7d4b42 · actualizada con la base nueva"
     },
     {
@@ -1598,7 +1598,7 @@
       ],
       "observed": "Los contratos H4 existen y Browser QA mejora la propiedad de run y evidencias; no se activaron gates con proveedores reales.",
       "platform": "macOS arm64; sin proveedores ni segundo dispositivo",
-      "notes": "Parcial: staging, Remote entre dispositivos, sandbox y Coolify/Cloudflare reales siguen N/V. No se activan gates sin evidencia.",
+      "notes": "Parcial: staging, Remote entre dispositivos, sandbox y Coolify/Cloudflare reales siguen N/V. No se activan gates sin evidencia. R5 (prevalece): staging Coolify/Cloudflare bloqueado por credenciales; sandboxes/Remote siguen abiertos (DEC-08 parcial).",
       "review": "c7d4b42 · actualizada con #209 y #217"
     },
     {
@@ -1616,7 +1616,7 @@
       ],
       "observed": "Medición real en equipo de uso: binario release 12,9 MiB, build 4,3–6,0 s, arranque frío/caliente, heap 3,7 MB, CPU en reposo 1,58% y cierre limpio sin procesos. La parte de render de terminal se midió en #213.",
       "platform": "macOS arm64",
-      "notes": "Parcial: Chromium headless, no WKWebView/.app; sin GPU, Windows/Linux, actividad multi-hora ni interacción con widgets del Desk; n=1 equipo. No se imponen umbrales nuevos. R5: #283 integrada; falta recorrido nativo (#292).",
+      "notes": "Parcial: Chromium headless, no WKWebView/.app; sin GPU, Windows/Linux, actividad multi-hora ni interacción con widgets del Desk; n=1 equipo. No se imponen umbrales nuevos. R5 (prevalece): #283 integrada; falta recorrido nativo (#292).",
       "review": "c7d4b42 · actualizada con #218"
     },
     {
@@ -1632,7 +1632,7 @@
       ],
       "observed": "La matriz de instaladores y el updater existen; no se ejecutó instalación, firma, hash ni actualización A→B.",
       "platform": "macOS arm64; sin Windows/Linux",
-      "notes": "Sin cambios en #199..#220. Linux sigue pendiente de decisión (DEC-09); firma/integridad reales N/V. R5/DEC-09: Linux pospuesto; instaladores Windows/macOS pendientes.",
+      "notes": "Sin cambios en #199..#220. Linux sigue pendiente de decisión (DEC-09); firma/integridad reales N/V. R5 (prevalece)/DEC-09: Linux pospuesto; instaladores Windows/macOS pendientes.",
       "review": "c7d4b42 · revisada; sin cambios"
     },
     {
@@ -1670,7 +1670,7 @@
         "rows": [
           "RF-16"
         ],
-        "scope_status": "pospuesto"
+        "scope_status": "Kitty, Sixel y GPU no imprescindible pospuestos; el resto de RF-16 sigue en alcance"
       },
       {
         "id": "DEC-04",
@@ -1679,7 +1679,7 @@
           "RF-19",
           "LAR-10"
         ],
-        "scope_status": "en alcance; staging bloqueado por credenciales"
+        "scope_status": "en alcance solo el flujo existente; separación Larry/Publishing y flujo separado no se abordan; staging bloqueado"
       },
       {
         "id": "DEC-08",
@@ -1687,7 +1687,7 @@
         "rows": [
           "RF-21"
         ],
-        "scope_status": "en alcance; motor propio descartado"
+        "scope_status": "decisión parcial: Docker del sistema; sandboxes, Tailscale/SSH/Remote y simuladores siguen abiertos"
       },
       {
         "id": "DEC-09",
@@ -1703,8 +1703,9 @@
     "blocked_external": {
       "reason": "Faltan credenciales de staging de Coolify, Cloudflare y TypeSafe",
       "rows": [
+        "RF-20",
+        "RF-23",
         "RF-06",
-        "RF-14",
         "RF-19",
         "CA-06",
         "CA-09"
@@ -1720,7 +1721,8 @@
       "DEC-05",
       "DEC-06",
       "DEC-07",
-      "DEC-10"
+      "DEC-10",
+      "DEC-08 (salvo Docker)"
     ],
     "integration": [
       {
@@ -1748,13 +1750,37 @@
         "sha": "1319313"
       },
       {
+        "pr": 286,
+        "rows": [
+          "CA-01"
+        ],
+        "state": "integrada",
+        "sha": "d4e5b5a"
+      },
+      {
+        "pr": 287,
+        "rows": [
+          "CA-10"
+        ],
+        "state": "integrada",
+        "sha": "e12e277"
+      },
+      {
+        "pr": 288,
+        "rows": [
+          "UX-39"
+        ],
+        "state": "integrada",
+        "sha": "c0bb2da"
+      },
+      {
         "pr": 285,
         "rows": [
           "RF-28"
         ],
         "state": "abierta",
         "issue": 289,
-        "note": "CI roja por mockJevStatus duplicado tras resolver conflicto con #284"
+        "note": "CI Windows verde tras f1fc25c; macOS pendiente de runner; hallazgos 1, 5 y 6 corregidos, resto en #293"
       }
     ],
     "native_validation_issue": 292,
@@ -1773,7 +1799,16 @@
         "cause": "qa_timeout_uncertain Target.setAutoAttach 16-62 ms",
         "isolated_main_c0bb2da": "30/30",
         "isolated_pr285": "30/30",
-        "classification": "intermitencia de tiempo bajo carga; no regresión"
+        "classification": "intermitencia preexistente de los arneses bajo carga; no regresión",
+        "full_run_main_c0bb2da": {
+          "tests": 529,
+          "pass": 520,
+          "fail": 5,
+          "skipped": 4,
+          "chromium_fail": 3,
+          "release_fail": 2
+        },
+        "issue": 298
       },
       "release_fixture": {
         "failures": 2,
@@ -1786,6 +1821,7 @@
         "executed": false,
         "reason": "Panda bloquea ejecutables nuevos generados por cargo en los worktrees; se acredita por CI"
       }
-    }
+    },
+    "precedence": "revision_5 y las notas 'R5' de cada fila prevalecen sobre el texto anterior de esa misma nota y sobre las secciones de revisiones previas"
   }
 }
