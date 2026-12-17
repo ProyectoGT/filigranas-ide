@@ -45,7 +45,8 @@ fn list_in(dir: &Path) -> CmdResult<Vec<BackupInfo>> {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some(rest) = name.strip_prefix(&prefix).and_then(|r| r.strip_suffix(".sqlite3")) else { continue };
         // La etiqueta es lo anterior al UUID final (36 caracteres) y su guion.
-        let Some(label) = rest.len().checked_sub(37).map(|cut| &rest[..cut]).filter(|l| !l.is_empty()) else { continue };
+        // `get` y no `[..cut]`: un nombre ajeno con caracteres no ASCII no puede provocar un pánico.
+        let Some(label) = rest.len().checked_sub(37).and_then(|cut| rest.get(..cut)).filter(|l| !l.is_empty()) else { continue };
         let meta = entry.metadata().map_err(err)?;
         if !meta.is_file() { continue; }
         let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
@@ -61,6 +62,14 @@ fn backup_path(dir: &Path, file: &str) -> CmdResult<PathBuf> {
         return Err("Copia de seguridad desconocida".into());
     }
     Ok(dir.join(file))
+}
+
+/// ¿Cae `dest` dentro del perfil? Compara rutas reales (resuelve `..`, symlinks y `\\?\`) y sin
+/// distinguir mayúsculas, porque Windows y macOS no las distinguen: escribir ahí podría pisar la base abierta.
+fn inside_profile(dir: &Path, dest: &Path) -> CmdResult<bool> {
+    let parent = dest.parent().filter(|p| !p.as_os_str().is_empty()).ok_or("Ruta de exportación no válida.")?;
+    let real = |p: &Path| p.canonicalize().map(|p| PathBuf::from(p.to_string_lossy().to_lowercase())).map_err(err);
+    Ok(real(parent)?.starts_with(real(dir)?))
 }
 
 /// Un origen restaurable: SQLite íntegro, con versión que esta app sabe abrir y con perfil de Filigranas.
@@ -146,7 +155,7 @@ pub async fn data_backup_export(app: AppHandle, file: String, dest: String) -> C
         let dir = data_dir(&app)?;
         let src = backup_path(&dir, &file)?;
         let dest = PathBuf::from(dest);
-        if dest.starts_with(&dir) { return Err("Elige una carpeta fuera del perfil de Filigranas.".into()); }
+        if inside_profile(&dir, &dest)? { return Err("Elige una carpeta fuera del perfil de Filigranas.".into()); }
         std::fs::copy(&src, &dest).map_err(err)?;
         validate_source(&dest).map(|_| ())
     }).await.map_err(err)?
@@ -242,6 +251,29 @@ mod tests {
         for nombre in ["../x", "filigranas.db", "otro.sqlite3", "filigranas.db.restore-pending"] {
             assert!(backup_path(&dir, nombre).is_err(), "{nombre}");
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn export_refuses_any_spelling_of_the_profile_folder() {
+        let dir = perfil();
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        for dest in [dir.join(DB_FILE), dir.join("sub").join("..").join(DB_FILE), dir.join("sub").join("x.sqlite3")] {
+            assert!(inside_profile(&dir, &dest).unwrap(), "{}", dest.display());
+        }
+        if cfg!(any(windows, target_os = "macos")) {
+            let mayusculas = PathBuf::from(dir.to_string_lossy().to_uppercase());
+            assert!(inside_profile(&dir, &mayusculas.join(DB_FILE)).unwrap(), "mayúsculas distintas");
+        }
+        assert!(!inside_profile(&dir, &std::env::temp_dir().join("copia.sqlite3")).unwrap());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn non_ascii_names_in_the_profile_do_not_break_the_list() {
+        let dir = perfil();
+        std::fs::write(dir.join(format!("{DB_FILE}.é{}.sqlite3", "x".repeat(36))), b"").unwrap();
+        assert!(list_in(&dir).unwrap().iter().all(|c| !c.file.contains('é')));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
