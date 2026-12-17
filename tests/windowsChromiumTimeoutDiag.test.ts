@@ -28,8 +28,10 @@ test('Page.navigate expirado nombra la etapa del documento y el retraso del bucl
   const server = createServer((_req, res) => { held.add(res); });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const browser = await launch({ origins: [origin], headless: true });
+  // Si el navegador no arranca, el servidor también se cierra: si no, el archivo no termina.
+  let browser: Awaited<ReturnType<typeof launch>> | undefined;
   try {
+    browser = await launch({ origins: [origin], headless: true });
     await assert.rejects(
       browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + '/' } }),
       (e: Error) => {
@@ -38,7 +40,7 @@ test('Page.navigate expirado nombra la etapa del documento y el retraso del bucl
       },
     );
   } finally {
-    await browser.close();
+    await browser?.close();
     for (const res of held) res.destroy();
     server.closeAllConnections();
     server.close();
@@ -52,8 +54,9 @@ test('un script bloqueado se atribuye a la página navegada con su origen y sin 
   });
   await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
-  const browser = await launch({ origins: [origin], headless: true });
+  let browser: Awaited<ReturnType<typeof launch>> | undefined;
   try {
+    browser = await launch({ origins: [origin], headless: true });
     await browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + '/' } });
     const { observation } = await browser.command({ sequence: 2, action: { kind: 'logs' } });
     // Edge can report failures from its own targets in the same log.
@@ -63,7 +66,7 @@ test('un script bloqueado se atribuye a la página navegada con su origen y sin 
       [['page', 'Script', 'http://127.0.0.1:1', undefined]]);
     assert.doesNotMatch(JSON.stringify(observation.logs), /privado|q=1/);
   } finally {
-    await browser.close();
+    await browser?.close();
     server.closeAllConnections();
     server.close();
   }
