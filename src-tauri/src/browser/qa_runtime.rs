@@ -34,14 +34,15 @@ pub struct Runtime {
 
 impl Runtime {
     fn stop(&self) {
+        // El vigilante y el cierre explícito deben esperar a la misma limpieza.
+        let mut child = self
+            .child
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         if self.stopped.swap(true, Ordering::SeqCst) {
             return;
         }
-        if let Ok(mut child) = self.child.lock() {
-            if matches!(child.try_wait(), Ok(Some(_))) {
-                let _ = std::fs::remove_dir_all(self.evidence_dir.join("profile"));
-                return;
-            }
+        if !matches!(child.try_wait(), Ok(Some(_))) {
             // Kill the entire owned process tree on Windows, including Chromium.
             #[cfg(windows)]
             let _ = crate::cli::command("taskkill")
@@ -58,8 +59,18 @@ impl Runtime {
             let _ = child.kill();
             let _ = child.wait();
         }
-        // Generated path owned by this run, never a caller-provided directory.
-        let _ = std::fs::remove_dir_all(self.evidence_dir.join("profile"));
+        // Chromium puede tardar en liberar sus archivos después de taskkill.
+        let profile = self.evidence_dir.join("profile");
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        while let Err(error) = std::fs::remove_dir_all(&profile) {
+            if error.kind() == std::io::ErrorKind::NotFound
+                || !cfg!(windows)
+                || std::time::Instant::now() >= deadline
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
     fn exchange(&self, value: &Value) -> CmdResult<Value> {
         if self.stopped.load(Ordering::SeqCst) {
@@ -73,6 +84,25 @@ impl Runtime {
             .recv_timeout(Duration::from_secs(15))
             .map_err(|_| "qa_timeout_uncertain: reconcile before retry".into())
     }
+}
+
+fn record_stopped(
+    conn: &rusqlite::Connection,
+    run_id: &str,
+    action_id: i64,
+    reason: &str,
+) -> CmdResult<()> {
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    let changed = tx
+        .execute(
+            "UPDATE qa_runs SET status='stopped' WHERE id=?1 AND status='running'",
+            [run_id],
+        )
+        .map_err(err)?;
+    if changed == 1 && automation::read_action(&tx, action_id)?.status == "running" {
+        automation::reconcile_action(&tx, action_id, "uncertain", Some(reason))?;
+    }
+    tx.commit().map_err(err)
 }
 
 fn verify_revision(rt: &Runtime) -> CmdResult<()> {
@@ -545,15 +575,11 @@ pub async fn browser_qa_start(
             if valid.is_err() || exited || started.elapsed() > Duration::from_secs(300) {
                 watched.stop();
                 if let Ok(conn) = state.db.lock() {
-                    let _ = conn.execute(
-                        "UPDATE qa_runs SET status='stopped' WHERE id=?1",
-                        [&watched_id],
-                    );
-                    let _ = automation::reconcile_action(
+                    let _ = record_stopped(
                         &conn,
+                        &watched_id,
                         watched.action_id,
-                        "uncertain",
-                        Some("lease, cancellation or global policy revoked"),
+                        "lease, cancellation or global policy revoked",
                     );
                 }
                 break;
@@ -795,15 +821,12 @@ fn stop_run(app: AppHandle, run_id: String) -> CmdResult<()> {
     rt.stop();
     let state = app.state::<AppState>();
     let conn = state.db.lock().map_err(err)?;
-    conn.execute("UPDATE qa_runs SET status='stopped' WHERE id=?1", [run_id])
-        .map_err(err)?;
-    automation::reconcile_action(
+    record_stopped(
         &conn,
+        &run_id,
         rt.action_id,
-        "uncertain",
-        Some("stopped; evidence requires review before reconciliation"),
-    )?;
-    Ok(())
+        "stopped; evidence requires review before reconciliation",
+    )
 }
 
 /// A run can pass only with at least one real assertion and no failed step.
