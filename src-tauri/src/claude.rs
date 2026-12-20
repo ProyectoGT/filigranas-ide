@@ -381,7 +381,14 @@ impl Claude {
             crate::sandbox::probe_runtime(rt)?;
         }
         let readonly = state.permissions.get(session.id) == crate::autoapprove::Mode::ReadOnly;
-        let mut procs = self.procs.lock().map_err(err)?;
+        // #301: si Claude Code se está actualizando, se espera sin el cerrojo `procs`;
+        // `shutdown` lo necesita al cerrar la app. En sandbox no se lanza la CLI del host.
+        let (host_claude, mut procs) = if sandbox_rt.is_some() {
+            (None, self.procs.lock().map_err(err)?)
+        } else {
+            let (path, procs) = crate::cli::program_locked("claude", &self.procs)?;
+            (Some(path), procs)
+        };
         if let Some(p) = procs.get(&session.id) {
             let busy = state.tracker.get(session.id).running;
             let same_options = p.tools_version == crate::delegate::TOOLS_VERSION && p.pinned_model == pinned_model && (effort.is_none() || p.effort.as_deref() == effort);
@@ -452,7 +459,7 @@ impl Claude {
         let mut cmd = if let Some(rt) = &sandbox_rt {
             crate::sandbox::claude_exec_command(rt, &claude_args)?
         } else {
-            let mut host_cmd = crate::cli::command(crate::cli::program("claude"));
+            let mut host_cmd = crate::cli::command(host_claude.unwrap_or_else(|| crate::cli::program("claude")));
             host_cmd.args(&claude_args).current_dir(session.cwd());
             if let Some(path) = login_path() {
                 host_cmd.env("PATH", path);
