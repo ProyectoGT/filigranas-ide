@@ -213,7 +213,8 @@ pub(crate) fn program_locked<'a, T>(name: &str, lock: &'a Mutex<T>) -> Result<(s
             return Ok((resolve(name), guard));
         }
     }
-    // Como `program`: tras agotar la espera se lanza igualmente.
+    // Como `program`: tras una última espera se lanza igualmente.
+    wait_update(name);
     let guard = lock.lock().map_err(|e| e.to_string())?;
     Ok((resolve(name), guard))
 }
