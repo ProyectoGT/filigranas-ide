@@ -969,12 +969,19 @@ export const appActions = {
 
   // --- Carga real desde el núcleo IPC ---
   async loadWorkspace() {
+    const base = await this.loadWorkspaceBase();
+    if (base) await this.loadWorkspaceDetails(base);
+  },
+
+  /** Primera fase: raíz, grupos, proyectos y proyecto activo (una sola llamada rápida).
+   *  Basta para pintar el escritorio; `null` si no se pudo cargar (#302). */
+  async loadWorkspaceBase(): Promise<{ paths: string[]; active: string | null } | null> {
     setAppState('loading', true);
     const wsRes = await safeIpc(() => api.workspace());
     if (!wsRes.ok) {
       setAppState('loading', false);
       this.pushToast(`No se pudo cargar el espacio de trabajo: ${wsRes.error.message}`, 'error');
-      return;
+      return null;
     }
     const ws = wsRes.data;
     const active =
@@ -989,7 +996,12 @@ export const appActions = {
       setAppState('activeProject', active);
     });
 
-    const paths = ws.projects.filter((p) => !p.archived).map((p) => p.path);
+    return { paths: ws.projects.filter((p) => !p.archived).map((p) => p.path), active };
+  },
+
+  /** Segunda fase: inicio, proveedores y proyecto activo. Puede tardar cientos de ms
+   *  (git, Docker, sondeos); la vista ya pintada se actualiza al llegar (#302). */
+  async loadWorkspaceDetails({ paths, active }: { paths: string[]; active: string | null }) {
     await Promise.allSettled([
       this.loadHome(paths, active),
       this.loadProvidersAndJev(),

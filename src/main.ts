@@ -41,12 +41,18 @@ export async function arrancar(): Promise<void> {
   disposeEvents?.();
   disposeEvents = await startEventHub();
 
+  // El escritorio se pinta en cuanto se conocen los proyectos y el activo; el inicio,
+  // los proveedores y el estado git llegan después y lo actualizan (#302).
+  const fallo = (err: unknown) => { console.error('No se pudo cargar el espacio de trabajo', err); };
+  let detalles: Promise<void> = Promise.resolve();
   try {
-    await appActions.loadWorkspace();
+    const base = await appActions.loadWorkspaceBase();
+    if (base) detalles = appActions.loadWorkspaceDetails(base).catch(fallo);
   } catch (err) {
-    console.error('No se pudo cargar el espacio de trabajo', err);
+    fallo(err);
   }
   await next.boot();
+  await detalles;
   installTerminals();
   disposePatches?.();
   disposePatches = runPatches(next);
