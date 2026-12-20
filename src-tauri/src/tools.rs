@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::cli::{login_path, resolve, UpdateGate, UPDATE_LIMIT};
+use crate::cli::{login_path, resolve, UpdateGate, UpdateMarker, UPDATE_LIMIT};
 use crate::{db, err, AppState, CmdResult};
 
 // Estado de las CLI que usa el IDE: si están instaladas y si tienen la
@@ -55,6 +55,11 @@ fn run(name: &str, args: &[&str]) -> Option<(bool, String)> {
 }
 
 pub(crate) fn run_for(name: &str, args: &[&str], limit: Duration) -> Option<(bool, String)> {
+    run_for_spawned(name, args, limit, |_| {})
+}
+
+/// Como [`run_for`]; `spawned` recibe el PID del proceso en cuanto existe.
+fn run_for_spawned(name: &str, args: &[&str], limit: Duration, spawned: impl FnOnce(u32)) -> Option<(bool, String)> {
     let mut cmd = crate::cli::command(resolve(name));
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if name == "gh" {
@@ -64,6 +69,7 @@ pub(crate) fn run_for(name: &str, args: &[&str], limit: Duration) -> Option<(boo
         cmd.env("PATH", path);
     }
     let mut child = cmd.spawn().ok()?;
+    spawned(child.id());
     // La salida se lee mientras corre: una actualización puede escribir más
     // de lo que cabe en el búfer del pipe y quedarse bloqueada.
     let (tx, rx) = std::sync::mpsc::channel();
@@ -384,9 +390,13 @@ fn update_one(app: &AppHandle, spec: &'static Spec) -> Option<Update> {
     if in_use(app, spec.id) {
         return Some(busy("se actualizará cuando quede libre"));
     }
+    // #304: otra instancia (o una anterior ya cerrada) puede seguir actualizándola.
+    let Some(marker) = UpdateMarker::take(spec.id) else { return Some(busy("se está actualizando en otra ventana de Filigranas")) };
     let from = first_line(&run(spec.id, &["--version"])?.1);
-    let (ok, text) = run_for(spec.id, args, UPDATE_LIMIT).unwrap_or((false, "no se pudo lanzar la actualización".into()));
+    let (ok, text) = run_for_spawned(spec.id, args, UPDATE_LIMIT, |pid| marker.owner(pid))
+        .unwrap_or((false, "no se pudo lanzar la actualización".into()));
     let to = run(spec.id, &["--version"]).map(|(_, t)| first_line(&t));
+    drop(marker);
     drop(gate);
     Some(outcome(spec, from, ok, &text, to))
 }
