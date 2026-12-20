@@ -3,7 +3,7 @@ use std::ffi::OsStr;
 use std::process::Command;
 #[cfg(unix)]
 use std::process::Stdio;
-use std::sync::{Condvar, Mutex, OnceLock};
+use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
 use std::time::Duration;
 
 /// Plazo de una actualización (descarga incluida).
@@ -196,6 +196,28 @@ fn wait_update(name: &str) {
     }
 }
 
+fn update_in_progress(name: &str) -> bool {
+    updating().0.lock().map(|set| set.contains(name)).unwrap_or(false)
+}
+
+/// Como [`program`], pero devuelve además `lock` tomado sin ninguna
+/// actualización de `name` en curso. La espera se hace **sin** el cerrojo:
+/// quien lo necesite mientras tanto (p. ej. `shutdown` al cerrar la app) no
+/// queda detrás de una actualización que puede durar minutos (#301).
+pub(crate) fn program_locked<'a, T>(name: &str, lock: &'a Mutex<T>) -> Result<(std::path::PathBuf, MutexGuard<'a, T>), String> {
+    // Una actualización puede empezar entre la espera y el cerrojo: se vuelve a esperar.
+    for _ in 0..3 {
+        wait_update(name);
+        let guard = lock.lock().map_err(|e| e.to_string())?;
+        if !update_in_progress(name) {
+            return Ok((resolve(name), guard));
+        }
+    }
+    // Como `program`: tras agotar la espera se lanza igualmente.
+    let guard = lock.lock().map_err(|e| e.to_string())?;
+    Ok((resolve(name), guard))
+}
+
 /// Marca de actualización en curso; se retira al soltarla.
 pub(crate) struct UpdateGate(&'static str);
 
@@ -303,6 +325,31 @@ mod tests {
         waiter.join().unwrap();
         assert!(start.elapsed() >= Duration::from_millis(200) && start.elapsed() < Duration::from_secs(5));
         wait_update("otra-cli"); // sin actualización en curso no espera
+    }
+
+    /// #301: mientras se espera la actualización, el cerrojo del llamante queda
+    /// libre (el cierre de la app lo necesita); al terminar se devuelve tomado.
+    #[test]
+    fn waiting_for_an_update_does_not_hold_the_callers_lock() {
+        static SERVER: Mutex<u32> = Mutex::new(0);
+        let gate = UpdateGate::take("fixture-cli-301").unwrap();
+        let waiter = std::thread::spawn(|| {
+            let (_, mut guard) = program_locked("fixture-cli-301", &SERVER).unwrap();
+            *guard += 1;
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!waiter.is_finished(), "debe esperar a la actualización");
+        // Lo que haría `shutdown`: toma el cerrojo sin esperar a la actualización.
+        let start = Instant::now();
+        drop(SERVER.lock().unwrap());
+        assert!(start.elapsed() < Duration::from_millis(100), "el cerrojo no debe quedar retenido durante la espera");
+        drop(gate);
+        waiter.join().unwrap();
+        assert_eq!(*SERVER.lock().unwrap(), 1, "tras la actualización se lanza con el cerrojo tomado");
+        // Sin actualización en curso no espera.
+        let start = Instant::now();
+        drop(program_locked("otra-cli-301", &SERVER).unwrap());
+        assert!(start.elapsed() < Duration::from_secs(1));
     }
 
     /// Una CLI instalada después de arrancar (solo en el PATH del registro)
