@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager, State};
 
-use crate::cli::{login_path, program};
+use crate::cli::login_path;
 use crate::rpc::{Incoming, Rpc};
 use crate::{db, err, runs, tasks, workspace::project_path, AppState, CmdResult};
 
@@ -481,7 +481,12 @@ impl Codex {
 
     /// El proceso en marcha, o uno nuevo si no hay o terminó.
     fn rpc(&self, app: &AppHandle) -> CmdResult<Arc<Rpc>> {
-        let mut slot = self.server.lock().map_err(err)?;
+        if let Some(rpc) = self.current() {
+            return Ok(rpc);
+        }
+        // #301: si Codex se está actualizando, se espera sin el cerrojo; `shutdown`
+        // lo necesita al cerrar la app y no debe quedar detrás de la actualización.
+        let (codex, mut slot) = crate::cli::program_locked("codex", &self.server)?;
         if let Some(s) = slot.as_ref() {
             if s.rpc.alive() {
                 return Ok(s.rpc.clone());
@@ -491,7 +496,7 @@ impl Codex {
             let _ = old.child.kill();
             let _ = old.child.wait();
         }
-        let mut cmd = crate::cli::command(program("codex"));
+        let mut cmd = crate::cli::command(codex);
         cmd.arg("app-server").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
         if let Some(path) = login_path() {
             cmd.env("PATH", path);
