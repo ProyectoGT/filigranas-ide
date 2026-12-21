@@ -248,10 +248,17 @@ impl Drop for UpdateGate {
 /// dejar la CLI a medias) y otra instancia no debe lanzar una segunda. El archivo
 /// guarda el PID del proceso de actualización: mientras viva, nadie más actualiza
 /// esa CLI. Una marca cuyo proceso murió, o más antigua que el plazo, se descarta.
-pub(crate) struct UpdateMarker(std::path::PathBuf);
+pub(crate) struct UpdateMarker {
+    /// `None` si no hay carpeta temporal utilizable: no se bloquea ni se toca nada.
+    path: Option<std::path::PathBuf>,
+    /// PID escrito en la marca: `Drop` solo la retira si sigue siendo la suya.
+    pid: std::sync::atomic::AtomicU32,
+}
 
 /// Plazo máximo de una marca: el de la actualización con margen.
 const MARKER_MAX_AGE: Duration = Duration::from_secs(2 * UPDATE_LIMIT.as_secs() + 60);
+/// Una marca recién creada puede estar aún vacía: mientras tanto cuenta como vigente.
+const MARKER_WRITE_GRACE: Duration = Duration::from_secs(5);
 
 impl UpdateMarker {
     pub(crate) fn take(id: &str) -> Option<Self> {
@@ -259,65 +266,86 @@ impl UpdateMarker {
     }
 
     fn take_at(path: std::path::PathBuf, max_age: Duration) -> Option<Self> {
+        let own = std::process::id();
         for _ in 0..2 {
             // `create_new` es atómico: de dos instancias simultáneas solo gana una.
             match std::fs::OpenOptions::new().write(true).create_new(true).open(&path) {
                 Ok(mut file) => {
                     use std::io::Write;
-                    let _ = write!(file, "{}", std::process::id());
-                    return Some(Self(path));
+                    let _ = write!(file, "{own}");
+                    return Some(Self { path: Some(path), pid: own.into() });
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     if marker_in_force(&path, max_age) { return None; }
                     let _ = std::fs::remove_file(&path); // marca abandonada
                 }
                 // Sin carpeta temporal utilizable no se bloquea la actualización.
-                Err(_) => return Some(Self(path)),
+                Err(_) => return Some(Self { path: None, pid: own.into() }),
             }
         }
         None
     }
 
     /// Apunta la marca al proceso que actualiza, que puede sobrevivir a la app.
+    /// Se escribe aparte y se renombra: nadie la lee nunca a medio escribir.
     pub(crate) fn owner(&self, pid: u32) {
-        let _ = std::fs::write(&self.0, pid.to_string());
+        let Some(path) = &self.path else { return };
+        let tmp = path.with_extension(format!("pid.{}.tmp", std::process::id()));
+        if std::fs::write(&tmp, pid.to_string()).is_ok() && std::fs::rename(&tmp, path).is_ok() {
+            self.pid.store(pid, std::sync::atomic::Ordering::SeqCst);
+        } else {
+            let _ = std::fs::remove_file(&tmp);
+        }
     }
 }
 
 impl Drop for UpdateMarker {
     fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.0);
+        let Some(path) = &self.path else { return };
+        // Solo la propia: otra instancia pudo descartarla por abandonada y crear la suya.
+        if marker_pid(path) == Some(self.pid.load(std::sync::atomic::Ordering::SeqCst)) {
+            let _ = std::fs::remove_file(path);
+        }
     }
 }
 
+fn marker_pid(path: &std::path::Path) -> Option<u32> {
+    std::fs::read_to_string(path).ok()?.trim().parse().ok()
+}
+
 fn marker_in_force(path: &std::path::Path, max_age: Duration) -> bool {
-    let fresh = std::fs::metadata(path).and_then(|m| m.modified()).ok()
-        .and_then(|t| t.elapsed().ok()).is_some_and(|age| age < max_age);
-    let alive = std::fs::read_to_string(path).ok()
-        .and_then(|t| t.trim().parse::<u32>().ok()).is_some_and(process_alive);
-    fresh && alive
+    let Some(age) = std::fs::metadata(path).and_then(|m| m.modified()).ok().and_then(|t| t.elapsed().ok()) else {
+        return false;
+    };
+    match marker_pid(path) {
+        Some(pid) => age < max_age && process_alive(pid),
+        // Vacía o ilegible: otra instancia la está escribiendo ahora mismo.
+        None => age < MARKER_WRITE_GRACE,
+    }
 }
 
 /// Si el proceso `pid` sigue vivo.
 pub(crate) fn process_alive(pid: u32) -> bool {
     #[cfg(windows)]
     {
-        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
-        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
-        // SAFETY: el handle se comprueba y se cierra; solo se consulta el código de salida.
+        use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+        use windows_sys::Win32::System::Threading::{OpenProcess, WaitForSingleObject, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_SYNCHRONIZE};
+        // SAFETY: el handle se comprueba y se cierra; solo se espera 0 ms a su señal de fin.
         unsafe {
-            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE, 0, pid);
             if handle.is_null() { return false; }
-            let mut code = 0u32;
-            let ok = GetExitCodeProcess(handle, &mut code) != 0;
+            let alive = WaitForSingleObject(handle, 0) == WAIT_TIMEOUT;
             CloseHandle(handle);
-            ok && code == STILL_ACTIVE as u32
+            alive
         }
     }
     #[cfg(unix)]
     {
+        // `kill(0)` y `kill(-1)` señalarían grupos, no un proceso.
+        let Ok(pid) = i32::try_from(pid) else { return false };
+        if pid <= 0 { return false; }
         // SAFETY: la señal 0 solo comprueba la existencia del proceso.
-        unsafe { libc::kill(pid as i32, 0) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) }
+        unsafe { libc::kill(pid, 0) == 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EPERM) }
     }
 }
 
@@ -464,6 +492,18 @@ mod tests {
         std::thread::sleep(Duration::from_millis(20));
         assert!(UpdateMarker::take_at(path.clone(), Duration::from_millis(1)).is_some(), "la marca caducada se descarta");
         assert!(!path.exists());
+
+        // Una marca recién creada y aún vacía (otra instancia escribiéndola) cuenta como vigente.
+        std::fs::write(&path, "").unwrap();
+        assert!(UpdateMarker::take_at(path.clone(), hour).is_none(), "marca vacía reciente");
+        std::fs::remove_file(&path).unwrap();
+
+        // Al soltarla solo se retira si sigue siendo la propia.
+        let mine = UpdateMarker::take_at(path.clone(), hour).unwrap();
+        std::fs::write(&path, "4294967295").unwrap(); // la sustituyó otra instancia
+        drop(mine);
+        assert!(path.exists(), "no se borra la marca ajena");
+        std::fs::remove_file(&path).unwrap();
     }
 
     /// Una CLI instalada después de arrancar (solo en el PATH del registro)

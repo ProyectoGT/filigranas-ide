@@ -391,7 +391,7 @@ fn update_one(app: &AppHandle, spec: &'static Spec) -> Option<Update> {
         return Some(busy("se actualizará cuando quede libre"));
     }
     // #304: otra instancia (o una anterior ya cerrada) puede seguir actualizándola.
-    let Some(marker) = UpdateMarker::take(spec.id) else { return Some(busy("se está actualizando en otra ventana de Filigranas")) };
+    let Some(marker) = UpdateMarker::take(spec.id) else { return Some(busy("otra instancia de Filigranas la está actualizando")) };
     let from = first_line(&run(spec.id, &["--version"])?.1);
     let (ok, text) = run_for_spawned(spec.id, args, UPDATE_LIMIT, |pid| marker.owner(pid))
         .unwrap_or((false, "no se pudo lanzar la actualización".into()));
