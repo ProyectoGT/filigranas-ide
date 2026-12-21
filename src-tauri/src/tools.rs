@@ -399,13 +399,13 @@ fn update_all(app: &AppHandle, specs: Vec<&'static Spec>) -> Vec<(&'static str, 
     handles.into_iter().map(|(id, h)| (id, h.join().ok().flatten())).collect()
 }
 
-fn auto_update_setting(conn: &rusqlite::Connection, development: bool) -> CmdResult<bool> {
+fn auto_update_setting(conn: &rusqlite::Connection, trial: bool) -> CmdResult<bool> {
     let value = db::get_setting(conn, AUTO_KEY).map_err(err)?;
     // Las CLI pertenecen al equipo, no al perfil: un ensayo no las actualiza sin activación expresa.
     Ok(match value.as_deref() {
         Some("0") => false,
         Some("1") => true,
-        _ => !development,
+        _ => !trial,
     })
 }
 
@@ -416,7 +416,11 @@ const PRODUCTION_ID: &str = "com.filigranas.ide";
 /// producción (validación, certificación, P0…): no actualiza las CLI del equipo
 /// sin activación expresa (#305).
 fn trial(identifier: &str) -> bool {
-    cfg!(debug_assertions) || identifier != PRODUCTION_ID
+    trial_for(identifier, cfg!(debug_assertions))
+}
+
+fn trial_for(identifier: &str, development: bool) -> bool {
+    development || identifier != PRODUCTION_ID
 }
 
 fn auto_enabled(app: &AppHandle) -> bool {
@@ -507,9 +511,13 @@ mod tests {
     #[test]
     fn an_isolated_profile_is_a_trial_and_does_not_update_clis_by_default() {
         for id in ["com.filigranas.ide.validacion", "com.filigranas.ide.cert", "com.filigranas.ide.dev.p0"] {
-            assert!(trial(id), "{id} es un ensayo");
+            assert!(trial_for(id, false) && trial_for(id, true), "{id} es un ensayo también en release");
         }
-        assert_eq!(trial(PRODUCTION_ID), cfg!(debug_assertions), "producción solo es ensayo en desarrollo");
+        assert!(!trial_for(PRODUCTION_ID, false), "producción release conserva la actualización por defecto");
+        assert!(trial_for(PRODUCTION_ID, true), "producción en desarrollo es un ensayo");
+        // La constante sigue al identificador real de producción.
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        assert_eq!(conf["identifier"], PRODUCTION_ID);
         let conn = db::open(std::path::Path::new(":memory:")).unwrap();
         assert!(!auto_update_setting(&conn, trial("com.filigranas.ide.validacion")).unwrap());
         db::set_setting(&conn, AUTO_KEY, "1").unwrap();
