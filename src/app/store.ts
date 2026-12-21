@@ -472,6 +472,9 @@ function setProjectSessions(project: string, list: Session[]) {
   setAppState('sessions', reconcile(map));
 }
 
+/** Carga de Inicio en curso, para no repetirla mientras dura (#302). */
+let homeEnCurso: { clave: string; promesa: Promise<void> } | null = null;
+
 export const appActions = {
   setNativeRuntime(native: boolean) {
     setAppState('nativeRuntime', native);
@@ -969,12 +972,19 @@ export const appActions = {
 
   // --- Carga real desde el núcleo IPC ---
   async loadWorkspace() {
+    const base = await this.loadWorkspaceBase();
+    if (base) await this.loadWorkspaceDetails(base);
+  },
+
+  /** Primera fase: raíz, grupos, proyectos y proyecto activo (una sola llamada rápida).
+   *  Basta para pintar el escritorio; `null` si no se pudo cargar (#302). */
+  async loadWorkspaceBase(): Promise<{ paths: string[]; active: string | null } | null> {
     setAppState('loading', true);
     const wsRes = await safeIpc(() => api.workspace());
     if (!wsRes.ok) {
       setAppState('loading', false);
       this.pushToast(`No se pudo cargar el espacio de trabajo: ${wsRes.error.message}`, 'error');
-      return;
+      return null;
     }
     const ws = wsRes.data;
     const active =
@@ -989,7 +999,12 @@ export const appActions = {
       setAppState('activeProject', active);
     });
 
-    const paths = ws.projects.filter((p) => !p.archived).map((p) => p.path);
+    return { paths: ws.projects.filter((p) => !p.archived).map((p) => p.path), active };
+  },
+
+  /** Segunda fase: inicio, proveedores y proyecto activo. Puede tardar cientos de ms
+   *  (git, Docker, sondeos); la vista ya pintada se actualiza al llegar (#302). */
+  async loadWorkspaceDetails({ paths, active }: { paths: string[]; active: string | null }) {
     await Promise.allSettled([
       this.loadHome(paths, active),
       this.loadProvidersAndJev(),
@@ -1001,18 +1016,26 @@ export const appActions = {
 
   async loadHome(paths: string[], focus: string | null) {
     if (!paths.length) return;
-    const [sumRes, recRes, actRes, metricsRes] = await Promise.all([
-      safeIpc(() => api.homeSummary(paths, focus)),
-      safeIpc(() => api.recentSessions(paths, 24)),
-      safeIpc(() => api.homeActivity(paths, 18)),
-      safeIpc(() => api.systemMetrics()),
-    ]);
-    batch(() => {
-      if (sumRes.ok) setAppState('homeSummaries', sumRes.data);
-      if (recRes.ok) setAppState('recentSessions', recRes.data);
-      if (actRes.ok) setAppState('homeActivity', actRes.data);
-      if (metricsRes.ok) setAppState('systemMetrics', metricsRes.data);
-    });
+    // Al arrancar, Inicio y la segunda fase la piden a la vez: `home_summary` lanza git
+    // por proyecto (~600 ms en Windows). La petición en curso con los mismos datos se comparte (#302).
+    const clave = JSON.stringify([paths, focus]);
+    if (homeEnCurso?.clave === clave) return homeEnCurso.promesa;
+    const promesa = (async () => {
+      const [sumRes, recRes, actRes, metricsRes] = await Promise.all([
+        safeIpc(() => api.homeSummary(paths, focus)),
+        safeIpc(() => api.recentSessions(paths, 24)),
+        safeIpc(() => api.homeActivity(paths, 18)),
+        safeIpc(() => api.systemMetrics()),
+      ]);
+      batch(() => {
+        if (sumRes.ok) setAppState('homeSummaries', sumRes.data);
+        if (recRes.ok) setAppState('recentSessions', recRes.data);
+        if (actRes.ok) setAppState('homeActivity', actRes.data);
+        if (metricsRes.ok) setAppState('systemMetrics', metricsRes.data);
+      });
+    })().finally(() => { if (homeEnCurso?.promesa === promesa) homeEnCurso = null; });
+    homeEnCurso = { clave, promesa };
+    return promesa;
   },
 
   setSessionEffort(sid: string, effort: string) {
