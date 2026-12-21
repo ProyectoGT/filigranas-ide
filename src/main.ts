@@ -52,10 +52,12 @@ export async function arrancar(): Promise<void> {
     fallo(err);
   }
   await next.boot();
-  await detalles;
+  // Terminal y parches no dependen de la segunda fase: si una llamada lenta se
+  // colgara, el escritorio no debe quedarse sin ellos.
   installTerminals();
   disposePatches?.();
   disposePatches = runPatches(next);
+  await detalles;
 }
 
 export { iniciarDiarios };

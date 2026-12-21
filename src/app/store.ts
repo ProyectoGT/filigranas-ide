@@ -472,6 +472,9 @@ function setProjectSessions(project: string, list: Session[]) {
   setAppState('sessions', reconcile(map));
 }
 
+/** Carga de Inicio en curso, para no repetirla mientras dura (#302). */
+let homeEnCurso: { clave: string; promesa: Promise<void> } | null = null;
+
 export const appActions = {
   setNativeRuntime(native: boolean) {
     setAppState('nativeRuntime', native);
@@ -1013,18 +1016,26 @@ export const appActions = {
 
   async loadHome(paths: string[], focus: string | null) {
     if (!paths.length) return;
-    const [sumRes, recRes, actRes, metricsRes] = await Promise.all([
-      safeIpc(() => api.homeSummary(paths, focus)),
-      safeIpc(() => api.recentSessions(paths, 24)),
-      safeIpc(() => api.homeActivity(paths, 18)),
-      safeIpc(() => api.systemMetrics()),
-    ]);
-    batch(() => {
-      if (sumRes.ok) setAppState('homeSummaries', sumRes.data);
-      if (recRes.ok) setAppState('recentSessions', recRes.data);
-      if (actRes.ok) setAppState('homeActivity', actRes.data);
-      if (metricsRes.ok) setAppState('systemMetrics', metricsRes.data);
-    });
+    // Al arrancar, Inicio y la segunda fase la piden a la vez: `home_summary` lanza git
+    // por proyecto (~600 ms en Windows). La petición en curso con los mismos datos se comparte (#302).
+    const clave = JSON.stringify([paths, focus]);
+    if (homeEnCurso?.clave === clave) return homeEnCurso.promesa;
+    const promesa = (async () => {
+      const [sumRes, recRes, actRes, metricsRes] = await Promise.all([
+        safeIpc(() => api.homeSummary(paths, focus)),
+        safeIpc(() => api.recentSessions(paths, 24)),
+        safeIpc(() => api.homeActivity(paths, 18)),
+        safeIpc(() => api.systemMetrics()),
+      ]);
+      batch(() => {
+        if (sumRes.ok) setAppState('homeSummaries', sumRes.data);
+        if (recRes.ok) setAppState('recentSessions', recRes.data);
+        if (actRes.ok) setAppState('homeActivity', actRes.data);
+        if (metricsRes.ok) setAppState('systemMetrics', metricsRes.data);
+      });
+    })().finally(() => { if (homeEnCurso?.promesa === promesa) homeEnCurso = null; });
+    homeEnCurso = { clave, promesa };
+    return promesa;
   },
 
   setSessionEffort(sid: string, effort: string) {

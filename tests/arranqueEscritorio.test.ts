@@ -58,12 +58,13 @@ test('#302: el escritorio arranca (boot) sin esperar a la segunda fase', async (
   const h = host();
   const fin = h.arrancar();
   await drenar();
-  assert.deepEqual(h.orden, ['eventos', 'base', 'detalles:{"paths":["/p/a"],"active":"/p/a"}', 'boot'],
-    'boot llega con la segunda fase aún en curso');
-  // Terminales y parches siguen esperando a la carga completa, como antes.
+  assert.deepEqual(h.orden, ['eventos', 'base', 'detalles:{"paths":["/p/a"],"active":"/p/a"}', 'boot', 'terminales', 'parches'],
+    'boot, terminal y parches llegan con la segunda fase aún en curso');
+  // Terminal y parches no esperan a la segunda fase (si se colgara, faltarían).
+  assert.deepEqual(h.orden.slice(4), ['terminales', 'parches']);
   h.control.soltar();
   await fin;
-  assert.deepEqual(h.orden.slice(4), ['detalles:fin', 'terminales', 'parches']);
+  assert.deepEqual(h.orden.slice(6), ['detalles:fin']);
   assert.deepEqual(h.errores, []);
 });
 
@@ -74,7 +75,7 @@ test('#302: si la segunda fase falla, se registra y el arranque termina', async 
   h.control.rechazar(new Error('git no responde'));
   await fin;
   assert.deepEqual(h.orden, ['eventos', 'base', 'detalles:{"paths":["/p/a"],"active":"/p/a"}', 'boot', 'terminales', 'parches']);
-  assert.equal(h.errores.length, 1);
+  assert.equal(h.errores.length, 1, 'el fallo se registra');
   assert.match(String(h.errores[0][1]), /git no responde/);
 });
 
