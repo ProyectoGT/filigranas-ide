@@ -409,9 +409,20 @@ fn auto_update_setting(conn: &rusqlite::Connection, development: bool) -> CmdRes
     })
 }
 
+/// Identificador del perfil de producción (`tauri.conf.json`).
+const PRODUCTION_ID: &str = "com.filigranas.ide";
+
+/// Un ensayo es una build de desarrollo o cualquier perfil distinto del de
+/// producción (validación, certificación, P0…): no actualiza las CLI del equipo
+/// sin activación expresa (#305).
+fn trial(identifier: &str) -> bool {
+    cfg!(debug_assertions) || identifier != PRODUCTION_ID
+}
+
 fn auto_enabled(app: &AppHandle) -> bool {
     let state = app.state::<AppState>();
-    state.db.lock().ok().and_then(|conn| auto_update_setting(&conn, cfg!(debug_assertions)).ok()).unwrap_or(false)
+    let trial = trial(&app.config().identifier);
+    state.db.lock().ok().and_then(|conn| auto_update_setting(&conn, trial).ok()).unwrap_or(false)
 }
 
 /// Bucle en segundo plano: al arrancar y cada [`RECHECK`] actualiza las CLI
@@ -468,12 +479,12 @@ pub async fn tools_update(app: AppHandle) -> CmdResult<Vec<Update>> {
 
 /// Lee (sin `enabled`) o cambia la actualización automática de las CLI.
 #[tauri::command]
-pub fn tools_auto_update(state: tauri::State<AppState>, enabled: Option<bool>) -> CmdResult<bool> {
+pub fn tools_auto_update(app: AppHandle, state: tauri::State<AppState>, enabled: Option<bool>) -> CmdResult<bool> {
     let conn = state.db.lock().map_err(err)?;
     if let Some(on) = enabled {
         db::set_setting(&conn, AUTO_KEY, if on { "1" } else { "0" }).map_err(err)?;
     }
-    auto_update_setting(&conn, cfg!(debug_assertions))
+    auto_update_setting(&conn, trial(&app.config().identifier))
 }
 
 #[cfg(test)]
@@ -490,6 +501,19 @@ mod tests {
         db::set_setting(&conn, AUTO_KEY, "0").unwrap();
         assert!(!auto_update_setting(&conn, true).unwrap());
         assert!(!auto_update_setting(&conn, false).unwrap());
+    }
+
+    /// #305: un perfil aislado en release es un ensayo; producción conserva su valor por defecto.
+    #[test]
+    fn an_isolated_profile_is_a_trial_and_does_not_update_clis_by_default() {
+        for id in ["com.filigranas.ide.validacion", "com.filigranas.ide.cert", "com.filigranas.ide.dev.p0"] {
+            assert!(trial(id), "{id} es un ensayo");
+        }
+        assert_eq!(trial(PRODUCTION_ID), cfg!(debug_assertions), "producción solo es ensayo en desarrollo");
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        assert!(!auto_update_setting(&conn, trial("com.filigranas.ide.validacion")).unwrap());
+        db::set_setting(&conn, AUTO_KEY, "1").unwrap();
+        assert!(auto_update_setting(&conn, trial("com.filigranas.ide.validacion")).unwrap(), "se respeta la activación expresa");
     }
 
     #[test]
