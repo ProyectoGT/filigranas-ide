@@ -84,6 +84,14 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     await app.boot();
     reportPhase('boot_done');
 
+    // #302: dos cargas simultáneas de Inicio (arranque + onMount) comparten home_summary.
+    const resumenes = () => state.calls.filter(c => c.cmd === 'home_summary').length;
+    const antes = resumenes();
+    await Promise.all([appActions.loadHome([A, B], A), appActions.loadHome([A, B], A)]);
+    assert(resumenes() === antes + 1, 'una sola home_summary para dos cargas simultáneas (' + (resumenes() - antes) + ')');
+    await appActions.loadHome([A, B], A);
+    assert(resumenes() === antes + 2, 'terminada la anterior, una carga nueva vuelve a pedirla');
+
     const root = document.getElementById('root')!;
     render(() => <Home app={app} />, root);
     const board = () => root.querySelector('.hv-board') as HTMLElement;
