@@ -6,6 +6,74 @@
 **Alcance:** solo documentación de evidencia. No se modificó código de producto, no se compiló Rust y no se creó ni sustituyó ninguna `.app`. Se re-ejecutaron `pnpm install --frozen-lockfile`, `pnpm build` y `pnpm test`; los resultados Rust se citan de `docs/validacion-v41/` y de las 22 PRs integradas.
 **Revisión 3 (2026-12-13):** base actualizada a `c7d4b42` (PRs #199..#220 integradas con CI 3/3 verde). 30/30 RF tienen alguna evidencia; 0/78 filas alcanzan aceptación completa. Quedan cuatro encargos en curso: RF-23 Cuentas, UX-34 negro intenso, UX-39/RF-08 splits y RF-21 contenedores.
 
+**Revisión 6 (2026-12-27):** base `main @ 4ff631e` (#308). Recoge las integraciones posteriores a la R5 y la **primera validación en la ventana nativa de Windows** (#292, PR #310). **Prevalece** sobre la R5 y las anteriores donde las contradiga. No cambia ninguna fila a `verificado`: faltan macOS, la prueba de 8 h y los proveedores reales en todas ellas. Seguimiento en #299.
+
+### R6. Integración desde la revisión 5
+
+| PR | Issue | Filas | Estado |
+|---|---|---|---|
+| #285 | #289 | RF-28, CA-03 | Integrada (`89cc395`). Recorrido nativo en Windows en esta revisión; macOS pendiente. |
+| #296 | #294 | CA-01 | Integrada (`8222136`). `release.test.ts` ya no hereda la firma global de git. |
+| #297 | #291 | — | Integrada (`9330d17`): matriz R5. |
+| #295 | #290 | — | Integrada (`75e1c06`): metodología y flujo obligatorio. |
+| #303 | #301 | CA-10 | Integrada (`b1d4471`). Cerrar a los pocos segundos del arranque pasa de 26–35 s a 0,3–0,5 s: Codex y Claude ya no esperan una actualización de CLI con el cerrojo tomado. |
+| #306 | #305 | CA-10 | Integrada (`cc12f64`). Un perfil de ensayo (identificador distinto de producción o modo desarrollo) no actualiza las CLI reales. |
+| #307 | #304 | — | Integrada (`1438c15`). Una sola actualización de cada CLI entre instancias, con una marca por PID. Seguimiento en #312 (abierta) y #313. |
+| #308 | #302 | RF-01, CA-10 | Integrada (`4ff631e`). El escritorio se pinta sin esperar a la carga lenta. |
+
+**Abiertas al cerrar la R6:**
+- #309 (#289): aviso de restauración pendiente ilegible.
+- #310 (#292): validación nativa en Windows.
+- #312 (#304): test y documentación de seguimiento.
+
+**Issues nuevas:** #311 (panel de Quick Run transparente) y #313 (carrera al romper una marca abandonada).
+
+### R6. Validación nativa en Windows (#292)
+
+Release con #301, #302, #304 y #305, WebView2 159, perfil aislado `com.filigranas.ide.validacion` y sin actualizar CLI reales. Evidencia en `nativa-windows.md`, `nativo-windows-resultado.json` y `nativo-windows-capturas/` (PR #310).
+
+| Fila | Implementado | Probado (automático) | Validado nativo (Windows) | Pendiente |
+|---|---|---|---|---|
+| RF-01 Inicio | Escritorio sin esperar a la segunda fase (#302) | `arranqueEscritorio` 3/3 | `.desk` en página a los 255–278 ms; Inicio tras reinicio en `inicio.png` | Aceptación visual frente al mockup; macOS |
+| RF-15 Quick Run | Sí (#282) | `quickRunRf15` 4/4; `rf15_tests` 5/5 | Propone `npm run dev`, guarda, inicia, el puerto responde HTTP a los 3,3 s, y detener o cerrar la app lo libera | Panel transparente (#311); recarga en caliente propia; macOS |
+| RF-16 Terminal | Motor actual (DEC-01) | `terminal-protocolos.md` | PTY real en Windows: `cmd.exe` y `conhost.exe` cuelgan de la app y se cierran con ella | SSH; WKWebView; Kitty/Sixel pospuestos |
+| RF-21 Contenedores | Docker del sistema (DEC-08) | `contenedores-sandbox.md` | Vista con Docker Desktop 29.6.2: carga sin errores y muestra el estado vacío del proyecto (solo lectura) | Crear, ejecutar y exportar con limpieza real; sandboxes, Remote; macOS |
+| RF-28 Copias | Sí (#285) | `data_backup` 4/4; `datosRf28` 3/3 | Crear; restaurar tras reinicio (el cambio posterior desaparece y queda `pre-restore`); exportar fuera del perfil; importar tras reinicio; cancelar desde la vista | Aviso pendiente ilegible (#309); diálogos de archivo a mano; borradores en `localStorage`; macOS |
+| CA-03 Conservación | Copia `pre-restore` | `db::` 25/25 | Restaurar e importar devuelven el estado de la copia y guardan la base vigente | Perfil histórico real; macOS |
+| CA-10 Rendimiento | #283, #287, #301, #302 | `diffVista` 5/5 | Arranque 559–624 ms; CPU en reposo 0,40 %; p95 de fotograma 16,8–17,0 ms; diff de 20 000 líneas en 173 ms con 19 nodos; 0 huérfanos en 9 cierres; RAM en la tabla siguiente | 8 h; macOS; decisión sobre el objetivo de RAM |
+| RF-06 Asesor T2 | Sí (#284) | `jev` 102/0 | — | **Bloqueado** por credenciales de TypeSafe (#173, #174) |
+
+**RAM en reposo** (working set privado, árbol completo):
+
+| Categoría | MB |
+|---|---:|
+| Filigranas (proceso nativo) | 16,8 |
+| WebView2 (6 procesos; el de GPU ocupa 74,8) | 138,8 |
+| Proveedores (`codex app-server`, activo a propósito) | 18,4 |
+| **Total** | **174,0** |
+
+- La misma ventana navegada a `about:blank` deja WebView2 en ~134 MB, así que la UI de Filigranas añade ~13 MB.
+- **Consumo propio ≈ 30 MB.**
+- El objetivo de 150 MB solo es alcanzable si se mide el consumo propio. El árbol completo lo supera por el suelo del runtime.
+- **Decisión pendiente del usuario:** qué medida define el objetivo.
+
+### R6. Pruebas y bloqueos vigentes
+
+- **#298 (arneses de Chromium): causa identificada, sin PR.**
+  - En local, los montajes usaban Edge con el proxy de 10 s. La CI usa Chrome y 30 s.
+  - El resto lo causa `net::ERR_NETWORK_CHANGED` del entorno.
+  - Con la configuración de la CI, en `main@75e1c06`: 532 tests, 527 pasan y 1 falla.
+  - Con el arreglo preparado en `fix/298-arneses-chromium`: 528 pasan y 0 fallan (1 de 3 ejecuciones previstas).
+- **Rust en local:**
+  - El antivirus ya no bloquea los ejecutables de cargo en este equipo. `cargo test` (selección) y `cargo clippy --all-targets -D warnings` se ejecutaron en local en las ramas de #304.
+  - La suite Rust completa se sigue acreditando por la CI.
+- **Pendientes de la validación nativa:**
+  - Prueba de 8 h: necesita el equipo sin suspensión.
+  - macOS.
+  - Integraciones con credenciales (#173, #174): bloqueadas.
+
+**Totales por filas:** sin cambios respecto a la R5. Hay 0 `verificado`, 26 `implementado`, 50 `parcial` y 2 `no-verificado`. La aceptación completa sigue en 0/78. En el JSON, las notas «R6» de cada fila prevalecen sobre las «R5».
+
 **Revisión 5 (2026-12-17):** base `main @ c0bb2da` (#288). Registra las decisiones de producto DEC-01, DEC-04, DEC-08 y DEC-09 y el estado de integración. **Prevalece** sobre las revisiones anteriores donde las contradiga. No cambia ninguna fila a `verificado`: una decisión acota el alcance, no aporta evidencia. Seguimiento en #291.
 
 ### R5. Decisiones de producto
@@ -29,7 +97,7 @@
 | #283 | CA-10 diffs grandes | Integrada (`d8b1074`). Falta recorrido nativo (#292). |
 | #284 | RF-06 asesor T2 | Integrada (`1319313`). Prueba con TypeSafe real **bloqueada** por credenciales. |
 | #286, #287, #288 | CA-01 (Browser QA en Windows), CA-10 (CPU en reposo), UX-39 (barra de sesión) | Integradas. |
-| #285 | RF-28 copias, exportación, importación y restauración | **Abierta** (issue #289). El `mockJevStatus` duplicado que rompía la CI está corregido en f1fc25c: CI de Windows en verde; la de macOS se relanzó porque no se asignó runner. Hallazgos de la review: 1, 5 y 6 corregidos; el resto, en #293. Falta recorrido nativo. |
+| #285 | RF-28 copias, exportación, importación y restauración | Abierta al cerrar la R5; **integrada después** (`89cc395`, ver R6). Issue #289. El `mockJevStatus` duplicado que rompía la CI está corregido en f1fc25c: CI de Windows en verde; la de macOS se relanzó porque no se asignó runner. Hallazgos de la review: 1, 5 y 6 corregidos; el resto, en #293. Falta recorrido nativo. |
 
 **Totales vigentes por filas** (los de §1 y §3 no se actualizaron cuando RF-15 y UX-35 subieron en la R4): 0 `verificado`, **26 `implementado`, 50 `parcial`** y 2 `no-verificado` (RF 8/22, UX 7/6/1). La aceptación completa sigue en 0/78.
 
@@ -39,7 +107,7 @@ Los objetivos de rendimiento nativos y la aceptación en ventana nativa siguen s
 
 - **Suite TS completa** en la rama de #285 (con `main` fusionado), `--test-concurrency=1` como la CI de Windows: 532 tests, 515 pasan, 14 fallan y 3 se omiten. Ninguno de los fallos es de RF-28:
   - **12 montajes de Chromium** (`qa_timeout_uncertain: Target.setAutoAttach`, 16–62 ms tarde). Ejecutados aparte, los 8 archivos afectados pasan **30/30 tanto en `main` (`c0bb2da`) como en #285**. La suite completa sobre `main` (`c0bb2da`) da 529 tests, 520 pasan, 5 fallan y 4 se omiten: 3 montajes de Chromium (con un conjunto distinto) y los 2 de `release.test.ts`. Los de Chromium son **intermitencias preexistentes** de los arneses bajo carga, no regresiones (#298); los 2 de `release.test.ts` son deterministas y se deben a la firma global (#294). En la CI de #296 apareció una de Chromium (1/529, job 154222518005).
-  - **2 de `release.test.ts`:** el fixture heredaba la firma global de git del desarrollador. Corrección en #296 (abierta, #294): 12/12 en local.
+  - **2 de `release.test.ts`:** el fixture heredaba la firma global de git del desarrollador. Corrección en #296, **integrada después** (`8222136`, ver R6; #294 cerrada): 12/12 en local.
 - **Suite Rust:** no ejecutable en este equipo. El antivirus (Panda) bloquea los ejecutables que cargo genera de nuevo (build scripts, binarios de test y release) en `…\filigranas-ide-worktrees\*\src-tauri\target\`. El mismo `build_script_build.exe` (mismo hash y tamaño) se ejecuta en el `target` antiguo de la carpeta principal. Los resultados Rust se acreditan por la CI.
 - **Hallazgos de la review de #285:** 1, 5 y 6 corregidos en la PR; el resto, en #293.
 
@@ -51,9 +119,9 @@ Los objetivos de rendimiento nativos y la aceptación en ventana nativa siguen s
 |---|---|---|
 | RF-15 | **implementado** (antes parcial): propuestas de comando deterministas (`package.json` con gestor por lockfile, `Cargo.toml`, `manage.py`), puerto anunciado en la salida (con ANSI), sondeo TCP de 150 ms sin bloqueos tomados, preview con puerto efectivo y «Enviar error al chat» al borrador de la sesión activa del mismo proyecto, sin coste de IA. Falta recarga en caliente propia (depende del servidor del proyecto) y recorrido nativo. | `src-tauri/src/services.rs` (`services_detect`, `announced_port`, `probe_ports`, `rf15_tests` 5/5); `src/next3/ui/quickRunCiclo.ts`; `tests/quickRunRf15.test.ts` 4/4; quick-run.md, quickrun-ci-estabilidad.md, git-services-tls-tools-h1.md |
 | UX-35 | **implementado** (antes parcial): modelo/esfuerzo/permisos arriba a la izquierda de cada split; el composer ya no duplica el control. | PR #281; `src/next3/views/Workspace.tsx`, `src/next3/ui/SessionBar.tsx`; diseno-vs-mockup.md |
-| RF-06 | **PR #284 abierta.** Hallazgo: `jev.t2` no se escribía desde la app, así que T2 no podía activarse. Interruptor del asesor y límite diario configurable (1–100) en Ajustes › Jev; techo estricto reservando el mayor consumo observado. La carrera entre turnos no existe en la práctica (`en_turno` recibe la conexión bloqueada por el llamador). Sigue sin prueba con TypeSafe real. | `src-tauri/src/jev/{asesor,mod}.rs`; `cargo test --lib jev` 102/0 (1 ignored); `tests/cuentasMontaje.test.ts` 2/2 |
-| RF-28 | **PR #285 abierta.** Ajustes › Datos: crear, listar, exportar, importar y restaurar copias del perfil. La restauración se aplica al arrancar, antes de abrir la base y tras guardar una copia `pre-restore`. Falta recorrido nativo (diálogos y reinicio). | `src-tauri/src/data_backup.rs` 4/4; `db::` 25/25; `tests/datosRf28.test.ts` 3/3 |
-| CA-10 (diffs) | **PR #283 abierta.** Larry pliega los tramos sin cambios (contexto 3) y pagina en bloques de 2 000 filas. Un cambio en 20 000 líneas pasa de 20 001 nodos a 9. | `src/next3/data/diffVista.ts`; `tests/diffVista.test.ts` 5/5; suites Larry 49/49 |
+| RF-06 | **PR #284** (integrada, ver R5). Hallazgo: `jev.t2` no se escribía desde la app, así que T2 no podía activarse. Interruptor del asesor y límite diario configurable (1–100) en Ajustes › Jev; techo estricto reservando el mayor consumo observado. La carrera entre turnos no existe en la práctica (`en_turno` recibe la conexión bloqueada por el llamador). Sigue sin prueba con TypeSafe real. | `src-tauri/src/jev/{asesor,mod}.rs`; `cargo test --lib jev` 102/0 (1 ignored); `tests/cuentasMontaje.test.ts` 2/2 |
+| RF-28 | **PR #285** (integrada, ver R6). Ajustes › Datos: crear, listar, exportar, importar y restaurar copias del perfil. La restauración se aplica al arrancar, antes de abrir la base y tras guardar una copia `pre-restore`. Falta recorrido nativo (diálogos y reinicio). | `src-tauri/src/data_backup.rs` 4/4; `db::` 25/25; `tests/datosRf28.test.ts` 3/3 |
+| CA-10 (diffs) | **PR #283** (integrada, ver R5). Larry pliega los tramos sin cambios (contexto 3) y pagina en bloques de 2 000 filas. Un cambio en 20 000 líneas pasa de 20 001 nodos a 9. | `src/next3/data/diffVista.ts`; `tests/diffVista.test.ts` 5/5; suites Larry 49/49 |
 | RF-10, CA-12 | Observar **retirado** con paridad en Pulso y Ajustes › Jev (#248). | retiro-observar-archivar-focus.md, auditoria-retiradas-ca12.md, ca12-paridad-final.md |
 | RF-02 | Archivar proyecto con acción visible. | retiro-observar-archivar-focus.md, desk-palette-simple-ux.md |
 | RF-08, UX-39 | Splits multichat sobre sesiones canónicas y paneles sin solape; «Ampliar» ya no oculta el chat. | splits-paneles.md, paneles-solape-final.md, hilos-flow.md |
@@ -61,7 +129,7 @@ Los objetivos de rendimiento nativos y la aceptación en ventana nativa siguen s
 | RF-11, RF-21 | Panel Extensiones en Ajustes y blindaje de Contenedores. | extensiones-contenedores-rf11-rf21.md, contenedores-sandbox.md |
 | RF-23 | Cuentas/Conexiones con estados distinguidos; login y health de delivery. | cuentas-conexiones.md, delivery-ci-integrations.md, conexiones-seguridad-spec-navigator.md |
 | RF-13 | Comparador de versiones en Studio integrado en Tools. | studio-comparador-rf13.md, tools-integracion-final.md, canvas-editor-runtime-ts.md |
-| RF-16 | Medición GPU/Sixel/Kitty/Unicode 11/búsqueda; DEC-01 sigue abierta. | terminal-protocolos.md, terminal-ui-ciclo.md |
+| RF-16 | Medición GPU/Sixel/Kitty/Unicode 11/búsqueda; DEC-01 se decidió después (ver R5). | terminal-protocolos.md, terminal-ui-ciclo.md |
 | RF-27, UX-37 | `reasoning` real, `Session.paused` y precedencia global/proyecto/sesión. | reasoning-y-precedencia-rf27.md, chat-messageview-ux37.md |
 | RF-18, LAR-07 | Issues: lectura, filtros, detalle, creación y actualización desde la app. | issues-ui-lar07.md, issues-mutaciones-final.md, tools-integracion-final.md |
 | LAR-09, LAR-10 | Panel CI por SHA en Larry; post-merge en delivery. | ci-panel-integracion-final.md, delivery-ci-integrations.md |
@@ -76,9 +144,9 @@ Los objetivos de rendimiento nativos y la aceptación en ventana nativa siguen s
 ### 0.1 Pendiente real tras la revisión 4
 
 - **Aceptación nativa** (ventana Tauri, perfil real) de todas las filas: sigue sin ejecutarse; es la carencia común a las 78.
-- **Decisiones abiertas** DEC-01..DEC-10: condicionan RF-16 (motor de terminal), RF-19/LAR-10 (Publishing), RF-21 (Docker), RF-30 (Linux).
+- **Decisiones abiertas:** las que la R5 deja abiertas (DEC-02, 03, 05, 06, 07, 10 y la parte de DEC-08 que no es Docker). DEC-01, 04, 08 (Docker) y 09 se decidieron en la R5.
 - **RF-14** simuladores iOS/Android y **RF-22** cliente remoto completo/Linux: N/V.
-- **RF-06/RF-28/CA-10 (diffs):** implementados en PR #284, #285 y #283, pendientes de integrar y de recorrido nativo.
+- **RF-06/RF-28/CA-10 (diffs):** implementados en PR #284, #285 y #283, ya integrados (ver R5 y R6). El recorrido nativo en Windows de RF-28 y CA-10 está en la R6; RF-06 sigue bloqueado por credenciales.
 - **Objetivos de rendimiento nativos** (RAM < 150 MB, CPU < 1 %, arranque < 1 s, p95 ≤ 16,7 ms, 8 h, 0 huérfanos): sin medir en la app nativa; solo hay medición en Chromium headless (rendimiento.md).
 
 Este documento contrasta la base indicada con las 78 filas del contrato: RF-01..RF-30, UX-31..UX-44, LAR-01..LAR-12, LAR-CA-01..LAR-CA-10 y CA-01..CA-12. El JSON adjunto contiene la misma información en formato máquina, con evidencia, prueba, resultado y límite por fila.
@@ -324,7 +392,7 @@ Las 22 PRs están **MERGED** en `main` y forman la base `c7d4b42`. La tabla resu
 4. **Observar sigue como pantalla (RF-10/UX-35/UX-41).** Pulso ya existe, pero Observar conserva Equipo, Jev, Sesiones, Detener todo y Pausa global sin paridad alternativa; no se retira sin demostrarla.
 5. **Release sin confirmar (RF-19/LAR-10).** La UI muestra tags y «release sin confirmar»; no se vincula tag/release al SHA de forma visible.
 6. **Issues sin UI ni mutaciones (LAR-07).** Solo existe listar/leer; crear/actualizar/vincular y la UI siguen pendientes.
-7. **Kitty Graphics y Sixel sin soporte (RF-16).** El terminal actual negocia true color, TUI y resize, pero no pinta imágenes; el renderer es DOM sin GPU. DEC-01 sigue abierta.
+7. **Kitty Graphics y Sixel sin soporte (RF-16).** El terminal actual negocia true color, TUI y resize, pero no pinta imágenes; el renderer es DOM sin GPU. DEC-01 se decidió después (ver R5).
 8. **Export/import completo ausente (RF-28).** Hay backup SQLite y restauración manual; no hay exportación/importación entre equipos ni restauración desde UI.
 9. **Pausa del proyecto activo en Kanban (RF-01).** `buildWorld` no traduce `Session.paused` a un estado; una sesión pausada del proyecto activo puede aparecer pendiente si su `status` no es `en_espera`.
 10. **Refresco de proyectos inactivos (RF-01).** Las sesiones de proyectos inactivos se refrescan con `loadHome` (sondeo de 30 s), no con cada evento `sessions-changed`.
@@ -348,7 +416,7 @@ Las 22 PRs están **MERGED** en `main` y forman la base `c7d4b42`. La tabla resu
 - **Solo macOS arm64.** Windows, Linux y GPU no se probaron.
 - **Rendimiento medido en Chromium headless**, no en WKWebView ni en la `.app`; n=1 equipo, sin actividad multi-hora ni interacción con widgets del Desk.
 - **Los totales de pruebas ejecutadas no coinciden con el conteo bruto de atributos `#[test]`** por `cfg` y pruebas parametrizadas; se reporta el resultado del ejecutor: 278 pass / 1 skip en la segunda suite y las cifras Rust citadas.
-- **DEC-01..DEC-10 siguen abiertas.** Este corte no decide motor de terminal, ramas, autonomía, Publishing, coautoría, Conexiones, compactación, Docker/Remote, Linux ni pulidos visuales.
+- **DEC-01..DEC-10 seguían abiertas en este corte** (la R5 decidió después DEC-01, 04, 08 —Docker— y 09). Este corte no decide motor de terminal, ramas, autonomía, Publishing, coautoría, Conexiones, compactación, Docker/Remote, Linux ni pulidos visuales.
 
 ---
 
@@ -407,4 +475,4 @@ En esta entrega solo se re-ejecutaron los tres comandos de `pnpm`; los dos de Ru
 - **Autoría de commits:** decisión operativa vigente: los commits del equipo usan solo la cuenta del usuario, sin `Co-authored-by`. Se anota como práctica actual; no se reescribe por inferencia el contrato de producto Larry.
 - **GitHub:** el recorrido de GitHub dentro de la app no se validó. Esta entrega crea la PR de documentación con `gh` por CLI; no fusiona, no publica release y no cierra issues.
 - **Regla de conteo:** 0/30 RF aceptadas; 7/30 implementadas, 23/30 parciales y 0/30 no verificadas. El 30/30 es presencia de evidencia en filas, no cobertura ni porcentaje de desarrollo. En las 78 filas: 0 verificadas, 24 implementadas, 52 parciales y 2 no verificadas; la aceptación completa sigue en 0/78.
-- **Decisiones abiertas:** DEC-01..DEC-10. Este corte no elige motor de terminal, ramas, autonomía, Publishing, coautoría, Conexiones, compactación, Docker/Remote, Linux ni pulidos visuales.
+- **Decisiones abiertas en este corte:** DEC-01..DEC-10; ver la R5 para las decididas después. Este corte no elige motor de terminal, ramas, autonomía, Publishing, coautoría, Conexiones, compactación, Docker/Remote, Linux ni pulidos visuales.

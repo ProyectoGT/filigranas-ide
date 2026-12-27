@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 5,
+  "revision": 6,
   "title": "Estado de requisitos v4.1 — evidencia local",
   "generated_at": "2026-12-13T03:38:53Z",
   "base": {
@@ -326,7 +326,7 @@
       ],
       "observed": "La prueba de montaje en Chromium cubre dos proyectos, seis sesiones, cambios de estado sin remontar, filtros por proyecto/estado/búsqueda y apertura de la sesión propietaria. `pnpm test` dio 278/279 en la segunda ejecución (1 skip).",
       "platform": "macOS arm64; datos unitarios, sin app nativa",
-      "notes": "Falta la aceptación visual en ventana nativa contra el mockup; las sesiones de proyectos inactivos se refrescan por sondeo de 30 s y la pausa del proyecto activo no se proyecta. No se convierte la prueba de componente en aceptación nativa.",
+      "notes": "Falta la aceptación visual en ventana nativa contra el mockup; las sesiones de proyectos inactivos se refrescan por sondeo de 30 s y la pausa del proyecto activo no se proyecta. No se convierte la prueba de componente en aceptación nativa. R6 (prevalece): #302 integrada (#308): el escritorio se pinta sin esperar a la segunda fase; en la ventana nativa de Windows, .desk en página a los 255–278 ms (nativa-windows.md). Falta la aceptación visual frente al mockup y macOS.",
       "review": "c7d4b42 · actualizada con #214"
     },
     {
@@ -579,7 +579,7 @@
       ],
       "observed": "Quick Run en cabecera inicia, detiene y reinicia solo servicios propios por `run`, relee el estado real, distingue desconocido/parcial, permite alta mínima y abre preview en el Browser. La cabecera mide 48 pt en 6 anchos.",
       "platform": "macOS arm64",
-      "notes": "Parcial: faltan detección automática de comandos y puertos, comprobación de que el puerto responde, recarga en caliente y envío de errores al chat. El servicio solo guarda el puerto, así que la preview es la URL raíz. Prueba en Chromium, no ventana nativa. R5 (prevalece): #282 integrada; la frase inicial «Parcial: faltan detección…» queda superada; solo faltan recarga en caliente propia y recorrido nativo (#292).",
+      "notes": "Parcial: faltan detección automática de comandos y puertos, comprobación de que el puerto responde, recarga en caliente y envío de errores al chat. El servicio solo guarda el puerto, así que la preview es la URL raíz. Prueba en Chromium, no ventana nativa. R5 (prevalece): #282 integrada; la frase inicial «Parcial: faltan detección…» queda superada; solo faltan recarga en caliente propia y recorrido nativo (#292). R6 (prevalece): recorrido nativo en Windows: propone `npm run dev`, guarda, inicia, el puerto responde HTTP a los 3,3 s, y detener o cerrar la app lo libera (nativa-windows.md). Pendiente: panel transparente (#311), recarga en caliente propia y macOS.",
       "review": "c7d4b42 · actualizada con #202 y #207",
       "limit": "Sin recarga en caliente propia (depende del servidor del proyecto) ni recorrido en ventana nativa."
     },
@@ -598,7 +598,7 @@
       ],
       "observed": "Medido con PTY real: true color 24 bits exacto, TUI y resize completo, pantalla alternativa y reflow. Kitty Graphics y Sixel no negocian ni renderizan; el renderer efectivo es DOM, sin GPU.",
       "platform": "macOS arm64",
-      "notes": "Parcial: Kitty/Sixel sin soporte, GPU no adoptada, SSH/Windows/Linux/WKWebView N/V, Unicode/emoji y Nerd Fonts imperfectos. DEC-01 sigue abierta; este corte solo mide, no elige motor. R5 (prevalece)/DEC-01: Kitty, Sixel y GPU no imprescindible pospuestos; se mantiene el motor actual.",
+      "notes": "Parcial: Kitty/Sixel sin soporte, GPU no adoptada, SSH/Windows/Linux/WKWebView N/V, Unicode/emoji y Nerd Fonts imperfectos. DEC-01 sigue abierta; este corte solo mide, no elige motor. R5 (prevalece)/DEC-01: Kitty, Sixel y GPU no imprescindible pospuestos; se mantiene el motor actual. R6 (prevalece): PTY real en la ventana nativa de Windows; cmd.exe y conhost.exe cuelgan de la app y se cierran con ella. SSH y WKWebView siguen N/V.",
       "review": "c7d4b42 · actualizada con #213"
     },
     {
@@ -683,7 +683,7 @@
       ],
       "observed": "UI, DTO y confirmación existen; crear/ejecutar/exportar con cleanup real no se ejecutó.",
       "platform": "macOS arm64; Docker no usado",
-      "notes": "La integración de contenedores está en curso en su worktree; no se duplica. La elección Docker propio/sistema sigue pendiente (DEC-08). R5 (prevalece)/DEC-08: Docker del sistema; motor propio descartado. Falta validación con Docker real (#173).",
+      "notes": "La integración de contenedores está en curso en su worktree; no se duplica. La elección Docker propio/sistema sigue pendiente (DEC-08). R5 (prevalece)/DEC-08: Docker del sistema; motor propio descartado. Falta validación con Docker real (#173). R6 (prevalece): vista de Contenedores en la ventana nativa con el Docker del sistema (Docker Desktop 29.6.2): carga sin errores y muestra el estado vacío del proyecto. Solo lectura; crear, ejecutar y exportar con limpieza real siguen pendientes.",
       "review": "c7d4b42 · revisada; encargo en curso"
     },
     {
@@ -805,7 +805,7 @@
       ],
       "observed": "Tres perfiles históricos (v3 Dokploy, v8 Dokploy y v8 Coolify) migran conservando todas las tablas y datos sin vista activa, con copia previa 0o600, rollback total ante fallo tardío, reapertura idempotente y restauración manual idéntica.",
       "platform": "macOS arm64",
-      "notes": "Parcial: exportación/importación completa entre equipos y restauración desde UI no existen; los borradores del editor (localStorage) y el texto sin enviar no se cubren; falta ensayo con copia de perfil real y perfiles v2. No se declara aceptación nativa. R5 (prevalece): PR #285 abierta (#289); falta CI verde y recorrido nativo.",
+      "notes": "Parcial: exportación/importación completa entre equipos y restauración desde UI no existen; los borradores del editor (localStorage) y el texto sin enviar no se cubren; falta ensayo con copia de perfil real y perfiles v2. No se declara aceptación nativa. R5 (prevalece): PR #285 abierta (#289); falta CI verde y recorrido nativo. R6 (prevalece): #285 integrada (89cc395). Recorrido nativo en Windows: crear; restaurar tras reinicio (el cambio posterior desaparece y queda pre-restore); exportar fuera del perfil; importar tras reinicio; cancelar desde la vista (nativa-windows.md). Pendiente: aviso de restauración ilegible (#309), diálogos de archivo a mano, borradores en localStorage y macOS.",
       "review": "c7d4b42 · actualizada con #219"
     },
     {
@@ -1463,7 +1463,7 @@
       ],
       "observed": "JS re-ejecutado en c7d4b42: install, build y test en verde (278/279, 1 skip opt-in). Rust no se re-ejecutó (prohibido en este encargo): se citan las suites y Clippy de las PRs integradas. La primera pasada de `pnpm test` tuvo un timeout de quickRunCabecera bajo carga, no reproducido aislado ni en la segunda pasada.",
       "platform": "macOS arm64",
-      "notes": "Implementado, no verificado: no hay una re-ejecución completa de cargo test/Clippy sobre c7d4b42 ni se consultó la CI del merge; el verde de cada PR no se presenta como aceptación del SHA de merge. El flake queda registrado. R5 (prevalece): #286 integrada; intermitencias de arneses Chromium en #298.",
+      "notes": "Implementado, no verificado: no hay una re-ejecución completa de cargo test/Clippy sobre c7d4b42 ni se consultó la CI del merge; el verde de cada PR no se presenta como aceptación del SHA de merge. El flake queda registrado. R5 (prevalece): #286 integrada; intermitencias de arneses Chromium en #298. R6 (prevalece): #296 integrada. Rust ya se ejecuta en local en este equipo (cargo test por selección y clippy); la suite completa se acredita por la CI. Las intermitencias de Chromium (#298) tienen la causa identificada y el arreglo sin PR.",
       "review": "c7d4b42 · actualizada con la base nueva"
     },
     {
@@ -1497,7 +1497,7 @@
       ],
       "observed": "Tres perfiles históricos conservan sesiones, historial, tareas pausadas, Brain, adjuntos y ajustes; copia/rollback/restauración manual verificados.",
       "platform": "macOS arm64",
-      "notes": "Parcial: falta ensayo con copia de perfil real, restauración desde UI y export/import completo; los borradores del editor en localStorage no se cubren.",
+      "notes": "Parcial: falta ensayo con copia de perfil real, restauración desde UI y export/import completo; los borradores del editor en localStorage no se cubren. R6 (prevalece): en la ventana nativa de Windows, restaurar e importar devuelven el estado de la copia y guardan la base vigente como pre-restore. Falta un perfil histórico real y macOS.",
       "review": "c7d4b42 · actualizada con #219"
     },
     {
@@ -1617,7 +1617,7 @@
       ],
       "observed": "Medición real en equipo de uso: binario release 12,9 MiB, build 4,3–6,0 s, arranque frío/caliente, heap 3,7 MB, CPU en reposo 1,58% y cierre limpio sin procesos. La parte de render de terminal se midió en #213.",
       "platform": "macOS arm64",
-      "notes": "Parcial: Chromium headless, no WKWebView/.app; sin GPU, Windows/Linux, actividad multi-hora ni interacción con widgets del Desk; n=1 equipo. No se imponen umbrales nuevos. R5 (prevalece): #283 (diffs grandes) y #287 (CPU en reposo) integradas; falta medición nativa (#292).",
+      "notes": "Parcial: Chromium headless, no WKWebView/.app; sin GPU, Windows/Linux, actividad multi-hora ni interacción con widgets del Desk; n=1 equipo. No se imponen umbrales nuevos. R5 (prevalece): #283 (diffs grandes) y #287 (CPU en reposo) integradas; falta medición nativa (#292). R6 (prevalece): medición nativa en Windows (release + WebView2, perfil aislado): arranque 559–624 ms; CPU en reposo 0,40 %; p95 de fotograma 16,8–17,0 ms; diff de 20 000 líneas en 173 ms con 19 nodos; 0 huérfanos en 9 cierres; cerrar a los 4 s del arranque, 0,3–0,5 s (#301). RAM en reposo 174 MB = Filigranas 16,8 + WebView2 138,8 + proveedores 18,4; WebView2 con about:blank ocupa ~134 MB, así que el consumo propio es ≈ 30 MB. Pendiente: 8 h, macOS y la decisión sobre el objetivo de RAM.",
       "review": "c7d4b42 · actualizada con #218"
     },
     {
@@ -1780,9 +1780,11 @@
         "rows": [
           "RF-28"
         ],
-        "state": "abierta",
+        "state": "integrada",
         "issue": 289,
-        "note": "CI Windows verde tras f1fc25c; macOS pendiente de runner; hallazgos 1, 5 y 6 corregidos, resto en #293"
+        "note": "CI Windows verde tras f1fc25c; macOS pendiente de runner; hallazgos 1, 5 y 6 corregidos, resto en #293",
+        "sha": "89cc395",
+        "state_note": "abierta al cerrar la R5; integrada después (ver revision_6)"
       }
     ],
     "native_validation_issue": 292,
@@ -1810,7 +1812,7 @@
         "fix_pr": 296,
         "issue": 294,
         "after_fix": "12/12",
-        "fix_pr_state": "abierta"
+        "fix_pr_state": "integrada (8222136, ver revision_6)"
       },
       "rust": {
         "executed": false,
@@ -1825,6 +1827,237 @@
         "release_fail": 2
       }
     },
-    "precedence": "revision_5 y las notas 'R5' de cada fila prevalecen sobre el texto anterior de esa misma nota y sobre las secciones de revisiones previas"
+    "precedence": "revision_5 y las notas 'R5' de cada fila prevalecen sobre el texto anterior de esa misma nota y sobre las secciones de revisiones previas",
+    "open_decisions_note": "Vigente en la R6: no hay decisiones nuevas."
+  },
+  "revision_6": {
+    "date": "2026-12-27",
+    "base": {
+      "branch": "main",
+      "sha": "4ff631e",
+      "merge_pr": 308
+    },
+    "issue": 299,
+    "note": "Integraciones posteriores a la R5 y primera validación en la ventana nativa de Windows. No cambia ninguna fila a verificado: faltan macOS, 8 h y proveedores reales.",
+    "integration": [
+      {
+        "pr": 285,
+        "issue": 289,
+        "rows": [
+          "RF-28",
+          "CA-03"
+        ],
+        "state": "integrada",
+        "sha": "89cc395"
+      },
+      {
+        "pr": 296,
+        "issue": 294,
+        "rows": [
+          "CA-01"
+        ],
+        "state": "integrada",
+        "sha": "8222136"
+      },
+      {
+        "pr": 297,
+        "issue": 291,
+        "rows": [],
+        "state": "integrada",
+        "sha": "9330d17"
+      },
+      {
+        "pr": 295,
+        "issue": 290,
+        "rows": [],
+        "state": "integrada",
+        "sha": "75e1c06"
+      },
+      {
+        "pr": 303,
+        "issue": 301,
+        "rows": [
+          "CA-10"
+        ],
+        "state": "integrada",
+        "sha": "b1d4471"
+      },
+      {
+        "pr": 306,
+        "issue": 305,
+        "rows": [
+          "CA-10"
+        ],
+        "state": "integrada",
+        "sha": "cc12f64"
+      },
+      {
+        "pr": 307,
+        "issue": 304,
+        "rows": [],
+        "state": "integrada",
+        "sha": "1438c15"
+      },
+      {
+        "pr": 308,
+        "issue": 302,
+        "rows": [
+          "RF-01",
+          "CA-10"
+        ],
+        "state": "integrada",
+        "sha": "4ff631e"
+      },
+      {
+        "pr": 309,
+        "issue": 289,
+        "rows": [
+          "RF-28"
+        ],
+        "state": "abierta"
+      },
+      {
+        "pr": 310,
+        "issue": 292,
+        "rows": [
+          "CA-10",
+          "RF-15",
+          "RF-16",
+          "RF-21",
+          "RF-28",
+          "CA-03"
+        ],
+        "state": "abierta"
+      },
+      {
+        "pr": 312,
+        "issue": 304,
+        "rows": [],
+        "state": "abierta"
+      }
+    ],
+    "new_issues": [
+      311,
+      313
+    ],
+    "native_windows": {
+      "issue": 292,
+      "pr": 310,
+      "evidence": [
+        "docs/validacion-v41/nativa-windows.md",
+        "docs/validacion-v41/nativo-windows-resultado.json",
+        "docs/validacion-v41/nativo-windows-suelo-webview2.json"
+      ],
+      "binary_sha256": "5594276dd03f8ddcc49dacd5aaef6fa4774c5ef3d2b8770f1338073ee4ba9c5a",
+      "webview2": "159.0.4402.72",
+      "profile": "com.filigranas.ide.validacion",
+      "cli_updates_run": 0,
+      "targets": {
+        "startup_lt_1s": {
+          "status": "cumple",
+          "desk_ms": [
+            559,
+            624
+          ],
+          "desk_in_page_ms": [
+            255,
+            278
+          ],
+          "note": "con el equipo cargado, 2 de 5 arranques superaron 1 s (creación de WebView2)"
+        },
+        "idle_cpu_lt_1pct": {
+          "status": "cumple",
+          "machine_pct": 0.4
+        },
+        "frame_p95_le_16_7ms": {
+          "status": "cumple en la práctica",
+          "p95_ms": [
+            16.8,
+            17.0
+          ],
+          "note": "p95 igual al periodo de refresco dentro del error de medida con rAF"
+        },
+        "orphans_0": {
+          "status": "cumple",
+          "closes": 9,
+          "orphans": 0
+        },
+        "ram_lt_150mb": {
+          "status": "no cumple en el árbol completo; cumple en el consumo propio",
+          "total_mb": 174.0,
+          "by_category_mb": {
+            "filigranas": 16.8,
+            "webview2": 138.8,
+            "proveedores": 18.4,
+            "otros": 0
+          },
+          "webview2_blank_page_mb": 134.0,
+          "ui_over_runtime_mb": 13,
+          "own_mb_approx": 30,
+          "decision_pending": true
+        },
+        "soak_8h": {
+          "status": "pendiente"
+        }
+      },
+      "walkthroughs": {
+        "RF-15": "ok",
+        "RF-21": "ok (solo lectura)",
+        "RF-28": "ok (crear, restaurar, exportar, importar y cancelar; diálogos de archivo a mano)",
+        "RF-16": "ok (PTY)",
+        "CA-10 diff": "ok"
+      },
+      "categories": {
+        "implementado": "código integrado en main",
+        "probado": "pruebas automáticas en verde",
+        "validado_nativo_windows": "recorrido o medida en la ventana nativa de Windows",
+        "pendiente": "macOS, 8 h, credenciales y lo que indica cada fila"
+      }
+    },
+    "tests": {
+      "chromium_mounts": {
+        "issue": 298,
+        "cause": "Edge y proxy de 10 s en local frente a Chrome y 30 s en la CI; net::ERR_NETWORK_CHANGED del entorno",
+        "main_75e1c06_ci_config": {
+          "tests": 532,
+          "pass": 527,
+          "fail": 1
+        },
+        "with_fix_branch": {
+          "tests": 532,
+          "pass": 528,
+          "fail": 0,
+          "runs": "1 de 3"
+        },
+        "pr": null
+      },
+      "rust_local": {
+        "executed": true,
+        "note": "el antivirus ya no bloquea cargo; selección de tests y clippy --all-targets ejecutados en las ramas de #304; la suite completa se acredita por la CI"
+      }
+    },
+    "blocked_external": {
+      "issues": [
+        173,
+        174
+      ],
+      "rows": [
+        "RF-20",
+        "RF-23",
+        "RF-05",
+        "RF-06",
+        "RF-19",
+        "CA-06",
+        "CA-09"
+      ]
+    },
+    "totals_unchanged": {
+      "verificado": 0,
+      "implementado": 26,
+      "parcial": 50,
+      "no-verificado": 2,
+      "accepted": "0/78"
+    },
+    "precedence": "revision_6 y las notas «R6» de cada fila prevalecen sobre revision_5, las notas «R5» y las revisiones anteriores"
   }
 }
