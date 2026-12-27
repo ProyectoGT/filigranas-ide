@@ -326,7 +326,7 @@
       ],
       "observed": "La prueba de montaje en Chromium cubre dos proyectos, seis sesiones, cambios de estado sin remontar, filtros por proyecto/estado/búsqueda y apertura de la sesión propietaria. `pnpm test` dio 278/279 en la segunda ejecución (1 skip).",
       "platform": "macOS arm64; datos unitarios, sin app nativa",
-      "notes": "Falta la aceptación visual en ventana nativa contra el mockup; las sesiones de proyectos inactivos se refrescan por sondeo de 30 s y la pausa del proyecto activo no se proyecta. No se convierte la prueba de componente en aceptación nativa. R6 (prevalece): #302 integrada (#308): el escritorio se pinta sin esperar a la segunda fase; en la ventana nativa de Windows, .desk en página a los 255–278 ms (nativa-windows.md). Falta la aceptación visual frente al mockup y macOS.",
+      "notes": "Falta la aceptación visual en ventana nativa contra el mockup; las sesiones de proyectos inactivos se refrescan por sondeo de 30 s y la pausa del proyecto activo no se proyecta. No se convierte la prueba de componente en aceptación nativa. R6 (prevalece): #302 integrada (#308): el escritorio se pinta sin esperar a la segunda fase. En la ventana nativa de Windows (release de main@4ff631e, perfil existente), .desk en página a los 258–277 ms y spawn → .desk en 587–614 ms; el Inicio tras reinicio se ve en inicio.png (nativa-windows.md). No se midió el arranque en frío. Falta la aceptación visual frente al mockup y macOS.",
       "review": "c7d4b42 · actualizada con #214"
     },
     {
@@ -579,7 +579,7 @@
       ],
       "observed": "Quick Run en cabecera inicia, detiene y reinicia solo servicios propios por `run`, relee el estado real, distingue desconocido/parcial, permite alta mínima y abre preview en el Browser. La cabecera mide 48 pt en 6 anchos.",
       "platform": "macOS arm64",
-      "notes": "Parcial: faltan detección automática de comandos y puertos, comprobación de que el puerto responde, recarga en caliente y envío de errores al chat. El servicio solo guarda el puerto, así que la preview es la URL raíz. Prueba en Chromium, no ventana nativa. R5 (prevalece): #282 integrada; la frase inicial «Parcial: faltan detección…» queda superada; solo faltan recarga en caliente propia y recorrido nativo (#292). R6 (prevalece): recorrido nativo en Windows: propone `npm run dev`, guarda, inicia, el puerto responde HTTP a los 3,3 s, y detener o cerrar la app lo libera (nativa-windows.md). Pendiente: panel transparente (#311), recarga en caliente propia y macOS.",
+      "notes": "Parcial: faltan detección automática de comandos y puertos, comprobación de que el puerto responde, recarga en caliente y envío de errores al chat. El servicio solo guarda el puerto, así que la preview es la URL raíz. Prueba en Chromium, no ventana nativa. R5 (prevalece): #282 integrada; la frase inicial «Parcial: faltan detección…» queda superada; solo faltan recarga en caliente propia y recorrido nativo (#292). R6 (prevalece): recorrido nativo en Windows: propone `npm run dev`, guarda, inicia, el puerto responde HTTP a los 1,7 s, y detener o cerrar la app lo libera (nativa-windows.md). Pendiente: panel sin desenfoque (#311), recarga en caliente propia y macOS.",
       "review": "c7d4b42 · actualizada con #202 y #207",
       "limit": "Sin recarga en caliente propia (depende del servidor del proyecto) ni recorrido en ventana nativa."
     },
@@ -805,7 +805,7 @@
       ],
       "observed": "Tres perfiles históricos (v3 Dokploy, v8 Dokploy y v8 Coolify) migran conservando todas las tablas y datos sin vista activa, con copia previa 0o600, rollback total ante fallo tardío, reapertura idempotente y restauración manual idéntica.",
       "platform": "macOS arm64",
-      "notes": "Parcial: exportación/importación completa entre equipos y restauración desde UI no existen; los borradores del editor (localStorage) y el texto sin enviar no se cubren; falta ensayo con copia de perfil real y perfiles v2. No se declara aceptación nativa. R5 (prevalece): PR #285 abierta (#289); falta CI verde y recorrido nativo. R6 (prevalece): #285 integrada (89cc395). Recorrido nativo en Windows: crear; restaurar tras reinicio (el cambio posterior desaparece y queda pre-restore); exportar fuera del perfil; importar tras reinicio; cancelar desde la vista (nativa-windows.md). Pendiente: aviso de restauración ilegible (#309), diálogos de archivo a mano, borradores en localStorage y macOS.",
+      "notes": "Parcial: exportación/importación completa entre equipos y restauración desde UI no existen; los borradores del editor (localStorage) y el texto sin enviar no se cubren; falta ensayo con copia de perfil real y perfiles v2. No se declara aceptación nativa. R5 (prevalece): PR #285 abierta (#289; integrada después, ver R6); falta CI verde y recorrido nativo. R6 (prevalece): #285 integrada (89cc395). Recorrido nativo en Windows: crear; restaurar tras reinicio (el cambio posterior desaparece y queda pre-restore); exportar fuera del perfil; importar tras reinicio; cancelar desde la vista (nativa-windows.md). Los diálogos de archivo no se ejercitaron: el arnés llama al mismo IPC. Pendiente: aviso de restauración ilegible (#309), diálogos de archivo a mano, borradores en localStorage y macOS.",
       "review": "c7d4b42 · actualizada con #219"
     },
     {
@@ -1617,7 +1617,7 @@
       ],
       "observed": "Medición real en equipo de uso: binario release 12,9 MiB, build 4,3–6,0 s, arranque frío/caliente, heap 3,7 MB, CPU en reposo 1,58% y cierre limpio sin procesos. La parte de render de terminal se midió en #213.",
       "platform": "macOS arm64",
-      "notes": "Parcial: Chromium headless, no WKWebView/.app; sin GPU, Windows/Linux, actividad multi-hora ni interacción con widgets del Desk; n=1 equipo. No se imponen umbrales nuevos. R5 (prevalece): #283 (diffs grandes) y #287 (CPU en reposo) integradas; falta medición nativa (#292). R6 (prevalece): medición nativa en Windows (release + WebView2, perfil aislado): arranque 559–624 ms; CPU en reposo 0,40 %; p95 de fotograma 16,8–17,0 ms; diff de 20 000 líneas en 173 ms con 19 nodos; 0 huérfanos en 9 cierres; cerrar a los 4 s del arranque, 0,3–0,5 s (#301). RAM en reposo 174 MB = Filigranas 16,8 + WebView2 138,8 + proveedores 18,4; WebView2 con about:blank ocupa ~134 MB, así que el consumo propio es ≈ 30 MB. Pendiente: 8 h, macOS y la decisión sobre el objetivo de RAM.",
+      "notes": "Parcial: Chromium headless, no WKWebView/.app; sin GPU, Windows/Linux, actividad multi-hora ni interacción con widgets del Desk; n=1 equipo. No se imponen umbrales nuevos. R5 (prevalece): #283 (diffs grandes) y #287 (CPU en reposo) integradas; falta medición nativa (#292). R6 (prevalece): medición nativa en Windows (release de main@4ff631e + WebView2 159.0.4402.78, perfil aislado existente): arranque 596 ms el primero y 587–614 ms en caliente (con el equipo cargado, en una pasada anterior, 2 de 5 superaron 1 s; arranque en frío no medido); CPU en reposo 0,41 % de la máquina = 4,9 % de un núcleo (base a decidir); p95 de fotograma 16,9–17,1 ms con 57,2–59,8 fps: no cumple el ≤ 16,7 ms estricto, y hubo una tarea larga de 115 ms al alternar herramientas; diff de 20 000 líneas en 176 ms con 19 nodos; 0 huérfanos en 9 cierres. Cerrar a los 4 s del arranque: 0,44–0,63 s con la actualización de CLI en curso (#301) y 0,25–0,36 s sin actualización en la pasada nativa. RAM en reposo 174,7 MB = Filigranas 16,7 + WebView2 138,9 + proveedores 19,1: no cumple en el árbol completo; WebView2 con about:blank ocupa 123–134 MB, y la UI añade 13–60 MB según lo pintado. Tras usar la app, 380,8 MB (WebView2 298,1, sobre todo el proceso GPU). Pendiente: 8 h, macOS y las decisiones sobre los objetivos de RAM y CPU.",
       "review": "c7d4b42 · actualizada con #218"
     },
     {
@@ -1920,6 +1920,7 @@
         "pr": 310,
         "issue": 292,
         "rows": [
+          "RF-01",
           "CA-10",
           "RF-15",
           "RF-16",
@@ -1934,11 +1935,18 @@
         "issue": 304,
         "rows": [],
         "state": "abierta"
+      },
+      {
+        "pr": 314,
+        "issue": 299,
+        "rows": [],
+        "state": "abierta"
       }
     ],
     "new_issues": [
       311,
-      313
+      313,
+      315
     ],
     "native_windows": {
       "issue": 292,
@@ -1946,54 +1954,114 @@
       "evidence": [
         "docs/validacion-v41/nativa-windows.md",
         "docs/validacion-v41/nativo-windows-resultado.json",
-        "docs/validacion-v41/nativo-windows-suelo-webview2.json"
+        "docs/validacion-v41/nativo-windows-resultado-con-carga.json",
+        "docs/validacion-v41/nativo-windows-suelo-webview2.json",
+        "docs/validacion-v41/nativo-windows-suelo-webview2-binario-anterior.json"
       ],
-      "binary_sha256": "5594276dd03f8ddcc49dacd5aaef6fa4774c5ef3d2b8770f1338073ee4ba9c5a",
-      "webview2": "159.0.4402.72",
+      "binary_sha256": "84ee3c1395bbe9b6631145867c1c97b975b86ad0eaa242805253f4651502d321",
+      "webview2": "159.0.4402.78",
       "profile": "com.filigranas.ide.validacion",
       "cli_updates_run": 0,
       "targets": {
         "startup_lt_1s": {
-          "status": "cumple",
-          "desk_ms": [
-            559,
-            624
+          "status": "cumple con perfil existente; arranque en frío no medido",
+          "first_ms": 596,
+          "warm_ms": [
+            587,
+            614
           ],
+          "warm_median_ms": 605.5,
           "desk_in_page_ms": [
-            255,
-            278
+            258,
+            277
           ],
-          "note": "con el equipo cargado, 2 de 5 arranques superaron 1 s (creación de WebView2)"
+          "under_load_ms": [
+            687,
+            704,
+            1068,
+            1037,
+            922
+          ],
+          "note": "la pasada con carga es anterior (binario y arnés previos); 2 de 5 arranques superaron 1 s"
         },
         "idle_cpu_lt_1pct": {
-          "status": "cumple",
-          "machine_pct": 0.4
+          "status": "cumple sobre la máquina; no cumple sobre un núcleo; base a decidir",
+          "machine_pct": 0.41,
+          "one_core_pct": 4.9,
+          "decision_pending": true
         },
         "frame_p95_le_16_7ms": {
-          "status": "cumple en la práctica",
+          "status": "no cumple en sentido estricto",
           "p95_ms": [
-            16.8,
-            17.0
+            16.9,
+            17.1
           ],
-          "note": "p95 igual al periodo de refresco dentro del error de medida con rAF"
+          "fps": [
+            57.2,
+            59.8
+          ],
+          "note": "p95 supera 16,7 ms por 0,2–0,4 ms en todos los escenarios, también en reposo; 1 tarea larga de 115 ms al alternar herramientas"
         },
         "orphans_0": {
           "status": "cumple",
           "closes": 9,
-          "orphans": 0
+          "orphans": 0,
+          "close_ms": {
+            "early_4s": [
+              356,
+              248
+            ],
+            "normal": [
+              222,
+              333
+            ],
+            "after_use": 718,
+            "after_rf28_restarts": [
+              333,
+              305
+            ]
+          },
+          "limitation": "solo se buscan procesos del árbol registrado antes del cierre"
         },
         "ram_lt_150mb": {
-          "status": "no cumple en el árbol completo; cumple en el consumo propio",
-          "total_mb": 174.0,
+          "status": "no cumple en el árbol completo; definición del objetivo a decidir",
+          "total_mb": 174.7,
           "by_category_mb": {
-            "filigranas": 16.8,
-            "webview2": 138.8,
-            "proveedores": 18.4,
+            "filigranas": 16.7,
+            "webview2": 138.9,
+            "proveedores": 19.1,
             "otros": 0
           },
-          "webview2_blank_page_mb": 134.0,
-          "ui_over_runtime_mb": 13,
-          "own_mb_approx": 30,
+          "webview2_by_type_mb": {
+            "gpu-process": 74.5,
+            "renderer": 28.1,
+            "browser": 25.5,
+            "utility": [
+              6.2,
+              2.7
+            ],
+            "crashpad-handler": 1.8
+          },
+          "webview2_blank_page_mb": [
+            123.1,
+            134.3
+          ],
+          "ui_over_runtime_mb": [
+            12.9,
+            59.8
+          ],
+          "own_mb_approx": [
+            30,
+            77
+          ],
+          "after_use_mb": {
+            "total": 380.8,
+            "filigranas": 18.2,
+            "webview2": 298.1,
+            "gpu_process": 175.2,
+            "proveedores": 19.1,
+            "otros": 45.4
+          },
           "decision_pending": true
         },
         "soak_8h": {
@@ -2001,18 +2069,29 @@
         }
       },
       "walkthroughs": {
-        "RF-15": "ok",
+        "RF-01": "ok (.desk en página 258–277 ms; Inicio tras reinicio)",
+        "RF-15": "ok (puerto responde a los 1,7 s; detener y cerrar lo liberan)",
         "RF-21": "ok (solo lectura)",
-        "RF-28": "ok (crear, restaurar, exportar, importar y cancelar; diálogos de archivo a mano)",
+        "RF-28": "ok (crear, restaurar, exportar, importar y cancelar); diálogos de archivo no ejercitados",
+        "CA-03": "ok (restaurar e importar devuelven el estado de la copia y crean pre-restore)",
         "RF-16": "ok (PTY)",
-        "CA-10 diff": "ok"
+        "CA-10 diff": "ok (176 ms, 19 nodos)"
       },
       "categories": {
         "implementado": "código integrado en main",
         "probado": "pruebas automáticas en verde",
         "validado_nativo_windows": "recorrido o medida en la ventana nativa de Windows",
         "pendiente": "macOS, 8 h, credenciales y lo que indica cada fila"
-      }
+      },
+      "binary_base": "main@4ff631e",
+      "profile_empty_at_start": false,
+      "not_covered": [
+        "arranque en frío",
+        "barra de sesión (#288)",
+        "diálogos de archivo",
+        "8 h",
+        "macOS"
+      ]
     },
     "tests": {
       "chromium_mounts": {
@@ -2029,11 +2108,18 @@
           "fail": 0,
           "runs": "1 de 3"
         },
-        "pr": null
+        "pr": null,
+        "related_issue": 300,
+        "fix_includes": "Chrome y 30 s como en la CI, más un único reintento de arranque",
+        "note": "#300 registra el hallazgo de producto: el Browser QA de la app prefiere Edge, que se bloquea al arrancar bajo carga"
       },
       "rust_local": {
         "executed": true,
         "note": "el antivirus ya no bloquea cargo; selección de tests y clippy --all-targets ejecutados en las ramas de #304; la suite completa se acredita por la CI"
+      },
+      "dependency_audit": {
+        "issue": 315,
+        "note": "pnpm audit --audit-level=high falla en main por parse5 7.3.0 (GHSA-wp8c-jm64-5g84), dependencia de desarrollo vía vite-plugin-solid"
       }
     },
     "blocked_external": {
