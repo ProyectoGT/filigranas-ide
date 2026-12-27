@@ -565,7 +565,8 @@ mod tests {
     fn the_update_process_pid_is_handed_over_as_soon_as_it_is_spawned() {
         let mut seen = Vec::new();
         let out = run_for_spawned("git", &["--version"], Duration::from_secs(30), |pid| {
-            // Sin `wait` aún, en Unix el hijo sigue existiendo (como mínimo, zombi).
+            // Sin `wait` aún, en Unix el hijo sigue existiendo (como mínimo, zombi). En Windows
+            // un hijo ya terminado deja su handle señalado y daría `false`: no se comprueba.
             #[cfg(unix)]
             assert!(crate::cli::process_alive(pid), "el PID entregado es el del hijo");
             seen.push(pid);
