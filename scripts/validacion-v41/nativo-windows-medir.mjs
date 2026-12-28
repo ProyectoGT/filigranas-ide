@@ -58,8 +58,8 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { cpus, totalmem, release, version as osVersion } from 'node:os';
-import { join, resolve } from 'node:path';
-import { VISTA, exigirBinarioAislado, exigirPuertoPropio, exigirSinActualizacionDeCli, exigirTrabajoNuevo, exigirWebviewAislado, leerContadores, procesos, ps } from './nativo-windows-guardas.mjs';
+import { basename, join, resolve } from 'node:path';
+import { MARCAR_VISTA, VISTA_MARCADA, exigirBinarioAislado, exigirPuertoPropio, exigirSinActualizacionDeCli, exigirTrabajoNuevo, exigirWebviewAislado, leerContadores, procesos, ps } from './nativo-windows-guardas.mjs';
 
 const arg = (name, def) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : def; };
 const EXE = resolve(arg('exe', 'src-tauri/target/release/filigranas.exe'));
@@ -141,10 +141,11 @@ function memoria(raiz) {
 }
 /** Resumen de memoria para seguir el crecimiento por fases: categorías, GPU y renderers de WebView2, heap JS y nodos. */
 async function resumenMemoria(raiz, cdp, esperada = 'app') {
+  const inicial = await cdp.eval(MARCAR_VISTA);
   const m = memoria(raiz);
   const wv = m.detalle.filter(x => x.categoria === 'webview2');
-  const { vista, ...pagina } = await cdp.eval(`({ vista: ${VISTA}, heapJsMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 104857.6) / 10 : null, nodosDom: document.getElementsByTagName('*').length })`);
-  if (vista !== esperada) throw new Error(`La ventana no muestra lo esperado al medir (${vista} en vez de ${esperada})`);
+  const { vista, ...pagina } = await cdp.eval(`({ vista: ${VISTA_MARCADA}, heapJsMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 104857.6) / 10 : null, nodosDom: document.getElementsByTagName('*').length })`);
+  if (inicial !== esperada || vista !== esperada) throw new Error(`La ventana no muestra lo esperado al medir (${inicial} y ${vista} en vez de ${esperada})`);
   return { wsPrivadoMB: m.wsPrivadoMB, categorias: Object.fromEntries(Object.entries(m.categorias).map(([k, v]) => [k, v.wsPrivadoMB])),
     gpuMB: r1(wv.filter(x => x.tipo === 'gpu-process').reduce((s, x) => s + x.wsPrivadoMB, 0)),
     renderersMB: wv.filter(x => x.tipo === 'renderer').map(x => x.wsPrivadoMB).sort((a, b) => b - a),
@@ -309,6 +310,7 @@ const puertoLibre = puerto => ps(`@(Get-NetTCPConnection -LocalPort ${puerto} -S
 
 // ---------- Datos de prueba ----------
 const RESPUESTA_QR = `quick-run ${Date.now()}`; // Exclusiva de esta pasada: distingue el fixture de otro servidor.
+const respuestaQr = () => fetch('http://127.0.0.1:4719/', { signal: AbortSignal.timeout(10000) }).then(r => r.text()).catch(e => String(e));
 function prepararRepo() {
   const raiz = join(TRABAJO, 'raiz'); const repo = join(raiz, 'diff-grande');
   // Repositorios desechables: sin la firma ni los hooks del usuario. `status` es nulo si Git no llega a arrancar.
@@ -448,7 +450,7 @@ try {
       if (!(await c.eval("!!document.querySelector('[data-puerto-abierto=true]')"))) throw new Error('el puerto del servicio no llegó a responder en 20 s');
       qr.puertoRespondeMs = Date.now() - t0;
       qr.puerto = await texto(c, '.qr-port');
-      qr.respondeHttp = await fetch('http://127.0.0.1:4719/', { signal: AbortSignal.timeout(10000) }).then(r => r.text()).catch(e => String(e));
+      qr.respondeHttp = await respuestaQr();
       if (qr.respondeHttp !== RESPUESTA_QR) throw new Error(`en el puerto 4719 no contesta el servicio de prueba: ${qr.respondeHttp.slice(0, 80)}`);
       qr.captura = await capturar(c, 'quick-run');
       await c.clic(porTexto('.qr-list li[data-servicio] button', 'Detener'));
@@ -516,10 +518,15 @@ try {
     const antesTerm = new Set(arbol(app.hijo.pid).map(p => p.ProcessId));
     await c.tecla('`', 'Backquote', 192, CTRL);
     await c.esperar("document.querySelector('.xterm')", 20000);
-    await sleep(2500);
-    const nuevos = arbol(app.hijo.pid).filter(p => !antesTerm.has(p.ProcessId)).map(p => p.Name);
-    resultado.terminal = { abierta: nuevos.some(n => /^(cmd|powershell|pwsh)\.exe$/i.test(n)), procesosNuevos: nuevos };
-    exigir(resultado.terminal.abierta, 'terminal: no apareció ningún shell en el árbol de la app');
+    const shell = basename(process.env.ComSpec ?? 'cmd.exe').toLowerCase(); // El que lanza portable-pty en Windows.
+    let nuevos, abierta = false;
+    for (const limite = Date.now() + 20000; !abierta && Date.now() < limite;) {
+      await sleep(2500);
+      nuevos = arbol(app.hijo.pid).filter(p => !antesTerm.has(p.ProcessId)).map(p => p.Name);
+      abierta = nuevos.some(n => n.toLowerCase() === shell);
+    }
+    resultado.terminal = { abierta, procesosNuevos: nuevos };
+    exigir(abierta, `terminal: no apareció ${shell} en el árbol de la app`);
     resultado.memoriaTrasUso = memoria(app.hijo.pid);
     await fase('tras la terminal');
     // ¿Se libera? Se oculta la terminal, se vuelve al escritorio y se deja la app quieta 60 s.
@@ -602,7 +609,7 @@ try {
 
     // 5. Cierre final con terminal y servicio de Quick Run abiertos.
     // Sin el servicio en marcha antes del cierre, un puerto libre después no probaría nada.
-    qr.enMarchaAlCerrarApp = !puertoLibre(4719);
+    qr.enMarchaAlCerrarApp = await respuestaQr() === RESPUESTA_QR;
     resultado.cierres.push(await cerrar(app));
     qr.puertoLiberadoAlCerrarApp = puertoLibre(4719);
     if (!qr.error) exigir(qr.enMarchaAlCerrarApp && qr.puertoLiberadoAlCerrarApp, 'quickRun: el servicio no estaba en marcha al cerrar la app o no liberó el puerto');
@@ -677,7 +684,7 @@ try {
   console.error(e);
 }
 // Un fallo no debe dejar abierta la app de prueba ni su puerto.
-if (ultimo && ultimo.exitCode === null && ultimo.signalCode === null) spawnSync('taskkill', ['/PID', String(ultimo.pid), '/T', '/F']);
+if (ultimo && ultimo.exitCode === null && ultimo.signalCode === null) exigir(spawnSync('taskkill', ['/PID', String(ultimo.pid), '/T', '/F']).status === 0, 'limpieza: puede seguir abierta la app de prueba');
 const ar = resultado.arranques;
 resultado.resumen = {
   primerArranqueMs: ar[0]?.hastaDeskMs ?? null, primerArranqueEnFrio: ar[0]?.perfilNuevo ?? null,
