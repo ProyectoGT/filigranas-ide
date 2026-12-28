@@ -126,7 +126,7 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
 (async () => {
   try {
     reportPhase('entry_started');
-    const [{ render }, { appState }, drafts, { CloseGuard, WindowControls }, { createApp }] = await Promise.all([
+    const [{ render }, { appState, appActions }, drafts, { CloseGuard, WindowControls }, { createApp }] = await Promise.all([
       import('solid-js/web'),
       import('/src/app/store.ts'),
       import('/src/drafts.ts'),
@@ -301,25 +301,31 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     reportPhase('discard_ok');
 
     // 7b. Lienzo de Brain pendiente (FE-16): store real; el cierre antes de 700 ms lo guarda y no pregunta.
-    const lienzo = { modo: 'ok' as 'ok' | 'falla' | 'cuelga', guardados: [] as number[] };
+    const lienzo = { modo: 'ok' as 'ok' | 'falla' | 'cuelga' | 'puerta', puerta: null as Deferred<void> | null, guardados: [] as number[] };
     const app = createApp({
       activeProject: () => 'A',
       world: async () => ({ projects: [{ id: 'A' }], sessions: [], notes: [], canvas: { A: { cards: [{ id: 'c1', x: 0, y: 0, w: 260 }], groups: [], edges: [] } } }),
       messages: async () => [],
       subscribe: () => () => {},
-      canvasSaver: () => async (cv: any) => {
+      canvasLeido: () => true,
+      saveCanvas: async (_pid: string, cv: any) => {
+        if (lienzo.modo === 'puerta') { lienzo.puerta = defer<void>(); await lienzo.puerta.promise; }
         if (lienzo.modo === 'cuelga') await new Promise(() => {});
         if (lienzo.modo === 'falla') return false;
         lienzo.guardados.push(cv.cards[0].x);
         return true;
       },
     } as any);
+    const enviosPrevios = state.unsaved.length;
     await app.boot();
-    await wait(800);
-    const disposeLienzo = render(() => <CloseGuard lienzo={{ pendiente: app.lienzoPendiente, guardar: app.guardarLienzo }} />, guardRoot);
+    const disposeLienzo = render(() => <CloseGuard lienzo={app.lienzoGuardia} />, guardRoot);
     await waitUntil(() => state.unsaved.at(-1) === 0 && (state.listeners.get('close-guard')?.size ?? 0) > 0, 'guardia montada sin pendientes');
+    await wait(800);
+    assert(state.unsaved.slice(enviosPrevios).every(n => n === 0), 'cargar sin editar no detiene el cierre: ' + state.unsaved.slice(enviosPrevios).join(','));
     const mover = (x: number) => app.setW('canvas', 'A', 'cards', 0, 'x', x);
-    const avisos = () => appState.toasts.filter(t => t.message.includes('lienzo de Brain')).length;
+    const delLienzo = () => appState.toasts.filter(t => t.message.includes('lienzo de Brain'));
+    const avisos = () => delLienzo().length;
+    const descartarAvisos = () => delLienzo().forEach(t => appActions.dismissToast(t.id));
 
     mover(11);
     await waitUntil(() => state.unsaved.at(-1) === 1, 'el lienzo pendiente detiene el cierre');
@@ -345,24 +351,45 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     assert(lienzo.guardados.at(-1) === 50, 'lienzo guardado junto a los archivos');
     btn('Cancelar').click();
 
-    // Fallo: avisa, no cierra y deja de retener el siguiente cierre.
+    // Edición durante la espera: x=11 en vuelo, x=22 antes de que termine. Se guardan las dos y después cierra.
+    lienzo.modo = 'puerta';
+    mover(11);
+    await waitUntil(() => state.unsaved.at(-1) === 1, 'x=11 pendiente');
+    emitEvent('close-guard');
+    await waitUntil(() => !!lienzo.puerta, 'x=11 escribiéndose');
+    mover(22);
+    lienzo.modo = 'ok';
+    lienzo.puerta!.resolve();
+    await waitUntil(() => state.closeConfirmed === 6, 'cierra tras guardar la edición posterior');
+    assert(lienzo.guardados.slice(-2).join(',') === '11,22', 'x=22 no se pierde: ' + lienzo.guardados.join(','));
+    reportPhase('canvas_edit_during_close_ok');
+
+    // Fallo: avisa, no cierra y solo el siguiente cierre sale sin guardar.
     lienzo.modo = 'falla';
     mover(60);
     await waitUntil(() => state.unsaved.at(-1) === 1, 'pendiente antes del fallo');
     emitEvent('close-guard');
     await waitUntil(() => avisos() === 1, 'aviso del fallo al cerrar');
-    assert(state.closeConfirmed === 5, 'un fallo no cierra en silencio');
-    await waitUntil(() => state.unsaved.at(-1) === 0, 'el siguiente cierre ya no se detiene');
+    assert(state.closeConfirmed === 6, 'un fallo no cierra en silencio');
+    assert(state.unsaved.at(-1) === 1, 'lo que falló sigue pendiente');
+    emitEvent('close-guard');
+    await waitUntil(() => state.closeConfirmed === 7, 'el segundo cierre sale sin la revisión avisada');
 
-    // Guardado colgado: aviso al agotar la espera y el segundo cierre sale.
+    // Guardado colgado: aviso al agotar la espera. Una edición nueva anula el permiso de salir sin guardar.
+    descartarAvisos();
     lienzo.modo = 'cuelga';
     mover(70);
     await waitUntil(() => state.unsaved.at(-1) === 1, 'pendiente antes de colgarse');
     emitEvent('close-guard');
-    await waitUntil(() => avisos() === 2, 'aviso al agotar la espera', 5000);
-    assert(state.closeConfirmed === 5, 'la espera agotada no cierra en silencio');
+    await waitUntil(() => avisos() === 1, 'aviso al agotar la espera', 5000);
+    assert(state.closeConfirmed === 7, 'la espera agotada no cierra en silencio');
+    descartarAvisos();
+    mover(71);
     emitEvent('close-guard');
-    await waitUntil(() => state.closeConfirmed === 6, 'el segundo cierre no se retiene');
+    await waitUntil(() => avisos() === 1, 'la edición nueva vuelve a avisar', 5000);
+    assert(state.closeConfirmed === 7, 'el permiso no se hereda a otra revisión');
+    emitEvent('close-guard');
+    await waitUntil(() => state.closeConfirmed === 8, 'el segundo cierre no se retiene');
     disposeLienzo();
     reportPhase('canvas_close_fail_ok');
 

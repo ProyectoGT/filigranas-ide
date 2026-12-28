@@ -2,6 +2,7 @@
 import { batch, createEffect, createMemo, createRoot, createSignal } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import type { FiligranasBackend, World } from './data/backend';
+import { crearLienzo } from './data/lienzo.ts';
 import type { Message, Note, Part, Session, ThemeId, Toast, ToolId } from './types';
 
 const pref = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem('fn3.' + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -79,34 +80,34 @@ export function createApp(api: FiligranasBackend) {
 
     // Lienzo de Brain (modo real): la disposición se guarda en el núcleo (brain_canvas) y las
     // relaciones entre notas en brain_links. Guardado diferido para no escribir en cada arrastre.
-    let canvasTimer: ReturnType<typeof setTimeout> | undefined;
-    let porGuardar: { pid: string; snap: string; guardar: (cv: World['canvas'][string]) => Promise<boolean> } | undefined;
-    const guardando = new Set<Promise<boolean>>();
-    /** Hay cambios del lienzo sin escribir o escribiéndose: el cierre los espera. */
     const [lienzoPendiente, setLienzoPendiente] = createSignal(false);
-    const revisarLienzo = () => setLienzoPendiente(!!porGuardar || guardando.size > 0);
-    /** Escribe ya lo pendiente del lienzo y espera a lo que esté en curso. False si algo no se guardó. */
-    function guardarLienzo(): Promise<boolean> {
-      clearTimeout(canvasTimer);
-      const p = porGuardar; porGuardar = undefined;
-      if (p) {
-        const g: Promise<boolean> = p.guardar(JSON.parse(p.snap)).catch(() => false).finally(() => { guardando.delete(g); revisarLienzo(); });
-        guardando.add(g);
-      }
-      return Promise.all(guardando).then(r => r.every(Boolean));
-    }
+    const lienzo = crearLienzo(async (pid, cv, rel) => api.saveCanvas!(pid, cv, rel), () => setLienzoPendiente(lienzo.pendiente()));
+    let lienzoPid = '';
     if (real) createRoot(() => createEffect(() => {
       const pid = projectId(), cv = w.canvas?.[pid];
-      // Al cambiar de proyecto, lo pendiente del anterior se escribe ya en lugar de cancelarse.
-      if (porGuardar && porGuardar.pid !== pid) void guardarLienzo();
-      if (!cv) return;
-      const snap = JSON.stringify(cv), guardar = api.canvasSaver?.(pid);
-      if (!guardar) return;
-      clearTimeout(canvasTimer);
-      porGuardar = { pid, snap, guardar };
-      canvasTimer = setTimeout(() => void guardarLienzo(), 700);
-      revisarLienzo();
+      // Al cambiar de proyecto se escribe ya lo pendiente del que se deja y se reintenta lo del que se abre.
+      if (pid !== lienzoPid) { if (lienzoPid) void lienzo.guardar(lienzoPid); lienzoPid = pid; void lienzo.guardar(pid); }
+      if (cv) lienzo.observar(pid, cv);
     }));
+    /**
+     * Lienzo que se muestra al llegar un mundo nuevo. Es de quien lo ordena: se conservan posiciones, grupos y
+     * tarjetas propias, y se añaden las notas nuevas. Lo que esté sin guardar manda sobre lo leído del disco.
+     */
+    function recibirLienzo(world: World, aplicar: () => void) {
+      const cargas: (() => void)[] = [];
+      for (const pid of Object.keys(world.canvas ?? {})) {
+        const actual = w.canvas?.[pid], fresco = (world as any).canvasFresh === pid;
+        const enPantalla = actual && lienzo.leido(pid);
+        const pendiente = enPantalla ? undefined : lienzo.sinGuardar(pid);
+        const prev = enPantalla ? actual : pendiente ?? (fresco ? undefined : actual);
+        const have = new Set(prev?.cards.map(c => c.noteId ?? c.id));
+        const nuevas = prev ? world.canvas[pid].cards.filter(c => !have.has(c.noteId ?? c.id)) : [];
+        if (prev) world.canvas[pid] = { ...prev, cards: [...prev.cards, ...nuevas] };
+        const leido = !!enPantalla || !!pendiente || (!prev && !!api.canvasLeido?.(pid));
+        if (!enPantalla || nuevas.length) cargas.push(() => lienzo.cargado(pid, w.canvas[pid], leido, !prev));
+      }
+      batch(() => { aplicar(); if (real) cargas.forEach(f => f()); });
+    }
     function toast(t: Omit<Toast, 'id'>, ms = 5200) {
       const id = crypto.randomUUID();
       setToasts(toasts.length, { ...t, id });
@@ -115,7 +116,8 @@ export function createApp(api: FiligranasBackend) {
     async function load(sid: string) { if (sid && !msgs[sid]) setMsgs(sid, await api.messages(sid)); }
 
     async function boot() {
-      setW(await api.world());
+      const inicial = await api.world();
+      recibirLienzo(inicial, () => setW(inicial));
       ensureUi(projectId());
       // En modo real cada conversación se carga al abrirla: no se arranca un proceso por sesión.
       if (!real) await Promise.all(w.sessions.map(s => load(s.id)));
@@ -133,17 +135,7 @@ export function createApp(api: FiligranasBackend) {
         else if (e.type === 'log') setW('logs', l => [...l.slice(-60), e.line]);
         else if (e.type === 'tick') setNow(n => n + 1);
         else if (e.type === 'world') batch(() => {
-          // El lienzo es de quien lo ordena: se conservan posiciones, grupos y tarjetas propias,
-          // y se añaden las notas nuevas. Una búsqueda parcial no elimina tarjetas guardadas.
-          const incoming = e.world.canvas ?? {};
-          for (const pid of Object.keys(incoming)) {
-            const prev = (e.world as any).canvasFresh === pid ? undefined : w.canvas?.[pid];
-            if (!prev) continue;
-            const kept = prev.cards;
-            const have = new Set(kept.map(c => c.noteId ?? c.id));
-            incoming[pid] = { ...prev, cards: [...kept, ...incoming[pid].cards.filter(c => !have.has(c.noteId ?? c.id))] };
-          }
-          setW(reconcile({ ...e.world, canvas: incoming }, { key: 'id', merge: true }));
+          recibirLienzo(e.world, () => setW(reconcile(e.world, { key: 'id', merge: true })));
           if (e.active && e.active !== projectId()) setProjectId(e.active);
           ensureUi(projectId());
           const cur = ui[projectId()]?.session;
@@ -260,7 +252,7 @@ export function createApp(api: FiligranasBackend) {
 
     return { w, setW, ready, msgs, streams, drafts, setDraft, ui, projectId, project, tool, sessionId, session, parent, children, messages, attention, now,
       home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
-      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, lienzoPendiente, guardarLienzo };
+      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
   });
 }
 export type App = ReturnType<typeof createApp>;

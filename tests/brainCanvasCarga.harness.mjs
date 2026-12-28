@@ -12,7 +12,7 @@ globalThis.addEventListener=()=>{};
 const trueInterval=globalThis.setInterval;
 globalThis.setInterval=()=>0;
 const fixture = globalThis.fixture = {
- writes:[], readFails:false, saveFails:false, saveGate:null, links:{}, linkCalls:[], toasts:[], disk:{}, raw:null,
+ writes:[], readFails:false, saveFails:false, saveGate:null, linksFail:false, linksFailAfterOp:false, unlinkFails:false, links:{}, linkCalls:[], toasts:[], disk:{}, raw:null,
  appState: { activeProject:'A', projects:[{path:'A',name:'A'},{path:'B',name:'B'}],sessions:{},chatLayout:{root:{kind:'chat',key:'main',session:null},active:'main'},recentSessions:[], permissionsBySession:{},sendErrBySession:{},streamingBySession:{},modelBySession:{},queuedBySession:{},turnsBySession:{},brainEntries:[],brainInferences:[],tasks:[],jevDecisions:[],studioScreens:[],dockerContainers:[{id:'container-A',name:'container-A',image:'test',state:'running',ports:[],health:null,service:null}],workspaceFiles:[],localServices:[],gitStatus:null,theme:'dark',contextLoad:{project:'A',loading:false,failed:[]}},
  appActions:{pushToast:(m)=>{fixture.toasts.push(m)}},
 };
@@ -28,10 +28,11 @@ const stubs = new Map([
  ['src/ipc.ts',`
  const f=globalThis.fixture;
  export const brain={
- links:async(p)=>f.links[p]??[],
+ links:async(p)=>{if(f.linksFail)throw new Error('injected links failure');return [...(f.links[p]??[])];},
  canvas:async(p)=>{if(f.readFails)throw new Error('injected read failure');if(f.raw!==null)return f.raw;return f.disk[p]??JSON.stringify({cards:[{id:'free-'+p,x:100,y:100,w:260}],groups:[{id:'g-'+p,x:0,y:0,w:50,h:50,label:'G'}],edges:[]});},
  saveCanvas:async(p,v)=>{f.writes.push({project:p,canvas:JSON.parse(v)});if(f.saveFails)throw new Error('injected save failure');if(f.saveGate)await f.saveGate;f.disk[p]=v;},
- link:async(p,l)=>{f.linkCalls.push({project:p,from:l.from,to:l.to});f.links[p]=[...(f.links[p]??[]),{...l,id:f.linkCalls.length}];},unlink:async()=>{}
+ link:async(p,l)=>{f.linkCalls.push({project:p,from:l.from,to:l.to});f.links[p]=[...(f.links[p]??[]),{...l,id:f.linkCalls.length}];if(f.linksFailAfterOp)f.linksFail=true;return f.linkCalls.length;},
+ unlink:async(p,id)=>{if(f.unlinkFails)throw new Error('injected unlink failure');f.links[p]=(f.links[p]??[]).filter(l=>l.id!==id);}
  };
  export const dockerContainers={list:async(p)=>({status:'ok',message:null,engine:'docker',composeFiles:[],compose:[{id:'container-'+p,name:'container-'+p,image:'test',state:'running',ports:[],health:null,service:null}],linked:[],unlinked:[],images:[],stats:{}})};
  export const gitOps={}; export const git={log:async(p)=>[{hash:p.repeat(40),subject:'commit-'+p,author:'author-'+p,date:'2026-12-09',refs:''}],branchInventory:async()=>null};
@@ -125,7 +126,10 @@ const doc=p=>JSON.stringify({cards:[{id:'free-'+p,x:100,y:100,w:260}],groups:[],
 const mover=(p,x)=>app.setW('canvas',p,'cards',c=>c.id==='free-'+p,{x});
 const xDisco=p=>JSON.parse(fixture.disk[p]).cards.find(c=>c.id==='free-'+p)?.x;
 const xVista=p=>app.w.canvas[p]?.cards.find(c=>c.id==='free-'+p)?.x;
+const guardia=app.lienzoGuardia;
+const pares=p=>(fixture.links[p]??[]).map(l=>l.from+'>'+l.to).sort();
 const limpio=async()=>{
+ fixture.linksFail=false; fixture.linksFailAfterOp=false; fixture.unlinkFails=false;
  fixture.saveFails=false; fixture.saveGate=null; fixture.readFails=false; fixture.links={}; fixture.linkCalls=[];
  await ir('B'); await wait(800);
  fixture.disk={A:doc('A'),B:doc('B')};
@@ -152,7 +156,7 @@ await caso('disposición no leída: ni cambiar de proyecto ni vaciar escriben',a
  await ir('B'); await wait(800); fixture.writes.length=0;
  fixture.readFails=true; await ir('A');
  app.setW('canvas','A','cards',l=>[...l,{id:'nueva',x:1,y:1,w:260}]);
- await app.guardarLienzo?.(); fixture.readFails=false; await ir('B'); await wait(800);
+ await guardia.guardar(); fixture.readFails=false; await ir('B'); await wait(800);
  assert.equal(own('A').length,0); assert.equal(xDisco('A'),100);
 });
 await limpio();
@@ -172,19 +176,79 @@ await caso('fallo al guardar: avisa una vez, no bloquea el cambio y lo siguiente
 });
 await limpio();
 await caso('vaciar al cerrar antes de 700 ms escribe ya; un fallo se comunica',async()=>{
- assert.equal(app.lienzoPendiente(),false);
- mover('A',205); assert.equal(app.lienzoPendiente(),true);
- assert.equal(await app.guardarLienzo(),true);
- assert.equal(xDisco('A'),205); assert.equal(app.lienzoPendiente(),false);
+ assert.equal(guardia.pendiente(),false);
+ mover('A',205); assert.equal(guardia.pendiente(),true);
+ assert.equal(await guardia.guardar(),true);
+ assert.equal(xDisco('A'),205); assert.equal(guardia.pendiente(),false);
  await wait(800); assert.equal(own('A').length,1,'el temporizador no repite la escritura');
  fixture.saveFails=true; mover('A',206);
- assert.equal(await app.guardarLienzo(),false); assert.equal(app.lienzoPendiente(),false,'un fallo no queda pendiente para siempre');
+ assert.equal(await guardia.guardar(),false); assert.equal(guardia.pendiente(),true,'lo que falló sigue pendiente');
+ fixture.saveFails=false; assert.equal(await guardia.guardar(),true); assert.equal(xDisco('A'),206);
 });
 await limpio();
 await caso('arrastre continuo: ninguna escritura por movimiento y una al soltar',async()=>{
  for(let i=0;i<50;i++){ mover('A',300+i); await wait(20); }
  assert.equal(own('A').length,0); await wait(800);
  assert.equal(own('A').length,1); assert.equal(xDisco('A'),349);
+});
+// --- Garantías de la review de #330.
+await limpio();
+await caso('G1 un guardado fallido se conserva y se reintenta al volver al proyecto',async()=>{
+ fixture.saveFails=true; mover('A',401); await ir('B'); await wait(50); assert.equal(xDisco('A'),100);
+ fixture.saveFails=false; await ir('A'); await wait(50);
+ assert.equal(xVista('A'),401,'la vista conserva la edición que falló'); assert.equal(xDisco('A'),401,'se reintenta al volver');
+});
+await limpio();
+await caso('G1 el reintento no pisa una edición posterior',async()=>{
+ fixture.saveFails=true; mover('A',402); await wait(800); mover('A',403); await ir('B'); await ir('A'); await wait(50);
+ assert.equal(xVista('A'),403); mover('A',404); fixture.saveFails=false; await wait(800);
+ assert.equal(xDisco('A'),404); assert.equal(own('A').at(-1).canvas.cards[0].x,404); assert.equal(guardia.pendiente(),false);
+});
+await limpio();
+await caso('G2 relaciones sin leer: no cuenta como guardado y después reconcilia sin borrar las que no se vieron',async()=>{
+ fixture.links={A:[{id:90,from:3,to:4,kind:'depende',note:''}]};
+ fixture.linksFail=true; await ir('B'); await ir('A'); await wait(800);
+ app.setW('canvas','A','edges',l=>[...l,{from:'c1',to:'c2'}]);
+ assert.equal(await guardia.guardar(),false); assert.equal(guardia.pendiente(),true);
+ fixture.linksFail=false; assert.equal(await guardia.guardar(),true);
+ assert.deepEqual(pares('A'),['1>2','3>4']);
+});
+await limpio();
+await caso('G2 plan a medias y relectura fallida: quitar la relación recién creada la borra de Brain',async()=>{
+ fixture.links={A:[{id:91,from:5,to:6,kind:'relacionado',note:''}]}; await ir('B'); await ir('A'); await wait(800);
+ app.setW('canvas','A','edges',[{from:'c1',to:'c2'}]);
+ fixture.unlinkFails=true; fixture.linksFailAfterOp=true;
+ assert.equal(await guardia.guardar(),false); assert.deepEqual(pares('A'),['1>2','5>6']);
+ fixture.unlinkFails=false; fixture.linksFailAfterOp=false; fixture.linksFail=false;
+ app.setW('canvas','A','edges',[]);
+ assert.equal(await guardia.guardar(),true); assert.deepEqual(pares('A'),[]);
+});
+await limpio();
+await caso('G3 guardado sin respuesta: A y B siguen cargando y las escrituras de A quedan en orden',async()=>{
+ let abrir; fixture.saveGate=new Promise(r=>(abrir=r));
+ mover('A',501); void ir('B'); await wait(50); void ir('A'); await wait(50);
+ const commitA=app.w.commits[0]?.msg, vistaA=xVista('A');
+ mover('A',502); void ir('B'); await wait(50);
+ const commitB=app.w.commits[0]?.msg, vistaB=xVista('B'), prB=app.w.prs[0]?.title, dockerB=app.w.containers[0]?.name, antes=own('A').length;
+ abrir(); fixture.saveGate=null; await wait(100);
+ assert.deepEqual([commitA,vistaA],['commit-A',501]);
+ assert.deepEqual([commitB,vistaB,prB,dockerB],['commit-B',100,'PR-B','container-B']);
+ assert.equal(antes,1,'la segunda escritura espera a la primera'); assert.equal(xDisco('A'),502); assert.equal(xDisco('B'),100);
+});
+await limpio();
+await caso('G4 una edición durante la escritura sigue pendiente hasta guardarse',async()=>{
+ let abrir; fixture.saveGate=new Promise(r=>(abrir=r));
+ mover('A',11); const primera=guardia.guardar(); await wait(10); mover('A',22); abrir(); fixture.saveGate=null;
+ assert.equal(await primera,true); assert.equal(xDisco('A'),11); assert.equal(guardia.pendiente(),true);
+ assert.equal(await guardia.guardar(),true); assert.equal(xDisco('A'),22); assert.equal(guardia.pendiente(),false);
+});
+await limpio();
+await caso('G5 cargar sin editar no deja nada pendiente, tampoco si llega una nota nueva',async()=>{
+ fixture.disk.B=JSON.stringify({cards:[{id:'free-B',x:7,y:7,w:260}],groups:[],edges:[]});
+ await ir('B'); assert.equal(xVista('B'),7); assert.equal(guardia.pendiente(),false,'recién cargado');
+ fixture.appState.brainEntries=[{id:77,title:'Nueva',body:'',kind:'fact',updated:1}]; await ir('B');
+ const conNota=guardia.pendiente(), colocada=app.w.canvas.B.cards.some(c=>c.noteId==='77'); await wait(800); fixture.appState.brainEntries=[];
+ assert.equal(colocada,true); assert.equal(conNota,false); assert.ok(JSON.parse(fixture.disk.B).cards.some(c=>c.noteId==='77'),'su sitio se guarda igualmente');
 });
 assert.deepEqual(fallos,[],'casos de FE-16 que fallan');
 console.log('ok'); process.exit(0);

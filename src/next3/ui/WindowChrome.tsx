@@ -49,7 +49,7 @@ export function WindowControls() {
 const ESPERA_LIENZO_MS = 3000;
 const AVISO_LIENZO = 'El último cambio del lienzo de Brain no se guardó. Vuelve a cerrar para salir sin él.';
 
-export function CloseGuard(props: { lienzo?: { pendiente: () => boolean; guardar: () => Promise<boolean> } }) {
+export function CloseGuard(props: { lienzo?: { pendiente: () => boolean; guardar: () => Promise<boolean>; revision: () => number } }) {
   const [open, setOpen] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
@@ -68,26 +68,29 @@ export function CloseGuard(props: { lienzo?: { pendiente: () => boolean; guardar
       void editorUnsaved(n).catch(() => {});
     };
     report();
-    createEffect(on(() => props.lienzo?.pendiente(), p => { if (!p) avisado = false; report(); }, { defer: true }));
+    createEffect(on(() => props.lienzo?.pendiente(), report, { defer: true }));
     const off = onPendingChange(report);
     const un = listen('close-guard', () => {
       if (!alive || busy()) return;
       const list = refresh();
-      if (!list.length) { if (props.lienzo?.pendiente()) void cerrarConLienzo(); return; }
+      if (!list.length) { if (props.lienzo) void cerrarConLienzo(); return; }
       if (!open()) setError('');
       setOpen(true);
     });
     onCleanup(() => { alive = false; off(); void un.then(f => f()).catch(() => {}); });
   });
-  let avisado = false;
-  /** Vacía el lienzo antes de salir. Si falla o no responde avisa una vez; el siguiente cierre ya no espera. */
+  /** Edición del lienzo de la que ya se avisó: solo esa se puede dejar sin guardar al volver a cerrar. */
+  let avisada = -1;
+  /** Vacía el lienzo antes de salir, incluido lo que se edite mientras tanto. Si falla o no responde, avisa. */
   const lienzoListo = async () => {
-    if (avisado || !props.lienzo?.pendiente()) return true;
-    let limite: ReturnType<typeof setTimeout> | undefined;
-    const ok = await Promise.race([props.lienzo.guardar(), new Promise<boolean>(r => { limite = setTimeout(() => r(false), ESPERA_LIENZO_MS); })]);
-    clearTimeout(limite);
-    if (!ok) avisado = props.lienzo.pendiente();
-    return ok;
+    const l = props.lienzo, fin = Date.now() + ESPERA_LIENZO_MS;
+    while (l?.pendiente() && avisada !== l.revision()) {
+      let limite: ReturnType<typeof setTimeout> | undefined;
+      const ok = await Promise.race([l.guardar(), new Promise<boolean>(r => { limite = setTimeout(() => r(false), Math.max(0, fin - Date.now())); })]);
+      clearTimeout(limite);
+      if (!ok || (l.pendiente() && Date.now() > fin)) { avisada = l.revision(); return false; }
+    }
+    return true;
   };
   const cerrarConLienzo = async () => {
     setBusy(true);
