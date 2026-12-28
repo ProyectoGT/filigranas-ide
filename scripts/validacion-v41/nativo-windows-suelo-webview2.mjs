@@ -17,7 +17,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { VISTA, exigirBinarioAislado, exigirPuertoPropio, exigirSinActualizacionDeCli, exigirWebviewAislado, leerContadores, procesos, ps as consulta } from './nativo-windows-guardas.mjs';
+import { MARCAR_VISTA, VISTA, VISTA_MARCADA, exigirBinarioAislado, exigirPuertoPropio, exigirSinActualizacionDeCli, exigirWebviewAislado, leerContadores, procesos, ps as consulta } from './nativo-windows-guardas.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const EXE = resolve(arg('exe', '')); const ID = arg('identificador', '');
@@ -88,23 +88,25 @@ try {
   await esperar(`${VISTA} === 'app'`, 30000);
   // Un rechazo o una respuesta ausente no es `false`: también aborta.
   if (await ev("window.__TAURI_INTERNALS__.invoke('tools_auto_update', {})") !== false) throw new Error('No consta que la actualización automática de CLI esté apagada en el perfil aislado');
+  await ev(MARCAR_VISTA);
   await sleep(REPOSO);
   const heap = await send('Runtime.getHeapUsage');
   fases.push({ fase: 'app en reposo', heapJsMB: MB(heap.usedSize), nodosDom: await ev('document.getElementsByTagName("*").length'), ...memoria(h.pid) });
-  await esperar(`${VISTA} === 'app'`, 5000); // Sigue siendo la app tras el reposo y la medida.
+  await esperar(`${VISTA_MARCADA} === 'app'`, 5000); // El mismo documento durante el reposo y la medida.
   console.log(JSON.stringify(fases.at(-1)));
   const nav = await send('Page.navigate', { url: 'about:blank' });
   if (!nav || nav.errorText) throw new Error(`No se pudo navegar a about:blank: ${nav?.errorText ?? 'error de CDP'}`);
   await esperar(`${VISTA} === 'blank'`, 15000);
+  await ev(MARCAR_VISTA);
   await sleep(REPOSO);
   fases.push({ fase: 'about:blank en reposo', ...memoria(h.pid) });
-  await esperar(`${VISTA} === 'blank'`, 5000);
+  await esperar(`${VISTA_MARCADA} === 'blank'`, 5000);
   console.log(JSON.stringify(fases.at(-1)));
   ws.close();
-  spawnSync('taskkill', ['/PID', String(h.pid)]); // WM_CLOSE
+  const orden = spawnSync('taskkill', ['/PID', String(h.pid)]); // WM_CLOSE
   const salida = await conTiempo(fin, 60000, 'cierre');
-  if (salida !== 0) throw new Error(`Cierre anómalo de la app: ${salida}`);
-} catch (e) { matar(); throw e; }
+  if (orden.status !== 0 || salida !== 0) throw new Error(`Cierre anómalo de la app: ${salida} (taskkill ${orden.status})`);
+} catch (e) { const r = matar(); if (r && r.status !== 0) console.error(`La limpieza falló: puede seguir abierta la app de prueba (PID ${h.pid})`); throw e; }
 
 const webview2 = ps("(Get-ItemProperty 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv | ConvertTo-Json")[0] ?? null;
 const resultado = { fecha: new Date().toISOString(), webview2, binarioSha256: createHash('sha256').update(binario).digest('hex'), identificador: ID, reposoS: REPOSO / 1000, fases,
