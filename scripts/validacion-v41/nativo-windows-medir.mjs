@@ -5,7 +5,8 @@
  * Mide la aplicación real (binario de release + WebView2), no Chromium headless:
  *
  *   1. Arranque: primer arranque y N arranques en caliente. Si el perfil aislado
- *      ya existía (`perfil.vacioAlEmpezar: false`), el primero no es en frío.
+ *      ya existía justo antes (`perfilNuevo: false`), el primero no es en frío: para
+ *      medirlo hacen falta un perfil vacío y `--cierres-tempranos 0`.
  *      Cronometra desde `spawn` hasta que `.desk` existe en el DOM del WebView2,
  *      y registra FCP/LCP del propio WebView2.
  *   2. Reposo: RAM (working set privado y total) y CPU del árbol de procesos
@@ -58,7 +59,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { cpus, totalmem, release, version as osVersion } from 'node:os';
 import { join, resolve } from 'node:path';
-import { exigirBinarioAislado, exigirSinActualizacionDeCli, exigirTrabajoNuevo, exigirWebviewAislado, procesos, ps } from './nativo-windows-guardas.mjs';
+import { VISTA, exigirBinarioAislado, exigirPuertoPropio, exigirSinActualizacionDeCli, exigirTrabajoNuevo, exigirWebviewAislado, leerContadores, procesos, ps } from './nativo-windows-guardas.mjs';
 
 const arg = (name, def) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : def; };
 const EXE = resolve(arg('exe', 'src-tauri/target/release/filigranas.exe'));
@@ -113,11 +114,8 @@ function arbol(raiz, lista = procesos()) {
   return out;
 }
 /** Contadores crudos por PID: memoria y tiempo de CPU acumulado (100 ns). */
-function contadores(pids) {
-  const filtro = pids.map(p => `IDProcess=${p}`).join(' or ');
-  const filas = arr(ps(`Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "${filtro}" | Select-Object IDProcess,Name,WorkingSet,WorkingSetPrivate,PrivateBytes,PercentProcessorTime,Timestamp_Sys100NS | ConvertTo-Json -Compress`));
-  // `pids[0]` es la app. Un PID que ya no existe no da error, solo falta: sin la app, 0 MB y 0 % pasarían por medida.
-  if (!filas.some(f => f.IDProcess === pids[0])) throw new Error('Sin contadores de la app: terminó o falló la consulta');
+function contadores(t) {
+  const filas = leerContadores(t, ['WorkingSet', 'WorkingSetPrivate', 'PrivateBytes', 'PercentProcessorTime', 'Timestamp_Sys100NS']);
   return filas.map(f => ({ pid: f.IDProcess, nombre: f.Name, ws: Number(f.WorkingSet), wsPrivado: Number(f.WorkingSetPrivate), privados: Number(f.PrivateBytes), cpu100ns: Number(f.PercentProcessorTime), ts: Number(f.Timestamp_Sys100NS) }));
 }
 /** Categoría de un proceso del árbol para separar el consumo propio del ajeno. */
@@ -131,7 +129,7 @@ function categoria(nombre, padres) {
   return 'otros';
 }
 function memoria(raiz) {
-  const t = arbol(raiz); const c = contadores(t.map(p => p.ProcessId));
+  const t = arbol(raiz); const c = contadores(t);
   const porPid = new Map(t.map(p => [p.ProcessId, p]));
   const padres = pid => { const out = []; let p = porPid.get(pid); while (p && p.ProcessId !== raiz) { p = porPid.get(p.ParentProcessId); if (p) out.push(p.Name.replace(/\.exe$/i, '')); } return out; };
   const suma = (k, xs = c) => xs.reduce((s, x) => s + x[k], 0);
@@ -142,10 +140,11 @@ function memoria(raiz) {
     detalle: c.map(x => ({ pid: x.pid, nombre: x.nombre, categoria: cat(x), tipo: porPid.get(x.pid)?.Tipo ?? null, wsPrivadoMB: MB(x.wsPrivado) })) };
 }
 /** Resumen de memoria para seguir el crecimiento por fases: categorías, GPU y renderers de WebView2, heap JS y nodos. */
-async function resumenMemoria(raiz, cdp) {
+async function resumenMemoria(raiz, cdp, esperada = 'app') {
   const m = memoria(raiz);
   const wv = m.detalle.filter(x => x.categoria === 'webview2');
-  const pagina = await cdp.eval("({ heapJsMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 104857.6) / 10 : null, nodosDom: document.getElementsByTagName('*').length })").catch(() => ({}));
+  const { vista, ...pagina } = await cdp.eval(`({ vista: ${VISTA}, heapJsMB: performance.memory ? Math.round(performance.memory.usedJSHeapSize / 104857.6) / 10 : null, nodosDom: document.getElementsByTagName('*').length })`);
+  if (vista !== esperada) throw new Error(`La ventana no muestra lo esperado al medir (${vista} en vez de ${esperada})`);
   return { wsPrivadoMB: m.wsPrivadoMB, categorias: Object.fromEntries(Object.entries(m.categorias).map(([k, v]) => [k, v.wsPrivadoMB])),
     gpuMB: r1(wv.filter(x => x.tipo === 'gpu-process').reduce((s, x) => s + x.wsPrivadoMB, 0)),
     renderersMB: wv.filter(x => x.tipo === 'renderer').map(x => x.wsPrivadoMB).sort((a, b) => b - a),
@@ -153,8 +152,8 @@ async function resumenMemoria(raiz, cdp) {
 }
 /** CPU del árbol durante `ms`: % de la máquina y % de un núcleo. */
 async function cpu(raiz, ms) {
-  const pids = arbol(raiz).map(p => p.ProcessId);
-  const a = contadores(pids); await sleep(ms); const b = contadores(pids);
+  const t = arbol(raiz);
+  const a = contadores(t); await sleep(ms); const b = contadores(t);
   let delta = 0;
   for (const x of b) { const y = a.find(z => z.pid === x.pid); if (y) delta += x.cpu100ns - y.cpu100ns; }
   const pared = (b[0]?.ts ?? 0) - (a[0]?.ts ?? 0) || ms * 1e4;
@@ -167,7 +166,7 @@ async function objetivoPagina(limiteMs) {
   const fin = Date.now() + limiteMs;
   while (Date.now() < fin) {
     try {
-      const l = await (await fetch(`http://127.0.0.1:${PUERTO}/json/list`)).json();
+      const l = await (await fetch(`http://127.0.0.1:${PUERTO}/json/list`, { signal: AbortSignal.timeout(2000) })).json();
       const p = l.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
       if (p) return p;
     } catch { /* aún no escucha */ }
@@ -243,18 +242,22 @@ async function conFrames(cdp, accion) {
 }
 
 // ---------- Ciclo de vida de la app ----------
-const cdpVivo = () => fetch(`http://127.0.0.1:${PUERTO}/json/version`).then(() => true, () => false);
+// Quien acepta la conexión y no contesta también ocupa el puerto.
+const cdpVivo = () => fetch(`http://127.0.0.1:${PUERTO}/json/version`, { signal: AbortSignal.timeout(2000) }).then(() => true, e => e.name === 'TimeoutError');
 /** Espera a que nadie escuche en el puerto CDP: un arranque no debe engancharse a la instancia anterior. */
 async function puertoCdpLibre(limiteMs = 30000) {
   const fin = Date.now() + limiteMs;
   while (Date.now() < fin) { if (!(await cdpVivo())) return true; await sleep(250); }
   return false;
 }
+let ultimo = null; // Último hijo lanzado, para no dejarlo abierto si algo falla.
+const perfilVacio = () => !existsSync(PERFIL_ROAMING) && !existsSync(PERFIL_LOCAL);
 async function lanzar() {
   if (!(await puertoCdpLibre())) throw new Error(`El puerto CDP ${PUERTO} sigue ocupado por otra instancia`);
   exigirSinActualizacionDeCli(ID);
+  const perfilNuevo = perfilVacio(); // Justo antes de este arranque: uno anterior ya crea el perfil.
   const t0 = performance.now();
-  const hijo = spawn(EXE, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PUERTO}` }, stdio: 'ignore', detached: false });
+  const hijo = ultimo = spawn(EXE, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PUERTO}` }, stdio: 'ignore', detached: false });
   const salida = new Promise(r => hijo.once('exit', (code, signal) => r({ code, signal })));
   const pagina = await objetivoPagina(30000);
   const tCdp = performance.now() - t0;
@@ -265,8 +268,8 @@ async function lanzar() {
     const lcp = performance.getEntriesByType('largest-contentful-paint').at(-1); const nav = performance.getEntriesByType('navigation')[0];
     return { fcp: p['first-contentful-paint'] ?? null, lcp: lcp ? Math.round(lcp.startTime) : null, domContentLoaded: nav ? Math.round(nav.domContentLoadedEventEnd) : null, desdeOrigen: Math.round(performance.now()) }; })()`);
   const deskEnPaginaMs = await cdp.eval("Math.round(performance.now())");
-  // Tras medir (solo se ha leído el DOM) y antes de cualquier IPC del arnés: el WebView2 debe usar la carpeta del perfil aislado.
-  try { exigirWebviewAislado(arbol(hijo.pid), ID); } catch (e) { cdp.cerrar(); spawnSync('taskkill', ['/PID', String(hijo.pid), '/T', '/F']); throw e; }
+  // Tras medir (solo se ha leído el DOM) y antes de cualquier IPC del arnés: el WebView2 debe usar la carpeta del perfil aislado y el puerto CDP, ser suyo.
+  try { const propio = arbol(hijo.pid); exigirWebviewAislado(propio, ID); exigirPuertoPropio(PUERTO, propio); } catch (e) { cdp.cerrar(); spawnSync('taskkill', ['/PID', String(hijo.pid), '/T', '/F']); throw e; }
   // Las pruebas aisladas no deben actualizar las CLI reales del equipo (#305). Segunda comprobación, con la app ya abierta.
   if (await cdp.eval("window.__TAURI_INTERNALS__.invoke('tools_auto_update', {})").catch(() => null) !== false) {
     cdp.cerrar(); spawnSync('taskkill', ['/PID', String(hijo.pid), '/T', '/F']); // árbol completo
@@ -275,16 +278,17 @@ async function lanzar() {
   const ipcLentas = await cdp.eval(`performance.getEntriesByType('resource').filter(e => /ipc\\.localhost/.test(e.name))
     .map(e => ({ cmd: decodeURIComponent(e.name.split('/').pop()), inicioMs: Math.round(e.startTime), ms: Math.round(e.duration) }))
     .filter(e => e.ms >= 100).sort((a, b) => b.ms - a.ms).slice(0, 8)`);
-  return { hijo, salida, cdp, medida: { hastaCdpMs: Math.round(tCdp), hastaDeskMs: Math.round(tDesk), deskEnPaginaMs, webview: pintado, ipcLentas } };
+  return { hijo, salida, cdp, medida: { perfilNuevo, hastaCdpMs: Math.round(tCdp), hastaDeskMs: Math.round(tDesk), deskEnPaginaMs, webview: pintado, ipcLentas } };
 }
 async function cerrar(app) {
   const antes = arbol(app.hijo.pid);
   if (!antes.length) throw new Error('La app terminó antes de pedirle el cierre'); // Sin árbol, «0 huérfanos» no probaría nada.
   app.cdp.cerrar();
   const t0 = performance.now();
-  spawnSync('taskkill', ['/PID', String(app.hijo.pid)], { encoding: 'utf8' }); // WM_CLOSE, sin /F
+  const orden = spawnSync('taskkill', ['/PID', String(app.hijo.pid)], { encoding: 'utf8' }); // WM_CLOSE, sin /F
   const fin = await Promise.race([app.salida, sleep(60000).then(() => null)]);
-  const cierreMs = Math.round(performance.now() - t0);
+  const cierreMs = fin && Math.round(performance.now() - t0); // Sin cierre observado no hay medida.
+  exigir(orden.status === 0 && fin?.code === 0, `cierre anómalo: ${fin ? fin.code ?? fin.signal : 'no terminó en 60 s'} (taskkill ${orden.status})`);
   const puertoLibre = await puertoCdpLibre(20000);
   await sleep(3000); // margen para que WebView2 y los hijos terminen
   const vivos = procesos();
@@ -304,11 +308,14 @@ const texto = (cdp, sel) => cdp.eval(`(document.querySelector(${JSON.stringify(s
 const puertoLibre = puerto => ps(`@(Get-NetTCPConnection -LocalPort ${puerto} -State Listen -ErrorAction SilentlyContinue).Count`) === 0;
 
 // ---------- Datos de prueba ----------
+const RESPUESTA_QR = `quick-run ${Date.now()}`; // Exclusiva de esta pasada: distingue el fixture de otro servidor.
 function prepararRepo() {
   const raiz = join(TRABAJO, 'raiz'); const repo = join(raiz, 'diff-grande');
+  // Repositorios desechables: sin la firma ni los hooks del usuario. `status` es nulo si Git no llega a arrancar.
+  const gitEn = cwd => (...a) => { const r = spawnSync('git', ['-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null', ...a], { cwd, encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${a[0]}: ${r.error?.message ?? r.stderr}`); };
+  const git = gitEn(repo);
   if (!existsSync(join(repo, '.git'))) {
     mkdirSync(repo, { recursive: true });
-    const git = (...a) => { const r = spawnSync('git', a, { cwd: repo, encoding: 'utf8' }); if (r.status) throw new Error(r.stderr); };
     git('init', '-q', '-b', 'main');
     git('config', 'user.email', 'validacion@filigranas.invalid'); git('config', 'user.name', 'Validacion');
     const lineas = Array.from({ length: 20000 }, (_, i) => `linea ${i + 1}: contenido estable de prueba para medir el diff nativo`);
@@ -323,8 +330,8 @@ function prepararRepo() {
   if (!existsSync(join(qr, '.git'))) {
     mkdirSync(qr, { recursive: true });
     writeFileSync(join(qr, 'package.json'), JSON.stringify({ name: 'quick-run', private: true, scripts: { dev: 'node server.mjs --port 4719' } }, null, 2) + '\n');
-    writeFileSync(join(qr, 'server.mjs'), "import { createServer } from 'node:http';\nconst port = Number(process.argv[process.argv.indexOf('--port') + 1]);\ncreateServer((_q, r) => r.end('ok')).listen(port, '127.0.0.1', () => console.log(`Listo en http://127.0.0.1:${port}/`));\n");
-    spawnSync('git', ['init', '-q', '-b', 'main'], { cwd: qr });
+    writeFileSync(join(qr, 'server.mjs'), "import { createServer } from 'node:http';\nconst port = Number(process.argv[process.argv.indexOf('--port') + 1]);\ncreateServer((_q, r) => r.end('" + RESPUESTA_QR + "')).listen(port, '127.0.0.1', () => console.log(`Listo en http://127.0.0.1:${port}/`));\n");
+    gitEn(qr)('init', '-q', '-b', 'main');
   }
   return { raiz, repo, qr };
 }
@@ -334,9 +341,11 @@ const resultado = {
   fecha: new Date().toISOString(), equipo: { cpu: cpus()[0]?.model, nucleosLogicos: cpus().length, ramGB: r1(totalmem() / 2 ** 30), windows: `${osVersion()} ${release()}` },
   webview2: (() => { try { return arr(ps("(Get-ItemProperty 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv | ConvertTo-Json"))[0]; } catch { return null; } })(),
   binario: { ruta: EXE, bytes: statSync(EXE).size, sha256: createHash('sha256').update(readFileSync(EXE)).digest('hex') },
-  identificador: ID, perfil: { roaming: PERFIL_ROAMING, local: PERFIL_LOCAL, vacioAlEmpezar: !existsSync(PERFIL_ROAMING) && !existsSync(PERFIL_LOCAL) },
+  identificador: ID, perfil: { roaming: PERFIL_ROAMING, local: PERFIL_LOCAL, vacioAlEmpezar: perfilVacio() },
   arranques: [], cierresTempranos: [], reposo: null, interaccion: {}, terminal: null, cierres: [], soak: [], errores: [], memoriaPorFase: [],
 };
+/** Poscondición: si no se cumple, el detalle queda en el resultado y la batería no termina con éxito. */
+function exigir(ok, que) { if (!ok) { resultado.errores.push(que); log('FALLO', que); } }
 // El resultado se publica: la carpeta del usuario se sustituye por %USERPROFILE%.
 const sinUsuario = t => t.split(JSON.stringify(process.env.USERPROFILE).slice(1, -1)).join('%USERPROFILE%').split(process.env.USERPROFILE).join('%USERPROFILE%');
 const guardar = () => writeFileSync(SALIDA, sinUsuario(JSON.stringify(resultado, null, 2)) + '\n');
@@ -348,14 +357,14 @@ try {
     const app = await lanzar();
     await sleep(Math.max(0, 4000 - app.medida.hastaDeskMs));
     const cierre = await cerrar(app);
-    resultado.cierresTempranos.push({ n: i + 1, arranqueMs: app.medida.hastaDeskMs, ...cierre });
-    log(`cierre temprano ${i + 1}: ${cierre.cierreMs} ms, huérfanos ${cierre.huerfanos.length}`);
+    resultado.cierresTempranos.push({ n: i + 1, perfilNuevo: app.medida.perfilNuevo, arranqueMs: app.medida.hastaDeskMs, ...cierre });
+    log(`cierre temprano ${i + 1}: ${cierre.cierreMs ?? '—'} ms, huérfanos ${cierre.huerfanos.length}`);
     await sleep(1500);
   }
-  // 1. Arranques: el primero con el perfil vacío (si lo está), después en caliente.
+  // 1. Arranques.
   for (let i = 0; i < ARRANQUES; i++) {
     const app = await lanzar();
-    resultado.arranques.push({ n: i + 1, perfilNuevo: i === 0 && resultado.perfil.vacioAlEmpezar, ...app.medida });
+    resultado.arranques.push({ n: i + 1, ...app.medida });
     log(`arranque ${i + 1}: desk en ${app.medida.hastaDeskMs} ms`);
     if (i === 0) {
       // La raíz del espacio de trabajo apunta al repositorio temporal.
@@ -421,6 +430,7 @@ try {
     // 7a. Quick Run en el proyecto quick-run (RF-15).
     const qr = resultado.quickRun = {};
     try {
+      if (!puertoLibre(4719)) throw new Error('el puerto 4719 ya estaba ocupado');
       await c.clic(porTexto('section.proj .prow-main', 'quick-run'));
       await sleep(800);
       await c.clic("document.querySelector('.qr-more')");
@@ -438,12 +448,14 @@ try {
       if (!(await c.eval("!!document.querySelector('[data-puerto-abierto=true]')"))) throw new Error('el puerto del servicio no llegó a responder en 20 s');
       qr.puertoRespondeMs = Date.now() - t0;
       qr.puerto = await texto(c, '.qr-port');
-      qr.respondeHttp = await fetch('http://127.0.0.1:4719/').then(r => r.text()).catch(e => String(e));
+      qr.respondeHttp = await fetch('http://127.0.0.1:4719/', { signal: AbortSignal.timeout(10000) }).then(r => r.text()).catch(e => String(e));
+      if (qr.respondeHttp !== RESPUESTA_QR) throw new Error(`en el puerto 4719 no contesta el servicio de prueba: ${qr.respondeHttp.slice(0, 80)}`);
       qr.captura = await capturar(c, 'quick-run');
       await c.clic(porTexto('.qr-list li[data-servicio] button', 'Detener'));
       await c.esperar("document.querySelector('.qr-list li[data-servicio]:not([data-estado=running])')", 20000, 100);
       await sleep(1000);
       qr.puertoLiberadoAlDetener = puertoLibre(4719);
+      exigir(qr.puertoLiberadoAlDetener, 'quickRun: el puerto sigue ocupado tras detener el servicio');
       // Se vuelve a iniciar para comprobar que el cierre de la app no deja el servidor huérfano.
       await c.clic(porTexto('.qr-list li[data-servicio] button', 'Iniciar'));
       await c.esperar("document.querySelector('.qr-list li[data-estado=running]')", 30000, 100);
@@ -506,7 +518,8 @@ try {
     await c.esperar("document.querySelector('.xterm')", 20000);
     await sleep(2500);
     const nuevos = arbol(app.hijo.pid).filter(p => !antesTerm.has(p.ProcessId)).map(p => p.Name);
-    resultado.terminal = { abierta: true, procesosNuevos: nuevos };
+    resultado.terminal = { abierta: nuevos.some(n => /^(cmd|powershell|pwsh)\.exe$/i.test(n)), procesosNuevos: nuevos };
+    exigir(resultado.terminal.abierta, 'terminal: no apareció ningún shell en el árbol de la app');
     resultado.memoriaTrasUso = memoria(app.hijo.pid);
     await fase('tras la terminal');
     // ¿Se libera? Se oculta la terminal, se vuelve al escritorio y se deja la app quieta 60 s.
@@ -522,7 +535,7 @@ try {
       const url = await c.eval('location.href');
       const usada = resultado.memoriaPorFase.at(-1);
       await c.send('Page.navigate', { url: 'about:blank' }); await c.esperar("location.href === 'about:blank'"); await sleep(60000);
-      const blank = await resumenMemoria(app.hijo.pid, c);
+      const blank = await resumenMemoria(app.hijo.pid, c, 'blank');
       resultado.memoriaPorFase.push({ fase: 'about:blank tras el uso (suelo de la misma sesión)', ...blank });
       resultado.consumoPropioTrasUsoMB = r1(usada.categorias.filigranas + usada.categorias.webview2 - blank.categorias.webview2);
       log('memoria', JSON.stringify({ blank, consumoPropioTrasUsoMB: resultado.consumoPropioTrasUsoMB }));
@@ -555,10 +568,11 @@ try {
         exigirVivos();
         let muestra, fallo = false;
         try {
-          await c.tecla('k', 'KeyK', 75, CTRL); await sleep(200); await cerrarPaleta(c);
+          // La paleta debe abrirse y cerrarse: que CDP acepte teclas no prueba que la app responda.
+          await cerrarPaleta(c); await c.eval('document.activeElement?.blur()');
+          await c.tecla('k', 'KeyK', 75, CTRL); await c.esperar("document.querySelector('.palette')", 5000); await sleep(200); await cerrarPaleta(c);
           const u = await cpu(app.hijo.pid, Math.min(55000, Math.max(5000, fin - Date.now() - 30000))); // 30 s para acabar la última dentro
           const mem = await resumenMemoria(app.hijo.pid, c);
-          if (mem.nodosDom === undefined) throw new Error('El WebView2 no respondió');
           muestra = { ...mem, procesos: arbol(app.hijo.pid).length, cpuMaquina: u.porcentajeMaquina };
         } catch (e) {
           // Un fallo suelto de medida no tira ocho horas de prueba; cinco seguidos, sí.
@@ -587,8 +601,11 @@ try {
     }
 
     // 5. Cierre final con terminal y servicio de Quick Run abiertos.
+    // Sin el servicio en marcha antes del cierre, un puerto libre después no probaría nada.
+    qr.enMarchaAlCerrarApp = !puertoLibre(4719);
     resultado.cierres.push(await cerrar(app));
-    resultado.quickRun.puertoLiberadoAlCerrarApp = puertoLibre(4719);
+    qr.puertoLiberadoAlCerrarApp = puertoLibre(4719);
+    if (!qr.error) exigir(qr.enMarchaAlCerrarApp && qr.puertoLiberadoAlCerrarApp, 'quickRun: el servicio no estaba en marcha al cerrar la app o no liberó el puerto');
 
     // 7d. Reinicio: la restauración programada se aplica antes de abrir la base.
     if (resultado.datos?.pendiente) {
@@ -603,6 +620,8 @@ try {
         etiquetas: copias.map(b => b.label),
         pendiente: (await tras.cdp.eval("window.__TAURI_INTERNALS__.invoke('data_restore_status')")).pending,
       };
+      const restaurada = r => !r.grupoPosteriorPresente && r.preRestoreNueva && r.pendiente === false;
+      exigir(restaurada(resultado.datos.trasReinicio), 'datos: la restauración no se aplicó como se esperaba');
       resultado.capturas.inicio = await capturar(tras.cdp, 'inicio');
 
       // 7e. Exportar, importar y cancelar (RF-28 · #289). Los diálogos de archivo son del
@@ -620,6 +639,7 @@ try {
         if (!JSON.stringify(await invocar(tras.cdp, 'get_workspace')).includes(d.grupoTrasExportar)) throw new Error('El grupo posterior a la exportación no se creó');
         d.importacion = { preRestorePrevias: (await invocar(tras.cdp, 'data_backups_list')).filter(b => b.label === 'pre-restore').map(b => b.file) };
         d.importacion.programada = (await invocar(tras.cdp, 'data_restore_schedule', { file: null, path: destino })).pending;
+        exigir(d.importacion.programada === true, 'datos: la importación no quedó programada');
       } catch (e) { d.errorExportarImportar = String(e.message ?? e); resultado.errores.push(`datos (exportar/importar): ${d.errorExportarImportar}`); }
       resultado.cierres.push(await cerrar(tras));
 
@@ -635,6 +655,7 @@ try {
           etiquetas: copias2.map(b => b.label),
           pendiente: (await invocar(tras2.cdp, 'data_restore_status')).pending,
         };
+        exigir(restaurada(d.importacion.trasReinicio), 'datos: la importación no se aplicó como se esperaba');
         // Cancelar desde la vista: se programa una restauración y se pulsa «Cancelar».
         try {
           await invocar(tras2.cdp, 'data_restore_schedule', { file: copias2[0].file, path: null });
@@ -645,6 +666,7 @@ try {
           await c2.clic(porTexto('[data-restore-pending] button', 'Cancelar'));
           await c2.esperar("!document.querySelector('[data-restore-pending]')", 10000);
           d.cancelar = { pendienteTrasCancelar: (await invocar(c2, 'data_restore_status')).pending, nota: await texto(c2, '[data-datos]') };
+          exigir(d.cancelar.pendienteTrasCancelar === false, 'datos: cancelar no retiró la restauración pendiente');
         } catch (e) { d.errorCancelar = String(e.message ?? e); resultado.errores.push(`datos (cancelar): ${d.errorCancelar}`); }
         resultado.cierres.push(await cerrar(tras2));
       }
@@ -654,15 +676,17 @@ try {
   resultado.errores.push(String(e?.stack ?? e));
   console.error(e);
 }
+// Un fallo no debe dejar abierta la app de prueba ni su puerto.
+if (ultimo && ultimo.exitCode === null && ultimo.signalCode === null) spawnSync('taskkill', ['/PID', String(ultimo.pid), '/T', '/F']);
 const ar = resultado.arranques;
 resultado.resumen = {
-  primerArranqueMs: ar[0]?.hastaDeskMs ?? null,
+  primerArranqueMs: ar[0]?.hastaDeskMs ?? null, primerArranqueEnFrio: ar[0]?.perfilNuevo ?? null,
   arranqueCalienteMedianaMs: mediana(ar.slice(1).map(a => a.hastaDeskMs)),
   ramReposoPrivadaMB: resultado.reposo?.memoria.wsPrivadoMB ?? null,
   ramReposoPorCategoriaMB: Object.fromEntries(Object.entries(resultado.reposo?.memoria.categorias ?? {}).map(([k, v]) => [k, v.wsPrivadoMB])),
   cpuReposoMaquina: resultado.reposo?.porcentajeMaquina ?? null,
   deskEnPaginaMedianaMs: mediana(ar.map(a => a.deskEnPaginaMs)),
-  cierreTempranoMaxMs: resultado.cierresTempranos.length ? Math.max(...resultado.cierresTempranos.map(c => c.cierreMs)) : null,
+  cierreTempranoMaxMs: resultado.cierresTempranos.length && resultado.cierresTempranos.every(c => c.cierreMs !== null) ? Math.max(...resultado.cierresTempranos.map(c => c.cierreMs)) : null,
   huerfanos: [...resultado.cierres, ...resultado.cierresTempranos].reduce((s, c) => s + c.huerfanos.length, 0),
 };
 guardar();
