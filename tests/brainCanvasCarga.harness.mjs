@@ -277,6 +277,17 @@ await caso('H1 si la decisión falla, la propuesta se conserva',async()=>{
  await decidirFuera(false,false); assert.deepEqual(propuesta(),[true,true]); assert.equal(xDisco('A'),601);
 });
 await limpio();
+await caso('H1 propuesta aceptada tras cambiar de proyecto: cuenta al cerrar hasta escribirse; lo colocado al cargar, no',async()=>{
+ fixture.appState.brainInferences=[{id:1,draft:{title:'Propuesta',kind:'decision',body:''}}]; await ir('A');
+ assert.equal(guardia.pendiente(),false,'colocar la propuesta al cargar no retiene el cierre'); await wait(800);
+ const enDisco=()=>JSON.parse(fixture.disk.A).cards.find(c=>c.id==='cinf-1')?.proposed; assert.equal(enDisco(),true);
+ let responder; fixture.decision=new Promise(r=>(responder=r)); const d=backend.decideProposal('inf-1',true); await ir('B');
+ const antes=guardia.revision(); fixture.appState.brainInferences=[]; responder(true); await d;
+ assert.equal(guardia.pendiente(),true,'la corrección confirmada retiene el cierre'); assert.ok(guardia.revision()>antes);
+ fixture.saveFails=true; assert.equal(await guardia.guardar(),false); assert.equal(guardia.pendiente(),true,'si falla, sigue pendiente');
+ fixture.saveFails=false; assert.equal(await guardia.guardar(),true); assert.equal(enDisco(),false); assert.equal(guardia.pendiente(),false);
+});
+await limpio();
 await caso('H1 guardado fallido + recuerdo archivado + cambio de proyecto: no reaparece',async()=>{
  fixture.saveFails=true; fixture.appState.brainEntries=[{id:78,version:1,title:'Vieja',body:'',kind:'fact',updated:1}]; await ir('A'); mover('A',602);
  fixture.appActions.searchBrain=async()=>{fixture.appState.brainEntries=[];}; await backend.archiveNote('78'); fixture.appActions.searchBrain=async()=>{};

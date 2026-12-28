@@ -66,14 +66,15 @@ export function crearLienzo(escribir: EscribirLienzo, alCambiar: () => void, esp
       r.visto = snap; r.rev++;
       programar(pid, r);
     },
-    /** Aplica a lo que se guarde o se recupere del proyecto un cambio que confirmó otro flujo. */
+    /** Aplica a lo que se guarde o se recupere del proyecto un cambio que confirmó otro flujo. Cuenta como edición al cerrar. */
     corregir(pid: string, cambio: (cv: Lienzo) => Lienzo) {
       const r = registros.get(pid);
       if (!r?.visto) return;
       const snap = JSON.stringify(cambio(JSON.parse(r.visto)));
       if (snap === r.visto) return;
-      r.visto = snap; r.rev++;
+      r.visto = snap; r.editada = ++r.rev; ediciones++;
       programar(pid, r);
+      alCambiar();
     },
     /** El lienzo en pantalla cambió. Es una edición si difiere de lo último conocido. */
     observar(pid: string, cv: Lienzo) {
