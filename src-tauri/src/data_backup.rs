@@ -380,13 +380,14 @@ pub(crate) fn open_profile(dir: &Path) -> CmdResult<Connection> {
     };
     if let Some(RestoreFailure { cause, rollback_failed }) = failure {
         crate::diag::warn("datos.restore", "falló la restauración", serde_json::json!({ "error": cause }));
-        let saved = save_restore_error(dir, &cause);
+        if let Err(e) = save_restore_error(dir, &cause) {
+            crate::diag::warn("datos.restore", "no se pudo guardar el aviso", serde_json::json!({ "error": e.to_string() }));
+        }
         if rollback_failed { return Err(cause); }
-        if let Err(e) = saved.and_then(|()| {
-            remove_if_present(&dir.join(IN_PROGRESS))?;
-            sync_directory(dir)
-        }) {
-            crate::diag::warn("datos.restore", "no se pudo guardar el aviso o cerrar el marcador", serde_json::json!({ "error": e.to_string() }));
+        // Nunca dejar un marcador activo mientras se aceptan nuevas escrituras.
+        // Un reinicio posterior podría aplicar de nuevo la copia anterior.
+        if remove_if_present(&dir.join(IN_PROGRESS)).map_err(err)? {
+            sync_directory(dir).map_err(err)?;
         }
     }
     db::open(&dir.join(DB_FILE)).map_err(err)
@@ -707,7 +708,7 @@ mod tests {
         fs::create_dir(dir.join(RESTORE_ERROR)).unwrap();
         drop(open_profile(&dir).unwrap());
         assert_eq!(marca(&dir).as_deref(), Some("original"));
-        assert!(dir.join(IN_PROGRESS).exists(), "se conserva el marcador hasta poder registrar el aviso");
+        assert!(!dir.join(IN_PROGRESS).exists(), "un cierre posterior no debe revertir nuevas escrituras");
         fs::remove_dir_all(dir).unwrap();
     }
 
