@@ -46,3 +46,56 @@ Prueba propia: `tests/windowsChromiumTimeoutDiag.test.ts` levanta un servidor qu
 ## Qué falta
 
 Este cambio todavía no corrige nada: hace falta el primer fallo de Windows con esta línea. Hay que aplicarlo solo en las ramas afectadas (#259, #267, #268 y las que vuelvan a fallar en Windows). La corrección se elige con la tabla de arriba, sin ampliar tiempos ni reintentar.
+
+## Actualización del 2026-12-28 (#298)
+
+### Montajes locales en Windows
+
+`tests/mountChromium.ts` usa Chrome con la configuración de la CI (proxy de 30 s y un único reintento del arranque) si Chrome está instalado y no se define `FILIGRANAS_MOUNT_CHROMIUM`. Antes, los montajes locales usaban Edge y el proxy de 10 s. El orden Edge/Chrome del producto no cambia: se decide en #300.
+
+### `documentPaused=0` también aparece con Chrome
+
+La tabla de diagnóstico propone cambiar a Chrome cuando `documentPaused=0`. No es suficiente: en la CI de Windows, ya con Chrome, hay 5 casos en 3 ejecuciones.
+
+| Run | Casos | Montajes |
+|---|---|---|
+| 52154683101 | 1 | `quickRun` |
+| 52156137777 (intento 1) | 3 | dos de terminal (RF-16) y `temaNegroIntenso` |
+| 52160698557 | 1 | `editorUiMontaje` |
+
+- Todos tienen `gateReceived=0`, `documentResponses=0` y `late` entre -1 y 2 ms. El documento no llega a pausarse en `Fetch`, y el bucle de Node no está retrasado. `late` es solo la desviación del temporizador de 10 s: no indica una espera de pocos milisegundos.
+- Ocurre con ventana (`editorUiMontaje`) y sin ella (los demás), así que `headless` no lo explica.
+- Hay 68 registros distintos de Windows con los montajes en Chrome (sin contar los que se repiten al reejecutar un run). Los 3 fallos usan la imagen `20261213.340.1` (33 registros); en los 35 de la imagen `20261207.335.1` no aparece ninguno. La muestra no basta para atribuirlo a la imagen o a la versión de Chrome.
+- **Causa: desconocida.** No se añade ningún reintento de `Page.navigate` ni se amplían plazos: ocultaría una navegación que no termina. Para avanzar hay que saber si, al expirar, siguen respondiendo el navegador (`Browser.getVersion`) y la página (`Runtime.evaluate`).
+
+### El arranque también se bloquea con Chrome en la CI
+
+`Target.setAutoAttach` ha expirado con Chrome en 4 de esos 68 registros:
+
+| Run | Reintento | Montajes que fallan |
+|---|---|---|
+| 49664828768 | aún no existía | `brainUiMontaje` y `browserQaMontaje` |
+| 49664829545 | aún no existía | `brainUiMontaje` |
+| 49903228143 | también expira | `brainUiMontaje` |
+| 52263143626 (#312) | también expira (`late=2ms` y `late=7ms`) | `brainUiMontaje` |
+
+- El fallo siempre afecta a `brainUiMontaje`, el primer test de la suite que abre Chrome. En los tres últimos casos, el siguiente montaje arranca bien.
+- En las 53 ejecuciones distintas en verde, ese primer montaje tarda 8,5 s de mediana (p90 9,8; máximo 11,9), el siguiente (`browserQaMontaje`) 2,8 s y el resto 3,2 s. No prueba un arranque lento de Chrome: el tiempo incluye también la primera carga de Vite y el propio test.
+- Ninguna ejecución en verde usó el reintento de arranque, y las 2 que lo usaron fallaron. Encaja tanto con un arranque muy lento como con un bloqueo.
+- Edge no lo explica, y el cambio de los montajes locales no lo cubre: la CI ya usaba Chrome con un reintento.
+
+#### Medida en la CI
+
+El paso «Chromium cold start (Windows)» ejecuta `scripts/ci/arranque-chromium.mjs` antes de la suite. Lanza Chrome dos veces con el `launch()` de los montajes, comprueba que responde por CDP y escribe cuánto tarda. También lo calienta. Solo en ese proceso, cada llamada CDP espera 60 s en lugar de 10 s. Si falla, deja un aviso y la suite se ejecuta igual.
+
+| Lectura | Interpretación |
+|---|---|
+| `primero` de 10 s o más y `segundo` corto | Arranque en frío: el primer test habría podido agotar su plazo. El calentamiento está justificado |
+| `primero` sin respuesta tras 60 s y `segundo` corto | Bloqueo del primer arranque, no lentitud |
+| Los dos lentos o sin respuesta | El problema no es el arranque en frío |
+| `primero` corto y `brainUiMontaje` falla igual | Se descarta el arranque en frío de Chrome |
+| Los dos cortos y la suite en verde | No concluye nada por sí sola |
+
+El fallo aparece en 4 de 68 registros (6 %). Harían falta unas 50 ejecuciones seguidas sin él para atribuir la mejora al calentamiento con un 95 % de confianza.
+
+Los `Page.navigate` con `documentPaused=0` siguen abiertos: este paso no los explica ni los corrige.
