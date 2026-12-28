@@ -149,10 +149,19 @@ fn schedule_in(dir: &Path, source: &Path) -> CmdResult<i64> {
     let copied = (|| {
         let src = read_source(source)?;
         src.execute("VACUUM main INTO ?1", [tmp.to_string_lossy().as_ref()]).map_err(err)?;
+        drop(src);
         let version = validate_source(&tmp)?;
         file.sync_all().map_err(err)?;
         drop(file);
-        remove_if_present(&dir.join(RESTORE_ERROR)).map_err(err)?;
+        let notice = dir.join(RESTORE_ERROR);
+        let marker = dir.join(IN_PROGRESS);
+        if notice.try_exists().map_err(err)? || marker.try_exists().map_err(err)? {
+            // Retira el pendiente antiguo antes de quitar lo que impedía aplicarlo.
+            remove_if_present(&pending).map_err(err)?;
+            sync_directory(dir).map_err(err)?;
+            remove_if_present(&notice).map_err(err)?;
+            remove_if_present(&marker).map_err(err)?;
+        }
         fs::rename(&tmp, &pending).map_err(err)?;
         if let Err(e) = sync_directory(dir) {
             crate::diag::warn("datos.restore", "no se pudo sincronizar el directorio del pendiente", serde_json::json!({ "error": e.to_string() }));
@@ -238,14 +247,29 @@ fn sync_directory(path: &Path) -> io::Result<()> {
 }
 
 fn rollback(dir: &Path, previous: &Previous) -> io::Result<()> {
-    for name in SIDECARS { remove_if_present(&dir.join(name))?; }
     let source = match previous {
-        Previous::Absent => return remove_if_present(&dir.join(DB_FILE)).map(|_| ()),
+        Previous::Absent => {
+            for name in SIDECARS { remove_if_present(&dir.join(name))?; }
+            return remove_if_present(&dir.join(DB_FILE)).map(|_| ());
+        }
         Previous::Snapshot(path) => path.clone(),
-        Previous::Raw(raw) => raw.join(DB_FILE),
+        Previous::Raw(raw) => {
+            if !fs::symlink_metadata(raw)?.is_dir() {
+                return Err(io::Error::other("El respaldo en bruto no es un directorio del perfil."));
+            }
+            raw.join(DB_FILE)
+        }
     };
+    if !fs::symlink_metadata(&source)?.is_file() {
+        return Err(io::Error::other("El respaldo anterior no es un archivo del perfil."));
+    }
     let tmp = dir.join(format!("{PENDING}.{}", uuid::Uuid::new_v4()));
-    let result = copy_private(&source, &tmp).and_then(|()| fs::rename(&tmp, dir.join(DB_FILE)));
+    let result = (|| {
+        // Si el origen ha desaparecido o no se puede leer, no se toca la base vigente.
+        copy_private(&source, &tmp)?;
+        for name in SIDECARS { remove_if_present(&dir.join(name))?; }
+        fs::rename(&tmp, dir.join(DB_FILE))
+    })();
     if result.is_err() { let _ = remove_if_present(&tmp); }
     result?;
     // Los auxiliares solo aparecen después de sustituir la base. Si el rename
@@ -260,10 +284,16 @@ fn rollback(dir: &Path, previous: &Previous) -> io::Result<()> {
 
 fn mark_in_progress(dir: &Path, previous: &Previous) -> CmdResult<()> {
     use io::Write;
+    let name = |path: &Path| path.file_name().map(PathBuf::from).ok_or("Falta el nombre del respaldo anterior.");
+    let marker = match previous {
+        Previous::Absent => Previous::Absent,
+        Previous::Snapshot(path) => Previous::Snapshot(name(path)?),
+        Previous::Raw(path) => Previous::Raw(name(path)?),
+    };
     let tmp = dir.join(format!("{IN_PROGRESS}.{}", uuid::Uuid::new_v4()));
     let result = (|| {
         let mut file = db::create_private(&tmp).map_err(err)?;
-        serde_json::to_writer(&mut file, previous).map_err(err)?;
+        serde_json::to_writer(&mut file, &marker).map_err(err)?;
         file.flush().map_err(err)?;
         file.sync_all().map_err(err)?;
         drop(file);
@@ -280,19 +310,27 @@ fn read_in_progress(dir: &Path) -> CmdResult<Option<Previous>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(err(e)),
     };
-    let previous = serde_json::from_reader(file).map_err(err)?;
-    let (path, prefix, suffix) = match &previous {
+    let mut previous = serde_json::from_reader(file)
+        .map_err(|e| format!("No se pudo leer el marcador de restauración. Puedes elegir otra copia. {e}"))?;
+    let (path, prefix, suffix) = match &mut previous {
         Previous::Absent => return Ok(Some(previous)),
         Previous::Snapshot(path) => (path, "filigranas.db.pre-restore-", ".sqlite3"),
         Previous::Raw(path) => (path, "pre-restore-danada-", ""),
     };
-    let valid_name = path.file_name().and_then(|name| name.to_str())
-        .and_then(|name| name.strip_prefix(prefix))
+    let valid_path = if path.is_absolute() {
+        // Los marcadores antiguos guardaban la ruta absoluta. Solo se usa su nombre.
+        !path.components().any(|part| matches!(part, std::path::Component::ParentDir))
+    } else {
+        path.to_str().is_some_and(|name| !name.contains(['/', '\\']) && !name.contains(".."))
+    };
+    let name = path.file_name().and_then(|name| name.to_str());
+    let valid_name = name.and_then(|name| name.strip_prefix(prefix))
         .and_then(|name| name.strip_suffix(suffix))
         .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok());
-    if path.parent() != Some(dir) || !valid_name {
+    let Some(name) = name.filter(|_| valid_path && valid_name) else {
         return Err("El marcador de restauración no identifica una copia anterior del perfil.".into());
-    }
+    };
+    *path = dir.join(name);
     Ok(Some(previous))
 }
 
@@ -382,6 +420,9 @@ pub(crate) fn open_profile(dir: &Path) -> CmdResult<Connection> {
         crate::diag::warn("datos.restore", "falló la restauración", serde_json::json!({ "error": cause }));
         if let Err(e) = save_restore_error(dir, &cause) {
             crate::diag::warn("datos.restore", "no se pudo guardar el aviso", serde_json::json!({ "error": e.to_string() }));
+            if !rollback_failed && remove_if_present(&dir.join(PENDING)).map_err(err)? {
+                sync_directory(dir).map_err(err)?;
+            }
         }
         if rollback_failed { return Err(cause); }
         // Nunca dejar un marcador activo mientras se aceptan nuevas escrituras.
@@ -701,6 +742,106 @@ mod tests {
     }
 
     #[test]
+    fn unreadable_marker_can_be_superseded_by_a_new_selection() {
+        for bytes in [b"".as_slice(), b"no es JSON", b"\xff", br#"{"Snapshot":"../filigranas.db"}"#] {
+            let dir = perfil();
+            fs::write(dir.join(IN_PROGRESS), bytes).unwrap();
+            assert!(open_profile(&dir).is_err());
+            schedule_in(&dir, &dir.join(DB_FILE)).unwrap();
+            drop(open_profile(&dir).unwrap());
+            assert!(!should_restore(&dir).unwrap());
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn missing_marker_backup_leaves_sidecars_and_allows_a_new_selection() {
+        let dir = perfil();
+        create_in(&dir).unwrap();
+        let source = dir.join(&list_in(&dir).unwrap()[0].file);
+        let previous = preserve_previous(&dir).unwrap();
+        mark_in_progress(&dir, &previous).unwrap();
+        let Previous::Snapshot(path) = previous else { panic!("falta la instantánea") };
+        fs::remove_file(path).unwrap();
+        let wal = dir.join(SIDECARS[0]);
+        fs::write(&wal, b"wal vigente").unwrap();
+        assert!(open_profile(&dir).is_err());
+        assert_eq!(fs::read(&wal).unwrap(), b"wal vigente");
+        fs::remove_file(wal).unwrap();
+        schedule_in(&dir, &source).unwrap();
+        drop(open_profile(&dir).unwrap());
+        assert!(!should_restore(&dir).unwrap());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn moving_the_profile_keeps_new_and_legacy_markers_usable() {
+        for legacy in [true, false] {
+            let dir = perfil();
+            let previous = preserve_previous(&dir).unwrap();
+            if legacy {
+                fs::write(dir.join(IN_PROGRESS), serde_json::to_vec(&previous).unwrap()).unwrap();
+            } else {
+                mark_in_progress(&dir, &previous).unwrap();
+                let Previous::Snapshot(path) = &previous else { panic!("falta la instantánea") };
+                let marker: serde_json::Value = serde_json::from_slice(&fs::read(dir.join(IN_PROGRESS)).unwrap()).unwrap();
+                assert_eq!(marker["Snapshot"], path.file_name().unwrap().to_str().unwrap());
+            }
+            db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "interrumpida").unwrap();
+            let moved = dir.with_extension("movido");
+            fs::rename(&dir, &moved).unwrap();
+            drop(open_profile(&moved).unwrap());
+            assert_eq!(marca(&moved).as_deref(), Some("original"));
+            fs::remove_dir_all(moved).unwrap();
+        }
+    }
+
+    #[test]
+    fn new_selection_is_applied_and_preserves_the_current_database() {
+        let dir = perfil();
+        create_in(&dir).unwrap();
+        let source = dir.join(&list_in(&dir).unwrap()[0].file);
+        db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "respaldo anterior").unwrap();
+        let previous = preserve_previous(&dir).unwrap();
+        mark_in_progress(&dir, &previous).unwrap();
+        db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "base vigente").unwrap();
+        schedule_in(&dir, &source).unwrap();
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("original"));
+        let backups = list_in(&dir).unwrap();
+        assert!(backups.iter().filter(|b| b.label == "pre-restore").any(|b| {
+            let conn = read_source(&dir.join(&b.file)).unwrap();
+            db::get_setting(&conn, "marca").unwrap().as_deref() == Some("base vigente")
+        }));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_notice_cannot_reactivate_the_pending_copy() {
+        let dir = perfil();
+        schedule_in(&dir, &dir.join(DB_FILE)).unwrap();
+        let previous = preserve_previous(&dir).unwrap();
+        mark_in_progress(&dir, &previous).unwrap();
+        fs::create_dir(dir.join(RESTORE_ERROR)).unwrap();
+        drop(open_profile(&dir).unwrap());
+        fs::remove_dir(dir.join(RESTORE_ERROR)).unwrap();
+        db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "escritura nueva").unwrap();
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("escritura nueva"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn failed_publication_does_not_clear_the_old_failure() {
+        let dir = perfil();
+        fs::create_dir(dir.join(PENDING)).unwrap();
+        fs::write(dir.join(RESTORE_ERROR), b"aviso anterior").unwrap();
+        assert!(schedule_in(&dir, &dir.join(DB_FILE)).is_err());
+        assert!(!should_restore(&dir).unwrap());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
     fn a_failed_notice_does_not_prevent_opening_the_recovered_profile() {
         let dir = perfil();
         let previous = preserve_previous(&dir).unwrap();
@@ -727,12 +868,13 @@ mod tests {
     }
 
     #[test]
-    fn schedule_leaves_the_old_pending_when_the_old_error_cannot_be_removed() {
+    fn schedule_does_not_activate_a_pending_when_the_old_error_cannot_be_removed() {
         let dir = perfil();
         fs::write(dir.join(PENDING), b"pendiente anterior").unwrap();
         fs::create_dir(dir.join(RESTORE_ERROR)).unwrap();
         assert!(schedule_in(&dir, &dir.join(DB_FILE)).is_err());
-        assert_eq!(fs::read(dir.join(PENDING)).unwrap(), b"pendiente anterior");
+        assert!(dir.join(RESTORE_ERROR).is_dir());
+        assert!(!should_restore(&dir).unwrap());
         fs::remove_dir_all(dir).unwrap();
     }
 
