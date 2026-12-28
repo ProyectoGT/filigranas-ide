@@ -17,7 +17,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { exigirBinarioAislado, exigirSinActualizacionDeCli, exigirWebviewAislado, procesos, ps as consulta } from './nativo-windows-guardas.mjs';
+import { VISTA, exigirBinarioAislado, exigirPuertoPropio, exigirSinActualizacionDeCli, exigirWebviewAislado, leerContadores, procesos, ps as consulta } from './nativo-windows-guardas.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const EXE = resolve(arg('exe', '')); const ID = arg('identificador', '');
@@ -43,8 +43,7 @@ function arbol(raiz) {
 }
 function memoria(raiz) {
   const t = arbol(raiz); const porPid = new Map(t.map(p => [p.ProcessId, p]));
-  const f = ps(`Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "${t.map(p => `IDProcess=${p.ProcessId}`).join(' or ')}" | Select-Object IDProcess,WorkingSetPrivate | ConvertTo-Json -Compress`);
-  if (!f.some(x => x.IDProcess === raiz)) throw new Error('Sin contadores de la app: terminó o falló la consulta');
+  const f = leerContadores(t, ['WorkingSetPrivate']);
   const categoria = p => {
     const n = p.Name.replace(/\.exe$/i, '');
     if (n === 'filigranas') return 'filigranas';
@@ -66,15 +65,15 @@ function memoria(raiz) {
 
 const conTiempo = (p, ms, que) => Promise.race([p, sleep(ms).then(() => { throw new Error(`Tiempo agotado: ${que}`); })]);
 // Con el puerto ocupado, la sonda se conectaría a la ventana de otra instancia.
-if (await fetch(`http://127.0.0.1:${PUERTO}/json/version`).then(() => true, () => false)) throw new Error(`El puerto CDP ${PUERTO} está ocupado por otra instancia`);
+if (await fetch(`http://127.0.0.1:${PUERTO}/json/version`, { signal: AbortSignal.timeout(2000) }).then(() => true, e => e.name === 'TimeoutError')) throw new Error(`El puerto CDP ${PUERTO} está ocupado por otra instancia`);
 const h = spawn(EXE, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PUERTO}` }, stdio: 'ignore' });
-const fin = new Promise(r => h.once('exit', r));
-const matar = () => spawnSync('taskkill', ['/PID', String(h.pid), '/T', '/F']);
+const fin = new Promise(r => h.once('exit', (codigo, senal) => r(codigo ?? senal)));
+const matar = () => h.exitCode === null && h.signalCode === null && spawnSync('taskkill', ['/PID', String(h.pid), '/T', '/F']);
 const fases = [];
 try {
-  let page; for (let i = 0; i < 1500 && !page; i++) { try { page = (await (await fetch(`http://127.0.0.1:${PUERTO}/json/list`)).json()).find(t => t.type === 'page'); } catch { /* aún no */ } if (!page) await sleep(20); }
+  let page; for (const limite = Date.now() + 30000; Date.now() < limite && !page;) { try { page = (await (await fetch(`http://127.0.0.1:${PUERTO}/json/list`, { signal: AbortSignal.timeout(2000) })).json()).find(t => t.type === 'page'); } catch { /* aún no */ } if (!page) await sleep(20); }
   if (!page) throw new Error('El WebView2 no expuso CDP en 30 s');
-  exigirWebviewAislado(arbol(h.pid), ID);
+  const propio = arbol(h.pid); exigirWebviewAislado(propio, ID); exigirPuertoPropio(PUERTO, propio);
   const ws = new WebSocket(page.webSocketDebuggerUrl); await conTiempo(new Promise(r => ws.onopen = r), 10000, 'conexión CDP');
   let id = 0;
   const send = (method, params = {}) => conTiempo(new Promise(r => { const n = ++id; ws.addEventListener('message', function f(e) { const m = JSON.parse(e.data); if (m.id === n) { ws.removeEventListener('message', f); r(m.result); } }); ws.send(JSON.stringify({ id: n, method, params })); }), 15000, method);
@@ -86,22 +85,25 @@ try {
     }
     throw new Error(`No se cumplió en ${ms / 1000} s: ${expr}`);
   };
-  await esperar("!!document.querySelector('.desk')", 30000);
+  await esperar(`${VISTA} === 'app'`, 30000);
   // Un rechazo o una respuesta ausente no es `false`: también aborta.
   if (await ev("window.__TAURI_INTERNALS__.invoke('tools_auto_update', {})") !== false) throw new Error('No consta que la actualización automática de CLI esté apagada en el perfil aislado');
   await sleep(REPOSO);
   const heap = await send('Runtime.getHeapUsage');
   fases.push({ fase: 'app en reposo', heapJsMB: MB(heap.usedSize), nodosDom: await ev('document.getElementsByTagName("*").length'), ...memoria(h.pid) });
+  await esperar(`${VISTA} === 'app'`, 5000); // Sigue siendo la app tras el reposo y la medida.
   console.log(JSON.stringify(fases.at(-1)));
   const nav = await send('Page.navigate', { url: 'about:blank' });
   if (!nav || nav.errorText) throw new Error(`No se pudo navegar a about:blank: ${nav?.errorText ?? 'error de CDP'}`);
-  await esperar("location.href === 'about:blank'", 15000);
+  await esperar(`${VISTA} === 'blank'`, 15000);
   await sleep(REPOSO);
   fases.push({ fase: 'about:blank en reposo', ...memoria(h.pid) });
+  await esperar(`${VISTA} === 'blank'`, 5000);
   console.log(JSON.stringify(fases.at(-1)));
   ws.close();
   spawnSync('taskkill', ['/PID', String(h.pid)]); // WM_CLOSE
-  await conTiempo(fin, 60000, 'cierre');
+  const salida = await conTiempo(fin, 60000, 'cierre');
+  if (salida !== 0) throw new Error(`Cierre anómalo de la app: ${salida}`);
 } catch (e) { matar(); throw e; }
 
 const webview2 = ps("(Get-ItemProperty 'HKLM:\\SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}').pv | ConvertTo-Json")[0] ?? null;
