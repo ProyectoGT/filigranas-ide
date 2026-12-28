@@ -6,7 +6,7 @@
 **Alcance:** solo documentación de evidencia. No se modificó código de producto, no se compiló Rust y no se creó ni sustituyó ninguna `.app`. Se re-ejecutaron `pnpm install --frozen-lockfile`, `pnpm build` y `pnpm test`; los resultados Rust se citan de `docs/validacion-v41/` y de las 22 PRs integradas.
 **Revisión 3 (2026-12-13):** base actualizada a `c7d4b42` (PRs #199..#220 integradas con CI 3/3 verde). 30/30 RF tienen alguna evidencia; 0/78 filas alcanzan aceptación completa. Quedan cuatro encargos en curso: RF-23 Cuentas, UX-34 negro intenso, UX-39/RF-08 splits y RF-21 contenedores.
 
-**Revisión 6 (2026-12-27):** base `main @ 4ff631e` (#308). Recoge las integraciones posteriores a la R5 y la **primera validación en la ventana nativa de Windows** (#292, PR #310). **Prevalece** sobre la R5 y las anteriores donde las contradiga. No cambia ninguna fila a `verificado`: faltan macOS, la prueba de 8 h y los proveedores reales en todas ellas. Seguimiento en #299.
+**Revisión 6 (2026-12-28):** base `main @ 4ff631e` (#308). Recoge las integraciones posteriores a la R5 y la **primera validación en la ventana nativa de Windows** (#292, PR #310). **Prevalece** sobre la R5 y las anteriores donde las contradiga. No cambia ninguna fila a `verificado`: faltan macOS, la prueba de 8 h y los proveedores reales en todas ellas. Seguimiento en #299.
 
 ### R6. Integración desde la revisión 5
 
@@ -16,7 +16,7 @@
 | #296 | #294 | CA-01 | Integrada (`8222136`). `release.test.ts` ya no hereda la firma global de git. |
 | #297 | #291 | — | Integrada (`9330d17`): matriz R5. |
 | #295 | #290 | — | Integrada (`75e1c06`): metodología y flujo obligatorio. |
-| #303 | #301 | CA-10 | Integrada (`b1d4471`). Cerrar a los pocos segundos del arranque pasa de 26–35 s a 0,44–0,63 s con la actualización de CLI en curso (medido en #301): Codex y Claude ya no la esperan con el cerrojo tomado. Sin actualización, la pasada nativa da 0,25–0,36 s. |
+| #303 | #301 | CA-10 | Integrada (`b1d4471`). Cerrar a los pocos segundos del arranque pasa de 26–35 s a 0,44–0,63 s con la actualización de CLI en curso (medido en #301): Codex y Claude ya no la esperan con el cerrojo tomado. Sin actualización, la pasada nativa da 0,35–0,48 s. |
 | #306 | #305 | CA-10 | Integrada (`cc12f64`). Un perfil de ensayo (identificador distinto de producción o modo desarrollo) no actualiza las CLI reales. |
 | #307 | #304 | — | Integrada (`1438c15`). Una sola actualización de cada CLI entre instancias, con una marca por PID. Seguimiento en #312 (abierta) y #313. |
 | #308 | #302 | RF-01, CA-10 | Integrada (`4ff631e`). El escritorio se pinta sin esperar a la carga lenta. |
@@ -26,37 +26,47 @@
 - #310 (#292): validación nativa en Windows.
 - #312 (#304): test y documentación de seguimiento.
 - #314 (#299): esta revisión de la matriz.
+- #316 (#315): `parse5` en `Dependency security`.
 
-**Issues nuevas:** #311 (panel de Quick Run sin desenfoque), #313 (carrera al romper una marca abandonada) y #315 (`pnpm audit` falla en `main` por `parse5`, dependencia de desarrollo).
+**Issues nuevas:** #311 (panel de Quick Run sin desenfoque), #313 (carrera al romper una marca abandonada), #315 (`pnpm audit` falla en `main` por `parse5`, dependencia de desarrollo), #317 (rutas personales en la documentación) y #318 (memoria retenida tras el uso).
 
 ### R6. Validación nativa en Windows (#292)
 
-Release de `main@4ff631e` (la base de esta revisión; SHA-256 `84ee3c13…`), WebView2 159.0.4402.78, perfil aislado `com.filigranas.ide.validacion` ya usado en pasadas anteriores y sin actualizar CLI reales. Evidencia en `nativa-windows.md`, `nativo-windows-resultado.json`, `nativo-windows-suelo-webview2*.json` y `nativo-windows-capturas/` (PR #310).
+Release de `main@4ff631e` (la base de esta revisión; SHA-256 `84ee3c13…`), WebView2 159.0.4402.78, perfil aislado `com.filigranas.ide.validacion` ya existente y sin actualizar CLI reales. Pasada de referencia: 2026-12-28 08:07 UTC. Evidencia en `nativa-windows.md`, `nativo-windows-resultado.json`, `nativo-windows-memoria-por-fase.json`, `nativo-windows-suelo-webview2*.json` y `nativo-windows-capturas/` (PR #310).
 
 | Fila | Implementado | Probado (automático) | Validado nativo (Windows) | Pendiente |
 |---|---|---|---|---|
-| RF-01 Inicio | Escritorio sin esperar a la segunda fase (#302) | `arranqueEscritorio` 3/3 | `.desk` en página a los 258–277 ms; Inicio tras reinicio en `inicio.png` | Aceptación visual frente al mockup; arranque en frío; macOS |
+| RF-01 Inicio | Escritorio sin esperar a la segunda fase (#302) | `arranqueEscritorio` 3/3 | `.desk` en página a los 177–259 ms; Inicio tras reinicio en `inicio.png` | Aceptación visual frente al mockup; arranque en frío; macOS |
 | RF-15 Quick Run | Sí (#282) | `quickRunRf15` 4/4; `rf15_tests` 5/5 | Propone `npm run dev`, guarda, inicia, el puerto responde HTTP a los 1,7 s, y detener o cerrar la app lo libera | Panel sin desenfoque (#311); recarga en caliente propia; macOS |
 | RF-16 Terminal | Motor actual (DEC-01) | `terminal-protocolos.md` | PTY real en Windows: `cmd.exe` y `conhost.exe` cuelgan de la app y se cierran con ella | SSH; WKWebView; Kitty/Sixel pospuestos |
 | RF-21 Contenedores | Docker del sistema (DEC-08) | `contenedores-sandbox.md` | Vista con Docker Desktop 29.6.2: carga sin errores y muestra el estado vacío del proyecto (solo lectura) | Crear, ejecutar y exportar con limpieza real; sandboxes, Remote; macOS |
 | RF-28 Copias | Sí (#285) | `data_backup`: 6 tests en `main` (cifra de la CI, no re-ejecutada en `4ff631e`); `datosRf28` 3/3 | Crear; restaurar tras reinicio (el cambio posterior desaparece y queda `pre-restore`); exportar fuera del perfil; importar tras reinicio; cancelar desde la vista | Aviso pendiente ilegible (#309); diálogos de archivo, no ejercitados (el arnés llama al mismo IPC); borradores en `localStorage`; macOS |
 | CA-03 Conservación | Copia `pre-restore` | `db::` 25/25 | Restaurar e importar devuelven el estado de la copia y guardan la base vigente | Perfil histórico real; macOS |
-| CA-10 Rendimiento | #283, #287, #301, #302 | `diffVista` 5/5 | Arranque 596 ms el primero y 587–614 ms en caliente (con el equipo cargado, en una pasada anterior, 2 de 5 superaron 1 s). CPU en reposo: 0,41 % de la máquina = 4,9 % de un núcleo. p95 de fotograma 16,9–17,1 ms con 57,2–59,8 fps: **no cumple** el ≤ 16,7 ms estricto (y una tarea larga de 115 ms). Diff de 20 000 líneas en 176 ms con 19 nodos. 0 huérfanos en 9 cierres. RAM en la tabla siguiente | 8 h; arranque en frío; macOS; decisiones sobre los objetivos de RAM y CPU |
+| CA-10 Rendimiento | #283, #287, #301, #302 | `diffVista` 5/5 | Arranque 524 ms el primero y 600–604 ms en caliente, con el equipo sin carga (cargado, varias pasadas superaron 1 s). CPU en reposo: 0,35 % de la máquina, **cumple**. p95 de fotograma 16,9–17,0 ms con 57,3–60 fps: **no cumple** el ≤ 16,7 ms estricto (y tareas largas de 63 y 115 ms en otras pasadas). Diff de 20 000 líneas en 181 ms con 19 nodos. 0 huérfanos en 9 cierres (solo se busca el árbol registrado antes de cada cierre). RAM propia: **cumple** en reposo y estabilizada tras el uso; detalle debajo | 8 h; arranque en frío; macOS |
 | RF-06 Asesor T2 | Sí (#284) | `jev` 102/0 | — | **Bloqueado** por credenciales de TypeSafe (#173, #174) |
 
-**RAM en reposo** (working set privado, árbol completo):
+**Objetivos decididos por el usuario (2026-12-27):** la RAM < 150 MB se mide sobre el consumo propio (proceso nativo más el coste de la UI sobre WebView2) y la CPU < 1 %, sobre el total de la máquina. Las métricas globales se siguen registrando.
 
-| Categoría | MB |
-|---|---:|
-| Filigranas (proceso nativo) | 16,7 |
-| WebView2 (6 procesos; el de GPU ocupa 74,5) | 138,9 |
-| Proveedores (`codex app-server`, activo a propósito) | 19,1 |
-| **Total** | **174,7** |
+**RAM propia** (estimación: proceso nativo + WebView2 de la app − WebView2 en `about:blank`, 123–134 MB):
 
-- **No cumple en el árbol completo.** La misma ventana navegada a `about:blank` deja WebView2 en 123–134 MB (dos pasadas de la sonda). El total sin UI ya es de 157–171 MB.
-- La UI de Filigranas añade 13–60 MB sobre el runtime, según lo que haya pintado; casi todo está en el proceso GPU. Consumo propio en reposo ≈ 30–77 MB.
-- **Tras usar la app** (diff, terminal, Quick Run y Docker): 380,8 MB = Filigranas 18,2 · WebView2 298,1 (proceso GPU 175,2) · proveedores 19,1 · otros 45,4 (servicio de Quick Run y terminal).
-- **Decisiones pendientes del usuario:** qué medida define el objetivo de RAM y si el de CPU se mide sobre la máquina o sobre un núcleo.
+| Momento | MB | < 150 MB |
+|---|---:|---|
+| Reposo | ~30–77 | ✅ |
+| Tras el uso y 60 s de reposo (tres pasadas) | 109–133 | ✅ |
+| Pico justo después del diff de 20 000 líneas | 234–302 | ❌ transitorio |
+
+**RAM global** (working set privado, árbol completo; solo registro):
+
+| Categoría | Reposo | Nada más usar la app | 60 s después |
+|---|---:|---:|---:|
+| Filigranas (proceso nativo) | 17,0 | 17,3 | 17,6 |
+| WebView2 | 133,9 | 293,8 | 225,7 |
+| · del que el proceso GPU ocupa | 73,7 | 172,8 | 106,6 |
+| Proveedores (`codex app-server`, activo a propósito) | 17,5 | 17,1 | 17,3 |
+| Otros (lanzador de npm de `codex`, Quick Run y terminal) | 14,8 | 52,4 | 52,2 |
+| **Total** | **183,2** | **380,7** | **312,8** |
+
+- El crecimiento tras el uso viene sobre todo del proceso GPU, que baja solo. El renderer conserva 65–70 MB, frente a 25–29 en reposo (#318). Detalle en `nativa-windows.md` §3.1.
 
 ### R6. Pruebas y bloqueos vigentes
 
@@ -64,17 +74,17 @@ Release de `main@4ff631e` (la base de esta revisión; SHA-256 `84ee3c13…`), We
   - En local, los montajes usaban Edge con el proxy de 10 s. La CI usa Chrome y 30 s.
   - El resto lo causa `net::ERR_NETWORK_CHANGED` del entorno.
   - Con la configuración de la CI, en `main@75e1c06`: 532 tests, 527 pasan y 1 falla.
-  - Con el arreglo preparado en `fix/298-arneses-chromium` (Chrome y 30 s como la CI, más un único reintento de arranque): 528 pasan y 0 fallan (1 de 3 ejecuciones previstas).
+  - Con el arreglo preparado en `fix/298-arneses-chromium` (Chrome y 30 s como la CI, más un único reintento de arranque): 528 pasan y 0 fallan (1 de 3 ejecuciones previstas). El 2026-12-28 ni la rama ni su worktree están en el equipo o en GitHub: habrá que rehacerlo.
   - Hallazgo de producto relacionado, registrado en #300: el Browser QA de la app prefiere Edge, que se bloquea al arrancar bajo carga.
 - **Rust en local:**
   - El antivirus ya no bloquea los ejecutables de cargo en este equipo. `cargo test` (selección) y `cargo clippy --all-targets -D warnings` se ejecutaron en local en las ramas de #304.
   - La suite Rust completa se sigue acreditando por la CI.
 - **Pendientes de la validación nativa:**
-  - Prueba de 8 h: necesita el equipo sin suspensión.
+  - Prueba de 8 h: preparada; se lanza cuando el usuario confirme disponibilidad.
   - macOS.
   - Arranque en frío con perfil vacío y barra de sesión (#288): no cubiertos.
   - Integraciones con credenciales (#173, #174): bloqueadas.
-- **Auditoría de dependencias (#315):** `pnpm audit --audit-level=high` falla en `main` por `parse5` 7.3.0 (GHSA-wp8c-jm64-5g84), dependencia de desarrollo vía `vite-plugin-solid`. Rompe el job `Dependency security` de todas las PR.
+- **Auditoría de dependencias (#315):** `pnpm audit --audit-level=high` falla en `main` por `parse5` 7.3.0 (GHSA-wp8c-jm64-5g84), dependencia de desarrollo vía `vite-plugin-solid`. Rompe el job `Dependency security` de todas las PR. Corrección en #316, abierta.
 
 **Totales por filas:** sin cambios respecto a la R5. Hay 0 `verificado`, 26 `implementado`, 50 `parcial` y 2 `no-verificado`. La aceptación completa sigue en 0/78. En el JSON, las notas «R6» de cada fila prevalecen sobre las «R5».
 

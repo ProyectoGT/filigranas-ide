@@ -326,7 +326,7 @@
       ],
       "observed": "La prueba de montaje en Chromium cubre dos proyectos, seis sesiones, cambios de estado sin remontar, filtros por proyecto/estado/búsqueda y apertura de la sesión propietaria. `pnpm test` dio 278/279 en la segunda ejecución (1 skip).",
       "platform": "macOS arm64; datos unitarios, sin app nativa",
-      "notes": "Falta la aceptación visual en ventana nativa contra el mockup; las sesiones de proyectos inactivos se refrescan por sondeo de 30 s y la pausa del proyecto activo no se proyecta. No se convierte la prueba de componente en aceptación nativa. R6 (prevalece): #302 integrada (#308): el escritorio se pinta sin esperar a la segunda fase. En la ventana nativa de Windows (release de main@4ff631e, perfil existente), .desk en página a los 258–277 ms y spawn → .desk en 587–614 ms; el Inicio tras reinicio se ve en inicio.png (nativa-windows.md). No se midió el arranque en frío. Falta la aceptación visual frente al mockup y macOS.",
+      "notes": "Falta la aceptación visual en ventana nativa contra el mockup; las sesiones de proyectos inactivos se refrescan por sondeo de 30 s y la pausa del proyecto activo no se proyecta. No se convierte la prueba de componente en aceptación nativa. R6 (prevalece): #302 integrada (#308): el escritorio se pinta sin esperar a la segunda fase. En la ventana nativa de Windows (release de main@4ff631e, perfil existente), .desk en página a los 177–259 ms y spawn → .desk en 524–604 ms; el Inicio tras reinicio se ve en inicio.png (nativa-windows.md). No se midió el arranque en frío. Falta la aceptación visual frente al mockup y macOS.",
       "review": "c7d4b42 · actualizada con #214"
     },
     {
@@ -418,7 +418,7 @@
       ],
       "observed": "Presupuesto acumulado por sesión, límite diario, consentimiento revocado, red caída, 429, respuesta inválida y confianza fuera de rango degradan a T0 sin consulta externa. Varios defectos se reprodujeron en rojo y se corrigieron.",
       "platform": "macOS arm64",
-      "notes": "Parcial por límites concretos: no hay techo estricto de gasto (una consulta puede rebasar el tope con sus propios tokens y dos turnos concurrentes pueden leer el mismo saldo), el límite diario de 20 no es configurable y la prueba real de TypeSafe sigue ignorada. No es certificación con proveedor real. R5 (prevalece): #284 integrada: límite diario configurable (1–100) y techo estricto; prueba con TypeSafe real bloqueada por credenciales.",
+      "notes": "Parcial por límites concretos: no hay techo estricto de gasto (una consulta puede rebasar el tope con sus propios tokens y dos turnos concurrentes pueden leer el mismo saldo), el límite diario de 20 no es configurable y la prueba real de TypeSafe sigue ignorada. No es certificación con proveedor real. R5 (prevalece): #284 integrada: límite diario configurable (1–100) y techo estricto; prueba con TypeSafe real bloqueada por credenciales. R6 (prevalece): sin recorrido nativo; bloqueado por credenciales de TypeSafe (#173, #174).",
       "review": "c7d4b42 · actualizada con #199"
     },
     {
@@ -1617,7 +1617,7 @@
       ],
       "observed": "Medición real en equipo de uso: binario release 12,9 MiB, build 4,3–6,0 s, arranque frío/caliente, heap 3,7 MB, CPU en reposo 1,58% y cierre limpio sin procesos. La parte de render de terminal se midió en #213.",
       "platform": "macOS arm64",
-      "notes": "Parcial: Chromium headless, no WKWebView/.app; sin GPU, Windows/Linux, actividad multi-hora ni interacción con widgets del Desk; n=1 equipo. No se imponen umbrales nuevos. R5 (prevalece): #283 (diffs grandes) y #287 (CPU en reposo) integradas; falta medición nativa (#292). R6 (prevalece): medición nativa en Windows (release de main@4ff631e + WebView2 159.0.4402.78, perfil aislado existente): arranque 596 ms el primero y 587–614 ms en caliente (con el equipo cargado, en una pasada anterior, 2 de 5 superaron 1 s; arranque en frío no medido); CPU en reposo 0,41 % de la máquina = 4,9 % de un núcleo (base a decidir); p95 de fotograma 16,9–17,1 ms con 57,2–59,8 fps: no cumple el ≤ 16,7 ms estricto, y hubo una tarea larga de 115 ms al alternar herramientas; diff de 20 000 líneas en 176 ms con 19 nodos; 0 huérfanos en 9 cierres. Cerrar a los 4 s del arranque: 0,44–0,63 s con la actualización de CLI en curso (#301) y 0,25–0,36 s sin actualización en la pasada nativa. RAM en reposo 174,7 MB = Filigranas 16,7 + WebView2 138,9 + proveedores 19,1: no cumple en el árbol completo; WebView2 con about:blank ocupa 123–134 MB, y la UI añade 13–60 MB según lo pintado. Tras usar la app, 380,8 MB (WebView2 298,1, sobre todo el proceso GPU). Pendiente: 8 h, macOS y las decisiones sobre los objetivos de RAM y CPU.",
+      "notes": "Parcial: Chromium headless, no WKWebView/.app; sin GPU, Windows/Linux, actividad multi-hora ni interacción con widgets del Desk; n=1 equipo. No se imponen umbrales nuevos. R5 (prevalece): #283 (diffs grandes) y #287 (CPU en reposo) integradas; falta medición nativa (#292). R6 (prevalece): medición nativa en Windows (release de main@4ff631e + WebView2 159.0.4402.78, perfil aislado existente): arranque 524 ms el primero y 600–604 ms en caliente (con el equipo cargado, varias pasadas superaron 1 s; arranque en frío no medido); CPU en reposo 0,35 % de la máquina, cumple (objetivo sobre el total de la máquina; 4,2 % de un núcleo); p95 de fotograma 16,9–17,0 ms con 57,3–60 fps: no cumple el ≤ 16,7 ms estricto, y otras pasadas tuvieron tareas largas de 63 y 115 ms al alternar herramientas; diff de 20 000 líneas en 181 ms con 19 nodos; 0 huérfanos en 9 cierres (árbol registrado antes del cierre). Cerrar a los 4 s del arranque: 0,44–0,63 s con la actualización de CLI en curso (#301) y 0,35–0,48 s sin actualización en la pasada nativa. RAM propia (proceso nativo más el coste de la UI sobre WebView2, decisión del usuario): ~30–77 MB en reposo y 109–133 MB tras el uso con 60 s de reposo, cumple < 150 MB; los picos durante la actividad lo superan (234–302 MB tras el diff). Global, solo registro: 183,2 MB en reposo = Filigranas 17,0 + WebView2 133,9 + proveedores 17,5 + lanzador de npm de codex 14,8; 380,7 MB nada más usar la app y 312,8 MB a los 60 s. Pendiente: 8 h, macOS y arranque en frío.",
       "review": "c7d4b42 · actualizada con #218"
     },
     {
@@ -1831,7 +1831,7 @@
     "open_decisions_note": "Vigente en la R6: no hay decisiones nuevas."
   },
   "revision_6": {
-    "date": "2026-12-27",
+    "date": "2026-12-28",
     "base": {
       "branch": "main",
       "sha": "4ff631e",
@@ -1941,12 +1941,20 @@
         "issue": 299,
         "rows": [],
         "state": "abierta"
+      },
+      {
+        "pr": 316,
+        "issue": 315,
+        "rows": [],
+        "state": "abierta"
       }
     ],
     "new_issues": [
       311,
       313,
-      315
+      315,
+      317,
+      318
     ],
     "native_windows": {
       "issue": 292,
@@ -1955,6 +1963,7 @@
         "docs/validacion-v41/nativa-windows.md",
         "docs/validacion-v41/nativo-windows-resultado.json",
         "docs/validacion-v41/nativo-windows-resultado-con-carga.json",
+        "docs/validacion-v41/nativo-windows-memoria-por-fase.json",
         "docs/validacion-v41/nativo-windows-suelo-webview2.json",
         "docs/validacion-v41/nativo-windows-suelo-webview2-binario-anterior.json"
       ],
@@ -1964,16 +1973,16 @@
       "cli_updates_run": 0,
       "targets": {
         "startup_lt_1s": {
-          "status": "cumple con perfil existente; arranque en frío no medido",
-          "first_ms": 596,
+          "status": "cumple con perfil existente y equipo sin carga; arranque en frío no medido",
+          "first_ms": 524,
           "warm_ms": [
-            587,
-            614
+            600,
+            604
           ],
-          "warm_median_ms": 605.5,
+          "warm_median_ms": 601,
           "desk_in_page_ms": [
-            258,
-            277
+            177,
+            259
           ],
           "under_load_ms": [
             687,
@@ -1982,25 +1991,31 @@
             1037,
             922
           ],
-          "note": "la pasada con carga es anterior (binario y arnés previos); 2 de 5 arranques superaron 1 s"
+          "note": "under_load_ms es de una pasada anterior (binario y arnés previos): 2 de 5 superaron 1 s. other_runs_2026_12_28_ms: pasada de las 08:00 (993, 711) e intento abortado, mientras se borraban carpetas del equipo (1100, 985, 1392)",
+          "other_runs_2026_12_28_ms": [
+            993,
+            711,
+            1100,
+            985,
+            1392
+          ]
         },
         "idle_cpu_lt_1pct": {
-          "status": "cumple sobre la máquina; no cumple sobre un núcleo; base a decidir",
-          "machine_pct": 0.41,
-          "one_core_pct": 4.9,
-          "decision_pending": true
+          "status": "cumple (objetivo sobre el total de la máquina)",
+          "machine_pct": 0.35,
+          "one_core_pct": 4.2
         },
         "frame_p95_le_16_7ms": {
           "status": "no cumple en sentido estricto",
           "p95_ms": [
             16.9,
-            17.1
+            17.0
           ],
           "fps": [
-            57.2,
-            59.8
+            57.3,
+            60.0
           ],
-          "note": "p95 supera 16,7 ms por 0,2–0,4 ms en todos los escenarios, también en reposo; 1 tarea larga de 115 ms al alternar herramientas"
+          "note": "p95 supera 16,7 ms por 0,2–0,3 ms en todos los escenarios, también en reposo; sin tareas largas en la pasada de referencia; en otras, una de 115 ms y otra de 63 ms (con p95 de 33,2 ms) al alternar herramientas"
         },
         "orphans_0": {
           "status": "cumple",
@@ -2008,40 +2023,39 @@
           "orphans": 0,
           "close_ms": {
             "early_4s": [
-              356,
-              248
+              349,
+              484
             ],
             "normal": [
-              222,
-              333
+              256,
+              341,
+              253,
+              457
             ],
-            "after_use": 718,
+            "after_use": 770,
             "after_rf28_restarts": [
-              333,
-              305
+              365,
+              351
             ]
           },
           "limitation": "solo se buscan procesos del árbol registrado antes del cierre"
         },
         "ram_lt_150mb": {
-          "status": "no cumple en el árbol completo; definición del objetivo a decidir",
-          "total_mb": 174.7,
-          "by_category_mb": {
-            "filigranas": 16.7,
-            "webview2": 138.9,
-            "proveedores": 19.1,
-            "otros": 0
-          },
-          "webview2_by_type_mb": {
-            "gpu-process": 74.5,
-            "renderer": 28.1,
-            "browser": 25.5,
-            "utility": [
-              6.2,
-              2.7
-            ],
-            "crashpad-handler": 1.8
-          },
+          "status": "cumple en reposo y tras el uso una vez estabilizada; los picos transitorios lo superan",
+          "own_idle_mb_approx": [
+            30,
+            77
+          ],
+          "own_after_use_60s_mb": [
+            109,
+            133
+          ],
+          "own_peak_after_diff_mb": [
+            234,
+            302
+          ],
+          "own_runs": 3,
+          "own_method": "proceso nativo + WebView2 de la app − WebView2 en about:blank de otra sesión (123,1–134,3 MB); estimación",
           "webview2_blank_page_mb": [
             123.1,
             134.3
@@ -2050,32 +2064,54 @@
             12.9,
             59.8
           ],
-          "own_mb_approx": [
-            30,
-            77
-          ],
-          "after_use_mb": {
-            "total": 380.8,
-            "filigranas": 18.2,
-            "webview2": 298.1,
-            "gpu_process": 175.2,
-            "proveedores": 19.1,
-            "otros": 45.4
+          "global_idle_mb": {
+            "total": 183.2,
+            "filigranas": 17.0,
+            "webview2": 133.9,
+            "proveedores": 17.5,
+            "otros": 14.8,
+            "note": "otros: lanzador de npm de codex"
           },
-          "decision_pending": true
+          "webview2_by_type_mb": {
+            "gpu-process": 73.7,
+            "renderer": 25.1,
+            "browser": 24.3,
+            "utility": [
+              6.3,
+              2.7
+            ],
+            "crashpad-handler": 1.9
+          },
+          "global_after_use_mb": {
+            "total": 380.7,
+            "filigranas": 17.3,
+            "webview2": 293.8,
+            "gpu_process": 172.8,
+            "proveedores": 17.1,
+            "otros": 52.4
+          },
+          "global_after_use_60s_mb": {
+            "total": 312.8,
+            "filigranas": 17.6,
+            "webview2": 225.7,
+            "gpu_process": 106.6,
+            "proveedores": 17.3,
+            "otros": 52.2
+          },
+          "growth": "proceso GPU, transitorio; el renderer conserva 65–70 MB frente a 25–29 en reposo (#318)"
         },
         "soak_8h": {
-          "status": "pendiente"
+          "status": "pendiente; el usuario confirmará cuándo se lanza"
         }
       },
       "walkthroughs": {
-        "RF-01": "ok (.desk en página 258–277 ms; Inicio tras reinicio)",
+        "RF-01": "ok (.desk en página 177–259 ms; Inicio tras reinicio)",
         "RF-15": "ok (puerto responde a los 1,7 s; detener y cerrar lo liberan)",
         "RF-21": "ok (solo lectura)",
         "RF-28": "ok (crear, restaurar, exportar, importar y cancelar); diálogos de archivo no ejercitados",
         "CA-03": "ok (restaurar e importar devuelven el estado de la copia y crean pre-restore)",
         "RF-16": "ok (PTY)",
-        "CA-10 diff": "ok (176 ms, 19 nodos)"
+        "CA-10 diff": "ok (181 ms, 19 nodos)"
       },
       "categories": {
         "implementado": "código integrado en main",
@@ -2091,7 +2127,15 @@
         "diálogos de archivo",
         "8 h",
         "macOS"
-      ]
+      ],
+      "reference_run": "2026-12-28T08:07Z",
+      "target_definitions": {
+        "decided_by": "usuario",
+        "date": "2026-12-27",
+        "ram": "consumo propio de Filigranas: proceso nativo más el coste de la UI sobre el runtime de WebView2",
+        "cpu": "sobre el total de la máquina",
+        "global_metrics": "se siguen registrando (árbol completo, WebView2 y proveedores)"
+      }
     },
     "tests": {
       "chromium_mounts": {
@@ -2106,7 +2150,8 @@
           "tests": 532,
           "pass": 528,
           "fail": 0,
-          "runs": "1 de 3"
+          "runs": "1 de 3",
+          "branch_state": "2026-12-28: ni la rama ni su worktree están en el equipo o en GitHub; habrá que rehacer el arreglo"
         },
         "pr": null,
         "related_issue": 300,
@@ -2119,7 +2164,8 @@
       },
       "dependency_audit": {
         "issue": 315,
-        "note": "pnpm audit --audit-level=high falla en main por parse5 7.3.0 (GHSA-wp8c-jm64-5g84), dependencia de desarrollo vía vite-plugin-solid"
+        "note": "pnpm audit --audit-level=high falla en main por parse5 7.3.0 (GHSA-wp8c-jm64-5g84), dependencia de desarrollo vía vite-plugin-solid",
+        "fix_pr": 316
       }
     },
     "blocked_external": {
