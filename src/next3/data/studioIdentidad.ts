@@ -176,6 +176,18 @@ export function formatStudioBrief(input: {
     : `[${head}]: ${input.text}`;
 }
 
+/** Resumen de cada pantalla en la lista de Studio: en modo real nunca cuenta «versiones» inexistentes. */
+export function formatStudioArtifactMeta(
+  kind: string,
+  versions: readonly StudioVersionEntry[],
+  real: boolean,
+): string {
+  if (!real) return `${kind} · ${versions.length} versiones`;
+  const last = versions[versions.length - 1];
+  const label = typeof last === 'string' ? last : last?.label;
+  return label ? `${kind} · ${label}` : `${kind} · sin revisión`;
+}
+
 /**
  * Proyecta la lista de versiones de Studio (más reciente primero) sin inferir aprobación por posición.
  * En modo real sólo marca `approved` cuando existe respaldo explícito por revisión; en caso contrario

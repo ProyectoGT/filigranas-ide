@@ -612,7 +612,7 @@ export function Flow(p: { app: App }) {
                   <h2><code>ART</code> {art().name}</h2>
                   <p class="td-meta">{art().kind} · <span class="mono">{art().id}</span></p>
                   <Show when={art().versions.length}>
-                    <h4>Versiones</h4>
+                    <h4>{a.real ? 'Revisión' : 'Versiones'}</h4>
                     <div class="chips"><For each={art().versions}>{v => <code>{v}</code>}</For></div>
                   </Show>
                   <div class="td-box">

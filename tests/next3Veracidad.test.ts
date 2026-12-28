@@ -2,6 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 import { credencialesVista, faseTarea } from '../src/next3/data/veracidad.ts';
 import { aceptarTarea, reintentarTarea, motivoAceptar, motivoReintentar, type AccionesDeps } from '../src/next3/data/taskActions.ts';
 
@@ -120,4 +122,118 @@ test('FE-09: Studio real no monta el fixture Mock ni versiones inventadas', () =
   const t = src('src/next3/views/Tools.tsx');
   assert.match(t, /a\.real \? <ScreenSinUrl/);
   assert.doesNotMatch(src('src/next3/data/real.ts'), /: \['r1'\]/);
+});
+
+test('FE-09: RealBackend.world() proyecta solo la revisión actual (rN) de cada pantalla, nunca r1..rN inventadas', () => {
+  const repo = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
+  const script = `
+    import { registerHooks } from 'node:module';
+    import { existsSync } from 'node:fs';
+    import { relative, sep } from 'node:path';
+    import { fileURLToPath, pathToFileURL } from 'node:url';
+    import assert from 'node:assert/strict';
+
+    const repo = ${JSON.stringify(repo)};
+    const mem = new Map();
+    globalThis.localStorage = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: k => mem.delete(k) };
+    globalThis.window = globalThis;
+    globalThis.addEventListener = () => {};
+    globalThis.setInterval = () => 0;
+
+    globalThis.__fe09Fixture = {
+      appState: {
+        activeProject: '/repo/demo',
+        projects: [{ path: '/repo/demo', name: 'Demo', archived: false }],
+        sessions: {},
+        chatLayout: { root: { kind: 'chat', key: 'main', session: null }, active: 'main' },
+        recentSessions: [],
+        permissionsBySession: {},
+        sendErrBySession: {},
+        streamingBySession: {},
+        modelBySession: {},
+        queuedBySession: {},
+        turnsBySession: {},
+        brainEntries: [],
+        brainInferences: [],
+        tasks: [],
+        jevDecisions: [],
+        studioScreens: [
+          { id: 1, name: 'Login', url: 'http://127.0.0.1:4173', constraints: '', revision: 3, approved: null },
+          { id: 2, name: 'Panel', url: 'http://127.0.0.1:4173', constraints: '', revision: 2, approved: 77 },
+          { id: 3, name: 'Sin rev', url: '', constraints: '', revision: null, approved: null },
+          { id: 4, name: 'Cero', url: '', constraints: '', revision: 0, approved: null },
+        ],
+        dockerContainers: [],
+        workspaceFiles: [],
+        localServices: [],
+        gitStatus: null,
+        theme: 'dark',
+        contextLoad: { project: '/repo/demo', loading: false, failed: [] },
+      },
+      appActions: { pushToast: () => {} },
+    };
+
+    const stubs = new Map([
+      ['src/app/store.ts', 'export const appState = globalThis.__fe09Fixture.appState; export const appActions = globalThis.__fe09Fixture.appActions;'],
+      ['src/app/control/controlStore.ts', 'export const controlActions = {}; export const pendingAttention = () => []; export const attentionProject = () => null;'],
+      ['src/next3/data/composer.ts', 'export const insertInto = () => {}; export const send = async () => {};'],
+      ['src/next3/data/quota.ts', 'export const startQuota = () => {};'],
+      ['src/next3/data/sessionConfig.ts', 'export const createConfigured = () => {}; export const effortOf = () => "Medio"; export const engineLabel = x => x;'],
+      ['src/app/domain/slashCommands.ts', 'export const EFFORT_MAP = { Medio: "medium" };'],
+      ['src/next3/ui/editor.ts', 'export const persistDrafts = () => {};'],
+      ['src/unifiedDiff.ts', 'export const unifiedDiff = () => ({ rows: [] });'],
+      ['src/ipc.ts', \`
+        export const brain = { links: async () => [], canvas: async () => null, saveCanvas: async () => {}, link: async () => {}, unlink: async () => {} };
+        export const dockerContainers = { list: async () => ({ status: 'ok', message: null, compose: [], linked: [] }), action: async () => {} };
+        export const git = { log: async () => [], branchInventory: async () => null, status: async () => ({ branch: 'main', changes: [] }), diffRef: async () => ({ old: '', new: '' }) };
+        export const githubPr = { listRepo: async () => ({ authenticated: true, error: null, pulls: [] }) };
+        export const pr = {}; export const cancelReview = async () => {};
+        export const gitOps = { stage: async () => {}, unstage: async () => {} };
+        export const sessions = { gitStatus: async () => ({ branch: 'main', changes: [] }) };
+        export const flowRuntime = {}; export const tasks = {};
+        export const coolify = { listLinks: async () => [] };
+        export const api = { openWorktree: async () => {} };
+      \`],
+    ]);
+
+    registerHooks({
+      resolve(spec, ctx, next) {
+        let url;
+        if (spec.startsWith('.') && ctx.parentURL?.startsWith('file:')) {
+          url = new URL(spec, ctx.parentURL);
+          if (!existsSync(fileURLToPath(url)) && existsSync(fileURLToPath(url) + '.ts')) url = new URL(url.href + '.ts');
+        } else if (spec.startsWith('file:')) {
+          url = new URL(spec);
+        }
+        if (url) {
+          const p = fileURLToPath(url);
+          const rel = relative(repo, p);
+          const key = rel.startsWith('..') ? null : rel.split(sep).join('/');
+          if (key && stubs.has(key)) return { url: 'data:text/javascript,' + encodeURIComponent(stubs.get(key)), shortCircuit: true };
+          if (p.endsWith('.ts')) return { url: url.href, shortCircuit: true };
+        }
+        return next(spec, ctx);
+      },
+    });
+
+    const { RealBackend } = await import(pathToFileURL(repo + '/src/next3/data/real.ts').href);
+    const backend = new RealBackend();
+    const world = await backend.world();
+    assert.deepEqual(
+      world.artifacts.map(a => ({ id: a.id, name: a.name, kind: a.kind, versions: a.versions })),
+      [
+        { id: '1', name: 'Login', kind: 'Pantalla', versions: ['r3'] },
+        { id: '2', name: 'Panel', kind: 'Pantalla aprobada', versions: ['r2'] },
+        { id: '3', name: 'Sin rev', kind: 'Pantalla', versions: [] },
+        { id: '4', name: 'Cero', kind: 'Pantalla', versions: [] },
+      ],
+    );
+    process.exit(0);
+  `;
+  const r = spawnSync(
+    process.execPath,
+    ['--conditions=browser', '--experimental-strip-types', '--input-type=module', '-e', script],
+    { encoding: 'utf8' },
+  );
+  assert.equal(r.status, 0, r.stdout + r.stderr);
 });

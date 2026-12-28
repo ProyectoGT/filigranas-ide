@@ -263,22 +263,33 @@ try {
   await evalJs(`document.querySelector('button[role="tab"][aria-label="Studio"]').click()`);
   await waitFor(`document.querySelector('.tool.studio .flow-name')?.textContent?.includes('Login Alfa')`);
 
-  // 1. Verificar lista de versiones sin aprobación (Login Alfa: revision 3, approved null).
-  const versionsA1 = await evalJs(`(() => {
-    const lis = [...document.querySelectorAll('.tool.studio .insp ul.rel li')];
-    return lis.map(li => ({
+  // 1. Verificar revisión actual sin historial inventado (Login Alfa: revision 3, approved null).
+  const studioMetaA1 = await evalJs(`(() => {
+    const listItems = [...document.querySelectorAll('.tool.studio .art-list button')].map(b => ({
+      name: b.querySelector('b')?.textContent?.trim() ?? '',
+      meta: b.querySelector('span:last-of-type')?.textContent?.trim() ?? '',
+    }));
+    const headings = [...document.querySelectorAll('.tool.studio .insp h4')].map(h => h.textContent?.trim() ?? '');
+    const lis = [...document.querySelectorAll('.tool.studio .insp ul.rel li')].map(li => ({
       text: li.textContent.trim(),
       approval: li.dataset.versionApproval,
       dotClass: li.querySelector('.dot')?.className ?? '',
     }));
+    return { listItems, headings, lis };
   })()`);
-  assert.equal(versionsA1.length, 3);
+  assert.deepEqual(studioMetaA1.listItems, [
+    { name: 'Login Alfa', meta: 'Pantalla · r3' },
+    { name: 'Panel Alfa', meta: 'Pantalla aprobada · r2' },
+    { name: 'Sin Vista Alfa', meta: 'Pantalla · r1' },
+  ]);
+  assert.ok(studioMetaA1.headings.includes('Revisión'), 'En modo real el bloque debe titularse Revisión');
+  assert.ok(!studioMetaA1.headings.includes('Versiones'), 'En modo real no debe prometer historial de Versiones');
+  const versionsA1 = studioMetaA1.lis;
+  assert.equal(versionsA1.length, 1);
   assert.equal(versionsA1[0].text, 'r3 · actual · sin aprobación');
   assert.equal(versionsA1[0].approval, 'unapproved');
   assert.ok(!versionsA1[0].dotClass.includes('approved'), 'La última revisión no debe marcarse aprobada');
   assert.ok(!versionsA1[0].dotClass.includes('verified'), 'No debe marcarse verified sin respaldo');
-  assert.equal(versionsA1[1].text, 'r2 · sin aprobación');
-  assert.equal(versionsA1[2].text, 'r1 · sin aprobación');
 
   // 2. En Login Alfa: seleccionar viewport 390×844, acotar región por puntero y escribir borrador.
   await evalJs(`(() => {
@@ -322,7 +333,8 @@ try {
   assert.equal(stateA2.vpOn, '1440×900', 'Panel Alfa no debe heredar viewport de Login Alfa');
   assert.equal(stateA2.hasRegion, false, 'Panel Alfa no debe heredar región de Login Alfa');
   assert.equal(stateA2.brief, '', 'Panel Alfa no debe heredar borrador de Login Alfa');
-  // Panel Alfa tiene approved: 77 (shot id, no revisión) → aprobación desconocida, nunca dot.approved.
+  // Panel Alfa tiene approved: 77 (shot id, no revisión) → aprobación desconocida, nunca dot.approved ni r1 inventada.
+  assert.equal(stateA2.versions.length, 1);
   assert.equal(stateA2.versions[0].text, 'r2 · actual · aprobación desconocida');
   assert.equal(stateA2.versions[0].approval, 'unknown');
   assert.ok(!stateA2.versions[0].dotClass.includes('approved'));
