@@ -1,0 +1,477 @@
+{
+  "nota": "Pasadas adicionales de nativo-windows-medir.mjs con --arranques 2 --reposo 30 y --cierres-tempranos 0, para la investigación de memoria (nativa-windows.md §3.1) y la variación de arranque y fluidez (§2). La pasada de referencia está en nativo-windows-resultado.json (memoriaPorFase).",
+  "pasadas": [
+    {
+      "pasada": "b14",
+      "fecha": "2026-12-27T19:43:40.764Z",
+      "binarioSha256": "84ee3c1395bbe9b6631145867c1c97b975b86ad0eaa242805253f4651502d321",
+      "webview2": "159.0.4402.78",
+      "identificador": "com.filigranas.ide.validacion",
+      "errores": [],
+      "memoriaPorFase": [
+        {
+          "fase": "reposo",
+          "wsPrivadoMB": 162.5,
+          "categorias": {
+            "filigranas": 17.6,
+            "webview2": 127.7,
+            "proveedores": 17.2,
+            "otros": 0
+          },
+          "gpuMB": 59.6,
+          "renderersMB": [
+            28.5
+          ],
+          "browserMB": 28.3,
+          "heapJsMB": 3.5,
+          "nodosDom": 283
+        },
+        {
+          "fase": "tras paleta, herramientas y diff",
+          "wsPrivadoMB": 410.1,
+          "categorias": {
+            "filigranas": 18.8,
+            "webview2": 373.4,
+            "proveedores": 17.9,
+            "otros": 0
+          },
+          "gpuMB": 240.8,
+          "renderersMB": [
+            95.1
+          ],
+          "browserMB": 26.6,
+          "heapJsMB": 35.7,
+          "nodosDom": 596
+        },
+        {
+          "fase": "tras la captura del diff",
+          "wsPrivadoMB": 353,
+          "categorias": {
+            "filigranas": 18.8,
+            "webview2": 316.4,
+            "proveedores": 17.9,
+            "otros": 0
+          },
+          "gpuMB": 184.3,
+          "renderersMB": [
+            92.8
+          ],
+          "browserMB": 28.4,
+          "heapJsMB": 35.7,
+          "nodosDom": 596
+        },
+        {
+          "fase": "tras Quick Run",
+          "wsPrivadoMB": 300.6,
+          "categorias": {
+            "filigranas": 18.6,
+            "webview2": 222.4,
+            "proveedores": 17.9,
+            "otros": 41.7
+          },
+          "gpuMB": 106,
+          "renderersMB": [
+            64.9,
+            13
+          ],
+          "browserMB": 27.4,
+          "heapJsMB": 17,
+          "nodosDom": 595
+        },
+        {
+          "fase": "tras Contenedores",
+          "wsPrivadoMB": 370,
+          "categorias": {
+            "filigranas": 18.2,
+            "webview2": 297.7,
+            "proveedores": 17.9,
+            "otros": 36.3
+          },
+          "gpuMB": 177.9,
+          "renderersMB": [
+            66.8,
+            12.5
+          ],
+          "browserMB": 29.5,
+          "heapJsMB": 17.3,
+          "nodosDom": 641
+        },
+        {
+          "fase": "tras Ajustes › Datos",
+          "wsPrivadoMB": 384,
+          "categorias": {
+            "filigranas": 18.3,
+            "webview2": 311.6,
+            "proveedores": 17.9,
+            "otros": 36.3
+          },
+          "gpuMB": 190.4,
+          "renderersMB": [
+            70.5,
+            12.4
+          ],
+          "browserMB": 27.4,
+          "heapJsMB": 17,
+          "nodosDom": 822
+        },
+        {
+          "fase": "tras la terminal",
+          "wsPrivadoMB": 309.4,
+          "categorias": {
+            "filigranas": 18.9,
+            "webview2": 232.6,
+            "proveedores": 17.9,
+            "otros": 40
+          },
+          "gpuMB": 110.5,
+          "renderersMB": [
+            70.4,
+            12.8
+          ],
+          "browserMB": 27.7,
+          "heapJsMB": 19.6,
+          "nodosDom": 864
+        },
+        {
+          "fase": "60 s en reposo tras el uso",
+          "wsPrivadoMB": 313.9,
+          "categorias": {
+            "filigranas": 18.3,
+            "webview2": 238,
+            "proveedores": 17.8,
+            "otros": 39.7
+          },
+          "gpuMB": 116.9,
+          "renderersMB": [
+            70.4,
+            12.2
+          ],
+          "browserMB": 27.4,
+          "heapJsMB": 19.9,
+          "nodosDom": 864
+        },
+        {
+          "fase": "tras forzar la recolección de basura",
+          "wsPrivadoMB": 313.9,
+          "categorias": {
+            "filigranas": 18.8,
+            "webview2": 237.4,
+            "proveedores": 18.1,
+            "otros": 39.7
+          },
+          "gpuMB": 116.9,
+          "renderersMB": [
+            69.8,
+            12.2
+          ],
+          "browserMB": 27.5,
+          "heapJsMB": 19.7,
+          "nodosDom": 864
+        }
+      ],
+      "consumoPropioTrasUsoMB": null,
+      "arranquesMs": [
+        680,
+        645
+      ],
+      "fluidez": {
+        "reposoFrames": {
+          "duracionMs": 5005,
+          "frames": 299,
+          "fps": 59.7,
+          "p50Ms": 16.7,
+          "p95Ms": 17,
+          "maxMs": 17.6,
+          "framesSobre16_7": 111,
+          "tareasLargas": 0,
+          "tareaLargaMaxMs": 0
+        },
+        "paleta": {
+          "duracionMs": 1595,
+          "frames": 95,
+          "fps": 59.6,
+          "p50Ms": 16.7,
+          "p95Ms": 16.9,
+          "maxMs": 17,
+          "framesSobre16_7": 39,
+          "tareasLargas": 0,
+          "tareaLargaMaxMs": 0
+        },
+        "herramientas": {
+          "duracionMs": 3100,
+          "frames": 181,
+          "fps": 58.4,
+          "p50Ms": 16.7,
+          "p95Ms": 16.9,
+          "maxMs": 33.5,
+          "framesSobre16_7": 61,
+          "tareasLargas": 0,
+          "tareaLargaMaxMs": 0
+        },
+        "diffGrande": {
+          "duracionMs": 1432,
+          "frames": 85,
+          "fps": 59.4,
+          "p50Ms": 16.7,
+          "p95Ms": 16.9,
+          "maxMs": 17.1,
+          "framesSobre16_7": 24,
+          "tareasLargas": 0,
+          "tareaLargaMaxMs": 0,
+          "hastaDiffMs": 188,
+          "nodosDiff": 19
+        }
+      }
+    },
+    {
+      "pasada": "b16",
+      "fecha": "2026-12-28T08:00:22.824Z",
+      "binarioSha256": "84ee3c1395bbe9b6631145867c1c97b975b86ad0eaa242805253f4651502d321",
+      "webview2": "159.0.4402.78",
+      "identificador": "com.filigranas.ide.validacion",
+      "errores": [],
+      "memoriaPorFase": [
+        {
+          "fase": "reposo",
+          "wsPrivadoMB": 164.1,
+          "categorias": {
+            "filigranas": 17.5,
+            "webview2": 127,
+            "proveedores": 19.6,
+            "otros": 0
+          },
+          "gpuMB": 59.1,
+          "renderersMB": [
+            28.6
+          ],
+          "browserMB": 27.8,
+          "heapJsMB": 3.5,
+          "nodosDom": 283
+        },
+        {
+          "fase": "tras paleta, herramientas y diff",
+          "wsPrivadoMB": 386.6,
+          "categorias": {
+            "filigranas": 17.8,
+            "webview2": 350.6,
+            "proveedores": 18.3,
+            "otros": 0
+          },
+          "gpuMB": 232.7,
+          "renderersMB": [
+            80.9
+          ],
+          "browserMB": 26.2,
+          "heapJsMB": 20.9,
+          "nodosDom": 596
+        },
+        {
+          "fase": "tras la captura del diff",
+          "wsPrivadoMB": 284.7,
+          "categorias": {
+            "filigranas": 17.7,
+            "webview2": 248.8,
+            "proveedores": 18.2,
+            "otros": 0
+          },
+          "gpuMB": 146.6,
+          "renderersMB": [
+            63.4
+          ],
+          "browserMB": 28,
+          "heapJsMB": 20.8,
+          "nodosDom": 596
+        },
+        {
+          "fase": "tras Quick Run",
+          "wsPrivadoMB": 293.2,
+          "categorias": {
+            "filigranas": 18.1,
+            "webview2": 215.2,
+            "proveedores": 18.2,
+            "otros": 41.6
+          },
+          "gpuMB": 97.9,
+          "renderersMB": [
+            65.6,
+            12.5
+          ],
+          "browserMB": 28.2,
+          "heapJsMB": 21.6,
+          "nodosDom": 595
+        },
+        {
+          "fase": "tras Contenedores",
+          "wsPrivadoMB": 359.8,
+          "categorias": {
+            "filigranas": 17.8,
+            "webview2": 287.4,
+            "proveedores": 18.1,
+            "otros": 36.5
+          },
+          "gpuMB": 173.8,
+          "renderersMB": [
+            63.2,
+            12.4
+          ],
+          "browserMB": 27,
+          "heapJsMB": 16.6,
+          "nodosDom": 641
+        },
+        {
+          "fase": "tras Ajustes › Datos",
+          "wsPrivadoMB": 368,
+          "categorias": {
+            "filigranas": 18.1,
+            "webview2": 295.3,
+            "proveedores": 18.1,
+            "otros": 36.5
+          },
+          "gpuMB": 178.8,
+          "renderersMB": [
+            63.9,
+            12.4
+          ],
+          "browserMB": 29,
+          "heapJsMB": 16.8,
+          "nodosDom": 843
+        },
+        {
+          "fase": "tras la terminal",
+          "wsPrivadoMB": 305.8,
+          "categorias": {
+            "filigranas": 18.9,
+            "webview2": 228.6,
+            "proveedores": 18.1,
+            "otros": 40.2
+          },
+          "gpuMB": 106.2,
+          "renderersMB": [
+            71.1,
+            12.4
+          ],
+          "browserMB": 27.6,
+          "heapJsMB": 22.2,
+          "nodosDom": 885
+        },
+        {
+          "fase": "60 s en reposo tras el uso",
+          "wsPrivadoMB": 303.1,
+          "categorias": {
+            "filigranas": 18.2,
+            "webview2": 226.1,
+            "proveedores": 18.8,
+            "otros": 39.9
+          },
+          "gpuMB": 105.8,
+          "renderersMB": [
+            70.2,
+            11.8
+          ],
+          "browserMB": 27.5,
+          "heapJsMB": 19.8,
+          "nodosDom": 885
+        },
+        {
+          "fase": "tras forzar la recolección de basura",
+          "wsPrivadoMB": 297.4,
+          "categorias": {
+            "filigranas": 18.4,
+            "webview2": 220.8,
+            "proveedores": 18.2,
+            "otros": 39.9
+          },
+          "gpuMB": 105.8,
+          "renderersMB": [
+            64.7,
+            11.8
+          ],
+          "browserMB": 27.6,
+          "heapJsMB": 19.7,
+          "nodosDom": 885
+        },
+        {
+          "fase": "about:blank tras el uso (suelo de la misma sesión)",
+          "wsPrivadoMB": 231.5,
+          "categorias": {
+            "filigranas": 18.3,
+            "webview2": 155.2,
+            "proveedores": 18.1,
+            "otros": 39.9
+          },
+          "gpuMB": 69.7,
+          "renderersMB": [
+            47.2
+          ],
+          "browserMB": 27.5,
+          "heapJsMB": 0.9,
+          "nodosDom": 3
+        }
+      ],
+      "consumoPropioTrasUsoMB": 84,
+      "arranquesMs": [
+        993,
+        711
+      ],
+      "fluidez": {
+        "reposoFrames": {
+          "duracionMs": 5005,
+          "frames": 300,
+          "fps": 59.9,
+          "p50Ms": 16.7,
+          "p95Ms": 16.9,
+          "maxMs": 17.1,
+          "framesSobre16_7": 106,
+          "tareasLargas": 0,
+          "tareaLargaMaxMs": 0
+        },
+        "paleta": {
+          "duracionMs": 1586,
+          "frames": 94,
+          "fps": 59.3,
+          "p50Ms": 16.7,
+          "p95Ms": 16.8,
+          "maxMs": 16.9,
+          "framesSobre16_7": 32,
+          "tareasLargas": 0,
+          "tareaLargaMaxMs": 0
+        },
+        "herramientas": {
+          "duracionMs": 3082,
+          "frames": 174,
+          "fps": 56.5,
+          "p50Ms": 16.7,
+          "p95Ms": 33.2,
+          "maxMs": 50,
+          "framesSobre16_7": 78,
+          "tareasLargas": 1,
+          "tareaLargaMaxMs": 63
+        },
+        "diffGrande": {
+          "duracionMs": 1406,
+          "frames": 83,
+          "fps": 59,
+          "p50Ms": 16.6,
+          "p95Ms": 16.9,
+          "maxMs": 33.4,
+          "framesSobre16_7": 24,
+          "tareasLargas": 0,
+          "tareaLargaMaxMs": 0,
+          "hastaDiffMs": 163,
+          "nodosDiff": 19
+        }
+      }
+    }
+  ],
+  "intentoAbortado": {
+    "fecha": "2026-12-28T08:05:54.630Z",
+    "motivo": "la carpeta de trabajo se borró durante la pasada",
+    "arranquesCierreTempranoMs": [
+      1100,
+      985
+    ],
+    "arranquesMs": [
+      1392
+    ]
+  }
+}
