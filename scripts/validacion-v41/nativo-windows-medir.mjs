@@ -37,7 +37,8 @@
  * Seguridad del perfil (`nativo-windows-guardas.mjs`): exige un identificador
  * distinto del de producción que contenga «validacion» y que el binario se haya
  * compilado con él. Antes de cada arranque comprueba en la base del perfil aislado
- * que la actualización automática de CLI no está activada (#305), y antes de
+ * y en la copia preparada para restaurar, si la hay, que la actualización
+ * automática de CLI no está activada (#305), y antes de
  * cualquier IPC, que la carpeta de datos de WebView2 cuelga de ese perfil. No lee
  * ni toca el perfil del usuario, no instala nada y no borra nada: el perfil
  * aislado y el repositorio temporal se quedan para inspección (los borra el usuario).
@@ -526,17 +527,26 @@ try {
     }
 
     // 6. Estabilidad prolongada opcional.
-    // Termina por tiempo transcurrido, no por número de muestras (~1 por minuto). Un hueco largo entre
-    // muestras (suspensión o bloqueo) invalida la prueba: el reloj avanza sin que la app se observe.
+    // Termina por tiempo transcurrido, no por número de muestras (~1 por minuto). Un hueco largo sin
+    // muestras válidas (suspensión, bloqueo o fallos), también al principio o al final, invalida la prueba:
+    // el reloj avanza sin que la app se observe.
     if (SOAK_MIN > 0) {
       const inicio = Date.now(), fin = inicio + SOAK_MIN * 60000;
       const registro = `${SALIDA}.${new Date(inicio).toISOString().replace(/[:.]/g, '-')}.soak.jsonl`; // uno por pasada
       const s = resultado.soakResumen = { inicio: new Date(inicio).toISOString(), minutosPedidos: SOAK_MIN, minutosObservados: 0, muestras: 0, fallidas: 0, huecos: [], completa: false };
       log('soak', `inicio: ${SOAK_MIN} min`);
-      let previa = inicio, seguidas = 0;
-      while (Date.now() < fin) {
+      let valida = inicio, observadoMs = 0, seguidas = 0; // `valida`: última muestra válida
+      const exigirVivos = () => {
         if (app.hijo.exitCode !== null) throw new Error(`La app se cerró durante la prueba prolongada (código ${app.hijo.exitCode})`);
         if (despierto.exitCode !== null) throw new Error('Terminó el proceso que impide la suspensión');
+      };
+      const hueco = hasta => {
+        if (hasta - valida <= 180000) return false;
+        s.huecos.push({ desde: new Date(valida).toISOString(), hasta: new Date(hasta).toISOString(), segundos: Math.round((hasta - valida) / 1000) });
+        return true;
+      };
+      while (Date.now() < fin) {
+        exigirVivos();
         let muestra;
         try {
           await c.tecla('k', 'KeyK', 75, CTRL); await sleep(200); await cerrarPaleta(c);
@@ -545,19 +555,24 @@ try {
           muestra = { ...mem, procesos: arbol(app.hijo.pid).length, cpuMaquina: u.porcentajeMaquina }; seguidas = 0; s.muestras++;
         } catch (e) {
           // Un fallo suelto de medida no tira ocho horas de prueba; cinco seguidos, sí.
-          muestra = { error: String(e.message ?? e) }; s.fallidas++;
-          if (++seguidas >= 5) throw new Error(`Cinco muestras seguidas fallidas: ${muestra.error}`);
-          await sleep(5000);
+          muestra = { error: String(e.message ?? e) }; s.fallidas++; seguidas++;
         }
         const ahora = Date.now();
         muestra = { fecha: new Date(ahora).toISOString(), minuto: r1((ahora - inicio) / 60000), ...muestra };
-        if (ahora - previa > 180000) s.huecos.push({ hasta: muestra.fecha, segundos: Math.round((ahora - previa) / 1000) });
-        previa = ahora; s.minutosObservados = muestra.minuto;
+        if (!seguidas) {
+          if (!hueco(ahora)) observadoMs += ahora - valida;
+          valida = ahora; s.minutosObservados = r1(observadoMs / 60000);
+        }
         resultado.soak.push(muestra); appendFileSync(registro, JSON.stringify(muestra) + '\n');
         if (resultado.soak.length % 10 === 0) { log('soak', JSON.stringify(muestra)); guardar(); }
+        if (seguidas >= 5) throw new Error(`Cinco muestras seguidas fallidas: ${muestra.error}`);
+        if (seguidas) await sleep(5000);
       }
-      s.completa = s.huecos.length === 0;
-      if (!s.completa) resultado.errores.push(`soak: ${s.huecos.length} huecos de más de 3 min entre muestras`);
+      hueco(Date.now()); // Tramo final, si las últimas muestras fallaron.
+      await sleep(100); // Deja que Node procese una salida ocurrida durante las consultas síncronas.
+      exigirVivos();
+      s.completa = s.muestras > 0 && s.huecos.length === 0;
+      if (!s.completa) resultado.errores.push(`soak: ${s.muestras} muestras válidas y ${s.huecos.length} huecos de más de 3 min sin ellas`);
       log('soak', JSON.stringify(s));
     }
 
