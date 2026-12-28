@@ -13,7 +13,7 @@ import { api } from './ipc';
 import { Show } from 'solid-js';
 import { createApp } from './next3/store';
 import { Desk } from './next3/views/Desk';
-import { DatosAjustes } from './next3/views/DatosAjustes';
+import { RecuperarPerfil } from './next3/views/RecuperarPerfil';
 import { RealBackend } from './next3/data/real';
 import { ControlSurface } from './app/control/ControlSurface';
 import { appActions, appState, applyThemeToDocument } from './app/store';
@@ -66,30 +66,23 @@ export { iniciarDiarios };
 async function abrirPerfilNativo(): Promise<void> {
   const root = document.getElementById('app');
   if (!root) return;
-  const aviso = document.createElement('p');
-  aviso.setAttribute('role', 'status');
-  aviso.textContent = 'Abriendo el perfil de Filigranas…';
-  const timer = setTimeout(() => root.append(aviso), 250);
+  const windows = appState.platform === 'win';
+  let disposeStartup: (() => void) | undefined;
+  const timer = setTimeout(() => {
+    disposeStartup = render(() => RecuperarPerfil({ windows }), root);
+  }, 250);
+  let failure: string | undefined;
   try {
     await invoke('profile_ready');
   } catch (error) {
-    const panel = document.createElement('main');
-    panel.className = 'set-body';
-    const titulo = document.createElement('h2');
-    titulo.textContent = 'Recuperar el perfil';
-    const causa = document.createElement('p');
-    causa.setAttribute('role', 'alert');
-    causa.textContent = `No se pudo abrir la base del perfil. ${String(error)}`;
-    const instrucciones = document.createElement('p');
-    instrucciones.textContent = 'Elige una copia o importa un archivo. Después, cierra y vuelve a abrir Filigranas para aplicar la restauración.';
-    const datos = document.createElement('div');
-    panel.append(titulo, causa, instrucciones, datos);
-    root.replaceChildren(panel);
-    render(() => DatosAjustes({ recuperacion: true }), datos);
-    return;
+    failure = String(error);
   } finally {
     clearTimeout(timer);
-    aviso.remove();
+    disposeStartup?.();
+  }
+  if (failure !== undefined) {
+    render(() => RecuperarPerfil({ windows, error: failure || 'Error desconocido.' }), root);
+    return;
   }
   await arrancar();
 }

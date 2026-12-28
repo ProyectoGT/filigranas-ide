@@ -38,6 +38,7 @@ export interface MountHarnessResult {
 }
 
 export interface MountHarnessOptions {
+  evidenceDir?: string;
   entrySource: string;
   title?: string;
   reportTimeoutMs?: number;
@@ -280,7 +281,7 @@ export async function runBrainMountHarness(options: MountHarnessOptions): Promis
     const origin = `http://127.0.0.1:${addr.port}`;
     markPhase('vite_listening', origin);
 
-    browser = await launch({ origins: [origin], headless: true });
+    browser = await launch({ origins: [origin], headless: true, evidenceDir: options.evidenceDir });
     // El motor real (Chrome o Edge según plataforma) forma parte del diagnóstico.
     const engine = await browser.health().then((h: { product?: string }) => h.product ?? 'unknown', () => 'unknown');
     markPhase('browser_launched', engine);
@@ -301,6 +302,10 @@ export async function runBrainMountHarness(options: MountHarnessOptions): Promis
 
     if (outcome !== 'PASS') {
       browserLogs = await collectBrowserLogs(browser);
+    } else if (options.evidenceDir) {
+      const capture = await browser.command({ sequence: 2, action: { kind: 'capture' } });
+      if (capture.status !== 'observed') throw new Error('No se pudo capturar el montaje');
+      console.info(capture.observation.artifact);
     }
 
     return {

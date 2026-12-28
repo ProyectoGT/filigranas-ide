@@ -37,7 +37,8 @@ function arranqueHost(nativo: boolean, dev: boolean, perfil = Promise.resolve())
     api: { setRoot: async (ruta: string) => { llamadas.push(`setRoot:${ruta}`); } },
     invoke: async (cmd: string) => { llamadas.push(cmd); await perfil; },
     arrancar: async () => { llamadas.push('arrancar'); },
-    DatosAjustes: ({ recuperacion }: { recuperacion: boolean }) => { llamadas.push(`recuperacion:${recuperacion}`); },
+    appState: { platform: 'win' },
+    RecuperarPerfil: ({ error }: { error?: string }) => { llamadas.push(`recuperacion:${error}`); },
     render: (componente: () => void) => componente(),
     document: { getElementById: () => raiz, createElement: crearElemento },
     console: { error: (...a: unknown[]) => { errores.push(a); } },
@@ -65,7 +66,7 @@ test('nativo: espera el perfil y arranca sin cargar el núcleo simulado', async 
 test('nativo: si el perfil no abre, ofrece recuperación sin montar el escritorio', async () => {
   const h = arranqueHost(true, false, Promise.reject('base dañada'));
   await drenar();
-  assert.deepEqual(h.llamadas, ['profile_ready', 'recuperacion:true']);
+  assert.deepEqual(h.llamadas, ['profile_ready', 'recuperacion:base dañada']);
 });
 
 test('desarrollo en navegador: mantiene el núcleo simulado y su flujo', async () => {
