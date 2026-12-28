@@ -266,6 +266,22 @@ impl UpdateMarker {
     }
 
     fn take_at(path: std::path::PathBuf, max_age: Duration) -> Option<Self> {
+        Self::take_at_with(path, max_age, || {})
+    }
+
+    fn take_at_with(
+        path: std::path::PathBuf,
+        max_age: Duration,
+        before_remove: impl Fn(),
+    ) -> Option<Self> {
+        // El archivo se conserva para que todas las instancias tomen el mismo cerrojo.
+        let lock = std::fs::OpenOptions::new().write(true).create(true).truncate(false)
+            .open(path.with_extension("lock"));
+        if lock.as_ref().is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))) {
+            return None;
+        }
+        // Si el sistema no permite usar el cerrojo, sigue vigente la comprobación por PID.
+        // Si se tomó, el cierre del archivo al salir libera el cerrojo.
         let own = std::process::id();
         for _ in 0..2 {
             // `create_new` es atómico: de dos instancias simultáneas solo gana una.
@@ -277,6 +293,7 @@ impl UpdateMarker {
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     if marker_in_force(&path, max_age) { return None; }
+                    before_remove();
                     let _ = std::fs::remove_file(&path); // marca abandonada
                 }
                 // Sin carpeta temporal utilizable no se bloquea la actualización.
@@ -469,7 +486,8 @@ mod tests {
     /// su proceso, y no bloquea para siempre si ese proceso murió o es muy antigua.
     #[test]
     fn a_single_update_runs_across_instances_while_its_process_lives() {
-        let path = std::env::temp_dir().join(format!("filigranas-actualizando-prueba-{}.pid", uuid::Uuid::new_v4()));
+        let fixture = MarkerFixture::new();
+        let path = fixture.path();
         let hour = Duration::from_secs(3600);
 
         // Dos instancias: la segunda no actualiza mientras la primera (este proceso) vive.
@@ -510,6 +528,86 @@ mod tests {
         drop(mine);
         assert!(path.exists(), "no se borra la marca ajena");
         std::fs::remove_file(&path).unwrap();
+    }
+
+    struct MarkerFixture(std::path::PathBuf);
+
+    impl MarkerFixture {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("filigranas-marca-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn path(&self) -> std::path::PathBuf {
+            self.0.join("actualizando.pid")
+        }
+    }
+
+    impl Drop for MarkerFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn only_one_instance_replaces_an_abandoned_update_marker() {
+        let fixture = MarkerFixture::new();
+        let path = fixture.path();
+        let max_age = Duration::from_secs(3600);
+        std::fs::write(&path, u32::MAX.to_string()).unwrap();
+        let (checked_tx, checked_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+
+        let first = std::thread::spawn({
+            let path = path.clone();
+            move || UpdateMarker::take_at_with(path, max_age, || {
+                checked_tx.send(()).unwrap();
+                resume_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            })
+        });
+        // La primera instancia ya juzgó abandonada la marca, pero aún no la borró.
+        checked_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let second = UpdateMarker::take_at(path, max_age);
+        resume_tx.send(()).unwrap();
+        let first = first.join().unwrap();
+
+        assert!(first.is_some());
+        assert!(second.is_none(), "dos instancias adquirieron la marca");
+    }
+
+    #[test]
+    fn an_occupied_update_marker_lock_allows_a_later_attempt() {
+        let fixture = MarkerFixture::new();
+        let path = fixture.path();
+        let max_age = Duration::from_secs(3600);
+        let lock = std::fs::File::create(path.with_extension("lock")).unwrap();
+        lock.try_lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let contender = std::thread::spawn({
+            let path = path.clone();
+            move || tx.send(UpdateMarker::take_at(path, max_age))
+        });
+
+        let result = rx.recv_timeout(Duration::from_secs(10));
+        drop(lock);
+        contender.join().unwrap().unwrap();
+        assert!(result.expect("la instancia no debe esperar por el cerrojo").is_none());
+        assert!(!path.exists());
+        assert!(UpdateMarker::take_at(path, max_age).is_some());
+    }
+
+    #[test]
+    fn an_unusable_update_marker_lock_preserves_pid_checks() {
+        let fixture = MarkerFixture::new();
+        let path = fixture.path();
+        let max_age = Duration::from_secs(3600);
+        std::fs::create_dir(path.with_extension("lock")).unwrap();
+
+        std::fs::write(&path, std::process::id().to_string()).unwrap();
+        assert!(UpdateMarker::take_at(path.clone(), max_age).is_none());
+        std::fs::write(&path, u32::MAX.to_string()).unwrap();
+        assert!(UpdateMarker::take_at(path, max_age).is_some());
     }
 
     /// Una CLI instalada después de arrancar (solo en el PATH del registro)
