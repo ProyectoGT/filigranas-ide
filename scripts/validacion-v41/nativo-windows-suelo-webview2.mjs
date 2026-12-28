@@ -84,7 +84,10 @@ try {
   fases.push({ fase: 'app en reposo', heapJsMB: MB(heap.usedSize), nodosDom: await ev('document.getElementsByTagName("*").length'), ...memoria(h.pid) });
   console.log(JSON.stringify(fases.at(-1)));
   await send('Page.navigate', { url: 'about:blank' });
-  if (await ev('location.href') !== 'about:blank') throw new Error('La ventana no llegó a about:blank');
+  // La navegación puede seguir en curso, y evaluar mientras cambia el documento puede fallar: se reintenta con plazo.
+  for (const limite = Date.now() + 15000; await ev('location.href').catch(() => null) !== 'about:blank'; await sleep(50)) {
+    if (Date.now() > limite) throw new Error('La ventana no llegó a about:blank en 15 s');
+  }
   await sleep(REPOSO);
   fases.push({ fase: 'about:blank en reposo', ...memoria(h.pid) });
   console.log(JSON.stringify(fases.at(-1)));
