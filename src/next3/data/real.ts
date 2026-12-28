@@ -139,7 +139,7 @@ function buildWorld(): World {
   const own = ext.project === ap;
   const sync = { project: ap, core: appState.contextLoad.project === ap ? (appState.contextLoad.loading ? 'cargando' : appState.contextLoad.failed.length ? 'error' : 'ok') : 'cargando',
     docker: own ? ext.estado.docker : 'cargando', pulls: own ? ext.estado.pulls : 'cargando', branches: own ? ext.estado.branches : 'cargando', dockerStatus: own && dv ? dv.status : null, dockerMessage: own && dv ? dv.message : null, pullsMessage: own ? ext.pullsMsg : null, branchesMessage: own ? ext.branchesMsg : null } as NonNullable<World['sync']>;
-  const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision ? Array.from({ length: d.revision }, (_, k) => 'r' + (k + 1)) : [], updated: now, by: '', url: d.url }));
+  const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision != null && d.revision > 0 ? ['r' + d.revision] : [], updated: now, by: '', url: d.url }));
   // Releases: etiquetas del historial (git log). Despliegues: enlaces Coolify del proyecto y su último despliegue.
   const releases = extLog.flatMap(l => (l.refs.match(/tag: ([^,)]+)/g) ?? []).map(t => ({ v: t.slice(5).trim(), notes: l.subject, state: extLog.indexOf(l) < ahead ? 'local' : 'etiqueta', at: Date.parse(l.date) || now, sha: l.hash.slice(0, 7) })));
   const deploys = (ext.project === ap ? ext.deploys : []).map(d => ({ id: d.link.id, env: d.link.environment, app: d.link.appId, url: d.link.ingressHost || d.link.endpointUrl, policy: d.link.deployPolicy ?? 'manual',

@@ -34,6 +34,7 @@ import {
   STUDIO_VIEWPORTS,
   clearStudioDraftContent,
   describeStudioVersions,
+  formatStudioArtifactMeta,
   formatStudioBrief,
   normalizeScreenUrl,
   readStudioDraft,
@@ -201,7 +202,7 @@ function StudioView(p: { app: App; onModo: (m: StudioModo) => void }) {
         <nav class="art-list">
           <For each={a.w.artifacts}>{x => (
             <button classList={{ on: x.id === art().id }} onClick={() => { rememberStudioArtifact(a.projectId(), x.id); a.setModes('studio', x.id); setSelRev(n => n + 1); }}>
-              <span class="thumb"><i /><i /><i /></span><b>{x.name}</b><span>{x.kind} · {x.versions.length} versiones</span>
+              <span class="thumb"><i /><i /><i /></span><b>{x.name}</b><span>{formatStudioArtifactMeta(x.kind, x.versions, a.real)}</span>
             </button>
           )}</For>
         </nav>
@@ -276,8 +277,8 @@ function StudioView(p: { app: App; onModo: (m: StudioModo) => void }) {
               <button class="btn solid" type="submit" disabled={!brief().trim()}>Enviar al compositor</button>
             </form>
           </Show>
-          <h4>Versiones</h4>
-          <ul class="rel"><For each={versionItems()} fallback={<li class="quiet">Sin versiones registradas.</li>}>{item => <li data-version-approval={item.approval}><span class={item.dotClass} />{item.text}</li>}</For></ul>
+          <h4>{a.real ? 'Revisión' : 'Versiones'}</h4>
+          <ul class="rel"><For each={versionItems()} fallback={<li class="quiet">{a.real ? 'Sin revisión registrada.' : 'Sin versiones registradas.'}</li>}>{item => <li data-version-approval={item.approval}><span class={item.dotClass} />{item.text}</li>}</For></ul>
           <Show when={!a.real}>
           <h4>Usado en</h4>
           <ul class="rel"><li onClick={() => a.openSession('s1')}><Icon name="chat" size={13} />Permisos persistentes</li><li onClick={() => { a.openTool('brain'); }}><Icon name="canvas" size={13} />Canvas de Brain</li></ul>

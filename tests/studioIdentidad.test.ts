@@ -6,6 +6,7 @@ import {
   DEFAULT_STUDIO_VIEWPORT,
   clearStudioDraftContent,
   describeStudioVersions,
+  formatStudioArtifactMeta,
   formatStudioBrief,
   normalizeScreenUrl,
   readStudioDraft,
@@ -179,6 +180,13 @@ test('formatStudioBrief y normalizeScreenUrl: conservan referencia a proyecto/ar
     }),
     '[Studio Beta · 1440×900 · Checkout Beta]: Alinear total',
   );
+});
+
+test('formatStudioArtifactMeta: en modo real muestra solo la revisión actual o sin revisión; demo mantiene el recuento', () => {
+  assert.equal(formatStudioArtifactMeta('Pantalla', ['r3'], true), 'Pantalla · r3');
+  assert.equal(formatStudioArtifactMeta('Pantalla aprobada', ['r2'], true), 'Pantalla aprobada · r2');
+  assert.equal(formatStudioArtifactMeta('Pantalla', [], true), 'Pantalla · sin revisión');
+  assert.equal(formatStudioArtifactMeta('Componente', ['v1', 'v2', 'v3'], false), 'Componente · 3 versiones');
 });
 
 test('describeStudioVersions: en modo real nunca declara aprobada ni verificada una revisión por ser la última', () => {
