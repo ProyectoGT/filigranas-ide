@@ -51,10 +51,7 @@ html.term-bottom .desk main.center{padding:0 0 36vh 0!important}
 html.term-bottom .desk .top{padding-right:10px}
 html.ws-free .desk .ws-slot{background:0 0;border:0;border-radius:0;flex:auto!important;overflow:visible}
 html.ws-free .ws{background:0 0;box-shadow:none}
-.term-btn{position:absolute;left:14px;bottom:18px;z-index:5;width:30px;height:30px;border-radius:8px;display:grid;place-items:center;color:var(--ink3);transition:background .15s,color .15s}
-.term-btn:hover,.term-btn.on{background:var(--tint);color:var(--ink)}
 .ws{position:relative}
-.focus .term-btn{opacity:.3}.focus .term-btn:hover{opacity:1}
 
 /* ── nav-refine ── */
 
@@ -165,16 +162,11 @@ html.term-bottom .sheet-terminal .sheet-head{border:0}
 .tt-pane{flex:1;min-width:0;display:flex;flex-direction:column;position:relative;background:color-mix(in srgb,var(--ink) 3%,var(--bg))}
 .tt-pane+.tt-pane{border-left:1px solid var(--line)}
 .tt-pane.on{background:color-mix(in srgb,var(--ink) 1.5%,var(--bg))}
-.tt-pane pre{flex:1;margin:0;padding:12px 16px 4px;overflow:auto;white-space:pre-wrap;color:var(--ink2);font:12.5px/1.65 Geist Mono,ui-monospace,monospace}
-.tt-pane pre .ok{color:var(--ok)}.tt-pane pre .cmd{color:var(--ink)}.tt-pane pre .err{color:var(--bad)}
-.tt-pane form{display:flex;gap:8px;padding:6px 16px 12px;font:12.5px/1.6 Geist Mono,ui-monospace,monospace}
-.tt-pane form span{color:var(--ok)}
-.tt-pane input{flex:1;background:0 0;border:0;outline:0;color:var(--ink);font:inherit;caret-color:var(--acc)}
 .tt-pane .px{position:absolute;top:6px;right:8px;width:20px;height:20px;border-radius:5px;display:grid;place-items:center;color:var(--ink3);opacity:0}
 .tt-pane:hover .px{opacity:1}.tt-pane .px:hover{background:var(--tint);color:var(--ink)}
 
-/* ── term-btn-pos ── */
-.ws .hcol{position:absolute;top:0;right:0;bottom:0;z-index:3}.ws:has(.hcol) .ws-main>.reading{margin-right:300px}.ws:has(.hcol) .dock{margin-right:300px}.ws .term-btn{position:fixed;left:calc(var(--sidew,0px) + 10px);bottom:var(--tbb,8px);width:28px;height:28px;z-index:6}html.term-bottom .ws .term-btn{display:none}.focus .ws .term-btn{left:10px}
+/* ── hilos-col-pos ── */
+.ws .hcol{position:absolute;top:0;right:0;bottom:0;z-index:3}.ws:has(.hcol) .ws-main>.reading{margin-right:300px}.ws:has(.hcol) .dock{margin-right:300px}
 /* ── inline-flow ── */
 
 .ws .flowtext{display:flex;flex-wrap:wrap;align-items:baseline;gap:0;row-gap:2px;padding:0}
