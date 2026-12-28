@@ -473,5 +473,84 @@
     "arranquesMs": [
       1392
     ]
+  },
+  "bateria20261227": {
+    "fecha": "2026-12-27T19:21:39.121Z",
+    "binarioSha256": "84ee3c1395bbe9b6631145867c1c97b975b86ad0eaa242805253f4651502d321",
+    "nota": "batería de referencia anterior, sustituida por la del 2026-12-28",
+    "arranquesMs": [
+      596,
+      587,
+      606,
+      614,
+      605
+    ],
+    "fluidez": {
+      "reposoFrames": {
+        "duracionMs": 5014,
+        "frames": 300,
+        "fps": 59.8,
+        "p50Ms": 16.7,
+        "p95Ms": 17,
+        "maxMs": 18.4,
+        "framesSobre16_7": 102,
+        "tareasLargas": 0,
+        "tareaLargaMaxMs": 0
+      },
+      "paleta": {
+        "duracionMs": 1588,
+        "frames": 94,
+        "fps": 59.2,
+        "p50Ms": 16.7,
+        "p95Ms": 16.9,
+        "maxMs": 17.1,
+        "framesSobre16_7": 29,
+        "tareasLargas": 0,
+        "tareaLargaMaxMs": 0
+      },
+      "herramientas": {
+        "duracionMs": 3131,
+        "frames": 179,
+        "fps": 57.2,
+        "p50Ms": 16.7,
+        "p95Ms": 17.1,
+        "maxMs": 100.1,
+        "framesSobre16_7": 61,
+        "tareasLargas": 1,
+        "tareaLargaMaxMs": 115
+      },
+      "diffGrande": {
+        "duracionMs": 1426,
+        "frames": 84,
+        "fps": 58.9,
+        "p50Ms": 16.7,
+        "p95Ms": 17.1,
+        "maxMs": 33.3,
+        "framesSobre16_7": 28,
+        "tareasLargas": 0,
+        "tareaLargaMaxMs": 0,
+        "hastaDiffMs": 176,
+        "nodosDiff": 19
+      }
+    },
+    "memoriaReposo": {
+      "wsPrivadoMB": 174.7,
+      "categorias": {
+        "filigranas": 16.7,
+        "webview2": 138.9,
+        "proveedores": 19.1,
+        "otros": 0
+      }
+    },
+    "memoriaTrasUso": {
+      "wsPrivadoMB": 380.8,
+      "categorias": {
+        "filigranas": 18.2,
+        "webview2": 298.1,
+        "proveedores": 19.1,
+        "otros": 45.4
+      }
+    },
+    "copiasPrevias": 17
   }
 }

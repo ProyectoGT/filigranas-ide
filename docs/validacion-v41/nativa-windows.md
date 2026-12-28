@@ -25,9 +25,11 @@ Protecciones del perfil real (el arnés aborta antes de medir si alguna falla):
 
 - Rechaza el identificador de producción.
 - Comprueba que el binario se compiló con el identificador de validación: la cadena debe aparecer en el ejecutable.
-- Comprueba que el `--user-data-dir` de cada proceso WebView2 está bajo ese identificador. Si no, mata el árbol con `taskkill /T /F` antes de cualquier IPC.
-- Aborta si `tools_auto_update` devuelve `true`, matando el árbol completo. Esto detecta, no previene: la app lanza la actualización al arrancar, y lo que impide actualizar las CLI reales es #305 (un perfil de ensayo no las actualiza).
-- Rechaza una carpeta `--trabajo` dentro de `%USERPROFILE%` (incluido `%TEMP%`): las capturas muestran la ruta del repositorio de prueba y no se anonimizan.
+- Comprueba que el `--user-data-dir` de cada proceso WebView2 está dentro del perfil aislado. Si no, mata el árbol con `taskkill /T /F` antes de cualquier IPC.
+- Antes de cada arranque lee la base del perfil aislado, en solo lectura, y aborta si `cli_auto_update` está activada. La app lanza la actualización al arrancar, así que comprobarlo después llegaría tarde. En un perfil de ensayo está apagada salvo activación expresa (#305). Con la app abierta exige además que `tools_auto_update` devuelva `false`.
+- Exige una carpeta `--trabajo` nueva y fuera de `%USERPROFILE%` (incluido `%TEMP%`), siguiendo enlaces: las capturas muestran la ruta del repositorio de prueba y no se anonimizan.
+
+La sonda del suelo aplica las mismas guardas, en `nativo-windows-guardas.mjs`. **La batería de referencia es anterior a la comprobación previa al arranque:** usó la posterior, que dio `false` en todos los arranques. Las dos pasadas publicadas de la sonda son anteriores a ambas; se hicieron sobre el mismo perfil que la batería del 2026-12-27, donde el arnés sí lo comprobó.
 
 Ejecución:
 
@@ -58,7 +60,7 @@ Pasada de referencia: 2026-12-28 08:07 UTC, equipo sin otra carga deliberada.
 | CPU en reposo < 1 % de la máquina | Árbol completo, ventana de 62 s: 0,35 % de la máquina (global: 4,2 % de un núcleo) | ✅ |
 | 60 FPS, p95 ≤ 16,7 ms | Ver tabla siguiente | ❌ estricto: p95 de 16,9–17,0 ms en todos los escenarios. Media de 57,3–60 fps |
 | 0 procesos huérfanos | 0 en los 9 cierres (detalle debajo) | ✅ con la limitación indicada |
-| RAM propia < 150 MB | En reposo: ~30–77 MB (proceso nativo 17 + UI 13–60). Tras el uso y 60 s de reposo: 109–133 MB en tres pasadas. Durante la actividad hay picos de 234–302 MB. Global: 183,2 MB del árbol completo en reposo y 312,8 MB tras el uso y 60 s de reposo | ✅ en reposo y estabilizada tras el uso; los picos transitorios lo superan. Detalle en §3 y §3.1 |
+| RAM propia < 150 MB | En reposo: ~30–77 MB (proceso nativo 17 + UI 13–60). Tras el uso y 60 s de reposo: 109–133 MB en tres pasadas. Justo después del diff: 234–302 MB. Global: 183,2 MB del árbol completo en reposo y 312,8 MB tras el uso y 60 s de reposo | ✅ **estimado**, en reposo y a los 60 s del uso. ❌ justo después del diff. Detalle en §3 y §3.1 |
 | 8 h estable | No ejecutado (§6) | Pendiente |
 
 Fluidez (rAF durante la interacción):
@@ -71,7 +73,7 @@ Fluidez (rAF durante la interacción):
 | Diff de 20 000 líneas | 59,4 | 17,0 ms | 18,4 ms | 28 de 85 | 0 |
 
 - El p95 supera 16,7 ms por 0,2–0,3 ms en todos los escenarios, también en reposo. Es compatible con la granularidad de los intervalos de rAF en este equipo. Aun así, **el objetivo estricto no se cumple** y no se marca como cumplido.
-- No hubo tareas largas. Aun así, en otras pasadas sí las hubo al alternar herramientas: una de 115 ms (2026-12-27) y una de 63 ms, con un p95 de 33,2 ms (2026-12-28 08:00, [JSON](./nativo-windows-memoria-por-fase.json)). En la de referencia, abrir la paleta tuvo un fotograma de 66,7 ms.
+- No hubo tareas largas. Aun así, en otras pasadas sí las hubo al alternar herramientas: una de 115 ms (batería del 2026-12-27, `bateria20261227`) y una de 63 ms, con un p95 de 33,2 ms (2026-12-28 08:00, `b16`), ambas en este [JSON](./nativo-windows-memoria-por-fase.json), y una de 75 ms en la pasada [con carga](./nativo-windows-resultado-con-carga.json). En la de referencia, abrir la paleta tuvo un fotograma de 66,7 ms.
 
 Cierres (WM_CLOSE, sin `/F`):
 
@@ -84,7 +86,7 @@ Cierres (WM_CLOSE, sin `/F`):
 
 - **Limitación de «0 huérfanos»:** se buscan procesos vivos del árbol registrado justo antes del cierre (filigranas, WebView2, proveedores, PTY y servicio de Quick Run). Un proceso que se lanzara y se desligara del árbol entre dos muestras no quedaría registrado.
 
-Arranque con el equipo cargado: en una pasada anterior, con otro agente trabajando en el equipo, los arranques fueron de 687, 704, 1068, 1037 y 922 ms; dos superaron 1 s ([`nativo-windows-resultado-con-carga.json`](./nativo-windows-resultado-con-carga.json)). Esa pasada usó el binario y el arnés anteriores, y solo se cita por esta variación. El 2026-12-28 también hubo arranques lentos: 993 ms en la pasada de las 08:00, y 1100, 985 y 1392 ms en el intento abortado anterior a la de referencia, mientras se borraban carpetas del equipo ([JSON](./nativo-windows-memoria-por-fase.json)). **El objetivo se cumple con el equipo tranquilo, sin margen garantizado bajo carga.**
+Arranque con el equipo cargado: en una pasada anterior, con otro agente trabajando en el equipo, los arranques fueron de 687, 704, 1068, 1037 y 922 ms; dos superaron 1 s ([`nativo-windows-resultado-con-carga.json`](./nativo-windows-resultado-con-carga.json)). Esa pasada usó el binario y el arnés anteriores, y solo se cita por esta variación. El 2026-12-28 también hubo arranques lentos: 993 ms en la pasada de las 08:00, y, en el intento abortado anterior a la de referencia, 1100 y 985 ms en los dos arranques de cierre temprano y 1392 ms en el primero normal, mientras se borraban carpetas del equipo ([JSON](./nativo-windows-memoria-por-fase.json)). **El objetivo se cumple con el equipo tranquilo, sin margen garantizado bajo carga.**
 
 ## 3. RAM: consumo propio, WebView2 y proveedores
 
@@ -111,12 +113,12 @@ Lectura:
 
 - **El árbol completo no baja de 150 MB:** WebView2 con `about:blank` ya ocupa 123–134 MB. Con el proceso nativo, el suelo sin UI ni proveedores es de ~139–152 MB; con `codex app-server`, de 157–171 MB. Por eso el objetivo se mide sobre el consumo propio.
 - **Consumo propio de Filigranas** (proceso nativo + coste de la UI sobre el runtime): ~17 MB más 13–60 MB según lo que haya pintado la UI, es decir, ~30–77 MB. El coste de la UI está casi todo en el proceso GPU, no en el renderer: el heap JS es de 3–4 MB y hay 283 nodos DOM.
-- **Proveedores:** `codex app-server` se mantiene activo a propósito y ocupa 16–19 MB en todas las mediciones. Con el lanzador de npm se suman 14,8 MB, que el arnés cuenta en «otros».
+- **Proveedores:** `codex app-server` se mantiene activo a propósito y ocupa 16–20 MB, con su `conhost`, en todas las mediciones. Con el lanzador de npm se suman 14,8 MB, que el arnés cuenta en «otros».
 - **Tras usar la app** (diff de 20 000 líneas, terminal, Quick Run y Docker) el árbol completo llega a 380,7 MB nada más terminar y baja a 312,8 MB tras 60 s de reposo. El origen del crecimiento y el consumo propio están en §3.1.
 
 ### 3.1. Crecimiento tras el uso
 
-La primera batería dio 380,8 MB tras el uso, frente a 174,7 en reposo. Para localizar el origen, el arnés mide ahora la memoria tras cada paso, deja la app 60 s en reposo, fuerza la recolección de basura y navega la misma ventana a `about:blank`.
+La batería del 2026-12-27 dio 380,8 MB tras el uso, frente a 174,7 en reposo (`bateria20261227`, [JSON](./nativo-windows-memoria-por-fase.json)). Para localizar el origen, el arnés mide ahora la memoria tras cada paso, deja la app 60 s en reposo, fuerza la recolección de basura y navega la misma ventana a `about:blank`.
 
 Fases de la pasada de referencia (MB de working set privado; [`memoriaPorFase`](./nativo-windows-resultado.json)):
 
@@ -138,7 +140,7 @@ La primera fila es unos segundos posterior a la tabla de §3 (183,2 MB): entre l
 Origen del crecimiento:
 
 - **Proceso GPU: la mayor parte, y transitoria.** Sube con lo que se acaba de pintar (233–279 MB con el diff) y baja sin intervención a 106–117 MB tras 60 s en reposo. Es compatible con cachés de rasterizado y texturas de Chromium; no se ha perfilado por dentro. Los 380 MB eran una medida tomada justo después de la actividad.
-- **Renderer: se queda en 65–70 MB**, frente a 25–29 en reposo. El heap JS pasa de ~3,5 a ~20 MB y la recolección forzada apenas lo reduce, y los nodos DOM pasan de 283 a 723–885. Es memoria que la app conserva: vistas cargadas a demanda y paneles que siguen montados.
+- **Renderer: se queda en 65–70 MB**, frente a 25–29 en reposo. El heap JS pasa de ~3,5 a ~20 MB y la recolección forzada apenas lo reduce, y los nodos DOM pasan de 283 a 723–885. **La causa no está demostrada.** Son métricas de toda la página, sin captura del heap. Hipótesis: código de las vistas cargadas a demanda y paneles que siguen montados. Seguimiento en #318.
 - **Segundo renderer, de 12–13 MB.** Aparece con Quick Run y desaparece en `about:blank`. El arnés no abre la preview. No se ha identificado; se cuenta como consumo propio.
 - **Proceso nativo: estable**, 17–19 MB en todas las fases.
 - **Otros: procesos del usuario**, no consumo propio: el servicio de Quick Run, la terminal y el lanzador de `codex`.
@@ -154,7 +156,7 @@ Consumo propio tras el uso y 60 s de reposo (proceso nativo + WebView2 − suelo
 - **Se usa la columna del suelo limpio, la más exigente.** El suelo de la misma sesión sale alto (155–178 MB) porque, al navegar a `about:blank`, el renderer y el proceso GPU conservan memoria que gastó la app. Restarlo favorece a Filigranas. Esa columna se calcula además tras la recolección forzada (`consumoPropioTrasUsoMB`).
 - **Limitación:** el suelo limpio procede de otras sesiones, así que la resta es una estimación, no una medida directa.
 
-**Conclusión:** una vez estabilizado, el consumo propio tras el uso es de 109–133 MB y cumple el objetivo de 150 MB con un margen de 17–41 MB. Durante la actividad se supera de forma transitoria: 234–302 MB justo después del diff. Si la memoria crece con las horas solo se sabrá con la prueba de 8 h (§6).
+**Conclusión:** una vez estabilizado, el consumo propio tras el uso se estima en 109–133 MB y cumple el objetivo de 150 MB. La distancia al umbral, bajo esa estimación, es de 17–41 MB. Justo después del diff se observaron 234–302 MB, por encima del objetivo, que después bajan solos. Si la memoria crece con las horas solo se sabrá con la prueba de 8 h (§6).
 
 ## 4. Recorridos funcionales en la ventana nativa
 
@@ -171,7 +173,7 @@ Pasos de Ajustes › Datos (RF-28):
 
 | Paso | Resultado |
 |---|---|
-| Crear | Se crea una copia nueva (el perfil no tenía ninguna; en la pasada del 2026-12-27, el arnés la distinguió de las 17 que ya había) |
+| Crear | Se crea una copia nueva (el perfil no tenía ninguna; en la del 2026-12-27, el arnés la distinguió de las 17 que ya había, `bateria20261227`) |
 | Restaurar tras reinicio | Se crea un grupo (y se comprueba que existe) y después se programa desde la vista la restauración de la copia anterior. Al reiniciar, la base restaurada no tiene ese grupo, aparece una copia `pre-restore` nueva y no queda nada pendiente |
 | Exportar | 1,1 MB, fuera del perfil |
 | Importar tras reinicio | Se crea un grupo (y se comprueba que existe) y se programa la importación del archivo exportado. Al reiniciar, la base importada no tiene ese grupo, aparece otra copia `pre-restore` nueva y no queda nada pendiente |
@@ -188,7 +190,11 @@ Pasos de Ajustes › Datos (RF-28):
 
 ## 6. Pendiente y bloqueado
 
-- **8 h de estabilidad:** no ejecutado. Requiere el equipo encendido 8 h, con la ventana abierta y sin suspensión. Una pasada anterior se rompió porque el equipo se suspendió a mitad de la medida. El arnés lo admite con `--soak-min 480`, impide la suspensión por inactividad (no la de cerrar la tapa) y guarda una muestra por minuto en `<salida>.soak.jsonl`, con GPU, renderers, heap y CPU.
+- **8 h de estabilidad:** no ejecutado. Requiere el equipo encendido 8 h, con la ventana abierta y sin suspensión. Una pasada anterior se rompió porque el equipo se suspendió a mitad de la medida. El arnés lo admite con `--soak-min 480`:
+  - Termina por tiempo de reloj, no por número de muestras.
+  - Guarda una muestra cada 1–1,5 minutos, con fecha, en un `<salida>.<inicio>.soak.jsonl` por pasada: GPU, renderers, heap y CPU.
+  - Impide la suspensión por inactividad (no la de cerrar la tapa) y aborta si el sistema no lo acepta.
+  - Un hueco de más de 3 minutos entre muestras deja la prueba como no completa.
 - **Arranque en frío** con perfil vacío: no medido.
 - **Barra de sesión** (#288): no cubierta por esta batería.
 - **macOS:** mismo recorrido y mediciones, pendiente (#292).
