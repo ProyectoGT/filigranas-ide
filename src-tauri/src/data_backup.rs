@@ -340,6 +340,7 @@ fn apply_pending(dir: &Path) -> Result<Connection, RestoreFailure> {
             remove_if_present(&pending).map_err(err)?;
             sync_directory(dir).map_err(err)?;
             remove_if_present(&dir.join(IN_PROGRESS)).map_err(err)?;
+            sync_directory(dir).map_err(err)?;
             Ok(conn)
         })();
         applied.map_err(|cause: String| {
@@ -381,7 +382,10 @@ pub(crate) fn open_profile(dir: &Path) -> CmdResult<Connection> {
         crate::diag::warn("datos.restore", "falló la restauración", serde_json::json!({ "error": cause }));
         let saved = save_restore_error(dir, &cause);
         if rollback_failed { return Err(cause); }
-        if let Err(e) = saved.and_then(|()| remove_if_present(&dir.join(IN_PROGRESS)).map(|_| ())) {
+        if let Err(e) = saved.and_then(|()| {
+            remove_if_present(&dir.join(IN_PROGRESS))?;
+            sync_directory(dir)
+        }) {
             crate::diag::warn("datos.restore", "no se pudo guardar el aviso o cerrar el marcador", serde_json::json!({ "error": e.to_string() }));
         }
     }
