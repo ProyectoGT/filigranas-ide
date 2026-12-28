@@ -57,7 +57,7 @@ function resetExt(project: string) {
 let freshCanvas = "";
 import { aceptarTarea, reintentarTarea, motivoAceptar, motivoReintentar, type AccionesDeps } from './taskActions';
 const layoutFailed = new Set<string>();
-import { linkPlan, noteOf, parseLayout } from './pure';
+import { noteOf, paresConfirmados, parseLayout, type Relaciones } from './pure';
 import { estadoDe, triageVersion, triar } from './triage';
 import { crearPublicacion, estadoPr, lecturaPulls, type EstadoPublicacion } from './entrega';
 import { contarCambios } from './larryResumen';
@@ -260,32 +260,65 @@ export class RealBackend implements FiligranasBackend {
     try { await appActions.searchBrain(appState.brainQuery ?? ''); } catch (e) { appActions.pushToast(String(e), 'error'); }
     return true;
   }
-  async saveCanvas(pid: string, cv: World['canvas'][string]) {
-    // Hasta haber leído la disposición guardada no se escribe nada: no se pisa lo que ya había.
-    if (!pid || pid !== appState.activeProject || ext.project !== pid || !ext.layoutOk) return;
-    ext.layout = cv;
-    try { await ipcBrain.saveCanvas(pid, JSON.stringify(cv)); } catch (e) { appActions.pushToast(`No se pudo guardar el lienzo: ${e}`, 'error'); }
+  /** Relaciones de la disposición ya leída. Antes de leerla no se escribe nada: no se pisa lo que ya había. */
+  canvasLeido(pid: string): Relaciones | undefined {
+    if (!pid || ext.project !== pid || !ext.layoutOk) return undefined;
+    const r: Relaciones = new Map();
+    for (const l of ext.links) if (l.id !== null) r.set(`${l.from}>${l.to}`, [...(r.get(`${l.from}>${l.to}`) ?? []), l.id]);
+    return r;
+  }
+  async saveCanvas(pid: string, cv: World['canvas'][string], relaciones: Relaciones): Promise<boolean> {
+    let ok = true;
+    const fallo = (m: string) => { ok = false; appActions.pushToast(m, 'error'); };
+    try { await ipcBrain.saveCanvas(pid, JSON.stringify(cv)); } catch (e) { fallo(`No se pudo guardar el lienzo: ${e}`); return false; }
+    // Una lectura iniciada antes de esta escritura ya no puede sustituirla.
+    if (ext.project === pid) { ext.layout = cv; ext.layoutOk = true; }
     // Relaciones entre notas confirmadas: las que el usuario dibuja se crean en Brain; las que quita, se borran.
-    // Sin haber leído las relaciones no se puede planificar: se crearían duplicados.
-    if (ext.estado.links !== 'ok' || ext.project !== pid) return;
-    const plan = linkPlan(cv.edges, ext.links);
-    let changed = false;
-    for (const [f, t] of plan.create) { try { await ipcBrain.link(pid, { id: null, from: f, to: t, kind: 'relacionado', note: '' }, true); changed = true; } catch (e) { appActions.pushToast(String(e), 'error'); } }
-    for (const id of plan.remove) { try { await ipcBrain.unlink(pid, id); changed = true; } catch (e) { appActions.pushToast(String(e), 'error'); } }
-    if (changed) { try { const l = await ipcBrain.links(pid); if (ext.project === pid) ext.links = l; } catch { /* se recarga en el siguiente refresco */ } }
+    // Solo se tocan esas, y siempre contra lo que hay ahora en Brain: las que no se llegaron a mostrar no se borran.
+    const quiere = paresConfirmados(cv.edges);
+    const crear = [...quiere].filter(k => !relaciones.get(k)), quitar = [...relaciones.keys()].filter(k => !quiere.has(k));
+    if (!crear.length && !quitar.length) return ok;
+    let links: BrainLink[];
+    try { links = await ipcBrain.links(pid); } catch (e) { fallo(`No se pudieron leer las relaciones de Brain: ${e}`); return false; }
+    const de = (k: string) => links.filter(l => `${l.from}>${l.to}` === k);
+    // Las del lienzo son siempre «relacionado»; otra relación del mismo par no es suya.
+    const propias = (k: string) => de(k).flatMap(l => (l.kind === 'relacionado' && l.id !== null ? [l.id] : []));
+    for (const k of crear) {
+      if (de(k).length) { relaciones.set(k, propias(k)); continue; }
+      const [from, to] = k.split('>').map(Number), l: BrainLink = { id: null, from, to, kind: 'relacionado', note: '' };
+      relaciones.set(k, null); // Un fallo no demuestra que no se creara: si luego se quita, hay que comprobarlo.
+      try { const id = await ipcBrain.link(pid, l, true); relaciones.set(k, [id]); links = [...links, { ...l, id }]; } catch (e) { fallo(String(e)); }
+    }
+    for (const k of quitar) {
+      // Solo las que el lienzo mostraba: una relación nueva del mismo par se conserva.
+      const vistas = relaciones.get(k) ?? propias(k);
+      let hecho = true;
+      for (const id of vistas.filter(id => links.some(l => l.id === id))) {
+        try { await ipcBrain.unlink(pid, id); links = links.filter(l => l.id !== id); } catch (e) { hecho = false; fallo(String(e)); }
+      }
+      if (hecho) relaciones.delete(k);
+    }
+    if (ext.project === pid) ext.links = links;
+    return ok;
   }
   async decideProposal(noteId: string, approve: boolean, share = false): Promise<boolean> {
     if (!noteId.startsWith('inf-')) return false;
     const id = Number(noteId.slice(4));
     if (!Number.isFinite(id)) return false;
-    return appActions.decideBrainInference(id, approve, share);
+    const projectId = appState.activeProject ?? '';
+    const ok = await appActions.decideBrainInference(id, approve, share);
+    if (ok) this.emit({ type: 'retirada', projectId, noteId, motivo: 'decidida' });
+    return ok;
   }
   /** Archiva (olvida) un recuerdo con control de versión: si otro lo cambió, el núcleo lo rechaza. */
   async archiveNote(noteId: string) {
     const e = appState.brainEntries.find(b => String(b.id) === noteId);
-    if (!e || e.id === null || !appState.activeProject) return;
-    try { await ipcBrain.forget(appState.activeProject, e.id, e.version ?? 0); await appActions.searchBrain(appState.brainQuery ?? ''); appActions.pushToast('Recuerdo archivado', 'ok'); }
+    const projectId = appState.activeProject;
+    if (!e || e.id === null || !projectId) return;
+    try { await ipcBrain.forget(projectId, e.id, e.version ?? 0); } catch (err) { appActions.pushToast(String(err), 'error'); return; }
+    try { await appActions.searchBrain(appState.brainQuery ?? ''); appActions.pushToast('Recuerdo archivado', 'ok'); }
     catch (err) { appActions.pushToast(String(err), 'error'); }
+    this.emit({ type: 'retirada', projectId, noteId, motivo: 'archivado' });
   }
   /** Inserta `@BRAIN-id` en el borrador de la sesión activa. */
   referenceNote(noteId: string) {

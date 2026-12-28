@@ -18,6 +18,7 @@ const state = {
   disk: {} as Record<string, string>,
   unsaved: [] as number[],
   closeConfirmed: 0,
+  closeDeferred: null as Deferred<void> | null,
   maximized: false,
   deferIsMaximized: null as Deferred<boolean> | null,
   writeDeferFor: null as string | null,
@@ -62,6 +63,7 @@ let cbId = 0;
         return null;
       case 'close_confirmed':
         state.closeConfirmed++;
+        if (state.closeDeferred) await state.closeDeferred.promise;
         return null;
       case 'write_text': {
         if (state.writeDeferFor === args.path) {
@@ -126,11 +128,12 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
 (async () => {
   try {
     reportPhase('entry_started');
-    const [{ render }, { appState }, drafts, { CloseGuard, WindowControls }] = await Promise.all([
+    const [{ render }, { appState, appActions }, drafts, { CloseGuard, WindowControls }, { createApp }] = await Promise.all([
       import('solid-js/web'),
       import('/src/app/store.ts'),
       import('/src/drafts.ts'),
       import('/src/next3/ui/WindowChrome.tsx'),
+      import('/src/next3/store.ts'),
     ]);
     reportPhase('modules_loaded');
 
@@ -299,6 +302,126 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     disposeGuard();
     reportPhase('discard_ok');
 
+    // 7b. Lienzo de Brain pendiente (FE-16): store real; el cierre antes de 700 ms lo guarda y no pregunta.
+    const lienzo = { modo: 'ok' as 'ok' | 'falla' | 'cuelga' | 'puerta', puerta: null as Deferred<void> | null, guardados: [] as number[] };
+    const app = createApp({
+      activeProject: () => 'A',
+      world: async () => ({ projects: [{ id: 'A' }], sessions: [], notes: [], canvas: { A: { cards: [{ id: 'c1', x: 0, y: 0, w: 260 }], groups: [], edges: [] } } }),
+      messages: async () => [],
+      subscribe: () => () => {},
+      canvasLeido: () => new Map(),
+      saveCanvas: async (_pid: string, cv: any) => {
+        if (lienzo.modo === 'puerta') { lienzo.puerta = defer<void>(); await lienzo.puerta.promise; }
+        if (lienzo.modo === 'cuelga') await new Promise(() => {});
+        if (lienzo.modo === 'falla') return false;
+        lienzo.guardados.push(cv.cards[0].x);
+        return true;
+      },
+    } as any);
+    const enviosPrevios = state.unsaved.length;
+    await app.boot();
+    const disposeLienzo = render(() => <CloseGuard lienzo={app.lienzoGuardia} />, guardRoot);
+    await waitUntil(() => state.unsaved.at(-1) === 0 && (state.listeners.get('close-guard')?.size ?? 0) > 0, 'guardia montada sin pendientes');
+    await wait(800);
+    assert(state.unsaved.slice(enviosPrevios).every(n => n === 0), 'cargar sin editar no detiene el cierre: ' + state.unsaved.slice(enviosPrevios).join(','));
+    const mover = (x: number) => app.setW('canvas', 'A', 'cards', 0, 'x', x);
+    const delLienzo = () => appState.toasts.filter(t => t.message.includes('lienzo de Brain'));
+    const avisos = () => delLienzo().length;
+    const descartarAvisos = () => delLienzo().forEach(t => appActions.dismissToast(t.id));
+
+    mover(11);
+    await waitUntil(() => state.unsaved.at(-1) === 1, 'el lienzo pendiente detiene el cierre');
+    const enviosAntes = state.unsaved.length;
+    for (let x = 12; x < 40; x++) mover(x);
+    await wait(20);
+    assert(state.unsaved.length === enviosAntes, 'arrastrar no avisa al núcleo por movimiento');
+    emitEvent('close-guard');
+    await waitUntil(() => state.closeConfirmed === 4, 'cierra solo tras guardar el lienzo');
+    assert(!dialog(), 'el lienzo no abre el diálogo de archivos');
+    assert(lienzo.guardados.at(-1) === 39, 'guarda la última posición: ' + lienzo.guardados.join(','));
+    assert(state.unsaved.at(-1) === 0, 'sin pendientes tras guardar');
+    reportPhase('canvas_close_ok');
+    await wait(3100); // la app simulada no llega a salir y el bloqueo de edición dura 3 s
+
+    // Con archivos: primero se decide sobre ellos y el lienzo se vacía antes de salir.
+    drafts.markDirty(aEntry);
+    mover(50);
+    await waitUntil(() => state.unsaved.at(-1) === 2, 'archivo y lienzo cuentan');
+    emitEvent('close-guard');
+    await waitUntil(() => !!dialog(), 'diálogo de archivos');
+    btn('Descartar').click();
+    await waitUntil(() => state.closeConfirmed === 5, 'cierra tras decidir y vaciar');
+    assert(lienzo.guardados.at(-1) === 50, 'lienzo guardado junto a los archivos');
+    await wait(3100);
+    btn('Cancelar').click();
+
+    // Edición durante la espera: x=11 en vuelo, x=22 antes de que termine. Se guardan las dos y después cierra.
+    lienzo.modo = 'puerta';
+    mover(11);
+    await waitUntil(() => state.unsaved.at(-1) === 1, 'x=11 pendiente');
+    emitEvent('close-guard');
+    await waitUntil(() => !!lienzo.puerta, 'x=11 escribiéndose');
+    mover(22);
+    lienzo.modo = 'ok';
+    lienzo.puerta!.resolve();
+    await waitUntil(() => state.closeConfirmed === 6, 'cierra tras guardar la edición posterior');
+    assert(lienzo.guardados.slice(-2).join(',') === '11,22', 'x=22 no se pierde: ' + lienzo.guardados.join(','));
+    reportPhase('canvas_edit_during_close_ok');
+
+    // Edición durante el IPC de cierre: ya no daría tiempo a guardarla, así que no se admite. Si el cierre falla, se vuelve a editar.
+    await wait(3100);
+    const tarjeta = document.createElement('div');
+    guardRoot.append(tarjeta);
+    let x = 30;
+    tarjeta.addEventListener('pointermove', () => mover(++x));
+    const arrastrar = () => tarjeta.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true }));
+    arrastrar();
+    await waitUntil(() => state.unsaved.at(-1) === 1, 'x=31 pendiente');
+    const cierre = state.closeDeferred = defer<void>();
+    emitEvent('close-guard');
+    await waitUntil(() => state.closeConfirmed === 7, 'cierre enviado al núcleo');
+    arrastrar();
+    assert(!app.lienzoGuardia.pendiente(), 'no se admite una edición mientras se confirma el cierre');
+    assert(lienzo.guardados.at(-1) === 31, 'x=31 guardado antes de salir');
+    state.closeDeferred = null;
+    cierre.reject(new Error('cierre rechazado'));
+    await wait(30);
+    arrastrar();
+    assert(app.lienzoGuardia.pendiente(), 'si el cierre falla se puede seguir editando');
+    await app.lienzoGuardia.guardar();
+    tarjeta.remove();
+    reportPhase('canvas_edit_during_confirm_ok');
+
+    // Fallo: avisa, no cierra y solo el siguiente cierre sale sin guardar.
+    lienzo.modo = 'falla';
+    mover(60);
+    await waitUntil(() => state.unsaved.at(-1) === 1, 'pendiente antes del fallo');
+    emitEvent('close-guard');
+    await waitUntil(() => avisos() === 1, 'aviso del fallo al cerrar');
+    assert(state.closeConfirmed === 7, 'un fallo no cierra en silencio');
+    assert(state.unsaved.at(-1) === 1, 'lo que falló sigue pendiente');
+    emitEvent('close-guard');
+    await waitUntil(() => state.closeConfirmed === 8, 'el segundo cierre sale sin la revisión avisada');
+
+    // Guardado colgado: aviso al agotar la espera. Una edición nueva anula el permiso de salir sin guardar.
+    descartarAvisos();
+    lienzo.modo = 'cuelga';
+    mover(70);
+    await waitUntil(() => state.unsaved.at(-1) === 1, 'pendiente antes de colgarse');
+    emitEvent('close-guard');
+    await waitUntil(() => avisos() === 1, 'aviso al agotar la espera', 5000);
+    assert(state.closeConfirmed === 8, 'la espera agotada no cierra en silencio');
+    descartarAvisos();
+    mover(71);
+    emitEvent('close-guard');
+    await waitUntil(() => avisos() === 1, 'la edición nueva vuelve a avisar', 5000);
+    assert(state.closeConfirmed === 8, 'el permiso no se hereda a otra revisión');
+    emitEvent('close-guard');
+    await waitUntil(() => state.closeConfirmed === 9, 'el segundo cierre no se retiene');
+    disposeLienzo();
+    await wait(3100);
+    reportPhase('canvas_close_fail_ok');
+
     // 8. WindowControls: 3 botones, sincronización Maximizar <-> Restaurar en resize, error en toast sin crash y alive guard tras desmontaje.
     state.maximized = false;
     state.windowCalls = [];
@@ -356,7 +479,7 @@ test('WindowChrome.tsx montado en Chromium real: CloseGuard (unsaved, cancelar/E
     const result = await runBrainMountHarness({
       entrySource: HARNESS_TSX,
       title: 'CloseGuard & WindowControls Mount Harness',
-      reportTimeoutMs: 20_000,
+      reportTimeoutMs: 60_000,
       rootHtml: '<div id="wctl-root"></div><div id="guard-root"></div>',
     });
     assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));

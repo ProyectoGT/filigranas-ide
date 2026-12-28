@@ -315,6 +315,22 @@ const sendReport = async (outcome: string) => {
     assert(Boolean(matchesInStore[0].noteId), 'la tarjeta conservada debe ser la confirmada con noteId');
     assert(!root.querySelector('.cv-card[data-id="c-tmp"]'), 'la provisional obsoleta c-tmp no debe reaparecer en DOM');
 
+    // --- CAMBIO DE PROYECTO ANTES DE 700 ms (FE-16): A→B→A inmediato con el estado reactivo real ---
+    await wait(800);
+    const enDisco = (p: string) => JSON.parse(state.canvasByProject[p]).cards;
+    const movida = app.w.canvas.A.cards[0].id;
+    app.setW('canvas', 'A', 'cards', c => c.id === movida, 'x', 4321);
+    void appActions.selectProject('B');
+    void appActions.selectProject('A');
+    await waitUntil(() => app.projectId() === 'A' && app.w.canvas.A?.cards.find(c => c.id === movida)?.x === 4321, 'A→B→A conserva la posición');
+    await wait(900);
+    assert(enDisco('A').find((c: any) => c.id === movida)?.x === 4321, 'el último cambio de A queda guardado');
+    app.setW('canvas', 'A', 'cards', c => c.id === movida, 'x', 4322);
+    await appActions.selectProject('B');
+    await wait(900);
+    assert(enDisco('A').find((c: any) => c.id === movida)?.x === 4322, 'cambiar a B guarda lo pendiente de A');
+    assert(enDisco('B').some((c: any) => c.id === 'c-keep-b') && !enDisco('B').some((c: any) => c.x === 4322), 'B conserva su lienzo, sin tarjetas de A');
+
     reportPhase('cases_done');
     await sendReport('PASS');
   } catch (err: any) {
@@ -329,7 +345,7 @@ test('Brain.tsx montado en Chromium real: Aceptar, Descartar, Aprobar y comparti
   { skip: !hasChromium(), timeout: 90_000 }, async () => {
     const result = await runBrainMountHarness({
       entrySource: HARNESS_TSX,
-      reportTimeoutMs: 12_000,
+      reportTimeoutMs: 25_000,
     });
     assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));
   });

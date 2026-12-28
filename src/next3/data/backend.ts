@@ -36,6 +36,8 @@ export type LiveEvent =
   | { type: 'world'; world: World; active: string }
   | { type: 'messages'; sessionId: string; messages: Message[]; streaming: boolean }
   | { type: 'thread'; id: string; text: string }
+  /** Un recuerdo se archivó o una propuesta se decidió, quizá con otro proyecto ya abierto. */
+  | { type: 'retirada'; projectId: string; noteId: string; motivo: 'archivado' | 'decidida' }
   | { type: 'notice'; tone: 'info' | 'ok' | 'warn' | 'bad'; title: string; detail?: string };
 
 export interface FiligranasBackend {
@@ -81,8 +83,10 @@ export interface FiligranasBackend {
   /** Recorrido de publicación de PR (revisión → confirmación → publicación) con los contratos `pr` de ipc.ts. */
   publicacion?(onChange: (s: import('./entrega').EstadoPublicacion) => void): import('./entrega').Publicacion;
   containerAction?(id: string, action: string): Promise<void>;
-  /** Guarda la disposición del lienzo y sincroniza las relaciones entre notas con Brain. */
-  saveCanvas?(projectId: string, canvas: World['canvas'][string]): Promise<void>;
+  /** Relaciones leídas junto a la disposición guardada; undefined si aún no se ha leído y no se puede escribir. */
+  canvasLeido?(projectId: string): import('./pure').Relaciones | undefined;
+  /** Guarda la disposición del lienzo y sincroniza las relaciones entre notas con Brain. False si algo quedó sin aplicar. */
+  saveCanvas?(projectId: string, canvas: World['canvas'][string], relaciones: import('./pure').Relaciones): Promise<boolean>;
   /** Avisos que esperan a una persona fuera de las conversaciones (aprobaciones H4). */
   externalAttention?(): { id: string; title: string; detail: string; projectId?: string; sessionId?: string; open?: () => void }[];
 }

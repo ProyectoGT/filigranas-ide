@@ -125,6 +125,11 @@ const report = (body: string) => (window as any).__quickRunReport(body);
       await wait(120);
       ok(app.tool() === 'browser' && !app.home(), 'pedir preview con el Browser abierto no lo cierra: ' + m);
     };
+    // La herramienta abierta es de cada proyecto: en uno recién visitado el Browser está oculto y no carga nada (#318).
+    const mostrarBrowser = async () => {
+      if (app.tool() !== 'browser') app.openTool('browser');
+      await until(() => app.tool() === 'browser' && !app.home(), 'Browser a la vista en ' + app.project()?.name);
+    };
     const nota = () => root.querySelector('.browser [data-preview]')?.textContent ?? '';
 
     // 1. Petición en vuelo con el Browser aún sin montar y cambio de proyecto: no se aplica en B ni al volver a A.
@@ -142,6 +147,7 @@ const report = (body: string) => (window as any).__quickRunReport(body);
     await appActions.selectProject('B');
     montarBrowser(true);
     await until(() => !!root.querySelector('.browser'), 'Browser montado en B');
+    await mostrarBrowser();
     await nextFrames();
     ok(frame() !== urlOf(PORTS.aWeb) && !nota(), 'la preview de A no se abre en B');
     await appActions.selectProject('A');
@@ -164,6 +170,7 @@ const report = (body: string) => (window as any).__quickRunReport(body);
     // 3. Cambio de proyecto: la elección de A no se hereda en B ni al volver.
     phase('case3_start');
     await appActions.selectProject('B');
+    await mostrarBrowser();
     await until(() => frame() === urlOf(PORTS.bApi), 'B muestra su propio servicio en marcha');
     await clickPreview('b-web');
     await until(() => frame() === urlOf(PORTS.bWeb), 'preview de B en B');
