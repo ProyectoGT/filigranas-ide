@@ -40,16 +40,23 @@ export function exigirBinarioAislado(exe, id) {
  * Antes de cada arranque: la app lanza la actualización de las CLI reales en su `setup`, así que
  * comprobarlo por IPC llega tarde. Un perfil de ensayo no las actualiza salvo activación expresa
  * (`cli_auto_update` = 1, #305): se lee la base del perfil aislado, en solo lectura.
+ * RF-28 puede sustituirla al arrancar por la copia preparada, antes de esa actualización, o conservarla
+ * si la restauración falla: se comprueban las dos por separado. Una base que no se puede leer también aborta.
  */
 export function exigirSinActualizacionDeCli(id) {
-  const base = join(process.env.APPDATA, id, 'filigranas.db');
-  if (!existsSync(base)) return; // Perfil nuevo: apagada por defecto.
-  const db = new DatabaseSync(base, { readOnly: true });
-  try {
-    const hay = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get();
-    const valor = hay && db.prepare('SELECT value FROM settings WHERE key = ?').get('cli_auto_update')?.value;
-    if (valor === '1') throw new Error('El perfil aislado tiene activa la actualización automática de CLI: desactívala antes de medir.');
-  } finally { db.close(); }
+  for (const nombre of ['filigranas.db', 'filigranas.db.restore-pending']) {
+    const base = join(process.env.APPDATA, id, nombre);
+    if (!existsSync(base)) continue; // Sin base (perfil nuevo): apagada por defecto. Sin copia preparada: nada que aplicar.
+    let valor;
+    try {
+      const db = new DatabaseSync(base, { readOnly: true });
+      try {
+        const hay = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get();
+        valor = hay && db.prepare('SELECT value FROM settings WHERE key = ?').get('cli_auto_update')?.value;
+      } finally { db.close(); }
+    } catch (e) { throw new Error(`No se pudo comprobar la actualización automática de CLI en ${nombre} del perfil aislado: ${e.message}`); }
+    if (valor === '1') throw new Error(`El perfil aislado tiene activa la actualización automática de CLI en ${nombre}: desactívala antes de medir.`);
+  }
 }
 
 export function ps(script) {
