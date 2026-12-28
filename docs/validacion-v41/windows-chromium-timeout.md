@@ -65,5 +65,21 @@ La tabla de diagnóstico propone cambiar a Chrome cuando `documentPaused=0`. No 
 
 - Todos tienen `gateReceived=0`, `documentResponses=0` y `late` entre -1 y 2 ms. El documento no llega a pausarse en `Fetch`, y el bucle de Node no está retrasado. `late` es solo la desviación del temporizador de 10 s: no indica una espera de pocos milisegundos.
 - Ocurre con ventana (`editorUiMontaje`) y sin ella (los demás), así que `headless` no lo explica.
-- Hay 76 ejecuciones de Windows con los montajes en Chrome. Los 3 fallos usan la imagen `20261213.340.1` (37 ejecuciones); en las 39 de la imagen `20261207.335.1` no aparece ninguno. La muestra no basta para atribuirlo a la imagen o a la versión de Chrome.
+- Hay 68 registros distintos de Windows con los montajes en Chrome (sin contar los que se repiten al reejecutar un run). Los 3 fallos usan la imagen `20261213.340.1` (33 registros); en los 35 de la imagen `20261207.335.1` no aparece ninguno. La muestra no basta para atribuirlo a la imagen o a la versión de Chrome.
 - **Causa: desconocida.** No se añade ningún reintento de `Page.navigate` ni se amplían plazos: ocultaría una navegación que no termina. Para avanzar hay que saber si, al expirar, siguen respondiendo el navegador (`Browser.getVersion`) y la página (`Runtime.evaluate`).
+
+### El arranque también se bloquea con Chrome en la CI
+
+`Target.setAutoAttach` ha expirado con Chrome en 4 de esos 68 registros:
+
+| Run | Reintento | Montajes que fallan |
+|---|---|---|
+| 49664828768 | aún no existía | `brainUiMontaje` y `browserQaMontaje` |
+| 49664829545 | aún no existía | `brainUiMontaje` |
+| 49903228143 | también expira | `brainUiMontaje` |
+| 52263143626 (#312) | también expira (`late=2ms` y `late=7ms`) | `brainUiMontaje` |
+
+- El fallo siempre afecta a `brainUiMontaje`, el primer test de la suite que abre Chrome. En los tres últimos casos, el siguiente montaje arranca bien.
+- Ese primer montaje tarda 8,5 s de mediana y el siguiente, 2,8 s. Apunta a un arranque en frío en el runner, pero el tiempo también incluye la primera carga de Vite: es una hipótesis, no una causa demostrada.
+- Edge no lo explica, y el cambio de los montajes locales no lo cubre: la CI ya usaba Chrome con un reintento.
+- Siguiente comprobación: medir en la CI un arranque de Chrome aislado antes de la suite. Si ese primer arranque es el lento, un paso previo de calentamiento lo resolvería sin ampliar los plazos de los tests ni añadir reintentos.
