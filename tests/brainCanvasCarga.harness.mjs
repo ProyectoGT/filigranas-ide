@@ -264,11 +264,12 @@ const decidirFuera=async(aprobar,ok)=>{
  fixture.saveFails=false; await ir('A'); await wait(800);
 };
 const propuesta=()=>[app.w.canvas.A,JSON.parse(fixture.disk.A)].map(cv=>cv.cards.some(c=>c.noteId==='inf-1'));
-for(const [nombre,aprobar] of [['rechazada',false],['aprobada',true]]){
+for(const [nombre,aprobar] of [['rechazada',false],['aceptada',true]]){
  await conPropuesta();
- await caso('H1 guardado fallido + propuesta '+nombre+' tras cambiar de proyecto: no reaparece y la edición local sigue',async()=>{
+ await caso('H1 guardado fallido + propuesta '+nombre+' tras cambiar de proyecto: no vuelve como propuesta y la edición local sigue',async()=>{
   await decidirFuera(aprobar,true);
-  assert.deepEqual(propuesta(),[false,false]); assert.equal(xVista('A'),601); assert.equal(xDisco('A'),601); assert.equal(xDisco('B'),100);
+  // Aceptada, la tarjeta conserva su sitio, como cuando se acepta con el proyecto a la vista.
+  assert.deepEqual(propuesta(),[aprobar,aprobar]); assert.ok(!app.w.canvas.A.cards.some(c=>c.noteId==='inf-1'&&c.proposed)); assert.equal(xVista('A'),601); assert.equal(xDisco('A'),601); assert.equal(xDisco('B'),100);
  });
 }
 await conPropuesta();

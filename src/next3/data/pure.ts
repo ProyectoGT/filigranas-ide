@@ -54,10 +54,17 @@ export function parDe(e: Edge): string | null {
 export const paresConfirmados = (edges: readonly Edge[]) => new Set(edges.map(parDe).filter((k): k is string => k !== null));
 /** Por cada par que el lienzo da por existente, los ID de Brain que mostraba; `null` si se intentó crear y no se confirmó. */
 export type Relaciones = Map<string, number[] | null>;
+type Tarjetas = { cards: { id: string; noteId?: string; proposed?: boolean }[]; edges: Edge[] };
 /** Lienzo sin las tarjetas de un recuerdo o propuesta que ya no existe. Las relaciones de Brain no se tocan. */
-export function sinNota<C extends { cards: { id: string; noteId?: string }[]; edges: Edge[] }>(cv: C, noteId: string): C {
+export function sinNota<C extends Tarjetas>(cv: C, noteId: string): C {
   const fuera = new Set(cv.cards.filter(c => c.noteId === noteId).map(c => c.id));
   return { ...cv, cards: cv.cards.filter(c => !fuera.has(c.id)), edges: cv.edges.filter(e => parDe(e) !== null || (!fuera.has(e.from) && !fuera.has(e.to))) };
+}
+
+/** Lienzo con una propuesta ya aceptada: conserva su sitio y sus conexiones, como al aceptarla a la vista. */
+export function conAceptada<C extends Tarjetas>(cv: C, noteId: string): C {
+  const suyas = new Set(cv.cards.filter(c => c.noteId === noteId).map(c => c.id));
+  return { ...cv, cards: cv.cards.map(c => (suyas.has(c.id) ? { ...c, proposed: false } : c)), edges: cv.edges.map(e => (suyas.has(e.from) || suyas.has(e.to) ? { ...e, proposed: false } : e)) };
 }
 
 /** Qué relaciones crear y cuáles borrar en Brain para que coincidan con las aristas confirmadas entre recuerdos. */

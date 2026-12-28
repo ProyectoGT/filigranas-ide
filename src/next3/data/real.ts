@@ -307,7 +307,7 @@ export class RealBackend implements FiligranasBackend {
     if (!Number.isFinite(id)) return false;
     const projectId = appState.activeProject ?? '';
     const ok = await appActions.decideBrainInference(id, approve, share);
-    if (ok) this.emit({ type: 'retirada', projectId, noteId, motivo: 'decidida' });
+    if (ok) this.emit({ type: 'desenlace', projectId, noteId, desenlace: approve ? 'aceptada' : 'rechazada' });
     return ok;
   }
   /** Archiva (olvida) un recuerdo con control de versión: si otro lo cambió, el núcleo lo rechaza. */
@@ -318,7 +318,7 @@ export class RealBackend implements FiligranasBackend {
     try { await ipcBrain.forget(projectId, e.id, e.version ?? 0); } catch (err) { appActions.pushToast(String(err), 'error'); return; }
     try { await appActions.searchBrain(appState.brainQuery ?? ''); appActions.pushToast('Recuerdo archivado', 'ok'); }
     catch (err) { appActions.pushToast(String(err), 'error'); }
-    this.emit({ type: 'retirada', projectId, noteId, motivo: 'archivado' });
+    this.emit({ type: 'desenlace', projectId, noteId, desenlace: 'archivada' });
   }
   /** Inserta `@BRAIN-id` en el borrador de la sesión activa. */
   referenceNote(noteId: string) {

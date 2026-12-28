@@ -37,7 +37,7 @@ export type LiveEvent =
   | { type: 'messages'; sessionId: string; messages: Message[]; streaming: boolean }
   | { type: 'thread'; id: string; text: string }
   /** Un recuerdo se archivó o una propuesta se decidió, quizá con otro proyecto ya abierto. */
-  | { type: 'retirada'; projectId: string; noteId: string; motivo: 'archivado' | 'decidida' }
+  | { type: 'desenlace'; projectId: string; noteId: string; desenlace: 'aceptada' | 'rechazada' | 'archivada' }
   | { type: 'notice'; tone: 'info' | 'ok' | 'warn' | 'bad'; title: string; detail?: string };
 
 export interface FiligranasBackend {

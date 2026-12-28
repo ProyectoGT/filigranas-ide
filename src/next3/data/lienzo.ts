@@ -1,5 +1,5 @@
 // Guardado diferido del lienzo de Brain: una revisión pendiente por proyecto, sin Solid ni IPC.
-import { paresConfirmados, sinNota, type Relaciones } from './pure.ts';
+import { paresConfirmados, type Relaciones } from './pure.ts';
 import type { World } from './backend';
 
 type Lienzo = World['canvas'][string];
@@ -66,11 +66,11 @@ export function crearLienzo(escribir: EscribirLienzo, alCambiar: () => void, esp
       r.visto = snap; r.rev++;
       programar(pid, r);
     },
-    /** Un recuerdo o propuesta dejó de existir: lo que se guarde o se recupere del proyecto ya no lo incluye. */
-    retirar(pid: string, noteId: string) {
+    /** Aplica a lo que se guarde o se recupere del proyecto un cambio que confirmó otro flujo. */
+    corregir(pid: string, cambio: (cv: Lienzo) => Lienzo) {
       const r = registros.get(pid);
       if (!r?.visto) return;
-      const snap = JSON.stringify(sinNota(JSON.parse(r.visto) as Lienzo, noteId));
+      const snap = JSON.stringify(cambio(JSON.parse(r.visto)));
       if (snap === r.visto) return;
       r.visto = snap; r.rev++;
       programar(pid, r);
