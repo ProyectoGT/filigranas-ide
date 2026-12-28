@@ -17,6 +17,7 @@ const PENDING: &str = "filigranas.db.restore-pending";
 const IN_PROGRESS: &str = "filigranas.db.restore-in-progress";
 const RESTORE_ERROR: &str = "filigranas.db.restore-error";
 const RAW_TEMP_PREFIX: &str = ".restore-raw-";
+const RAW_BACKUP_PREFIX: &str = "pre-restore-danada-";
 const SIDECARS: [&str; 3] = ["filigranas.db-wal", "filigranas.db-shm", "filigranas.db-journal"];
 static RESTORE_COMMAND: Mutex<()> = Mutex::new(());
 
@@ -26,7 +27,7 @@ pub struct BackupInfo {
     file: String,
     /// `manual`, `pre-restore` o `pre-vN` (antes de una migración).
     label: String,
-    size: u64,
+    size: Option<u64>,
     modified: Option<u64>,
 }
 
@@ -36,11 +37,11 @@ pub struct RestoreStatus {
     pending: bool,
     schema_version: Option<i64>,
     error: Option<String>,
-    raw_backups: Vec<String>,
+    raw_backups: Vec<BackupInfo>,
 }
 
 fn data_dir(app: &AppHandle) -> CmdResult<PathBuf> {
-    if app.state::<crate::ProfileStartup>().0.borrow().is_none() {
+    if app.try_state::<crate::ProfileLock>().is_none() || app.state::<crate::ProfileStartup>().0.borrow().is_none() {
         return Err("Espera a que termine de abrirse el perfil.".into());
     }
     app.path().app_data_dir().map_err(err)
@@ -56,14 +57,25 @@ fn list_in(dir: &Path) -> CmdResult<Vec<BackupInfo>> {
         let Some(rest) = name.strip_prefix(&prefix).and_then(|r| r.strip_suffix(".sqlite3")) else { continue };
         // La etiqueta es lo anterior al UUID final (36 caracteres) y su guion.
         // `get` y no `[..cut]`: un nombre ajeno con caracteres no ASCII no puede provocar un pánico.
-        let Some(label) = rest.len().checked_sub(37).and_then(|cut| rest.get(..cut)).filter(|l| !l.is_empty()) else { continue };
-        let meta = entry.metadata().map_err(err)?;
-        if !meta.is_file() { continue; }
-        let modified = meta.modified().ok().and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map(|d| d.as_secs());
-        out.push(BackupInfo { file: name.clone(), label: label.into(), size: meta.len(), modified });
+        let Some((label, suffix)) = rest.len().checked_sub(37).and_then(|cut| rest.split_at_checked(cut)) else { continue };
+        if label.is_empty() || !suffix.strip_prefix('-').is_some_and(|id| uuid::Uuid::parse_str(id).is_ok()) {
+            continue;
+        }
+        let meta = fs::symlink_metadata(entry.path()).map_err(err)?;
+        if !meta.is_file() || is_link(&meta) { continue; }
+        out.push(BackupInfo { file: name.clone(), label: label.into(), size: Some(meta.len()), modified: modified(&meta) });
     }
     out.sort_by(|a, b| b.modified.cmp(&a.modified).then_with(|| b.file.cmp(&a.file)));
     Ok(out)
+}
+
+fn modified(meta: &fs::Metadata) -> Option<u64> {
+    meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok().map(|d| d.as_secs())
+}
+
+fn raw_backup_name(name: &str) -> bool {
+    name.strip_prefix(RAW_BACKUP_PREFIX)
+        .is_some_and(|id| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok())
 }
 
 /// Solo nombres que `list_in` devolvería: nunca una ruta arbitraria del disco.
@@ -226,7 +238,7 @@ fn preserve_previous(dir: &Path) -> CmdResult<Previous> {
                 || matches!(&e, rusqlite::Error::SqliteFailure(code, _) if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY) => {}
             Err(e) => return Err(format!("No se pudo guardar la base actual: {e}")),
         }
-        let raw = dir.join(format!("pre-restore-danada-{}", uuid::Uuid::new_v4()));
+        let raw = dir.join(format!("{RAW_BACKUP_PREFIX}{}", uuid::Uuid::new_v4()));
         fs::rename(&staging, &raw).map_err(err)?;
         sync_directory(dir).map_err(err)?;
         Ok(Previous::Raw(raw))
@@ -531,12 +543,14 @@ fn status_in(dir: &Path) -> CmdResult<RestoreStatus> {
     for entry in fs::read_dir(dir).map_err(err)? {
         let entry = entry.map_err(err)?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.strip_prefix("pre-restore-danada-").is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
-            && entry.file_type().map_err(err)?.is_dir() {
-            raw_backups.push(name);
-        }
+        if !raw_backup_name(&name) { continue; }
+        let path = entry.path();
+        let meta = fs::symlink_metadata(&path).map_err(err)?;
+        if !meta.is_dir() || is_link(&meta) { continue; }
+        let size = raw_backup_files(&path).ok().map(|files| files.iter().map(|(_, size)| size).sum());
+        raw_backups.push(BackupInfo { file: name, label: "raw".into(), size, modified: modified(&meta) });
     }
-    raw_backups.sort_unstable();
+    raw_backups.sort_unstable_by(|a, b| b.modified.cmp(&a.modified).then_with(|| a.file.cmp(&b.file)));
     Ok(RestoreStatus { pending: exists, schema_version, error, raw_backups })
 }
 
@@ -548,12 +562,16 @@ fn cancel_in(dir: &Path) -> CmdResult<RestoreStatus> {
 
 #[tauri::command]
 pub async fn data_backups_list(app: AppHandle) -> CmdResult<Vec<BackupInfo>> {
-    tauri::async_runtime::spawn_blocking(move || list_in(&data_dir(&app)?)).await.map_err(err)?
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = RESTORE_COMMAND.lock().map_err(err)?;
+        list_in(&data_dir(&app)?)
+    }).await.map_err(err)?
 }
 
 #[tauri::command]
 pub async fn data_backup_create(app: AppHandle) -> CmdResult<Vec<BackupInfo>> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _lock = RESTORE_COMMAND.lock().map_err(err)?;
         let dir = data_dir(&app)?;
         create_in(&dir)?;
         list_in(&dir)
@@ -581,9 +599,112 @@ fn export_in(dir: &Path, source: &Path, dest: &Path) -> CmdResult<()> {
 #[tauri::command]
 pub async fn data_backup_export(app: AppHandle, file: String, dest: String) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
+        let _lock = RESTORE_COMMAND.lock().map_err(err)?;
         let dir = data_dir(&app)?;
         let src = backup_path(&dir, &file)?;
         export_in(&dir, &src, Path::new(&dest))
+    }).await.map_err(err)?
+}
+
+fn check_raw_backup_dir(path: &Path) -> CmdResult<()> {
+    let meta = fs::symlink_metadata(path).map_err(err)?;
+    if !meta.is_dir() || is_link(&meta) {
+        return Err("El respaldo en bruto no es un directorio del perfil.".into());
+    }
+    Ok(())
+}
+
+fn raw_backup_files(path: &Path) -> CmdResult<Vec<(PathBuf, u64)>> {
+    check_raw_backup_dir(path)?;
+    let mut files = Vec::new();
+    for entry in fs::read_dir(path).map_err(err)? {
+        let entry = entry.map_err(err)?;
+        let child = entry.path();
+        let meta = fs::symlink_metadata(&child).map_err(err)?;
+        if !meta.is_file() || is_link(&meta)
+            || !std::iter::once(DB_FILE).chain(SIDECARS).any(|known| entry.file_name() == known)
+        {
+            return Err("El respaldo en bruto contiene archivos inesperados. No se ha borrado ningún archivo.".into());
+        }
+        files.push((child, meta.len()));
+    }
+    Ok(files)
+}
+
+fn delete_raw_backup(dir: &Path, path: &Path) -> CmdResult<()> {
+    check_raw_backup_dir(path)?;
+    // Aparta el directorio bajo un nombre nuevo antes de borrar sus hijos.
+    // Volvemos a comprobar la entrada y su contenido tras el movimiento.
+    let holding = dir.join(format!(".backup-delete-{}", uuid::Uuid::new_v4()));
+    let builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    let builder = {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut private = builder;
+        private.mode(0o700);
+        private
+    };
+    builder.create(&holding).map_err(err)?;
+    let moved = holding.join("respaldo");
+    let result = (|| {
+        fs::rename(path, &moved).map_err(err)?;
+        let deletion = (|| {
+            for (file, _) in raw_backup_files(&moved)? { fs::remove_file(file).map_err(err)?; }
+            fs::remove_dir(&moved).map_err(err)
+        })();
+        if let Err(cause) = deletion {
+            if matches!(fs::symlink_metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound)
+                && fs::rename(&moved, path).is_ok()
+            {
+                return Err(cause);
+            }
+            return Err(format!("{cause} El resto del respaldo quedó en {}.", holding.file_name().unwrap_or_default().to_string_lossy()));
+        }
+        Ok(())
+    })();
+    let _ = fs::remove_dir(&holding);
+    result
+}
+
+fn delete_backup_in(dir: &Path, file: &str) -> CmdResult<()> {
+    if file.is_empty() || file.contains(['/', '\\', ':']) || file.contains("..") {
+        return Err("Nombre de copia de seguridad no válido.".into());
+    }
+    let dir = dir.canonicalize().map_err(err)?;
+    let path = dir.join(file);
+    match fs::symlink_metadata(dir.join(IN_PROGRESS)) {
+        Ok(meta) if is_link(&meta) => return Err("El marcador de restauración es un enlace.".into()),
+        Ok(_) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        Err(e) => return Err(err(e)),
+    }
+    let previous = read_in_progress(&dir)
+        .map_err(|e| format!("No se puede comprobar el respaldo de la restauración en curso. {e}"))?;
+    if matches!(previous, Some(Previous::Snapshot(ref backup) | Previous::Raw(ref backup))
+        if backup == &path || (cfg!(any(windows, target_os = "macos"))
+            && backup.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.eq_ignore_ascii_case(file)))) {
+        return Err("Esta copia es necesaria para recuperar una restauración interrumpida.".into());
+    }
+    // Un pendiente normal ya es una instantánea independiente, creada al programar.
+    if raw_backup_name(file) {
+        let mut exact = false;
+        for entry in fs::read_dir(&dir).map_err(err)? {
+            if entry.map_err(err)?.file_name() == file { exact = true; break; }
+        }
+        if !exact { return Err("Copia de seguridad desconocida".into()); }
+        return delete_raw_backup(&dir, &path);
+    }
+    let backup = backup_path(&dir, file)?;
+    let meta = fs::symlink_metadata(&backup).map_err(err)?;
+    if !meta.is_file() || is_link(&meta) { return Err("La copia no es un archivo del perfil.".into()); }
+    fs::remove_file(backup).map_err(err)
+}
+
+#[tauri::command]
+pub async fn data_backup_delete(app: AppHandle, file: String) -> CmdResult<()> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = RESTORE_COMMAND.lock().map_err(err)?;
+        delete_backup_in(&data_dir(&app)?, &file)
     }).await.map_err(err)?
 }
 
@@ -728,7 +849,7 @@ mod tests {
         assert_eq!(fs::read(raw.path().join(DB_FILE)).unwrap(), b"base danada");
         let status = status_in(&dir).unwrap();
         assert!(!status.pending);
-        assert_eq!(status.raw_backups, vec![raw.file_name().to_string_lossy().into_owned()]);
+        assert_eq!(status.raw_backups[0].file, raw.file_name().to_string_lossy());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -817,6 +938,164 @@ mod tests {
             assert!(status_in(&dir).unwrap().error.unwrap().contains("interrumpió"));
             fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    #[test]
+    fn deletion_accepts_only_one_exact_listed_copy_and_spares_profile_files() {
+        let dir = perfil();
+        create_in(&dir).unwrap();
+        create_in(&dir).unwrap();
+        let copies = list_in(&dir).unwrap();
+        let chosen = &copies[0].file;
+        let retained = dir.join(&copies[1].file);
+        for name in [PENDING, RESTORE_ERROR, SIDECARS[0], SIDECARS[1], SIDECARS[2]] {
+            fs::write(dir.join(name), b"conservar").unwrap();
+        }
+        let db_bytes = fs::read(dir.join(DB_FILE)).unwrap();
+        for name in [DB_FILE, PENDING, IN_PROGRESS, RESTORE_ERROR, SIDECARS[0], SIDECARS[1], SIDECARS[2],
+            "../copia", "sub/copia", "sub\\copia", "C:copia", "pre-restore-danada-no-es-uuid"] {
+            assert!(delete_backup_in(&dir, name).is_err(), "{name}");
+        }
+        let impostor = dir.join("filigranas.db.manual-no-es-una-copia.sqlite3");
+        fs::write(&impostor, b"conservar").unwrap();
+        assert!(delete_backup_in(&dir, impostor.file_name().unwrap().to_str().unwrap()).is_err());
+        assert!(impostor.is_file());
+        delete_backup_in(&dir, chosen).unwrap();
+        assert!(delete_backup_in(&dir, chosen).is_err());
+        assert!(retained.is_file());
+        assert_eq!(fs::read(dir.join(DB_FILE)).unwrap(), db_bytes);
+        for name in [PENDING, RESTORE_ERROR, SIDECARS[0], SIDECARS[1], SIDECARS[2]] {
+            assert_eq!(fs::read(dir.join(name)).unwrap(), b"conservar");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn the_source_of_a_pending_restore_can_be_deleted_without_invalidating_it() {
+        let dir = perfil();
+        create_in(&dir).unwrap();
+        let name = list_in(&dir).unwrap().pop().unwrap().file;
+        schedule_in(&dir, &dir.join(&name)).unwrap();
+        db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "vigente").unwrap();
+        delete_backup_in(&dir, &name).unwrap();
+        assert!(dir.join(PENDING).is_file());
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("original"));
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn interrupted_restore_protects_its_backup_and_invalid_markers_fail_closed() {
+        let dir = perfil();
+        let previous = preserve_previous(&dir).unwrap();
+        let raw = dir.join(format!("{RAW_BACKUP_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&raw).unwrap();
+        fs::write(raw.join(DB_FILE), b"respaldo bruto").unwrap();
+        let Previous::Snapshot(snapshot) = &previous else { panic!("falta la instantánea") };
+        let file = snapshot.file_name().unwrap().to_str().unwrap();
+        mark_in_progress(&dir, &previous).unwrap();
+        assert!(delete_backup_in(&dir, file).unwrap_err().contains("necesaria"));
+        assert!(snapshot.exists());
+        mark_in_progress(&dir, &Previous::Raw(raw.clone())).unwrap();
+        assert!(delete_backup_in(&dir, raw.file_name().unwrap().to_str().unwrap()).unwrap_err().contains("necesaria"));
+        assert!(raw.join(DB_FILE).exists());
+        fs::write(dir.join(IN_PROGRESS), b"").unwrap();
+        assert!(delete_backup_in(&dir, file).is_err());
+        assert!(delete_backup_in(&dir, IN_PROGRESS).is_err());
+        assert!(snapshot.exists() && dir.join(IN_PROGRESS).exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn valid_marker_keeps_protecting_its_backup_with_pending_or_after_cancel() {
+        let dir = perfil();
+        create_in(&dir).unwrap();
+        let manual = list_in(&dir).unwrap().pop().unwrap().file;
+        let previous = preserve_previous(&dir).unwrap();
+        let Previous::Snapshot(snapshot) = &previous else { panic!("falta la instantánea") };
+        let protected = snapshot.file_name().unwrap().to_str().unwrap().to_owned();
+        schedule_in(&dir, &dir.join(&manual)).unwrap();
+        mark_in_progress(&dir, &previous).unwrap();
+        assert!(dir.join(PENDING).is_file() && dir.join(IN_PROGRESS).is_file());
+        assert!(delete_backup_in(&dir, &protected).unwrap_err().contains("necesaria"));
+        assert!(snapshot.is_file());
+        cancel_in(&dir).unwrap();
+        assert!(!dir.join(PENDING).exists() && dir.join(IN_PROGRESS).is_file());
+        assert!(delete_backup_in(&dir, &protected).unwrap_err().contains("necesaria"));
+        assert!(snapshot.is_file());
+        fs::remove_file(dir.join(IN_PROGRESS)).unwrap();
+        delete_backup_in(&dir, &protected).unwrap();
+        assert!(!snapshot.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn raw_backup_rejects_an_unexpected_child_before_deleting_any_file() {
+        let dir = perfil();
+        let name = format!("{RAW_BACKUP_PREFIX}{}", uuid::Uuid::new_v4());
+        let raw = dir.join(&name);
+        fs::create_dir(&raw).unwrap();
+        fs::write(raw.join(DB_FILE), b"base").unwrap();
+        fs::write(raw.join(SIDECARS[0]), b"wal").unwrap();
+        let unexpected = raw.join("otro");
+        fs::write(&unexpected, b"ajeno").unwrap();
+        assert!(delete_backup_in(&dir, &name).unwrap_err().contains("inesperados"));
+        assert_eq!(fs::read(raw.join(DB_FILE)).unwrap(), b"base");
+        assert_eq!(fs::read(raw.join(SIDECARS[0])).unwrap(), b"wal");
+        assert_eq!(fs::read(&unexpected).unwrap(), b"ajeno");
+        fs::remove_file(unexpected).unwrap();
+        let state = status_in(&dir).unwrap();
+        assert_eq!(state.raw_backups[0].size, Some(7));
+        delete_backup_in(&dir, &name).unwrap();
+        assert!(!raw.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn deletion_refuses_links_for_the_backup_folder_and_its_children() {
+        use std::os::unix::fs::symlink;
+        let dir = perfil();
+        let outside = perfil();
+        let name = format!("{RAW_BACKUP_PREFIX}{}", uuid::Uuid::new_v4());
+        let raw = dir.join(&name);
+        symlink(&outside, &raw).unwrap();
+        assert!(delete_backup_in(&dir, &name).is_err());
+        fs::remove_file(&raw).unwrap();
+        fs::create_dir(&raw).unwrap();
+        symlink(outside.join(DB_FILE), raw.join(DB_FILE)).unwrap();
+        assert!(delete_backup_in(&dir, &name).is_err());
+        let fake = format!("filigranas.db.manual-{}.sqlite3", uuid::Uuid::new_v4());
+        symlink(outside.join(DB_FILE), dir.join(&fake)).unwrap();
+        assert!(delete_backup_in(&dir, &fake).is_err());
+        assert_eq!(marca(&outside).as_deref(), Some("original"));
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn deletion_refuses_a_junction_to_another_profile() {
+        let dir = perfil();
+        let outside = perfil();
+        let name = format!("{RAW_BACKUP_PREFIX}{}", uuid::Uuid::new_v4());
+        let junction = dir.join(&name);
+        let result = crate::cli::command("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"]).arg(&junction).arg(&outside).output().unwrap();
+        assert!(result.status.success(), "no se pudo crear la junction temporal");
+        assert!(delete_backup_in(&dir, &name).is_err());
+        assert_eq!(marca(&outside).as_deref(), Some("original"));
+        fs::remove_dir(&junction).unwrap();
+        fs::create_dir(&junction).unwrap();
+        let child_junction = junction.join(DB_FILE);
+        let child_result = crate::cli::command("cmd.exe")
+            .args(["/d", "/c", "mklink", "/J"]).arg(&child_junction).arg(&outside).output().unwrap();
+        assert!(child_result.status.success(), "no se pudo crear la junction hija temporal");
+        assert!(delete_backup_in(&dir, &name).is_err());
+        assert_eq!(marca(&outside).as_deref(), Some("original"));
+        fs::remove_dir(&child_junction).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        fs::remove_dir_all(outside).unwrap();
     }
 
     #[test]

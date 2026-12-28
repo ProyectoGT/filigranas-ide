@@ -31,6 +31,22 @@ fn fixture() -> (Dir, Arc<Host>, Connection, RemoteDevice, String, Value) {
 }
 
 #[test]
+fn profile_backup_commands_are_not_exposed_to_the_remote_app() {
+    let (_dir, host, conn, device, key, _) = fixture();
+    let mut session = Session { host: &host, conn, key, device, upload: None };
+    for method in ["data_backups_list", "data_backup_create", "data_backup_export",
+        "data_restore_schedule", "data_backup_delete"] {
+        assert!(session.handle(method, &json!({ "file": "filigranas.db" }))
+            .unwrap_err().starts_with("remote_method_unknown"));
+    }
+    let order = json!({
+        "key": "prueba-borrado", "project": "/proyectos/a", "targetKind": "profile",
+        "targetId": "backup", "action": "data_backup_delete",
+    });
+    assert!(session.handle("command", &order).unwrap_err().starts_with("remote_target_invalid"));
+}
+
+#[test]
 fn replayed_command_waits_for_the_inflight_outcome_instead_of_answering_running() {
     let (dir, host, conn, device, key, params) = fixture();
     let db_path = dir.0.join("filigranas.db");
