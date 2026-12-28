@@ -46,3 +46,24 @@ Prueba propia: `tests/windowsChromiumTimeoutDiag.test.ts` levanta un servidor qu
 ## Qué falta
 
 Este cambio todavía no corrige nada: hace falta el primer fallo de Windows con esta línea. Hay que aplicarlo solo en las ramas afectadas (#259, #267, #268 y las que vuelvan a fallar en Windows). La corrección se elige con la tabla de arriba, sin ampliar tiempos ni reintentar.
+
+## Actualización del 2026-12-28 (#298)
+
+### Montajes locales en Windows
+
+`tests/mountChromium.ts` usa Chrome con la configuración de la CI (proxy de 30 s y un único reintento del arranque) si Chrome está instalado y no se define `FILIGRANAS_MOUNT_CHROMIUM`. Antes, los montajes locales usaban Edge y el proxy de 10 s. El orden Edge/Chrome del producto no cambia: se decide en #300.
+
+### `documentPaused=0` también aparece con Chrome
+
+La tabla de diagnóstico propone cambiar a Chrome cuando `documentPaused=0`. No es suficiente: en la CI de Windows, ya con Chrome, hay 5 casos en 3 ejecuciones.
+
+| Run | Casos | Montajes |
+|---|---|---|
+| 52154683101 | 1 | `quickRun` |
+| 52156137777 (intento 1) | 3 | dos de terminal (RF-16) y `temaNegroIntenso` |
+| 52160698557 | 1 | `editorUiMontaje` |
+
+- Todos tienen `gateReceived=0`, `documentResponses=0` y `late` entre -1 y 2 ms. El documento no llega a pausarse en `Fetch`, y el bucle de Node no está retrasado. `late` es solo la desviación del temporizador de 10 s: no indica una espera de pocos milisegundos.
+- Ocurre con ventana (`editorUiMontaje`) y sin ella (los demás), así que `headless` no lo explica.
+- Se revisaron 80 registros de Windows que configuran Chrome. Los 3 con fallo usan la imagen `20261213.340.1` (39 registros); en los 41 de la imagen `20261207.335.1` no aparece ninguno con Chrome. La muestra no basta para atribuirlo a la imagen o a la versión de Chrome.
+- **Causa: desconocida.** No se añade ningún reintento de `Page.navigate` ni se amplían plazos: ocultaría una navegación que no termina. Para avanzar hay que saber si, al expirar, siguen respondiendo el navegador (`Browser.getVersion`) y la página (`Runtime.evaluate`).
