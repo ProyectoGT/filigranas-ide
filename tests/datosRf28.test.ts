@@ -5,12 +5,14 @@ import { etiquetaCopia, fechaCopia, nombreExportacion, tamano } from '../src/nex
 
 test('etiquetas legibles para cada origen de copia', () => {
   assert.equal(etiquetaCopia('manual'), 'Copia manual');
+  assert.equal(etiquetaCopia('raw'), 'Respaldo de una base dañada');
   assert.equal(etiquetaCopia('pre-restore'), 'Base sustituida al restaurar');
   assert.equal(etiquetaCopia('pre-v8'), 'Antes de migrar a la versión 8');
   assert.equal(etiquetaCopia('otra'), 'otra');
 });
 
 test('tamaño y fecha no inventan datos', () => {
+  assert.equal(tamano(null), 'tamaño desconocido');
   assert.equal(tamano(512), '512 B');
   assert.equal(tamano(2048), '2 KB');
   assert.equal(tamano(3 * 1024 * 1024 + 300_000), '3,3 MB');

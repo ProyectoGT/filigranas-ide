@@ -16,6 +16,11 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
   const [busy, setBusy] = createSignal(false);
   const [nota, setNota] = createSignal<{ ok: boolean; text: string } | null>(null);
   const [confirmar, setConfirmar] = createSignal<string | null>(null);
+  const [borrado, setBorrado] = createSignal<DataBackup | null>(null);
+  let dialogo!: HTMLDialogElement;
+  let cancelarBorrado!: HTMLButtonElement;
+  let cabeceraCopias!: HTMLDivElement;
+  let origenBorrado: HTMLButtonElement | undefined;
   let avisoConfirmacion: ReturnType<typeof setTimeout> | undefined;
   const limpiarConfirmacion = () => {
     clearTimeout(avisoConfirmacion);
@@ -65,6 +70,41 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
   });
   const cancelar = () => hacer(async () => { setPendiente(await dataBackups.cancel()); return 'Restauración cancelada; no se cambiará nada.'; });
 
+  const pedirBorrado = (copia: DataBackup, origen: HTMLButtonElement) => {
+    if (busy() || dialogo.open) return;
+    limpiarConfirmacion();
+    setNota(null);
+    origenBorrado = origen;
+    setBorrado(copia);
+    dialogo.showModal();
+    cancelarBorrado.focus();
+  };
+  const cerrarBorrado = () => {
+    dialogo.close();
+    setBorrado(null);
+    origenBorrado?.focus();
+    origenBorrado = undefined;
+  };
+  const borrar = () => {
+    const copia = borrado();
+    if (!copia) return;
+    cerrarBorrado();
+    cabeceraCopias.focus();
+    void hacer(async () => {
+      try { await dataBackups.delete(copia.file); }
+      finally { await cargar(); }
+      return 'Copia borrada.';
+    });
+  };
+  const total = () => {
+    const l = copias();
+    const estado = pendiente();
+    if (!l || !estado) return null;
+    const todas = [...l, ...(estado.rawBackups ?? [])];
+    if (!todas.length || todas.some(b => b.size === null)) return null;
+    return todas.reduce((bytes, b) => bytes + (b.size ?? 0), 0);
+  };
+
   return (
     <div class="datos" data-datos>
       <p class="quiet">Copias de la base de datos del perfil: proyectos, sesiones, borradores, Brain, ajustes y registros. No incluyen las claves del almacén seguro del sistema ni los archivos de Studio guardados en disco.</p>
@@ -75,8 +115,11 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
           <button class="btn quiet" disabled={busy()} onClick={() => void cancelar()}>Cancelar</button>
         </div>
       )}</Show>
-      <For each={pendiente()?.rawBackups}>{carpeta => (
-        <p class="quiet">La base dañada se guardó en la carpeta <code>{carpeta}</code> del perfil.</p>
+      <For each={pendiente()?.rawBackups}>{copia => (
+        <div class="set-row" data-copia-bruta={copia.file}>
+          <div><b>{etiquetaCopia(copia.label)}</b><span>{fechaCopia(copia)} · {tamano(copia.size)}</span><code>{copia.file}</code></div>
+          <button class="btn quiet" disabled={busy()} onClick={e => pedirBorrado(copia, e.currentTarget)}>Borrar</button>
+        </div>
       )}</For>
       <Show when={pendiente()?.pending && !pendiente()?.error}>
         <div class="callout warn" role="status" data-restore-pending>
@@ -86,7 +129,9 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
         </div>
       </Show>
       <div class="set-row">
-        <div><b>Copias de seguridad</b><span>Se comprueba la integridad de cada copia al crearla</span></div>
+        <div ref={cabeceraCopias} tabindex="-1"><b>Copias de seguridad</b><span>Se comprueba la integridad de cada copia al crearla</span>
+          <Show when={total() !== null}><span>{tamano(total())} en copias</span></Show>
+        </div>
         <span class="grow" />
         <button class="btn quiet" disabled={busy()} onClick={() => void importar()}>Importar…</button>
         <Show when={!props.recuperacion}>
@@ -100,12 +145,35 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
             <div class="set-row" data-copia={b.file}>
               <div><b>{etiquetaCopia(b.label)}</b><span>{fechaCopia(b)} · {tamano(b.size)}</span></div>
               <span class="grow" />
-              <button class="btn quiet" disabled={busy()} onClick={() => void exportar(b)}>Exportar…</button>
-              <button class="btn quiet" disabled={busy()} classList={{ warn: confirmar() === b.file }} onClick={() => restaurar(b)}>{confirmar() === b.file ? 'Pulsa otra vez para confirmar' : 'Restaurar'}</button>
+              <div class="backup-actions">
+                <button class="btn quiet" disabled={busy()} onClick={() => void exportar(b)}>Exportar…</button>
+                <button class="btn quiet" disabled={busy()} classList={{ warn: confirmar() === b.file }} onClick={() => restaurar(b)}>{confirmar() === b.file ? 'Pulsa otra vez para confirmar' : 'Restaurar'}</button>
+                <button class="btn quiet" disabled={busy()} onClick={e => pedirBorrado(b, e.currentTarget)}>Borrar</button>
+              </div>
             </div>
           )}</For>
         </div>
       </Show>
+      <dialog ref={dialogo} class="guard-box backup-delete" role="alertdialog" aria-modal="true"
+        aria-labelledby="backup-delete-title" aria-describedby="backup-delete-details"
+        onCancel={e => { e.preventDefault(); cerrarBorrado(); }}
+        onKeyDown={e => {
+          e.stopPropagation();
+          if (e.key === 'Escape') { e.preventDefault(); cerrarBorrado(); }
+        }}>
+        <h2 class="serif" id="backup-delete-title">¿Borrar la copia?</h2>
+        <div id="backup-delete-details">
+          <Show when={borrado()} keyed>{copia => (
+            <p><strong>{etiquetaCopia(copia.label)}</strong> · {fechaCopia(copia)} · {tamano(copia.size)}<br /><code>{copia.file}</code></p>
+          )}</Show>
+          <p>Esta acción no se puede deshacer.</p>
+        </div>
+        <div class="row">
+          <button ref={cancelarBorrado} class="btn quiet" onClick={cerrarBorrado}>Cancelar</button>
+          <span class="grow" />
+          <button class="btn danger" onClick={borrar}>Borrar copia</button>
+        </div>
+      </dialog>
       <Show when={nota()}>{n => <p class={n().ok ? 'card-ok' : 'card-err'} role={n().ok ? 'status' : 'alert'}>{n().text}</p>}</Show>
     </div>
   );

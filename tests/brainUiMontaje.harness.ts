@@ -39,6 +39,7 @@ export interface MountHarnessResult {
 
 export interface MountHarnessOptions {
   evidenceDir?: string;
+  escapeWhen?: { selector: string; expected: string };
   entrySource: string;
   title?: string;
   reportTimeoutMs?: number;
@@ -288,6 +289,14 @@ export async function runBrainMountHarness(options: MountHarnessOptions): Promis
 
     await browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + VIRTUAL_HTML } });
     markPhase('navigate_done');
+    let sequence = 2;
+    if (options.escapeWhen) {
+      const { selector, expected } = options.escapeWhen;
+      const ready = await browser.command({ sequence: sequence++, action: { kind: 'waitText', selector, expected } });
+      if (ready.status !== 'observed') throw new Error('El diálogo no está listo para recibir Escape');
+      const escape = await browser.command({ sequence: sequence++, action: { kind: 'key', key: 'Escape' } });
+      if (escape.status !== 'observed') throw new Error('No se pudo enviar Escape');
+    }
 
     const outcome = await Promise.race([
       reportDone,
@@ -303,7 +312,7 @@ export async function runBrainMountHarness(options: MountHarnessOptions): Promis
     if (outcome !== 'PASS') {
       browserLogs = await collectBrowserLogs(browser);
     } else if (options.evidenceDir) {
-      const capture = await browser.command({ sequence: 2, action: { kind: 'capture' } });
+      const capture = await browser.command({ sequence, action: { kind: 'capture' } });
       if (capture.status !== 'observed') throw new Error('No se pudo capturar el montaje');
       console.info(capture.observation.artifact);
     }

@@ -31,7 +31,7 @@ const esperar = async (condicion) => {
   }
   throw new Error('El estado de Ajustes › Datos no cambió');
 };
-const restaurar = () => raiz.querySelector('[data-copia] button:last-child');
+const restaurar = () => raiz.querySelector('[data-copia] .backup-actions button:nth-child(2)');
 
 const desmontar = montar();
 await esperar(() => raiz.querySelector('[data-restore-failed]') && restaurar());
@@ -63,6 +63,100 @@ test('Ajustes › Datos muestra y cancela el fallo y hace caducar la confirmaci�
   skip: !hasChromium(), timeout: 90_000,
 }, async () => {
   const result = await runBrainMountHarness({ entrySource: entrada, title: 'Ajustes › Datos', reportTimeoutMs: 25_000 });
+  assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));
+});
+
+test('Datos confirma una copia concreta y permite cancelar con Escape antes de borrar', {
+  skip: !hasChromium(), timeout: 90_000,
+}, async () => {
+  const result = await runBrainMountHarness({
+    title: 'Filigranas · Borrar una copia',
+    rootHtml: '<style>#test-result {display:none}</style><main class="set-body" id="app"></main>',
+    evidenceDir: process.env.FILIGRANAS_RF28_DELETE_CAPTURE,
+    escapeWhen: { selector: 'dialog[open] h2', expected: '¿Borrar la copia?' },
+    reportTimeoutMs: 25_000,
+    entrySource: `
+import '/src/styles/fonts.css';
+import '/src/next3/styles.css';
+import '/src/next3/patches/after.css';
+import { render } from 'solid-js/web';
+import { DatosAjustes } from '/src/next3/views/DatosAjustes';
+
+const manual = { file: 'filigranas.db.manual-4a05f534-c25b-458e-be7d-73cccaf1777a.sqlite3', label: 'manual', size: 1024, modified: 1798452000 };
+const antigua = { file: 'filigranas.db.pre-restore-e117cac6-4bdb-40e9-83c6-961cd706935d.sqlite3', label: 'pre-restore', size: 3072, modified: 1798452000 };
+const corrupta = { file: 'pre-restore-danada-c27817e2-459b-4b14-a6eb-9265e57ebad4', label: 'raw', size: 2048, modified: null };
+let copias = [manual, antigua];
+let rawBackups = [corrupta];
+const llamadas = [];
+window.__TAURI_INTERNALS__ = { invoke: async (cmd, p) => {
+  if (cmd === 'data_backups_list') return copias;
+  if (cmd === 'data_restore_status') return { pending: false, schemaVersion: null, error: null, rawBackups };
+  if (cmd === 'data_backup_delete') {
+    llamadas.push(p.file);
+    if (p.file === antigua.file) throw new Error('El archivo está ocupado.');
+    copias = copias.filter(b => b.file !== p.file);
+    rawBackups = rawBackups.filter(b => b.file !== p.file);
+    return;
+  }
+  throw new Error('Comando inesperado: ' + cmd);
+} };
+const root = document.getElementById('app');
+const montar = () => render(() => <DatosAjustes />, root);
+const assert = (condicion, mensaje) => { if (!condicion) throw new Error(mensaje); };
+const esperar = async (condicion) => {
+  for (let i = 0; i < 80; i++) {
+    if (condicion()) return;
+    await new Promise(resolve => setTimeout(resolve, 100));
+  }
+  throw new Error('El estado de Ajustes › Datos no cambió');
+};
+const abrir = (copia) => {
+  const origen = root.querySelector('[data-copia="' + copia.file + '"] button:last-child, [data-copia-bruta="' + copia.file + '"] button');
+  origen.focus();
+  origen.click();
+  return origen;
+};
+const dialogo = () => root.querySelector('dialog[open]');
+const confirmar = () => dialogo().querySelector('button:last-child').click();
+
+const desmontar = montar();
+await esperar(() => root.querySelector('[data-copia]') && root.querySelector('[data-copia-bruta]'));
+assert(root.textContent.includes('6 KB en copias'), 'el total usa los tamaños de las tres copias');
+const origen = abrir(manual);
+assert(document.activeElement.textContent === 'Cancelar', 'el foco inicial es la acción segura');
+assert(dialogo().textContent.includes(manual.file) && dialogo().textContent.includes('1 KB') &&
+  dialogo().textContent.includes('2026') && dialogo().textContent.includes('no se puede deshacer'), 'la confirmación identifica la copia');
+await esperar(() => !dialogo());
+assert(document.activeElement === origen && llamadas.length === 0, 'Escape cancela y devuelve el foco');
+
+abrir(antigua);
+assert(dialogo().textContent.includes(antigua.file) && !dialogo().textContent.includes(manual.file), 'cambiar de copia reinicia la confirmación');
+dialogo().querySelector('button').click();
+assert(!dialogo() && llamadas.length === 0, 'Cancelar no llama al núcleo');
+abrir(antigua);
+confirmar();
+await esperar(() => root.querySelector('.card-err')?.textContent.includes('ocupado'));
+assert(root.querySelector('[data-copia="' + antigua.file + '"]') && !root.querySelector('.card-ok'), 'el error mantiene la fila y muestra su causa');
+
+abrir(manual);
+confirmar();
+await esperar(() => !root.querySelector('[data-copia="' + manual.file + '"]') && root.querySelector('.card-ok'));
+assert(llamadas.length === 2 && llamadas[1] === manual.file, 'solo se borra la copia confirmada');
+abrir(corrupta);
+desmontar();
+montar();
+await esperar(() => root.querySelector('[data-copia-bruta]'));
+assert(!dialogo(), 'al salir se descarta la confirmación');
+abrir(corrupta);
+assert(dialogo().textContent.includes(corrupta.file) && dialogo().textContent.includes('2 KB'), 'la carpeta en bruto muestra tipo y tamaño');
+confirmar();
+await esperar(() => !root.querySelector('[data-copia-bruta]') && root.querySelector('.card-ok'));
+assert(llamadas.length === 3 && llamadas[2] === corrupta.file, 'se puede borrar una carpeta en bruto');
+abrir(antigua);
+await document.fonts.ready;
+await window.__brainReport('PASS');
+`,
+  });
   assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));
 });
 
