@@ -29,7 +29,7 @@ const stubs = new Map([
  const f=globalThis.fixture;
  export const brain={
  links:async(p)=>{if(f.linksFail)throw new Error('injected links failure');return [...(f.links[p]??[])];},
- canvas:async(p)=>{if(f.readFails)throw new Error('injected read failure');if(f.raw!==null)return f.raw;return f.disk[p]??JSON.stringify({cards:[{id:'free-'+p,x:100,y:100,w:260}],groups:[{id:'g-'+p,x:0,y:0,w:50,h:50,label:'G'}],edges:[]});},
+ canvas:async(p)=>{if(f.readGate)await f.readGate;if(f.readFails)throw new Error('injected read failure');if(f.raw!==null)return f.raw;return f.disk[p]??JSON.stringify({cards:[{id:'free-'+p,x:100,y:100,w:260}],groups:[{id:'g-'+p,x:0,y:0,w:50,h:50,label:'G'}],edges:[]});},
  saveCanvas:async(p,v)=>{f.writes.push({project:p,canvas:JSON.parse(v)});if(f.saveFails)throw new Error('injected save failure');if(f.saveGate)await f.saveGate;f.disk[p]=v;},
  forget:async()=>{}, link:async(p,l)=>{f.linkCalls.push({project:p,from:l.from,to:l.to});f.links[p]=[...(f.links[p]??[]),{...l,id:f.linkCalls.length}];if(f.linksFailAfterOp)f.linksFail=true;return f.linkCalls.length;},
  unlink:async(p,id)=>{if(f.unlinkFails)throw new Error('injected unlink failure');f.links[p]=(f.links[p]??[]).filter(l=>l.id!==id);}
@@ -290,6 +290,29 @@ await caso('H2 guardado fallido + relación nueva del mismo par: solo se borra l
  fixture.links.A.push({id:93,from:5,to:6,kind:'depende',note:'otra'}); fixture.saveFails=false;
  assert.equal(await guardia.guardar(),true);
  assert.deepEqual(fixture.links.A.map(l=>l.id),[93]); assert.deepEqual(fixture.links.B.map(l=>l.id),[94]);
+});
+// --- #337: el lienzo se lee aparte y su lectura siempre termina.
+await limpio();
+await caso('#337 lectura sin respuesta: pasa a error, no escribe, no retiene Git y el reintento la recupera',async()=>{
+ const real=globalThis.setTimeout; globalThis.setTimeout=(f,ms,...r)=>real(f,ms===10_000?100:ms,...r);
+ try{
+  await ir('B'); await wait(50); fixture.readGate=new Promise(()=>{}); fixture.writes.length=0;
+  void ir('A'); await wait(20);
+  assert.equal(app.w.sync.lienzo,'cargando'); assert.equal(app.lienzoListo(),false);
+  await wait(300);
+  assert.equal(app.w.sync.lienzo,'error'); assert.match(app.w.sync.lienzoMessage,/10 s/); assert.equal(app.w.commits[0]?.msg,'commit-A');
+  app.setW('canvas','A','cards',l=>[...l,{id:'nueva',x:1,y:1,w:260}]); await wait(750);
+  assert.equal(own('A').length,0,'sin leer no se escribe');
+  fixture.readGate=null; await backend.releerLienzo(); await wait(20);
+  assert.equal(app.w.sync.lienzo,'ok'); assert.equal(app.lienzoListo(),true); assert.equal(xVista('A'),100);
+ }finally{ globalThis.setTimeout=real; fixture.readGate=null; }
+});
+await limpio();
+await caso('#337 lo pendiente de una visita anterior se puede seguir editando aunque falle la lectura',async()=>{
+ fixture.saveFails=true; mover('A',701); await ir('B'); await wait(50);
+ fixture.readFails=true; await ir('A'); await wait(20);
+ assert.equal(xVista('A'),701); assert.equal(app.lienzoListo(),true);
+ fixture.readFails=false; fixture.saveFails=false; mover('A',702); await wait(800); assert.equal(xDisco('A'),702);
 });
 assert.deepEqual(fallos,[],'casos de FE-16 que fallan');
 console.log('ok'); process.exit(0);

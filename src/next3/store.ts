@@ -84,6 +84,9 @@ export function createApp(api: FiligranasBackend) {
     const [lienzoPendiente, setLienzoPendiente] = createSignal(false);
     const lienzo = crearLienzo(async (pid, cv, rel) => api.saveCanvas!(pid, cv, rel), () => setLienzoPendiente(lienzo.pendiente()));
     let lienzoPid = '';
+    // Proyecto cuyo lienzo procede de una disposición leída. Antes de eso, lo que se edite no se podría guardar.
+    const [lienzoLeido, setLienzoLeido] = createSignal('');
+    const lienzoListo = () => !real || lienzoLeido() === projectId();
     if (real) createRoot(() => createEffect(() => {
       const pid = projectId(), cv = w.canvas?.[pid];
       // Al cambiar de proyecto se escribe ya lo pendiente del que se deja y se reintenta lo del que se abre.
@@ -107,7 +110,12 @@ export function createApp(api: FiligranasBackend) {
         const leidas = prev ? undefined : api.canvasLeido?.(pid);
         if (!enPantalla || nuevas.length) cargas.push(() => lienzo.cargado(pid, w.canvas[pid], !!(enPantalla || pendiente || leidas), leidas));
       }
-      batch(() => { aplicar(); if (real) cargas.forEach(f => f()); });
+      batch(() => {
+        aplicar();
+        if (!real) return;
+        cargas.forEach(f => f());
+        setLienzoLeido(Object.keys(world.canvas ?? {}).find(lienzo.leido) ?? '');
+      });
     }
     function toast(t: Omit<Toast, 'id'>, ms = 5200) {
       const id = crypto.randomUUID();
@@ -260,7 +268,7 @@ export function createApp(api: FiligranasBackend) {
 
     return { w, setW, ready, msgs, streams, drafts, setDraft, ui, projectId, project, tool, sessionId, session, parent, children, messages, attention, now,
       home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
-      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
+      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, lienzoListo, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
   });
 }
 export type App = ReturnType<typeof createApp>;
