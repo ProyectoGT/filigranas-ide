@@ -26,7 +26,7 @@ Protecciones del perfil real (el arnés aborta antes de medir si alguna falla):
 - Rechaza el identificador de producción.
 - Comprueba que el binario se compiló con el identificador de validación: la cadena debe aparecer en el ejecutable.
 - Comprueba que el `--user-data-dir` de cada proceso WebView2 está dentro del perfil aislado. Si no, mata el árbol con `taskkill /T /F` antes de cualquier IPC.
-- Antes de cada arranque lee la base del perfil aislado y la copia preparada para restaurar (RF-28), si la hay, en solo lectura. Aborta si `cli_auto_update` está activada en cualquiera de las dos o si alguna no se puede leer. La app lanza la actualización al arrancar, así que comprobarlo después llegaría tarde. En un perfil de ensayo está apagada salvo activación expresa (#305). Con la app abierta exige además que `tools_auto_update` devuelva `false`.
+- Antes de cada arranque lee la base del perfil aislado y la copia preparada para restaurar (RF-28), si la hay, en solo lectura. Aborta si `cli_auto_update` está activada en cualquiera de las dos o si alguna no se puede leer, y también si la copia preparada tiene archivos auxiliares de SQLite: RF-28 solo aplica el archivo principal. La app lanza la actualización al arrancar, así que comprobarlo después llegaría tarde. En un perfil de ensayo está apagada salvo activación expresa (#305). Con la app abierta exige además que `tools_auto_update` devuelva `false`.
 - Exige una carpeta `--trabajo` nueva y fuera de `%USERPROFILE%` (incluido `%TEMP%`), siguiendo enlaces: las capturas muestran la ruta del repositorio de prueba y no se anonimizan.
 
 La sonda del suelo aplica las mismas guardas, en `nativo-windows-guardas.mjs`. **La batería de referencia es anterior a la comprobación previa al arranque:** usó la posterior, que dio `false` en todos los arranques. Las dos pasadas publicadas de la sonda son anteriores a ambas; se hicieron sobre el mismo perfil que la batería del 2026-12-27, donde el arnés sí lo comprobó.
@@ -194,7 +194,7 @@ Pasos de Ajustes › Datos (RF-28):
   - Termina por tiempo de reloj, no por número de muestras.
   - Guarda una muestra cada 1–1,5 minutos, con fecha, en un `<salida>.<inicio>.soak.jsonl` por pasada: GPU, renderers, heap y CPU.
   - Impide la suspensión por inactividad (no la de cerrar la tapa) y aborta si el sistema no lo acepta.
-  - Un hueco de más de 3 minutos sin muestras válidas, también al principio o al final, deja la prueba como no completa. Las muestras fallidas quedan en el registro, pero no cuentan como observación.
+  - Un hueco de más de 3 minutos sin muestras válidas, también al principio o al final, deja la prueba como no completa. Las muestras fallidas quedan en el registro, pero no cuentan como observación. Tampoco los intentos que terminan después de la ventana pedida.
 - **Arranque en frío** con perfil vacío: no medido.
 - **Barra de sesión** (#288): no cubierta por esta batería.
 - **macOS:** mismo recorrido y mediciones, pendiente (#292).
