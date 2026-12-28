@@ -288,10 +288,6 @@ export function buildHilosFlowDomain(input: HilosFlowInput): HilosFlowDomain {
     for (const a of input.artifacts) {
       if (!a?.id || artifactById.has(a.id)) continue;
       // En modo real, design_screens no guarda qué sesión creó cada pantalla: no se enlaza con activeRootId sin respaldo en los datos.
-      const rawOwner = (a as { sessionId?: string | null }).sessionId;
-      const ownerSessionId = real
-        ? (rawOwner && sessionById.has(rawOwner) ? rawOwner : null)
-        : activeRootId;
       const item: HiloArtifactNode = {
         id: a.id,
         name: a.name,
@@ -300,7 +296,7 @@ export function buildHilosFlowDomain(input: HilosFlowInput): HilosFlowDomain {
         updated: a.updated,
         by: a.by,
         url: (a as { url?: string }).url,
-        ownerSessionId,
+        ownerSessionId: real ? null : activeRootId,
       };
       artifactById.set(item.id, item);
       artifacts.push(item);
