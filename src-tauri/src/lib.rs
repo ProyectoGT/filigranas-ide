@@ -121,7 +121,8 @@ pub(crate) struct AppState {
     pub jev_gate: Mutex<()>,
     pub flow_dispatch: Mutex<()>,
     pub chat_gate: Mutex<()>,
-    // Se libera después de destruir los recursos del perfil.
+    // Este clon dura hasta después de cerrar SQLite y los demás recursos.
+    _profile_lock: Option<ProfileLock>,
 }
 
 /// H1 / HALL-039: base de error estructurado con código estable para comandos IPC.
@@ -173,9 +174,9 @@ pub(crate) async fn background_db_read<T: Send + 'static>(
     .map_err(err)?
 }
 
-fn main_webview_only(
-    handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
-) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
+fn main_webview_only<R: tauri::Runtime>(
+    handler: fn(tauri::ipc::Invoke<R>) -> bool,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool {
     move |request| {
         if request.message.webview().label() != "main" {
             request.resolver.reject("vista sin acceso a los comandos del IDE");
@@ -185,8 +186,21 @@ fn main_webview_only(
             request.resolver.reject("instalando actualización");
             return true;
         }
+        if !profile_command_allowed(
+            request.message.webview().try_state::<AppState>().is_some(),
+            request.message.command(),
+        ) {
+            request.resolver.reject("El perfil aún no está abierto.");
+            return true;
+        }
         handler(request)
     }
+}
+
+fn profile_command_allowed(open: bool, command: &str) -> bool {
+    open || matches!(command,
+        "profile_ready" | "data_backups_list" | "data_backup_export"
+        | "data_restore_schedule" | "data_restore_cancel" | "data_restore_status")
 }
 
 fn lock_profile(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
@@ -202,8 +216,9 @@ fn lock_profile(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
     }
 }
 
+#[derive(Clone)]
 struct ProfileLock {
-    _file: std::fs::File,
+    _file: std::sync::Arc<std::fs::File>,
 }
 
 struct ProfileStartup(tokio::sync::watch::Sender<Option<CmdResult<()>>>);
@@ -253,6 +268,7 @@ fn finish_startup(app: &tauri::AppHandle, data_dir: &std::path::Path, conn: rusq
         jev_gate: Default::default(),
         flow_dispatch: Default::default(),
         chat_gate: Default::default(),
+        _profile_lock: Some(app.state::<ProfileLock>().inner().clone()),
     });
     runs::wake_queue(app);
     runtime_daemon::setup(app);
@@ -315,18 +331,19 @@ pub fn run() {
                 }
                 Err(error) => return Err(error.into()),
             };
-            app.manage(ProfileLock { _file: profile_lock });
+            let profile_lock = ProfileLock { _file: std::sync::Arc::new(profile_lock) };
+            app.manage(profile_lock.clone());
             let app_handle = app.handle().clone();
             let restoring = data_backup::should_restore(&data_dir);
             if matches!(restoring, Ok(true)) {
                 tauri::async_runtime::spawn(async move {
                     let result = tauri::async_runtime::spawn_blocking(move || {
                         let conn = data_backup::open_profile(&data_dir)?;
-                        Ok::<_, String>((data_dir, conn))
+                        Ok::<_, String>((data_dir, conn, profile_lock))
                     }).await.map_err(err).and_then(|result| result);
                     let handle = app_handle.clone();
                     if let Err(e) = app_handle.run_on_main_thread(move || {
-                        let result = result.and_then(|(dir, conn)| finish_startup(&handle, &dir, conn));
+                        let result = result.and_then(|(dir, conn, _lock)| finish_startup(&handle, &dir, conn));
                         report_startup(&handle, result);
                     }) {
                         report_startup(&app_handle, Err(err(e)));
@@ -838,6 +855,34 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ipc_before_profile_open_is_limited_to_recovery() {
+        for command in ["profile_ready", "data_backups_list", "data_backup_export",
+            "data_restore_status", "data_restore_schedule", "data_restore_cancel"] {
+            assert!(profile_command_allowed(false, command));
+        }
+        for command in ["get_workspace", "data_backup_create", "runs_list", "data_restore_unknown"] {
+            assert!(!profile_command_allowed(false, command));
+            assert!(profile_command_allowed(true, command));
+        }
+        let app = tauri::test::mock_builder().invoke_handler(main_webview_only(|request| {
+            request.resolver.resolve("dispatched");
+            true
+        })).build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+        let view = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let invoke = |cmd: &str| tauri::test::get_ipc_response(&view, tauri::webview::InvokeRequest {
+            cmd: cmd.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }.parse().unwrap(),
+            body: Default::default(),
+            headers: Default::default(),
+            invoke_key: tauri::test::INVOKE_KEY.to_string(),
+        });
+        assert_eq!(invoke("profile_ready").unwrap().deserialize::<String>().unwrap(), "dispatched");
+        assert_eq!(invoke("get_workspace").unwrap_err(), "El perfil aún no está abierto.");
+    }
 
     #[test]
     fn development_profile_resolves_separate_data_and_lock_paths() {
