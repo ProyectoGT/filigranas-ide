@@ -15,6 +15,20 @@ export function Terminal(p: { app: App }) {
     <form onSubmit={e => { e.preventDefault(); if (inp.value) setLines(l => [...l, '$ ' + inp.value, '(demo) sin backend']); inp.value = ''; }}><span>{p.app.project()?.path} $</span><input ref={inp} id="term-in" autocomplete="off" /></form></div>;
 }
 const TREE = ['src/', '  permisos/', '    store.rs', '    migrate_0042.sql', '  ui/', '    Workspace.tsx', 'docs/aceptacion-v1.md', 'package.json'];
+/** Convierte la ruta de un archivo del proyecto en ruta Git relativa con `/`. */
+export function projectRelativeGitPath(project: string, filePath: string, isWin: boolean): string {
+  const win = isWin || /^[a-zA-Z]:[\\/]/.test(project);
+  const normalize = (value: string) => (win ? value.replaceAll('\\', '/').replace(/^[A-Z]:/, m => m.toLowerCase()) : value);
+  const root = normalize(project).replace(/\/+$/, '') + '/';
+  const file = normalize(filePath);
+  if (!file.startsWith(root)) throw new Error('El archivo no pertenece al proyecto activo.');
+  const rel = file.slice(root.length).replace(/^\/+/, '');
+  if (!rel || rel.split('/').some(seg => seg === '' || seg === '.' || seg === '..')) {
+    throw new Error('El archivo no pertenece al proyecto activo.');
+  }
+  return rel;
+}
+
 export function Archivos(p: { app: App }) {
   if (!p.app.real) return <DemoArchivos app={p.app} />;
   return <RealArchivos app={p.app} />;
@@ -67,14 +81,16 @@ function RealArchivos(p: { app: App }) {
     setRev(r => r + 1);
   };
   const showDiff = async () => {
-    const f = path(); if (!f || !appState.activeProject) return;
+    const f = path();
+    const project = appState.activeProject;
+    if (!f || !project) return;
     const token = generation;
     if (mode() === 'diff') { setMode('edit'); handle?.show(f); return; }
     try {
       const current = appState.openFile;
       const d = current?.gitPath
-        ? await git.diffRef(appState.activeProject, 'worktree', current.gitPath, { session: current.sessionId ?? null })
-        : await git.diffTexts(appState.activeProject, f, null);
+        ? await git.diffRef(project, 'worktree', current.gitPath, { session: current.sessionId ?? null })
+        : await git.diffTexts(project, projectRelativeGitPath(project, f, appState.platform === 'win'), null);
       if (!disposed && token === generation && path() === f) { setMode('diff'); handle?.diff(f, d.old); }
     }
     catch (e) { a.toast({ tone: 'bad', title: 'Sin diff', detail: String(e) }); }

@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -61,14 +61,23 @@ pub(crate) fn run_for(name: &str, args: &[&str], limit: Duration) -> Option<(boo
 /// Como [`run_for`]; `spawned` recibe el PID del proceso en cuanto existe.
 fn run_for_spawned(name: &str, args: &[&str], limit: Duration, spawned: impl FnOnce(u32)) -> Option<(bool, String)> {
     let mut cmd = crate::cli::command(resolve(name));
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(args);
     if name == "gh" {
         cmd.env_remove("GH_DEBUG");
     }
     if let Some(path) = login_path() {
         cmd.env("PATH", path);
     }
-    let mut child = cmd.spawn().ok()?;
+    run_command(cmd, limit, spawned)
+}
+
+fn run_command(mut cmd: Command, limit: Duration, spawned: impl FnOnce(u32)) -> Option<(bool, String)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
     spawned(child.id());
     // La salida se lee mientras corre: una actualización puede escribir más
     // de lo que cabe en el búfer del pipe y quedarse bloqueada.
@@ -92,11 +101,15 @@ fn run_for_spawned(name: &str, args: &[&str], limit: Duration, spawned: impl FnO
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Some((false, "no respondió a tiempo".into()));
+            Ok(None) => {
+                let detail = if crate::cli::kill_child_tree(child) {
+                    "no respondió a tiempo"
+                } else {
+                    "no respondió a tiempo. No se pudo confirmar el cierre de todo el árbol de procesos"
+                };
+                return Some((false, detail.into()));
             }
+            Err(_) => return Some((false, "no se pudo comprobar el estado del proceso".into())),
         }
     };
     // Un proceso hijo que siga vivo puede retener el pipe: no se le espera.
@@ -498,6 +511,10 @@ pub fn tools_auto_update(app: AppHandle, state: tauri::State<AppState>, enabled:
 }
 
 #[cfg(test)]
+#[path = "../tests/runtime_providers_h1/updater_tree.rs"]
+mod updater_tree;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -557,6 +574,24 @@ mod tests {
     fn strips_terminal_colors() {
         assert_eq!(strip_ansi("\u{1b}[0m●  OpenCode \u{1b}[90mapi"), "●  OpenCode api");
         assert_eq!(first_line("\u{1b}[0m\n┌  Credentials\n│\n●  OpenCode"), "●  OpenCode");
+    }
+
+    /// #304: la marca entre instancias pasa al PID del proceso que actualiza en cuanto existe,
+    /// antes de esperar su salida.
+    #[test]
+    fn the_update_process_pid_is_handed_over_as_soon_as_it_is_spawned() {
+        let mut seen = Vec::new();
+        let out = run_for_spawned("git", &["--version"], Duration::from_secs(30), |pid| {
+            // Sin `wait` aún, en Unix el hijo sigue existiendo (como mínimo, zombi). En Windows
+            // un hijo ya terminado deja su handle señalado y daría `false`: no se comprueba.
+            #[cfg(unix)]
+            assert!(crate::cli::process_alive(pid), "el PID entregado es el del hijo");
+            seen.push(pid);
+        });
+        assert_eq!(seen.len(), 1, "el PID se entrega una sola vez");
+        assert!(seen[0] != 0 && seen[0] != std::process::id(), "es el PID del hijo, no el de la app");
+        let (ok, text) = out.expect("git disponible en el entorno de pruebas");
+        assert!(ok && text.contains("git version"), "la salida llega después de entregar el PID: {text}");
     }
 
     /// Contra las CLI instaladas: `cargo test -- --ignored real_tools --nocapture`.

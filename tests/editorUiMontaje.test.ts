@@ -49,6 +49,8 @@ const state = {
   calls: [] as string[],
   closed: 0,
   unsaved: [] as number[],
+  diffCalls: [] as { project: string; path: string; orig: string | null }[],
+  diffRefCalls: [] as { project: string; mode: string; path: string; session: number | null }[],
   eventos: [] as ((e: unknown) => void)[],
 };
 
@@ -81,6 +83,18 @@ let cbId = 0;
         }
         state.disk[args.path] = args.content;
         return null;
+      }
+      case 'git_diff_texts': {
+        state.diffCalls.push({ project: args.project, path: args.path, orig: args.orig ?? null });
+        const p = String(args.path ?? '');
+        const invalid = !p || p.startsWith('/') || /^[a-zA-Z]:/.test(p) || p.includes(String.fromCharCode(92))
+          || p.split('/').some(seg => seg === '' || seg === '.' || seg === '..');
+        if (invalid) throw new Error('ruta no válida: ' + p);
+        return { old: 'versión HEAD', new: 'versión del árbol' };
+      }
+      case 'git_diff_ref': {
+        state.diffRefCalls.push({ project: args.project, mode: args.mode, path: args.path, session: args.session ?? null });
+        return { old: 'versión ref', new: 'versión worktree' };
       }
       case 'editor_unsaved': state.unsaved.push(args.count); return null;
       case 'close_confirmed': state.closed++; return null;
@@ -121,7 +135,13 @@ const resultEl = document.getElementById('test-result')!;
 
     appState.activeProject = '/p';
     appState.workspaceFiles = [];
-    const fakeApp: any = { real: true, theme: () => 'noche', toast: () => {}, project: () => ({ path: '/p', name: 'p' }) };
+    const appToasts: { tone?: string; title?: string; detail?: string }[] = [];
+    const fakeApp: any = {
+      real: true,
+      theme: () => 'noche',
+      toast: (t: any) => { appToasts.push(t); },
+      project: () => ({ path: appState.activeProject ?? '/p', name: 'p' }),
+    };
     const vistaRoot = document.getElementById('root')!;
     const guardRoot = document.getElementById('guard-root')!;
     render(() => <Archivos app={fakeApp} />, vistaRoot);
@@ -169,6 +189,9 @@ const resultEl = document.getElementById('test-result')!;
       state.calls.length = 0;
       state.closed = 0;
       state.unsaved.length = 0;
+      state.diffCalls.length = 0;
+      state.diffRefCalls.length = 0;
+      appToasts.length = 0;
       appState.toasts = [];
     };
 
@@ -507,6 +530,65 @@ const resultEl = document.getElementById('test-result')!;
       guardar(); // el reintento desde la visita vigente completa sin pérdida
       await waitUntil(() => state.disk['/p/mismo.txt'] === 'v1' && ed.dirty('/p/mismo.txt') === false, 'el reintento limpia la visita actual');
       assert2(appState.openFile?.content === 'v1', 'y sí confirma la entrada de la visita donde se pidió');
+    }
+
+    // 15. «Cambios» desde Archivos envía una ruta Git relativa en POSIX y Windows (\, / y distinta mayúscula en unidad).
+    {
+      const sep = String.fromCharCode(92);
+      const casos = [
+        { label: 'POSIX', project: '/p', file: '/p/docs/README.md' },
+        { label: 'Windows con barra invertida', project: 'C:' + sep + 'ensayo', file: ['C:', 'ensayo', 'docs', 'README.md'].join(sep) },
+        { label: 'Windows con barra', project: 'C:/ensayo/', file: 'C:/ensayo/docs/README.md' },
+        { label: 'Windows unidad distinta mayúscula', project: 'C:' + sep + 'ensayo', file: 'c:/ensayo/docs/README.md' },
+      ];
+      for (const caso of casos) {
+        limpiar();
+        await appActions.selectProject(caso.project);
+        escribirDisco(caso.file, 'versión del árbol');
+        assert2(await abrir(caso.file), 'archivo abierto (' + caso.label + ')');
+        boton(vistaRoot, 'Cambios').click();
+        await waitUntil(() => [...vistaRoot.querySelectorAll('button')].some(b => b.textContent === 'Editar'), 'diff abierto (' + caso.label + ')');
+        assert2(state.diffCalls.length === 1 && state.diffCalls[0].path === 'docs/README.md',
+          'ruta relativa enviada (' + caso.label + '): ' + JSON.stringify(state.diffCalls));
+        assert2(state.diffRefCalls.length === 0, 'sin llamada a diffRef (' + caso.label + ')');
+        boton(vistaRoot, 'Editar').click();
+      }
+    }
+
+    // 16. Archivo fuera del proyecto (o hermano con mismo prefijo): muestra «Sin diff» y no llama a git_diff_texts.
+    {
+      const sep = String.fromCharCode(92);
+      const fuera = [
+        { label: 'hermano Windows', project: 'C:' + sep + 'ensayo', file: ['C:', 'ensayo2', 'docs', 'README.md'].join(sep) },
+        { label: 'otra unidad Windows', project: 'C:' + sep + 'ensayo', file: ['D:', 'ensayo', 'docs', 'README.md'].join(sep) },
+        { label: 'fuera POSIX', project: '/p', file: '/otro/README.md' },
+      ];
+      for (const caso of fuera) {
+        limpiar();
+        await appActions.selectProject(caso.project);
+        escribirDisco(caso.file, 'externo');
+        assert2(await abrir(caso.file), 'archivo externo abierto (' + caso.label + ')');
+        boton(vistaRoot, 'Cambios').click();
+        await waitUntil(() => appToasts.some(t => t.title === 'Sin diff'), 'toast Sin diff (' + caso.label + ')');
+        assert2(state.diffCalls.length === 0, 'no invoca git_diff_texts fuera del proyecto (' + caso.label + ')');
+        assert2([...vistaRoot.querySelectorAll('button')].some(b => b.textContent === 'Cambios'), 'sigue en modo edición (' + caso.label + ')');
+      }
+    }
+
+    // 17. El camino con gitPath sigue usando git_diff_ref con la sesión y sin reescribir la ruta.
+    {
+      limpiar();
+      await appActions.selectProject('/p');
+      escribirDisco('/worktree/docs/README.md', 'versión worktree');
+      assert2(await appActions.openFileInEditor('/worktree/docs/README.md', 7, 'docs/README.md'), 'archivo con gitPath abierto');
+      boton(vistaRoot, 'Cambios').click();
+      await waitUntil(() => [...vistaRoot.querySelectorAll('button')].some(b => b.textContent === 'Editar'), 'diff con gitPath abierto');
+      assert2(state.diffRefCalls.length === 1, 'una llamada a diffRef');
+      assert2(state.diffRefCalls[0].project === '/p' && state.diffRefCalls[0].mode === 'worktree'
+        && state.diffRefCalls[0].path === 'docs/README.md' && state.diffRefCalls[0].session === 7,
+        'argumentos de diffRef intactos: ' + JSON.stringify(state.diffRefCalls[0]));
+      assert2(state.diffCalls.length === 0, 'no llama a diffTexts cuando existe gitPath');
+      boton(vistaRoot, 'Editar').click();
     }
 
     resultEl.textContent = 'PASS';

@@ -8,11 +8,12 @@ import { runPatches } from './next3/patches/patches';
 import { installTerminals } from './next3/ui/terminals';
 
 import { render } from 'solid-js/web';
-import { isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { api } from './ipc';
 import { Show } from 'solid-js';
 import { createApp } from './next3/store';
 import { Desk } from './next3/views/Desk';
+import { RecuperarPerfil } from './next3/views/RecuperarPerfil';
 import { RealBackend } from './next3/data/real';
 import { ControlSurface } from './app/control/ControlSurface';
 import { appActions, appState, applyThemeToDocument } from './app/store';
@@ -62,6 +63,30 @@ export async function arrancar(): Promise<void> {
 
 export { iniciarDiarios };
 
+async function abrirPerfilNativo(): Promise<void> {
+  const root = document.getElementById('app');
+  if (!root) return;
+  const windows = appState.platform === 'win';
+  let disposeStartup: (() => void) | undefined;
+  const timer = setTimeout(() => {
+    disposeStartup = render(() => RecuperarPerfil({ windows }), root);
+  }, 250);
+  let failure: string | undefined;
+  try {
+    await invoke('profile_ready');
+  } catch (error) {
+    failure = String(error);
+  } finally {
+    clearTimeout(timer);
+    disposeStartup?.();
+  }
+  if (failure !== undefined) {
+    render(() => RecuperarPerfil({ windows, error: failure || 'Error desconocido.' }), root);
+    return;
+  }
+  await arrancar();
+}
+
 if (import.meta.env.DEV && typeof window !== 'undefined') {
   (window as unknown as Record<string, unknown>).__filigranasDebug = {
     state: appState,
@@ -70,7 +95,7 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
 }
 
 if (nativo) {
-  void arrancar();
+  void abrirPerfilNativo();
 } else if (import.meta.env.DEV) {
   // Fuera de Tauri en desarrollo o verificación en navegador: usar el núcleo
   // simulado tipado (`src/mock.ts`). La barrera `import.meta.env.DEV` se

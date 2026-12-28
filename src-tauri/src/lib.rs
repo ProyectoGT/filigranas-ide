@@ -121,8 +121,8 @@ pub(crate) struct AppState {
     pub jev_gate: Mutex<()>,
     pub flow_dispatch: Mutex<()>,
     pub chat_gate: Mutex<()>,
-    // Se libera después de destruir los recursos del perfil.
-    _profile_lock: std::fs::File,
+    // Este clon dura hasta después de cerrar SQLite y los demás recursos.
+    _profile_lock: Option<ProfileLock>,
 }
 
 /// H1 / HALL-039: base de error estructurado con código estable para comandos IPC.
@@ -174,9 +174,9 @@ pub(crate) async fn background_db_read<T: Send + 'static>(
     .map_err(err)?
 }
 
-fn main_webview_only(
-    handler: fn(tauri::ipc::Invoke<tauri::Wry>) -> bool,
-) -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool {
+fn main_webview_only<R: tauri::Runtime>(
+    handler: fn(tauri::ipc::Invoke<R>) -> bool,
+) -> impl Fn(tauri::ipc::Invoke<R>) -> bool {
     move |request| {
         if request.message.webview().label() != "main" {
             request.resolver.reject("vista sin acceso a los comandos del IDE");
@@ -186,8 +186,21 @@ fn main_webview_only(
             request.resolver.reject("instalando actualización");
             return true;
         }
+        if !profile_command_allowed(
+            request.message.webview().try_state::<AppState>().is_some(),
+            request.message.command(),
+        ) {
+            request.resolver.reject("El perfil aún no está abierto.");
+            return true;
+        }
         handler(request)
     }
+}
+
+fn profile_command_allowed(open: bool, command: &str) -> bool {
+    open || matches!(command,
+        "profile_ready" | "data_backups_list" | "data_backup_export"
+        | "data_restore_schedule" | "data_restore_cancel" | "data_restore_status")
 }
 
 fn lock_profile(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
@@ -201,6 +214,78 @@ fn lock_profile(dir: &std::path::Path) -> std::io::Result<std::fs::File> {
         Err(TryLockError::WouldBlock) => Err(Error::new(ErrorKind::WouldBlock, "Filigranas ya está abierto con este perfil")),
         Err(TryLockError::Error(error)) => Err(error),
     }
+}
+
+#[derive(Clone)]
+struct ProfileLock {
+    _file: std::sync::Arc<std::fs::File>,
+}
+
+struct ProfileStartup(tokio::sync::watch::Sender<Option<CmdResult<()>>>);
+
+#[tauri::command]
+async fn profile_ready(app: tauri::AppHandle) -> CmdResult<()> {
+    let mut startup = app.state::<ProfileStartup>().0.subscribe();
+    let result = startup.wait_for(Option::is_some).await.map_err(err)?;
+    result.as_ref().expect("resultado de apertura").clone()
+}
+
+fn report_startup(app: &tauri::AppHandle, result: CmdResult<()>) {
+    if let Err(cause) = &result {
+        diag::warn("datos.startup", "no se pudo abrir el perfil", serde_json::json!({ "error": cause }));
+        runtime_daemon::show(app);
+    }
+    app.state::<ProfileStartup>().0.send_replace(Some(result));
+}
+
+fn finish_startup(app: &tauri::AppHandle, data_dir: &std::path::Path, conn: rusqlite::Connection) -> CmdResult<()> {
+    let db_path = data_dir.join("filigranas.db");
+    studio::extract_legacy_blobs(&conn, data_dir)?;
+    if let Err(error) = integrations::legacy_credentials::protect(&conn, &db_path) { eprintln!("credenciales heredadas: {error}"); }
+    if let Err(error) = browser::qa_runtime::recover(&conn) { eprintln!("recuperación Browser QA: {error}"); }
+    let db_read = db::DbReadPool::new(db_path, 4);
+    db::host_id(&conn).map_err(err)?;
+    runs::recovery(&conn).map_err(err)?;
+    if let Err(e) = capabilities::snapshot_pending(&conn) { eprintln!("evidencia de capacidades: {e}"); }
+    let root = db::get_setting(&conn, "root").map_err(err)?;
+    let permissions = autoapprove::Modes::load(&conn);
+    app.manage(AppState {
+        db: Mutex::new(conn),
+        db_read,
+        watcher: Mutex::new(None),
+        project_watcher: Mutex::new(None),
+        ptys: Default::default(),
+        services: Default::default(),
+        github_login: Default::default(),
+        codex: Default::default(),
+        claude: Default::default(),
+        acp: Default::default(),
+        tracker: Default::default(),
+        publication: Default::default(),
+        approvals: Default::default(),
+        permissions,
+        sysmon: Default::default(),
+        jev_gate: Default::default(),
+        flow_dispatch: Default::default(),
+        chat_gate: Default::default(),
+        _profile_lock: Some(app.state::<ProfileLock>().inner().clone()),
+    });
+    runs::wake_queue(app);
+    runtime_daemon::setup(app);
+    remote_app::resume(app);
+    #[cfg(all(debug_assertions, feature = "cert-tool"))]
+    cert_tool::start(app);
+    tools::start_auto(app.clone());
+    acp::start_reaper(app.clone());
+    if let Some(root) = root {
+        if let Err(e) = watch::start(app, std::path::Path::new(&root)) {
+            eprintln!("no se pudo observar {root}: {e}");
+        }
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        window::apply_effects(&main);
+    }
+    Ok(())
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -224,6 +309,7 @@ pub fn run() {
         .manage(remote_app::RemoteRuntime::default())
         .manage(remote_client::RemoteLinks::default())
         .manage(runtime_daemon::Control::default())
+        .manage(ProfileStartup(tokio::sync::watch::Sender::new(None)))
         .on_menu_event(close_guard::on_menu)
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
@@ -245,58 +331,28 @@ pub fn run() {
                 }
                 Err(error) => return Err(error.into()),
             };
-            let db_path = data_dir.join("filigranas.db");
-            // RF-28: una restauración pendiente se aplica antes de abrir, con el perfil ya bloqueado.
-            match data_backup::apply_pending(&data_dir) {
-                Ok(true) => eprintln!("[datos] copia restaurada; la base anterior queda como copia pre-restore"),
-                Ok(false) => {}
-                Err(error) => eprintln!("[datos] no se aplicó la restauración pendiente; se conserva la base actual: {error}"),
-            }
-            let conn = db::open(&db_path)?;
-            studio::extract_legacy_blobs(&conn, &data_dir).map_err(std::io::Error::other)?;
-            if let Err(error) = integrations::legacy_credentials::protect(&conn, &db_path) { eprintln!("credenciales heredadas: {error}"); }
-            if let Err(error) = browser::qa_runtime::recover(&conn) { eprintln!("recuperación Browser QA: {error}"); }
-            let db_read = db::DbReadPool::new(db_path, 4);
-            db::host_id(&conn)?;
-            runs::recovery(&conn)?;
-            if let Err(e) = capabilities::snapshot_pending(&conn) { eprintln!("evidencia de capacidades: {e}"); }
-            let root = db::get_setting(&conn, "root")?;
-            let permissions = autoapprove::Modes::load(&conn);
-            app.manage(AppState {
-                _profile_lock: profile_lock,
-                db: Mutex::new(conn),
-                db_read,
-                watcher: Mutex::new(None),
-                project_watcher: Mutex::new(None),
-                ptys: Default::default(),
-                services: Default::default(),
-                github_login: Default::default(),
-                codex: Default::default(),
-                claude: Default::default(),
-                acp: Default::default(),
-                tracker: Default::default(),
-                publication: Default::default(),
-                approvals: Default::default(),
-                permissions,
-                sysmon: Default::default(),
-                jev_gate: Default::default(),
-                flow_dispatch: Default::default(),
-                chat_gate: Default::default(),
-            });
-            runs::wake_queue(app.handle());
-            runtime_daemon::setup(app.handle());
-            remote_app::resume(app.handle());
-            #[cfg(all(debug_assertions, feature = "cert-tool"))]
-            cert_tool::start(app.handle());
-            tools::start_auto(app.handle().clone());
-            acp::start_reaper(app.handle().clone());
-            if let Some(root) = root {
-                if let Err(e) = watch::start(app.handle(), std::path::Path::new(&root)) {
-                    eprintln!("no se pudo observar {root}: {e}");
-                }
-            }
-            if let Some(main) = app.get_webview_window("main") {
-                window::apply_effects(&main);
+            let profile_lock = ProfileLock { _file: std::sync::Arc::new(profile_lock) };
+            app.manage(profile_lock.clone());
+            let app_handle = app.handle().clone();
+            let restoring = data_backup::should_restore(&data_dir);
+            if matches!(restoring, Ok(true)) {
+                tauri::async_runtime::spawn(async move {
+                    let result = tauri::async_runtime::spawn_blocking(move || {
+                        let conn = data_backup::open_profile(&data_dir)?;
+                        Ok::<_, String>((data_dir, conn, profile_lock))
+                    }).await.map_err(err).and_then(|result| result);
+                    let handle = app_handle.clone();
+                    if let Err(e) = app_handle.run_on_main_thread(move || {
+                        let result = result.and_then(|(dir, conn, _lock)| finish_startup(&handle, &dir, conn));
+                        report_startup(&handle, result);
+                    }) {
+                        report_startup(&app_handle, Err(err(e)));
+                    }
+                });
+            } else {
+                let result = restoring.and_then(|_| data_backup::open_profile(&data_dir))
+                    .and_then(|conn| finish_startup(&app_handle, &data_dir, conn));
+                report_startup(&app_handle, result);
             }
             Ok(())
         })
@@ -711,6 +767,7 @@ pub fn run() {
             services::services_list,
             services::service_save,
             services::service_action,
+            profile_ready,
             data_backup::data_backups_list,
             data_backup::data_backup_create,
             data_backup::data_backup_export,
@@ -798,6 +855,34 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ipc_before_profile_open_is_limited_to_recovery() {
+        for command in ["profile_ready", "data_backups_list", "data_backup_export",
+            "data_restore_status", "data_restore_schedule", "data_restore_cancel"] {
+            assert!(profile_command_allowed(false, command));
+        }
+        for command in ["get_workspace", "data_backup_create", "runs_list", "data_restore_unknown"] {
+            assert!(!profile_command_allowed(false, command));
+            assert!(profile_command_allowed(true, command));
+        }
+        let app = tauri::test::mock_builder().invoke_handler(main_webview_only(|request| {
+            request.resolver.resolve("dispatched");
+            true
+        })).build(tauri::test::mock_context(tauri::test::noop_assets())).unwrap();
+        let view = tauri::WebviewWindowBuilder::new(&app, "main", Default::default()).build().unwrap();
+        let invoke = |cmd: &str| tauri::test::get_ipc_response(&view, tauri::webview::InvokeRequest {
+            cmd: cmd.into(),
+            callback: tauri::ipc::CallbackFn(0),
+            error: tauri::ipc::CallbackFn(1),
+            url: if cfg!(windows) { "http://tauri.localhost" } else { "tauri://localhost" }.parse().unwrap(),
+            body: Default::default(),
+            headers: Default::default(),
+            invoke_key: tauri::test::INVOKE_KEY.to_string(),
+        });
+        assert_eq!(invoke("profile_ready").unwrap().deserialize::<String>().unwrap(), "dispatched");
+        assert_eq!(invoke("get_workspace").unwrap_err(), "El perfil aún no está abierto.");
+    }
 
     #[test]
     fn development_profile_resolves_separate_data_and_lock_paths() {

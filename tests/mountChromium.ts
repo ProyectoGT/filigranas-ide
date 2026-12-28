@@ -1,11 +1,16 @@
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import { launch as launchRuntime, probe as probeRuntime } from '../src-tauri/src/browser/runtime.mjs';
 
-const mountBrowser = process.env.FILIGRANAS_MOUNT_CHROMIUM;
+// Local Windows mounts match CI: the product prefers Edge there, whose startup stalls under load.
+const windowsChrome = join(process.env.PROGRAMFILES || 'C:/Program Files', 'Google/Chrome/Application/chrome.exe');
+const mountBrowser = process.env.FILIGRANAS_MOUNT_CHROMIUM ||
+  (process.platform === 'win32' && existsSync(windowsChrome) ? windowsChrome : undefined);
 const candidates = mountBrowser ? [mountBrowser] : undefined;
 // Cold Vite transforms can exceed the production proxy timeout on the Windows runner.
 const runtimeOptions = candidates ? { candidates, localTimeoutMs: 30_000 } : undefined;
 
-// A configured CI executable must exist. Report configuration errors instead of skipping mounts.
+// A configured executable must exist. Report configuration errors instead of skipping mounts.
 if (candidates) probeRuntime(candidates);
 
 export async function launch(config: Parameters<typeof launchRuntime>[0]) {
