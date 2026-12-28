@@ -1,5 +1,5 @@
 // Reuse #272's Chromium driver, IPC fixture and UI helpers without running its broad suite.
-// Run after pnpm build: node tests/panelesSolapeFinal.mjs --phase=red|green
+// Run after pnpm build: node tests/panelesSolapeFinal.mjs --phase=red|green --mockup=/ruta/Filigranas-v4-mockup.html
 import { readFileSync } from 'node:fs';
 
 const harness = readFileSync('scripts/validacion-v41/comparar-mockup-v4.mjs', 'utf8');

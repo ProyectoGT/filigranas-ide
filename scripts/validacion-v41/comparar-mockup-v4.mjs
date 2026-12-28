@@ -6,7 +6,6 @@
 // temas/contraste y movimiento reducido. No modifica src/, src-tauri/ ni tests/.
 //
 // Uso:
-//   node scripts/validacion-v41/comparar-mockup-v4.mjs
 //   node scripts/validacion-v41/comparar-mockup-v4.mjs --mockup=/ruta/mockup.html
 //
 // Salida: docs/validacion-v41/diseno-vs-mockup-resultado.json (mediciones crudas).
@@ -20,7 +19,6 @@ import { basename, dirname, extname, join, resolve } from 'node:path';
 
 const REPO = process.cwd();
 let OUT = resolve(REPO, 'docs/validacion-v41/diseno-vs-mockup-resultado.json');
-let MOCKUP = resolve(process.env.MOCKUP_V4 || '/Users/bilalwriach/Desktop/Filigranas-v4-mockup.html');
 const VIEWPORTS = [
   { id: '1440x900', width: 1440, height: 900 },
   { id: '1100x760', width: 1100, height: 760 },
@@ -36,7 +34,8 @@ const args = new Map(process.argv.slice(2).map((a) => {
   return [k, v.length ? v.join('=') : true];
 }));
 if (args.has('out')) OUT = resolve(REPO, String(args.get('out')));
-if (args.has('mockup')) MOCKUP = resolve(String(args.get('mockup')));
+const mockupInput = args.get('mockup') ?? process.env.MOCKUP_V4;
+const MOCKUP = typeof mockupInput === 'string' && mockupInput.trim() ? resolve(mockupInput) : null;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const round = (n) => Math.round(n * 10) / 10;
@@ -589,7 +588,7 @@ function writeReport(r) {
   add('Relevo: borrador heredado DeepSeek Free / GLM 5.3 / DeepSeek Free → revisión, ejecución y cierre con **Codex gpt-6.1-sol, medium**, confirmados en Orca worker-show, startOptions.launch.effective del dispatch ctx_640d45247d47. Se sustituyó el servidor Vite dev del borrador por HTTP estático de dist/ y se retiró su dependencia de __filigranasDebug.'); add('');
   add('## Reproducción y conteos'); add('');
   add('Desde la raíz, con Node con WebSocket global y Chrome/Chromium instalado (CHROME_PATH permite otra ruta):'); add('');
-  add('```sh\npnpm install --frozen-lockfile\npnpm build\nnode scripts/validacion-v41/comparar-mockup-v4.mjs\n```'); add('');
+  add('```sh\npnpm install --frozen-lockfile\npnpm build\nnode scripts/validacion-v41/comparar-mockup-v4.mjs --mockup=/ruta/Filigranas-v4-mockup.html\n```'); add('');
   add('MOCKUP_V4 o --mockup=/ruta/Filigranas-v4-mockup.html permite localizar la referencia. El arnés regenera JSON, informe y cuatro PNG. Perfil temporal aislado, dos tamaños (1440×900 y 1100×760), escala 1 y tres temas cambiados por Ajustes. Se desactiva la limitación de temporizadores de pestañas de fondo para estabilizar las sondas.'); add('');
   add(`Verificación: instalación congelada y build frontend con exit 0 (tsc --noEmit: 0 errores TS); ${r.counts.mockChunks} chunks mock. Ejecución completa del arnés con exit 0: ${r.counts.scenarios} escenarios, ${r.counts.checks} comprobaciones explícitas: ${r.counts.observed} observadas, ${r.counts.deviations} desviaciones y ${r.counts.notVerified} N/V. Estos conteos pertenecen a las sondas listadas en JSON; no son una certificación completa de CA-05 ni de UX-31..44. El exit 0 confirma que terminó la medición, incluso si encuentra desviaciones.`); add('');
   add(`Chromium: ${r.environment.chrome}; Node ${r.environment.node}; plataforma ${r.environment.platform}. Mockup SHA-256: \`${r.environment.mockupSha256}\`, ${r.environment.mockupBytes} bytes. Capturas: ${r.counts.screenshots}, ${r.counts.screenshotBytes} bytes (<2 MB). Excepciones Runtime.exceptionThrown de la página de app: ${r.counts.runtimeExceptions}.`); add('');
@@ -632,6 +631,7 @@ async function main() {
   if (!existsSync(join(REPO, 'package.json')) || !existsSync(join(REPO, 'src/main.ts'))) {
     throw new Error('Ejecuta el script desde la raíz de filigranas-ide.');
   }
+  if (!MOCKUP) throw new Error('Indica la ruta del mockup con --mockup=/ruta/Filigranas-v4-mockup.html o MOCKUP_V4.');
   if (!existsSync(MOCKUP)) throw new Error('No encuentro el mockup: ' + MOCKUP);
 
   const mockupHtml = readFileSync(MOCKUP);
