@@ -931,7 +931,12 @@ export function Browser(p: { app: App }) {
 function RealBrowser(p: { app: App }) {
   const a = p.app;
   const svc = () => (a.w as any).services as { id: string; name: string; state: string; port: number | null }[] ?? [];
-  const first = () => { const s = svc().find(x => x.state === 'running' && x.port); return s ? `http://127.0.0.1:${s.port}/` : ''; };
+  let abierta = { visita: visita(), url: '' };
+  // Si el servicio de la página abierta sigue en marcha, otro que arranque no la sustituye.
+  const first = () => {
+    const urls = svc().filter(x => x.state === 'running' && x.port).map(x => `http://127.0.0.1:${x.port}/`);
+    return urls.find(u => abierta.visita === visita() && u === abierta.url) ?? urls[0] ?? '';
+  };
   // La URL elegida (a mano o pedida por Quick Run) vale solo en la visita al proyecto en que se eligió.
   const [nav, setNav] = createSignal<{ visita: number; url: string; origen: PreviewIntent | null } | null>(null);
   const vigente = () => { const n = nav(); return n && n.visita === visita() ? n : null; };
@@ -941,6 +946,12 @@ function RealBrowser(p: { app: App }) {
   createEffect(() => { if (!previewPendiente()) return; const t = tomarPreview(appState.activeProject); if (t) setNav({ visita: t.visita, url: t.url, origen: t }); });
   const [device, setDevice] = createSignal<'desk' | 'phone'>('desk');
   const cur = () => url() || first();
+  // Oculto no carga nada: conserva la página ya abierta en esta visita y lo nuevo espera a que se muestre.
+  const visible = () => a.tool() === 'browser' && !a.home() && !a.focus();
+  const pagina = createMemo(() => {
+    if (visible()) abierta = { visita: visita(), url: cur() };
+    return abierta.visita === visita() ? abierta.url : '';
+  });
   const [tab, setTab] = createSignal<'svc' | 'qa' | 'console' | 'dom'>('svc');
   let vp: HTMLDivElement | undefined;
   const qa = createQa(a, cur);
@@ -954,10 +965,10 @@ function RealBrowser(p: { app: App }) {
       </header>
       <div class="browser-body">
         <div class="viewport-wrap"><div class="viewport" classList={{ phone: device() === 'phone' }} ref={vp}>
-          <Show when={cur()} fallback={<div class="empty-state center"><p>Nada que mostrar</p><span>Arranca un servicio local del proyecto o escribe una URL arriba.</span></div>}>
+          <Show when={pagina()} fallback={<div class="empty-state center"><p>Nada que mostrar</p><span>Arranca un servicio local del proyecto o escribe una URL arriba.</span></div>}>
             <Show when={origen()}>{o => <div class="qa-preview-note" role="status" data-preview={o().serviceId}>Preview de {o().serviceName} pedida desde Quick Run · puerto configurado, no comprobado</div>}</Show>
             <Show when={qa.run()}><div class="qa-preview-note" role="status">Vista previa independiente: QA prueba su propio Chromium ({qa.run()!.url}); la evidencia es la del panel QA.</div></Show>
-            <iframe class="browser-frame" src={cur()} title="Vista del navegador" sandbox="allow-scripts allow-same-origin allow-forms" />
+            <iframe class="browser-frame" src={pagina()} title="Vista del navegador" sandbox="allow-scripts allow-same-origin allow-forms" />
           </Show>
           <QaGlove qa={qa} scale={() => (vp?.clientWidth ?? QA_VIEWPORT.w) / QA_VIEWPORT.w} />
         </div></div>
