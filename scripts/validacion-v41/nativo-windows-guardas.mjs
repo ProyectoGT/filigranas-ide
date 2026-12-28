@@ -42,10 +42,14 @@ export function exigirBinarioAislado(exe, id) {
  * (`cli_auto_update` = 1, #305): se lee la base del perfil aislado, en solo lectura.
  * RF-28 puede sustituirla al arrancar por la copia preparada, antes de esa actualización, o conservarla
  * si la restauración falla: se comprueban las dos por separado. Una base que no se puede leer también aborta.
+ * RF-28 renombra solo el archivo principal de la copia: con WAL o journal propios, lo leído aquí no sería
+ * lo que se aplica, así que aborta. La base vigente sí se abre con su WAL, como hace la app.
  */
 export function exigirSinActualizacionDeCli(id) {
-  for (const nombre of ['filigranas.db', 'filigranas.db.restore-pending']) {
-    const base = join(process.env.APPDATA, id, nombre);
+  const preparada = join(process.env.APPDATA, id, 'filigranas.db.restore-pending');
+  if (existsSync(preparada) && ['-wal', '-shm', '-journal'].some(s => existsSync(preparada + s))) throw new Error('La copia preparada para restaurar tiene archivos auxiliares de SQLite: no consta qué valor se aplicaría.');
+  for (const base of [join(process.env.APPDATA, id, 'filigranas.db'), preparada]) {
+    const nombre = basename(base);
     if (!existsSync(base)) continue; // Sin base (perfil nuevo): apagada por defecto. Sin copia preparada: nada que aplicar.
     let valor;
     try {
@@ -75,6 +79,8 @@ export function argumento(linea, nombre) {
 /** Procesos del sistema. De la línea de órdenes de WebView2 solo se conservan el tipo y la carpeta de datos. */
 export function procesos() {
   const l = ps("Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,@{n='Creado';e={$_.CreationDate.ToFileTimeUtc()}},@{n='Linea';e={if ($_.Name -eq 'msedgewebview2.exe') { $_.CommandLine } else { $null }}} | ConvertTo-Json -Compress");
+  // Una lista vacía es una consulta fallida: tomarla por buena daría «0 huérfanos».
+  if (Array.isArray(l) && !l.length) throw new Error('La consulta de procesos no devolvió ninguno');
   return (Array.isArray(l) ? l : [l]).map(({ Linea, ...p }) => ({ ...p,
     Tipo: p.Name === 'msedgewebview2.exe' ? argumento(Linea, 'type') ?? 'browser' : null, Datos: argumento(Linea, 'user-data-dir') }));
 }
