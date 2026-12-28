@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::process::Stdio;
+use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use serde::Serialize;
@@ -61,14 +61,23 @@ pub(crate) fn run_for(name: &str, args: &[&str], limit: Duration) -> Option<(boo
 /// Como [`run_for`]; `spawned` recibe el PID del proceso en cuanto existe.
 fn run_for_spawned(name: &str, args: &[&str], limit: Duration, spawned: impl FnOnce(u32)) -> Option<(bool, String)> {
     let mut cmd = crate::cli::command(resolve(name));
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(args);
     if name == "gh" {
         cmd.env_remove("GH_DEBUG");
     }
     if let Some(path) = login_path() {
         cmd.env("PATH", path);
     }
-    let mut child = cmd.spawn().ok()?;
+    run_command(cmd, limit, spawned)
+}
+
+fn run_command(mut cmd: Command, limit: Duration, spawned: impl FnOnce(u32)) -> Option<(bool, String)> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().ok()?;
     spawned(child.id());
     // La salida se lee mientras corre: una actualización puede escribir más
     // de lo que cabe en el búfer del pipe y quedarse bloqueada.
@@ -93,9 +102,12 @@ fn run_for_spawned(name: &str, args: &[&str], limit: Duration, spawned: impl FnO
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
             _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Some((false, "no respondió a tiempo".into()));
+                let detail = if crate::cli::kill_child_tree(child) {
+                    "no respondió a tiempo"
+                } else {
+                    "no respondió a tiempo. No se pudo confirmar el cierre de todo el árbol de procesos"
+                };
+                return Some((false, detail.into()));
             }
         }
     };
@@ -496,6 +508,10 @@ pub fn tools_auto_update(app: AppHandle, state: tauri::State<AppState>, enabled:
     }
     auto_update_setting(&conn, trial(&app.config().identifier))
 }
+
+#[cfg(test)]
+#[path = "../tests/runtime_providers_h1/updater_tree.rs"]
+mod updater_tree;
 
 #[cfg(test)]
 mod tests {

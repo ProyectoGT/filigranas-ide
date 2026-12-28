@@ -1,10 +1,8 @@
 use std::collections::HashSet;
 use std::ffi::OsStr;
-use std::process::Command;
-#[cfg(unix)]
-use std::process::Stdio;
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Plazo de una actualización (descarga incluida).
 pub(crate) const UPDATE_LIMIT: Duration = Duration::from_secs(300);
@@ -353,30 +351,69 @@ pub(crate) fn updates_running() -> bool {
     updating().0.lock().map(|s| !s.is_empty()).unwrap_or(true)
 }
 
+const CHILD_CLEANUP_LIMIT: Duration = Duration::from_secs(4);
+
+fn wait_for_child(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            result => return result.ok().flatten(),
+        }
+    }
+}
+
+#[cfg(windows)]
+fn taskkill_tree(pid: u32) -> bool {
+    let Ok(mut killer) = command("taskkill")
+        .args(["/F", "/T", "/PID", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    match wait_for_child(&mut killer, CHILD_CLEANUP_LIMIT) {
+        Some(status) => status.success(),
+        None => {
+            let _ = killer.kill();
+            false
+        }
+    }
+}
+
+/// Solicita la terminación forzada del árbol de un hijo que aún no se ha recogido.
+/// En Unix el llamador debe haber creado un grupo propio para el hijo.
+pub(crate) fn kill_child_tree(mut child: Child) -> bool {
+    #[cfg(unix)]
+    let tree_signalled = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) == 0 };
+    #[cfg(windows)]
+    let tree_signalled = taskkill_tree(child.id());
+    // Intenta terminar el hijo directo incluso si falla la orden al árbol.
+    let _ = child.kill();
+    let exited = wait_for_child(&mut child, CHILD_CLEANUP_LIMIT).is_some();
+    #[cfg(unix)]
+    if !exited {
+        // Recoge al hijo si acaba más tarde, sin retener la marca mientras tanto.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+    tree_signalled && exited
+}
+
 /// Bounded graceful shutdown, followed by cleanup of our own process group (H1 / HALL-031).
 /// Solo envía señales al grupo/árbol si el proceso hijo aún no ha terminado, evitando
 /// señalizar un PID ya reciclado; en Windows usa `taskkill /F /T` para matar descendientes.
-pub(crate) fn finish_child(child: &mut std::process::Child) {
-    let end = std::time::Instant::now() + Duration::from_secs(4);
-    let mut exited = false;
-    while std::time::Instant::now() < end {
-        if child.try_wait().ok().flatten().is_some() {
-            exited = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    if !exited {
+pub(crate) fn finish_child(child: &mut Child) {
+    if wait_for_child(child, CHILD_CLEANUP_LIMIT).is_none() {
         #[cfg(unix)]
         unsafe {
             libc::kill(-(child.id() as i32), libc::SIGTERM);
         }
         #[cfg(windows)]
-        {
-            let _ = command("taskkill")
-                .args(["/F", "/T", "/PID", &child.id().to_string()])
-                .output();
-        }
+        taskkill_tree(child.id());
         if child.try_wait().ok().flatten().is_none() {
             let _ = child.kill();
         }
