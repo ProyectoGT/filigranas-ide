@@ -1,6 +1,6 @@
 # SOL — ensayo de continuidad del runtime
 
-2026-12-03. Base `f6abf6d` (`origin/main`), rama `sesion/v13-sol-runtime`, worktree `/Users/bilalwriach/repositorios/filigranas-ide-worktrees/v13-sol-runtime`. Host macOS, Node v26.13.1. Skill aplicada: `src-tauri/resources/skills/implement/SKILL.md`. Leídos especificación completa disponible (345 líneas, termina en sección 21), aceptación V1, reglas, semáforo, plan y registro previos. Los detalles de T00–T123 y secciones anunciadas 22–23 no están disponibles; no se inventan casos ni se certifican gates.
+2026-12-03. Base `f6abf6d` (`origin/main`), rama `sesion/v13-sol-runtime`, worktree `~/repositorios/filigranas-ide-worktrees/v13-sol-runtime`. Host macOS, Node v26.13.1. Skill aplicada: `src-tauri/resources/skills/implement/SKILL.md`. Leídos especificación completa disponible (345 líneas, termina en sección 21), aceptación V1, reglas, semáforo, plan y registro previos. Los detalles de T00–T123 y secciones anunciadas 22–23 no están disponibles; no se inventan casos ni se certifican gates.
 
 ## Alcance y decisión reversible
 
@@ -53,7 +53,7 @@ Logs locales de ejecución: `/tmp/filigranas-sol-runtime-tests.log`, `/tmp/filig
 
 ## Auditoría independiente C0 del coordinador
 
-Lectura de `/tmp/filigranas-v13-evidence/coordinator-c0.patch` y árbol `/Users/bilalwriach/repositorios/filigranas-ide-worktrees/workspace-v13`. No se editaron sus fuentes. Resultado: **sin defectos bloqueantes identificados en el alcance revisado**, con las limitaciones siguientes.
+Lectura de `/tmp/filigranas-v13-evidence/coordinator-c0.patch` y árbol `~/repositorios/filigranas-ide-worktrees/workspace-v13`. No se editaron sus fuentes. Resultado: **sin defectos bloqueantes identificados en el alcance revisado**, con las limitaciones siguientes.
 
 - Orden auditado en `db::open`: rechazo de versión futura antes de escribir; preflight integrity/FK; backup VACUUM INTO antes de migrar; activación WAL/FK; transacción exterior; migraciones con savepoints; integridad final; user_version; commit único. Una excepción propagada suelta Transaction y revierte los pasos. La copia privada se sincroniza y comprueba antes de seguir.
 - Repetición independiente usando el binario de test ya compilado del coordinador (sin compilar ni editar ese árbol): `src-tauri/target/debug/build/filigranas/8c179dd69a7fe38b/out/filigranas_lib-8c179dd69a7fe38b db::schema_tests:: --nocapture`: **6/6 correctos**. Cubre WAL comprometido, restauración/migración, rollback tardío, FK inválidas sin borrado, versión futura sin tocar base, savepoint fallido con transacción exterior utilizable.

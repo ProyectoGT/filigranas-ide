@@ -6,8 +6,8 @@
 - **Destino v8 evaluado:** rama integrada `origin/sesion/transformacion-h4 @ cfe5ac8` (con **Automation**, **Sandboxes**, **Browser QA**, **Coolify**, **Cloudflare** y **Studio PR #157**)
 - **Suite de pruebas:** `src-tauri/src/migracion_v8_tests.rs` (registrada bajo `#[cfg(test)]` en `src-tauri/src/lib.rs`)
 - **Evidencia de ejecución (fuera de Git):**
-  - Log real: `C:\Users\marcm\AppData\Local\Filigranas-H4-evidence\migracion-v8-real.log`
-  - Captura PNG del log real: `C:\Users\marcm\AppData\Local\Filigranas-H4-evidence\migracion-v8-ejecucion.png`
+  - Log real: `%USERPROFILE%\AppData\Local\Filigranas-H4-evidence\migracion-v8-real.log`
+  - Captura PNG del log real: `%USERPROFILE%\AppData\Local\Filigranas-H4-evidence\migracion-v8-ejecucion.png`
 
 > **Nota sobre datos:** Todas las pruebas se ejecutaron exclusivamente sobre bases sintéticas desechables en directorio temporal. **No se abrió ni copió la base real del usuario.**
 
