@@ -1,10 +1,28 @@
 import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { test } from 'node:test';
-import { build } from 'vite';
+import { build, loadConfigFromFile } from 'vite';
 import { hasChromium, page, runHarness } from './quickRun.harness.ts';
 
-async function compileStylesCss(target: 'chrome110' | 'safari16'): Promise<string> {
+async function loadViteBuildTarget(platform: 'windows' | 'macos'): Promise<string | string[]> {
+  const prev = process.env.TAURI_ENV_PLATFORM;
+  try {
+    if (platform === 'windows') process.env.TAURI_ENV_PLATFORM = 'windows';
+    else delete process.env.TAURI_ENV_PLATFORM;
+    const loaded = await loadConfigFromFile(
+      { command: 'build', mode: 'production' },
+      resolve(process.cwd(), 'vite.config.ts'),
+    );
+    const target = loaded?.config.build?.target;
+    assert.ok(target && target !== false, `vite.config.ts no definió build.target para ${platform}`);
+    return target;
+  } finally {
+    if (prev === undefined) delete process.env.TAURI_ENV_PLATFORM;
+    else process.env.TAURI_ENV_PLATFORM = prev;
+  }
+}
+
+async function compileStylesCss(target: string | string[]): Promise<string> {
   const out = await build({
     configFile: false,
     logLevel: 'silent',
@@ -26,7 +44,7 @@ async function compileStylesCss(target: 'chrome110' | 'safari16'): Promise<strin
       }
     }
   }
-  throw new Error(`No se generó CSS compilado para target=${target}`);
+  throw new Error(`No se generó CSS compilado para target=${JSON.stringify(target)}`);
 }
 
 function extractGlassRule(css: string): string {
@@ -37,34 +55,37 @@ function extractGlassRule(css: string): string {
   return css.slice(start, end + 1);
 }
 
-test('el CSS compilado de .glass conserva backdrop-filter estándar en Windows (chrome110) y macOS (safari16)', async () => {
-  const winCss = await compileStylesCss('chrome110');
+test('el CSS compilado de .glass conserva backdrop-filter estándar en los objetivos de vite.config.ts', async () => {
+  const winTarget = await loadViteBuildTarget('windows');
+  const winCss = await compileStylesCss(winTarget);
   const winGlass = extractGlassRule(winCss);
   assert.match(
     winGlass,
     /(?:^|[{;])backdrop-filter:blur\(22px\)\s*saturate\(1\.6\)/,
-    `chrome110 perdió backdrop-filter estándar en .glass: ${winGlass}`,
+    `target Windows (${JSON.stringify(winTarget)}) perdió backdrop-filter estándar en .glass: ${winGlass}`,
   );
 
-  const macCss = await compileStylesCss('safari16');
+  const macTarget = await loadViteBuildTarget('macos');
+  const macCss = await compileStylesCss(macTarget);
   const macGlass = extractGlassRule(macCss);
   assert.match(
     macGlass,
     /(?:^|[{;])-webkit-backdrop-filter:blur\(22px\)\s*saturate\(1\.6\)/,
-    `safari16 perdió -webkit-backdrop-filter en .glass: ${macGlass}`,
+    `target macOS (${JSON.stringify(macTarget)}) perdió -webkit-backdrop-filter en .glass: ${macGlass}`,
   );
   assert.match(
     macGlass,
     /(?:^|[{;])backdrop-filter:blur\(22px\)\s*saturate\(1\.6\)/,
-    `safari16 perdió backdrop-filter estándar en .glass: ${macGlass}`,
+    `target macOS (${JSON.stringify(macTarget)}) perdió backdrop-filter estándar en .glass: ${macGlass}`,
   );
 });
 
-test('Quick Run aplica backdrop-filter efectivo en Chromium con el CSS compilado para Windows (chrome110)', {
+test('Quick Run aplica backdrop-filter efectivo en Chromium con el CSS compilado para Windows', {
   skip: !hasChromium(),
   timeout: 60_000,
 }, async () => {
-  const winCss = await compileStylesCss('chrome110');
+  const winTarget = await loadViteBuildTarget('windows');
+  const winCss = await compileStylesCss(winTarget);
   const entry = `
 let cb = 0;
 (window as any).__TAURI_INTERNALS__ = {
