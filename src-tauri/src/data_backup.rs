@@ -16,6 +16,7 @@ const DB_FILE: &str = "filigranas.db";
 const PENDING: &str = "filigranas.db.restore-pending";
 const IN_PROGRESS: &str = "filigranas.db.restore-in-progress";
 const RESTORE_ERROR: &str = "filigranas.db.restore-error";
+const RAW_TEMP_PREFIX: &str = ".restore-raw-";
 const SIDECARS: [&str; 3] = ["filigranas.db-wal", "filigranas.db-shm", "filigranas.db-journal"];
 static RESTORE_COMMAND: Mutex<()> = Mutex::new(());
 
@@ -199,7 +200,7 @@ fn preserve_previous(dir: &Path) -> CmdResult<Previous> {
     if !path.try_exists().map_err(err)? { return Ok(Previous::Absent); }
     // SQLite puede rehacer el SHM o recuperar un journal al abrir. Guardamos los
     // archivos originales primero; este temporal solo se publica si hay corrupción.
-    let staging = dir.join(format!(".restore-raw-{}", uuid::Uuid::new_v4()));
+    let staging = dir.join(format!("{RAW_TEMP_PREFIX}{}", uuid::Uuid::new_v4()));
     fs::create_dir(&staging).map_err(err)?;
     let snapshot = (|| {
         copy_private(&path, &staging.join(DB_FILE)).map_err(err)?;
@@ -243,6 +244,77 @@ fn sync_directory(path: &Path) -> io::Result<()> {
     fs::File::open(path)?.sync_all()?;
     #[cfg(not(unix))]
     let _ = path;
+    Ok(())
+}
+
+fn is_link(metadata: &fs::Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        metadata.file_type().is_symlink()
+    }
+}
+
+fn clean_raw_temp(path: &Path) -> io::Result<()> {
+    let mut files = Vec::new();
+    for entry in fs::read_dir(path)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let metadata = fs::symlink_metadata(entry.path())?;
+        if !metadata.is_file() || is_link(&metadata)
+            || !std::iter::once(DB_FILE).chain(SIDECARS).any(|known| name == known)
+        {
+            return Ok(());
+        }
+        files.push(entry.path());
+    }
+    for file in files { fs::remove_file(file)?; }
+    fs::remove_dir(path)
+}
+
+fn clean_restore_temps(dir: &Path) -> io::Result<()> {
+    let marker = fs::symlink_metadata(dir.join(IN_PROGRESS));
+    if !matches!(marker, Err(e) if e.kind() == io::ErrorKind::NotFound) {
+        return Ok(());
+    }
+    let live = match fs::symlink_metadata(dir.join(DB_FILE)) {
+        Ok(metadata) => metadata,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if !live.is_file() || is_link(&live) {
+        return Ok(());
+    }
+    let pending_prefix = format!("{PENDING}.");
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let exact = |prefix| name.strip_prefix(prefix)
+            .is_some_and(|id| id.len() == 36 && uuid::Uuid::parse_str(id).is_ok());
+        let raw = exact(RAW_TEMP_PREFIX);
+        if !raw && !exact(pending_prefix.as_str()) { continue; }
+        let path = entry.path();
+        let result = (|| {
+            let metadata = fs::symlink_metadata(&path)?;
+            if is_link(&metadata) { return Ok(()); }
+            if raw && metadata.is_dir() {
+                clean_raw_temp(&path)
+            } else if !raw && metadata.is_file() {
+                fs::remove_file(&path)
+            } else {
+                Ok(())
+            }
+        })();
+        if let Err(e) = result {
+            crate::diag::warn("datos.restore", "no se pudo retirar un temporal", serde_json::json!({ "file": name, "error": e.to_string() }));
+        }
+    }
     Ok(())
 }
 
@@ -360,6 +432,9 @@ impl From<String> for RestoreFailure {
 fn apply_pending(dir: &Path) -> Result<Connection, RestoreFailure> {
     let pending = dir.join(PENDING);
     validate_source(&pending)?;
+    if let Err(e) = clean_restore_temps(dir) {
+        crate::diag::warn("datos.restore", "no se pudieron revisar los temporales", serde_json::json!({ "error": e.to_string() }));
+    }
     let db_path = dir.join(DB_FILE);
     let tmp = dir.join(format!("{PENDING}.{}", uuid::Uuid::new_v4()));
     let result = (|| {
@@ -402,6 +477,9 @@ fn apply_pending(dir: &Path) -> Result<Connection, RestoreFailure> {
 
 /// Solo se intenta una vez por programación. Tras un fallo se puede cancelar o elegir otra copia.
 pub(crate) fn open_profile(dir: &Path) -> CmdResult<Connection> {
+    // El setup ya ha tomado el cerrojo del perfil. Este mutex también excluye
+    // los comandos que crean un temporal de programación o cancelan el pendiente.
+    let _lock = RESTORE_COMMAND.lock().map_err(err)?;
     let failure = if let Some(previous) = read_in_progress(dir)? {
         rollback(dir, &previous).map_err(|e| format!("No se pudo revertir la restauración interrumpida: {e}"))?;
         Some(RestoreFailure {
@@ -739,6 +817,89 @@ mod tests {
             assert!(status_in(&dir).unwrap().error.unwrap().contains("interrumpió"));
             fs::remove_dir_all(dir).unwrap();
         }
+    }
+
+    #[test]
+    fn cleanup_removes_only_exact_temporaries_with_expected_contents() {
+        let dir = perfil();
+        let id = uuid::Uuid::new_v4();
+        let raw = dir.join(format!("{RAW_TEMP_PREFIX}{id}"));
+        let pending_tmp = dir.join(format!("{PENDING}.{id}"));
+        let unexpected = dir.join(format!("{RAW_TEMP_PREFIX}{}", uuid::Uuid::new_v4()));
+        for folder in [&raw, &unexpected] { fs::create_dir(folder).unwrap(); }
+        fs::write(raw.join(DB_FILE), b"base temporal").unwrap();
+        fs::write(raw.join(SIDECARS[0]), b"wal temporal").unwrap();
+        fs::write(&pending_tmp, b"pendiente temporal").unwrap();
+        fs::write(unexpected.join(DB_FILE), b"base temporal").unwrap();
+        fs::write(unexpected.join("ajeno"), b"ajeno").unwrap();
+        let backups = [
+            format!("filigranas.db.pre-restore-{id}.sqlite3"),
+            format!("filigranas.db.manual-{id}.sqlite3"),
+            format!("filigranas.db.pre-v8-{id}.sqlite3"),
+            format!("{PENDING}.{id}.tmp"),
+            format!("{RAW_TEMP_PREFIX}no-es-uuid"),
+            PENDING.into(),
+            RESTORE_ERROR.into(),
+        ];
+        for name in backups.iter().map(String::as_str).chain(SIDECARS) {
+            fs::write(dir.join(name), b"conservar").unwrap();
+        }
+        let damaged = dir.join(format!("pre-restore-danada-{id}"));
+        fs::create_dir(&damaged).unwrap();
+        fs::write(damaged.join(DB_FILE), b"conservar").unwrap();
+        let live = fs::read(dir.join(DB_FILE)).unwrap();
+        #[cfg(unix)]
+        {
+            let link = dir.join(format!("{RAW_TEMP_PREFIX}{}", uuid::Uuid::new_v4()));
+            std::os::unix::fs::symlink(&damaged, &link).unwrap();
+            clean_restore_temps(&dir).unwrap();
+            assert!(fs::symlink_metadata(link).unwrap().file_type().is_symlink());
+        }
+        clean_restore_temps(&dir).unwrap();
+        assert!(!pending_tmp.exists());
+        assert!(!raw.exists());
+        assert_eq!(fs::read(unexpected.join(DB_FILE)).unwrap(), b"base temporal");
+        assert_eq!(fs::read(unexpected.join("ajeno")).unwrap(), b"ajeno");
+        assert_eq!(fs::read(damaged.join(DB_FILE)).unwrap(), b"conservar");
+        assert_eq!(fs::read(dir.join(DB_FILE)).unwrap(), live);
+        for name in backups.iter().map(String::as_str).chain(SIDECARS) {
+            assert_eq!(fs::read(dir.join(name)).unwrap(), b"conservar");
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cleanup_keeps_temporaries_with_a_legacy_marker_or_without_a_live_database() {
+        let dir = perfil();
+        let raw = dir.join(format!("{RAW_TEMP_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&raw).unwrap();
+        fs::write(raw.join(DB_FILE), b"copia interrumpida").unwrap();
+        let marker = serde_json::to_vec(&Previous::Raw(raw.clone())).unwrap();
+        fs::write(dir.join(IN_PROGRESS), &marker).unwrap();
+        clean_restore_temps(&dir).unwrap();
+        assert!(raw.exists());
+        assert_eq!(fs::read(dir.join(IN_PROGRESS)).unwrap(), marker);
+        fs::remove_file(dir.join(IN_PROGRESS)).unwrap();
+        fs::remove_file(dir.join(DB_FILE)).unwrap();
+        clean_restore_temps(&dir).unwrap();
+        assert!(raw.exists());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_temporary_does_not_prevent_applying_a_restore() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = perfil();
+        schedule_in(&dir, &dir.join(DB_FILE)).unwrap();
+        db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "vigente").unwrap();
+        let path = dir.join(format!("{PENDING}.{}", uuid::Uuid::new_v4()));
+        let locked = fs::OpenOptions::new().write(true).create_new(true).share_mode(0).open(&path).unwrap();
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("original"));
+        drop(locked);
+        assert!(path.exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
