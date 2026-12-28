@@ -349,8 +349,10 @@ export function Brain(p: { app: App }) {
           <button aria-disabled={bloqueado() || undefined} onClick={() => { const r = stage.getBoundingClientRect(); const w = toWorld(r.left + r.width / 2 + 40, r.top + r.height / 2 + 40); addCard(w.x, w.y, 'question'); }}>Pregunta</button>
           <button aria-disabled={bloqueado() || undefined} onClick={() => { if (!editable()) return; const r = stage.getBoundingClientRect(); const w = toWorld(r.left + 80, r.top + 80); a.setW('canvas', pid(), 'groups', l => [...l, { id: 'g' + Date.now(), label: 'Grupo', x: w.x, y: w.y, w: 420, h: 300 }]); }}>Grupo</button>
           <span class="sep" />
-          <button onClick={ask} disabled={thinking()} hidden={a.real}><Icon name="sparkle" size={13} />{thinking() ? 'Steve piensa…' : 'Pedir a un agente'}</button>
-          <span class="sep" />
+          <Show when={!a.real}>
+            <button onClick={ask} disabled={thinking()}><Icon name="sparkle" size={13} />{thinking() ? 'Steve piensa…' : 'Pedir a un agente'}</button>
+            <span class="sep" />
+          </Show>
           <button onClick={() => zoom(1 / 1.2)} aria-label="Alejar">−</button>
           <span class="zoomv">{Math.round(view().k * 100)} %</span>
           <button onClick={() => zoom(1.2)} aria-label="Acercar">+</button>

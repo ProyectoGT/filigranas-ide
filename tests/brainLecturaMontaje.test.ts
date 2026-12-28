@@ -36,8 +36,8 @@ const ok = (cond: unknown, msg: string) => { if (!cond) fallos.push(msg); };
 
 (async () => {
   try {
-    const [{ render }, { appActions }, { RealBackend }, { createApp }, { Brain }] = await Promise.all([
-      import('solid-js/web'), import('/src/app/store.ts'), import('/src/next3/data/real.ts'), import('/src/next3/store.ts'), import('/src/next3/views/Brain.tsx'),
+    const [{ render }, { appActions }, { RealBackend }, { createApp }, { Brain }, { DemoBackend }] = await Promise.all([
+      import('solid-js/web'), import('/src/app/store.ts'), import('/src/next3/data/real.ts'), import('/src/next3/store.ts'), import('/src/next3/views/Brain.tsx'), import('/src/next3/data/backend.ts'),
     ]);
     const app = createApp(new RealBackend());
     await app.boot();
@@ -129,12 +129,25 @@ const ok = (cond: unknown, msg: string) => { if (!cond) fallos.push(msg); };
       const g = app.w.canvas.B.groups.length; boton('Grupo')!.click(); await wait(850);
       ok(JSON.parse(disk.B).groups.length === g + 1, 'y se puede editar');
     });
+    // «Pedir a un agente» es una demostración: con datos reales no existe, tampoco para el teclado (#351).
+    const barra = (r: Element) => ({ pedir: [...r.querySelectorAll('button')].find(b => b.textContent?.trim() === 'Pedir a un agente'), separadores: r.querySelectorAll('.cv-tools .sep').length });
+    ok(!barra(root).pedir, 'con datos reales no hay «Pedir a un agente»');
+    ok(barra(root).separadores === 1, 'ni un separador sobrante');
+    await caso('demostración', async () => {
+      const demo = createApp(new DemoBackend()); await demo.boot();
+      const otra = document.createElement('div'); document.body.append(otra);
+      render(() => <Brain app={demo} />, otra);
+      const propuestas = () => demo.w.canvas[demo.projectId()].cards.filter(c => c.proposed).length, n = propuestas();
+      ok(barra(otra).separadores === 2, 'la demostración conserva su barra');
+      barra(otra).pedir!.click();
+      await hasta(() => propuestas() === n + 1, 'la demostración sigue proponiendo');
+    });
     await (window as any).__brainReport(fallos.length ? 'FAIL: ' + fallos.join(' | ') : 'PASS');
   } catch (err: any) { await (window as any).__brainReport('FAIL: ' + (err?.stack || String(err))); }
 })();
 `;
 
-test('Brain en Chromium real: no se edita un lienzo sin leer; lectura lenta, fallida, reintento y cambio de proyecto (#337)',
+test('Brain en Chromium real: no se edita un lienzo sin leer; lectura lenta, fallida, reintento y cambio de proyecto (#337, #351)',
   { skip: !hasChromium(), timeout: 90_000 }, async () => {
     const result = await runBrainMountHarness({ entrySource: HARNESS_TSX, reportTimeoutMs: 45_000 });
     assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));
