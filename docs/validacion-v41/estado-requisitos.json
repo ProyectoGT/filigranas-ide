@@ -5,7 +5,7 @@
   "generated_at": "2026-12-13T03:38:53Z",
   "base": {
     "repository": "ProyectoGT/filigranas-ide",
-    "remote": "https://github.com/BilalGates/filigranas-ide.git",
+    "remote": "https://github.com/ProyectoGT/filigranas-ide.git",
     "branch": "main",
     "sha": "c7d4b422221cf2a0e1cef65eb36e26d0917b0dea",
     "merge_pr": 220,
@@ -13,8 +13,8 @@
     "previous_sha": "8026266a245525735a9291bdc6c6935be668f342"
   },
   "contract": {
-    "requirements": "/Users/bilalwriach/Desktop/FILIGRANAS_REQUISITOS_FASE_FINAL_v4.1.md",
-    "mockup": "/Users/bilalwriach/Desktop/Filigranas-v4-mockup.html"
+    "requirements": "FILIGRANAS_REQUISITOS_FASE_FINAL_v4.1.md",
+    "mockup": "Filigranas-v4-mockup.html"
   },
   "model": {
     "provider": "opencode",
