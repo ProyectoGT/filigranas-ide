@@ -116,6 +116,8 @@ function arbol(raiz, lista = procesos()) {
 function contadores(pids) {
   const filtro = pids.map(p => `IDProcess=${p}`).join(' or ');
   const filas = arr(ps(`Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "${filtro}" | Select-Object IDProcess,Name,WorkingSet,WorkingSetPrivate,PrivateBytes,PercentProcessorTime,Timestamp_Sys100NS | ConvertTo-Json -Compress`));
+  // `pids[0]` es la app. Un PID que ya no existe no da error, solo falta: sin la app, 0 MB y 0 % pasarían por medida.
+  if (!filas.some(f => f.IDProcess === pids[0])) throw new Error('Sin contadores de la app: terminó o falló la consulta');
   return filas.map(f => ({ pid: f.IDProcess, nombre: f.Name, ws: Number(f.WorkingSet), wsPrivado: Number(f.WorkingSetPrivate), privados: Number(f.PrivateBytes), cpu100ns: Number(f.PercentProcessorTime), ts: Number(f.Timestamp_Sys100NS) }));
 }
 /** Categoría de un proceso del árbol para separar el consumo propio del ajeno. */
@@ -277,6 +279,7 @@ async function lanzar() {
 }
 async function cerrar(app) {
   const antes = arbol(app.hijo.pid);
+  if (!antes.length) throw new Error('La app terminó antes de pedirle el cierre'); // Sin árbol, «0 huérfanos» no probaría nada.
   app.cdp.cerrar();
   const t0 = performance.now();
   spawnSync('taskkill', ['/PID', String(app.hijo.pid)], { encoding: 'utf8' }); // WM_CLOSE, sin /F
@@ -529,16 +532,19 @@ try {
     // 6. Estabilidad prolongada opcional.
     // Termina por tiempo transcurrido, no por número de muestras (~1 por minuto). Un hueco largo sin
     // muestras válidas (suspensión, bloqueo o fallos), también al principio o al final, invalida la prueba:
-    // el reloj avanza sin que la app se observe.
+    // el reloj avanza sin que la app se observe. Solo cuentan los intentos que terminan dentro de la ventana:
+    // uno tardío queda en el registro, sin validar ni invalidar.
     if (SOAK_MIN > 0) {
       const inicio = Date.now(), fin = inicio + SOAK_MIN * 60000;
       const registro = `${SALIDA}.${new Date(inicio).toISOString().replace(/[:.]/g, '-')}.soak.jsonl`; // uno por pasada
-      const s = resultado.soakResumen = { inicio: new Date(inicio).toISOString(), minutosPedidos: SOAK_MIN, minutosObservados: 0, muestras: 0, fallidas: 0, huecos: [], completa: false };
+      const s = resultado.soakResumen = { inicio: new Date(inicio).toISOString(), minutosPedidos: SOAK_MIN, minutosObservados: 0, muestras: 0, fallidas: 0, tardias: 0, huecos: [], completa: false };
       log('soak', `inicio: ${SOAK_MIN} min`);
       let valida = inicio, observadoMs = 0, seguidas = 0; // `valida`: última muestra válida
       const exigirVivos = () => {
-        if (app.hijo.exitCode !== null) throw new Error(`La app se cerró durante la prueba prolongada (código ${app.hijo.exitCode})`);
-        if (despierto.exitCode !== null) throw new Error('Terminó el proceso que impide la suspensión');
+        // Un proceso terminado por señal tiene `exitCode` nulo y `signalCode` definido.
+        const estado = h => h.exitCode ?? h.signalCode;
+        if (estado(app.hijo) !== null) throw new Error(`La app se cerró durante la prueba prolongada (${estado(app.hijo)})`);
+        if (estado(despierto) !== null) throw new Error('Terminó el proceso que impide la suspensión');
       };
       const hueco = hasta => {
         if (hasta - valida <= 180000) return false;
@@ -547,28 +553,32 @@ try {
       };
       while (Date.now() < fin) {
         exigirVivos();
-        let muestra;
+        let muestra, fallo = false;
         try {
           await c.tecla('k', 'KeyK', 75, CTRL); await sleep(200); await cerrarPaleta(c);
-          const u = await cpu(app.hijo.pid, Math.min(55000, Math.max(5000, fin - Date.now())));
+          const u = await cpu(app.hijo.pid, Math.min(55000, Math.max(5000, fin - Date.now() - 30000))); // 30 s para acabar la última dentro
           const mem = await resumenMemoria(app.hijo.pid, c);
-          muestra = { ...mem, procesos: arbol(app.hijo.pid).length, cpuMaquina: u.porcentajeMaquina }; seguidas = 0; s.muestras++;
+          if (mem.nodosDom === undefined) throw new Error('El WebView2 no respondió');
+          muestra = { ...mem, procesos: arbol(app.hijo.pid).length, cpuMaquina: u.porcentajeMaquina };
         } catch (e) {
           // Un fallo suelto de medida no tira ocho horas de prueba; cinco seguidos, sí.
-          muestra = { error: String(e.message ?? e) }; s.fallidas++; seguidas++;
+          muestra = { error: String(e.message ?? e) }; fallo = true;
         }
-        const ahora = Date.now();
-        muestra = { fecha: new Date(ahora).toISOString(), minuto: r1((ahora - inicio) / 60000), ...muestra };
-        if (!seguidas) {
+        const ahora = Date.now(), tardia = ahora > fin;
+        muestra = { fecha: new Date(ahora).toISOString(), minuto: r1((ahora - inicio) / 60000), ...(tardia && { tardia }), ...muestra };
+        if (tardia) s.tardias++;
+        else if (fallo) { s.fallidas++; seguidas++; }
+        else {
+          s.muestras++; seguidas = 0;
           if (!hueco(ahora)) observadoMs += ahora - valida;
           valida = ahora; s.minutosObservados = r1(observadoMs / 60000);
         }
         resultado.soak.push(muestra); appendFileSync(registro, JSON.stringify(muestra) + '\n');
         if (resultado.soak.length % 10 === 0) { log('soak', JSON.stringify(muestra)); guardar(); }
         if (seguidas >= 5) throw new Error(`Cinco muestras seguidas fallidas: ${muestra.error}`);
-        if (seguidas) await sleep(5000);
+        if (fallo) await sleep(5000);
       }
-      hueco(Date.now()); // Tramo final, si las últimas muestras fallaron.
+      hueco(fin); // Tramo final de la ventana.
       await sleep(100); // Deja que Node procese una salida ocurrida durante las consultas síncronas.
       exigirVivos();
       s.completa = s.muestras > 0 && s.huecos.length === 0;
