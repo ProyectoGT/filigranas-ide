@@ -8,15 +8,16 @@
  *   node scripts/validacion-v41/nativo-windows-suelo-webview2.mjs --exe <filigranas.exe> \
  *     --identificador com.filigranas.ide.validacion --salida <resultado.json> [--reposo 60]
  *
- * Las mismas salvaguardas que el arnés: rechaza el identificador de producción, exige que el
- * binario lo contenga y que el WebView2 use la carpeta del perfil aislado antes de evaluar nada,
- * y aborta si la actualización automática de CLI está activa (detecta; la prevención es #305).
+ * Las mismas salvaguardas que el arnés (`nativo-windows-guardas.mjs`), comprobadas antes de
+ * arrancar la app: identificador aislado compilado en el binario y actualización automática de
+ * CLI sin activar. Después, que el WebView2 use la carpeta del perfil aislado.
  * `--salida` es obligatoria para no sobrescribir por descuido el resultado publicado.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
+import { exigirBinarioAislado, exigirSinActualizacionDeCli, exigirWebviewAislado, procesos, ps as consulta } from './nativo-windows-guardas.mjs';
 
 const arg = (k, d) => { const i = process.argv.indexOf(`--${k}`); return i > 0 ? process.argv[i + 1] : d; };
 const EXE = resolve(arg('exe', '')); const ID = arg('identificador', '');
@@ -24,17 +25,17 @@ const REPOSO = Number(arg('reposo', 60)) * 1000;
 if (!arg('salida')) throw new Error('Falta --salida <resultado.json>');
 const SALIDA = resolve(arg('salida'));
 const PUERTO = 9351;
-if (ID === 'com.filigranas.ide' || !ID.includes('validacion')) throw new Error(`Identificador no aislado: ${ID}`);
+exigirBinarioAislado(EXE, ID);
+exigirSinActualizacionDeCli(ID);
 const binario = readFileSync(EXE);
-if (!binario.includes(Buffer.from(ID))) throw new Error(`El binario no se compiló con el identificador ${ID}`);
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const MB = b => Math.round(b / 104857.6) / 10;
-const ps = s => { const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', s], { encoding: 'utf8', maxBuffer: 64 << 20 }); if (r.status) throw new Error(r.stderr); const o = r.stdout.trim(); const v = o ? JSON.parse(o) : []; return Array.isArray(v) ? v : [v]; };
+const ps = s => { const v = consulta(s); return Array.isArray(v) ? v : [v]; };
 const PROVEEDORES = /^(codex|claude|opencode|agy|antigravity|gemini)/i;
 
 function arbol(raiz) {
-  const l = ps("Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,@{n='Creado';e={$_.CreationDate.ToFileTimeUtc()}},@{n='Tipo';e={if ($_.CommandLine -match '--type=(\\S+)') { $Matches[1] } elseif ($_.Name -eq 'msedgewebview2.exe') { 'browser' } else { $null }}},@{n='Datos';e={if ($_.CommandLine -match '--user-data-dir=(\\S+)') { $Matches[1] } else { $null }}} | ConvertTo-Json -Compress");
+  const l = procesos();
   const out = [l.find(p => p.ProcessId === raiz)].filter(Boolean);
   // Un PID reutilizado por un proceso anterior a su «padre» no es hijo suyo.
   for (let i = 0; i < out.length; i++) for (const p of l) if (p.ParentProcessId === out[i].ProcessId && p.Creado >= out[i].Creado && !out.includes(p)) out.push(p);
@@ -70,19 +71,20 @@ const fases = [];
 try {
   let page; for (let i = 0; i < 1500 && !page; i++) { try { page = (await (await fetch(`http://127.0.0.1:${PUERTO}/json/list`)).json()).find(t => t.type === 'page'); } catch { /* aún no */ } if (!page) await sleep(20); }
   if (!page) throw new Error('El WebView2 no expuso CDP en 30 s');
-  const datos = [...new Set(arbol(h.pid).filter(p => p.Datos).map(p => p.Datos))];
-  if (!datos.length || datos.some(d => !d.includes(ID))) throw new Error(`El WebView2 no usa el perfil aislado: ${datos.join(', ')}`);
+  exigirWebviewAislado(arbol(h.pid), ID);
   const ws = new WebSocket(page.webSocketDebuggerUrl); await conTiempo(new Promise(r => ws.onopen = r), 10000, 'conexión CDP');
   let id = 0;
   const send = (method, params = {}) => conTiempo(new Promise(r => { const n = ++id; ws.addEventListener('message', function f(e) { const m = JSON.parse(e.data); if (m.id === n) { ws.removeEventListener('message', f); r(m.result); } }); ws.send(JSON.stringify({ id: n, method, params })); }), 15000, method);
-  const ev = async e => (await send('Runtime.evaluate', { expression: e, returnByValue: true })).result?.value;
+  const ev = async e => (await send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true })).result?.value;
   for (let i = 0; i < 1500 && !(await ev("!!document.querySelector('.desk')")); i++) await sleep(20);
-  if (await ev("window.__TAURI_INTERNALS__.invoke('tools_auto_update', {})")) throw new Error('El perfil aislado tiene activa la actualización automática de CLI');
+  // Un rechazo o una respuesta ausente no es `false`: también aborta.
+  if (await ev("window.__TAURI_INTERNALS__.invoke('tools_auto_update', {})") !== false) throw new Error('No consta que la actualización automática de CLI esté apagada en el perfil aislado');
   await sleep(REPOSO);
   const heap = await send('Runtime.getHeapUsage');
   fases.push({ fase: 'app en reposo', heapJsMB: MB(heap.usedSize), nodosDom: await ev('document.getElementsByTagName("*").length'), ...memoria(h.pid) });
   console.log(JSON.stringify(fases.at(-1)));
   await send('Page.navigate', { url: 'about:blank' });
+  if (await ev('location.href') !== 'about:blank') throw new Error('La ventana no llegó a about:blank');
   await sleep(REPOSO);
   fases.push({ fase: 'about:blank en reposo', ...memoria(h.pid) });
   console.log(JSON.stringify(fases.at(-1)));

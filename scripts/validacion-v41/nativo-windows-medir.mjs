@@ -20,8 +20,8 @@
  *      arranque se espera a que el puerto CDP quede libre.
  *   0. Cierre temprano (#301): `--cierres-tempranos N` (2 por defecto) cierra
  *      con WM_CLOSE a los 4 s del arranque, con los sondeos aún en curso.
- *   6. `--soak-min N`: además, N minutos con interacción ligera periódica y
- *      muestras de RAM/CPU por minuto (estabilidad prolongada).
+ *   6. `--soak-min N`: además, N minutos de reloj con interacción ligera periódica
+ *      y una muestra de RAM/CPU por minuto, con fecha, en un JSONL por pasada.
  *   7. Recorridos funcionales en la ventana nativa: Quick Run (RF-15: propuesta,
  *      guardar, iniciar, puerto que responde, detener), Contenedores con el
  *      Docker del sistema (RF-21), Ajustes › Datos (RF-28: crear copia,
@@ -34,23 +34,22 @@
  * Los clics esperan a que terminen las transiciones finitas (las hojas se abren
  * en 320 ms) y los que cambian de vista se comprueban por su efecto.
  *
- * Seguridad del perfil: exige un identificador distinto del de producción
- * (`com.filigranas.ide`) que contenga «validacion», que el binario se haya
- * compilado con él y que el `--user-data-dir` de WebView2 esté bajo él antes de
- * cualquier IPC. Si la actualización automática de CLI está activa, aborta: esto
- * detecta, no previene; lo que impide actualizar las CLI reales es #305 (un
- * perfil de ensayo no las actualiza). No lee ni toca el perfil del usuario, no
- * instala nada y no borra nada: el perfil aislado y el repositorio temporal se
- * quedan para inspección (los borra el usuario).
+ * Seguridad del perfil (`nativo-windows-guardas.mjs`): exige un identificador
+ * distinto del de producción que contenga «validacion» y que el binario se haya
+ * compilado con él. Antes de cada arranque comprueba en la base del perfil aislado
+ * que la actualización automática de CLI no está activada (#305), y antes de
+ * cualquier IPC, que la carpeta de datos de WebView2 cuelga de ese perfil. No lee
+ * ni toca el perfil del usuario, no instala nada y no borra nada: el perfil
+ * aislado y el repositorio temporal se quedan para inspección (los borra el usuario).
  *
- * `--trabajo` debe quedar fuera de %USERPROFILE% (incluido %TEMP%): las
- * capturas muestran rutas del repositorio de prueba y no se anonimizan.
+ * `--trabajo` debe ser una carpeta nueva fuera de %USERPROFILE% (incluido
+ * %TEMP%): las capturas muestran rutas del repositorio de prueba y no se anonimizan.
  *
  * Uso (Node 26, Windows):
  *   node scripts/validacion-v41/nativo-windows-medir.mjs \
  *     --exe src-tauri/target/release/filigranas.exe \
  *     --identificador com.filigranas.ide.validacion \
- *     --trabajo <carpeta fuera del perfil de usuario> [--arranques 5] [--reposo 60] [--soak-min 0]
+ *     --trabajo <carpeta nueva fuera del perfil de usuario> [--arranques 5] [--reposo 60] [--soak-min 0]
  *     [--salida docs/validacion-v41/nativo-windows-resultado.json]
  */
 import { spawn, spawnSync } from 'node:child_process';
@@ -58,6 +57,7 @@ import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { cpus, totalmem, release, version as osVersion } from 'node:os';
 import { join, resolve } from 'node:path';
+import { exigirBinarioAislado, exigirSinActualizacionDeCli, exigirTrabajoNuevo, exigirWebviewAislado, procesos, ps } from './nativo-windows-guardas.mjs';
 
 const arg = (name, def) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : def; };
 const EXE = resolve(arg('exe', 'src-tauri/target/release/filigranas.exe'));
@@ -70,25 +70,22 @@ const SALIDA = resolve(arg('salida', 'docs/validacion-v41/nativo-windows-resulta
 const PUERTO = Number(arg('puerto', '9339'));
 const CIERRES_TEMPRANOS = Number(arg('cierres-tempranos', '2'));
 
-if (process.platform !== 'win32') throw new Error('Este arnés es solo para Windows.');
-if (ID === 'com.filigranas.ide' || !ID.includes('validacion')) throw new Error(`Identificador no aislado: ${ID}`);
-if (!existsSync(EXE)) throw new Error(`No existe el binario ${EXE}`);
-// El perfil lo decide el identificador compilado en el binario, no este argumento: un binario
-// de producción no contiene la cadena del identificador aislado.
-if (!readFileSync(EXE).includes(Buffer.from(ID))) throw new Error(`El binario no se compiló con el identificador ${ID}: podría abrir el perfil real`);
-if (!arg('trabajo')) throw new Error('Falta --trabajo <carpeta fuera del perfil de usuario>');
-// Las capturas muestran la ruta del repositorio de prueba: fuera del perfil, no revelan el usuario.
-if (process.env.USERPROFILE && TRABAJO.toLowerCase().startsWith(resolve(process.env.USERPROFILE).toLowerCase())) {
-  throw new Error('--trabajo no puede estar dentro de %USERPROFILE% (las capturas mostrarían la ruta del usuario)');
-}
+exigirBinarioAislado(EXE, ID);
+exigirTrabajoNuevo(arg('trabajo') && TRABAJO);
+exigirSinActualizacionDeCli(ID);
 mkdirSync(TRABAJO, { recursive: true });
 
 // Mientras dura la batería, un PowerShell hijo pide al sistema que no se suspenda (SetThreadExecutionState
 // con ES_CONTINUOUS | ES_SYSTEM_REQUIRED): no cambia la configuración de energía y deja de valer al
 // terminar ese proceso. No impide la suspensión al cerrar la tapa. Una pasada se rompió por suspenderse.
 const despierto = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command',
-  `Add-Type -Name E -Namespace W -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; [W.E]::SetThreadExecutionState([uint32]2147483649) | Out-Null; Start-Sleep -Seconds ${SOAK_MIN * 60 + 7200}`], { stdio: 'ignore' });
+  `Add-Type -Name E -Namespace W -MemberDefinition '[DllImport("kernel32.dll")] public static extern uint SetThreadExecutionState(uint f);'; if ([W.E]::SetThreadExecutionState([uint32]2147483649) -eq 0) { exit 1 }; [Console]::Out.WriteLine('despierto'); Start-Sleep -Seconds ${SOAK_MIN * 60 + 7200}`], { stdio: ['ignore', 'pipe', 'ignore'] });
 process.on('exit', () => { spawnSync('taskkill', ['/PID', String(despierto.pid), '/T', '/F']); });
+await new Promise((ok, ko) => {
+  despierto.stdout.once('data', ok); despierto.once('error', ko);
+  despierto.once('exit', () => ko(new Error('El sistema no aceptó la petición de no suspenderse')));
+  setTimeout(() => ko(new Error('Sin respuesta a la petición de no suspenderse')), 60000).unref();
+});
 
 const PERFIL_ROAMING = join(process.env.APPDATA, ID);
 const PERFIL_LOCAL = join(process.env.LOCALAPPDATA, ID);
@@ -100,16 +97,7 @@ const mediana = xs => { if (!xs.length) return null; const s = [...xs].sort((a, 
 const MB = b => r1(b / 1048576);
 
 // ---------- Procesos (PowerShell + CIM) ----------
-function ps(script) {
-  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', maxBuffer: 64 << 20 });
-  if (r.status !== 0) throw new Error(`PowerShell: ${r.stderr}`);
-  return r.stdout.trim() ? JSON.parse(r.stdout) : [];
-}
 const arr = x => Array.isArray(x) ? x : x ? [x] : [];
-function procesos() {
-  // Tipo de proceso de WebView2 (`--type=gpu-process`, `renderer`…) y carpeta de datos, sacados de la línea de órdenes.
-  return arr(ps("Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,@{n='Creado';e={$_.CreationDate.ToFileTimeUtc()}},@{n='Tipo';e={if ($_.CommandLine -match '--type=(\\S+)') { $Matches[1] } elseif ($_.Name -eq 'msedgewebview2.exe') { 'browser' } else { $null }}},@{n='Datos';e={if ($_.CommandLine -match '--user-data-dir=(\\S+)') { $Matches[1] } else { $null }}} | ConvertTo-Json -Compress"));
-}
 function arbol(raiz, lista = procesos()) {
   const hijos = new Map();
   for (const p of lista) { if (!hijos.has(p.ParentProcessId)) hijos.set(p.ParentProcessId, []); hijos.get(p.ParentProcessId).push(p); }
@@ -261,6 +249,7 @@ async function puertoCdpLibre(limiteMs = 30000) {
 }
 async function lanzar() {
   if (!(await puertoCdpLibre())) throw new Error(`El puerto CDP ${PUERTO} sigue ocupado por otra instancia`);
+  exigirSinActualizacionDeCli(ID);
   const t0 = performance.now();
   const hijo = spawn(EXE, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PUERTO}` }, stdio: 'ignore', detached: false });
   const salida = new Promise(r => hijo.once('exit', (code, signal) => r({ code, signal })));
@@ -274,15 +263,11 @@ async function lanzar() {
     return { fcp: p['first-contentful-paint'] ?? null, lcp: lcp ? Math.round(lcp.startTime) : null, domContentLoaded: nav ? Math.round(nav.domContentLoadedEventEnd) : null, desdeOrigen: Math.round(performance.now()) }; })()`);
   const deskEnPaginaMs = await cdp.eval("Math.round(performance.now())");
   // Tras medir (solo se ha leído el DOM) y antes de cualquier IPC del arnés: el WebView2 debe usar la carpeta del perfil aislado.
-  const datosWv = [...new Set(arbol(hijo.pid).filter(p => p.Datos).map(p => p.Datos))];
-  if (!datosWv.length || datosWv.some(d => !d.includes(ID))) {
-    cdp.cerrar(); spawnSync('taskkill', ['/PID', String(hijo.pid), '/T', '/F']);
-    throw new Error(`El WebView2 no usa el perfil aislado: ${datosWv.join(', ') || 'sin --user-data-dir'}`);
-  }
-  // Las pruebas aisladas no deben actualizar las CLI reales del equipo (#305).
-  if (await cdp.eval("window.__TAURI_INTERNALS__.invoke('tools_auto_update', {})")) {
+  try { exigirWebviewAislado(arbol(hijo.pid), ID); } catch (e) { cdp.cerrar(); spawnSync('taskkill', ['/PID', String(hijo.pid), '/T', '/F']); throw e; }
+  // Las pruebas aisladas no deben actualizar las CLI reales del equipo (#305). Segunda comprobación, con la app ya abierta.
+  if (await cdp.eval("window.__TAURI_INTERNALS__.invoke('tools_auto_update', {})").catch(() => null) !== false) {
     cdp.cerrar(); spawnSync('taskkill', ['/PID', String(hijo.pid), '/T', '/F']); // árbol completo
-    throw new Error('El perfil aislado tiene activa la actualización automática de CLI: desactívala antes de medir.');
+    throw new Error('No consta que la actualización automática de CLI esté apagada en el perfil aislado.');
   }
   const ipcLentas = await cdp.eval(`performance.getEntriesByType('resource').filter(e => /ipc\\.localhost/.test(e.name))
     .map(e => ({ cmd: decodeURIComponent(e.name.split('/').pop()), inicioMs: Math.round(e.startTime), ms: Math.round(e.duration) }))
@@ -525,14 +510,14 @@ try {
     await c.tecla('Escape', 'Escape', 27);
     await sleep(60000);
     await fase('60 s en reposo tras el uso');
-    await app.cdp.send('HeapProfiler.collectGarbage').catch(() => null); await sleep(5000);
+    resultado.gcForzado = await app.cdp.send('HeapProfiler.collectGarbage').then(() => true, () => false); await sleep(5000);
     await fase('tras forzar la recolección de basura');
     // Consumo propio tras el uso, medido directamente: la misma ventana en about:blank da el suelo de
     // WebView2 de esta sesión. Después se vuelve a la app (recarga) para seguir con el cierre.
     {
       const url = await c.eval('location.href');
       const usada = resultado.memoriaPorFase.at(-1);
-      await c.send('Page.navigate', { url: 'about:blank' }); await sleep(60000);
+      await c.send('Page.navigate', { url: 'about:blank' }); await c.esperar("location.href === 'about:blank'"); await sleep(60000);
       const blank = await resumenMemoria(app.hijo.pid, c);
       resultado.memoriaPorFase.push({ fase: 'about:blank tras el uso (suelo de la misma sesión)', ...blank });
       resultado.consumoPropioTrasUsoMB = r1(usada.categorias.filigranas + usada.categorias.webview2 - blank.categorias.webview2);
@@ -541,14 +526,39 @@ try {
     }
 
     // 6. Estabilidad prolongada opcional.
-    if (SOAK_MIN > 0) { resultado.soakInicio = new Date().toISOString(); log('soak', `inicio: ${SOAK_MIN} min`); }
-    for (let m = 1; m <= SOAK_MIN; m++) {
-      await c.tecla('k', 'KeyK', 75, CTRL); await sleep(200); await cerrarPaleta(c);
-      const u = await cpu(app.hijo.pid, 55000);
-      const mem = await resumenMemoria(app.hijo.pid, c);
-      const muestra = { minuto: m, ...mem, procesos: arbol(app.hijo.pid).length, cpuMaquina: u.porcentajeMaquina };
-      resultado.soak.push(muestra); appendFileSync(SALIDA + '.soak.jsonl', JSON.stringify(muestra) + '\n');
-      if (m % 10 === 0) { log('soak', JSON.stringify(muestra)); guardar(); }
+    // Termina por tiempo transcurrido, no por número de muestras (~1 por minuto). Un hueco largo entre
+    // muestras (suspensión o bloqueo) invalida la prueba: el reloj avanza sin que la app se observe.
+    if (SOAK_MIN > 0) {
+      const inicio = Date.now(), fin = inicio + SOAK_MIN * 60000;
+      const registro = `${SALIDA}.${new Date(inicio).toISOString().replace(/[:.]/g, '-')}.soak.jsonl`; // uno por pasada
+      const s = resultado.soakResumen = { inicio: new Date(inicio).toISOString(), minutosPedidos: SOAK_MIN, minutosObservados: 0, muestras: 0, fallidas: 0, huecos: [], completa: false };
+      log('soak', `inicio: ${SOAK_MIN} min`);
+      let previa = inicio, seguidas = 0;
+      while (Date.now() < fin) {
+        if (app.hijo.exitCode !== null) throw new Error(`La app se cerró durante la prueba prolongada (código ${app.hijo.exitCode})`);
+        if (despierto.exitCode !== null) throw new Error('Terminó el proceso que impide la suspensión');
+        let muestra;
+        try {
+          await c.tecla('k', 'KeyK', 75, CTRL); await sleep(200); await cerrarPaleta(c);
+          const u = await cpu(app.hijo.pid, Math.min(55000, Math.max(5000, fin - Date.now())));
+          const mem = await resumenMemoria(app.hijo.pid, c);
+          muestra = { ...mem, procesos: arbol(app.hijo.pid).length, cpuMaquina: u.porcentajeMaquina }; seguidas = 0; s.muestras++;
+        } catch (e) {
+          // Un fallo suelto de medida no tira ocho horas de prueba; cinco seguidos, sí.
+          muestra = { error: String(e.message ?? e) }; s.fallidas++;
+          if (++seguidas >= 5) throw new Error(`Cinco muestras seguidas fallidas: ${muestra.error}`);
+          await sleep(5000);
+        }
+        const ahora = Date.now();
+        muestra = { fecha: new Date(ahora).toISOString(), minuto: r1((ahora - inicio) / 60000), ...muestra };
+        if (ahora - previa > 180000) s.huecos.push({ hasta: muestra.fecha, segundos: Math.round((ahora - previa) / 1000) });
+        previa = ahora; s.minutosObservados = muestra.minuto;
+        resultado.soak.push(muestra); appendFileSync(registro, JSON.stringify(muestra) + '\n');
+        if (resultado.soak.length % 10 === 0) { log('soak', JSON.stringify(muestra)); guardar(); }
+      }
+      s.completa = s.huecos.length === 0;
+      if (!s.completa) resultado.errores.push(`soak: ${s.huecos.length} huecos de más de 3 min entre muestras`);
+      log('soak', JSON.stringify(s));
     }
 
     // 5. Cierre final con terminal y servicio de Quick Run abiertos.

@@ -1,0 +1,80 @@
+/**
+ * Guardas comunes del arnés nativo de Windows y de la sonda de WebView2 (#292):
+ * nada de esto arranca la aplicación ni escribe en el perfil.
+ */
+import { spawnSync } from 'node:child_process';
+import { existsSync, readFileSync, realpathSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+
+/** `hijo` es `padre` o cuelga de él, por componentes y sin distinguir mayúsculas (Windows). */
+export function dentroDe(hijo, padre) {
+  const r = relative(padre.toLowerCase(), hijo.toLowerCase());
+  return r === '' || (r !== '..' && !r.startsWith('..\\') && !isAbsolute(r));
+}
+
+/** Ruta efectiva, siguiendo junctions y enlaces, aunque los últimos componentes aún no existan. */
+export function rutaEfectiva(ruta) {
+  let base = resolve(ruta); const resto = [];
+  while (!existsSync(base) && dirname(base) !== base) { resto.unshift(basename(base)); base = dirname(base); }
+  return join(realpathSync.native(base), ...resto);
+}
+
+/** Carpeta de trabajo nueva y fuera del perfil de usuario: las capturas muestran su ruta. */
+export function exigirTrabajoNuevo(ruta) {
+  if (!ruta) throw new Error('Falta --trabajo <carpeta nueva fuera del perfil de usuario>');
+  if (existsSync(ruta)) throw new Error('--trabajo debe ser una carpeta nueva: ya existe');
+  if (dentroDe(rutaEfectiva(ruta), rutaEfectiva(process.env.USERPROFILE))) throw new Error('--trabajo no puede estar dentro de %USERPROFILE% (las capturas mostrarían la ruta del usuario)');
+}
+
+/** Rechaza producción y exige que el binario se compilara con el identificador aislado. */
+export function exigirBinarioAislado(exe, id) {
+  if (process.platform !== 'win32') throw new Error('Solo para Windows.');
+  if (id === 'com.filigranas.ide' || !/^[\w.-]*validacion[\w.-]*$/.test(id)) throw new Error(`Identificador no aislado: ${id}`);
+  if (!existsSync(exe)) throw new Error(`No existe el binario ${exe}`);
+  // El perfil lo decide el identificador compilado, no el argumento: un binario de producción no contiene esta cadena.
+  if (!readFileSync(exe).includes(Buffer.from(id))) throw new Error(`El binario no se compiló con el identificador ${id}: podría abrir el perfil real`);
+}
+
+/**
+ * Antes de cada arranque: la app lanza la actualización de las CLI reales en su `setup`, así que
+ * comprobarlo por IPC llega tarde. Un perfil de ensayo no las actualiza salvo activación expresa
+ * (`cli_auto_update` = 1, #305): se lee la base del perfil aislado, en solo lectura.
+ */
+export function exigirSinActualizacionDeCli(id) {
+  const base = join(process.env.APPDATA, id, 'filigranas.db');
+  if (!existsSync(base)) return; // Perfil nuevo: apagada por defecto.
+  const db = new DatabaseSync(base, { readOnly: true });
+  try {
+    const hay = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'settings'").get();
+    const valor = hay && db.prepare('SELECT value FROM settings WHERE key = ?').get('cli_auto_update')?.value;
+    if (valor === '1') throw new Error('El perfil aislado tiene activa la actualización automática de CLI: desactívala antes de medir.');
+  } finally { db.close(); }
+}
+
+export function ps(script) {
+  // Con límite: una consulta CIM colgada bloquearía toda la prueba prolongada.
+  const r = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: 60000 });
+  if (r.error || r.status !== 0) throw new Error(`PowerShell: ${r.error?.message ?? r.stderr}`);
+  return r.stdout.trim() ? JSON.parse(r.stdout) : [];
+}
+
+/** Valor completo de `--nombre=…` en una línea de órdenes, con o sin comillas y con espacios. */
+export function argumento(linea, nombre) {
+  const m = linea?.match(new RegExp(`"--${nombre}=([^"]*)"|--${nombre}="([^"]*)"|--${nombre}=(\\S+)`));
+  return m ? m[1] ?? m[2] ?? m[3] : null;
+}
+
+/** Procesos del sistema. De la línea de órdenes de WebView2 solo se conservan el tipo y la carpeta de datos. */
+export function procesos() {
+  const l = ps("Get-CimInstance Win32_Process | Select-Object ProcessId,ParentProcessId,Name,@{n='Creado';e={$_.CreationDate.ToFileTimeUtc()}},@{n='Linea';e={if ($_.Name -eq 'msedgewebview2.exe') { $_.CommandLine } else { $null }}} | ConvertTo-Json -Compress");
+  return (Array.isArray(l) ? l : [l]).map(({ Linea, ...p }) => ({ ...p,
+    Tipo: p.Name === 'msedgewebview2.exe' ? argumento(Linea, 'type') ?? 'browser' : null, Datos: argumento(Linea, 'user-data-dir') }));
+}
+
+/** El WebView2 debe usar una carpeta de datos dentro del perfil aislado. */
+export function exigirWebviewAislado(arbol, id) {
+  const esperada = rutaEfectiva(join(process.env.LOCALAPPDATA, id));
+  const datos = [...new Set(arbol.filter(p => p.Datos).map(p => p.Datos))];
+  if (!datos.length || datos.some(d => !dentroDe(rutaEfectiva(d), esperada))) throw new Error(`El WebView2 no usa el perfil aislado: ${datos.join(', ') || 'sin --user-data-dir'}`);
+}
