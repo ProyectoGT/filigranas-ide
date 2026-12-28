@@ -377,6 +377,9 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     const arrastrar = () => tarjeta.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true }));
     arrastrar();
     await waitUntil(() => state.unsaved.at(-1) === 1, 'x=31 pendiente');
+    const plazos = new Set<unknown>(), { setTimeout: poner, clearTimeout: quitar } = window;
+    window.setTimeout = ((f: () => void, ms?: number) => { const id = poner(f, ms); if (ms === 3000) plazos.add(id); return id; }) as any;
+    window.clearTimeout = (id => { plazos.delete(id); quitar(id); }) as typeof quitar;
     const cierre = state.closeDeferred = defer<void>();
     emitEvent('close-guard');
     await waitUntil(() => state.closeConfirmed === 7, 'cierre enviado al núcleo');
@@ -386,14 +389,21 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     state.closeDeferred = null;
     cierre.reject(new Error('cierre rechazado'));
     await wait(30);
+    Object.assign(window, { setTimeout: poner, clearTimeout: quitar });
+    const vivos = plazos.size;
     arrastrar();
     assert(app.lienzoGuardia.pendiente(), 'si el cierre falla se puede seguir editando');
     await app.lienzoGuardia.guardar();
+    await wait(1000);
     // Si el núcleo no contesta, a los 3 s se puede seguir editando y volver a cerrar.
     state.closeDeferred = defer<void>();
     emitEvent('close-guard');
     await waitUntil(() => state.closeConfirmed === 8, 'cierre sin respuesta');
-    await wait(3200);
+    await wait(2300); // ya venció el plazo del cierre rechazado, no el de este
+    arrastrar();
+    assert(!app.lienzoGuardia.pendiente(), 'el cierre anterior no libera la edición del segundo intento');
+    assert(vivos === 0, 'un cierre rechazado no deja su plazo en marcha');
+    await wait(900);
     arrastrar();
     assert(app.lienzoGuardia.pendiente(), 'sin respuesta, la edición se libera');
     state.closeDeferred = null;
