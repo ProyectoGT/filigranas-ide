@@ -865,6 +865,7 @@ dependencies = [
  "ring",
  "rusqlite",
  "rustls",
+ "same-file",
  "serde",
  "serde_json",
  "sha2",
