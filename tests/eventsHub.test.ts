@@ -50,13 +50,6 @@ globalThis.clearTimeout = (id) => {
 const errors = [];
 console.error = (...args) => { errors.push(args); };
 
-function callerSource() {
-  const stack = new Error().stack ?? '';
-  if (stack.includes('permissionJournal.ts')) return 'journal';
-  if (stack.includes('events.ts')) return 'hub';
-  return 'other';
-}
-
 const mock = globalThis.__HUB_MOCK__ = {
   nativeRuntime: true,
   failChannels: new Set(),
@@ -64,6 +57,7 @@ const mock = globalThis.__HUB_MOCK__ = {
   failHubChannels: new Set(),
   deferredChannels: new Map(),
   failImport: false,
+  onToast: null,
   toasts: [],
   calls: [],
   active: [],
@@ -103,8 +97,7 @@ const mock = globalThis.__HUB_MOCK__ = {
     mock.deferredChannels.set(channel, ctrl);
     return ctrl;
   },
-  listen(channel, handler) {
-    const source = callerSource();
+  listen(channel, handler, source = 'other') {
     const key = source + ':' + channel;
     mock.listenCounts.set(key, (mock.listenCounts.get(key) ?? 0) + 1);
 
@@ -169,7 +162,10 @@ const stubs = new Map([
       turnsBySession: {},
     };
     export const appActions = {
-      pushToast(message, kind = 'info') { m.toasts.push({ message, kind }); },
+      pushToast(message, kind = 'info') {
+        m.toasts.push({ message, kind });
+        if (m.onToast) m.onToast({ message, kind });
+      },
       loadWorkspace() { m.calls.push('loadWorkspace'); return Promise.resolve(); },
       refreshTasks() { m.calls.push('refreshTasks'); return Promise.resolve(); },
       refreshSessions() { m.calls.push('refreshSessions'); return Promise.resolve(); },
@@ -201,11 +197,16 @@ const stubs = new Map([
 registerHooks({
   resolve(spec, ctx, next) {
     if (spec === '@tauri-apps/api/event') {
+      const source = ctx.parentURL?.includes('permissionJournal.ts')
+        ? 'journal'
+        : ctx.parentURL?.includes('events.ts')
+          ? 'hub'
+          : 'other';
       return {
         url: 'data:text/javascript,' + encodeURIComponent(\`
           const m = globalThis.__HUB_MOCK__;
           if (m.failImport) throw new Error('modulo event no disponible');
-          export const listen = (channel, handler) => m.listen(channel, handler);
+          export const listen = (channel, handler) => m.listen(channel, handler, \${JSON.stringify(source)});
         \`),
         shortCircuit: true,
       };
@@ -550,5 +551,44 @@ test('#171: confirmación tardía tras dispose() se desuscribe inmediatamente y 
     assert.equal(mock.activeByChannel('tasks-changed', 'hub').length, 0);
     assert.ok(mock.unlistenCalls.includes('tasks-changed'), 'el acuse tardío tras dispose() se desuscribe');
     assert.equal(mock.toasts.length, 0);
+  `);
+});
+
+test('#171: confirmación tardía entre actualizarAvisoHub y finally (o con otro lote en curso) actualiza el aviso a recuperada', () => {
+  runHubScenario(`
+    mock.nativeRuntime = true;
+    mock.failHubChannels = new Set(['workspace-changed']);
+    const tasks = mock.deferChannel('tasks-changed');
+
+    const startup = startEventHub();
+    await mock.flushTimeouts();
+    const dispose = await startup;
+
+    assert.equal(mock.toasts.length, 1);
+    assert.match(mock.toasts[0].message, /espacio de trabajo/i);
+    assert.match(mock.toasts[0].message, /tareas/i);
+
+    // En el foco se recupera workspace-changed; justo al emitirse el aviso intermedio
+    // (entre actualizarAvisoHub y finally) llega el acuse tardío de tasks-changed.
+    mock.failHubChannels = new Set();
+    let triggered = false;
+    mock.onToast = () => {
+      if (!triggered) {
+        triggered = true;
+        tasks.confirm();
+      }
+    };
+    mock.toasts.length = 0;
+    mock.fireFocus();
+    await mock.settle();
+
+    assert.equal(mock.activeByChannel('workspace-changed', 'hub').length, 1);
+    assert.equal(mock.activeByChannel('tasks-changed', 'hub').length, 1);
+    assert.ok(
+      mock.toasts.some((t) => t.kind === 'ok' && /recuperad/i.test(t.message)),
+      'el aviso se actualiza a recuperada aunque el acuse llegue entre actualizarAvisoHub y finally',
+    );
+
+    dispose();
   `);
 });

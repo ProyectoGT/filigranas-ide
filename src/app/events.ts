@@ -149,7 +149,7 @@ export async function startEventHub(): Promise<() => void> {
   const ownUnlisteners: (() => void)[] = [];
   let stopPoller: (() => void) | null = null;
   const subscribed = new Set<string>();
-  const inFlight = new Map<string, Promise<void>>();
+  const inFlight = new Set<string>();
   let retry: Promise<void> | null = null;
 
   const dispose = () => {
@@ -188,8 +188,12 @@ export async function startEventHub(): Promise<() => void> {
     if (disposed) return Promise.resolve();
     if (retry) return retry;
     const toStart = HUB_CHANNELS.filter(([ch]) => !subscribed.has(ch) && !inFlight.has(ch));
-    if (!toStart.length) return Promise.resolve();
+    if (!toStart.length) {
+      actualizarAvisoHub();
+      return Promise.resolve();
+    }
 
+    let batchDone = false;
     retry = (async () => {
       let details: unknown = null;
       try {
@@ -197,26 +201,28 @@ export async function startEventHub(): Promise<() => void> {
         if (disposed) return;
         const batch: Promise<void>[] = [];
         for (const [ch, , fn] of toStart) {
+          inFlight.add(ch);
           const p = listen(ch, (ev) => { if (!disposed) fn(ev); }).then(
             (unlisten) => {
               inFlight.delete(ch);
               if (disposed) { safeUnlisten(unlisten); return; }
               subscribed.add(ch);
               ownUnlisteners.push(unlisten);
-              if (!retry) actualizarAvisoHub();
+              if (batchDone) actualizarAvisoHub();
             },
             (err) => {
               inFlight.delete(ch);
               details ??= err;
             },
           );
-          inFlight.set(ch, p);
           batch.push(waitOrTimeout(p));
         }
         await Promise.all(batch);
       } catch (err) {
         details = err;
       }
+      batchDone = true;
+      retry = null;
       actualizarAvisoHub(details);
     })().finally(() => { retry = null; });
     return retry;
