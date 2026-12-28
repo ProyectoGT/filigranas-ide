@@ -5,6 +5,7 @@ import { For, Show, createSignal, onMount } from 'solid-js';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { dataBackups, type DataBackup, type RestoreStatus } from '../../ipc';
 import { etiquetaCopia, fechaCopia, nombreExportacion, tamano } from '../data/datos';
+import { Icon } from '../ui/Icon';
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : typeof e === 'string' ? e : 'Error desconocido');
 
@@ -57,6 +58,7 @@ export function DatosAjustes() {
       <p class="quiet">Copias de la base de datos del perfil: proyectos, sesiones, borradores, Brain, ajustes y registros. No incluyen las claves del almacén seguro del sistema ni los archivos de Studio guardados en disco.</p>
       <Show when={pendiente()?.pending}>
         <div class="callout warn" role="status" data-restore-pending>
+          <Icon name="alert" size={16} />
           <div><strong>Restauración pendiente</strong><span>Se aplicará al abrir Filigranas de nuevo. La base actual se guardará antes como copia.</span></div>
           <button class="btn quiet" disabled={busy()} onClick={() => void cancelar()}>Cancelar</button>
         </div>
