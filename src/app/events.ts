@@ -12,6 +12,7 @@ import type { SessionStreamPayload } from './ipcTyped';
 
 let journalStartup: Promise<void> | null = null;
 let journalUnavailable = '';
+let hubUnavailable = '';
 const unlisteners: (() => void)[] = [];
 let stopPoller: (() => void) | null = null;
 
@@ -29,7 +30,7 @@ async function intentarDiarios(): Promise<boolean> {
         `Seguimiento no disponible: ${unavailable}. Se reintentará; también al volver a enfocar la ventana.`,
         'warn',
       );
-    } else {
+    } else if (!hubUnavailable) {
       appActions.pushToast('Seguimiento de sesiones recuperado', 'ok');
     }
   }
@@ -117,38 +118,96 @@ export function handleSessionEvent(payload: SessionStreamPayload): void {
 
 /** Sesiones ACP que están reproduciendo su historial guardado. */
 const replaying = new Map<string, { streaming: boolean; own: StreamTurnItem[] }>();
+const LISTEN_TIMEOUT_MS = 5_000;
+
+function listenWithTimeout(promise: Promise<() => void>): Promise<() => void> {
+  let done = false;
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => { done = true; reject(new Error('tiempo de espera agotado')); }, LISTEN_TIMEOUT_MS);
+    promise.then(
+      (unlisten) => {
+        clearTimeout(timer);
+        if (done) { try { unlisten(); } catch {} return; }
+        done = true;
+        resolve(unlisten);
+      },
+      (err) => { clearTimeout(timer); if (!done) { done = true; reject(err); } },
+    );
+  });
+}
+
+const HUB_CHANNELS: [string, string, (ev: { payload?: unknown }) => void][] = [
+  ['session', 'sesiones', (ev) => { if (ev.payload) handleSessionEvent(ev.payload as SessionStreamPayload); }],
+  ['coordinator', 'coordinador', (ev) => { if (ev.payload) handleCodexEvent(ev.payload as CoordinatorEvent); }],
+  ['workspace-changed', 'espacio de trabajo', () => { void appActions.loadWorkspace(); }],
+  ['tasks-changed', 'tareas', () => { void appActions.refreshTasks(); void controlActions.refreshAttention(); }],
+  ['sessions-changed', 'lista de sesiones', () => { void appActions.refreshSessions(); }],
+];
 
 export async function startEventHub(): Promise<() => void> {
+  let disposed = false;
+  const subscribed = new Set<string>();
+  let retry: Promise<void> | null = null;
+
+  const suscribirHub = (): Promise<void> => {
+    if (retry) return retry;
+    const pending = HUB_CHANNELS.filter(([ch]) => !subscribed.has(ch));
+    if (!pending.length) return Promise.resolve();
+
+    retry = (async () => {
+      let failed: string[] = [];
+      let details: unknown = null;
+      try {
+        const { listen } = await import('@tauri-apps/api/event');
+        const results = await Promise.allSettled(pending.map(([ch, , fn]) => listenWithTimeout(listen(ch, fn))));
+        if (disposed) {
+          for (const r of results) if (r.status === 'fulfilled') { try { r.value(); } catch {} }
+          return;
+        }
+        results.forEach((r, i) => {
+          const [ch, label] = pending[i];
+          if (r.status === 'fulfilled') { subscribed.add(ch); unlisteners.push(r.value); }
+          else failed.push(label);
+        });
+        if (failed.length) details = results;
+      } catch (err) {
+        if (disposed) return;
+        failed = pending.map(([, label]) => label);
+        details = err;
+      }
+
+      const unavailable = failed.join(', ');
+      if (appState.nativeRuntime) {
+        if (unavailable !== hubUnavailable) {
+          hubUnavailable = unavailable;
+          if (unavailable) {
+            console.error(`No se pudieron activar eventos en tiempo real: ${unavailable}`, details);
+            appActions.pushToast(
+              `Actualización en tiempo real no disponible para: ${unavailable}. Esos cambios pueden no reflejarse solos; reinicia la aplicación si persiste.`,
+              'warn',
+            );
+          } else if (!journalUnavailable) {
+            appActions.pushToast('Actualización en tiempo real recuperada', 'ok');
+          }
+        }
+      } else {
+        hubUnavailable = '';
+      }
+    })().finally(() => { retry = null; });
+    return retry;
+  };
+
   const onFocus = () => {
-    void iniciarDiarios();
+    void (async () => {
+      if (hubUnavailable) await suscribirHub();
+      await iniciarDiarios();
+    })();
   };
   window.addEventListener('focus', onFocus);
   unlisteners.push(() => window.removeEventListener('focus', onFocus));
 
   await iniciarDiarios();
-
-  try {
-    const { listen } = await import('@tauri-apps/api/event');
-    const unlistenSession = await listen<SessionStreamPayload>('session', (ev) => {
-      if (ev.payload) handleSessionEvent(ev.payload);
-    });
-    const unlistenCodex = await listen<CoordinatorEvent>('coordinator', (ev) => {
-      if (ev.payload) handleCodexEvent(ev.payload);
-    });
-    const unlistenWorkspace = await listen('workspace-changed', () => {
-      void appActions.loadWorkspace();
-    });
-    const unlistenTasks = await listen('tasks-changed', () => {
-      void appActions.refreshTasks();
-      void controlActions.refreshAttention();
-    });
-    const unlistenSessions = await listen('sessions-changed', () => {
-      void appActions.refreshSessions();
-    });
-    unlisteners.push(unlistenSession, unlistenCodex, unlistenWorkspace, unlistenTasks, unlistenSessions);
-  } catch {
-    // Entorno sin bus de eventos Tauri (ej. modo simulado puro): no bloquear el arranque.
-  }
+  await suscribirHub();
 
   // Polling consciente de visibilidad (HALL-021): pausa cuando la pestaña/ventana está oculta.
   stopPoller?.();
@@ -166,6 +225,8 @@ export async function startEventHub(): Promise<() => void> {
   stopPoller = () => poller.stop();
 
   return () => {
+    disposed = true;
+    hubUnavailable = '';
     stopPoller?.();
     stopPoller = null;
     while (unlisteners.length) {
