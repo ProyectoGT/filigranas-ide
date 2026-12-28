@@ -80,11 +80,32 @@ export function createApp(api: FiligranasBackend) {
     // Lienzo de Brain (modo real): la disposición se guarda en el núcleo (brain_canvas) y las
     // relaciones entre notas en brain_links. Guardado diferido para no escribir en cada arrastre.
     let canvasTimer: ReturnType<typeof setTimeout> | undefined;
-    if (real) createRoot(() => createEffect(() => {
-      const pid = projectId(), cv = w.canvas?.[pid]; if (!cv) return;
-      const snap = JSON.stringify(cv);
+    let porGuardar: { pid: string; snap: string; guardar: (cv: World['canvas'][string]) => Promise<boolean> } | undefined;
+    const guardando = new Set<Promise<boolean>>();
+    /** Hay cambios del lienzo sin escribir o escribiéndose: el cierre los espera. */
+    const [lienzoPendiente, setLienzoPendiente] = createSignal(false);
+    const revisarLienzo = () => setLienzoPendiente(!!porGuardar || guardando.size > 0);
+    /** Escribe ya lo pendiente del lienzo y espera a lo que esté en curso. False si algo no se guardó. */
+    function guardarLienzo(): Promise<boolean> {
       clearTimeout(canvasTimer);
-      canvasTimer = setTimeout(() => void api.saveCanvas?.(pid, JSON.parse(snap)), 700);
+      const p = porGuardar; porGuardar = undefined;
+      if (p) {
+        const g: Promise<boolean> = p.guardar(JSON.parse(p.snap)).catch(() => false).finally(() => { guardando.delete(g); revisarLienzo(); });
+        guardando.add(g);
+      }
+      return Promise.all(guardando).then(r => r.every(Boolean));
+    }
+    if (real) createRoot(() => createEffect(() => {
+      const pid = projectId(), cv = w.canvas?.[pid];
+      // Al cambiar de proyecto, lo pendiente del anterior se escribe ya en lugar de cancelarse.
+      if (porGuardar && porGuardar.pid !== pid) void guardarLienzo();
+      if (!cv) return;
+      const snap = JSON.stringify(cv), guardar = api.canvasSaver?.(pid);
+      if (!guardar) return;
+      clearTimeout(canvasTimer);
+      porGuardar = { pid, snap, guardar };
+      canvasTimer = setTimeout(() => void guardarLienzo(), 700);
+      revisarLienzo();
     }));
     function toast(t: Omit<Toast, 'id'>, ms = 5200) {
       const id = crypto.randomUUID();
@@ -239,7 +260,7 @@ export function createApp(api: FiligranasBackend) {
 
     return { w, setW, ready, msgs, streams, drafts, setDraft, ui, projectId, project, tool, sessionId, session, parent, children, messages, attention, now,
       home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
-      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote };
+      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, lienzoPendiente, guardarLienzo };
   });
 }
 export type App = ReturnType<typeof createApp>;

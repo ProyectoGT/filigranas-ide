@@ -203,7 +203,7 @@ export function Desk(p: { app: App }) {
         )}</For>
       </div>
       <Show when={appState.platform === 'win'}><WindowControls /></Show>
-      <CloseGuard />
+      <CloseGuard lienzo={{ pendiente: a.lienzoPendiente, guardar: a.guardarLienzo }} />
       <Show when={a.palette()}><Palette app={a} /></Show>
     </div>
   );

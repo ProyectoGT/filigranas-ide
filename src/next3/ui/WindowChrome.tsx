@@ -1,6 +1,6 @@
 // Ventana sin marco en Windows: botones propios. En macOS los pone el sistema (semáforo nativo).
 // Incluye el aviso de cierre con archivos sin guardar que el núcleo pide con `close-guard`.
-import { For, Show, createSignal, onCleanup, onMount } from 'solid-js';
+import { For, Show, createEffect, createSignal, on, onCleanup, onMount } from 'solid-js';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import { api, closeConfirmed, editorUnsaved } from '../../ipc';
@@ -45,7 +45,11 @@ export function WindowControls() {
   );
 }
 
-export function CloseGuard() {
+/** Espera máxima al lienzo de Brain antes de devolver el control a quien cierra. */
+const ESPERA_LIENZO_MS = 3000;
+const AVISO_LIENZO = 'El último cambio del lienzo de Brain no se guardó. Vuelve a cerrar para salir sin él.';
+
+export function CloseGuard(props: { lienzo?: { pendiente: () => boolean; guardar: () => Promise<boolean> } }) {
   const [open, setOpen] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal('');
@@ -57,27 +61,45 @@ export function CloseGuard() {
   };
   onMount(() => {
     let alive = true;
-    const report = (n: number) => {
+    // El lienzo pendiente cuenta para que el núcleo detenga el cierre, pero no pide decisión: se guarda solo.
+    const report = () => {
       if (!alive) return;
-      refresh();
+      const n = refresh().length + (props.lienzo?.pendiente() ? 1 : 0);
       void editorUnsaved(n).catch(() => {});
     };
-    report(pendingFiles().length);
+    report();
+    createEffect(on(() => props.lienzo?.pendiente(), p => { if (!p) avisado = false; report(); }, { defer: true }));
     const off = onPendingChange(report);
     const un = listen('close-guard', () => {
       if (!alive || busy()) return;
       const list = refresh();
-      if (!list.length) return;
+      if (!list.length) { if (props.lienzo?.pendiente()) void cerrarConLienzo(); return; }
       if (!open()) setError('');
       setOpen(true);
     });
     onCleanup(() => { alive = false; off(); void un.then(f => f()).catch(() => {}); });
   });
+  let avisado = false;
+  /** Vacía el lienzo antes de salir. Si falla o no responde avisa una vez; el siguiente cierre ya no espera. */
+  const lienzoListo = async () => {
+    if (avisado || !props.lienzo?.pendiente()) return true;
+    let limite: ReturnType<typeof setTimeout> | undefined;
+    const ok = await Promise.race([props.lienzo.guardar(), new Promise<boolean>(r => { limite = setTimeout(() => r(false), ESPERA_LIENZO_MS); })]);
+    clearTimeout(limite);
+    if (!ok) avisado = props.lienzo.pendiente();
+    return ok;
+  };
+  const cerrarConLienzo = async () => {
+    setBusy(true);
+    try { if (await lienzoListo()) await closeConfirmed(); else appActions.pushToast(AVISO_LIENZO, 'error'); }
+    catch (e) { appActions.pushToast(`No se pudo cerrar: ${e}`, 'error'); }
+    finally { setBusy(false); }
+  };
   const run = async (fn: () => Promise<boolean>) => {
     if (busy()) return;
     setBusy(true);
     setError('');
-    try { if (await fn()) await closeConfirmed(); } catch (e) { setError(String(e)); } finally { setBusy(false); }
+    try { if (await fn()) { if (await lienzoListo()) await closeConfirmed(); else setError(AVISO_LIENZO); } } catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
   const save = async () => {
     const snapshot = pendingFiles();

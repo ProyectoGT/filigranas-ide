@@ -81,8 +81,11 @@ export interface FiligranasBackend {
   /** Recorrido de publicación de PR (revisión → confirmación → publicación) con los contratos `pr` de ipc.ts. */
   publicacion?(onChange: (s: import('./entrega').EstadoPublicacion) => void): import('./entrega').Publicacion;
   containerAction?(id: string, action: string): Promise<void>;
-  /** Guarda la disposición del lienzo y sincroniza las relaciones entre notas con Brain. */
-  saveCanvas?(projectId: string, canvas: World['canvas'][string]): Promise<void>;
+  /**
+   * Guardado de la disposición del lienzo y de las relaciones entre notas con Brain. Solo existe si la
+   * disposición del proyecto ya se ha leído; sirve también después de cambiar a otro. Devuelve false si falló.
+   */
+  canvasSaver?(projectId: string): ((canvas: World['canvas'][string]) => Promise<boolean>) | undefined;
   /** Avisos que esperan a una persona fuera de las conversaciones (aprobaciones H4). */
   externalAttention?(): { id: string; title: string; detail: string; projectId?: string; sessionId?: string; open?: () => void }[];
 }

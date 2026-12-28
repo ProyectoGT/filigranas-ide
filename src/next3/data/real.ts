@@ -48,12 +48,13 @@ function phase(p: CoreTask['phase']): Task['state'] {
 type Lectura = 'cargando' | 'ok' | 'error';
 type Externo = 'log' | 'pulls' | 'branches' | 'docker' | 'links' | 'deploys';
 // Cada lectura pertenece a `project`: al cambiar de proyecto se vacía todo y nada de A se proyecta como de B.
-const ext: { log: LogRow[]; pulls: PullSummary[]; inventory: BranchInventory | null; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; layoutOk: boolean; pullsMsg: string | null; branchesMsg: string | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[]; estado: Record<Externo, Lectura> } = { log: [], pulls: [], inventory: null, docker: null, project: '', links: [], layout: null, layoutOk: false, pullsMsg: null, branchesMsg: null, deploys: [], estado: { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', links: 'cargando', deploys: 'cargando' } };
-function resetExt(project: string) {
-  ext.project = project; ext.log = []; ext.pulls = []; ext.inventory = null; ext.docker = null; ext.links = []; ext.layout = null; ext.layoutOk = false; ext.pullsMsg = null; ext.branchesMsg = null; ext.deploys = [];
-  ext.estado = { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', links: 'cargando', deploys: 'cargando' };
-  layoutFailed.delete(project);
-}
+type Lecturas = { log: LogRow[]; pulls: PullSummary[]; inventory: BranchInventory | null; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; layoutOk: boolean; pullsMsg: string | null; branchesMsg: string | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[]; estado: Record<Externo, Lectura> };
+const lecturasDe = (project: string): Lecturas => ({ log: [], pulls: [], inventory: null, docker: null, project, links: [], layout: null, layoutOk: false, pullsMsg: null, branchesMsg: null, deploys: [], estado: { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', links: 'cargando', deploys: 'cargando' } });
+// Un objeto por visita: el guardado pendiente del lienzo conserva las lecturas del proyecto que se deja.
+let ext = lecturasDe('');
+function resetExt(project: string) { ext = lecturasDe(project); layoutFailed.delete(project); }
+/** Último guardado del lienzo de cada proyecto que sigue en curso. */
+const guardandoLienzo = new Map<string, Promise<boolean>>();
 let freshCanvas = "";
 import { aceptarTarea, reintentarTarea, motivoAceptar, motivoReintentar, type AccionesDeps } from './taskActions';
 const layoutFailed = new Set<string>();
@@ -226,7 +227,9 @@ export class RealBackend implements FiligranasBackend {
     // Cambio de proyecto: se descartan los snapshots del anterior antes de esperar nada.
     if (ext.project !== project) { resetExt(project); this.emit({ type: 'world', world: buildWorld(), active: project }); }
     const deploys = ipcCoolify.listLinks(project).then(ls => Promise.all(ls.map(async link => ({ link, last: (await ipcCoolify.listDeployments(link.id, 1).catch(() => []))[0] ?? null }))));
-    const [log, pulls, branches, docker, links, layout, dep] = await Promise.allSettled([ipcGit.log(project), githubPr.listRepo(project), ipcGit.branchInventory(project), ipcDocker.list(project), ipcBrain.links(project), ipcBrain.canvas(project), deploys]);
+    // Al volver a un proyecto, el lienzo se lee después de lo que aún se esté guardando en él.
+    const guardado = guardandoLienzo.get(project) ?? Promise.resolve();
+    const [log, pulls, branches, docker, links, layout, dep] = await Promise.allSettled([ipcGit.log(project), githubPr.listRepo(project), ipcGit.branchInventory(project), ipcDocker.list(project), guardado.then(() => ipcBrain.links(project)), guardado.then(() => ipcBrain.canvas(project)), deploys]);
     // Respuesta tardía: el proyecto activo cambió o el contexto ya es de otro dueño.
     if (project !== appState.activeProject || ext.project !== project) return;
     // Una lectura fallida marca «error»; los datos previos del mismo proyecto se conservan, nunca los de otro.
@@ -260,19 +263,34 @@ export class RealBackend implements FiligranasBackend {
     try { await appActions.searchBrain(appState.brainQuery ?? ''); } catch (e) { appActions.pushToast(String(e), 'error'); }
     return true;
   }
-  async saveCanvas(pid: string, cv: World['canvas'][string]) {
+  canvasSaver(pid: string) {
     // Hasta haber leído la disposición guardada no se escribe nada: no se pisa lo que ya había.
-    if (!pid || pid !== appState.activeProject || ext.project !== pid || !ext.layoutOk) return;
-    ext.layout = cv;
-    try { await ipcBrain.saveCanvas(pid, JSON.stringify(cv)); } catch (e) { appActions.pushToast(`No se pudo guardar el lienzo: ${e}`, 'error'); }
+    const leido = ext;
+    if (!pid || leido.project !== pid || !leido.layoutOk) return undefined;
+    return (cv: World['canvas'][string]) => {
+      leido.layout = cv;
+      // De uno en uno por proyecto: dos guardados a la vez crearían relaciones duplicadas.
+      const previo = guardandoLienzo.get(pid);
+      const este = (previo ? previo.then(() => this.saveCanvas(leido, cv)) : this.saveCanvas(leido, cv))
+        .finally(() => { if (guardandoLienzo.get(pid) === este) guardandoLienzo.delete(pid); });
+      guardandoLienzo.set(pid, este);
+      return este;
+    };
+  }
+  private async saveCanvas(leido: Lecturas, cv: World['canvas'][string]): Promise<boolean> {
+    const pid = leido.project;
+    let ok = true;
+    const fallo = (m: string) => { ok = false; appActions.pushToast(m, 'error'); };
+    try { await ipcBrain.saveCanvas(pid, JSON.stringify(cv)); } catch (e) { fallo(`No se pudo guardar el lienzo: ${e}`); }
     // Relaciones entre notas confirmadas: las que el usuario dibuja se crean en Brain; las que quita, se borran.
     // Sin haber leído las relaciones no se puede planificar: se crearían duplicados.
-    if (ext.estado.links !== 'ok' || ext.project !== pid) return;
-    const plan = linkPlan(cv.edges, ext.links);
+    if (leido.estado.links !== 'ok') return ok;
+    const plan = linkPlan(cv.edges, leido.links);
     let changed = false;
-    for (const [f, t] of plan.create) { try { await ipcBrain.link(pid, { id: null, from: f, to: t, kind: 'relacionado', note: '' }, true); changed = true; } catch (e) { appActions.pushToast(String(e), 'error'); } }
-    for (const id of plan.remove) { try { await ipcBrain.unlink(pid, id); changed = true; } catch (e) { appActions.pushToast(String(e), 'error'); } }
-    if (changed) { try { const l = await ipcBrain.links(pid); if (ext.project === pid) ext.links = l; } catch { /* se recarga en el siguiente refresco */ } }
+    for (const [f, t] of plan.create) { try { await ipcBrain.link(pid, { id: null, from: f, to: t, kind: 'relacionado', note: '' }, true); changed = true; } catch (e) { fallo(String(e)); } }
+    for (const id of plan.remove) { try { await ipcBrain.unlink(pid, id); changed = true; } catch (e) { fallo(String(e)); } }
+    if (changed) { try { leido.links = await ipcBrain.links(pid); } catch { /* se recarga en el siguiente refresco */ } }
+    return ok;
   }
   async decideProposal(noteId: string, approve: boolean, share = false): Promise<boolean> {
     if (!noteId.startsWith('inf-')) return false;
