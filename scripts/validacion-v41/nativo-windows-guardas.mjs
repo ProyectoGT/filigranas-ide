@@ -32,8 +32,10 @@ export function exigirBinarioAislado(exe, id) {
   if (process.platform !== 'win32') throw new Error('Solo para Windows.');
   if (id === 'com.filigranas.ide' || !/^[\w.-]*validacion[\w.-]*$/.test(id)) throw new Error(`Identificador no aislado: ${id}`);
   if (!existsSync(exe)) throw new Error(`No existe el binario ${exe}`);
-  // El perfil lo decide el identificador compilado, no el argumento: un binario de producción no contiene esta cadena.
-  if (!readFileSync(exe).includes(Buffer.from(id))) throw new Error(`El binario no se compiló con el identificador ${id}: podría abrir el perfil real`);
+  // El perfil lo decide el identificador compilado, no el argumento. Tauri incrusta seguidos el nombre, la versión,
+  // el identificador y la CSP: se extrae entero y se exige igualdad. Si no aparece una sola vez, aborta.
+  const compilados = [...readFileSync(exe).toString('latin1').matchAll(/Filigranas\d+\.\d+\.\d+([\w.-]+?)default-src /g)].map(m => m[1]);
+  if (compilados.length !== 1 || compilados[0] !== id) throw new Error(`El binario no consta compilado con el identificador ${id} (${compilados.join(', ') || 'no encontrado'}): podría abrir otro perfil`);
 }
 
 /**
@@ -43,11 +45,11 @@ export function exigirBinarioAislado(exe, id) {
  * RF-28 puede sustituirla al arrancar por la copia preparada, antes de esa actualización, o conservarla
  * si la restauración falla: se comprueban las dos por separado. Una base que no se puede leer también aborta.
  * RF-28 renombra solo el archivo principal de la copia: con WAL o journal propios, lo leído aquí no sería
- * lo que se aplica, así que aborta. La base vigente sí se abre con su WAL, como hace la app.
+ * lo que se aplica, así que aborta. También con cabecera WAL (byte 18 = 2): abrirla crearía esos archivos. La base vigente sí se abre con su WAL, como hace la app.
  */
 export function exigirSinActualizacionDeCli(id) {
   const preparada = join(process.env.APPDATA, id, 'filigranas.db.restore-pending');
-  if (existsSync(preparada) && ['-wal', '-shm', '-journal'].some(s => existsSync(preparada + s))) throw new Error('La copia preparada para restaurar tiene archivos auxiliares de SQLite: no consta qué valor se aplicaría.');
+  if (existsSync(preparada) && (readFileSync(preparada)[18] === 2 || ['-wal', '-shm', '-journal'].some(s => existsSync(preparada + s)))) throw new Error('La copia preparada para restaurar está en modo WAL o tiene archivos auxiliares de SQLite: no consta qué valor se aplicaría.');
   for (const base of [join(process.env.APPDATA, id, 'filigranas.db'), preparada]) {
     const nombre = basename(base);
     if (!existsSync(base)) continue; // Sin base (perfil nuevo): apagada por defecto. Sin copia preparada: nada que aplicar.
@@ -84,6 +86,36 @@ export function procesos() {
   return (Array.isArray(l) ? l : [l]).map(({ Linea, ...p }) => ({ ...p,
     Tipo: p.Name === 'msedgewebview2.exe' ? argumento(Linea, 'type') ?? 'browser' : null, Datos: argumento(Linea, 'user-data-dir') }));
 }
+
+/**
+ * Contadores crudos del árbol, con la app en `arbol[0]`. CIM omite sin error lo que no encuentra: si falta la app
+ * o un WebView2 que sigue vivo se reintenta una vez y después se rechaza. Lo que ya terminó no invalida la lectura.
+ */
+export function leerContadores(arbol, campos) {
+  if (!arbol.length) throw new Error('Sin contadores de la app: ya no existe');
+  const filtro = arbol.map(p => `IDProcess=${p.ProcessId}`).join(' or ');
+  for (let intento = 1; ; intento++) {
+    const l = ps(`Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "${filtro}" | Select-Object IDProcess,Name,${campos.join(',')} | ConvertTo-Json -Compress`);
+    const filas = (Array.isArray(l) ? l : [l]).filter(f => campos.every(c => f[c] != null && Number.isFinite(Number(f[c]))));
+    const faltan = arbol.filter(p => (p === arbol[0] || /^msedgewebview2\.exe$/i.test(p.Name)) && !filas.some(f => f.IDProcess === p.ProcessId));
+    if (!faltan.length) return filas;
+    const vivos = procesos();
+    if (!faltan.includes(arbol[0]) && !faltan.some(p => vivos.some(v => v.ProcessId === p.ProcessId && v.Creado === p.Creado))) return filas;
+    if (intento === 2) throw new Error(`Faltan contadores de ${faltan.map(p => p.Name).join(', ')}`);
+  }
+}
+
+/** Quien escucha en el puerto CDP debe ser del árbol recién lanzado: dos instancias pueden arrancar a la vez. */
+export function exigirPuertoPropio(puerto, arbol) {
+  const r = spawnSync('netstat', ['-ano', '-p', 'TCP'], { encoding: 'latin1', timeout: 30000 });
+  if (r.error || r.status !== 0) throw new Error(`netstat: ${r.error?.message ?? r.status}`);
+  // Escucha = extremo remoto 0.0.0.0:0; el texto del estado depende del idioma.
+  const pids = r.stdout.split('\n').map(l => l.trim().split(/\s+/)).filter(c => c[1]?.endsWith(`:${puerto}`) && c[2] === '0.0.0.0:0').map(c => Number(c.at(-1)));
+  if (!pids.length || pids.some(pid => !arbol.some(p => p.ProcessId === pid))) throw new Error(`El puerto CDP ${puerto} no es de la app recién lanzada`);
+}
+
+/** Estado de la ventana, para no atribuir a la app la memoria de un documento vacío o de otra página. */
+export const VISTA = "(location.href === 'about:blank' ? 'blank' : location.hostname === 'tauri.localhost' && document.querySelector('.desk') ? 'app' : 'otra')";
 
 /** El WebView2 debe usar una carpeta de datos dentro del perfil aislado. */
 export function exigirWebviewAislado(arbol, id) {
