@@ -65,5 +65,5 @@ La tabla de diagnóstico propone cambiar a Chrome cuando `documentPaused=0`. No 
 
 - Todos tienen `gateReceived=0`, `documentResponses=0` y `late` entre -1 y 2 ms. El documento no llega a pausarse en `Fetch`, y el bucle de Node no está retrasado. `late` es solo la desviación del temporizador de 10 s: no indica una espera de pocos milisegundos.
 - Ocurre con ventana (`editorUiMontaje`) y sin ella (los demás), así que `headless` no lo explica.
-- Se revisaron 80 registros de Windows que configuran Chrome. Los 3 con fallo usan la imagen `20261213.340.1` (39 registros); en los 41 de la imagen `20261207.335.1` no aparece ninguno con Chrome. La muestra no basta para atribuirlo a la imagen o a la versión de Chrome.
+- Hay 76 ejecuciones de Windows con los montajes en Chrome. Los 3 fallos usan la imagen `20261213.340.1` (37 ejecuciones); en las 39 de la imagen `20261207.335.1` no aparece ninguno. La muestra no basta para atribuirlo a la imagen o a la versión de Chrome.
 - **Causa: desconocida.** No se añade ningún reintento de `Page.navigate` ni se amplían plazos: ocultaría una navegación que no termina. Para avanzar hay que saber si, al expirar, siguen respondiendo el navegador (`Browser.getVersion`) y la página (`Runtime.evaluate`).
