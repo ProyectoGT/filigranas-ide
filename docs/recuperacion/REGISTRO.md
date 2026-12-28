@@ -24,11 +24,12 @@ sobre un binario identificado.
 el perfil de `~/Library/Application Support/com.filigranas.ide`. Ninguna prueba de esta recuperación abre ese perfil: las
 migraciones se prueban con fixtures en directorios temporales; los recorridos nativos se ejecutarán con `HOME` aislado y
 credenciales sintéticas. Separar el perfil de desarrollo del de uso diario sigue pendiente en #171.
+**Actualización 28-12-2026:** resuelto en #191 (`6bcb885`): `pnpm app` usa `com.filigranas.ide.dev` (`src-tauri/tauri.dev.conf.json`). El llavero y las sesiones de las CLI siguen compartidos.
 
 **Procedimiento para ensayos nativos (preparado, no ejecutado).**
 - `HOME` apunta a un directorio temporal, lo que da un perfil propio en `$HOME/Library/Application Support/com.filigranas.ide`.
 - La base del perfil se genera con los fixtures históricos o se crea vacía.
-- Se preconfigura `settings.cli_auto_update = '0'`. Por defecto `tools::start_auto` actualiza las CLIs instaladas en el equipo, y eso rompería la estabilidad de versiones de la comparación y tocaría herramientas del usuario.
+- Se preconfigura `settings.cli_auto_update = '0'`. Por defecto `tools::start_auto` actualiza las CLIs instaladas en el equipo, y eso rompería la estabilidad de versiones de la comparación y tocaría herramientas del usuario. Desde #191 y #306, desarrollo y los perfiles con otro identificador ya no actualizan las CLI salvo activación expresa.
 - Solo se usan credenciales sintéticas: el llavero del sistema es compartido.
 
 ## Perfiles históricos reales
@@ -44,6 +45,7 @@ en `scripts/recuperacion/datos-sinteticos-perfil*.sql`.
 | `v0.2.79-dev.0-v8-coolify.sql` | release 0.2.79 (`490e10d`) | v8 | `3ef3d574e15499a0cf59a5dfa85e86f6d5dc6ca2ce68195c29664d208295ef17` |
 
 Pendiente: perfiles de 0.2.70 (v2) y anteriores a la ruta `src-tauri/src/db.rs` actual.
+Para v2 existen un fixture y su prueba de migración en la rama local sin publicar `sesion/v41-h5-candidata` (`7b53938`). **No están integrados en `main`**, así que v2 sigue pendiente aquí.
 
 ## Hallazgos
 
@@ -52,31 +54,33 @@ Pendiente: perfiles de 0.2.70 (v2) y anteriores a la ruta `src-tauri/src/db.rs` 
 | B-01 | P0 | integrado · verificado (Rust) | #171 | #178 `c036ffc` | `historical_profiles_upgrade_preserving_rows_cloudflare_writer_and_backup`: v3 y v8 Dokploy reales abren, conservan todas las filas, crean una copia y la restauran | Arranque nativo con copia de perfil (#172/#175) |
 | B-02 | P1 | integrado; aceptación pendiente | #171 | #179 | Antes: `CHECK constraint failed` al escribir `coolify_delegated` en v3 real. Después: CHECK ampliado sin mover filas; `dokploy_delegated` se conserva y sigue bloqueando la escritura directa; planes DNS intactos; fallo intermedio revierte todo | Ensayo nativo con copia de perfil |
 | B-02b | P2 | integrado; aceptación pendiente | #171 | #179 | `dokploy_era_tokens_are_found_and_kept_under_dokploy_namespace`: claves Dokploy al llavero `dokploy/…`, nunca como Coolify | Ensayo nativo con copia de perfil |
-| B-03 | P1 | corregido en rama; staging pendiente | #173 | #192 `f4b99e4` | Contrato Coolify v4.7.10 con fixtures independientes; rojo genuino: aceptación oficial pierde UUID en main; verde tras corregir. Preflight SHA, UUID/commit/salud, rollback verificable e incertidumbre conservadora. Revisión independiente atendida. | Instancia staging; /deploy sin SHA atómico (`supports_immutable_sha=false`); Compose no verificable bloqueado |
+| B-03 | P1 | integrado; staging pendiente | #173 | #192 `f4b99e4` (main `bc0d70e`) | Contrato Coolify v4.7.10 con fixtures independientes; rojo genuino: aceptación oficial pierde UUID en main; verde tras corregir. Preflight SHA, UUID/commit/salud, rollback verificable e incertidumbre conservadora. Revisión independiente atendida. | Instancia staging; /deploy sin SHA atómico (`supports_immutable_sha=false`); Compose no verificable bloqueado |
 | B-04 | P1 val. | evidencia independiente preparada y verificada (controlada) | #171/#173 | #179 y #192 | Perfiles históricos reales y fixtures HTTP basados en OpenAPI/enum upstream v4.7.10 con hashes verificados. | Cobertura y aceptación de integración real |
-| B-05 | P2 | reproducido; corregido en rama | #173 | #192 `f4b99e4` | HTTP de verify/reconcile/logs/cancel/rollback fuera del mutex SQLite; test verifica mutex disponible durante 8 llamadas y pausa durante fetch impide éxito tardío. | Pausa global y latencia bajo carga de staging |
+| B-05 | P2 | integrado; aceptación pendiente | #173 | #192 `f4b99e4` (main `bc0d70e`); #220 `c7d4b42` | HTTP de verify/reconcile/logs/cancel/rollback fuera del mutex SQLite; test verifica mutex disponible durante 8 llamadas y pausa durante fetch impide éxito tardío. | Pausa global y latencia bajo carga de staging |
 | B-06 | P1 | integrado; aceptación pendiente | #171 | #180 | `paused_items_keep_no_capacity_and_survive_restart_and_provider_close`: antes, un pausado cuenta como activo; después, cupo 0, pausa conservada tras cierre de proveedor y reinicio, reanudar reclama la misma fila | Ensayo nativo pausa → cerrar → reabrir → reanudar |
-| B-07 | P2 cond. | contrastado en HEAD (`jev/orquestacion.rs:260` pasa `tokens_t2_encargo: 0`) | #174 | — | — | Definir la identidad de «encargo» para el consumo acumulado antes de certificar T2 |
-| FE-01 | P1 | fix inicial integrado; seguimiento #190 en rama | #171 | #182; seguimiento #190 `85be8b3` | Arnés con `RealBackend`/`createApp` reales en condiciones cliente: antes escribe un lienzo vacío tras una lectura fallida; después cero escrituras y A→B→A sin duplicar tarjetas libres (defecto adicional corregido)  Revisión: con notas pendientes se pierden tarjetas; regresión roja→verde en #190 (Solid cliente). | Autosave reescribe una vez el documento recién hidratado (idéntico); nativo |
+| B-07 | P2 cond. | integrado; certificación T2 pendiente | #174 | #199 `b3be122` | El encargo es la sesión: `asesor.rs` suma los tokens T2 de todos sus turnos (`tokens_t2_sesion`), aunque `orquestacion.rs:260` siga pasando 0. `rf06_presupuesto_acumulado_por_sesion` | Certificar con TypeSafe real (sin credenciales) |
+| FE-01 | P1 | integrado; aceptación pendiente | #171 | #182; seguimiento #190 `85be8b3` (main `1cac7b3`) | Arnés con `RealBackend`/`createApp` reales en condiciones cliente: antes escribe un lienzo vacío tras una lectura fallida; después cero escrituras y A→B→A sin duplicar tarjetas libres (defecto adicional corregido)  Revisión: con notas pendientes se pierden tarjetas; regresión roja→verde en #190 (Solid cliente). | Autosave reescribe una vez el documento recién hidratado (idéntico); nativo |
 | FE-02 | P1 | integrado; aceptación pendiente | #171 | #183 | `tests/terminalContext.test.ts`: 0/5 antes, 5/5 después (A→B→A mismo host sin cerrar PTY, retain por contexto, worktree de sesión, cwd visible, input al PTY correcto) | PTY nativo; colección por sesión (decisión de producto) |
 | FE-03 | P1 | integrado; aceptación pendiente | #171 | #181 | `tests/editor-conflicto.test.ts`: 6/8 fallan antes, 8/8 después (Guardar, Guardar y cerrar, buffer limpio, navegación, recuperación) | Nativo; sin acción «Sobrescribir» |
-| FE-04 | P1 | fix inicial integrado; seguimiento #190 en rama | #171 | #185 (apilada sobre #182) ; seguimiento #190 `31db911` | Arnés `contextoProyecto`: B lenta, endpoint fallido, A→B→A, refresco parcial; probe deja de mostrar PR/contenedor de A como B  Revisión: unlinked son globales, no contenedores del proyecto; exclusión y rechazo antes de IPC, rojo→verde en #190. | `selectProject` sin test unitario (importa Tauri); estados de lecturas no Docker/PR sin pintar |
-| FE-05 | P1 | reproducido · corregido en rama | #171/#172 | #184 | Arnés `hilosEnvio`: fallo desde padre/hijo → 0 envíos; cambio de sesión durante la espera → envío solo al id nuevo | Nativo con proveedores |
+| FE-04 | P1 | integrado; aceptación pendiente | #171 | #185 (apilada sobre #182) ; seguimiento #190 `31db911` (main `1cac7b3`) | Arnés `contextoProyecto`: B lenta, endpoint fallido, A→B→A, refresco parcial; probe deja de mostrar PR/contenedor de A como B  Revisión: unlinked son globales, no contenedores del proyecto; exclusión y rechazo antes de IPC, rojo→verde en #190. | `selectProject` sin test unitario (importa Tauri); estados de lecturas no Docker/PR sin pintar |
+| FE-05 | P1 | integrado; aceptación pendiente | #171/#172 | #184 `8833fc6` (main `9a185db`) | `tests/hilosEnvio.test.ts` (arnés `hilosEnvio`): fallo desde padre/hijo → 0 envíos; cambio de sesión durante la espera → envío solo al id nuevo | Nativo con proveedores |
 | FE-12 | P2 | integrado; aceptación pendiente | #171 | #182 | `confirmarNota`: la provisional se conserva si falla y un reintento no duplica | Nativo |
-| FE-06 | P2 | reproducido · corregido en rama | #171/#172 | #184 | Mismo payload de bloques en chat e hilo; partes con adjuntos por sesión | Persistencia del borrador multimodal tras reinicio |
-| FE-13 | P2 | fix inicial integrado; seguimiento #190 en rama | #171 | #185 ; seguimiento #190 `31db911` | DTO `DockerView` real; estados leyendo/error/no disponible/vacío; aviso tras IPC  Revisión: unlinked son globales, no contenedores del proyecto; exclusión y rechazo antes de IPC, rojo→verde en #190. | Docker real |
-| FE-07 | P2 | corregido en rama | #171 | #188 | Aceptar → `task_save` done; Reintentar → `flow_enqueue` del último prompt; éxito tras IPC y refresco (10 casos) | Nativo; Aceptar aparece en verificación |
+| FE-06 | P2 | integrado; aceptación pendiente | #171/#172 | #184 `8833fc6` (main `9a185db`) | Mismo payload de bloques en chat e hilo; partes con adjuntos por sesión (`tests/hilosEnvio.test.ts`: arnés y `swapKeptParts`) | Persistencia del borrador multimodal tras reinicio |
+| FE-13 | P2 | integrado; aceptación pendiente | #171 | #185 ; seguimiento #190 `31db911` (main `1cac7b3`) | DTO `DockerView` real; estados leyendo/error/no disponible/vacío; aviso tras IPC  Revisión: unlinked son globales, no contenedores del proyecto; exclusión y rechazo antes de IPC, rojo→verde en #190. | Docker real |
+| FE-07 | P2 | integrado; aceptación pendiente | #171 | #188 `d7d82ef` (main `5d81d5d`) | Aceptar → `task_save` done; Reintentar → `flow_enqueue` del último prompt; éxito tras IPC y refresco (`tests/next3Veracidad.test.ts`) | Nativo; Aceptar aparece en verificación |
 | FE-08 | P2 | integrado; aceptación pendiente | #171/#173 | #189 (apilada sobre #185) | Revisión → confirmación por SHA → publicación una vez; cerrada ≠ fusionada; fallo de lectura ≠ sin PR (6 tests) | GitHub real; merge sin conectar (decisión de alcance) |
-| FE-09 | P2 | corregido en rama | #171 | #188 | Sin demo ni versión/fecha inventadas en modo real | Conectar artifacts H4 |
-| FE-10 | P2 | corregido en rama; #187 fusionada solo en #184 | #171 | #187 (apilada sobre #184) | Inserción única en el compositor montado de la sesión, nunca en otra (4 tests) | Integrar #184 en main; test de montaje real del Composer |
+| FE-09 | P2 | integrado; aceptación pendiente | #171 | #188 `d7d82ef` (main `5d81d5d`); #276 `28de454` | Sin demo ni versión/fecha inventadas en modo real (`tests/next3Veracidad.test.ts`, comprobación del código fuente). «Versiones» abre el comparador de artifacts H4 (`tests/toolsIntegracionFinal.test.ts`) | Nativo |
+| FE-10 | P2 | integrado; aceptación pendiente | #171 | #187 `270e550`, dentro de #184 (main `9a185db`) | Inserción única en el compositor montado de la sesión, nunca en otra (`tests/composerInserciones.test.ts`, 4 tests). Brief de Studio en el Composer montado: `tests/studioIdentidadBrowser.mjs` (#209) | Montaje real de la referencia de Brain; nativo |
 | FE-11 | P2 | integrado; aceptación pendiente | #171 | #186 | Aviso de otro proyecto visible con su dueño; navegación cambia primero de proyecto | Índice H4 global |
 | FE-14 | P2 | integrado; aceptación pendiente | #171/#173 | #186 | URL completa conservada; allowlist por origen intacta; evidencia del runtime | Runtime Chromium real verificado (abajo); panel nativo e imagen de captura pendientes |
+| FE-15 | P2 | confirmado por lectura; sin corregir | #171 (errores silenciados y recuperación) | — | Vista Archivos, «Cambios»: para un archivo abierto desde el árbol, `showDiff` (`src/next3/views/Simple.tsx:69`) envía su ruta absoluta a `git_diff_texts`, y `relative` (`src-tauri/src/git.rs:39`) solo admite rutas relativas. Resultado: aviso «Sin diff». Los archivos abiertos con `gitPath` no se ven afectados | Reproducir en la app; test rojo→verde y corrección. Hay una sin integrar en la rama local `sesion/v41-h5-candidata` (`1cc06a8`) |
+| FE-16 | P1 | confirmado por lectura; sin corregir | #171 (integridad de Brain) | — | El guardado del lienzo espera 700 ms (`canvasTimer`, `src/next3/store.ts:82`). Al cambiar de proyecto, la carga del nuevo lienzo cancela el temporizador; si llega a dispararse, `saveCanvas` (`src/next3/data/real.ts:263`) descarta lo que no es del proyecto activo. Al cerrar tampoco se vacía: `CloseGuard` solo cubre archivos. Se puede perder el último cambio | Reproducir en la app; test rojo→verde que cambie de proyecto y cierre antes de 700 ms; corrección |
 | V-01 | P1 val. | contrastado parcialmente (Solid cliente) | #171 | — | Arneses Brain/contexto/hilos ejecutan efectos cliente y conservan regresiones rojas/verdes. | Recorridos con controles nativos, no cubiertos por arneses |
-| V-02 | P1 val. | por contrastar | #172 | — | — | Harness con controles visibles |
-| IN-01 | P1 acept. | por contrastar | #173 | — | — | — |
-| O-01 | P2 | corregido en rama | #171 | #188 | Seguridad: comprobando / error / pendientes / validado | Nativo |
-| O-02 | P2 | riesgo no medido | #171 | — | — | Medir antes de afirmar fuga |
-| O-03 | P1 acept. | abierto | #175/#170 | — | — | Candidata posterior a #168 |
+| V-02 | P1 val. | confirmado por lectura; sin corregir | #172 | — | `tests/next3_nativo_webview.ts` fija la raíz con `api.setRoot` (l. 32), elige proyecto con `appActions.selectProject` (l. 37), crea la sesión con `appActions.createSession` (l. 47) y envía con `send` (l. 56), sin usar los controles visibles | Harness nativo que haga esos cuatro pasos con los controles visibles |
+| IN-01 | P1 acept. | confirmado por lectura; sin corregir | #173 | — | `Conexiones.tsx` guarda, prueba y descubre Coolify, importa el token de Cloudflare e invita o revoca equipos. Ninguna vista llama a `saveLink`, `planDeploy`, `saveZone`, `createDnsPlan`, `serverStart` ni `grantProject` (`src/ipc.ts`); de sbx solo se usa `diagnostics` | Decidir el alcance de la interfaz: vínculo de proyecto y plan, zona y propuesta DNS, cliente Remote y recorrido sbx. Después, staging |
+| O-01 | P2 | integrado; aceptación pendiente | #171 | #188 `afc680b` (main `5d81d5d`) | Seguridad: comprobando / error / pendientes / validado (`tests/next3Veracidad.test.ts`) | Nativo |
+| O-02 | P2 | riesgo no medido | #171 | — | Sin medida que lo confirme o descarte: `docs/validacion-v41/rendimiento.md` solo cubre 12 s de reposo | Medir en la app heap, nodos DOM y listeners tras una recolección forzada, en ciclos repetidos de abrir y cerrar vistas y cambiar de proyecto, y en una sesión larga (8 h, #292). Un crecimiento sostenido lo confirma; una meseta lo descarta. Relacionada: #318 |
+| O-03 | P1 acept. | abierto | #175/#170 | — | — | 0.2.81-dev.0 (`0c53cbc`, 16-12-2026) ya es posterior a #168, pero es una versión de desarrollo sin aceptación nativa y anterior al `main` actual |
 | O-04 | P2 | abierto | #174 | — | — | Equivalencia y plantillas ligadas a SHA |
 
 ## Reanudación del 10-12-2026: CI y revisión de integración
@@ -135,6 +139,19 @@ Código comprobado en `db9dd495ad0c93c451a997755de2c35570974e17` (el commit post
 La suite Rust completa detectó antes un fallo ambiental por falta de disco y una carrera del servidor HTTP de pruebas (socket aceptado no bloqueante/lectura TCP incompleta). Se liberó únicamente el target de desarrollo creado en esta sesión; el arnés HTTP usa ahora socket bloqueante y lee hasta completar headers y cuerpo. La pasada completa final es la indicada arriba, sin esos fallos. La revisión independiente de Coolify confirmó corregidos los cuatro hallazgos antes de la pasada final.
 
 **Pendiente:** CI del conjunto remoto; aceptación nativa de producto con proveedores, control visible y reinicio; Coolify/Cloudflare/GitHub/Remote/sbx de staging; medición O-02; identidad de encargo para B-07/T2; gates y periodos reales de uso de #174/#170. Las pruebas controladas, los probes de CI y Chromium sintético no sustituyen esos recorridos. No se cierran las issues de certificación.
+
+## Contraste con main, 28-12-2026
+
+Lectura de `main@4ff631e` y de las PR integradas, sin ejecutar pruebas ni la app. La tabla de hallazgos refleja este contraste; las secciones fechadas anteriores se conservan como estaban. «Resuelto» significa corregido e integrado con prueba, no aceptado en nativo.
+
+| Clasificación | Hallazgos |
+|---|---|
+| Resueltos | B-01, B-02, B-02b, B-03, B-05, B-06, B-07, FE-01 a FE-14, O-01 |
+| Confirmados, sin corregir | V-02, IN-01, FE-15, FE-16 |
+| Descartados | Ninguno |
+| Sin clasificar | O-02 (falta medir) · B-04 y V-01 (cobertura parcial) · O-03 y O-04 (aceptación y certificación, #170/#174/#175) |
+
+El criterio de clasificación de #171 sigue abierto mientras quede algún hallazgo sin clasificar.
 
 ## Decisiones pendientes de los responsables
 
