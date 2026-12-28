@@ -2836,7 +2836,7 @@ export const integrations = {
 
 /** RF-28: copias del perfil. `label`: `manual`, `pre-restore` o `pre-vN` (antes de una migración). */
 export type DataBackup = { file: string; label: string; size: number; modified: number | null };
-export type RestoreStatus = { pending: boolean; schemaVersion: number | null; error: string | null };
+export type RestoreStatus = { pending: boolean; schemaVersion: number | null; error: string | null; rawBackups: string[] };
 export const dataBackups = {
   list: () => invoke<DataBackup[]>('data_backups_list'),
   create: () => invoke<DataBackup[]>('data_backup_create'),

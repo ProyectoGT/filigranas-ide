@@ -75,6 +75,9 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
           <button class="btn quiet" disabled={busy()} onClick={() => void cancelar()}>Cancelar</button>
         </div>
       )}</Show>
+      <For each={pendiente()?.rawBackups}>{carpeta => (
+        <p class="quiet">La base dañada se guardó en la carpeta <code>{carpeta}</code> del perfil.</p>
+      )}</For>
       <Show when={pendiente()?.pending && !pendiente()?.error}>
         <div class="callout warn" role="status" data-restore-pending>
           <div><strong>Restauración pendiente</strong><span>Se aplicará al abrir Filigranas de nuevo. La base actual se guardará antes como copia.</span></div>

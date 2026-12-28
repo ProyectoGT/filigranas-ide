@@ -7,13 +7,14 @@
 use std::{collections::HashSet, fs, io, path::{Path, PathBuf}, sync::{Mutex, OnceLock}};
 
 use rusqlite::{Connection, OpenFlags};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
 
 use crate::{db, err, CmdResult};
 
 const DB_FILE: &str = "filigranas.db";
 const PENDING: &str = "filigranas.db.restore-pending";
+const IN_PROGRESS: &str = "filigranas.db.restore-in-progress";
 const RESTORE_ERROR: &str = "filigranas.db.restore-error";
 const SIDECARS: [&str; 3] = ["filigranas.db-wal", "filigranas.db-shm", "filigranas.db-journal"];
 static RESTORE_COMMAND: Mutex<()> = Mutex::new(());
@@ -34,6 +35,7 @@ pub struct RestoreStatus {
     pending: bool,
     schema_version: Option<i64>,
     error: Option<String>,
+    raw_backups: Vec<String>,
 }
 
 fn data_dir(app: &AppHandle) -> CmdResult<PathBuf> {
@@ -79,7 +81,7 @@ fn inside_profile(dir: &Path, dest: &Path) -> CmdResult<bool> {
     // Los ancestros ya resueltos permiten comparar también la identidad de la carpeta
     // en volúmenes que distinguen mayúsculas o usan reglas propias para los nombres.
     for ancestor in parent.ancestors() {
-        if same_file::is_same_file(ancestor, &profile).map_err(err)? { return Ok(true); }
+        if ancestor == profile || same_file::is_same_file(ancestor, &profile).unwrap_or(false) { return Ok(true); }
     }
     Ok(false)
 }
@@ -150,8 +152,8 @@ fn schedule_in(dir: &Path, source: &Path) -> CmdResult<i64> {
         let version = validate_source(&tmp)?;
         file.sync_all().map_err(err)?;
         drop(file);
-        fs::rename(&tmp, &pending).map_err(err)?;
         remove_if_present(&dir.join(RESTORE_ERROR)).map_err(err)?;
+        fs::rename(&tmp, &pending).map_err(err)?;
         if let Err(e) = sync_directory(dir) {
             crate::diag::warn("datos.restore", "no se pudo sincronizar el directorio del pendiente", serde_json::json!({ "error": e.to_string() }));
         }
@@ -176,6 +178,7 @@ fn copy_private(source: &Path, dest: &Path) -> io::Result<()> {
     output.sync_all()
 }
 
+#[derive(Debug, Deserialize, Serialize)]
 enum Previous {
     Absent,
     Snapshot(PathBuf),
@@ -185,32 +188,45 @@ enum Previous {
 fn preserve_previous(dir: &Path) -> CmdResult<Previous> {
     let path = dir.join(DB_FILE);
     if !path.try_exists().map_err(err)? { return Ok(Previous::Absent); }
+    // SQLite puede rehacer el SHM o recuperar un journal al abrir. Guardamos los
+    // archivos originales primero; este temporal solo se publica si hay corrupción.
+    let staging = dir.join(format!(".restore-raw-{}", uuid::Uuid::new_v4()));
+    fs::create_dir(&staging).map_err(err)?;
     let snapshot = (|| {
-        let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-        let backup = db::backup_database_snapshot(&conn, &path, "pre-restore")?;
-        // Que un lector externo no impida volcar las escrituras antes de retirar el WAL.
-        let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
-        conn.close().map_err(|(_, e)| e)?;
-        Ok::<_, rusqlite::Error>((backup, busy))
-    })();
-    match snapshot {
-        Ok((backup, 0)) => return Ok(Previous::Snapshot(backup)),
-        Ok(_) => return Err("La base actual está ocupada y no se pudo cerrar su WAL.".into()),
-        Err(e) if matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase))
-            || matches!(&e, rusqlite::Error::SqliteFailure(code, _) if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY) => {}
-        Err(e) => return Err(format!("No se pudo guardar la base actual: {e}")),
-    }
-    let raw = dir.join(format!("pre-restore-danada-{}", uuid::Uuid::new_v4()));
-    fs::create_dir(&raw).map_err(err)?;
-    copy_private(&path, &raw.join(DB_FILE)).map_err(err)?;
-    for name in SIDECARS {
-        if dir.join(name).try_exists().map_err(err)? {
-            copy_private(&dir.join(name), &raw.join(name)).map_err(err)?;
+        copy_private(&path, &staging.join(DB_FILE)).map_err(err)?;
+        for name in SIDECARS {
+            if dir.join(name).try_exists().map_err(err)? {
+                copy_private(&dir.join(name), &staging.join(name)).map_err(err)?;
+            }
         }
+        sync_directory(&staging).map_err(err)?;
+        let snapshot = (|| {
+            let conn = Connection::open_with_flags(&path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+            conn.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+            let backup = db::backup_database_snapshot(&conn, &path, "pre-restore")?;
+            // Que un lector externo no impida volcar las escrituras antes de retirar el WAL.
+            let busy: i64 = conn.query_row("PRAGMA wal_checkpoint(TRUNCATE)", [], |r| r.get(0))?;
+            conn.close().map_err(|(_, e)| e)?;
+            Ok::<_, rusqlite::Error>((backup, busy))
+        })();
+        match snapshot {
+            Ok((backup, 0)) => return Ok(Previous::Snapshot(backup)),
+            Ok(_) => return Err("La base actual está ocupada y no se pudo cerrar su WAL.".into()),
+            Err(e) if matches!(e.sqlite_error_code(), Some(rusqlite::ErrorCode::DatabaseCorrupt | rusqlite::ErrorCode::NotADatabase))
+                || matches!(&e, rusqlite::Error::SqliteFailure(code, _) if code.extended_code == rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY) => {}
+            Err(e) => return Err(format!("No se pudo guardar la base actual: {e}")),
+        }
+        let raw = dir.join(format!("pre-restore-danada-{}", uuid::Uuid::new_v4()));
+        fs::rename(&staging, &raw).map_err(err)?;
+        sync_directory(dir).map_err(err)?;
+        Ok(Previous::Raw(raw))
+    })();
+    // Solo se retiran los temporales que acaba de crear este intento.
+    for name in std::iter::once(DB_FILE).chain(SIDECARS) {
+        let _ = remove_if_present(&staging.join(name));
     }
-    sync_directory(&raw).map_err(err)?;
-    sync_directory(dir).map_err(err)?;
-    Ok(Previous::Raw(raw))
+    let _ = fs::remove_dir(&staging);
+    snapshot
 }
 
 fn sync_directory(path: &Path) -> io::Result<()> {
@@ -221,22 +237,73 @@ fn sync_directory(path: &Path) -> io::Result<()> {
     Ok(())
 }
 
-fn rollback(dir: &Path, previous: Previous) -> io::Result<()> {
+fn rollback(dir: &Path, previous: &Previous) -> io::Result<()> {
     for name in SIDECARS { remove_if_present(&dir.join(name))?; }
     let source = match previous {
         Previous::Absent => return remove_if_present(&dir.join(DB_FILE)).map(|_| ()),
-        Previous::Snapshot(path) => path,
-        Previous::Raw(raw) => {
-            for name in SIDECARS {
-                if raw.join(name).try_exists()? { copy_private(&raw.join(name), &dir.join(name))?; }
-            }
-            raw.join(DB_FILE)
-        }
+        Previous::Snapshot(path) => path.clone(),
+        Previous::Raw(raw) => raw.join(DB_FILE),
     };
     let tmp = dir.join(format!("{PENDING}.{}", uuid::Uuid::new_v4()));
     let result = copy_private(&source, &tmp).and_then(|()| fs::rename(&tmp, dir.join(DB_FILE)));
     if result.is_err() { let _ = remove_if_present(&tmp); }
+    result?;
+    // Los auxiliares solo aparecen después de sustituir la base. Si el rename
+    // falla, ninguno puede acabar asociado a la base que se intentaba retirar.
+    if let Previous::Raw(raw) = previous {
+        for name in SIDECARS {
+            if raw.join(name).try_exists()? { copy_private(&raw.join(name), &dir.join(name))?; }
+        }
+    }
+    sync_directory(dir)
+}
+
+fn mark_in_progress(dir: &Path, previous: &Previous) -> CmdResult<()> {
+    use io::Write;
+    let tmp = dir.join(format!("{IN_PROGRESS}.{}", uuid::Uuid::new_v4()));
+    let result = (|| {
+        let mut file = db::create_private(&tmp).map_err(err)?;
+        serde_json::to_writer(&mut file, previous).map_err(err)?;
+        file.flush().map_err(err)?;
+        file.sync_all().map_err(err)?;
+        drop(file);
+        fs::rename(&tmp, dir.join(IN_PROGRESS)).map_err(err)?;
+        sync_directory(dir).map_err(err)
+    })();
+    if result.is_err() { let _ = remove_if_present(&tmp); }
     result
+}
+
+fn read_in_progress(dir: &Path) -> CmdResult<Option<Previous>> {
+    let file = match fs::File::open(dir.join(IN_PROGRESS)) {
+        Ok(file) => file,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(err(e)),
+    };
+    let previous = serde_json::from_reader(file).map_err(err)?;
+    let (path, prefix, suffix) = match &previous {
+        Previous::Absent => return Ok(Some(previous)),
+        Previous::Snapshot(path) => (path, "filigranas.db.pre-restore-", ".sqlite3"),
+        Previous::Raw(path) => (path, "pre-restore-danada-", ""),
+    };
+    let valid_name = path.file_name().and_then(|name| name.to_str())
+        .and_then(|name| name.strip_prefix(prefix))
+        .and_then(|name| name.strip_suffix(suffix))
+        .is_some_and(|id| uuid::Uuid::parse_str(id).is_ok());
+    if path.parent() != Some(dir) || !valid_name {
+        return Err("El marcador de restauración no identifica una copia anterior del perfil.".into());
+    }
+    Ok(Some(previous))
+}
+
+fn save_restore_error(dir: &Path, cause: &str) -> io::Result<()> {
+    use io::Write;
+    let path = dir.join(RESTORE_ERROR);
+    remove_if_present(&path)?;
+    let mut file = db::create_private(&path)?;
+    file.write_all(cause.as_bytes())?;
+    file.sync_all()?;
+    sync_directory(dir)
 }
 
 #[derive(Debug)]
@@ -260,8 +327,9 @@ fn apply_pending(dir: &Path) -> Result<Connection, RestoreFailure> {
     let result = (|| {
         copy_private(&pending, &tmp).map_err(err)?;
         let previous = preserve_previous(dir)?;
-        let mut removed_sidecars = false;
+        mark_in_progress(dir, &previous)?;
         let mut replaced = false;
+        let mut removed_sidecars = false;
         let applied = (|| {
             for name in SIDECARS {
                 removed_sidecars |= remove_if_present(&dir.join(name)).map_err(err)?;
@@ -270,14 +338,16 @@ fn apply_pending(dir: &Path) -> Result<Connection, RestoreFailure> {
             replaced = true;
             let conn = db::open(&db_path).map_err(err)?;
             remove_if_present(&pending).map_err(err)?;
+            sync_directory(dir).map_err(err)?;
+            remove_if_present(&dir.join(IN_PROGRESS)).map_err(err)?;
             Ok(conn)
         })();
         applied.map_err(|cause: String| {
-            if !replaced && !(removed_sidecars && matches!(previous, Previous::Raw(_))) {
+            if !(replaced || (removed_sidecars && matches!(previous, Previous::Raw(_)))) {
                 return cause.into();
             }
             let had_previous = !matches!(previous, Previous::Absent);
-            match rollback(dir, previous) {
+            match rollback(dir, &previous) {
                 Ok(()) if replaced && had_previous => format!("{cause}. Se ha recuperado la base anterior.").into(),
                 Ok(()) => cause.into(),
                 Err(recovery) => RestoreFailure {
@@ -293,23 +363,34 @@ fn apply_pending(dir: &Path) -> Result<Connection, RestoreFailure> {
 
 /// Solo se intenta una vez por programación. Tras un fallo se puede cancelar o elegir otra copia.
 pub(crate) fn open_profile(dir: &Path) -> CmdResult<Connection> {
-    if should_restore(dir)? {
+    let failure = if let Some(previous) = read_in_progress(dir)? {
+        rollback(dir, &previous).map_err(|e| format!("No se pudo revertir la restauración interrumpida: {e}"))?;
+        Some(RestoreFailure {
+            cause: "La restauración se interrumpió. Se ha recuperado el estado anterior del perfil.".into(),
+            rollback_failed: false,
+        })
+    } else if should_restore(dir)? {
         match apply_pending(dir) {
             Ok(conn) => return Ok(conn),
-            Err(RestoreFailure { cause, rollback_failed }) => {
-                crate::diag::warn("datos.restore", "falló la restauración", serde_json::json!({ "error": cause }));
-                let mut file = db::create_private(&dir.join(RESTORE_ERROR)).map_err(|e| format!("{cause}. No se pudo guardar el aviso: {e}"))?;
-                io::Write::write_all(&mut file, cause.as_bytes()).map_err(err)?;
-                file.sync_all().map_err(err)?;
-                if rollback_failed { return Err(cause); }
-            }
+            Err(failure) => Some(failure),
+        }
+    } else {
+        None
+    };
+    if let Some(RestoreFailure { cause, rollback_failed }) = failure {
+        crate::diag::warn("datos.restore", "falló la restauración", serde_json::json!({ "error": cause }));
+        let saved = save_restore_error(dir, &cause);
+        if rollback_failed { return Err(cause); }
+        if let Err(e) = saved.and_then(|()| remove_if_present(&dir.join(IN_PROGRESS)).map(|_| ())) {
+            crate::diag::warn("datos.restore", "no se pudo guardar el aviso o cerrar el marcador", serde_json::json!({ "error": e.to_string() }));
         }
     }
     db::open(&dir.join(DB_FILE)).map_err(err)
 }
 
 pub(crate) fn should_restore(dir: &Path) -> CmdResult<bool> {
-    Ok(dir.join(PENDING).try_exists().map_err(err)? && !dir.join(RESTORE_ERROR).try_exists().map_err(err)?)
+    Ok(dir.join(IN_PROGRESS).try_exists().map_err(err)?
+        || (dir.join(PENDING).try_exists().map_err(err)? && !dir.join(RESTORE_ERROR).try_exists().map_err(err)?))
 }
 
 fn status_in(dir: &Path) -> CmdResult<RestoreStatus> {
@@ -322,7 +403,17 @@ fn status_in(dir: &Path) -> CmdResult<RestoreStatus> {
         Err(e) => return Err(err(e)),
     };
     let schema_version = if exists { read_source(&pending).and_then(|conn| source_version(&conn)).ok() } else { None };
-    Ok(RestoreStatus { pending: exists, schema_version, error })
+    let mut raw_backups = Vec::new();
+    for entry in fs::read_dir(dir).map_err(err)? {
+        let entry = entry.map_err(err)?;
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.strip_prefix("pre-restore-danada-").is_some_and(|id| uuid::Uuid::parse_str(id).is_ok())
+            && entry.file_type().map_err(err)?.is_dir() {
+            raw_backups.push(name);
+        }
+    }
+    raw_backups.sort_unstable();
+    Ok(RestoreStatus { pending: exists, schema_version, error, raw_backups })
 }
 
 fn cancel_in(dir: &Path) -> CmdResult<RestoreStatus> {
@@ -349,7 +440,11 @@ fn export_in(dir: &Path, source: &Path, dest: &Path) -> CmdResult<()> {
     if inside_profile(dir, dest)? { return Err("Elige una carpeta fuera del perfil de Filigranas.".into()); }
     let tmp = dest.with_file_name(format!(".filigranas-export-{}.tmp", uuid::Uuid::new_v4()));
     let result = (|| {
-        copy_private(source, &tmp).map_err(err)?;
+        let mut input = fs::File::open(source).map_err(err)?;
+        let mut output = fs::File::create_new(&tmp).map_err(err)?;
+        io::copy(&mut input, &mut output).map_err(err)?;
+        output.sync_all().map_err(err)?;
+        drop(output);
         validate_source(&tmp)?;
         // Sustituye la entrada del destino, sin escribir a través de un enlace existente.
         fs::rename(&tmp, dest).map_err(err)
@@ -379,8 +474,8 @@ pub async fn data_restore_schedule(app: AppHandle, file: Option<String>, path: O
             (None, Some(p)) => PathBuf::from(p),
             _ => return Err("Indica una copia o un archivo a importar.".into()),
         };
-        let version = schedule_in(&dir, &source)?;
-        Ok(RestoreStatus { pending: true, schema_version: Some(version), error: None })
+        schedule_in(&dir, &source)?;
+        status_in(&dir)
     }).await.map_err(err)?
 }
 
@@ -493,7 +588,7 @@ mod tests {
         assert!(status.error.as_deref().unwrap().contains("legible"));
         assert!(!should_restore(&dir).unwrap(), "un reinicio no vuelve a intentar el mismo pendiente");
         assert_eq!(marca(&dir).as_deref(), Some("original"));
-        assert_eq!(cancel_in(&dir).unwrap(), RestoreStatus { pending: false, schema_version: None, error: None });
+        assert_eq!(cancel_in(&dir).unwrap(), RestoreStatus { pending: false, schema_version: None, error: None, raw_backups: vec![] });
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -507,7 +602,9 @@ mod tests {
         let raw = fs::read_dir(&dir).unwrap().map(Result::unwrap)
             .find(|entry| entry.file_name().to_string_lossy().starts_with("pre-restore-danada-")).unwrap();
         assert_eq!(fs::read(raw.path().join(DB_FILE)).unwrap(), b"base danada");
-        assert!(!status_in(&dir).unwrap().pending);
+        let status = status_in(&dir).unwrap();
+        assert!(!status.pending);
+        assert_eq!(status.raw_backups, vec![raw.file_name().to_string_lossy().into_owned()]);
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -527,6 +624,111 @@ mod tests {
         assert!(status.error.as_deref().unwrap().contains("Se ha recuperado la base anterior"));
         assert!(list_in(&dir).unwrap().iter().any(|b| b.label == "pre-restore"));
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn damaged_database_and_live_wal_are_preserved_byte_for_byte() {
+        let dir = perfil();
+        let path = dir.join(DB_FILE);
+        let conn = db::open(&path).unwrap();
+        conn.execute_batch("CREATE TABLE damaged(value); INSERT INTO damaged VALUES ('base'); PRAGMA wal_checkpoint(TRUNCATE);").unwrap();
+        let offset: i64 = conn.query_row(
+            "SELECT (rootpage - 1) * (SELECT page_size FROM pragma_page_size) FROM sqlite_schema WHERE name='damaged'",
+            [], |r| r.get(0),
+        ).unwrap();
+        conn.set_db_config(rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true).unwrap();
+        db::set_setting(&conn, "marca", "solo-en-wal").unwrap();
+        conn.close().unwrap();
+        let mut bytes = fs::read(&path).unwrap();
+        bytes[offset as usize] = 0;
+        fs::write(&path, &bytes).unwrap();
+        let wal = fs::read(dir.join(SIDECARS[0])).unwrap();
+        let shm = fs::read(dir.join(SIDECARS[1])).unwrap();
+        let Previous::Raw(raw) = preserve_previous(&dir).unwrap() else { panic!("falta la copia en bruto") };
+        assert_eq!(fs::read(raw.join(SIDECARS[0])).unwrap(), wal);
+        assert_eq!(fs::read(raw.join(SIDECARS[1])).unwrap(), shm);
+        assert!(fs::read(raw.join(DB_FILE)).unwrap() == bytes);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn raw_rollback_copies_auxiliaries_only_after_replacing_the_database() {
+        let dir = perfil();
+        let raw = dir.join("raw");
+        fs::create_dir(&raw).unwrap();
+        fs::write(raw.join(DB_FILE), b"base original danada").unwrap();
+        fs::write(raw.join(SIDECARS[0]), b"wal original").unwrap();
+        let previous = Previous::Raw(raw.clone());
+        let live = dir.join(DB_FILE);
+        fs::remove_file(&live).unwrap();
+        fs::create_dir(&live).unwrap(); // NTFS y Unix impiden sustituir este directorio por un archivo.
+        assert!(rollback(&dir, &previous).is_err());
+        assert!(!dir.join(SIDECARS[0]).exists());
+        assert_eq!(fs::read(raw.join(SIDECARS[0])).unwrap(), b"wal original");
+        fs::remove_dir(&live).unwrap();
+        fs::write(&live, b"otra base").unwrap();
+        rollback(&dir, &previous).unwrap();
+        assert_eq!(fs::read(live).unwrap(), b"base original danada");
+        assert_eq!(fs::read(dir.join(SIDECARS[0])).unwrap(), b"wal original");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn interrupted_restore_recovers_the_same_previous_snapshot_at_each_step() {
+        for step in 0..=4 {
+            let dir = perfil();
+            schedule_in(&dir, &dir.join(DB_FILE)).unwrap();
+            db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "anterior al cambio").unwrap();
+            let previous = preserve_previous(&dir).unwrap();
+            mark_in_progress(&dir, &previous).unwrap();
+            if step >= 1 {
+                for name in SIDECARS { remove_if_present(&dir.join(name)).unwrap(); }
+            }
+            if step >= 2 { fs::copy(dir.join(PENDING), dir.join(DB_FILE)).unwrap(); }
+            if step >= 3 { drop(db::open(&dir.join(DB_FILE)).unwrap()); }
+            if step >= 4 { fs::remove_file(dir.join(PENDING)).unwrap(); }
+            drop(open_profile(&dir).unwrap());
+            assert_eq!(marca(&dir).as_deref(), Some("anterior al cambio"), "paso {step}");
+            assert!(!should_restore(&dir).unwrap(), "paso {step}");
+            assert!(status_in(&dir).unwrap().error.unwrap().contains("interrumpió"));
+            fs::remove_dir_all(dir).unwrap();
+        }
+    }
+
+    #[test]
+    fn a_failed_notice_does_not_prevent_opening_the_recovered_profile() {
+        let dir = perfil();
+        let previous = preserve_previous(&dir).unwrap();
+        mark_in_progress(&dir, &previous).unwrap();
+        fs::create_dir(dir.join(RESTORE_ERROR)).unwrap();
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("original"));
+        assert!(dir.join(IN_PROGRESS).exists(), "se conserva el marcador hasta poder registrar el aviso");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn import_accepts_previous_version_and_rejects_an_unknown_virtual_table() {
+        let dir = perfil();
+        let path = dir.join(DB_FILE);
+        let conn = Connection::open(&path).unwrap();
+        conn.pragma_update(None, "user_version", db::SCHEMA_VERSION - 1).unwrap();
+        assert!(executable_schema(&conn).unwrap().iter().any(|sql| sql.starts_with("CREATE TRIGGER")));
+        assert_eq!(schedule_in(&dir, &path).unwrap(), db::SCHEMA_VERSION - 1);
+        conn.execute_batch("CREATE VIRTUAL TABLE local_index USING fts5(title);").unwrap();
+        assert!(validate_source(&path).unwrap_err().contains("ajenos"));
+        drop(conn);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn schedule_leaves_the_old_pending_when_the_old_error_cannot_be_removed() {
+        let dir = perfil();
+        fs::write(dir.join(PENDING), b"pendiente anterior").unwrap();
+        fs::create_dir(dir.join(RESTORE_ERROR)).unwrap();
+        assert!(schedule_in(&dir, &dir.join(DB_FILE)).is_err());
+        assert_eq!(fs::read(dir.join(PENDING)).unwrap(), b"pendiente anterior");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
