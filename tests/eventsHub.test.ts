@@ -28,12 +28,24 @@ globalThis.setInterval = () => 1;
 globalThis.clearInterval = () => {};
 
 const originalSetTimeout = globalThis.setTimeout;
+const originalClearTimeout = globalThis.clearTimeout;
+const pendingTimeouts = new Map();
+let timerSeq = 1;
 globalThis.setTimeout = (fn, ms, ...args) => {
   if (ms === 500) {
     queueMicrotask(() => fn(...args));
     return 0;
   }
+  if (ms === 5000) {
+    const id = ++timerSeq;
+    pendingTimeouts.set(id, () => fn(...args));
+    return id;
+  }
   return originalSetTimeout(fn, ms, ...args);
+};
+globalThis.clearTimeout = (id) => {
+  if (pendingTimeouts.delete(id)) return;
+  originalClearTimeout(id);
 };
 
 const errors = [];
@@ -42,6 +54,8 @@ console.error = (...args) => { errors.push(args); };
 const mock = globalThis.__HUB_MOCK__ = {
   nativeRuntime: true,
   failChannels: new Set(),
+  failOnlyHubChannels: new Set(),
+  hangChannels: new Map(),
   failImport: false,
   toasts: [],
   calls: [],
@@ -50,9 +64,15 @@ const mock = globalThis.__HUB_MOCK__ = {
   focusListeners,
   errors,
   listen(channel, handler) {
+    if (mock.hangChannels.has(channel)) {
+      return mock.hangChannels.get(channel);
+    }
     return (async () => {
       if (mock.failChannels.has(channel)) {
         throw new Error('fallo simulado en ' + channel);
+      }
+      if (mock.failOnlyHubChannels.has(channel) && mock.activeByChannel(channel).length >= 1) {
+        throw new Error('fallo simulado solo en hub para ' + channel);
       }
       const entry = { channel, handler, active: true, unlistenCount: 0 };
       mock.active.push(entry);
@@ -66,10 +86,17 @@ const mock = globalThis.__HUB_MOCK__ = {
   activeByChannel(channel) {
     return mock.active.filter((e) => e.channel === channel && e.active);
   },
-  hubActive() {
-    // Los dos diarios de permissionJournal nunca se desuscriben (startOnce);
-    // aquí filtramos las entradas que no pertenecen al journal según su orden de alta.
-    return mock.active.filter((e) => e.active);
+  fireFocus() {
+    for (const fn of [...focusListeners]) fn();
+  },
+  flushTimeouts() {
+    for (const [id, fn] of [...pendingTimeouts]) {
+      pendingTimeouts.delete(id);
+      fn();
+    }
+  },
+  async flush() {
+    for (let i = 0; i < 30; i++) await Promise.resolve();
   },
 };
 
@@ -170,28 +197,24 @@ test('#171: fallo a mitad en modo real conserva las suscripciones sanas, avisa e
 
     const dispose = await startEventHub();
 
-    // Los 2 diarios (session, coordinator) + las 4 suscripciones sanas del hub siguen activas.
     assert.equal(mock.activeByChannel('session').length, 2, 'diario + hub de session activos');
     assert.equal(mock.activeByChannel('coordinator').length, 2, 'diario + hub de coordinator activos');
     assert.equal(mock.activeByChannel('workspace-changed').length, 0, 'el canal fallido no quedó registrado');
     assert.equal(mock.activeByChannel('tasks-changed').length, 1, 'tasks-changed sigue activo pese al fallo previo');
     assert.equal(mock.activeByChannel('sessions-changed').length, 1, 'sessions-changed sigue activo pese al fallo previo');
 
-    // Aviso claro en español indicando qué deja de actualizarse y qué hacer.
-    assert.equal(mock.errors.length, 1, 'se registra exactamente un error en consola');
-    assert.equal(mock.toasts.length, 1, 'se muestra exactamente un aviso al usuario');
+    assert.equal(mock.errors.length, 1);
+    assert.equal(mock.toasts.length, 1);
     assert.equal(mock.toasts[0].kind, 'warn');
     assert.match(mock.toasts[0].message, /espacio de trabajo/i);
     assert.match(mock.toasts[0].message, /reinicia/i);
 
-    // dispose() libera las 4 suscripciones que sí se obtuvieron y el listener de focus.
     dispose();
     assert.deepEqual(
       mock.unlistenCalls.slice().sort(),
       ['coordinator', 'session', 'sessions-changed', 'tasks-changed'],
-      'dispose() cancela todas las suscripciones sanas obtenidas por el hub',
     );
-    assert.equal(mock.focusListeners.size, 0, 'el listener de focus se retira al desmontar');
+    assert.equal(mock.focusListeners.size, 0);
   `);
 });
 
@@ -202,15 +225,14 @@ test('#171: el mismo fallo a mitad en modo simulado no avisa ni bloquea y limpia
 
     const dispose = await startEventHub();
 
-    assert.equal(mock.toasts.length, 0, 'en modo simulado no se muestra aviso');
-    assert.equal(mock.errors.length, 0, 'en modo simulado no se ensucia console.error');
-    assert.equal(mock.activeByChannel('tasks-changed').length, 1, 'las suscripciones sanas siguen funcionando');
+    assert.equal(mock.toasts.length, 0);
+    assert.equal(mock.errors.length, 0);
+    assert.equal(mock.activeByChannel('tasks-changed').length, 1);
 
     dispose();
     assert.deepEqual(
       mock.unlistenCalls.slice().sort(),
       ['coordinator', 'session', 'sessions-changed', 'tasks-changed'],
-      'dispose() limpia las suscripciones obtenidas también en modo simulado',
     );
     assert.equal(mock.focusListeners.size, 0);
   `);
@@ -224,7 +246,7 @@ test('#171: caso sano registra los 5 canales y dispose() los libera exactamente 
 
     assert.equal(mock.toasts.length, 0);
     assert.equal(mock.errors.length, 0);
-    assert.equal(mock.unlistenCalls.length, 0, 'nada se desuscribe antes de dispose()');
+    assert.equal(mock.unlistenCalls.length, 0);
     assert.equal(mock.activeByChannel('workspace-changed').length, 1);
     assert.equal(mock.activeByChannel('tasks-changed').length, 1);
     assert.equal(mock.activeByChannel('sessions-changed').length, 1);
@@ -241,21 +263,20 @@ test('#171: caso sano registra los 5 canales y dispose() los libera exactamente 
     );
     assert.equal(mock.focusListeners.size, 0);
 
-    // dispose() es idempotente.
     dispose();
     assert.equal(mock.unlistenCalls.length, 5);
   `);
 });
 
-test('#171: rearranque del hub no deja suscripciones ni listeners de focus duplicados', () => {
+test('#171: rearranque del hub tras dispose() no deja suscripciones ni listeners de focus duplicados', () => {
   runHubScenario(`
     mock.nativeRuntime = true;
 
-    await startEventHub();
+    const dispose1 = await startEventHub();
     assert.equal(mock.focusListeners.size, 1);
     assert.equal(mock.activeByChannel('workspace-changed').length, 1);
 
-    // Rearranque sin llamar antes al dispose anterior.
+    dispose1();
     const dispose2 = await startEventHub();
     assert.equal(mock.focusListeners.size, 1, 'solo queda un listener de focus activo');
     assert.equal(mock.activeByChannel('session').length, 2, '1 diario + 1 hub de session');
@@ -263,7 +284,7 @@ test('#171: rearranque del hub no deja suscripciones ni listeners de focus dupli
     assert.equal(mock.activeByChannel('workspace-changed').length, 1);
     assert.equal(mock.activeByChannel('tasks-changed').length, 1);
     assert.equal(mock.activeByChannel('sessions-changed').length, 1);
-    assert.equal(mock.unlistenCalls.length, 5, 'las 5 suscripciones previas se cancelaron al rearrancar');
+    assert.equal(mock.unlistenCalls.length, 5);
 
     dispose2();
     assert.equal(mock.focusListeners.size, 0);
@@ -272,25 +293,134 @@ test('#171: rearranque del hub no deja suscripciones ni listeners de focus dupli
   `);
 });
 
-test('#171: evita dos avisos por la misma causa cuando falla un canal ya avisado por iniciarDiarios()', () => {
+test('#171 (B1): si session falla al arrancar, no se omite en el aviso y al enfocar se recupera también el hub sin duplicar', () => {
   runHubScenario(`
     mock.nativeRuntime = true;
     mock.failChannels = new Set(['session']);
 
     const dispose = await startEventHub();
 
-    // iniciarDiarios() ya avisó de 'sesiones'; startEventHub() no duplica el aviso.
-    assert.equal(mock.toasts.length, 1, 'solo un aviso cuando falla el mismo canal de diarios y hub');
-    assert.match(mock.toasts[0].message, /sesiones/i);
-    // Los otros 4 canales del hub sí quedaron suscritos y se limpian en dispose().
+    // El aviso del hub incluye explícitamente 'sesiones' (no se omite).
+    const hubToast = mock.toasts.find((t) => /Actualización en tiempo real no disponible/i.test(t.message));
+    assert.ok(hubToast, 'el hub avisa del fallo en sesiones');
+    assert.match(hubToast.message, /sesiones/i);
+    assert.equal(mock.activeByChannel('session').length, 0);
     assert.equal(mock.activeByChannel('workspace-changed').length, 1);
-    assert.equal(mock.activeByChannel('tasks-changed').length, 1);
-    assert.equal(mock.activeByChannel('sessions-changed').length, 1);
+
+    // Si el diario se recupera pero el oyente del hub sigue fallando al enfocar,
+    // NO se anuncia «Seguimiento de sesiones recuperado».
+    mock.failChannels = new Set();
+    mock.failOnlyHubChannels = new Set(['session']);
+    mock.toasts.length = 0;
+    mock.fireFocus();
+    await mock.flush();
+    assert.equal(mock.activeByChannel('session').length, 1, 'solo diario activo; el hub sigue fallando');
+    assert.equal(
+      mock.toasts.some((t) => /recuperad/i.test(t.message)),
+      false,
+      'no anuncia recuperación mientras falte el oyente del hub',
+    );
+
+    // Cuando el canal se recupera del todo y se vuelve a enfocar, el hub reintenta solo 'session'
+    // sin duplicar los otros 4 canales y sí anuncia la recuperación.
+    mock.failOnlyHubChannels = new Set();
+    mock.toasts.length = 0;
+    mock.fireFocus();
+    await mock.flush();
+    assert.equal(mock.activeByChannel('session').length, 2, 'diario + hub de session activos tras el foco');
+    assert.equal(mock.activeByChannel('coordinator').length, 2, 'sin duplicar coordinator');
+    assert.equal(mock.activeByChannel('workspace-changed').length, 1, 'sin duplicar workspace-changed');
+    assert.equal(mock.activeByChannel('tasks-changed').length, 1, 'sin duplicar tasks-changed');
+    assert.equal(mock.activeByChannel('sessions-changed').length, 1, 'sin duplicar sessions-changed');
+    assert.equal(mock.toasts.length, 1);
+    assert.equal(mock.toasts[0].kind, 'ok');
+    assert.match(mock.toasts[0].message, /recuperad/i);
 
     dispose();
     assert.deepEqual(
       mock.unlistenCalls.slice().sort(),
-      ['coordinator', 'sessions-changed', 'tasks-changed', 'workspace-changed'],
+      ['coordinator', 'session', 'sessions-changed', 'tasks-changed', 'workspace-changed'],
+    );
+  `);
+});
+
+test('#171 (M4): fallo total de los 5 canales no bloquea y nombra todos los canales incluido sesiones y coordinador', () => {
+  runHubScenario(`
+    mock.nativeRuntime = true;
+    mock.failChannels = new Set(['session', 'coordinator', 'workspace-changed', 'tasks-changed', 'sessions-changed']);
+
+    const dispose = await startEventHub();
+
+    const hubToast = mock.toasts.find((t) => /Actualización en tiempo real no disponible/i.test(t.message));
+    assert.ok(hubToast);
+    for (const label of ['sesiones', 'coordinador', 'espacio de trabajo', 'tareas', 'lista de sesiones']) {
+      assert.match(hubToast.message, new RegExp(label, 'i'), 'el aviso incluye ' + label);
+    }
+    assert.equal(mock.active.length, 0);
+
+    dispose();
+    assert.equal(mock.focusListeners.size, 0);
+  `);
+});
+
+test('#171 (M4): fallo de import() de @tauri-apps/api/event avisa en modo real y calla en modo simulado sin bloquear', () => {
+  runHubScenario(`
+    mock.nativeRuntime = true;
+    mock.failImport = true;
+
+    const dispose = await startEventHub();
+    const hubToast = mock.toasts.find((t) => /Actualización en tiempo real no disponible/i.test(t.message));
+    assert.ok(hubToast, 'en modo real avisa si falla import()');
+    assert.match(hubToast.message, /sesiones/i);
+    assert.match(hubToast.message, /espacio de trabajo/i);
+    dispose();
+  `);
+
+  runHubScenario(`
+    mock.nativeRuntime = false;
+    mock.failImport = true;
+
+    const dispose = await startEventHub();
+    assert.equal(
+      mock.toasts.some((t) => /Actualización en tiempo real/i.test(t.message)),
+      false,
+      'en modo simulado el hub no emite aviso si falla import()',
+    );
+    dispose();
+  `);
+});
+
+test('#171 (M1): un canal que rechaza y otro que no responde nunca no bloquean el arranque ni filtran oyentes tardíos', () => {
+  runHubScenario(`
+    mock.nativeRuntime = true;
+    mock.failChannels = new Set(['workspace-changed']);
+    let resolveLate;
+    let lateUnlistened = 0;
+    mock.hangChannels.set('tasks-changed', new Promise((resolve) => {
+      resolveLate = () => resolve(() => { lateUnlistened++; });
+    }));
+
+    const startup = startEventHub();
+    await mock.flush();
+    mock.flushTimeouts();
+    const dispose = await startup;
+
+    assert.equal(mock.activeByChannel('session').length, 2);
+    assert.equal(mock.activeByChannel('coordinator').length, 2);
+    assert.equal(mock.activeByChannel('sessions-changed').length, 1);
+    assert.equal(mock.toasts.length, 1);
+    assert.match(mock.toasts[0].message, /espacio de trabajo/i);
+    assert.match(mock.toasts[0].message, /tareas/i);
+
+    // Si el listen colgado resuelve tarde después del timeout, se cancela de inmediato sin fuga.
+    resolveLate();
+    await mock.flush();
+    assert.equal(lateUnlistened, 1, 'el oyente tardío se cancela al llegar fuera de plazo');
+
+    dispose();
+    assert.deepEqual(
+      mock.unlistenCalls.slice().sort(),
+      ['coordinator', 'session', 'sessions-changed'],
     );
   `);
 });
