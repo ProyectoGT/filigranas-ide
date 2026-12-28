@@ -81,6 +81,11 @@
 html[data-platform=win]{--wctl:138px}
 html:not([data-platform=mac]){--lights:0px}
 .drag-strip{position:absolute;inset:0 0 auto;height:38px;z-index:0}
+.profile-startup{height:100vh;display:flex;flex-direction:column}
+.profile-startup-header{height:48px;flex:none;position:relative}
+.profile-startup-header .drag-strip{height:100%}
+.profile-startup-header .wctl{position:absolute;right:0;top:0;z-index:1}
+.profile-startup .set-body{min-height:0;width:100%;margin-inline:auto}
 .side-top{display:block;position:absolute;inset:0 0 auto;height:38px}
 .wctl{position:fixed;top:0;right:0;z-index:95;display:flex;height:38px}
 .wctl button{width:46px;height:38px;display:grid;place-items:center;color:var(--ink2);border-radius:0;transition:background .12s}

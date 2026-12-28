@@ -39,6 +39,14 @@ jobs:
       - name: TypeScript tests
         if: runner.os != 'Windows'
         run: pnpm test
+      - name: Chromium cold start (Windows)
+        if: runner.os == 'Windows'
+        # Measures and warms up Chrome (#298). A failure here never decides the test result.
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          FILIGRANAS_MOUNT_CHROMIUM: C:\Program Files\Google\Chrome\Application\chrome.exe
+        run: node scripts/ci/arranque-chromium.mjs
       - name: TypeScript tests (Windows)
         if: runner.os == 'Windows'
         # Cold Vite transforms and the Chromium proxy contend on Windows under parallel mounts.

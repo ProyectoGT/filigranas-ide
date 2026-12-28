@@ -1567,12 +1567,12 @@ mockIPC(
       case 'data_restore_schedule':
         if (a.file && !mockBackups.some((b) => b.file === a.file)) return fail('Copia de seguridad desconocida');
         mockRestorePending = true;
-        return { pending: true, schemaVersion: 8 };
+        return { pending: true, schemaVersion: 8, error: null, rawBackups: [] };
       case 'data_restore_cancel':
         mockRestorePending = false;
-        return { pending: false, schemaVersion: null };
+        return { pending: false, schemaVersion: null, error: null, rawBackups: [] };
       case 'data_restore_status':
-        return { pending: mockRestorePending, schemaVersion: mockRestorePending ? 8 : null };
+        return { pending: mockRestorePending, schemaVersion: mockRestorePending ? 8 : null, error: null, rawBackups: [] };
       case 'services_list':
         return (mockServices.get(a.project) ?? []).map((service) =>
           ({ ...service, logs: service.id === a.logsFor ? service.logs : null }));

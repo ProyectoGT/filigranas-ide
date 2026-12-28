@@ -1,10 +1,8 @@
 use std::collections::HashSet;
 use std::ffi::OsStr;
-use std::process::Command;
-#[cfg(unix)]
-use std::process::Stdio;
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Condvar, Mutex, MutexGuard, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Plazo de una actualización (descarga incluida).
 pub(crate) const UPDATE_LIMIT: Duration = Duration::from_secs(300);
@@ -266,6 +264,22 @@ impl UpdateMarker {
     }
 
     fn take_at(path: std::path::PathBuf, max_age: Duration) -> Option<Self> {
+        Self::take_at_with(path, max_age, || {})
+    }
+
+    fn take_at_with(
+        path: std::path::PathBuf,
+        max_age: Duration,
+        before_remove: impl Fn(),
+    ) -> Option<Self> {
+        // El archivo se conserva para que todas las instancias tomen el mismo cerrojo.
+        let lock = std::fs::OpenOptions::new().write(true).create(true).truncate(false)
+            .open(path.with_extension("lock"));
+        if lock.as_ref().is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock))) {
+            return None;
+        }
+        // Si el sistema no permite usar el cerrojo, sigue vigente la comprobación por PID.
+        // Si se tomó, el cierre del archivo al salir libera el cerrojo.
         let own = std::process::id();
         for _ in 0..2 {
             // `create_new` es atómico: de dos instancias simultáneas solo gana una.
@@ -277,6 +291,7 @@ impl UpdateMarker {
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                     if marker_in_force(&path, max_age) { return None; }
+                    before_remove();
                     let _ = std::fs::remove_file(&path); // marca abandonada
                 }
                 // Sin carpeta temporal utilizable no se bloquea la actualización.
@@ -325,6 +340,12 @@ fn marker_in_force(path: &std::path::Path, max_age: Duration) -> bool {
 }
 
 /// Si el proceso `pid` sigue vivo.
+///
+/// Sin permiso para consultarlo, Unix lo da por vivo (`EPERM` confirma que existe) y
+/// Windows por muerto (no se consulta `GetLastError`, que distinguiría
+/// `ERROR_ACCESS_DENIED`). Un falso vivo caduca a los `MARKER_MAX_AGE`; un falso muerto
+/// permitiría otra actualización, pero no se da con un actualizador del propio usuario,
+/// que es quien escribe la marca en su carpeta temporal.
 pub(crate) fn process_alive(pid: u32) -> bool {
     #[cfg(windows)]
     {
@@ -353,31 +374,79 @@ pub(crate) fn updates_running() -> bool {
     updating().0.lock().map(|s| !s.is_empty()).unwrap_or(true)
 }
 
+const CHILD_CLEANUP_LIMIT: Duration = Duration::from_secs(4);
+
+fn wait_for_child(child: &mut Child, limit: Duration) -> std::io::Result<Option<ExitStatus>> {
+    let deadline = Instant::now() + limit;
+    loop {
+        match child.try_wait() {
+            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
+            result => return result,
+        }
+    }
+}
+
+#[cfg(unix)]
+fn child_group_target(pid: u32) -> Option<i32> {
+    let pid = i32::try_from(pid).ok()?;
+    // kill(0) señala al grupo actual y kill(-1) a todos los procesos permitidos.
+    (pid > 1).then_some(-pid)
+}
+
+#[cfg(windows)]
+fn taskkill_tree(pid: u32) -> bool {
+    // Si el padre sale antes de que taskkill consulte el árbol, no encuentra a sus descendientes.
+    let Ok(mut killer) = command("taskkill")
+        .args(["/F", "/T", "/PID", &pid.to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return false;
+    };
+    match wait_for_child(&mut killer, CHILD_CLEANUP_LIMIT) {
+        Ok(Some(status)) => status.success(),
+        Ok(None) | Err(_) => {
+            let _ = killer.kill();
+            false
+        }
+    }
+}
+
+/// Solicita la terminación forzada del árbol de un hijo que aún no se ha recogido.
+/// En Unix el llamador debe haber creado un grupo propio para el hijo.
+pub(crate) fn kill_child_tree(mut child: Child) -> bool {
+    #[cfg(unix)]
+    let tree_signalled = child_group_target(child.id())
+        .is_some_and(|group| unsafe { libc::kill(group, libc::SIGKILL) == 0 });
+    #[cfg(windows)]
+    let tree_signalled = taskkill_tree(child.id());
+    // Intenta terminar el hijo directo incluso si falla la orden al árbol.
+    let _ = child.kill();
+    let exited = matches!(wait_for_child(&mut child, CHILD_CLEANUP_LIMIT), Ok(Some(_)));
+    #[cfg(unix)]
+    if !exited {
+        // Recoge al hijo si acaba más tarde, sin retener la marca mientras tanto.
+        std::thread::spawn(move || {
+            let _ = child.wait();
+        });
+    }
+    tree_signalled && exited
+}
+
 /// Bounded graceful shutdown, followed by cleanup of our own process group (H1 / HALL-031).
 /// Solo envía señales al grupo/árbol si el proceso hijo aún no ha terminado, evitando
 /// señalizar un PID ya reciclado; en Windows usa `taskkill /F /T` para matar descendientes.
-pub(crate) fn finish_child(child: &mut std::process::Child) {
-    let end = std::time::Instant::now() + Duration::from_secs(4);
-    let mut exited = false;
-    while std::time::Instant::now() < end {
-        if child.try_wait().ok().flatten().is_some() {
-            exited = true;
-            break;
-        }
-        std::thread::sleep(Duration::from_millis(25));
-    }
-    if !exited {
+pub(crate) fn finish_child(child: &mut Child) {
+    if matches!(wait_for_child(child, CHILD_CLEANUP_LIMIT), Ok(None)) {
         #[cfg(unix)]
-        unsafe {
-            libc::kill(-(child.id() as i32), libc::SIGTERM);
+        if let Some(group) = child_group_target(child.id()) {
+            unsafe { libc::kill(group, libc::SIGTERM); }
         }
         #[cfg(windows)]
-        {
-            let _ = command("taskkill")
-                .args(["/F", "/T", "/PID", &child.id().to_string()])
-                .output();
-        }
-        if child.try_wait().ok().flatten().is_none() {
+        taskkill_tree(child.id());
+        if matches!(child.try_wait(), Ok(None)) {
             let _ = child.kill();
         }
     }
@@ -396,6 +465,17 @@ mod runtime_providers_h1;
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn child_group_target_rejects_reserved_and_out_of_range_pids() {
+        assert_eq!(super::child_group_target(0), None);
+        assert_eq!(super::child_group_target(1), None);
+        assert_eq!(super::child_group_target(2), Some(-2));
+        assert_eq!(super::child_group_target(i32::MAX as u32), Some(-i32::MAX));
+        assert_eq!(super::child_group_target(i32::MAX as u32 + 1), None);
+        assert_eq!(super::child_group_target(u32::MAX), None);
+    }
+
     use super::*;
     use std::time::Instant;
 
@@ -463,7 +543,8 @@ mod tests {
     /// su proceso, y no bloquea para siempre si ese proceso murió o es muy antigua.
     #[test]
     fn a_single_update_runs_across_instances_while_its_process_lives() {
-        let path = std::env::temp_dir().join(format!("filigranas-actualizando-prueba-{}.pid", uuid::Uuid::new_v4()));
+        let fixture = MarkerFixture::new();
+        let path = fixture.path();
         let hour = Duration::from_secs(3600);
 
         // Dos instancias: la segunda no actualiza mientras la primera (este proceso) vive.
@@ -504,6 +585,86 @@ mod tests {
         drop(mine);
         assert!(path.exists(), "no se borra la marca ajena");
         std::fs::remove_file(&path).unwrap();
+    }
+
+    struct MarkerFixture(std::path::PathBuf);
+
+    impl MarkerFixture {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!("filigranas-marca-{}", uuid::Uuid::new_v4()));
+            std::fs::create_dir(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn path(&self) -> std::path::PathBuf {
+            self.0.join("actualizando.pid")
+        }
+    }
+
+    impl Drop for MarkerFixture {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn only_one_instance_replaces_an_abandoned_update_marker() {
+        let fixture = MarkerFixture::new();
+        let path = fixture.path();
+        let max_age = Duration::from_secs(3600);
+        std::fs::write(&path, u32::MAX.to_string()).unwrap();
+        let (checked_tx, checked_rx) = std::sync::mpsc::channel();
+        let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+
+        let first = std::thread::spawn({
+            let path = path.clone();
+            move || UpdateMarker::take_at_with(path, max_age, || {
+                checked_tx.send(()).unwrap();
+                resume_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+            })
+        });
+        // La primera instancia ya juzgó abandonada la marca, pero aún no la borró.
+        checked_rx.recv_timeout(Duration::from_secs(10)).unwrap();
+        let second = UpdateMarker::take_at(path, max_age);
+        resume_tx.send(()).unwrap();
+        let first = first.join().unwrap();
+
+        assert!(first.is_some());
+        assert!(second.is_none(), "dos instancias adquirieron la marca");
+    }
+
+    #[test]
+    fn an_occupied_update_marker_lock_allows_a_later_attempt() {
+        let fixture = MarkerFixture::new();
+        let path = fixture.path();
+        let max_age = Duration::from_secs(3600);
+        let lock = std::fs::File::create(path.with_extension("lock")).unwrap();
+        lock.try_lock().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let contender = std::thread::spawn({
+            let path = path.clone();
+            move || tx.send(UpdateMarker::take_at(path, max_age))
+        });
+
+        let result = rx.recv_timeout(Duration::from_secs(10));
+        drop(lock);
+        contender.join().unwrap().unwrap();
+        assert!(result.expect("la instancia no debe esperar por el cerrojo").is_none());
+        assert!(!path.exists());
+        assert!(UpdateMarker::take_at(path, max_age).is_some());
+    }
+
+    #[test]
+    fn an_unusable_update_marker_lock_preserves_pid_checks() {
+        let fixture = MarkerFixture::new();
+        let path = fixture.path();
+        let max_age = Duration::from_secs(3600);
+        std::fs::create_dir(path.with_extension("lock")).unwrap();
+
+        std::fs::write(&path, std::process::id().to_string()).unwrap();
+        assert!(UpdateMarker::take_at(path.clone(), max_age).is_none());
+        std::fs::write(&path, u32::MAX.to_string()).unwrap();
+        assert!(UpdateMarker::take_at(path, max_age).is_some());
     }
 
     /// Una CLI instalada después de arrancar (solo en el PATH del registro)

@@ -247,7 +247,7 @@ pub(crate) fn diff_texts_at(repo: &Path, against: &str, path: &str, orig: Option
     let against = valid_ref(against)?;
     let path = relative(path)?;
     let before = relative(orig.unwrap_or(path))?;
-    let old = match git(&repo, &["cat-file", "blob", &format!("{against}:{before}")]) {
+    let old = match git(&repo, &["cat-file", "blob", &format!("{against}:./{before}")]) {
         Ok(bytes) => files::text(bytes)?,
         Err(_) => String::new(),
     };
@@ -931,6 +931,29 @@ u UU N... 100644 100644 100644 100644 aaa bbb ccc c.txt\0\
         for bad in ["", "../x", "/etc/passwd", "a/../../b", "./a"] {
             assert!(relative(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn diff_texts_at_works_when_project_is_a_repo_subfolder() {
+        let dir = std::env::temp_dir().join(format!("filigranas-diff-sub-{}", uuid::Uuid::new_v4()));
+        let sub = dir.join("paquetes").join("web");
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        std::fs::create_dir_all(sub.join("docs")).unwrap();
+        let run = |args: &[&str]| git(&dir, args).unwrap();
+        run(&["init", "-q", "-b", "main"]);
+        run(&["config", "user.email", "t@t"]);
+        run(&["config", "user.name", "t"]);
+        std::fs::write(dir.join("docs").join("README.md"), "raiz\n").unwrap();
+        std::fs::write(sub.join("docs").join("README.md"), "sub HEAD\n").unwrap();
+        run(&["add", "."]);
+        run(&["commit", "-qm", "inicio"]);
+        std::fs::write(sub.join("docs").join("README.md"), "sub local\n").unwrap();
+
+        let d = diff_texts_at(&sub, "HEAD", "docs/README.md", None).unwrap();
+        assert_eq!(d.old, "sub HEAD\n");
+        assert_eq!(d.new, "sub local\n");
+        assert!(diff_texts_at(&sub, "HEAD", "../docs/README.md", None).is_err());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

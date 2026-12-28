@@ -1,31 +1,39 @@
 // RF-28: Ajustes › Datos. Copias del perfil, exportar, importar y restaurar en el próximo arranque.
 // Nada sustituye la base abierta: restaurar o importar deja un pendiente que el núcleo aplica al
 // abrir Filigranas, tras guardar la base vigente como copia «pre-restore».
-import { For, Show, createSignal, onMount } from 'solid-js';
+import { For, Show, createSignal, onCleanup, onMount } from 'solid-js';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { dataBackups, type DataBackup, type RestoreStatus } from '../../ipc';
 import { etiquetaCopia, fechaCopia, nombreExportacion, tamano } from '../data/datos';
+import { Icon } from '../ui/Icon';
 
 const msg = (e: unknown) => (e instanceof Error ? e.message : typeof e === 'string' ? e : 'Error desconocido');
 
-export function DatosAjustes() {
+export function DatosAjustes(props: { recuperacion?: boolean }) {
   const [copias, setCopias] = createSignal<DataBackup[] | null>(null);
   const [error, setError] = createSignal<string | null>(null);
   const [pendiente, setPendiente] = createSignal<RestoreStatus | null>(null);
   const [busy, setBusy] = createSignal(false);
   const [nota, setNota] = createSignal<{ ok: boolean; text: string } | null>(null);
   const [confirmar, setConfirmar] = createSignal<string | null>(null);
+  let avisoConfirmacion: ReturnType<typeof setTimeout> | undefined;
+  const limpiarConfirmacion = () => {
+    clearTimeout(avisoConfirmacion);
+    setConfirmar(null);
+  };
+  onCleanup(() => clearTimeout(avisoConfirmacion));
 
   const cargar = async () => {
-    try {
-      const [l, s] = await Promise.all([dataBackups.list(), dataBackups.status()]);
-      setCopias(l); setPendiente(s); setError(null);
-    } catch (e) { setError(msg(e)); }
+    const [l, s] = await Promise.allSettled([dataBackups.list(), dataBackups.status()]);
+    if (l.status === 'fulfilled') setCopias(l.value);
+    if (s.status === 'fulfilled') setPendiente(s.value);
+    setError(l.status === 'rejected' ? msg(l.reason) : s.status === 'rejected' ? msg(s.reason) : null);
   };
   onMount(() => void cargar());
 
   const hacer = async (f: () => Promise<string | null>) => {
     if (busy()) return;
+    limpiarConfirmacion();
     setBusy(true); setNota(null);
     try { const t = await f(); if (t) setNota({ ok: true, text: t }); }
     catch (e) { setNota({ ok: false, text: msg(e) }); }
@@ -40,8 +48,13 @@ export function DatosAjustes() {
     return `Exportada a ${dest}. Contiene datos privados del perfil: guárdala en un lugar seguro.`;
   });
   const restaurar = (b: DataBackup) => {
-    if (confirmar() !== b.file) { setConfirmar(b.file); return; }
-    setConfirmar(null);
+    if (busy()) return;
+    if (confirmar() !== b.file) {
+      limpiarConfirmacion();
+      setConfirmar(b.file);
+      avisoConfirmacion = setTimeout(limpiarConfirmacion, 5000);
+      return;
+    }
     void hacer(async () => { setPendiente(await dataBackups.schedule({ file: b.file })); return 'Restauración programada. Se aplicará la próxima vez que abras Filigranas.'; });
   };
   const importar = () => hacer(async () => {
@@ -55,8 +68,19 @@ export function DatosAjustes() {
   return (
     <div class="datos" data-datos>
       <p class="quiet">Copias de la base de datos del perfil: proyectos, sesiones, borradores, Brain, ajustes y registros. No incluyen las claves del almacén seguro del sistema ni los archivos de Studio guardados en disco.</p>
-      <Show when={pendiente()?.pending}>
+      <Show when={pendiente()?.error}>{causa => (
+        <div class="callout bad" role="alert" data-restore-failed>
+          <Icon name="alert" size={16} />
+          <div><strong>No se pudo restaurar la copia</strong><span>{causa()} Elige otra copia o cancela esta restauración.</span></div>
+          <button class="btn quiet" disabled={busy()} onClick={() => void cancelar()}>Cancelar</button>
+        </div>
+      )}</Show>
+      <For each={pendiente()?.rawBackups}>{carpeta => (
+        <p class="quiet">La base dañada se guardó en la carpeta <code>{carpeta}</code> del perfil.</p>
+      )}</For>
+      <Show when={pendiente()?.pending && !pendiente()?.error}>
         <div class="callout warn" role="status" data-restore-pending>
+          <Icon name="alert" size={16} />
           <div><strong>Restauración pendiente</strong><span>Se aplicará al abrir Filigranas de nuevo. La base actual se guardará antes como copia.</span></div>
           <button class="btn quiet" disabled={busy()} onClick={() => void cancelar()}>Cancelar</button>
         </div>
@@ -65,9 +89,11 @@ export function DatosAjustes() {
         <div><b>Copias de seguridad</b><span>Se comprueba la integridad de cada copia al crearla</span></div>
         <span class="grow" />
         <button class="btn quiet" disabled={busy()} onClick={() => void importar()}>Importar…</button>
-        <button class="btn solid" disabled={busy()} onClick={() => void crear()}>Crear copia</button>
+        <Show when={!props.recuperacion}>
+          <button class="btn solid" disabled={busy()} onClick={() => void crear()}>Crear copia</button>
+        </Show>
       </div>
-      <Show when={error()}><p class="card-err" role="alert">No se pudieron leer las copias: {error()} <button class="btn quiet" onClick={() => void cargar()}>Reintentar</button></p></Show>
+      <Show when={error()}><p class="card-err" role="alert">No se pudieron leer los datos de recuperación: {error()} <button class="btn quiet" onClick={() => void cargar()}>Reintentar</button></p></Show>
       <Show when={copias()} fallback={<Show when={!error()}><p class="quiet" role="status">Leyendo copias…</p></Show>}>
         <div class="set-rows">
           <For each={copias()!} fallback={<p class="quiet">Todavía no hay copias. Crea una antes de cambios importantes.</p>}>{b => (
