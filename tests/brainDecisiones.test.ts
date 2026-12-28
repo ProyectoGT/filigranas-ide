@@ -206,6 +206,66 @@ test('persistirNotaProvisional: retira la provisional sólo del proyecto de orig
   assert.deepEqual(removed, [{ project: 'A', id: 'c-tmp' }], 'retira en A y nunca en el proyecto activo B');
 });
 
+const fallosDeGuardado = [
+  { caso: 'devuelve false', guardar: async () => false },
+  { caso: 'lanza una excepción', guardar: async () => { throw new Error('IPC no disponible'); } },
+];
+
+for (const { caso, guardar } of fallosDeGuardado) {
+  test(`persistirNotaProvisional: conserva la nota y permite reintentar si el guardado ${caso}`, async t => {
+    const saving = new Set<string>();
+    const confirmadas = new Map<string, Set<string>>();
+    const retirar = t.mock.fn<(project: string, id: string) => void>();
+    const reintentar = t.mock.fn(async () => true);
+
+    assert.equal(await persistirNotaProvisional('c-tmp', 'A', saving, guardar, retirar, confirmadas), false);
+    assert.equal(retirar.mock.callCount(), 0, 'la provisional sigue en el lienzo');
+    assert.equal(confirmadas.size, 0, 'la rehidratación no debe descartar la provisional');
+    assert.equal(saving.size, 0);
+
+    assert.equal(await persistirNotaProvisional('c-tmp', 'A', saving, reintentar, retirar, confirmadas), true);
+    assert.equal(reintentar.mock.callCount(), 1);
+    assert.deepEqual(retirar.mock.calls.map(call => call.arguments), [['A', 'c-tmp']]);
+    assert.deepEqual(confirmadas, new Map([['A', new Set(['c-tmp'])]]));
+    assert.equal(saving.size, 0);
+  });
+}
+
+test('persistirNotaProvisional: el doble clic y el cambio A->B durante un fallo permiten reintentar en A', async t => {
+  const saving = new Set<string>();
+  const confirmadas = new Map<string, Set<string>>();
+  const retirar = t.mock.fn<(project: string, id: string) => void>();
+  const guardarDeNuevo = t.mock.fn(async () => true);
+  let activeProject = 'A';
+  let release!: (ok: boolean) => void;
+  const pending = persistirNotaProvisional(
+    'c-tmp',
+    activeProject,
+    saving,
+    () => new Promise<boolean>(resolve => { release = resolve; }),
+    retirar,
+    confirmadas,
+  );
+
+  assert.equal(await persistirNotaProvisional('c-tmp', activeProject, saving, guardarDeNuevo, retirar, confirmadas), false);
+  assert.equal(guardarDeNuevo.mock.callCount(), 0, 'el segundo clic no invoca otro guardado');
+  assert.equal(saving.size, 1, 'el primer guardado sigue en curso');
+
+  activeProject = 'B';
+  release(false);
+  assert.equal(await pending, false);
+  assert.equal(retirar.mock.callCount(), 0, 'el fallo no retira tarjetas de A ni de B');
+  assert.equal(confirmadas.size, 0);
+  assert.equal(saving.size, 0);
+
+  activeProject = 'A';
+  assert.equal(await persistirNotaProvisional('c-tmp', activeProject, saving, guardarDeNuevo, retirar, confirmadas), true);
+  assert.equal(guardarDeNuevo.mock.callCount(), 1);
+  assert.deepEqual(retirar.mock.calls.map(call => call.arguments), [['A', 'c-tmp']]);
+  assert.deepEqual(confirmadas, new Map([['A', new Set(['c-tmp'])]]));
+  assert.equal(saving.size, 0);
+});
+
 test('isProposalCard identifica propuestas reales e ignora tarjetas libres o aprobadas', () => {
   assert.equal(isProposalCard({ noteId: 'inf-4', proposed: true }, 'proposal'), true);
   assert.equal(isProposalCard({ noteId: 'inf-4', proposed: false }, undefined), true);
