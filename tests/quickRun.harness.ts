@@ -48,6 +48,10 @@ export type Harness = {
   capture?: boolean;
   /** Orígenes locales adicionales (127.0.0.1:<puerto>) permitidos por el proxy/Fetch del navegador. */
   extraOrigins?: string[];
+  /** Dependencias que Vite empaqueta antes de abrir la página (p. ej. Monaco, con cientos de módulos). */
+  include?: string[];
+  /** Respuestas JSON por ruta, calculadas en cada petición. */
+  json?: Record<string, () => unknown>;
   timeoutMs?: number;
 };
 
@@ -151,7 +155,7 @@ export async function runHarness(h: Harness): Promise<{ report: string; png: Buf
       root: process.cwd(),
       cacheDir,
       customLogger,
-      optimizeDeps: { noDiscovery: true, include: [] },
+      optimizeDeps: { noDiscovery: true, include: h.include ?? [] },
       plugins: [solid(), {
         name: 'quick-run-harness',
         configureServer(srv) {
@@ -171,6 +175,11 @@ export async function runHarness(h: Harness): Promise<{ report: string; png: Buf
             if (h.pages[path]) {
               res.setHeader('content-type', 'text/html; charset=utf-8');
               res.end(h.pages[path]);
+              return;
+            }
+            if (h.json?.[path]) {
+              res.setHeader('content-type', 'application/json');
+              res.end(JSON.stringify(h.json[path]()));
               return;
             }
             if (path === PHASE && req.method === 'POST') {

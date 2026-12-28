@@ -84,7 +84,7 @@ const font = () => getComputedStyle(document.documentElement).getPropertyValue('
 
 export type Handle = { dispose(): void; show(path: string): void; diff(path: string, head: string | null): void; onChange(fn: (path: string) => void): void; onSave(fn: () => void): void };
 
-/** Monta el editor en `el`. Empieza con textarea y cambia a Monaco en cuanto carga. */
+/** Monta el editor en `el`. Empieza con textarea; Monaco se carga con el primer archivo o diff y lo sustituye. */
 export function mount(el: HTMLElement): Handle {
   let cur = '';
   let changeFn: (p: string) => void = () => {};
@@ -92,7 +92,8 @@ export function mount(el: HTMLElement): Handle {
   let diffHead: string | null = null;
   const ta = document.createElement('textarea');
   ta.className = 'code'; ta.spellcheck = false; ta.setAttribute('aria-label', 'Editor de código');
-  ta.addEventListener('input', () => { if (cur) { edited(cur, ta.value); changeFn(cur); } });
+  // El textarea normaliza los saltos a LF: se devuelven a CRLF si el archivo los usa.
+  ta.addEventListener('input', () => { if (cur) { edited(cur, content(cur).includes('\r\n') ? ta.value.replace(/\n/g, '\r\n') : ta.value); changeFn(cur); } });
   ta.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); saveFn(); } });
   el.appendChild(ta);
   let editor: import('monaco-editor').editor.IStandaloneCodeEditor | null = null;
@@ -130,12 +131,28 @@ export function mount(el: HTMLElement): Handle {
     }
     editor.setModel(model(m, cur));
   };
-  load().then(() => {
-    if (gone) return;
-    host = document.createElement('div'); host.className = 'monaco-host';
-    ta.replaceWith(host);
-    render();
-  }).catch(() => { /* sin Monaco: el textarea sigue editando con borradores */ });
+  let requested = false;
+  const paint = () => {
+    if (host) { render(); return; }
+    ta.value = content(cur);
+    if (requested) return;
+    requested = true;
+    load().then(() => {
+      if (gone) return;
+      // Quien ya escribía en el textarea sigue escribiendo en Monaco, en el mismo punto.
+      const typing = document.activeElement === ta;
+      const at = (offset: number) => { const lines = ta.value.slice(0, offset).split('\n'); return { lineNumber: lines.length, column: lines.at(-1)!.length + 1 }; };
+      host = document.createElement('div'); host.className = 'monaco-host';
+      ta.replaceWith(host);
+      render();
+      if (!typing) return;
+      const target = editor ?? diffEd?.getModifiedEditor();
+      const from = at(ta.selectionStart), to = at(ta.selectionEnd);
+      target?.setSelection({ startLineNumber: from.lineNumber, startColumn: from.column, endLineNumber: to.lineNumber, endColumn: to.column });
+      target?.revealPosition(to);
+      target?.focus();
+    }).catch(() => { /* sin Monaco: el textarea sigue editando con borradores */ });
+  };
 
   return {
     dispose() {
@@ -145,8 +162,8 @@ export function mount(el: HTMLElement): Handle {
       if (diffEd) { const p = diffEd.getModel(); diffEd.dispose(); diffEd = null; p?.original.dispose(); }
       persistDrafts();
     },
-    show(path) { if (gone) return; cur = path; diffHead = null; if (host) render(); else ta.value = content(path); },
-    diff(path, head) { if (gone) return; cur = path; diffHead = head; if (host) render(); else ta.value = content(path); },
+    show(path) { if (gone) return; cur = path; diffHead = null; paint(); },
+    diff(path, head) { if (gone) return; cur = path; diffHead = head; paint(); },
     onChange(fn) { changeFn = fn; },
     onSave(fn) { saveFn = fn; },
   };
