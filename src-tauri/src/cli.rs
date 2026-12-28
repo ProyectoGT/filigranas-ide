@@ -353,18 +353,26 @@ pub(crate) fn updates_running() -> bool {
 
 const CHILD_CLEANUP_LIMIT: Duration = Duration::from_secs(4);
 
-fn wait_for_child(child: &mut Child, limit: Duration) -> Option<ExitStatus> {
+fn wait_for_child(child: &mut Child, limit: Duration) -> std::io::Result<Option<ExitStatus>> {
     let deadline = Instant::now() + limit;
     loop {
         match child.try_wait() {
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(25)),
-            result => return result.ok().flatten(),
+            result => return result,
         }
     }
 }
 
+#[cfg(unix)]
+fn child_group_target(pid: u32) -> Option<i32> {
+    let pid = i32::try_from(pid).ok()?;
+    // kill(0) señala al grupo actual y kill(-1) a todos los procesos permitidos.
+    (pid > 1).then_some(-pid)
+}
+
 #[cfg(windows)]
 fn taskkill_tree(pid: u32) -> bool {
+    // Si el padre sale antes de que taskkill consulte el árbol, no encuentra a sus descendientes.
     let Ok(mut killer) = command("taskkill")
         .args(["/F", "/T", "/PID", &pid.to_string()])
         .stdin(Stdio::null())
@@ -375,8 +383,8 @@ fn taskkill_tree(pid: u32) -> bool {
         return false;
     };
     match wait_for_child(&mut killer, CHILD_CLEANUP_LIMIT) {
-        Some(status) => status.success(),
-        None => {
+        Ok(Some(status)) => status.success(),
+        Ok(None) | Err(_) => {
             let _ = killer.kill();
             false
         }
@@ -387,12 +395,13 @@ fn taskkill_tree(pid: u32) -> bool {
 /// En Unix el llamador debe haber creado un grupo propio para el hijo.
 pub(crate) fn kill_child_tree(mut child: Child) -> bool {
     #[cfg(unix)]
-    let tree_signalled = unsafe { libc::kill(-(child.id() as i32), libc::SIGKILL) == 0 };
+    let tree_signalled = child_group_target(child.id())
+        .is_some_and(|group| unsafe { libc::kill(group, libc::SIGKILL) == 0 });
     #[cfg(windows)]
     let tree_signalled = taskkill_tree(child.id());
     // Intenta terminar el hijo directo incluso si falla la orden al árbol.
     let _ = child.kill();
-    let exited = wait_for_child(&mut child, CHILD_CLEANUP_LIMIT).is_some();
+    let exited = matches!(wait_for_child(&mut child, CHILD_CLEANUP_LIMIT), Ok(Some(_)));
     #[cfg(unix)]
     if !exited {
         // Recoge al hijo si acaba más tarde, sin retener la marca mientras tanto.
@@ -407,14 +416,14 @@ pub(crate) fn kill_child_tree(mut child: Child) -> bool {
 /// Solo envía señales al grupo/árbol si el proceso hijo aún no ha terminado, evitando
 /// señalizar un PID ya reciclado; en Windows usa `taskkill /F /T` para matar descendientes.
 pub(crate) fn finish_child(child: &mut Child) {
-    if wait_for_child(child, CHILD_CLEANUP_LIMIT).is_none() {
+    if matches!(wait_for_child(child, CHILD_CLEANUP_LIMIT), Ok(None)) {
         #[cfg(unix)]
-        unsafe {
-            libc::kill(-(child.id() as i32), libc::SIGTERM);
+        if let Some(group) = child_group_target(child.id()) {
+            unsafe { libc::kill(group, libc::SIGTERM); }
         }
         #[cfg(windows)]
         taskkill_tree(child.id());
-        if child.try_wait().ok().flatten().is_none() {
+        if matches!(child.try_wait(), Ok(None)) {
             let _ = child.kill();
         }
     }
@@ -433,6 +442,17 @@ mod runtime_providers_h1;
 
 #[cfg(test)]
 mod tests {
+    #[cfg(unix)]
+    #[test]
+    fn child_group_target_rejects_reserved_and_out_of_range_pids() {
+        assert_eq!(super::child_group_target(0), None);
+        assert_eq!(super::child_group_target(1), None);
+        assert_eq!(super::child_group_target(2), Some(-2));
+        assert_eq!(super::child_group_target(i32::MAX as u32), Some(-i32::MAX));
+        assert_eq!(super::child_group_target(i32::MAX as u32 + 1), None);
+        assert_eq!(super::child_group_target(u32::MAX), None);
+    }
+
     use super::*;
     use std::time::Instant;
 

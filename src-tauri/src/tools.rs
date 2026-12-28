@@ -101,7 +101,7 @@ fn run_command(mut cmd: Command, limit: Duration, spawned: impl FnOnce(u32)) -> 
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(50)),
-            _ => {
+            Ok(None) => {
                 let detail = if crate::cli::kill_child_tree(child) {
                     "no respondió a tiempo"
                 } else {
@@ -109,6 +109,7 @@ fn run_command(mut cmd: Command, limit: Duration, spawned: impl FnOnce(u32)) -> 
                 };
                 return Some((false, detail.into()));
             }
+            Err(_) => return Some((false, "no se pudo comprobar el estado del proceso".into())),
         }
     };
     // Un proceso hijo que siga vivo puede retener el pipe: no se le espera.
