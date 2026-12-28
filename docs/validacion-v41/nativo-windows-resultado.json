@@ -1,0 +1,1065 @@
+{
+  "fecha": "2026-12-28T08:07:21.802Z",
+  "equipo": {
+    "cpu": "13th Gen Intel(R) Core(TM) i7-1355U",
+    "nucleosLogicos": 12,
+    "ramGB": 31.7,
+    "windows": "Windows 11 Pro 10.0.26300"
+  },
+  "webview2": "159.0.4402.78",
+  "binario": {
+    "ruta": "C:\\repositorios\\filigranas-ide-worktrees\\v41-validacion-integrada\\src-tauri\\target\\release\\filigranas.exe",
+    "bytes": 17511424,
+    "sha256": "84ee3c1395bbe9b6631145867c1c97b975b86ad0eaa242805253f4651502d321"
+  },
+  "identificador": "com.filigranas.ide.validacion",
+  "perfil": {
+    "roaming": "%USERPROFILE%\\AppData\\Roaming\\com.filigranas.ide.validacion",
+    "local": "%USERPROFILE%\\AppData\\Local\\com.filigranas.ide.validacion",
+    "vacioAlEmpezar": false
+  },
+  "arranques": [
+    {
+      "n": 1,
+      "perfilNuevo": false,
+      "hastaCdpMs": 306,
+      "hastaDeskMs": 524,
+      "deskEnPaginaMs": 177,
+      "webview": {
+        "fcp": null,
+        "lcp": null,
+        "domContentLoaded": 68,
+        "desdeOrigen": 171
+      },
+      "ipcLentas": [
+        {
+          "cmd": "codex_rate_limits",
+          "inicioMs": 67,
+          "ms": 837
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "perfilNuevo": false,
+      "hastaCdpMs": 326,
+      "hastaDeskMs": 602,
+      "deskEnPaginaMs": 241,
+      "webview": {
+        "fcp": null,
+        "lcp": null,
+        "domContentLoaded": 72,
+        "desdeOrigen": 238
+      },
+      "ipcLentas": [
+        {
+          "cmd": "codex_rate_limits",
+          "inicioMs": 71,
+          "ms": 1453
+        },
+        {
+          "cmd": "pr_list_repo",
+          "inicioMs": 101,
+          "ms": 988
+        },
+        {
+          "cmd": "containers_list",
+          "inicioMs": 102,
+          "ms": 874
+        },
+        {
+          "cmd": "containers_list",
+          "inicioMs": 112,
+          "ms": 862
+        },
+        {
+          "cmd": "git_branch_inventory",
+          "inicioMs": 102,
+          "ms": 691
+        },
+        {
+          "cmd": "home_summary",
+          "inicioMs": 104,
+          "ms": 373
+        },
+        {
+          "cmd": "sandbox_diagnostics",
+          "inicioMs": 107,
+          "ms": 343
+        },
+        {
+          "cmd": "h3_runtime_supervision_snapshot",
+          "inicioMs": 114,
+          "ms": 332
+        }
+      ]
+    },
+    {
+      "n": 3,
+      "perfilNuevo": false,
+      "hastaCdpMs": 307,
+      "hastaDeskMs": 600,
+      "deskEnPaginaMs": 257,
+      "webview": {
+        "fcp": null,
+        "lcp": null,
+        "domContentLoaded": 73,
+        "desdeOrigen": 252
+      },
+      "ipcLentas": [
+        {
+          "cmd": "codex_rate_limits",
+          "inicioMs": 70,
+          "ms": 983
+        },
+        {
+          "cmd": "pr_list_repo",
+          "inicioMs": 71,
+          "ms": 921
+        },
+        {
+          "cmd": "containers_list",
+          "inicioMs": 72,
+          "ms": 795
+        },
+        {
+          "cmd": "containers_list",
+          "inicioMs": 110,
+          "ms": 719
+        },
+        {
+          "cmd": "git_branch_inventory",
+          "inicioMs": 71,
+          "ms": 599
+        },
+        {
+          "cmd": "home_summary",
+          "inicioMs": 104,
+          "ms": 309
+        },
+        {
+          "cmd": "sandbox_diagnostics",
+          "inicioMs": 106,
+          "ms": 303
+        },
+        {
+          "cmd": "h3_runtime_supervision_snapshot",
+          "inicioMs": 112,
+          "ms": 246
+        }
+      ]
+    },
+    {
+      "n": 4,
+      "perfilNuevo": false,
+      "hastaCdpMs": 319,
+      "hastaDeskMs": 600,
+      "deskEnPaginaMs": 252,
+      "webview": {
+        "fcp": null,
+        "lcp": null,
+        "domContentLoaded": 70,
+        "desdeOrigen": 247
+      },
+      "ipcLentas": [
+        {
+          "cmd": "codex_rate_limits",
+          "inicioMs": 67,
+          "ms": 1198
+        },
+        {
+          "cmd": "containers_list",
+          "inicioMs": 69,
+          "ms": 908
+        },
+        {
+          "cmd": "containers_list",
+          "inicioMs": 107,
+          "ms": 855
+        },
+        {
+          "cmd": "pr_list_repo",
+          "inicioMs": 69,
+          "ms": 849
+        },
+        {
+          "cmd": "git_branch_inventory",
+          "inicioMs": 69,
+          "ms": 614
+        },
+        {
+          "cmd": "home_summary",
+          "inicioMs": 101,
+          "ms": 309
+        },
+        {
+          "cmd": "sandbox_diagnostics",
+          "inicioMs": 103,
+          "ms": 217
+        },
+        {
+          "cmd": "h3_runtime_supervision_snapshot",
+          "inicioMs": 109,
+          "ms": 217
+        }
+      ]
+    },
+    {
+      "n": 5,
+      "perfilNuevo": false,
+      "hastaCdpMs": 310,
+      "hastaDeskMs": 604,
+      "deskEnPaginaMs": 259,
+      "webview": {
+        "fcp": null,
+        "lcp": null,
+        "domContentLoaded": 80,
+        "desdeOrigen": 255
+      },
+      "ipcLentas": [
+        {
+          "cmd": "codex_rate_limits",
+          "inicioMs": 77,
+          "ms": 1020
+        },
+        {
+          "cmd": "containers_list",
+          "inicioMs": 117,
+          "ms": 944
+        },
+        {
+          "cmd": "containers_list",
+          "inicioMs": 78,
+          "ms": 934
+        },
+        {
+          "cmd": "pr_list_repo",
+          "inicioMs": 78,
+          "ms": 865
+        },
+        {
+          "cmd": "git_branch_inventory",
+          "inicioMs": 78,
+          "ms": 708
+        },
+        {
+          "cmd": "home_summary",
+          "inicioMs": 112,
+          "ms": 338
+        },
+        {
+          "cmd": "h3_runtime_supervision_snapshot",
+          "inicioMs": 119,
+          "ms": 282
+        },
+        {
+          "cmd": "sandbox_diagnostics",
+          "inicioMs": 114,
+          "ms": 259
+        }
+      ]
+    }
+  ],
+  "cierresTempranos": [
+    {
+      "n": 1,
+      "arranqueMs": 690,
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 349,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "cmd.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe",
+        "node.exe",
+        "codex.exe"
+      ],
+      "huerfanos": []
+    },
+    {
+      "n": 2,
+      "arranqueMs": 587,
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 484,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "cmd.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe",
+        "node.exe",
+        "codex.exe"
+      ],
+      "huerfanos": []
+    }
+  ],
+  "reposo": {
+    "ventanaS": 61.7,
+    "porcentajeUnNucleo": 4.2,
+    "porcentajeMaquina": 0.35,
+    "memoria": {
+      "procesos": 11,
+      "wsPrivadoMB": 183.2,
+      "wsTotalMB": 543.8,
+      "privadosMB": 291.7,
+      "categorias": {
+        "filigranas": {
+          "procesos": 1,
+          "wsPrivadoMB": 17
+        },
+        "webview2": {
+          "procesos": 6,
+          "wsPrivadoMB": 133.9
+        },
+        "proveedores": {
+          "procesos": 1,
+          "wsPrivadoMB": 17.5
+        },
+        "otros": {
+          "procesos": 3,
+          "wsPrivadoMB": 14.8
+        }
+      },
+      "detalle": [
+        {
+          "pid": 38632,
+          "nombre": "filigranas",
+          "categoria": "filigranas",
+          "tipo": null,
+          "wsPrivadoMB": 17
+        },
+        {
+          "pid": 16332,
+          "nombre": "msedgewebview2#19",
+          "categoria": "webview2",
+          "tipo": "browser",
+          "wsPrivadoMB": 24.3
+        },
+        {
+          "pid": 20916,
+          "nombre": "msedgewebview2#20",
+          "categoria": "webview2",
+          "tipo": "crashpad-handler",
+          "wsPrivadoMB": 1.9
+        },
+        {
+          "pid": 8876,
+          "nombre": "msedgewebview2#21",
+          "categoria": "webview2",
+          "tipo": "gpu-process",
+          "wsPrivadoMB": 73.7
+        },
+        {
+          "pid": 37064,
+          "nombre": "msedgewebview2#22",
+          "categoria": "webview2",
+          "tipo": "utility",
+          "wsPrivadoMB": 6.3
+        },
+        {
+          "pid": 39572,
+          "nombre": "msedgewebview2#23",
+          "categoria": "webview2",
+          "tipo": "utility",
+          "wsPrivadoMB": 2.7
+        },
+        {
+          "pid": 40092,
+          "nombre": "msedgewebview2#24",
+          "categoria": "webview2",
+          "tipo": "renderer",
+          "wsPrivadoMB": 25.1
+        },
+        {
+          "pid": 1740,
+          "nombre": "cmd#2",
+          "categoria": "otros",
+          "tipo": null,
+          "wsPrivadoMB": 3
+        },
+        {
+          "pid": 36912,
+          "nombre": "conhost#28",
+          "categoria": "otros",
+          "tipo": null,
+          "wsPrivadoMB": 0.8
+        },
+        {
+          "pid": 29432,
+          "nombre": "node#2",
+          "categoria": "otros",
+          "tipo": null,
+          "wsPrivadoMB": 11
+        },
+        {
+          "pid": 43668,
+          "nombre": "codex#3",
+          "categoria": "proveedores",
+          "tipo": null,
+          "wsPrivadoMB": 17.5
+        }
+      ]
+    }
+  },
+  "interaccion": {
+    "reposoFrames": {
+      "duracionMs": 5004,
+      "frames": 300,
+      "fps": 60,
+      "p50Ms": 16.7,
+      "p95Ms": 16.9,
+      "maxMs": 18.5,
+      "framesSobre16_7": 79,
+      "tareasLargas": 0,
+      "tareaLargaMaxMs": 0
+    },
+    "paleta": {
+      "duracionMs": 1572,
+      "frames": 90,
+      "fps": 57.3,
+      "p50Ms": 16.7,
+      "p95Ms": 16.9,
+      "maxMs": 66.7,
+      "framesSobre16_7": 29,
+      "tareasLargas": 0,
+      "tareaLargaMaxMs": 0
+    },
+    "herramientas": {
+      "duracionMs": 3114,
+      "frames": 183,
+      "fps": 58.8,
+      "p50Ms": 16.7,
+      "p95Ms": 17,
+      "maxMs": 33.4,
+      "framesSobre16_7": 56,
+      "tareasLargas": 0,
+      "tareaLargaMaxMs": 0
+    },
+    "clicsCambios": [
+      1
+    ],
+    "clicsCambiosNotas": [],
+    "diffGrande": {
+      "duracionMs": 1431,
+      "frames": 85,
+      "fps": 59.4,
+      "p50Ms": 16.6,
+      "p95Ms": 17,
+      "maxMs": 18.4,
+      "framesSobre16_7": 28,
+      "tareasLargas": 0,
+      "tareaLargaMaxMs": 0,
+      "hastaDiffMs": 181,
+      "nodosDiff": 19
+    }
+  },
+  "terminal": {
+    "abierta": true,
+    "procesosNuevos": [
+      "conhost.exe",
+      "cmd.exe"
+    ]
+  },
+  "cierres": [
+    {
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 256,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "cmd.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe",
+        "node.exe",
+        "codex.exe"
+      ],
+      "huerfanos": []
+    },
+    {
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 341,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "cmd.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe",
+        "node.exe",
+        "codex.exe"
+      ],
+      "huerfanos": []
+    },
+    {
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 253,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "cmd.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe",
+        "node.exe",
+        "codex.exe"
+      ],
+      "huerfanos": []
+    },
+    {
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 457,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "cmd.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe",
+        "node.exe",
+        "codex.exe"
+      ],
+      "huerfanos": []
+    },
+    {
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 770,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "cmd.exe",
+        "cmd.exe",
+        "conhost.exe",
+        "cmd.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe",
+        "node.exe",
+        "conhost.exe",
+        "node.exe",
+        "codex.exe",
+        "cmd.exe",
+        "node.exe"
+      ],
+      "huerfanos": []
+    },
+    {
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 365,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "cmd.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe",
+        "node.exe",
+        "codex.exe"
+      ],
+      "huerfanos": []
+    },
+    {
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 351,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "cmd.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe",
+        "node.exe",
+        "codex.exe"
+      ],
+      "huerfanos": []
+    }
+  ],
+  "soak": [],
+  "errores": [],
+  "memoriaPorFase": [
+    {
+      "fase": "reposo",
+      "wsPrivadoMB": 194.4,
+      "categorias": {
+        "filigranas": 17.4,
+        "webview2": 144.7,
+        "proveedores": 17.5,
+        "otros": 14.8
+      },
+      "gpuMB": 84.4,
+      "renderersMB": [
+        25.3
+      ],
+      "browserMB": 24.3,
+      "heapJsMB": 3.8,
+      "nodosDom": 283
+    },
+    {
+      "fase": "tras paleta, herramientas y diff",
+      "wsPrivadoMB": 457.2,
+      "categorias": {
+        "filigranas": 17.6,
+        "webview2": 407.4,
+        "proveedores": 17.5,
+        "otros": 14.8
+      },
+      "gpuMB": 279,
+      "renderersMB": [
+        91.4
+      ],
+      "browserMB": 26.3,
+      "heapJsMB": 33.4,
+      "nodosDom": 596
+    },
+    {
+      "fase": "tras la captura del diff",
+      "wsPrivadoMB": 372,
+      "categorias": {
+        "filigranas": 17.6,
+        "webview2": 322.1,
+        "proveedores": 17.5,
+        "otros": 14.8
+      },
+      "gpuMB": 195.3,
+      "renderersMB": [
+        89.2
+      ],
+      "browserMB": 26.8,
+      "heapJsMB": 33.4,
+      "nodosDom": 596
+    },
+    {
+      "fase": "tras Quick Run",
+      "wsPrivadoMB": 347.7,
+      "categorias": {
+        "filigranas": 17.7,
+        "webview2": 256.1,
+        "proveedores": 17.3,
+        "otros": 56.6
+      },
+      "gpuMB": 144,
+      "renderersMB": [
+        60.6,
+        13
+      ],
+      "browserMB": 27.5,
+      "heapJsMB": 17.3,
+      "nodosDom": 595
+    },
+    {
+      "fase": "tras Contenedores",
+      "wsPrivadoMB": 425.9,
+      "categorias": {
+        "filigranas": 17.7,
+        "webview2": 339.7,
+        "proveedores": 17.3,
+        "otros": 51.2
+      },
+      "gpuMB": 227,
+      "renderersMB": [
+        60.8,
+        12.4
+      ],
+      "browserMB": 28.5,
+      "heapJsMB": 16.8,
+      "nodosDom": 641
+    },
+    {
+      "fase": "tras Ajustes › Datos",
+      "wsPrivadoMB": 424.9,
+      "categorias": {
+        "filigranas": 17.5,
+        "webview2": 339,
+        "proveedores": 17.1,
+        "otros": 51.2
+      },
+      "gpuMB": 226.5,
+      "renderersMB": [
+        63.4,
+        12.4
+      ],
+      "browserMB": 25.8,
+      "heapJsMB": 16.9,
+      "nodosDom": 682
+    },
+    {
+      "fase": "tras la terminal",
+      "wsPrivadoMB": 355.9,
+      "categorias": {
+        "filigranas": 17.3,
+        "webview2": 269,
+        "proveedores": 17.1,
+        "otros": 52.4
+      },
+      "gpuMB": 149.6,
+      "renderersMB": [
+        70.5,
+        12.4
+      ],
+      "browserMB": 25.8,
+      "heapJsMB": 21.5,
+      "nodosDom": 723
+    },
+    {
+      "fase": "60 s en reposo tras el uso",
+      "wsPrivadoMB": 312.8,
+      "categorias": {
+        "filigranas": 17.6,
+        "webview2": 225.7,
+        "proveedores": 17.3,
+        "otros": 52.2
+      },
+      "gpuMB": 106.6,
+      "renderersMB": [
+        70.4,
+        11.7
+      ],
+      "browserMB": 26,
+      "heapJsMB": 21.9,
+      "nodosDom": 723
+    },
+    {
+      "fase": "tras forzar la recolección de basura",
+      "wsPrivadoMB": 307.3,
+      "categorias": {
+        "filigranas": 17.6,
+        "webview2": 220.2,
+        "proveedores": 17.3,
+        "otros": 52.2
+      },
+      "gpuMB": 106.6,
+      "renderersMB": [
+        64.9,
+        11.7
+      ],
+      "browserMB": 26,
+      "heapJsMB": 19.4,
+      "nodosDom": 723
+    },
+    {
+      "fase": "about:blank tras el uso (suelo de la misma sesión)",
+      "wsPrivadoMB": 265,
+      "categorias": {
+        "filigranas": 17.5,
+        "webview2": 177.9,
+        "proveedores": 17.4,
+        "otros": 52.2
+      },
+      "gpuMB": 94.7,
+      "renderersMB": [
+        46.8
+      ],
+      "browserMB": 25.7,
+      "heapJsMB": 0.9,
+      "nodosDom": 3
+    }
+  ],
+  "capturas": {
+    "larryDiff": "nativo-windows-capturas/larry-diff-grande.png",
+    "inicio": "nativo-windows-capturas/inicio.png"
+  },
+  "quickRun": {
+    "sugerencias": [
+      "npm run dev"
+    ],
+    "puertoRespondeMs": 1692,
+    "puerto": "Puerto 4719 configurado · responde http://127.0.0.1:4719/ Copiar URL Abrir preview",
+    "respondeHttp": "ok",
+    "captura": "nativo-windows-capturas/quick-run.png",
+    "puertoLiberadoAlDetener": true,
+    "puertoLiberadoAlCerrarApp": true
+  },
+  "contenedores": {
+    "texto": "Sin entornos en quick-run Aquí aparecen los contenedores de Docker de este proyecto.",
+    "captura": "nativo-windows-capturas/contenedores.png"
+  },
+  "datos": {
+    "clics": [
+      1
+    ],
+    "clicsNotas": [],
+    "preRestorePrevias": [],
+    "copiaCreada": "filigranas.db.manual-b307e97c-e9d8-4f4d-a6c4-a17374c04943.sqlite3",
+    "copiasPrevias": 0,
+    "grupoPosterior": "tras-la-copia-1798445443973",
+    "pendiente": true,
+    "captura": "nativo-windows-capturas/ajustes-datos.png",
+    "trasReinicio": {
+      "arranqueMs": 580,
+      "grupoPosteriorPresente": false,
+      "preRestoreNueva": true,
+      "etiquetas": [
+        "pre-restore",
+        "manual"
+      ],
+      "pendiente": false
+    },
+    "exportada": {
+      "bytes": 1179648,
+      "fueraDelPerfil": true
+    },
+    "grupoTrasExportar": "tras-exportar-1798445608027",
+    "importacion": {
+      "preRestorePrevias": [
+        "filigranas.db.pre-restore-c1a45fd6-f82e-494b-a609-ac815950b20e.sqlite3"
+      ],
+      "programada": true,
+      "trasReinicio": {
+        "arranqueMs": 559,
+        "grupoPosteriorPresente": false,
+        "preRestoreNueva": true,
+        "etiquetas": [
+          "pre-restore",
+          "pre-restore",
+          "manual"
+        ],
+        "pendiente": false
+      }
+    },
+    "cancelar": {
+      "pendienteTrasCancelar": false,
+      "nota": "Copias de la base de datos del perfil: proyectos, sesiones, borradores, Brain, ajustes y registros. No incluyen las claves del almacén seguro del sistema ni los archivos de Studio guardados en disco. Copias de seguridad Se comprueba la integridad de cada copia al crearla Importar… Crear copia Base sustituida al restaurar 28 dic 2026, 9:13 · 1,1 MB Exportar… Restaurar Base sustituida al restaurar 2"
+    }
+  },
+  "memoriaTrasUso": {
+    "procesos": 19,
+    "wsPrivadoMB": 380.7,
+    "wsTotalMB": 898.5,
+    "privadosMB": 586.3,
+    "categorias": {
+      "filigranas": {
+        "procesos": 1,
+        "wsPrivadoMB": 17.3
+      },
+      "webview2": {
+        "procesos": 7,
+        "wsPrivadoMB": 293.8
+      },
+      "proveedores": {
+        "procesos": 1,
+        "wsPrivadoMB": 17.1
+      },
+      "otros": {
+        "procesos": 10,
+        "wsPrivadoMB": 52.4
+      }
+    },
+    "detalle": [
+      {
+        "pid": 38632,
+        "nombre": "filigranas",
+        "categoria": "filigranas",
+        "tipo": null,
+        "wsPrivadoMB": 17.3
+      },
+      {
+        "pid": 16332,
+        "nombre": "msedgewebview2#19",
+        "categoria": "webview2",
+        "tipo": "browser",
+        "wsPrivadoMB": 27.4
+      },
+      {
+        "pid": 20916,
+        "nombre": "msedgewebview2#20",
+        "categoria": "webview2",
+        "tipo": "crashpad-handler",
+        "wsPrivadoMB": 1.8
+      },
+      {
+        "pid": 8876,
+        "nombre": "msedgewebview2#21",
+        "categoria": "webview2",
+        "tipo": "gpu-process",
+        "wsPrivadoMB": 172.8
+      },
+      {
+        "pid": 37064,
+        "nombre": "msedgewebview2#22",
+        "categoria": "webview2",
+        "tipo": "utility",
+        "wsPrivadoMB": 6.3
+      },
+      {
+        "pid": 39572,
+        "nombre": "msedgewebview2#23",
+        "categoria": "webview2",
+        "tipo": "utility",
+        "wsPrivadoMB": 2.7
+      },
+      {
+        "pid": 40092,
+        "nombre": "msedgewebview2#24",
+        "categoria": "webview2",
+        "tipo": "renderer",
+        "wsPrivadoMB": 70.4
+      },
+      {
+        "pid": 1740,
+        "nombre": "cmd#2",
+        "categoria": "otros",
+        "tipo": null,
+        "wsPrivadoMB": 3
+      },
+      {
+        "pid": 36912,
+        "nombre": "conhost#28",
+        "categoria": "otros",
+        "tipo": null,
+        "wsPrivadoMB": 0.8
+      },
+      {
+        "pid": 29432,
+        "nombre": "node#2",
+        "categoria": "otros",
+        "tipo": null,
+        "wsPrivadoMB": 11
+      },
+      {
+        "pid": 43668,
+        "nombre": "codex#3",
+        "categoria": "proveedores",
+        "tipo": null,
+        "wsPrivadoMB": 17.1
+      },
+      {
+        "pid": 26692,
+        "nombre": "msedgewebview2#25",
+        "categoria": "webview2",
+        "tipo": "renderer",
+        "wsPrivadoMB": 12.4
+      },
+      {
+        "pid": 43992,
+        "nombre": "cmd#3",
+        "categoria": "otros",
+        "tipo": null,
+        "wsPrivadoMB": 3.2
+      },
+      {
+        "pid": 35200,
+        "nombre": "conhost#29",
+        "categoria": "otros",
+        "tipo": null,
+        "wsPrivadoMB": 0.8
+      },
+      {
+        "pid": 38808,
+        "nombre": "node#3",
+        "categoria": "otros",
+        "tipo": null,
+        "wsPrivadoMB": 16
+      },
+      {
+        "pid": 16916,
+        "nombre": "cmd#4",
+        "categoria": "otros",
+        "tipo": null,
+        "wsPrivadoMB": 2.9
+      },
+      {
+        "pid": 27808,
+        "nombre": "node#4",
+        "categoria": "otros",
+        "tipo": null,
+        "wsPrivadoMB": 13.4
+      },
+      {
+        "pid": 21624,
+        "nombre": "conhost#30",
+        "categoria": "otros",
+        "tipo": null,
+        "wsPrivadoMB": 0.9
+      },
+      {
+        "pid": 43524,
+        "nombre": "cmd#5",
+        "categoria": "otros",
+        "tipo": null,
+        "wsPrivadoMB": 0.3
+      }
+    ]
+  },
+  "consumoPropioTrasUsoMB": 59.9,
+  "resumen": {
+    "primerArranqueMs": 524,
+    "arranqueCalienteMedianaMs": 601,
+    "ramReposoPrivadaMB": 183.2,
+    "ramReposoPorCategoriaMB": {
+      "filigranas": 17,
+      "webview2": 133.9,
+      "proveedores": 17.5,
+      "otros": 14.8
+    },
+    "cpuReposoMaquina": 0.35,
+    "deskEnPaginaMedianaMs": 252,
+    "cierreTempranoMaxMs": 484,
+    "huerfanos": 0
+  }
+}

@@ -1,0 +1,676 @@
+{
+  "fecha": "2026-12-27T18:31:02.092Z",
+  "equipo": {
+    "cpu": "13th Gen Intel(R) Core(TM) i7-1355U",
+    "nucleosLogicos": 12,
+    "ramGB": 31.7,
+    "windows": "Windows 11 Pro 10.0.26300"
+  },
+  "binario": {
+    "ruta": "C:\\repositorios\\filigranas-ide-worktrees\\v41-validacion-integrada\\src-tauri\\target\\release\\filigranas.exe",
+    "bytes": 17510912,
+    "sha256": "5594276dd03f8ddcc49dacd5aaef6fa4774c5ef3d2b8770f1338073ee4ba9c5a"
+  },
+  "identificador": "com.filigranas.ide.validacion",
+  "perfil": {
+    "roaming": "%USERPROFILE%\\AppData\\Roaming\\com.filigranas.ide.validacion",
+    "local": "%USERPROFILE%\\AppData\\Local\\com.filigranas.ide.validacion",
+    "vacioAlEmpezar": false
+  },
+  "arranques": [
+    {
+      "n": 1,
+      "perfilNuevo": false,
+      "hastaCdpMs": 354,
+      "hastaDeskMs": 687,
+      "deskEnPaginaMs": 310,
+      "webview": {
+        "fcp": null,
+        "lcp": null,
+        "domContentLoaded": 80,
+        "desdeOrigen": 303
+      },
+      "ipcLentas": [
+        {
+          "cmd": "git_status",
+          "inicioMs": 121,
+          "ms": 155
+        },
+        {
+          "cmd": "git_log",
+          "inicioMs": 78,
+          "ms": 104
+        }
+      ]
+    },
+    {
+      "n": 2,
+      "perfilNuevo": false,
+      "hastaCdpMs": 376,
+      "hastaDeskMs": 704,
+      "deskEnPaginaMs": 291,
+      "webview": {
+        "fcp": null,
+        "lcp": null,
+        "domContentLoaded": 94,
+        "desdeOrigen": 287
+      },
+      "ipcLentas": []
+    },
+    {
+      "n": 3,
+      "perfilNuevo": false,
+      "hastaCdpMs": 618,
+      "hastaDeskMs": 1068,
+      "deskEnPaginaMs": 357,
+      "webview": {
+        "fcp": null,
+        "lcp": null,
+        "domContentLoaded": 122,
+        "desdeOrigen": 351
+      },
+      "ipcLentas": [
+        {
+          "cmd": "git_log",
+          "inicioMs": 117,
+          "ms": 208
+        }
+      ]
+    },
+    {
+      "n": 4,
+      "perfilNuevo": false,
+      "hastaCdpMs": 466,
+      "hastaDeskMs": 1037,
+      "deskEnPaginaMs": 484,
+      "webview": {
+        "fcp": null,
+        "lcp": null,
+        "domContentLoaded": 153,
+        "desdeOrigen": 470
+      },
+      "ipcLentas": []
+    },
+    {
+      "n": 5,
+      "perfilNuevo": false,
+      "hastaCdpMs": 426,
+      "hastaDeskMs": 922,
+      "deskEnPaginaMs": 446,
+      "webview": {
+        "fcp": null,
+        "lcp": null,
+        "domContentLoaded": 127,
+        "desdeOrigen": 440
+      },
+      "ipcLentas": [
+        {
+          "cmd": "git_log",
+          "inicioMs": 122,
+          "ms": 245
+        }
+      ]
+    }
+  ],
+  "cierresTempranos": [
+    {
+      "n": 1,
+      "arranqueMs": 1016,
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 471,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "codex.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe"
+      ],
+      "huerfanos": []
+    },
+    {
+      "n": 2,
+      "arranqueMs": 646,
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 484,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "codex.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe"
+      ],
+      "huerfanos": []
+    }
+  ],
+  "reposo": {
+    "ventanaS": 62.5,
+    "porcentajeUnNucleo": 3.7,
+    "porcentajeMaquina": 0.31,
+    "memoria": {
+      "procesos": 9,
+      "wsPrivadoMB": 171.8,
+      "wsTotalMB": 505.7,
+      "privadosMB": 240.1,
+      "categorias": {
+        "filigranas": {
+          "procesos": 1,
+          "wsPrivadoMB": 16.6
+        },
+        "webview2": {
+          "procesos": 6,
+          "wsPrivadoMB": 136.3
+        },
+        "proveedores": {
+          "procesos": 2,
+          "wsPrivadoMB": 18.8
+        },
+        "otros": {
+          "procesos": 0,
+          "wsPrivadoMB": 0
+        }
+      },
+      "detalle": [
+        {
+          "pid": 20420,
+          "nombre": "filigranas",
+          "categoria": "filigranas",
+          "wsPrivadoMB": 16.6
+        },
+        {
+          "pid": 4184,
+          "nombre": "msedgewebview2#20",
+          "categoria": "webview2",
+          "wsPrivadoMB": 25.8
+        },
+        {
+          "pid": 7956,
+          "nombre": "msedgewebview2#21",
+          "categoria": "webview2",
+          "wsPrivadoMB": 1.9
+        },
+        {
+          "pid": 33776,
+          "nombre": "msedgewebview2#22",
+          "categoria": "webview2",
+          "wsPrivadoMB": 74.4
+        },
+        {
+          "pid": 38268,
+          "nombre": "msedgewebview2#23",
+          "categoria": "webview2",
+          "wsPrivadoMB": 6.3
+        },
+        {
+          "pid": 31736,
+          "nombre": "msedgewebview2#24",
+          "categoria": "webview2",
+          "wsPrivadoMB": 2.8
+        },
+        {
+          "pid": 15188,
+          "nombre": "msedgewebview2#25",
+          "categoria": "webview2",
+          "wsPrivadoMB": 25.1
+        },
+        {
+          "pid": 21716,
+          "nombre": "codex#3",
+          "categoria": "proveedores",
+          "wsPrivadoMB": 18
+        },
+        {
+          "pid": 38192,
+          "nombre": "conhost#27",
+          "categoria": "proveedores",
+          "wsPrivadoMB": 0.8
+        }
+      ]
+    }
+  },
+  "interaccion": {
+    "reposoFrames": {
+      "duracionMs": 5011,
+      "frames": 300,
+      "fps": 59.9,
+      "p50Ms": 16.6,
+      "p95Ms": 17,
+      "maxMs": 18.1,
+      "framesSobre16_7": 86,
+      "tareasLargas": 0,
+      "tareaLargaMaxMs": 0
+    },
+    "paleta": {
+      "duracionMs": 1614,
+      "frames": 96,
+      "fps": 59.5,
+      "p50Ms": 16.7,
+      "p95Ms": 16.9,
+      "maxMs": 17.2,
+      "framesSobre16_7": 31,
+      "tareasLargas": 0,
+      "tareaLargaMaxMs": 0
+    },
+    "herramientas": {
+      "duracionMs": 3109,
+      "frames": 175,
+      "fps": 56.3,
+      "p50Ms": 16.7,
+      "p95Ms": 17.1,
+      "maxMs": 66.6,
+      "framesSobre16_7": 64,
+      "tareasLargas": 1,
+      "tareaLargaMaxMs": 75
+    },
+    "clicsCambios": [
+      1
+    ],
+    "clicsCambiosNotas": [],
+    "diffGrande": {
+      "duracionMs": 1452,
+      "frames": 85,
+      "fps": 58.5,
+      "p50Ms": 16.7,
+      "p95Ms": 17,
+      "maxMs": 33.3,
+      "framesSobre16_7": 26,
+      "tareasLargas": 0,
+      "tareaLargaMaxMs": 0,
+      "hastaDiffMs": 207,
+      "nodosDiff": 19
+    }
+  },
+  "terminal": {
+    "abierta": true,
+    "procesosNuevos": [
+      "conhost.exe",
+      "cmd.exe"
+    ]
+  },
+  "cierres": [
+    {
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 426,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "codex.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe"
+      ],
+      "huerfanos": []
+    },
+    {
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 320,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "codex.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe"
+      ],
+      "huerfanos": []
+    },
+    {
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 551,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "codex.exe",
+        "docker.exe",
+        "docker.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe",
+        "conhost.exe",
+        "conhost.exe"
+      ],
+      "huerfanos": []
+    },
+    {
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 576,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "codex.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe"
+      ],
+      "huerfanos": []
+    },
+    {
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 738,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "codex.exe",
+        "cmd.exe",
+        "conhost.exe",
+        "cmd.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe",
+        "conhost.exe",
+        "node.exe",
+        "cmd.exe",
+        "node.exe"
+      ],
+      "huerfanos": []
+    },
+    {
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 225,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "codex.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe"
+      ],
+      "huerfanos": []
+    },
+    {
+      "salida": {
+        "code": 0,
+        "signal": null
+      },
+      "cierreMs": 203,
+      "puertoCdpLibre": true,
+      "procesosAntes": [
+        "filigranas.exe",
+        "msedgewebview2.exe",
+        "codex.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "msedgewebview2.exe",
+        "conhost.exe"
+      ],
+      "huerfanos": []
+    }
+  ],
+  "soak": [],
+  "errores": [],
+  "capturas": {
+    "larryDiff": "nativo-windows-capturas/larry-diff-grande.png",
+    "inicio": "nativo-windows-capturas/inicio.png"
+  },
+  "quickRun": {
+    "sugerencias": [
+      "npm run dev"
+    ],
+    "puertoRespondeMs": 6415,
+    "puerto": "Puerto 4719 configurado · responde http://127.0.0.1:4719/ Copiar URL Abrir preview",
+    "respondeHttp": "ok",
+    "captura": "nativo-windows-capturas/quick-run.png",
+    "puertoLiberadoAlDetener": true,
+    "puertoLiberadoAlCerrarApp": true
+  },
+  "contenedores": {
+    "texto": "Sin entornos en quick-run Aquí aparecen los contenedores de Docker de este proyecto.",
+    "captura": "nativo-windows-capturas/contenedores.png"
+  },
+  "datos": {
+    "clics": [
+      1
+    ],
+    "clicsNotas": [],
+    "copiaCreada": "filigranas.db.manual-bbab2c0f-7904-453a-b049-9d3b029e04b6.sqlite3",
+    "copiasPrevias": 0,
+    "grupoPosterior": "tras-la-copia-1798396455001",
+    "pendiente": true,
+    "captura": "nativo-windows-capturas/ajustes-datos.png",
+    "trasReinicio": {
+      "arranqueMs": 630,
+      "grupoPosteriorPresente": false,
+      "etiquetas": [
+        "pre-restore",
+        "manual",
+        "manual",
+        "pre-restore",
+        "manual",
+        "pre-restore",
+        "manual"
+      ],
+      "pendiente": false
+    },
+    "exportada": {
+      "bytes": 1179648,
+      "fueraDelPerfil": true
+    },
+    "grupoTrasExportar": "tras-exportar-1798396479420",
+    "importacion": {
+      "programada": true,
+      "trasReinicio": {
+        "arranqueMs": 613,
+        "grupoPosteriorPresente": false,
+        "etiquetas": [
+          "pre-restore",
+          "pre-restore",
+          "manual",
+          "manual",
+          "pre-restore",
+          "manual",
+          "pre-restore",
+          "manual"
+        ],
+        "pendiente": false
+      }
+    },
+    "cancelar": {
+      "pendienteTrasCancelar": false,
+      "nota": "Copias de la base de datos del perfil: proyectos, sesiones, borradores, Brain, ajustes y registros. No incluyen las claves del almacén seguro del sistema ni los archivos de Studio guardados en disco. Copias de seguridad Se comprueba la integridad de cada copia al crearla Importar… Crear copia Base sustituida al restaurar 27 dic 2026, 19:34 · 1,1 MB Exportar… Restaurar Base sustituida al restaurar "
+    }
+  },
+  "memoriaTrasUso": {
+    "procesos": 17,
+    "wsPrivadoMB": 353.6,
+    "wsTotalMB": 850.5,
+    "privadosMB": 493.9,
+    "categorias": {
+      "filigranas": {
+        "procesos": 1,
+        "wsPrivadoMB": 18.3
+      },
+      "webview2": {
+        "procesos": 7,
+        "wsPrivadoMB": 270.3
+      },
+      "proveedores": {
+        "procesos": 2,
+        "wsPrivadoMB": 19.1
+      },
+      "otros": {
+        "procesos": 7,
+        "wsPrivadoMB": 45.9
+      }
+    },
+    "detalle": [
+      {
+        "pid": 20420,
+        "nombre": "filigranas",
+        "categoria": "filigranas",
+        "wsPrivadoMB": 18.3
+      },
+      {
+        "pid": 4184,
+        "nombre": "msedgewebview2#20",
+        "categoria": "webview2",
+        "wsPrivadoMB": 26.9
+      },
+      {
+        "pid": 7956,
+        "nombre": "msedgewebview2#21",
+        "categoria": "webview2",
+        "wsPrivadoMB": 1.9
+      },
+      {
+        "pid": 33776,
+        "nombre": "msedgewebview2#22",
+        "categoria": "webview2",
+        "wsPrivadoMB": 150.2
+      },
+      {
+        "pid": 38268,
+        "nombre": "msedgewebview2#23",
+        "categoria": "webview2",
+        "wsPrivadoMB": 6.6
+      },
+      {
+        "pid": 31736,
+        "nombre": "msedgewebview2#24",
+        "categoria": "webview2",
+        "wsPrivadoMB": 2.8
+      },
+      {
+        "pid": 15188,
+        "nombre": "msedgewebview2#25",
+        "categoria": "webview2",
+        "wsPrivadoMB": 69.6
+      },
+      {
+        "pid": 21716,
+        "nombre": "codex#3",
+        "categoria": "proveedores",
+        "wsPrivadoMB": 18.3
+      },
+      {
+        "pid": 38192,
+        "nombre": "conhost#27",
+        "categoria": "proveedores",
+        "wsPrivadoMB": 0.8
+      },
+      {
+        "pid": 41556,
+        "nombre": "msedgewebview2#26",
+        "categoria": "webview2",
+        "wsPrivadoMB": 12.4
+      },
+      {
+        "pid": 26984,
+        "nombre": "cmd#2",
+        "categoria": "otros",
+        "wsPrivadoMB": 3.1
+      },
+      {
+        "pid": 41760,
+        "nombre": "conhost#28",
+        "categoria": "otros",
+        "wsPrivadoMB": 0.9
+      },
+      {
+        "pid": 10528,
+        "nombre": "node#2",
+        "categoria": "otros",
+        "wsPrivadoMB": 16.3
+      },
+      {
+        "pid": 5240,
+        "nombre": "cmd#3",
+        "categoria": "otros",
+        "wsPrivadoMB": 2.9
+      },
+      {
+        "pid": 31440,
+        "nombre": "node#3",
+        "categoria": "otros",
+        "wsPrivadoMB": 19
+      },
+      {
+        "pid": 3288,
+        "nombre": "conhost#30",
+        "categoria": "otros",
+        "wsPrivadoMB": 1
+      },
+      {
+        "pid": 25288,
+        "nombre": "cmd#4",
+        "categoria": "otros",
+        "wsPrivadoMB": 2.7
+      }
+    ]
+  },
+  "resumen": {
+    "primerArranqueMs": 687,
+    "arranqueCalienteMedianaMs": 922,
+    "ramReposoPrivadaMB": 171.8,
+    "ramReposoPorCategoriaMB": {
+      "filigranas": 16.6,
+      "webview2": 136.3,
+      "proveedores": 18.8,
+      "otros": 0
+    },
+    "cpuReposoMaquina": 0.31,
+    "deskEnPaginaMedianaMs": 357,
+    "cierreTempranoMaxMs": 484,
+    "huerfanos": 0
+  },
+  "nota": "Pasada del 2026-12-27 18:31 UTC con otro agente trabajando en el equipo, con una versión anterior del arnés. Solo se cita para la variación del arranque bajo carga; sus recorridos funcionales no se usan como evidencia."
+}

@@ -1,0 +1,82 @@
+{
+  "fecha": "2026-12-27T19:09:42.744Z",
+  "webview2": "159.0.4402.78",
+  "binarioSha256": "5594276dd03f8ddcc49dacd5aaef6fa4774c5ef3d2b8770f1338073ee4ba9c5a",
+  "identificador": "com.filigranas.ide.validacion",
+  "reposoS": 60,
+  "fases": [
+    {
+      "fase": "app en reposo",
+      "heapJsMB": 2.8,
+      "nodosDom": 283,
+      "totalMB": 183.9,
+      "categorias": {
+        "filigranas": 17.5,
+        "webview2": 147.2,
+        "proveedores": 19.1
+      },
+      "webview2": [
+        {
+          "tipo": "gpu-process",
+          "wsPrivadoMB": 85.5
+        },
+        {
+          "tipo": "browser",
+          "wsPrivadoMB": 26.3
+        },
+        {
+          "tipo": "renderer",
+          "wsPrivadoMB": 24.6
+        },
+        {
+          "tipo": "utility",
+          "wsPrivadoMB": 6.3
+        },
+        {
+          "tipo": "utility",
+          "wsPrivadoMB": 2.7
+        },
+        {
+          "tipo": "crashpad-handler",
+          "wsPrivadoMB": 1.8
+        }
+      ]
+    },
+    {
+      "fase": "about:blank en reposo",
+      "totalMB": 170.7,
+      "categorias": {
+        "filigranas": 17.3,
+        "webview2": 134.3,
+        "proveedores": 19
+      },
+      "webview2": [
+        {
+          "tipo": "gpu-process",
+          "wsPrivadoMB": 74.6
+        },
+        {
+          "tipo": "browser",
+          "wsPrivadoMB": 26.7
+        },
+        {
+          "tipo": "renderer",
+          "wsPrivadoMB": 22.3
+        },
+        {
+          "tipo": "utility",
+          "wsPrivadoMB": 6.2
+        },
+        {
+          "tipo": "utility",
+          "wsPrivadoMB": 2.7
+        },
+        {
+          "tipo": "crashpad-handler",
+          "wsPrivadoMB": 1.8
+        }
+      ]
+    }
+  ],
+  "costeUiMB": 12.9
+}
