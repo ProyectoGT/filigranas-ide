@@ -18,6 +18,7 @@ const state = {
   disk: {} as Record<string, string>,
   unsaved: [] as number[],
   closeConfirmed: 0,
+  closeDeferred: null as Deferred<void> | null,
   maximized: false,
   deferIsMaximized: null as Deferred<boolean> | null,
   writeDeferFor: null as string | null,
@@ -62,6 +63,7 @@ let cbId = 0;
         return null;
       case 'close_confirmed':
         state.closeConfirmed++;
+        if (state.closeDeferred) await state.closeDeferred.promise;
         return null;
       case 'write_text': {
         if (state.writeDeferFor === args.path) {
@@ -307,7 +309,7 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
       world: async () => ({ projects: [{ id: 'A' }], sessions: [], notes: [], canvas: { A: { cards: [{ id: 'c1', x: 0, y: 0, w: 260 }], groups: [], edges: [] } } }),
       messages: async () => [],
       subscribe: () => () => {},
-      canvasLeido: () => true,
+      canvasLeido: () => new Map(),
       saveCanvas: async (_pid: string, cv: any) => {
         if (lienzo.modo === 'puerta') { lienzo.puerta = defer<void>(); await lienzo.puerta.promise; }
         if (lienzo.modo === 'cuelga') await new Promise(() => {});
@@ -339,6 +341,7 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     assert(lienzo.guardados.at(-1) === 39, 'guarda la última posición: ' + lienzo.guardados.join(','));
     assert(state.unsaved.at(-1) === 0, 'sin pendientes tras guardar');
     reportPhase('canvas_close_ok');
+    await wait(3100); // la app simulada no llega a salir y el bloqueo de edición dura 3 s
 
     // Con archivos: primero se decide sobre ellos y el lienzo se vacía antes de salir.
     drafts.markDirty(aEntry);
@@ -349,6 +352,7 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     btn('Descartar').click();
     await waitUntil(() => state.closeConfirmed === 5, 'cierra tras decidir y vaciar');
     assert(lienzo.guardados.at(-1) === 50, 'lienzo guardado junto a los archivos');
+    await wait(3100);
     btn('Cancelar').click();
 
     // Edición durante la espera: x=11 en vuelo, x=22 antes de que termine. Se guardan las dos y después cierra.
@@ -364,16 +368,40 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     assert(lienzo.guardados.slice(-2).join(',') === '11,22', 'x=22 no se pierde: ' + lienzo.guardados.join(','));
     reportPhase('canvas_edit_during_close_ok');
 
+    // Edición durante el IPC de cierre: ya no daría tiempo a guardarla, así que no se admite. Si el cierre falla, se vuelve a editar.
+    await wait(3100);
+    const tarjeta = document.createElement('div');
+    guardRoot.append(tarjeta);
+    let x = 30;
+    tarjeta.addEventListener('pointermove', () => mover(++x));
+    const arrastrar = () => tarjeta.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true }));
+    arrastrar();
+    await waitUntil(() => state.unsaved.at(-1) === 1, 'x=31 pendiente');
+    const cierre = state.closeDeferred = defer<void>();
+    emitEvent('close-guard');
+    await waitUntil(() => state.closeConfirmed === 7, 'cierre enviado al núcleo');
+    arrastrar();
+    assert(!app.lienzoGuardia.pendiente(), 'no se admite una edición mientras se confirma el cierre');
+    assert(lienzo.guardados.at(-1) === 31, 'x=31 guardado antes de salir');
+    state.closeDeferred = null;
+    cierre.reject(new Error('cierre rechazado'));
+    await wait(30);
+    arrastrar();
+    assert(app.lienzoGuardia.pendiente(), 'si el cierre falla se puede seguir editando');
+    await app.lienzoGuardia.guardar();
+    tarjeta.remove();
+    reportPhase('canvas_edit_during_confirm_ok');
+
     // Fallo: avisa, no cierra y solo el siguiente cierre sale sin guardar.
     lienzo.modo = 'falla';
     mover(60);
     await waitUntil(() => state.unsaved.at(-1) === 1, 'pendiente antes del fallo');
     emitEvent('close-guard');
     await waitUntil(() => avisos() === 1, 'aviso del fallo al cerrar');
-    assert(state.closeConfirmed === 6, 'un fallo no cierra en silencio');
+    assert(state.closeConfirmed === 7, 'un fallo no cierra en silencio');
     assert(state.unsaved.at(-1) === 1, 'lo que falló sigue pendiente');
     emitEvent('close-guard');
-    await waitUntil(() => state.closeConfirmed === 7, 'el segundo cierre sale sin la revisión avisada');
+    await waitUntil(() => state.closeConfirmed === 8, 'el segundo cierre sale sin la revisión avisada');
 
     // Guardado colgado: aviso al agotar la espera. Una edición nueva anula el permiso de salir sin guardar.
     descartarAvisos();
@@ -382,15 +410,16 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     await waitUntil(() => state.unsaved.at(-1) === 1, 'pendiente antes de colgarse');
     emitEvent('close-guard');
     await waitUntil(() => avisos() === 1, 'aviso al agotar la espera', 5000);
-    assert(state.closeConfirmed === 7, 'la espera agotada no cierra en silencio');
+    assert(state.closeConfirmed === 8, 'la espera agotada no cierra en silencio');
     descartarAvisos();
     mover(71);
     emitEvent('close-guard');
     await waitUntil(() => avisos() === 1, 'la edición nueva vuelve a avisar', 5000);
-    assert(state.closeConfirmed === 7, 'el permiso no se hereda a otra revisión');
+    assert(state.closeConfirmed === 8, 'el permiso no se hereda a otra revisión');
     emitEvent('close-guard');
-    await waitUntil(() => state.closeConfirmed === 8, 'el segundo cierre no se retiene');
+    await waitUntil(() => state.closeConfirmed === 9, 'el segundo cierre no se retiene');
     disposeLienzo();
+    await wait(3100);
     reportPhase('canvas_close_fail_ok');
 
     // 8. WindowControls: 3 botones, sincronización Maximizar <-> Restaurar en resize, error en toast sin crash y alive guard tras desmontaje.
@@ -450,7 +479,7 @@ test('WindowChrome.tsx montado en Chromium real: CloseGuard (unsaved, cancelar/E
     const result = await runBrainMountHarness({
       entrySource: HARNESS_TSX,
       title: 'CloseGuard & WindowControls Mount Harness',
-      reportTimeoutMs: 40_000,
+      reportTimeoutMs: 60_000,
       rootHtml: '<div id="wctl-root"></div><div id="guard-root"></div>',
     });
     assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));

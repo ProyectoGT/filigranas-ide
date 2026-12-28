@@ -49,6 +49,14 @@ export function WindowControls() {
 const ESPERA_LIENZO_MS = 3000;
 const AVISO_LIENZO = 'El último cambio del lienzo de Brain no se guardó. Vuelve a cerrar para salir sin él.';
 
+/** Descarta ratón y teclado, también un arrastre en curso. Devuelve cómo deshacerlo. */
+function bloquearEdicion() {
+  const parar = (e: Event) => { e.preventDefault(); e.stopImmediatePropagation(); };
+  const tipos = ['pointerdown', 'pointermove', 'click', 'dblclick', 'keydown', 'beforeinput', 'paste', 'drop'];
+  tipos.forEach(t => addEventListener(t, parar, true));
+  return () => tipos.forEach(t => removeEventListener(t, parar, true));
+}
+
 export function CloseGuard(props: { lienzo?: { pendiente: () => boolean; guardar: () => Promise<boolean>; revision: () => number } }) {
   const [open, setOpen] = createSignal(false);
   const [busy, setBusy] = createSignal(false);
@@ -92,9 +100,15 @@ export function CloseGuard(props: { lienzo?: { pendiente: () => boolean; guardar
     }
     return true;
   };
+  /** Sale sin admitir ediciones mientras el núcleo confirma: ya no daría tiempo a guardarlas. */
+  const salir = async () => {
+    const soltar = props.lienzo ? bloquearEdicion() : () => {};
+    setTimeout(soltar, ESPERA_LIENZO_MS); // Si el núcleo detiene la salida o no responde, la app sigue en uso.
+    try { await closeConfirmed(); } catch (e) { soltar(); throw e; }
+  };
   const cerrarConLienzo = async () => {
     setBusy(true);
-    try { if (await lienzoListo()) await closeConfirmed(); else appActions.pushToast(AVISO_LIENZO, 'error'); }
+    try { if (await lienzoListo()) await salir(); else appActions.pushToast(AVISO_LIENZO, 'error'); }
     catch (e) { appActions.pushToast(`No se pudo cerrar: ${e}`, 'error'); }
     finally { setBusy(false); }
   };
@@ -102,7 +116,7 @@ export function CloseGuard(props: { lienzo?: { pendiente: () => boolean; guardar
     if (busy()) return;
     setBusy(true);
     setError('');
-    try { if (await fn()) { if (await lienzoListo()) await closeConfirmed(); else setError(AVISO_LIENZO); } } catch (e) { setError(String(e)); } finally { setBusy(false); }
+    try { if (await fn()) { if (await lienzoListo()) await salir(); else setError(AVISO_LIENZO); } } catch (e) { setError(String(e)); } finally { setBusy(false); }
   };
   const save = async () => {
     const snapshot = pendingFiles();
