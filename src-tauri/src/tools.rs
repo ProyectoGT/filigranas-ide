@@ -559,6 +559,24 @@ mod tests {
         assert_eq!(first_line("\u{1b}[0m\n┌  Credentials\n│\n●  OpenCode"), "●  OpenCode");
     }
 
+    /// #304: la marca entre instancias pasa al PID del proceso que actualiza en cuanto existe,
+    /// antes de esperar su salida.
+    #[test]
+    fn the_update_process_pid_is_handed_over_as_soon_as_it_is_spawned() {
+        let mut seen = Vec::new();
+        let out = run_for_spawned("git", &["--version"], Duration::from_secs(30), |pid| {
+            // Sin `wait` aún, en Unix el hijo sigue existiendo (como mínimo, zombi). En Windows
+            // un hijo ya terminado deja su handle señalado y daría `false`: no se comprueba.
+            #[cfg(unix)]
+            assert!(crate::cli::process_alive(pid), "el PID entregado es el del hijo");
+            seen.push(pid);
+        });
+        assert_eq!(seen.len(), 1, "el PID se entrega una sola vez");
+        assert!(seen[0] != 0 && seen[0] != std::process::id(), "es el PID del hijo, no el de la app");
+        let (ok, text) = out.expect("git disponible en el entorno de pruebas");
+        assert!(ok && text.contains("git version"), "la salida llega después de entregar el PID: {text}");
+    }
+
     /// Contra las CLI instaladas: `cargo test -- --ignored real_tools --nocapture`.
     #[test]
     #[ignore]

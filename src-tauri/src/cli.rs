@@ -325,6 +325,12 @@ fn marker_in_force(path: &std::path::Path, max_age: Duration) -> bool {
 }
 
 /// Si el proceso `pid` sigue vivo.
+///
+/// Sin permiso para consultarlo, Unix lo da por vivo (`EPERM` confirma que existe) y
+/// Windows por muerto (no se consulta `GetLastError`, que distinguiría
+/// `ERROR_ACCESS_DENIED`). Un falso vivo caduca a los `MARKER_MAX_AGE`; un falso muerto
+/// permitiría otra actualización, pero no se da con un actualizador del propio usuario,
+/// que es quien escribe la marca en su carpeta temporal.
 pub(crate) fn process_alive(pid: u32) -> bool {
     #[cfg(windows)]
     {
