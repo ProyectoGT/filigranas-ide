@@ -12,7 +12,8 @@ import { build, transformWithOxc } from 'vite';
 // artefacto de un build de producción de verdad.
 
 const source = readFileSync(new URL('../src/main.ts', import.meta.url), 'utf8');
-const bloque = source.slice(source.indexOf('if (nativo) {'))
+const apertura = source.slice(source.indexOf('async function abrirPerfilNativo'), source.indexOf('if (import.meta.env.DEV && typeof window'));
+const bloque = apertura + source.slice(source.indexOf('if (nativo) {'))
   // Costura de prueba: la constante de compilación y los imports dinámicos se
   // inyectan igual que `journalStartup.test.ts` inyecta `loadEvents`.
   .replaceAll('import.meta.env.DEV', 'dev')
@@ -20,10 +21,11 @@ const bloque = source.slice(source.indexOf('if (nativo) {'))
   .replaceAll("await import('./mock')", 'await loadMock()');
 const { code } = await transformWithOxc(bloque, 'main.ts', { target: 'esnext' });
 
-function arranqueHost(nativo: boolean, dev: boolean) {
+function arranqueHost(nativo: boolean, dev: boolean, perfil = Promise.resolve()) {
   const llamadas: string[] = [];
   const errores: unknown[][] = [];
-  const raiz = { textContent: '' };
+  const crearElemento = () => ({ textContent: '', append() {}, remove() {}, setAttribute() {} });
+  const raiz = { ...crearElemento(), replaceChildren() {} };
   const args = {
     nativo,
     dev,
@@ -33,8 +35,11 @@ function arranqueHost(nativo: boolean, dev: boolean) {
     },
     loadMock: async () => { llamadas.push('mock'); },
     api: { setRoot: async (ruta: string) => { llamadas.push(`setRoot:${ruta}`); } },
+    invoke: async (cmd: string) => { llamadas.push(cmd); await perfil; },
     arrancar: async () => { llamadas.push('arrancar'); },
-    document: { getElementById: () => raiz },
+    DatosAjustes: ({ recuperacion }: { recuperacion: boolean }) => { llamadas.push(`recuperacion:${recuperacion}`); },
+    render: (componente: () => void) => componente(),
+    document: { getElementById: () => raiz, createElement: crearElemento },
     console: { error: (...a: unknown[]) => { errores.push(a); } },
   };
   new Function(...Object.keys(args), code)(...Object.values(args));
@@ -45,12 +50,22 @@ async function drenar() {
   for (let i = 0; i < 20; i++) await Promise.resolve();
 }
 
-test('nativo: arranca directo, sin núcleo simulado ni mensaje', async () => {
-  const h = arranqueHost(true, true);
+test('nativo: espera el perfil y arranca sin cargar el núcleo simulado', async () => {
+  let listo!: () => void;
+  const h = arranqueHost(true, true, new Promise<void>(resolve => { listo = resolve; }));
   await drenar();
-  assert.deepEqual(h.llamadas, ['arrancar']);
+  assert.deepEqual(h.llamadas, ['profile_ready'], 'no monta el escritorio mientras se restaura');
+  listo();
+  await drenar();
+  assert.deepEqual(h.llamadas, ['profile_ready', 'arrancar']);
   assert.deepEqual(h.errores, []);
   assert.equal(h.raiz.textContent, '');
+});
+
+test('nativo: si el perfil no abre, ofrece recuperación sin montar el escritorio', async () => {
+  const h = arranqueHost(true, false, Promise.reject('base dañada'));
+  await drenar();
+  assert.deepEqual(h.llamadas, ['profile_ready', 'recuperacion:true']);
 });
 
 test('desarrollo en navegador: mantiene el núcleo simulado y su flujo', async () => {

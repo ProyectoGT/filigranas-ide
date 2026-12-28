@@ -140,7 +140,7 @@ pub(crate) fn restrict_to_user(path: &Path) -> std::io::Result<()> {
 
 /// Copia SQLite coherente, incluidos datos que solo están en WAL. Nunca copia el
 /// archivo principal a pelo ni reemplaza una copia anterior. Contiene datos privados.
-pub(crate) fn backup_database_snapshot(conn: &Connection, path: &Path, label: &str) -> rusqlite::Result<()> {
+pub(crate) fn backup_database_snapshot(conn: &Connection, path: &Path, label: &str) -> rusqlite::Result<std::path::PathBuf> {
     let name = path.file_name().ok_or_else(|| schema_error("ruta de base inválida"))?;
     let backup = path.with_file_name(format!("{}.{label}-{}.sqlite3", name.to_string_lossy(), uuid::Uuid::new_v4()));
     let file = create_private(&backup).map_err(|e| schema_error(format!("no se pudo reservar copia de seguridad: {e}")))?;
@@ -156,18 +156,22 @@ pub(crate) fn backup_database_snapshot(conn: &Connection, path: &Path, label: &s
     })();
     drop(file);
     if result.is_err() { let _ = std::fs::remove_file(&backup); }
-    result
+    result.map(|()| backup)
 }
 
 fn backup_before_migration(conn: &Connection, path: &Path) -> rusqlite::Result<()> {
-    backup_database_snapshot(conn, path, &format!("pre-v{SCHEMA_VERSION}"))
+    backup_database_snapshot(conn, path, &format!("pre-v{SCHEMA_VERSION}")).map(|_| ())
 }
 
 pub(crate) fn check_integrity(conn: &Connection) -> rusqlite::Result<()> {
     let integrity: String = conn.query_row("PRAGMA integrity_check", [], |r| r.get(0))?;
-    if integrity != "ok" { return Err(schema_error("integridad SQLite inválida; no se migró la base")); }
+    if integrity != "ok" {
+        return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CORRUPT),
+            Some("integridad SQLite inválida; no se migró la base".into())));
+    }
     if conn.prepare("PRAGMA foreign_key_check")?.exists([])? {
-        return Err(schema_error("referencias SQLite inválidas; no se migró la base"));
+        return Err(rusqlite::Error::SqliteFailure(rusqlite::ffi::Error::new(rusqlite::ffi::SQLITE_CONSTRAINT_FOREIGNKEY),
+            Some("referencias SQLite inválidas; no se migró la base".into())));
     }
     Ok(())
 }

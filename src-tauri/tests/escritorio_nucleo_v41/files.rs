@@ -22,7 +22,6 @@ fn app_state(dir: &Path) -> crate::AppState {
     let conn = crate::db::open(&dir.join("profile.db")).unwrap();
     let permissions = crate::autoapprove::Modes::load(&conn);
     crate::AppState {
-        _profile_lock: std::fs::File::create(dir.join("filigranas.lock")).unwrap(),
         db: std::sync::Mutex::new(conn),
         db_read: crate::db::DbReadPool::new(dir.join("profile.db"), 1),
         watcher: std::sync::Mutex::new(None),

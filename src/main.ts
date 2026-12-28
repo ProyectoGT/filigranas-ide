@@ -8,11 +8,12 @@ import { runPatches } from './next3/patches/patches';
 import { installTerminals } from './next3/ui/terminals';
 
 import { render } from 'solid-js/web';
-import { isTauri } from '@tauri-apps/api/core';
+import { invoke, isTauri } from '@tauri-apps/api/core';
 import { api } from './ipc';
 import { Show } from 'solid-js';
 import { createApp } from './next3/store';
 import { Desk } from './next3/views/Desk';
+import { DatosAjustes } from './next3/views/DatosAjustes';
 import { RealBackend } from './next3/data/real';
 import { ControlSurface } from './app/control/ControlSurface';
 import { appActions, appState, applyThemeToDocument } from './app/store';
@@ -62,6 +63,37 @@ export async function arrancar(): Promise<void> {
 
 export { iniciarDiarios };
 
+async function abrirPerfilNativo(): Promise<void> {
+  const root = document.getElementById('app');
+  if (!root) return;
+  const aviso = document.createElement('p');
+  aviso.setAttribute('role', 'status');
+  aviso.textContent = 'Abriendo el perfil de Filigranas…';
+  const timer = setTimeout(() => root.append(aviso), 250);
+  try {
+    await invoke('profile_ready');
+  } catch (error) {
+    const panel = document.createElement('main');
+    panel.className = 'set-body';
+    const titulo = document.createElement('h2');
+    titulo.textContent = 'Recuperar el perfil';
+    const causa = document.createElement('p');
+    causa.setAttribute('role', 'alert');
+    causa.textContent = `No se pudo abrir la base del perfil. ${String(error)}`;
+    const instrucciones = document.createElement('p');
+    instrucciones.textContent = 'Elige una copia o importa un archivo. Después, cierra y vuelve a abrir Filigranas para aplicar la restauración.';
+    const datos = document.createElement('div');
+    panel.append(titulo, causa, instrucciones, datos);
+    root.replaceChildren(panel);
+    render(() => DatosAjustes({ recuperacion: true }), datos);
+    return;
+  } finally {
+    clearTimeout(timer);
+    aviso.remove();
+  }
+  await arrancar();
+}
+
 if (import.meta.env.DEV && typeof window !== 'undefined') {
   (window as unknown as Record<string, unknown>).__filigranasDebug = {
     state: appState,
@@ -70,7 +102,7 @@ if (import.meta.env.DEV && typeof window !== 'undefined') {
 }
 
 if (nativo) {
-  void arrancar();
+  void abrirPerfilNativo();
 } else if (import.meta.env.DEV) {
   // Fuera de Tauri en desarrollo o verificación en navegador: usar el núcleo
   // simulado tipado (`src/mock.ts`). La barrera `import.meta.env.DEV` se
