@@ -80,6 +80,22 @@ La tabla de diagnóstico propone cambiar a Chrome cuando `documentPaused=0`. No 
 | 52263143626 (#312) | también expira (`late=2ms` y `late=7ms`) | `brainUiMontaje` |
 
 - El fallo siempre afecta a `brainUiMontaje`, el primer test de la suite que abre Chrome. En los tres últimos casos, el siguiente montaje arranca bien.
-- Ese primer montaje tarda 8,5 s de mediana y el siguiente, 2,8 s. Apunta a un arranque en frío en el runner, pero el tiempo también incluye la primera carga de Vite: es una hipótesis, no una causa demostrada.
+- En las 53 ejecuciones distintas en verde, ese primer montaje tarda 8,5 s de mediana (p90 9,8; máximo 11,9), el siguiente (`browserQaMontaje`) 2,8 s y el resto 3,2 s. No prueba un arranque lento de Chrome: el tiempo incluye también la primera carga de Vite y el propio test.
+- Ninguna ejecución en verde usó el reintento de arranque, y las 2 que lo usaron fallaron. Encaja tanto con un arranque muy lento como con un bloqueo.
 - Edge no lo explica, y el cambio de los montajes locales no lo cubre: la CI ya usaba Chrome con un reintento.
-- Siguiente comprobación: medir en la CI un arranque de Chrome aislado antes de la suite. Si ese primer arranque es el lento, un paso previo de calentamiento lo resolvería sin ampliar los plazos de los tests ni añadir reintentos.
+
+#### Medida en la CI
+
+El paso «Chromium cold start (Windows)» ejecuta `scripts/ci/arranque-chromium.mjs` antes de la suite. Lanza Chrome dos veces con el `launch()` de los montajes, comprueba que responde por CDP y escribe cuánto tarda. También lo calienta. Solo en ese proceso, cada llamada CDP espera 60 s en lugar de 10 s. Si falla, deja un aviso y la suite se ejecuta igual.
+
+| Lectura | Interpretación |
+|---|---|
+| `primero` de 10 s o más y `segundo` corto | Arranque en frío: el primer test habría podido agotar su plazo. El calentamiento está justificado |
+| `primero` sin respuesta tras 60 s y `segundo` corto | Bloqueo del primer arranque, no lentitud |
+| Los dos lentos o sin respuesta | El problema no es el arranque en frío |
+| `primero` corto y `brainUiMontaje` falla igual | Se descarta el arranque en frío de Chrome |
+| Los dos cortos y la suite en verde | No concluye nada por sí sola |
+
+El fallo aparece en 4 de 68 registros (6 %). Harían falta unas 50 ejecuciones seguidas sin él para atribuir la mejora al calentamiento con un 95 % de confianza.
+
+Los `Page.navigate` con `documentPaused=0` siguen abiertos: este paso no los explica ni los corrige.
