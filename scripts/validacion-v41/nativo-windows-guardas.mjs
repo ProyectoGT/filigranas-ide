@@ -32,10 +32,10 @@ export function exigirBinarioAislado(exe, id) {
   if (process.platform !== 'win32') throw new Error('Solo para Windows.');
   if (id === 'com.filigranas.ide' || !/^[\w.-]*validacion[\w.-]*$/.test(id)) throw new Error(`Identificador no aislado: ${id}`);
   if (!existsSync(exe)) throw new Error(`No existe el binario ${exe}`);
-  // El perfil lo decide el identificador compilado, no el argumento. Tauri incrusta seguidos el nombre, la versión,
-  // el identificador y la CSP: se extrae entero y se exige igualdad. Si no aparece una sola vez, aborta.
-  const compilados = [...readFileSync(exe).toString('latin1').matchAll(/Filigranas\d+\.\d+\.\d+([\w.-]+?)default-src /g)].map(m => m[1]);
-  if (compilados.length !== 1 || compilados[0] !== id) throw new Error(`El binario no consta compilado con el identificador ${id} (${compilados.join(', ') || 'no encontrado'}): podría abrir otro perfil`);
+  // El perfil lo decide el identificador compilado, no el argumento. En el binario va entre la versión y la CSP:
+  // con los valores literales de este checkout a ambos lados, otro identificador no puede coincidir.
+  const { productName, version, app } = JSON.parse(readFileSync(new URL('../../src-tauri/tauri.conf.json', import.meta.url), 'utf8'));
+  if (!readFileSync(exe).includes(productName + version + id + app.security.csp)) throw new Error(`El binario no consta compilado con ${id}, la versión ${version} y la CSP de este checkout: podría abrir otro perfil`);
 }
 
 /**
@@ -89,19 +89,22 @@ export function procesos() {
 
 /**
  * Contadores crudos del árbol, con la app en `arbol[0]`. CIM omite sin error lo que no encuentra: si falta la app
- * o un WebView2 que sigue vivo se reintenta una vez y después se rechaza. Lo que ya terminó no invalida la lectura.
+ * o un WebView2 que sigue vivo, o falla la consulta, se reintenta una vez y después se rechaza. Lo que ya terminó no
+ * invalida la lectura. `ElapsedTime` crudo es la hora de creación: descarta filas de un PID reutilizado.
  */
 export function leerContadores(arbol, campos) {
   if (!arbol.length) throw new Error('Sin contadores de la app: ya no existe');
   const filtro = arbol.map(p => `IDProcess=${p.ProcessId}`).join(' or ');
   for (let intento = 1; ; intento++) {
-    const l = ps(`Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "${filtro}" | Select-Object IDProcess,Name,${campos.join(',')} | ConvertTo-Json -Compress`);
-    const filas = (Array.isArray(l) ? l : [l]).filter(f => campos.every(c => f[c] != null && Number.isFinite(Number(f[c]))));
-    const faltan = arbol.filter(p => (p === arbol[0] || /^msedgewebview2\.exe$/i.test(p.Name)) && !filas.some(f => f.IDProcess === p.ProcessId));
-    if (!faltan.length) return filas;
-    const vivos = procesos();
-    if (!faltan.includes(arbol[0]) && !faltan.some(p => vivos.some(v => v.ProcessId === p.ProcessId && v.Creado === p.Creado))) return filas;
-    if (intento === 2) throw new Error(`Faltan contadores de ${faltan.map(p => p.Name).join(', ')}`);
+    try {
+      const l = ps(`Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "${filtro}" | Select-Object IDProcess,Name,ElapsedTime,${campos.join(',')} | ConvertTo-Json -Compress`);
+      const deEl = (f, p) => f.IDProcess === p.ProcessId && Math.abs(Number(f.ElapsedTime) - p.Creado) < 10000; // 1 ms
+      const filas = (Array.isArray(l) ? l : [l]).filter(f => arbol.some(p => deEl(f, p)) && campos.every(c => f[c] != null && Number.isFinite(Number(f[c]))));
+      const faltan = arbol.filter(p => (p === arbol[0] || /^msedgewebview2\.exe$/i.test(p.Name)) && !filas.some(f => deEl(f, p)));
+      const vivos = faltan.length ? procesos() : [];
+      if (faltan.includes(arbol[0]) || faltan.some(p => vivos.some(v => v.ProcessId === p.ProcessId && v.Creado === p.Creado))) throw new Error(`Faltan contadores de ${faltan.map(p => p.Name).join(', ')}`);
+      return filas;
+    } catch (e) { if (intento === 2) throw e; }
   }
 }
 
@@ -109,13 +112,16 @@ export function leerContadores(arbol, campos) {
 export function exigirPuertoPropio(puerto, arbol) {
   const r = spawnSync('netstat', ['-ano', '-p', 'TCP'], { encoding: 'latin1', timeout: 30000 });
   if (r.error || r.status !== 0) throw new Error(`netstat: ${r.error?.message ?? r.status}`);
-  // Escucha = extremo remoto 0.0.0.0:0; el texto del estado depende del idioma.
-  const pids = r.stdout.split('\n').map(l => l.trim().split(/\s+/)).filter(c => c[1]?.endsWith(`:${puerto}`) && c[2] === '0.0.0.0:0').map(c => Number(c.at(-1)));
+  // Solo la dirección a la que se conectan los scripts. Escucha = extremo remoto 0.0.0.0:0; el texto del estado depende del idioma.
+  const pids = r.stdout.split('\n').map(l => l.trim().split(/\s+/)).filter(c => c[1] === `127.0.0.1:${puerto}` && c[2] === '0.0.0.0:0').map(c => Number(c.at(-1)));
   if (!pids.length || pids.some(pid => !arbol.some(p => p.ProcessId === pid))) throw new Error(`El puerto CDP ${puerto} no es de la app recién lanzada`);
 }
 
 /** Estado de la ventana, para no atribuir a la app la memoria de un documento vacío o de otra página. */
 export const VISTA = "(location.href === 'about:blank' ? 'blank' : location.hostname === 'tauri.localhost' && document.querySelector('.desk') ? 'app' : 'otra')";
+/** Se marca el documento antes de medir: si al terminar falta la marca, se recargó y la muestra no vale. */
+export const MARCAR_VISTA = `(window.__toma = true, ${VISTA})`;
+export const VISTA_MARCADA = `(window.__toma ? ${VISTA} : 'recargada')`;
 
 /** El WebView2 debe usar una carpeta de datos dentro del perfil aislado. */
 export function exigirWebviewAislado(arbol, id) {

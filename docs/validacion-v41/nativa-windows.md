@@ -24,7 +24,7 @@ Mide la aplicación real: el binario de release y WebView2 en una ventana nativa
 Protecciones del perfil real (el arnés aborta antes de medir si alguna falla):
 
 - Rechaza el identificador de producción.
-- Extrae del ejecutable el identificador con el que se compiló y exige que sea exactamente el indicado.
+- Busca en el ejecutable el identificador exacto, entre la versión y la CSP de `tauri.conf.json`. El checkout debe tener la misma versión y CSP que el binario.
 - Comprueba que el puerto CDP lo abrió un proceso de la app recién lanzada, antes de cualquier IPC.
 - Comprueba que el `--user-data-dir` de cada proceso WebView2 está dentro del perfil aislado. Si no, mata el árbol con `taskkill /T /F` antes de cualquier IPC.
 - Antes de cada arranque lee la base del perfil aislado y la copia preparada para restaurar (RF-28), si la hay, en solo lectura. Aborta si `cli_auto_update` está activada en cualquiera de las dos o si alguna no se puede leer, y también si la copia preparada está en modo WAL o tiene archivos auxiliares de SQLite: RF-28 solo aplica el archivo principal. La app lanza la actualización al arrancar, así que comprobarlo después llegaría tarde. En un perfil de ensayo está apagada salvo activación expresa (#305). Con la app abierta exige además que `tools_auto_update` devuelva `false`.
