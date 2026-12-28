@@ -147,7 +147,7 @@ browser=<estado>/<ms> page=<estado>/<ms> network=<estado>/<ms> lastEvent=<métod
 
 - `browser`, `page` y `network` son `Browser.getVersion`, `Runtime.evaluate` y `Storage.getCookies`, lanzadas a la vez con un límite de 1 s. Estados: `ok`, `error` (respondió con un error) o `no` (sin respuesta).
 - `network` pregunta por las cookies porque las gestiona el servicio de red de Chrome. La respuesta se descarta.
-- `lastEvent` es el último evento CDP recibido, con su origen (`browser`, `page` u `other`) y su antigüedad. `lastPageEvent` es el último de la página navegada.
+- `lastEvent` es el último evento CDP recibido, con su origen (`browser`, `page` u `other`) y su antigüedad. `lastPageEvent` es el último de la página navegada. Si no hubo ninguno, el valor es `none`.
 - Solo se escriben nombres de métodos y tiempos, nunca URL, parámetros ni respuestas.
 - El test falla igual, como mucho 1 s más tarde. La aplicación no activa la opción y conserva el texto anterior.
 
