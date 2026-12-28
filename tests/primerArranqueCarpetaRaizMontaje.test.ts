@@ -153,7 +153,8 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     reportPhase('cancel_ok');
 
     // 3. Error al elegir la carpeta: se informa con su causa, no aparenta éxito y se puede reintentar.
-    state.dialogHandler = async () => { throw new Error('El selector del sistema no respondió'); };
+    // El plugin de diálogo de Tauri serializa su error como cadena (tauri-plugin-dialog Error::serialize).
+    state.dialogHandler = async () => { throw 'El selector del sistema no respondió'; };
     pickRootButton()!.click();
     await waitUntil(() => state.dialogCalls.length === 2 && alertToasts().length === 1, 'reintento tras cancelar muestra alerta del selector');
     assert(alertToasts()[0].includes('No se pudo usar la carpeta'), 'aviso claro de fallo del selector: ' + alertToasts()[0]);
@@ -166,8 +167,9 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     reportPhase('dialog_error_ok');
 
     // 4. Error al guardar la carpeta: se informa con su causa, no aparenta éxito y se puede reintentar.
+    // El núcleo devuelve Result<Workspace, String>, así que invoke rechaza con una cadena.
     state.dialogHandler = async () => '/carpeta/sin-permiso';
-    state.setRootHandler = async () => { throw new Error('Permiso denegado al leer la carpeta'); };
+    state.setRootHandler = async () => { throw 'Permiso denegado al leer la carpeta'; };
     pickRootButton()!.click();
     await waitUntil(() => state.dialogCalls.length === 3 && alertToasts().length === 1, 'reintento tras error del selector muestra alerta al guardar');
     assert(state.setRootCalls.length === 1 && state.setRootCalls[0] === '/carpeta/sin-permiso', 'intentó guardar la ruta elegida');
@@ -187,7 +189,11 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
       return { hostId: 'h', root: state.root, groups: [], projects: JSON.parse(JSON.stringify(state.projects)) };
     };
     pickRootButton()!.click();
-    await waitUntil(() => !root.querySelector('.hv-blank') && !!root.querySelector('.hv-board') && sidebarProjectNames().length === 2, 'aparecen los proyectos de la carpeta elegida', 6000);
+    await waitUntil(
+      () => !root.querySelector('.hv-blank') && !!root.querySelector('.hv-board') && sidebarProjectNames().length === 2 && !appState.loading,
+      'aparecen los proyectos de la carpeta elegida y termina la carga del espacio de trabajo',
+      6000,
+    );
     assert(state.dialogCalls.length === 4, 'el reintento tras el error volvió a abrir el selector');
     assert(state.setRootCalls.length === 2 && state.setRootCalls[1] === RAIZ, 'se guardó la carpeta elegida en el núcleo');
     assert(appState.root === RAIZ, 'appState.root refleja la carpeta guardada');
