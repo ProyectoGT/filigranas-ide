@@ -44,6 +44,7 @@ function arbol(raiz) {
 function memoria(raiz) {
   const t = arbol(raiz); const porPid = new Map(t.map(p => [p.ProcessId, p]));
   const f = ps(`Get-CimInstance Win32_PerfRawData_PerfProc_Process -Filter "${t.map(p => `IDProcess=${p.ProcessId}`).join(' or ')}" | Select-Object IDProcess,WorkingSetPrivate | ConvertTo-Json -Compress`);
+  if (!f.some(x => x.IDProcess === raiz)) throw new Error('Sin contadores de la app: terminó o falló la consulta');
   const categoria = p => {
     const n = p.Name.replace(/\.exe$/i, '');
     if (n === 'filigranas') return 'filigranas';
@@ -64,6 +65,8 @@ function memoria(raiz) {
 }
 
 const conTiempo = (p, ms, que) => Promise.race([p, sleep(ms).then(() => { throw new Error(`Tiempo agotado: ${que}`); })]);
+// Con el puerto ocupado, la sonda se conectaría a la ventana de otra instancia.
+if (await fetch(`http://127.0.0.1:${PUERTO}/json/version`).then(() => true, () => false)) throw new Error(`El puerto CDP ${PUERTO} está ocupado por otra instancia`);
 const h = spawn(EXE, [], { env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${PUERTO}` }, stdio: 'ignore' });
 const fin = new Promise(r => h.once('exit', r));
 const matar = () => spawnSync('taskkill', ['/PID', String(h.pid), '/T', '/F']);
@@ -76,18 +79,23 @@ try {
   let id = 0;
   const send = (method, params = {}) => conTiempo(new Promise(r => { const n = ++id; ws.addEventListener('message', function f(e) { const m = JSON.parse(e.data); if (m.id === n) { ws.removeEventListener('message', f); r(m.result); } }); ws.send(JSON.stringify({ id: n, method, params })); }), 15000, method);
   const ev = async e => (await send('Runtime.evaluate', { expression: e, awaitPromise: true, returnByValue: true })).result?.value;
-  for (let i = 0; i < 1500 && !(await ev("!!document.querySelector('.desk')")); i++) await sleep(20);
+  // Un único plazo, también para cada evaluación. Los errores mientras cambia el documento se reintentan.
+  const esperar = async (expr, ms) => {
+    for (const limite = Date.now() + ms; Date.now() < limite; await sleep(20)) {
+      if (await Promise.race([ev(expr).catch(() => false), sleep(limite - Date.now())]) === true && Date.now() <= limite) return;
+    }
+    throw new Error(`No se cumplió en ${ms / 1000} s: ${expr}`);
+  };
+  await esperar("!!document.querySelector('.desk')", 30000);
   // Un rechazo o una respuesta ausente no es `false`: también aborta.
   if (await ev("window.__TAURI_INTERNALS__.invoke('tools_auto_update', {})") !== false) throw new Error('No consta que la actualización automática de CLI esté apagada en el perfil aislado');
   await sleep(REPOSO);
   const heap = await send('Runtime.getHeapUsage');
   fases.push({ fase: 'app en reposo', heapJsMB: MB(heap.usedSize), nodosDom: await ev('document.getElementsByTagName("*").length'), ...memoria(h.pid) });
   console.log(JSON.stringify(fases.at(-1)));
-  await send('Page.navigate', { url: 'about:blank' });
-  // La navegación puede seguir en curso, y evaluar mientras cambia el documento puede fallar: se reintenta con plazo.
-  for (const limite = Date.now() + 15000; await ev('location.href').catch(() => null) !== 'about:blank'; await sleep(50)) {
-    if (Date.now() > limite) throw new Error('La ventana no llegó a about:blank en 15 s');
-  }
+  const nav = await send('Page.navigate', { url: 'about:blank' });
+  if (!nav || nav.errorText) throw new Error(`No se pudo navegar a about:blank: ${nav?.errorText ?? 'error de CDP'}`);
+  await esperar("location.href === 'about:blank'", 15000);
   await sleep(REPOSO);
   fases.push({ fase: 'about:blank en reposo', ...memoria(h.pid) });
   console.log(JSON.stringify(fases.at(-1)));
