@@ -231,38 +231,42 @@ for (const { caso, guardar } of fallosDeGuardado) {
   });
 }
 
-test('persistirNotaProvisional: el doble clic y el cambio A->B durante un fallo permiten reintentar en A', async t => {
+test('persistirNotaProvisional: bloquea el doble clic en A, permite guardar en B y reintentar tras el fallo en A', async t => {
   const saving = new Set<string>();
   const confirmadas = new Map<string, Set<string>>();
   const retirar = t.mock.fn<(project: string, id: string) => void>();
   const guardarDeNuevo = t.mock.fn(async () => true);
-  let activeProject = 'A';
   let release!: (ok: boolean) => void;
   const pending = persistirNotaProvisional(
     'c-tmp',
-    activeProject,
+    'A',
     saving,
     () => new Promise<boolean>(resolve => { release = resolve; }),
     retirar,
     confirmadas,
   );
 
-  assert.equal(await persistirNotaProvisional('c-tmp', activeProject, saving, guardarDeNuevo, retirar, confirmadas), false);
+  assert.equal(await persistirNotaProvisional('c-tmp', 'A', saving, guardarDeNuevo, retirar, confirmadas), false);
   assert.equal(guardarDeNuevo.mock.callCount(), 0, 'el segundo clic no invoca otro guardado');
   assert.equal(saving.size, 1, 'el primer guardado sigue en curso');
 
-  activeProject = 'B';
+  const guardarEnB = t.mock.fn(async () => true);
+  assert.equal(await persistirNotaProvisional('c-tmp', 'B', saving, guardarEnB, retirar, confirmadas), true);
+  assert.equal(guardarEnB.mock.callCount(), 1);
+  assert.deepEqual(retirar.mock.calls.map(call => call.arguments), [['B', 'c-tmp']]);
+  assert.deepEqual(confirmadas, new Map([['B', new Set(['c-tmp'])]]));
+  assert.equal(saving.size, 1, 'el guardado de A sigue en curso tras guardar en B');
+
   release(false);
   assert.equal(await pending, false);
-  assert.equal(retirar.mock.callCount(), 0, 'el fallo no retira tarjetas de A ni de B');
-  assert.equal(confirmadas.size, 0);
+  assert.deepEqual(retirar.mock.calls.map(call => call.arguments), [['B', 'c-tmp']]);
+  assert.deepEqual(confirmadas, new Map([['B', new Set(['c-tmp'])]]));
   assert.equal(saving.size, 0);
 
-  activeProject = 'A';
-  assert.equal(await persistirNotaProvisional('c-tmp', activeProject, saving, guardarDeNuevo, retirar, confirmadas), true);
+  assert.equal(await persistirNotaProvisional('c-tmp', 'A', saving, guardarDeNuevo, retirar, confirmadas), true);
   assert.equal(guardarDeNuevo.mock.callCount(), 1);
-  assert.deepEqual(retirar.mock.calls.map(call => call.arguments), [['A', 'c-tmp']]);
-  assert.deepEqual(confirmadas, new Map([['A', new Set(['c-tmp'])]]));
+  assert.deepEqual(retirar.mock.calls.map(call => call.arguments), [['B', 'c-tmp'], ['A', 'c-tmp']]);
+  assert.deepEqual(confirmadas, new Map([['B', new Set(['c-tmp'])], ['A', new Set(['c-tmp'])]]));
   assert.equal(saving.size, 0);
 });
 
