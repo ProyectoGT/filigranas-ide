@@ -3,6 +3,7 @@ import { batch, createEffect, createMemo, createRoot, createSignal } from 'solid
 import { createStore, produce, reconcile } from 'solid-js/store';
 import type { FiligranasBackend, World } from './data/backend';
 import { crearLienzo } from './data/lienzo.ts';
+import { sinNota } from './data/pure.ts';
 import type { Message, Note, Part, Session, ThemeId, Toast, ToolId } from './types';
 
 const pref = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem('fn3.' + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -103,8 +104,8 @@ export function createApp(api: FiligranasBackend) {
         const have = new Set(prev?.cards.map(c => c.noteId ?? c.id));
         const nuevas = prev ? world.canvas[pid].cards.filter(c => !have.has(c.noteId ?? c.id)) : [];
         if (prev) world.canvas[pid] = { ...prev, cards: [...prev.cards, ...nuevas] };
-        const leido = !!enPantalla || !!pendiente || (!prev && !!api.canvasLeido?.(pid));
-        if (!enPantalla || nuevas.length) cargas.push(() => lienzo.cargado(pid, w.canvas[pid], leido, !prev));
+        const leidas = prev ? undefined : api.canvasLeido?.(pid);
+        if (!enPantalla || nuevas.length) cargas.push(() => lienzo.cargado(pid, w.canvas[pid], !!(enPantalla || pendiente || leidas), leidas));
       }
       batch(() => { aplicar(); if (real) cargas.forEach(f => f()); });
     }
@@ -148,6 +149,13 @@ export function createApp(api: FiligranasBackend) {
           if (e.streaming && last?.role === 'agent' && !last.permission) { setMsgs(e.sessionId, list.slice(0, -1)); setStreams(e.sessionId, last); }
           else { setMsgs(e.sessionId, list); setStreams(e.sessionId, undefined); }
         });
+        else if (e.type === 'retirada') {
+          const visible = !!w.canvas?.[e.projectId];
+          // Con el proyecto a la vista, Brain aplica la decisión y descarta la de una visita anterior.
+          if (visible && e.motivo === 'decidida') return;
+          lienzo.retirar(e.projectId, e.noteId);
+          if (visible) setW('canvas', e.projectId, cv => sinNota(cv, e.noteId));
+        }
         else if (e.type === 'thread') {
           const s = w.sessions.find(x => x.id === e.id)!;
           setMsgs(e.id, l => [...(l ?? []), { id: crypto.randomUUID(), sessionId: e.id, role: 'agent', author: s.agent, at: Date.now(), text: e.text }]);

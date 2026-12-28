@@ -52,8 +52,13 @@ export function parDe(e: Edge): string | null {
   return e.proposed || f === null || t === null || f === t ? null : `${f}>${t}`;
 }
 export const paresConfirmados = (edges: readonly Edge[]) => new Set(edges.map(parDe).filter((k): k is string => k !== null));
-/** Relaciones que el lienzo da por existentes en Brain; `false` si se intentó crear y no se confirmó. */
-export type Relaciones = Map<string, boolean>;
+/** Por cada par que el lienzo da por existente, los ID de Brain que mostraba; `null` si se intentó crear y no se confirmó. */
+export type Relaciones = Map<string, number[] | null>;
+/** Lienzo sin las tarjetas de un recuerdo o propuesta que ya no existe. Las relaciones de Brain no se tocan. */
+export function sinNota<C extends { cards: { id: string; noteId?: string }[]; edges: Edge[] }>(cv: C, noteId: string): C {
+  const fuera = new Set(cv.cards.filter(c => c.noteId === noteId).map(c => c.id));
+  return { ...cv, cards: cv.cards.filter(c => !fuera.has(c.id)), edges: cv.edges.filter(e => parDe(e) !== null || (!fuera.has(e.from) && !fuera.has(e.to))) };
+}
 
 /** Qué relaciones crear y cuáles borrar en Brain para que coincidan con las aristas confirmadas entre recuerdos. */
 export function linkPlan(edges: readonly Edge[], links: readonly Link[]): { create: [number, number][]; remove: number[] } {

@@ -57,7 +57,7 @@ function resetExt(project: string) {
 let freshCanvas = "";
 import { aceptarTarea, reintentarTarea, motivoAceptar, motivoReintentar, type AccionesDeps } from './taskActions';
 const layoutFailed = new Set<string>();
-import { linkPlan, noteOf, paresConfirmados, parDe, parseLayout, type Relaciones } from './pure';
+import { noteOf, paresConfirmados, parseLayout, type Relaciones } from './pure';
 import { estadoDe, triageVersion, triar } from './triage';
 import { crearPublicacion, estadoPr, lecturaPulls, type EstadoPublicacion } from './entrega';
 import { contarCambios } from './larryResumen';
@@ -260,8 +260,13 @@ export class RealBackend implements FiligranasBackend {
     try { await appActions.searchBrain(appState.brainQuery ?? ''); } catch (e) { appActions.pushToast(String(e), 'error'); }
     return true;
   }
-  /** La disposición guardada de este proyecto ya se ha leído. Antes no se escribe nada: no se pisa lo que ya había. */
-  canvasLeido(pid: string) { return !!pid && ext.project === pid && ext.layoutOk; }
+  /** Relaciones de la disposición ya leída. Antes de leerla no se escribe nada: no se pisa lo que ya había. */
+  canvasLeido(pid: string): Relaciones | undefined {
+    if (!pid || ext.project !== pid || !ext.layoutOk) return undefined;
+    const r: Relaciones = new Map();
+    for (const l of ext.links) if (l.id !== null) r.set(`${l.from}>${l.to}`, [...(r.get(`${l.from}>${l.to}`) ?? []), l.id]);
+    return r;
+  }
   async saveCanvas(pid: string, cv: World['canvas'][string], relaciones: Relaciones): Promise<boolean> {
     let ok = true;
     const fallo = (m: string) => { ok = false; appActions.pushToast(m, 'error'); };
@@ -271,24 +276,28 @@ export class RealBackend implements FiligranasBackend {
     // Relaciones entre notas confirmadas: las que el usuario dibuja se crean en Brain; las que quita, se borran.
     // Solo se tocan esas, y siempre contra lo que hay ahora en Brain: las que no se llegaron a mostrar no se borran.
     const quiere = paresConfirmados(cv.edges);
-    const crear = [...quiere].filter(k => relaciones.get(k) !== true), quitar = [...relaciones.keys()].filter(k => !quiere.has(k));
+    const crear = [...quiere].filter(k => !relaciones.get(k)), quitar = [...relaciones.keys()].filter(k => !quiere.has(k));
     if (!crear.length && !quitar.length) return ok;
     let links: BrainLink[];
     try { links = await ipcBrain.links(pid); } catch (e) { fallo(`No se pudieron leer las relaciones de Brain: ${e}`); return false; }
-    const tocados = new Set([...crear, ...quitar]), fallidos = new Set<string>();
-    const plan = linkPlan(cv.edges.filter(e => tocados.has(parDe(e) ?? '')), links.filter(l => tocados.has(`${l.from}>${l.to}`)));
-    for (const [f, t] of plan.create) {
-      const k = `${f}>${t}`;
-      relaciones.set(k, false); // Un fallo no demuestra que no se creara: si luego se quita, hay que comprobarlo.
-      try { const id = await ipcBrain.link(pid, { id: null, from: f, to: t, kind: 'relacionado', note: '' }, true); links = [...links, { id, from: f, to: t, kind: 'relacionado', note: '' } as BrainLink]; }
-      catch (e) { fallidos.add(k); fallo(String(e)); }
+    const de = (k: string) => links.filter(l => `${l.from}>${l.to}` === k);
+    // Las del lienzo son siempre «relacionado»; otra relación del mismo par no es suya.
+    const propias = (k: string) => de(k).flatMap(l => (l.kind === 'relacionado' && l.id !== null ? [l.id] : []));
+    for (const k of crear) {
+      if (de(k).length) { relaciones.set(k, propias(k)); continue; }
+      const [from, to] = k.split('>').map(Number), l: BrainLink = { id: null, from, to, kind: 'relacionado', note: '' };
+      relaciones.set(k, null); // Un fallo no demuestra que no se creara: si luego se quita, hay que comprobarlo.
+      try { const id = await ipcBrain.link(pid, l, true); relaciones.set(k, [id]); links = [...links, { ...l, id }]; } catch (e) { fallo(String(e)); }
     }
-    for (const id of plan.remove) {
-      try { await ipcBrain.unlink(pid, id); links = links.filter(l => l.id !== id); }
-      catch (e) { const l = links.find(x => x.id === id); if (l) fallidos.add(`${l.from}>${l.to}`); fallo(String(e)); }
+    for (const k of quitar) {
+      // Solo las que el lienzo mostraba: una relación nueva del mismo par se conserva.
+      const vistas = relaciones.get(k) ?? propias(k);
+      let hecho = true;
+      for (const id of vistas.filter(id => links.some(l => l.id === id))) {
+        try { await ipcBrain.unlink(pid, id); links = links.filter(l => l.id !== id); } catch (e) { hecho = false; fallo(String(e)); }
+      }
+      if (hecho) relaciones.delete(k);
     }
-    for (const k of crear) if (!fallidos.has(k)) relaciones.set(k, true);
-    for (const k of quitar) if (!fallidos.has(k)) relaciones.delete(k);
     if (ext.project === pid) ext.links = links;
     return ok;
   }
@@ -296,14 +305,20 @@ export class RealBackend implements FiligranasBackend {
     if (!noteId.startsWith('inf-')) return false;
     const id = Number(noteId.slice(4));
     if (!Number.isFinite(id)) return false;
-    return appActions.decideBrainInference(id, approve, share);
+    const projectId = appState.activeProject ?? '';
+    const ok = await appActions.decideBrainInference(id, approve, share);
+    if (ok) this.emit({ type: 'retirada', projectId, noteId, motivo: 'decidida' });
+    return ok;
   }
   /** Archiva (olvida) un recuerdo con control de versión: si otro lo cambió, el núcleo lo rechaza. */
   async archiveNote(noteId: string) {
     const e = appState.brainEntries.find(b => String(b.id) === noteId);
-    if (!e || e.id === null || !appState.activeProject) return;
-    try { await ipcBrain.forget(appState.activeProject, e.id, e.version ?? 0); await appActions.searchBrain(appState.brainQuery ?? ''); appActions.pushToast('Recuerdo archivado', 'ok'); }
+    const projectId = appState.activeProject;
+    if (!e || e.id === null || !projectId) return;
+    try { await ipcBrain.forget(projectId, e.id, e.version ?? 0); } catch (err) { appActions.pushToast(String(err), 'error'); return; }
+    try { await appActions.searchBrain(appState.brainQuery ?? ''); appActions.pushToast('Recuerdo archivado', 'ok'); }
     catch (err) { appActions.pushToast(String(err), 'error'); }
+    this.emit({ type: 'retirada', projectId, noteId, motivo: 'archivado' });
   }
   /** Inserta `@BRAIN-id` en el borrador de la sesión activa. */
   referenceNote(noteId: string) {

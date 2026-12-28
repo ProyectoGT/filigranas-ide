@@ -1,5 +1,5 @@
 // Guardado diferido del lienzo de Brain: una revisión pendiente por proyecto, sin Solid ni IPC.
-import { paresConfirmados, type Relaciones } from './pure.ts';
+import { paresConfirmados, sinNota, type Relaciones } from './pure.ts';
 import type { World } from './backend';
 
 type Lienzo = World['canvas'][string];
@@ -55,13 +55,22 @@ export function crearLienzo(escribir: EscribirLienzo, alCambiar: () => void, esp
     leido: (pid: string) => registros.get(pid)?.leido ?? false,
     /** Último contenido sin guardar; manda sobre lo que haya en disco. */
     sinGuardar: (pid: string): Lienzo | undefined => { const r = registros.get(pid); return r && r.rev > r.escrita ? JSON.parse(r.visto) : undefined; },
-    /** El lienzo en pantalla cambió por una carga. `desdeDisco`: sustituye al anterior y fija las relaciones de partida. */
-    cargado(pid: string, cv: Lienzo, leido: boolean, desdeDisco: boolean) {
+    /** El lienzo en pantalla cambió por una carga. `desdeDisco`: relaciones leídas, si sustituye al anterior. */
+    cargado(pid: string, cv: Lienzo, leido: boolean, desdeDisco?: Relaciones) {
       const r = de(pid);
       r.leido = leido;
       if (!leido) return;
-      if (desdeDisco) r.relaciones = new Map([...paresConfirmados(cv.edges)].map(k => [k, true]));
+      if (desdeDisco) r.relaciones = new Map([...paresConfirmados(cv.edges)].map(k => [k, desdeDisco.get(k) ?? []]));
       const snap = JSON.stringify(cv);
+      if (snap === r.visto) return;
+      r.visto = snap; r.rev++;
+      programar(pid, r);
+    },
+    /** Un recuerdo o propuesta dejó de existir: lo que se guarde o se recupere del proyecto ya no lo incluye. */
+    retirar(pid: string, noteId: string) {
+      const r = registros.get(pid);
+      if (!r?.visto) return;
+      const snap = JSON.stringify(sinNota(JSON.parse(r.visto) as Lienzo, noteId));
       if (snap === r.visto) return;
       r.visto = snap; r.rev++;
       programar(pid, r);

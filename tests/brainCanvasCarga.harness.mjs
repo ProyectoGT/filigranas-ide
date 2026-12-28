@@ -14,7 +14,7 @@ globalThis.setInterval=()=>0;
 const fixture = globalThis.fixture = {
  writes:[], readFails:false, saveFails:false, saveGate:null, linksFail:false, linksFailAfterOp:false, unlinkFails:false, links:{}, linkCalls:[], toasts:[], disk:{}, raw:null,
  appState: { activeProject:'A', projects:[{path:'A',name:'A'},{path:'B',name:'B'}],sessions:{},chatLayout:{root:{kind:'chat',key:'main',session:null},active:'main'},recentSessions:[], permissionsBySession:{},sendErrBySession:{},streamingBySession:{},modelBySession:{},queuedBySession:{},turnsBySession:{},brainEntries:[],brainInferences:[],tasks:[],jevDecisions:[],studioScreens:[],dockerContainers:[{id:'container-A',name:'container-A',image:'test',state:'running',ports:[],health:null,service:null}],workspaceFiles:[],localServices:[],gitStatus:null,theme:'dark',contextLoad:{project:'A',loading:false,failed:[]}},
- appActions:{pushToast:(m)=>{fixture.toasts.push(m)}},
+ appActions:{pushToast:(m)=>{fixture.toasts.push(m)},searchBrain:async()=>{},decideBrainInference:()=>fixture.decision},
 };
 const stubs = new Map([
  ['src/app/store.ts','export const appState=globalThis.fixture.appState; export const appActions=globalThis.fixture.appActions;'],
@@ -31,7 +31,7 @@ const stubs = new Map([
  links:async(p)=>{if(f.linksFail)throw new Error('injected links failure');return [...(f.links[p]??[])];},
  canvas:async(p)=>{if(f.readFails)throw new Error('injected read failure');if(f.raw!==null)return f.raw;return f.disk[p]??JSON.stringify({cards:[{id:'free-'+p,x:100,y:100,w:260}],groups:[{id:'g-'+p,x:0,y:0,w:50,h:50,label:'G'}],edges:[]});},
  saveCanvas:async(p,v)=>{f.writes.push({project:p,canvas:JSON.parse(v)});if(f.saveFails)throw new Error('injected save failure');if(f.saveGate)await f.saveGate;f.disk[p]=v;},
- link:async(p,l)=>{f.linkCalls.push({project:p,from:l.from,to:l.to});f.links[p]=[...(f.links[p]??[]),{...l,id:f.linkCalls.length}];if(f.linksFailAfterOp)f.linksFail=true;return f.linkCalls.length;},
+ forget:async()=>{}, link:async(p,l)=>{f.linkCalls.push({project:p,from:l.from,to:l.to});f.links[p]=[...(f.links[p]??[]),{...l,id:f.linkCalls.length}];if(f.linksFailAfterOp)f.linksFail=true;return f.linkCalls.length;},
  unlink:async(p,id)=>{if(f.unlinkFails)throw new Error('injected unlink failure');f.links[p]=(f.links[p]??[]).filter(l=>l.id!==id);}
  };
  export const dockerContainers={list:async(p)=>({status:'ok',message:null,engine:'docker',composeFiles:[],compose:[{id:'container-'+p,name:'container-'+p,image:'test',state:'running',ports:[],health:null,service:null}],linked:[],unlinked:[],images:[],stats:{}})};
@@ -249,6 +249,47 @@ await caso('G5 cargar sin editar no deja nada pendiente, tampoco si llega una no
  fixture.appState.brainEntries=[{id:77,title:'Nueva',body:'',kind:'fact',updated:1}]; await ir('B');
  const conNota=guardia.pendiente(), colocada=app.w.canvas.B.cards.some(c=>c.noteId==='77'); await wait(800); fixture.appState.brainEntries=[];
  assert.equal(colocada,true); assert.equal(conNota,false); assert.ok(JSON.parse(fixture.disk.B).cards.some(c=>c.noteId==='77'),'su sitio se guarda igualmente');
+});
+// --- Segunda review de #330: lo pendiente no repone lo que otro flujo ya confirmó.
+const conPropuesta=async()=>{
+ await limpio(); fixture.saveFails=true;
+ fixture.appState.brainInferences=[{id:1,draft:{title:'Propuesta',kind:'decision',body:''}}]; await ir('A');
+ assert.ok(app.w.canvas.A.cards.some(c=>c.id==='cinf-1'),'propuesta en pantalla');
+ mover('A',601);
+};
+const decidirFuera=async(aprobar,ok)=>{
+ let responder; fixture.decision=new Promise(r=>(responder=r));
+ const d=backend.decideProposal('inf-1',aprobar); void ir('B'); await wait(50);
+ fixture.appState.brainInferences=[]; responder(ok); await d; await wait(20);
+ fixture.saveFails=false; await ir('A'); await wait(800);
+};
+const propuesta=()=>[app.w.canvas.A,JSON.parse(fixture.disk.A)].map(cv=>cv.cards.some(c=>c.noteId==='inf-1'));
+for(const [nombre,aprobar] of [['rechazada',false],['aprobada',true]]){
+ await conPropuesta();
+ await caso('H1 guardado fallido + propuesta '+nombre+' tras cambiar de proyecto: no reaparece y la edición local sigue',async()=>{
+  await decidirFuera(aprobar,true);
+  assert.deepEqual(propuesta(),[false,false]); assert.equal(xVista('A'),601); assert.equal(xDisco('A'),601); assert.equal(xDisco('B'),100);
+ });
+}
+await conPropuesta();
+await caso('H1 si la decisión falla, la propuesta se conserva',async()=>{
+ await decidirFuera(false,false); assert.deepEqual(propuesta(),[true,true]); assert.equal(xDisco('A'),601);
+});
+await limpio();
+await caso('H1 guardado fallido + recuerdo archivado + cambio de proyecto: no reaparece',async()=>{
+ fixture.saveFails=true; fixture.appState.brainEntries=[{id:78,version:1,title:'Vieja',body:'',kind:'fact',updated:1}]; await ir('A'); mover('A',602);
+ fixture.appActions.searchBrain=async()=>{fixture.appState.brainEntries=[];}; await backend.archiveNote('78'); fixture.appActions.searchBrain=async()=>{};
+ await ir('B'); fixture.saveFails=false; await ir('A'); await wait(800);
+ assert.ok(!app.w.canvas.A.cards.some(c=>c.noteId==='78')); assert.ok(!JSON.parse(fixture.disk.A).cards.some(c=>c.noteId==='78')); assert.equal(xDisco('A'),602);
+});
+await limpio(); fixture.appState.brainEntries=[];
+await caso('H2 guardado fallido + relación nueva del mismo par: solo se borra la que se vio, y solo en su proyecto',async()=>{
+ fixture.links={A:[{id:92,from:5,to:6,kind:'relacionado',note:''}],B:[{id:94,from:5,to:6,kind:'relacionado',note:''}]};
+ await ir('B'); await ir('A'); await wait(800);
+ fixture.saveFails=true; app.setW('canvas','A','edges',[]); assert.equal(await guardia.guardar(),false);
+ fixture.links.A.push({id:93,from:5,to:6,kind:'depende',note:'otra'}); fixture.saveFails=false;
+ assert.equal(await guardia.guardar(),true);
+ assert.deepEqual(fixture.links.A.map(l=>l.id),[93]); assert.deepEqual(fixture.links.B.map(l=>l.id),[94]);
 });
 assert.deepEqual(fallos,[],'casos de FE-16 que fallan');
 console.log('ok'); process.exit(0);
