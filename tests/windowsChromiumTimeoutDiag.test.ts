@@ -34,7 +34,8 @@ test('#298: el diagnóstico distingue navegador, página y red, con límite cort
     calls.push([args[0], args[2]]);
     return sinRespuesta.includes(args[0]) ? new Promise(() => {}) : Promise.resolve({ secreto: 'http://privado/' });
   };
-  const eventos = String.raw`lastEvent=Target\.targetInfoChanged/browser/\d+ms lastPageEvent=Page\.frameStartedNavigating/page/9\d{3}ms$`;
+  // Al menos los 9000 ms de antigüedad, sin máximo: un equipo lento solo puede sumar.
+  const eventos = String.raw`lastEvent=Target\.targetInfoChanged/browser/\d+ms lastPageEvent=Page\.frameStartedNavigating/page/(?:9\d{3}|\d{5,})ms$`;
 
   assert.match(await navigationDiagnosis(responde([]), 'S', seen, 50),
     new RegExp(String.raw`^browser=ok/\d+ms page=ok/\d+ms network=ok/\d+ms ` + eventos));
