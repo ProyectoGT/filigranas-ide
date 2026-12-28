@@ -1,7 +1,7 @@
 // RF-28: Ajustes › Datos. Copias del perfil, exportar, importar y restaurar en el próximo arranque.
 // Nada sustituye la base abierta: restaurar o importar deja un pendiente que el núcleo aplica al
 // abrir Filigranas, tras guardar la base vigente como copia «pre-restore».
-import { For, Show, createSignal, onMount } from 'solid-js';
+import { For, Show, createSignal, onCleanup, onMount } from 'solid-js';
 import { open, save } from '@tauri-apps/plugin-dialog';
 import { dataBackups, type DataBackup, type RestoreStatus } from '../../ipc';
 import { etiquetaCopia, fechaCopia, nombreExportacion, tamano } from '../data/datos';
@@ -16,6 +16,12 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
   const [busy, setBusy] = createSignal(false);
   const [nota, setNota] = createSignal<{ ok: boolean; text: string } | null>(null);
   const [confirmar, setConfirmar] = createSignal<string | null>(null);
+  let avisoConfirmacion: ReturnType<typeof setTimeout> | undefined;
+  const limpiarConfirmacion = () => {
+    clearTimeout(avisoConfirmacion);
+    setConfirmar(null);
+  };
+  onCleanup(() => clearTimeout(avisoConfirmacion));
 
   const cargar = async () => {
     const [l, s] = await Promise.allSettled([dataBackups.list(), dataBackups.status()]);
@@ -27,6 +33,7 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
 
   const hacer = async (f: () => Promise<string | null>) => {
     if (busy()) return;
+    limpiarConfirmacion();
     setBusy(true); setNota(null);
     try { const t = await f(); if (t) setNota({ ok: true, text: t }); }
     catch (e) { setNota({ ok: false, text: msg(e) }); }
@@ -41,8 +48,13 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
     return `Exportada a ${dest}. Contiene datos privados del perfil: guárdala en un lugar seguro.`;
   });
   const restaurar = (b: DataBackup) => {
-    if (confirmar() !== b.file) { setConfirmar(b.file); return; }
-    setConfirmar(null);
+    if (busy()) return;
+    if (confirmar() !== b.file) {
+      limpiarConfirmacion();
+      setConfirmar(b.file);
+      avisoConfirmacion = setTimeout(limpiarConfirmacion, 5000);
+      return;
+    }
     void hacer(async () => { setPendiente(await dataBackups.schedule({ file: b.file })); return 'Restauración programada. Se aplicará la próxima vez que abras Filigranas.'; });
   };
   const importar = () => hacer(async () => {
