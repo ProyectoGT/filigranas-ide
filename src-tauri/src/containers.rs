@@ -70,16 +70,14 @@ async fn capture(mut pipe: impl tokio::io::AsyncRead + Unpin) -> std::io::Result
     use tokio::io::AsyncReadExt;
     let mut bytes = Vec::new();
     let mut chunk = [0; 8192];
-    let mut overflow = false;
     loop {
         let count = pipe.read(&mut chunk).await?;
         if count == 0 { break; }
-        let keep = count.min(PROCESS_OUTPUT_LIMIT.saturating_sub(bytes.len()));
-        bytes.extend_from_slice(&chunk[..keep]);
-        overflow |= keep < count;
-        // Continue draining after the cap: closing the pipe early can deadlock/kill the child.
+        if bytes.len().saturating_add(count) > PROCESS_OUTPUT_LIMIT {
+            return Err(std::io::Error::other("process_output_limit"));
+        }
+        bytes.extend_from_slice(&chunk[..count]);
     }
-    if overflow { return Err(std::io::Error::other("process_output_limit")); }
     Ok(bytes)
 }
 
@@ -96,21 +94,64 @@ pub(crate) async fn run_command(mut cmd: std::process::Command, timeout: Duratio
     };
     let out = child.stdout.take().ok_or("process_stdout_missing")?;
     let stderr = child.stderr.take().ok_or("process_stderr_missing")?;
-    let out = tokio::spawn(capture(out));
-    let stderr = tokio::spawn(capture(stderr));
+    let mut out = tokio::spawn(capture(out));
+    let mut stderr = tokio::spawn(capture(stderr));
     // Dropping JoinHandle detaches: retain abort handles for timeout/cancellation.
     struct Readers(tokio::task::AbortHandle, tokio::task::AbortHandle);
     impl Drop for Readers { fn drop(&mut self) { self.0.abort(); self.1.abort(); } }
     let _readers = Readers(out.abort_handle(), stderr.abort_handle());
     let result = tokio::time::timeout(timeout, async {
-        let status = child.wait().await.map_err(err)?;
-        let stdout = out.await.map_err(err)?.map_err(err)?;
-        let stderr = stderr.await.map_err(err)?.map_err(err)?;
-        Ok(std::process::Output { status, stdout, stderr })
+        use std::future::Future;
+        use std::pin::Pin;
+        use std::task::Poll;
+
+        let mut wait = std::pin::pin!(child.wait());
+        let mut status = None;
+        let mut stdout = None;
+        let mut stderr_bytes = None;
+
+        std::future::poll_fn(|cx| {
+            if stdout.is_none() {
+                if let Poll::Ready(res) = Pin::new(&mut out).poll(cx) {
+                    match res.map_err(err).and_then(|r| r.map_err(err)) {
+                        Ok(bytes) => stdout = Some(bytes),
+                        Err(e) => return Poll::Ready(Err(e)),
+                    }
+                }
+            }
+            if stderr_bytes.is_none() {
+                if let Poll::Ready(res) = Pin::new(&mut stderr).poll(cx) {
+                    match res.map_err(err).and_then(|r| r.map_err(err)) {
+                        Ok(bytes) => stderr_bytes = Some(bytes),
+                        Err(e) => return Poll::Ready(Err(e)),
+                    }
+                }
+            }
+            if status.is_none() {
+                if let Poll::Ready(res) = wait.as_mut().poll(cx) {
+                    match res.map_err(err) {
+                        Ok(s) => status = Some(s),
+                        Err(e) => return Poll::Ready(Err(e)),
+                    }
+                }
+            }
+            if let (Some(status), Some(stdout), Some(stderr)) = (status, stdout.as_mut(), stderr_bytes.as_mut()) {
+                return Poll::Ready(Ok(std::process::Output {
+                    status,
+                    stdout: std::mem::take(stdout),
+                    stderr: std::mem::take(stderr),
+                }));
+            }
+            Poll::Pending
+        }).await
     }).await;
     drop(tree);
     match result {
-        Ok(result) => result,
+        Ok(Ok(output)) => Ok(output),
+        Ok(Err(error)) => {
+            let _ = child.kill().await;
+            Err(error)
+        }
         Err(_) => {
             let _ = child.kill().await;
             Err(format!("process_timeout: {}ms", timeout.as_millis()))
@@ -729,20 +770,169 @@ mod tests {
         });
     }
 
+    const RUNNER_HELPER_ENV: &str = "FILIGRANAS_TEST_RUNNER_HELPER";
+    const RUNNER_PID_FILE_ENV: &str = "FILIGRANAS_TEST_RUNNER_PID_FILE";
+
+    #[test]
+    fn runner_helper_child() {
+        use std::io::Write;
+        let Ok(mode) = std::env::var(RUNNER_HELPER_ENV) else { return; };
+        let pid_file = std::env::var_os(RUNNER_PID_FILE_ENV).map(PathBuf::from);
+        let chunk = vec![b'x'; 8192];
+        let over_limit = PROCESS_OUTPUT_LIMIT + 65_536;
+
+        match mode.as_str() {
+            "sleep_hold" => {
+                std::thread::sleep(Duration::from_secs(60));
+            }
+            "exit_after_cap" => {
+                let mut out = std::io::stdout().lock();
+                let mut written = 0;
+                while written < over_limit {
+                    let _ = out.write_all(&chunk);
+                    written += chunk.len();
+                }
+                let _ = out.flush();
+            }
+            "keep_writing" => {
+                if let Some(path) = pid_file {
+                    let _ = std::fs::write(path, std::process::id().to_string());
+                }
+                let mut out = std::io::stdout().lock();
+                loop {
+                    let _ = out.write_all(&chunk);
+                    let _ = out.flush();
+                }
+            }
+            "stderr_keep_writing" => {
+                if let Some(path) = pid_file {
+                    let _ = std::fs::write(path, std::process::id().to_string());
+                }
+                let mut err_out = std::io::stderr().lock();
+                loop {
+                    let _ = err_out.write_all(&chunk);
+                    let _ = err_out.flush();
+                }
+            }
+            "hold_open" => {
+                if let Some(path) = pid_file {
+                    let _ = std::fs::write(path, std::process::id().to_string());
+                }
+                let mut out = std::io::stdout().lock();
+                let mut written = 0;
+                while written < over_limit {
+                    let _ = out.write_all(&chunk);
+                    written += chunk.len();
+                }
+                let _ = out.flush();
+                std::thread::sleep(Duration::from_secs(60));
+            }
+            "child_holds_pipe" => {
+                let mut child_cmd = crate::cli::command(std::env::current_exe().unwrap());
+                child_cmd
+                    .args(["--exact", "containers::tests::runner_helper_child", "--nocapture"])
+                    .env(RUNNER_HELPER_ENV, "sleep_hold")
+                    .env_remove(RUNNER_PID_FILE_ENV)
+                    .stdin(Stdio::null())
+                    .stdout(Stdio::inherit())
+                    .stderr(Stdio::inherit());
+                // El padre sale a propósito sin esperar al nieto para que este retenga la tubería.
+                #[allow(clippy::zombie_processes)]
+                let grandchild = child_cmd.spawn().expect("spawn grandchild");
+                if let Some(path) = pid_file {
+                    let _ = std::fs::write(path, grandchild.id().to_string());
+                }
+                let mut out = std::io::stdout().lock();
+                let mut written = 0;
+                while written < over_limit {
+                    let _ = out.write_all(&chunk);
+                    written += chunk.len();
+                }
+                let _ = out.flush();
+            }
+            other => panic!("modo de helper desconocido: {other}"),
+        }
+        std::process::exit(0);
+    }
+
+    fn helper_command(mode: &str, pid_file: Option<&Path>) -> std::process::Command {
+        let mut cmd = crate::cli::command(std::env::current_exe().unwrap());
+        cmd.args(["--exact", "containers::tests::runner_helper_child", "--nocapture"])
+            .env(RUNNER_HELPER_ENV, mode);
+        if let Some(path) = pid_file {
+            cmd.env(RUNNER_PID_FILE_ENV, path);
+        }
+        cmd
+    }
+
+    #[cfg(windows)]
+    fn process_alive(pid: u32) -> bool {
+        use windows_sys::Win32::Foundation::{CloseHandle, STILL_ACTIVE};
+        use windows_sys::Win32::System::Threading::{GetExitCodeProcess, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+        unsafe {
+            let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if handle.is_null() {
+                return false;
+            }
+            let mut code = 0u32;
+            let ok = GetExitCodeProcess(handle, &mut code) != 0;
+            CloseHandle(handle);
+            ok && code == STILL_ACTIVE as u32
+        }
+    }
+
+    #[cfg(unix)]
+    fn process_alive(pid: u32) -> bool {
+        let out = crate::cli::command("ps").args(["-o", "stat=", "-p", &pid.to_string()]).output();
+        match out {
+            Ok(out) => {
+                let state = String::from_utf8_lossy(&out.stdout).trim().to_ascii_lowercase();
+                !state.is_empty() && !state.starts_with('z')
+            }
+            Err(_) => false,
+        }
+    }
+
+    fn assert_pid_dead(pid_file: &Path) {
+        let raw = std::fs::read_to_string(pid_file).expect("el proceso de prueba no registró su PID");
+        let pid: u32 = raw.trim().parse().expect("PID inválido");
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        while process_alive(pid) {
+            assert!(
+                std::time::Instant::now() < deadline,
+                "el proceso {pid} siguió vivo tras superar el tope de salida"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
     #[test]
     fn async_runner_caps_output_without_deadlocking_the_writer() {
+        struct TempPidFile(PathBuf);
+        impl Drop for TempPidFile {
+            fn drop(&mut self) {
+                let _ = std::fs::remove_file(&self.0);
+            }
+        }
+
         tauri::async_runtime::block_on(async {
-            #[cfg(windows)]
-            let mut cmd = crate::cli::command("powershell.exe");
-            #[cfg(windows)]
-            cmd.args(["-NoProfile", "-NonInteractive", "-Command", "[Console]::Write(('x' * 2300000))"]);
-            #[cfg(unix)]
-            let mut cmd = crate::cli::command("sh");
-            #[cfg(unix)]
-            cmd.args(["-c", "head -c 2300000 /dev/zero"]);
-            // Plazo amplio: mide el tope de salida, no lo que tarda en arrancar PowerShell.
-            let error = run_command(cmd, Duration::from_secs(60)).await.unwrap_err();
-            assert!(error.contains("process_output_limit"), "{error}");
+            for mode in ["exit_after_cap", "keep_writing", "hold_open", "child_holds_pipe", "stderr_keep_writing"] {
+                let pid_file = (mode != "exit_after_cap").then(|| {
+                    TempPidFile(std::env::temp_dir().join(format!(
+                        "filigranas-runner-cap-{mode}-{}.pid",
+                        uuid::Uuid::new_v4()
+                    )))
+                });
+                let cmd = helper_command(mode, pid_file.as_ref().map(|file| file.0.as_path()));
+                let error = run_command(cmd, Duration::from_secs(5)).await.unwrap_err();
+                assert!(
+                    error.contains("process_output_limit"),
+                    "escenario '{mode}': se esperaba process_output_limit, llegó: {error}"
+                );
+                if let Some(file) = pid_file.as_ref() {
+                    assert_pid_dead(&file.0);
+                }
+            }
         });
     }
 
