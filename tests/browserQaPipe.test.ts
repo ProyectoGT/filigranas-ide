@@ -11,6 +11,9 @@ class BrowserProcess extends EventEmitter {
   stdio = [null, null, this.stderr, this.input, this.output];
   exitCode: number | null = null;
   signalCode: string | null = null;
+  killCount = 0;
+
+  kill() { this.killCount++; }
 
   exit(code: number | null, signal: string | null = null) {
     this.exitCode = code;
@@ -25,9 +28,9 @@ test('#362: a broken CDP pipe reports the later exit and bounded, sanitized stde
   const pending = [pipe.call('Target.setAutoAttach'), pipe.call('Browser.getVersion')];
   const rejected = pending.map(call => assert.rejects(call, (error: Error) => {
     assert.match(error.message, /^qa_pipe_disconnected exit=23 stderr=/);
-    assert.match(error.message, /profile: \[path\].*lock: \[path\].*ERROR:base\/startup\.cc:42\] final browser error/);
+    assert.match(error.message, /stderr="final browser error"$/);
     assert.doesNotMatch(error.message, /discarded|synthetic-home|other-user/);
-    assert.ok(error.message.length < 4300);
+    assert.ok(error.message.length <= 300);
     return true;
   }));
 
@@ -43,9 +46,94 @@ test('#362: a broken CDP pipe reports the later exit and bounded, sanitized stde
       child.emit('close', 23, null);
       resolve();
     });
-    child.stderr.end(String.raw`lock: C:\Users\other-user\profile with spaces` + '\n[ERROR:base/startup.cc:42] final browser error\n');
+    child.stderr.end(String.raw`lock: C:\Users\other-user\profile with spaces` + '\n[123:456:1229/180000.000001:ERROR:base/startup.cc:42] final browser error\n');
   }));
   await Promise.all([...rejected, finished]);
+});
+
+test('#362 B1: shutdown handles a pipe error and signal without waiting for stderr', async () => {
+  const child = new BrowserProcess();
+  const pipe = new Pipe(child);
+  const closing = pipe.close();
+  child.input.emit('error', new Error('EPIPE'));
+  await new Promise<void>(resolve => setImmediate(resolve));
+  assert.equal(child.killCount, 1, 'kill is requested before the diagnostics finish');
+  child.exit(null, 'SIGTERM');
+  // Deliberately leave stderr open and never emit child close.
+  await closing;
+  assert.equal(child.listenerCount('exit'), 1);
+
+  const alreadyExiting = new BrowserProcess();
+  const racedClose = new Pipe(alreadyExiting).close();
+  alreadyExiting.input.emit('error', new Error('EPIPE'));
+  alreadyExiting.exit(null, 'SIGTERM');
+  await racedClose;
+  assert.equal(alreadyExiting.killCount, 0);
+});
+
+test('#362 B2: a stderr error does not escape or close the CDP pipe', async () => {
+  const child = new BrowserProcess();
+  const pipe = new Pipe(child);
+  child.stderr.emit('error', new Error('read ECONNRESET'));
+  const reply = pipe.call('Browser.getVersion');
+  child.output.write('{"id":1,"result":{"product":"fake"}}\0');
+  assert.deepEqual(await reply, { product: 'fake' });
+});
+
+test('#362 M1: exit before the CDP error preserves the signal and drains stderr', async () => {
+  const child = new BrowserProcess();
+  const pipe = new Pipe(child);
+  const rejected = assert.rejects(pipe.call('Browser.getVersion'), {
+    message: 'qa_browser_exited exit=SIGTERM stderr="final browser error"',
+  });
+  child.exit(null, 'SIGTERM');
+  child.output.emit('error', new Error('ECONNRESET'));
+  child.stderr.write('final browser error\n');
+  child.emit('close', null, 'SIGTERM');
+  await rejected;
+});
+
+test('#362 M2: stderr omits lines with private paths and identifiers', async () => {
+  const child = new BrowserProcess();
+  const pipe = new Pipe(child);
+  const rejected = assert.rejects(pipe.call('Browser.getVersion'), (error: Error) => {
+    assert.match(error.message, /final browser error/);
+    assert.doesNotMatch(error.message, /synthetic|example\.invalid|secret/);
+    return true;
+  });
+  child.stderr.write([
+    'file%3A%2F%2F%2FUsers%2Fsynthetic',
+    'Library/synthetic/profile',
+    'dir/Users/synthetic',
+    'dir\x1b[31m/Users/synthetic',
+    'example.invalid/synthetic?token=secret',
+    'token=secret',
+    'token: secret',
+    'synthetic@example.invalid',
+    'example.invalid',
+    'final browser error',
+  ].join('\n'));
+  child.input.emit('error', new Error('EPIPE'));
+  child.exit(23);
+  child.emit('close', 23, null);
+  await rejected;
+});
+
+test('#362 M3: the broker limit keeps the exit code and the end of stderr', async () => {
+  const child = new BrowserProcess();
+  const pipe = new Pipe(child);
+  const rejected = assert.rejects(pipe.call('Browser.getVersion'), (error: Error) => {
+    const brokerError = error.message.slice(0, 300);
+    assert.equal(brokerError, error.message);
+    assert.match(brokerError, /^qa_pipe_disconnected exit=23 stderr=/);
+    assert.match(brokerError, /last warning\\nfinal browser error"$/);
+    return true;
+  });
+  child.stderr.write('earlier warning\n'.repeat(120) + 'last warning\nfinal browser error\n');
+  child.input.emit('error', new Error('EPIPE'));
+  child.exit(23);
+  child.emit('close', 23, null);
+  await rejected;
 });
 
 test('#362: a disconnected pipe without an exit settles and removes its close listener', { timeout: 2000 }, async () => {
