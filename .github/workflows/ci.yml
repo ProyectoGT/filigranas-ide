@@ -37,8 +37,14 @@ jobs:
       - name: TypeScript and Vite
         run: pnpm build
       - name: TypeScript tests
+        id: ts-tests
         if: runner.os != 'Windows'
         run: pnpm test
+      - name: macOS Chromium SIGKILL diagnostics
+        if: ${{ failure() && steps.ts-tests.outcome == 'failure' && runner.os == 'macOS' }}
+        continue-on-error: true
+        timeout-minutes: 2
+        run: node scripts/ci/diagnostico-sigkill-macos.mjs
       - name: Chromium cold start (Windows)
         if: runner.os == 'Windows'
         # Measures and warms up Chrome (#298). A failure here never decides the test result.
