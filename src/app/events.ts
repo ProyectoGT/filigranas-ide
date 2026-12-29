@@ -13,8 +13,7 @@ import type { SessionStreamPayload } from './ipcTyped';
 let journalStartup: Promise<void> | null = null;
 let journalUnavailable = '';
 let hubUnavailable = '';
-const unlisteners: (() => void)[] = [];
-let stopPoller: (() => void) | null = null;
+let disposeCurrentHub: (() => void) | null = null;
 
 async function intentarDiarios(): Promise<boolean> {
   const results = await Promise.allSettled([startPermissionJournal(), startCoordinatorJournal()]);
@@ -120,19 +119,19 @@ export function handleSessionEvent(payload: SessionStreamPayload): void {
 const replaying = new Map<string, { streaming: boolean; own: StreamTurnItem[] }>();
 const LISTEN_TIMEOUT_MS = 5_000;
 
-function listenWithTimeout(promise: Promise<() => void>): Promise<() => void> {
-  let done = false;
-  return new Promise((resolve, reject) => {
-    const timer = setTimeout(() => { done = true; reject(new Error('tiempo de espera agotado')); }, LISTEN_TIMEOUT_MS);
-    promise.then(
-      (unlisten) => {
-        clearTimeout(timer);
-        if (done) { try { unlisten(); } catch {} return; }
-        done = true;
-        resolve(unlisten);
-      },
-      (err) => { clearTimeout(timer); if (!done) { done = true; reject(err); } },
-    );
+function safeUnlisten(fn?: () => void | Promise<void>): void {
+  if (!fn) return;
+  try {
+    void Promise.resolve(fn()).catch(() => {});
+  } catch {
+    // Ignorar errores de limpieza
+  }
+}
+
+function waitOrTimeout(promise: Promise<unknown>): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, LISTEN_TIMEOUT_MS);
+    promise.finally(() => { clearTimeout(timer); resolve(); });
   });
 }
 
@@ -145,54 +144,86 @@ const HUB_CHANNELS: [string, string, (ev: { payload?: unknown }) => void][] = [
 ];
 
 export async function startEventHub(): Promise<() => void> {
+  disposeCurrentHub?.();
   let disposed = false;
+  const ownUnlisteners: (() => void)[] = [];
+  let stopPoller: (() => void) | null = null;
   const subscribed = new Set<string>();
+  const inFlight = new Set<string>();
   let retry: Promise<void> | null = null;
 
-  const suscribirHub = (): Promise<void> => {
-    if (retry) return retry;
-    const pending = HUB_CHANNELS.filter(([ch]) => !subscribed.has(ch));
-    if (!pending.length) return Promise.resolve();
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    if (disposeCurrentHub === dispose) disposeCurrentHub = null;
+    hubUnavailable = '';
+    stopPoller?.();
+    stopPoller = null;
+    while (ownUnlisteners.length) safeUnlisten(ownUnlisteners.pop());
+  };
+  disposeCurrentHub = dispose;
 
+  const actualizarAvisoHub = (details?: unknown) => {
+    if (disposed) return;
+    const unavailable = HUB_CHANNELS.filter(([ch]) => !subscribed.has(ch)).map(([, label]) => label).join(', ');
+    if (appState.nativeRuntime) {
+      if (unavailable !== hubUnavailable) {
+        hubUnavailable = unavailable;
+        if (unavailable) {
+          console.error(`No se pudieron activar eventos en tiempo real: ${unavailable}`, details);
+          appActions.pushToast(
+            `Actualización en tiempo real no disponible para: ${unavailable}. Esos cambios pueden no reflejarse solos; reinicia la aplicación si persiste.`,
+            'warn',
+          );
+        } else if (!journalUnavailable) {
+          appActions.pushToast('Actualización en tiempo real recuperada', 'ok');
+        }
+      }
+    } else {
+      hubUnavailable = '';
+    }
+  };
+
+  const suscribirHub = (): Promise<void> => {
+    if (disposed) return Promise.resolve();
+    if (retry) return retry;
+    const toStart = HUB_CHANNELS.filter(([ch]) => !subscribed.has(ch) && !inFlight.has(ch));
+    if (!toStart.length) {
+      actualizarAvisoHub();
+      return Promise.resolve();
+    }
+
+    let batchDone = false;
     retry = (async () => {
-      let failed: string[] = [];
       let details: unknown = null;
       try {
         const { listen } = await import('@tauri-apps/api/event');
-        const results = await Promise.allSettled(pending.map(([ch, , fn]) => listenWithTimeout(listen(ch, fn))));
-        if (disposed) {
-          for (const r of results) if (r.status === 'fulfilled') { try { r.value(); } catch {} }
-          return;
-        }
-        results.forEach((r, i) => {
-          const [ch, label] = pending[i];
-          if (r.status === 'fulfilled') { subscribed.add(ch); unlisteners.push(r.value); }
-          else failed.push(label);
-        });
-        if (failed.length) details = results;
-      } catch (err) {
         if (disposed) return;
-        failed = pending.map(([, label]) => label);
+        const batch: Promise<void>[] = [];
+        for (const [ch, , fn] of toStart) {
+          inFlight.add(ch);
+          const p = listen(ch, (ev) => { if (!disposed) fn(ev); }).then(
+            (unlisten) => {
+              inFlight.delete(ch);
+              if (disposed) { safeUnlisten(unlisten); return; }
+              subscribed.add(ch);
+              ownUnlisteners.push(unlisten);
+              if (batchDone) actualizarAvisoHub();
+            },
+            (err) => {
+              inFlight.delete(ch);
+              details ??= err;
+            },
+          );
+          batch.push(waitOrTimeout(p));
+        }
+        await Promise.all(batch);
+      } catch (err) {
         details = err;
       }
-
-      const unavailable = failed.join(', ');
-      if (appState.nativeRuntime) {
-        if (unavailable !== hubUnavailable) {
-          hubUnavailable = unavailable;
-          if (unavailable) {
-            console.error(`No se pudieron activar eventos en tiempo real: ${unavailable}`, details);
-            appActions.pushToast(
-              `Actualización en tiempo real no disponible para: ${unavailable}. Esos cambios pueden no reflejarse solos; reinicia la aplicación si persiste.`,
-              'warn',
-            );
-          } else if (!journalUnavailable) {
-            appActions.pushToast('Actualización en tiempo real recuperada', 'ok');
-          }
-        }
-      } else {
-        hubUnavailable = '';
-      }
+      batchDone = true;
+      retry = null;
+      actualizarAvisoHub(details);
     })().finally(() => { retry = null; });
     return retry;
   };
@@ -204,13 +235,13 @@ export async function startEventHub(): Promise<() => void> {
     })();
   };
   window.addEventListener('focus', onFocus);
-  unlisteners.push(() => window.removeEventListener('focus', onFocus));
+  ownUnlisteners.push(() => window.removeEventListener('focus', onFocus));
 
   await iniciarDiarios();
   await suscribirHub();
+  if (disposed) return dispose;
 
   // Polling consciente de visibilidad (HALL-021): pausa cuando la pestaña/ventana está oculta.
-  stopPoller?.();
   const poller = createVisibilityPoller(
     () => {
       const paths = appState.projects.filter((p) => !p.archived).map((p) => p.path);
@@ -224,17 +255,5 @@ export async function startEventHub(): Promise<() => void> {
   poller.start();
   stopPoller = () => poller.stop();
 
-  return () => {
-    disposed = true;
-    hubUnavailable = '';
-    stopPoller?.();
-    stopPoller = null;
-    while (unlisteners.length) {
-      try {
-        unlisteners.pop()?.();
-      } catch {
-        // Ignorar errores de limpieza
-      }
-    }
-  };
+  return dispose;
 }
