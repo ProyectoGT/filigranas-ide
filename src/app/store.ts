@@ -1405,7 +1405,7 @@ export const appActions = {
   },
 
   /** `base`: disco sobre el que se editó; por omisión, el contenido cargado. */
-  async saveOpenFile(content: string, base?: string) {
+  async saveOpenFile(content: string, base?: string): Promise<boolean> {
     // Propietario del proyecto y generación de carga vigentes, capturados antes de la espera
     // (como el guard de proyecto de `openFileInEditor`), junto con una copia estable de la
     // entrada abierta: una escritura confirmada del archivo de origen no autoriza a tocar
@@ -1415,11 +1415,11 @@ export const appActions = {
     const proyecto = appState.activeProject;
     const generacion = projectLoadGuard.currentGeneration();
     const captura = appState.openFile ? { ...appState.openFile } : null;
-    if (!captura) return;
+    if (!captura) return false;
     const res = await safeIpc(() => api.writeText(captura.path, content, captura.sessionId ?? null, base ?? captura.content));
     if (!res.ok) {
       this.pushToast(`Error al guardar: ${res.error.message}`, 'error');
-      return;
+      return false;
     }
     // La comparación de la entrada es un snapshot optimista de valores (no existe token de
     // generación por archivo): se confirma solo si el proyecto y su generación de carga no
@@ -1431,6 +1431,7 @@ export const appActions = {
       && abierto.content === captura.content && abierto.dirty === captura.dirty;
     if (vigente) setAppState('openFile', { ...abierto, content, dirty: false });
     this.pushToast('Archivo guardado', 'ok');
+    return true;
   },
 
   async openFileDiff(filePath: string) {

@@ -5,6 +5,7 @@ import { getCurrentWindow } from '@tauri-apps/api/window';
 import { listen } from '@tauri-apps/api/event';
 import { api, closeConfirmed, editorUnsaved } from '../../ipc';
 import { dropDrafts, keepDrafts, localDraftStore, markClean, onPendingChange, pendingFiles, saveAll, type Pending } from '../../drafts';
+import { beginSave } from './editor';
 import { appActions, appState } from '../../app/store';
 
 const mac = () => appState.platform === 'mac';
@@ -123,7 +124,11 @@ export function CloseGuard(props: { lienzo?: { pendiente: () => boolean; guardar
   };
   const save = async () => {
     const snapshot = pendingFiles();
-    const failed = await saveAll(snapshot, (p, c, s, d) => api.writeText(p, c, s, d));
+    const failed = await saveAll(snapshot, async (p, c, s, d) => {
+      const finish = beginSave(p);
+      let ok = false;
+      try { await api.writeText(p, c, s, d); ok = true; } finally { finish(ok ? c : null); }
+    });
     const remaining = refresh();
     const stillPending = new Set(remaining.map(f => f.path));
     const savedClean = snapshot

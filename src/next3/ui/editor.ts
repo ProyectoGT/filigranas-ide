@@ -15,6 +15,8 @@ const disk = new Map<string, string>();
 const observed = new Map<string, string>();
 /** Contenido vivo de cada archivo editado (el modelo de Monaco o el textarea). */
 const live = new Map<string, string>();
+/** Número de escrituras en vuelo por ruta. Mientras sea > 0, no se da por limpio el buffer contra la base antigua. */
+const saving = new Map<string, number>();
 
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
 /** Conserva en local los borradores sin guardar (recuperación tras cerrar o recargar). */
@@ -35,9 +37,9 @@ export type Opened = { content: string; recovered: null | { conflict: boolean } 
 export function open(path: string, diskNow: string): Opened {
   observed.set(path, diskNow);
   const liveNow = live.get(path);
-  if (liveNow !== undefined && liveNow !== disk.get(path)) {
-    // Buffer sucio: la base no se mueve. Si el disco cambió fuera, se avisa como conflicto.
-    if (liveNow === diskNow) { disk.set(path, diskNow); markModelSaved(path, diskNow); track(path); return { content: liveNow, recovered: null }; }
+  if (liveNow !== undefined && (saving.has(path) || liveNow !== disk.get(path))) {
+    // Buffer sucio o escritura en vuelo: la base no se mueve. Si el disco cambió fuera, se avisa como conflicto.
+    if (!saving.has(path) && liveNow === diskNow) { disk.set(path, diskNow); markModelSaved(path, diskNow); track(path); return { content: liveNow, recovered: null }; }
     return { content: liveNow, recovered: diskNow !== disk.get(path) ? { conflict: true } : null };
   }
   const r = recovery(storedDraft(store, path), diskNow);
@@ -51,32 +53,59 @@ export function open(path: string, diskNow: string): Opened {
 }
 
 function track(path: string) {
-  if ((live.get(path) ?? '') === (disk.get(path) ?? '')) { markClean(path); dropDrafts(store, [path]); return; }
+  if (!saving.has(path) && (live.get(path) ?? '') === (disk.get(path) ?? '')) { markClean(path); dropDrafts(store, [path]); return; }
   markDirty({
     path,
     session: null,
     content: () => live.get(path) ?? '',
     disk: () => disk.get(path) ?? '',
-    saved: c => { disk.set(path, c); observed.set(path, c); markModelSaved(path, c); },
+    saved: c => {
+      disk.set(path, c); observed.set(path, c); markModelSaved(path, c);
+      if (dirty(path)) track(path);
+    },
   });
   schedulePersist();
 }
 
 export const content = (path: string) => live.get(path) ?? disk.get(path) ?? '';
-export const dirty = (path: string) => content(path) !== (disk.get(path) ?? '');
+export const dirty = (path: string) => saving.has(path) || content(path) !== (disk.get(path) ?? '');
 export const baseOf = (path: string) => disk.get(path) ?? '';
 
 export function edited(path: string, text: string) { live.set(path, text); track(path); }
 
+/** Marca una escritura en vuelo para `path`. La función devuelta la cierra pasando el texto
+ * escrito si tuvo éxito, o `null` si falló. */
+export function beginSave(path: string): (wrote?: string | null) => void {
+  saving.set(path, (saving.get(path) ?? 0) + 1);
+  let done = false;
+  return (wrote = null) => {
+    if (done) return;
+    done = true;
+    if (wrote !== null && (live.get(path) ?? '') === (disk.get(path) ?? '') && wrote !== (live.get(path) ?? '')) {
+      // La escritura terminó en disco tras cambiar de archivo (sin `saved`) y el buffer se había
+      // deshecho hasta la base antigua: actualiza la base para conservar lo deshecho como sucio.
+      disk.set(path, wrote);
+      observed.set(path, wrote);
+      markModelSaved(path, wrote);
+    }
+    const left = (saving.get(path) ?? 1) - 1;
+    if (left > 0) saving.set(path, left);
+    else {
+      saving.delete(path);
+      if (wrote !== null || (live.get(path) ?? '') === (disk.get(path) ?? '')) track(path);
+    }
+  };
+}
+
 /** Tras guardar en disco: la base pasa a ser lo guardado. El borrador solo se retira si el
- * buffer no siguió editándose mientras el guardado estaba en vuelo; lo tecleado durante la
- * espera queda sucio sobre la base nueva, como hace `saveAll` al cerrar. */
+ * buffer no siguió editándose mientras el guardado estaba en vuelo; lo tecleado o deshecho
+ * durante la espera queda sucio y pendiente sobre la base nueva, como hace `saveAll` al cerrar. */
 export function saved(path: string, text: string) {
   disk.set(path, text); observed.set(path, text);
   markModelSaved(path, text);
   const liveNow = live.get(path);
-  if (liveNow === undefined || liveNow === text) { markClean(path); dropDrafts(store, [path]); return; }
-  schedulePersist();
+  if (!saving.has(path) && (liveNow === undefined || liveNow === text)) { markClean(path); dropDrafts(store, [path]); return; }
+  track(path);
 }
 
 /** Descarta el borrador y vuelve al contenido del disco. */
