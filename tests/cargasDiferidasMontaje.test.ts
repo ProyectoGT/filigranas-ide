@@ -253,6 +253,7 @@ const REINTENTO = `${COMUN}
     await until(() => loadMonaco().then(() => false, () => true), 'el fallo se resuelve');
     ok(fallos().length === 1 && !avisos.length, 'un único aviso, sin repetirse');
     teclear('a\\nb\\nc\\nd!');
+    ok(ed.content('/p/mixto.txt') === 'a\\nb\\nc\\nd!', 'saltos mezclados: gana el mayoritario, como en Monaco: ' + JSON.stringify(ed.content('/p/mixto.txt')));
 
     phase('reintento');
     await fetch('/__arreglar__');
@@ -266,7 +267,7 @@ const REINTENTO = `${COMUN}
     ok(s.startLineNumber === 2 && s.startColumn === 1 && s.endLineNumber === 2 && s.endColumn === 4, 'selección conservada: ' + JSON.stringify(s));
     ok(!ta() && !fallos().length, 'el aviso se retira');
     await abrir('/p/mixto.txt');
-    await until(() => e.getModel().getValue().replace(/\\r/g, '') === 'a\\nb\\nc\\nd!', 'el otro borrador también se conserva');
+    await until(() => e.getModel().getValue() === 'a\\nb\\nc\\nd!', 'el otro borrador también se conserva');
     await report('PASS');
   } catch (e: any) { await report('FAIL: ' + (e?.stack || String(e))); }
 })();

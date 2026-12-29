@@ -84,6 +84,12 @@ const font = () => getComputedStyle(document.documentElement).getPropertyValue('
 
 export type Handle = { dispose(): void; show(path: string): void; diff(path: string, head: string | null): void; onChange(fn: (path: string) => void): void; onSave(fn: () => void): void; /** `true` si Monaco no pudo cargar y sigue el textarea; `false` cuando un reintento lo monta. */ onFallback(fn: (on: boolean) => void): void };
 
+/** Texto del textarea (siempre LF) con los saltos del archivo. Si están mezclados gana el mayoritario, como en Monaco. */
+function withFileEol(path: string, text: string) {
+  const base = baseOf(path), all = base.split('\n').length - 1, crlf = base.split('\r\n').length - 1;
+  return crlf > all / 2 ? text.replace(/\n/g, '\r\n') : text;
+}
+
 /** Monta el editor en `el`. Empieza con textarea; Monaco se carga con el primer archivo o diff y lo sustituye. */
 export function mount(el: HTMLElement): Handle {
   let cur = '';
@@ -93,8 +99,7 @@ export function mount(el: HTMLElement): Handle {
   let diffHead: string | null = null;
   const ta = document.createElement('textarea');
   ta.className = 'code'; ta.spellcheck = false; ta.setAttribute('aria-label', 'Editor de código');
-  // El textarea normaliza los saltos a LF: se devuelven a CRLF si el archivo los usa.
-  ta.addEventListener('input', () => { if (cur) { edited(cur, content(cur).includes('\r\n') ? ta.value.replace(/\n/g, '\r\n') : ta.value); changeFn(cur); } });
+  ta.addEventListener('input', () => { if (cur) { edited(cur, withFileEol(cur, ta.value)); changeFn(cur); } });
   ta.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); saveFn(); } });
   el.appendChild(ta);
   let editor: import('monaco-editor').editor.IStandaloneCodeEditor | null = null;
