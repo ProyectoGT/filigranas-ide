@@ -120,10 +120,3 @@ export function parseLayout(r: PromiseSettledResult<string | null | undefined>):
   if (!r.value) return null;
   try { const d = JSON.parse(r.value); return d && typeof d === 'object' && !Array.isArray(d) ? d : undefined; } catch { return undefined; }
 }
-
-/** Guarda una nota provisional del lienzo: se retira sólo tras confirmar el guardado; un fallo la conserva y un reintento no la duplica. */
-export async function confirmarNota(id: string, enCurso: Set<string>, guardar: () => Promise<boolean>, retirar: (id: string) => void): Promise<boolean> {
-  if (enCurso.has(id)) return false;
-  enCurso.add(id);
-  try { const ok = await guardar(); if (ok) retirar(id); return ok; } catch { return false; } finally { enCurso.delete(id); }
-}

@@ -204,3 +204,92 @@ Pasos de Ajustes › Datos (RF-28):
 - **Asesor TypeSafe** (RF-06, #284): bloqueado por credenciales (#173, #174).
 - **Integraciones con credenciales externas** (Coolify, Cloudflare, TypeSafe): bloqueadas (#173, #174).
 - **Turno de agente con proveedor real:** fuera de esta batería, para no consumir cuota. `codex app-server` sí estuvo activo.
+
+## 7. Pasada corta A/B de Larry (#318)
+
+`--larry-fases` ejecuta solo el recorrido de Larry. Usa el mismo fixture de
+20 000 líneas y las mismas guardas del arnés general. Cada variante arranca un
+documento nuevo, mide la primera apertura de Larry y repite en caliente en ese
+mismo documento, con la hoja ya montada. «Fría» se refiere a la vista. El perfil
+aislado y las cachés del sistema pueden tener uso previo. Un arranque previo
+configura la raíz de prueba y se cierra antes del A/B. Por defecto se empieza
+con transiciones. `--larry-reducido-primero` invierte el orden para una segunda
+pasada. El recorrido completo estima unos cinco minutos, según la cadencia de
+CIM y la carga del equipo. La sonda limpia y la compilación se hacen aparte.
+
+### Ejecutar en Windows
+
+Desde la raíz del worktree, con Node 26 y el equipo quieto. El JSON superpuesto
+cambia el identificador de esta compilación. `--no-bundle` genera el ejecutable
+de prueba en el worktree.
+
+```powershell
+$base = 'C:\filigranas-validacion-318'
+$idValidacion = 'com.filigranas.ide.validacion.318'
+New-Item -ItemType Directory -Force -Path $base | Out-Null
+$configValidacion = Join-Path $base 'tauri-validacion.json'
+@{ identifier = $idValidacion } | ConvertTo-Json -Compress | Set-Content -Encoding ascii $configValidacion
+
+pnpm install --frozen-lockfile
+pnpm tauri build --no-bundle --config $configValidacion
+$exeValidacion = (Resolve-Path 'src-tauri/target/release/filigranas.exe').Path
+
+node scripts/validacion-v41/nativo-windows-suelo-webview2.mjs --exe $exeValidacion --identificador $idValidacion --reposo 60 --salida "$base\suelo.json"
+node scripts/validacion-v41/nativo-windows-medir.mjs --larry-fases --exe $exeValidacion --identificador $idValidacion --trabajo "$base\pasada-a" --suelo-webview2 "$base\suelo.json" --salida "$base\larry-a.json"
+```
+
+Para repetir, usa otro nombre de `--trabajo` y de `--salida`. Se puede reutilizar
+la sonda del mismo binario y runtime. Puedes omitir `--suelo-webview2` para
+diagnosticar procesos y fluidez. En ese caso el consumo propio queda sin calcular.
+El resultado mantiene la fórmula de referencia, núcleo + WebView2 − WebView2 en
+`about:blank` limpio, sobre working set privado. Los valores salen de una misma
+muestra, incluso al calcular el máximo. Se conservan el esquema y el recorrido
+anteriores cuando se ejecuta sin `--larry-fases`.
+
+### Leer el resultado
+
+- **Memoria.** `larryFases` separa reposo, abrir Larry, entrar en Cambios, primer
+  pintado, desplazamiento, ocultar Larry, salir de Cambios y cambiar de proyecto.
+  El registro ya está activo antes de Cambios. El archivo se selecciona
+  automáticamente. Se espera a que aparezca el diff y pasan dos rAF para dar
+  oportunidad al pintado. Es un indicador de pintado de la vista, sin confirmación
+  del compositor. Entrar en Cambios y primer pintado se anclan a instantes
+  distintos y los hitos a 1 y 5 s pueden solaparse. El máximo de «entrar»
+  solo usa consultas completadas antes de la marca de pintado. Se cuentan
+  aparte las consultas que cruzan el límite. Si ninguna cabe en esa ventana,
+  se conserva la falta de un máximo atribuible. Tras salir de Cambios se
+  cierra Larry antes de cambiar de proyecto para conservar la misma
+  condición de partida en el recorrido caliente. Al cerrar la primera
+  variante se vuelve a seleccionar el fixture para el siguiente arranque.
+- **Contadores.** Cada fase registra el máximo observado por PID y fecha de
+  creación, working set privado y bytes privados, y la primera consulta que
+  empieza a partir de 1 y 5 s. El desglose incluye todos los procesos de
+  WebView2, también los auxiliares. Solo el reposo final registra 60 s. Se
+  vuelve a `diff-grande` con Larry oculto para ambos reposos. El final conserva
+  el historial de uso del recorrido.
+  Cada lectura incluye el inicio y fin reales de la consulta. Una lectura que
+  acaba más de 2,5 s después de su hito se rechaza. CIM se consulta en un hilo
+  separado del controlador CDP, con una sola lectura en vuelo. El máximo
+  observado incluye la ventana en la que se leyó y depende de la resolución de
+  ese muestreo. El heap JS de entrada en Cambios se consulta justo después
+  de la marca de pintado, antes de esperar los hitos CIM, y conserva el
+  retraso observado. Para las demás fases se lee al cerrar la toma. El GC
+  final añade una lectura de heap para contrastarla con el working set y la GPU.
+- **A/B.** CDP emula `prefers-reduced-motion`. `openTool()` pasa por
+  [la función de transiciones](../../src/next3/store.ts#L18), que omite
+  `startViewTransition` con `reduce`. [La regla CSS](../../src/next3/styles.css#L774)
+  cubre también la transición de la hoja de [320 ms](../../src/next3/styles.css#L131).
+  El arnés comprueba el media query y la duración CSS efectiva de la hoja.
+  Las dos variantes dan el mismo margen de 400 ms a la selección de proyecto
+  y a la reapertura o cierre de preparación de Larry. Antes de medir se
+  esperan dos cuadros, el fin de las animaciones finitas y otros dos cuadros.
+- **Fluidez.** Reposo, apertura de Larry, apertura del diff y desplazamiento
+  tienen ventanas rAF distintas. La apertura de Larry incluye la transición completa.
+  Se registran el p95, el máximo y los intervalos
+  sobre 16,7 ms. Los fotogramas perdidos se estiman redondeando cada intervalo
+  a múltiplos de la mediana rAF del reposo de esa vista. Antes de medir el
+  desplazamiento, se abre un pliegue para que el área haga scroll incluso en
+  una ventana alta. Esa expansión se registra por separado. Se verifica el
+  desplazamiento del propio `<pre>`.
+- **Pruebas sin abrir la aplicación.**
+  `node --experimental-strip-types --test tests/larryFasesMemoria.test.ts`.

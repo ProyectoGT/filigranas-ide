@@ -541,8 +541,14 @@ fn apply_pending(dir: &Path, keep_existing_marker: bool) -> Result<Connection, R
             remove_if_present(&pending).map_err(err)?;
             sync_directory(dir).map_err(err)?;
             remove_if_present(&dir.join(IN_PROGRESS)).map_err(err)?;
-            remove_if_present(&dir.join(RESTORE_OVERRIDE)).map_err(err)?;
-            sync_directory(dir).map_err(err)?;
+            // Confirmada la nueva base (sin pendiente ni marcador), ningún fallo posterior
+            // de limpieza puede deshacerla ni devolverla a la base anterior.
+            if let Err(e) = remove_if_present(&dir.join(RESTORE_OVERRIDE)) {
+                crate::diag::warn("datos.restore", "no se pudo retirar el indicador de sustitución", serde_json::json!({ "error": e.to_string() }));
+            }
+            if let Err(e) = sync_directory(dir) {
+                crate::diag::warn("datos.restore", "no se pudo sincronizar el directorio tras confirmar la restauración", serde_json::json!({ "error": e.to_string() }));
+            }
             if let Err(e) = clean_delete_holdings(dir) {
                 crate::diag::warn("datos.backup", "no se pudieron revisar los restos de borrado", serde_json::json!({ "error": e.to_string() }));
             }
@@ -633,10 +639,14 @@ pub(crate) fn open_profile(dir: &Path) -> CmdResult<Connection> {
             sync_directory(dir).map_err(err)?;
         }
     }
-    if let Err(e) = clean_delete_holdings(dir) {
-        crate::diag::warn("datos.backup", "no se pudieron revisar los restos de borrado", serde_json::json!({ "error": e.to_string() }));
+    let had_live_db = matches!(fs::symlink_metadata(dir.join(DB_FILE)), Ok(meta) if meta.is_file() && !is_link(&meta));
+    let conn = db::open(&dir.join(DB_FILE)).map_err(err)?;
+    if had_live_db {
+        if let Err(e) = clean_delete_holdings(dir) {
+            crate::diag::warn("datos.backup", "no se pudieron revisar los restos de borrado", serde_json::json!({ "error": e.to_string() }));
+        }
     }
-    db::open(&dir.join(DB_FILE)).map_err(err)
+    Ok(conn)
 }
 
 pub(crate) fn should_restore(dir: &Path) -> CmdResult<bool> {
@@ -748,10 +758,16 @@ fn raw_backup_files(path: &Path) -> CmdResult<Vec<(PathBuf, u64)>> {
 }
 
 fn delete_raw_backup(dir: &Path, path: &Path) -> CmdResult<()> {
-    delete_raw_backup_with(dir, path, |file| fs::remove_file(file))
+    delete_raw_backup_with(dir, path, |file| fs::remove_file(file), |d| fs::remove_dir(d), |from, to| fs::rename(from, to))
 }
 
-fn delete_raw_backup_with(dir: &Path, path: &Path, mut remove_file: impl FnMut(&Path) -> io::Result<()>) -> CmdResult<()> {
+fn delete_raw_backup_with(
+    dir: &Path,
+    path: &Path,
+    mut remove_file: impl FnMut(&Path) -> io::Result<()>,
+    mut remove_dir: impl FnMut(&Path) -> io::Result<()>,
+    mut restore_moved: impl FnMut(&Path, &Path) -> io::Result<()>,
+) -> CmdResult<()> {
     check_raw_backup_dir(path)?;
     // Aparta el directorio bajo un nombre nuevo antes de borrar sus hijos.
     // Volvemos a comprobar la entrada y su contenido tras el movimiento.
@@ -768,25 +784,42 @@ fn delete_raw_backup_with(dir: &Path, path: &Path, mut remove_file: impl FnMut(&
     let moved = holding.join("respaldo");
     let result = (|| {
         fs::rename(path, &moved).map_err(err)?;
-        let mut deleted_any = false;
+        let mut validated = false;
+        let mut total_files = 0usize;
+        let mut deleted_files = 0usize;
         let deletion = (|| {
-            for (file, _) in raw_backup_files(&moved)? {
+            let files = raw_backup_files(&moved)?;
+            validated = true;
+            total_files = files.len();
+            for (file, _) in files {
                 remove_file(&file).map_err(err)?;
-                deleted_any = true;
+                deleted_files += 1;
             }
-            fs::remove_dir(&moved).map_err(err)
+            remove_dir(&moved).map_err(err)
         })();
         if let Err(cause) = deletion {
-            let partial = if deleted_any { " El respaldo quedó incompleto porque parte de sus archivos ya se había borrado." } else { "" };
+            let state = if !validated {
+                ""
+            } else if deleted_files == 0 && total_files == 0 {
+                " La carpeta del respaldo ya estaba vacía, pero no se pudo quitar."
+            } else if deleted_files == 0 {
+                " No se ha borrado ningún archivo del respaldo."
+            } else if deleted_files < total_files {
+                " El respaldo quedó incompleto porque parte de sus archivos ya se había borrado."
+            } else {
+                " Se borraron todos los archivos del respaldo, pero no se pudo quitar la carpeta vacía."
+            };
             if matches!(fs::symlink_metadata(path), Err(e) if e.kind() == io::ErrorKind::NotFound)
-                && fs::rename(&moved, path).is_ok()
+                && restore_moved(&moved, path).is_ok()
             {
-                return Err(format!("{cause}{partial}"));
+                return Err(format!("{cause}{state}"));
             }
-            return Err(format!(
-                "{cause}{partial} El resto del respaldo quedó en {}.",
-                holding.file_name().unwrap_or_default().to_string_lossy()
-            ));
+            let holding_note = if validated {
+                " Quedó apartado y Filigranas lo eliminará en un próximo inicio, cuando sea posible."
+            } else {
+                " Quedó apartado en la carpeta del perfil."
+            };
+            return Err(format!("{cause}{state}{holding_note}"));
         }
         Ok(())
     })();
@@ -1205,29 +1238,71 @@ mod tests {
     #[test]
     fn raw_backup_partial_deletion_reports_incomplete_state() {
         let dir = perfil();
-        let name = format!("{RAW_BACKUP_PREFIX}{}", uuid::Uuid::new_v4());
-        let raw = dir.join(&name);
-        fs::create_dir(&raw).unwrap();
-        fs::write(raw.join(DB_FILE), b"base").unwrap();
-        fs::write(raw.join(SIDECARS[0]), b"wal").unwrap();
+        let make_raw = |files: &[(&str, &[u8])]| {
+            let name = format!("{RAW_BACKUP_PREFIX}{}", uuid::Uuid::new_v4());
+            let raw = dir.join(&name);
+            fs::create_dir(&raw).unwrap();
+            for (f, bytes) in files { fs::write(raw.join(f), bytes).unwrap(); }
+            raw
+        };
+        let denied = || io::Error::new(io::ErrorKind::PermissionDenied, "permiso denegado");
 
-        // Fallo antes de borrar ningún archivo: el respaldo sigue entero y no se anuncia como incompleto.
-        let err_before = delete_raw_backup_with(&dir, &raw, |_| {
-            Err(io::Error::new(io::ErrorKind::PermissionDenied, "permiso denegado"))
-        }).unwrap_err();
-        assert!(!err_before.contains("incompleto"), "{err_before}");
+        // 1. Fallo antes de borrar ningún archivo, devuelto a su sitio.
+        let raw = make_raw(&[(DB_FILE, b"base"), (SIDECARS[0], b"wal")]);
+        let err_before = delete_raw_backup_with(&dir, &raw, |_| Err(denied()), |d| fs::remove_dir(d), |a, b| fs::rename(a, b)).unwrap_err();
+        assert!(err_before.contains("No se ha borrado ningún archivo"), "{err_before}");
+        assert!(!err_before.contains("incompleto") && !err_before.contains("apartado"), "{err_before}");
         assert!(raw.join(DB_FILE).is_file() && raw.join(SIDECARS[0]).is_file());
 
-        // Fallo tras borrar el primer archivo: avisa de que el respaldo quedó incompleto.
+        // 2. Fallo antes de borrar ningún archivo, sin poder devolverlo: avisa de limpieza en un próximo inicio, sin nombre interno.
+        let err_apart = delete_raw_backup_with(&dir, &raw, |_| Err(denied()), |d| fs::remove_dir(d), |_, _| Err(denied())).unwrap_err();
+        assert!(err_apart.contains("No se ha borrado ningún archivo"), "{err_apart}");
+        assert!(err_apart.contains("en un próximo inicio, cuando sea posible") && !err_apart.contains(DELETE_HOLDING_PREFIX), "{err_apart}");
+        clean_delete_holdings(&dir).unwrap();
+
+        // 3. Fallo tras borrar parte de los archivos, devuelto a su sitio.
+        let raw = make_raw(&[(DB_FILE, b"base"), (SIDECARS[0], b"wal")]);
         let mut calls = 0usize;
         let err_partial = delete_raw_backup_with(&dir, &raw, |file| {
             calls += 1;
-            if calls == 1 { fs::remove_file(file) }
-            else { Err(io::Error::new(io::ErrorKind::PermissionDenied, "permiso denegado")) }
-        }).unwrap_err();
-        assert!(err_partial.contains("incompleto"), "{err_partial}");
-        assert!(raw.is_dir());
-        assert_eq!(fs::read_dir(&raw).unwrap().count(), 1);
+            if calls == 1 { fs::remove_file(file) } else { Err(denied()) }
+        }, |d| fs::remove_dir(d), |a, b| fs::rename(a, b)).unwrap_err();
+        assert!(err_partial.contains("incompleto") && !err_partial.contains("todos los archivos"), "{err_partial}");
+        assert!(raw.is_dir() && fs::read_dir(&raw).unwrap().count() == 1);
+        fs::remove_dir_all(&raw).unwrap();
+
+        // 4. B1: todos los archivos borrados y falla quitar la carpeta vacía (devuelta y apartada).
+        let raw = make_raw(&[(DB_FILE, b"base"), (SIDECARS[0], b"wal")]);
+        let err_empty_returned = delete_raw_backup_with(&dir, &raw, |f| fs::remove_file(f), |_| Err(denied()), |a, b| fs::rename(a, b)).unwrap_err();
+        assert!(err_empty_returned.contains("todos los archivos") && err_empty_returned.contains("carpeta vacía"), "{err_empty_returned}");
+        assert!(!err_empty_returned.contains("parte") && !err_empty_returned.contains("incompleto"), "{err_empty_returned}");
+        assert!(raw.is_dir() && fs::read_dir(&raw).unwrap().count() == 0);
+
+        // 5. Carpeta ya vacía y falla quitarla, devuelta a su sitio.
+        let err_already_empty = delete_raw_backup_with(&dir, &raw, |f| fs::remove_file(f), |_| Err(denied()), |a, b| fs::rename(a, b)).unwrap_err();
+        assert!(err_already_empty.contains("ya estaba vacía") && !err_already_empty.contains("parte"), "{err_already_empty}");
+        fs::remove_dir(&raw).unwrap();
+
+        // 6. B1 + M1: todos borrados, falla remove_dir y no se puede devolver.
+        let raw = make_raw(&[(DB_FILE, b"base"), (SIDECARS[0], b"wal")]);
+        let err_empty_apart = delete_raw_backup_with(&dir, &raw, |f| fs::remove_file(f), |_| Err(denied()), |_, _| Err(denied())).unwrap_err();
+        assert!(err_empty_apart.contains("todos los archivos") && err_empty_apart.contains("en un próximo inicio, cuando sea posible"), "{err_empty_apart}");
+        assert!(!err_empty_apart.contains("parte") && !err_empty_apart.contains(DELETE_HOLDING_PREFIX), "{err_empty_apart}");
+        clean_delete_holdings(&dir).unwrap();
+
+        // 7. Contenido inesperado y no se puede devolver -> NO promete borrado en un próximo inicio.
+        let raw = make_raw(&[(DB_FILE, b"base"), ("ajeno", b"dato")]);
+        let err_unexpected_apart = delete_raw_backup_with(&dir, &raw, |f| fs::remove_file(f), |d| fs::remove_dir(d), |_, _| Err(denied())).unwrap_err();
+        assert!(err_unexpected_apart.contains("inesperados") && err_unexpected_apart.contains("apartado en la carpeta del perfil"), "{err_unexpected_apart}");
+        assert!(!err_unexpected_apart.contains("próximo inicio") && !err_unexpected_apart.contains(DELETE_HOLDING_PREFIX), "{err_unexpected_apart}");
+
+        // 8. Sin base vigente y no se puede devolver -> usa la misma frase condicionada a cuando sea posible.
+        let raw = make_raw(&[(DB_FILE, b"base")]);
+        fs::remove_file(dir.join(DB_FILE)).unwrap();
+        let err_no_db_apart = delete_raw_backup_with(&dir, &raw, |_| Err(denied()), |d| fs::remove_dir(d), |_, _| Err(denied())).unwrap_err();
+        assert!(err_no_db_apart.contains("en un próximo inicio, cuando sea posible"), "{err_no_db_apart}");
+        assert!(!err_no_db_apart.contains(DELETE_HOLDING_PREFIX), "{err_no_db_apart}");
+
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -1265,6 +1340,19 @@ mod tests {
             assert!(res.status.success());
         }
 
+        // M3: directorio real de primer nivel con `respaldo` como enlace/junction hacia otro perfil.
+        let linked_respaldo_holder = dir.join(format!("{DELETE_HOLDING_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir(&linked_respaldo_holder).unwrap();
+        let linked_respaldo = linked_respaldo_holder.join("respaldo");
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(&outside, &linked_respaldo).unwrap();
+        #[cfg(windows)]
+        {
+            let res = crate::cli::command("cmd.exe")
+                .args(["/d", "/c", "mklink", "/J"]).arg(&linked_respaldo).arg(&outside).output().unwrap();
+            assert!(res.status.success());
+        }
+
         // Con un marcador activo no se toca ningún resto.
         let previous = preserve_previous(&dir).unwrap();
         mark_in_progress(&dir, &previous).unwrap();
@@ -1279,14 +1367,58 @@ mod tests {
         assert_eq!(fs::read(unexpected_inner.join("respaldo").join("ajeno")).unwrap(), b"conservar");
         assert!(unexpected_child.join("otro").is_dir());
         assert!(bad_name.is_dir());
+        assert!(linked_respaldo_holder.is_dir() && fs::symlink_metadata(&linked_respaldo).is_ok());
         assert_eq!(marca(&outside).as_deref(), Some("original"));
 
         #[cfg(unix)]
-        fs::remove_file(&link_orphan).unwrap();
+        {
+            fs::remove_file(&link_orphan).unwrap();
+            fs::remove_file(&linked_respaldo).unwrap();
+        }
         #[cfg(windows)]
-        fs::remove_dir(&link_orphan).unwrap();
+        {
+            fs::remove_dir(&link_orphan).unwrap();
+            fs::remove_dir(&linked_respaldo).unwrap();
+        }
         fs::remove_dir_all(dir).unwrap();
         fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[test]
+    fn clean_delete_holdings_waits_for_valid_live_db_and_runs_after_apply_pending() {
+        // M2: con base vigente dañada, los restos se conservan en sucesivas aperturas fallidas.
+        let dir = perfil();
+        let orphan = dir.join(format!("{DELETE_HOLDING_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(orphan.join("respaldo")).unwrap();
+        fs::write(orphan.join("respaldo").join(DB_FILE), b"base").unwrap();
+        fs::write(dir.join(DB_FILE), b"base corrupta").unwrap();
+        assert!(open_profile(&dir).is_err());
+        assert!(orphan.join("respaldo").join(DB_FILE).is_file());
+        assert!(open_profile(&dir).is_err());
+        assert!(orphan.join("respaldo").join(DB_FILE).is_file());
+        fs::remove_dir_all(dir).unwrap();
+
+        // M2 + M3: sin base vigente, ni clean_delete_holdings ni open_profile eliminan los restos.
+        let dir = perfil();
+        let orphan = dir.join(format!("{DELETE_HOLDING_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(orphan.join("respaldo")).unwrap();
+        fs::write(orphan.join("respaldo").join(DB_FILE), b"base").unwrap();
+        fs::remove_file(dir.join(DB_FILE)).unwrap();
+        clean_delete_holdings(&dir).unwrap();
+        assert!(orphan.join("respaldo").join(DB_FILE).is_file());
+        drop(open_profile(&dir).unwrap());
+        assert!(orphan.join("respaldo").join(DB_FILE).is_file());
+        fs::remove_dir_all(dir).unwrap();
+
+        // M3: tras aplicar una restauración pendiente con éxito (apply_pending), se limpian los restos verificados.
+        let dir = perfil();
+        schedule_in(&dir, &dir.join(DB_FILE)).unwrap();
+        let orphan = dir.join(format!("{DELETE_HOLDING_PREFIX}{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(orphan.join("respaldo")).unwrap();
+        fs::write(orphan.join("respaldo").join(DB_FILE), b"base").unwrap();
+        drop(open_profile(&dir).unwrap());
+        assert!(!orphan.exists());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
@@ -1718,8 +1850,9 @@ mod tests {
 
     #[test]
     fn cuts_during_override_substitution_never_open_half_restored_database() {
-        // Simula cortes en cada paso de la sustitución con marcador sin resolver (válido e inválido),
-        // verificando 1.er y 2.º arranque tras cada corte.
+        // Comprueba cómo responde `open_profile` (en 1.er y 2.º arranque) a cada estado
+        // intermedio en disco del orden de limpieza con `restore-override` (válido e inválido).
+        // Que `apply_pending` conserve el marcador sin resolver hasta abrir B se prueba en los tests de B2.
         for valid_marker in [false, true] {
             for cut in 0..=4 {
                 let dir = perfil();
@@ -1794,6 +1927,112 @@ mod tests {
                 }
                 fs::remove_dir_all(dir).unwrap();
             }
+        }
+    }
+
+    #[test]
+    fn failed_override_cleanup_after_confirmation_keeps_new_copy_and_orphan_is_harmless() {
+        // Multiplataforma: un directorio en lugar de `restore-override` hace fallar `remove_file`
+        // justo después de retirar `pending` y el marcador (B3).
+        let dir = perfil();
+        create_in(&dir).unwrap();
+        let copy_b = dir.join(&list_in(&dir).unwrap()[0].file);
+        db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "copia A").unwrap();
+        create_in(&dir).unwrap();
+        let copy_a = dir.join(&list_in(&dir).unwrap().into_iter().find(|b| {
+            let conn = read_source(&dir.join(&b.file)).unwrap();
+            db::get_setting(&conn, "marca").unwrap().as_deref() == Some("copia A")
+        }).unwrap().file);
+        fs::write(dir.join(IN_PROGRESS), b"").unwrap();
+        for name in SIDECARS { remove_if_present(&dir.join(name)).unwrap(); }
+        fs::copy(&copy_a, dir.join(DB_FILE)).unwrap();
+
+        schedule_in(&dir, &copy_b).unwrap();
+        let flag = dir.join(RESTORE_OVERRIDE);
+        fs::remove_file(&flag).unwrap();
+        fs::create_dir(&flag).unwrap();
+
+        // 1.er arranque: B queda confirmada y abre pese al fallo al retirar `restore-override`.
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("original"));
+        assert!(!dir.join(PENDING).exists());
+        assert!(!dir.join(IN_PROGRESS).exists());
+        assert!(status_in(&dir).unwrap().error.is_none());
+
+        // 2.º arranque con `restore-override` huérfano: sigue abriendo B sin falso error.
+        fs::remove_dir(&flag).unwrap();
+        fs::write(&flag, b"").unwrap();
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("original"));
+        assert!(status_in(&dir).unwrap().error.is_none());
+        assert!(!should_restore(&dir).unwrap());
+
+        // Una restauración posterior retira el `restore-override` huérfano y se aplica con normalidad.
+        db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "despues de B").unwrap();
+        schedule_in(&dir, &copy_a).unwrap();
+        assert!(!flag.exists(), "programar una copia posterior debe retirar el restore-override huérfano");
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("copia A"));
+        assert!(status_in(&dir).unwrap().error.is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_override_after_confirmation_opens_new_copy_across_startups() {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Reproducción real en Windows de B3: `restore-override` retenido con share_mode(3)
+        // tanto con marcador vacío como con marcador válido cuyo respaldo está bloqueado.
+        for valid_marker in [false, true] {
+            let dir = perfil();
+            create_in(&dir).unwrap();
+            let copy_b = dir.join(&list_in(&dir).unwrap()[0].file);
+            db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "copia A").unwrap();
+            create_in(&dir).unwrap();
+            let copy_a = dir.join(&list_in(&dir).unwrap().into_iter().find(|b| {
+                let conn = read_source(&dir.join(&b.file)).unwrap();
+                db::get_setting(&conn, "marca").unwrap().as_deref() == Some("copia A")
+            }).unwrap().file);
+            db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "trabajo anterior").unwrap();
+            let previous = preserve_previous(&dir).unwrap();
+            let Previous::Snapshot(ref prev_path) = previous else { panic!("falta la instantánea") };
+            if valid_marker {
+                mark_in_progress(&dir, &previous).unwrap();
+            } else {
+                fs::write(dir.join(IN_PROGRESS), b"").unwrap();
+            }
+            for name in SIDECARS { remove_if_present(&dir.join(name)).unwrap(); }
+            fs::copy(&copy_a, dir.join(DB_FILE)).unwrap();
+
+            let _backup_lock = if valid_marker {
+                Some(fs::OpenOptions::new().read(true).share_mode(0).open(prev_path).unwrap())
+            } else {
+                None
+            };
+            schedule_in(&dir, &copy_b).unwrap();
+            let override_lock = fs::OpenOptions::new().read(true).share_mode(3).open(dir.join(RESTORE_OVERRIDE)).unwrap();
+
+            // 1.er arranque: B abre bien aunque el borrado de `restore-override` falle por bloqueo.
+            drop(open_profile(&dir).unwrap());
+            assert_eq!(marca(&dir).as_deref(), Some("original"), "valid={valid_marker}: 1.er arranque debe abrir B");
+            assert!(dir.join(RESTORE_OVERRIDE).exists());
+            assert!(!dir.join(IN_PROGRESS).exists());
+            assert!(!dir.join(PENDING).exists());
+            assert!(status_in(&dir).unwrap().error.is_none());
+            drop(override_lock);
+            drop(_backup_lock);
+
+            // 2.º arranque: sigue abriendo B sin aviso falso, con `restore-override` aún huérfano.
+            drop(open_profile(&dir).unwrap());
+            assert_eq!(marca(&dir).as_deref(), Some("original"), "valid={valid_marker}: 2.º arranque debe abrir B");
+            assert!(status_in(&dir).unwrap().error.is_none());
+
+            // Una restauración posterior retira el `restore-override` huérfano sin interferencias.
+            schedule_in(&dir, &copy_a).unwrap();
+            assert!(!dir.join(RESTORE_OVERRIDE).exists());
+            drop(open_profile(&dir).unwrap());
+            assert_eq!(marca(&dir).as_deref(), Some("copia A"), "valid={valid_marker}: restauración posterior");
+            fs::remove_dir_all(dir).unwrap();
         }
     }
 
