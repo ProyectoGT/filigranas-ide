@@ -591,13 +591,21 @@ console.error = (...args: unknown[]) => {
   consolaError(...args);
 };
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(pred: () => boolean, label: string, timeoutMs = 6000) {
-  const t0 = performance.now();
-  while (performance.now() - t0 < timeoutMs) {
+async function waitUntil(pred: () => boolean, label: string, timeoutMs = 6000, diag?: () => string) {
+  const t0 = Date.now();
+  let polls = 0;
+  let maxTickMs = 0;
+  while (Date.now() - t0 < timeoutMs) {
+    polls++;
     if (pred()) return;
+    const tickStart = Date.now();
     await wait(20);
+    const tickMs = Date.now() - tickStart;
+    if (tickMs > maxTickMs) maxTickMs = tickMs;
   }
-  throw new Error('Timeout esperando: ' + label);
+  if (pred()) return;
+  const extra = diag ? ' ' + diag() : '';
+  throw new Error('Timeout esperando: ' + label + ' (elapsed=' + (Date.now() - t0) + 'ms polls=' + polls + ' maxTick=' + maxTickMs + 'ms' + extra + ')');
 }
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error('ASSERT: ' + msg);
@@ -680,7 +688,10 @@ function fondoEfectivo(el: HTMLElement): string {
     assert(!(testid('ci-retry-btn') as HTMLButtonElement).disabled, 'Reintentar disponible');
     reportPhase('a_error_ok');
     testid('ci-retry-btn')!.click();
-    await waitUntil(() => panel().getAttribute('data-ci-state') === 'ready' && !!testid('ci-sha'), 'listado y detalle tras Reintentar');
+    await waitUntil(() => panel().getAttribute('data-ci-state') === 'ready' && !!testid('ci-sha'), 'listado y detalle tras Reintentar', 6000, () => {
+      const ciState = panel().getAttribute('data-ci-state');
+      return 'data-ci-state=' + ciState + ' ci-sha=' + !!testid('ci-sha') + ' ci-error=' + !!testid('ci-error');
+    });
     assert(!testid('ci-error'), 'el error desaparece tras recuperar');
 
     // === (b) Detalle por SHA, aviso de desfase local y filtros de checks ===
