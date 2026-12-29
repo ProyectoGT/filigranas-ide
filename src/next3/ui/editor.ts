@@ -15,6 +15,8 @@ const disk = new Map<string, string>();
 const observed = new Map<string, string>();
 /** Contenido vivo de cada archivo editado (el modelo de Monaco o el textarea). */
 const live = new Map<string, string>();
+/** Número de escrituras en vuelo por ruta. Mientras sea > 0, no se da por limpio el buffer contra la base antigua. */
+const saving = new Map<string, number>();
 
 let persistTimer: ReturnType<typeof setTimeout> | undefined;
 /** Conserva en local los borradores sin guardar (recuperación tras cerrar o recargar). */
@@ -35,48 +37,124 @@ export type Opened = { content: string; recovered: null | { conflict: boolean } 
 export function open(path: string, diskNow: string): Opened {
   observed.set(path, diskNow);
   const liveNow = live.get(path);
-  if (liveNow !== undefined && liveNow !== disk.get(path)) {
-    // Buffer sucio: la base no se mueve. Si el disco cambió fuera, se avisa como conflicto.
-    if (liveNow === diskNow) { disk.set(path, diskNow); track(path); return { content: liveNow, recovered: null }; }
+  if (liveNow !== undefined && (saving.has(path) || liveNow !== disk.get(path))) {
+    // Buffer sucio o escritura en vuelo: la base no se mueve. Si el disco cambió fuera, se avisa como conflicto.
+    if (!saving.has(path) && liveNow === diskNow) { disk.set(path, diskNow); markModelSaved(path, diskNow); track(path); return { content: liveNow, recovered: null }; }
     return { content: liveNow, recovered: diskNow !== disk.get(path) ? { conflict: true } : null };
   }
   const r = recovery(storedDraft(store, path), diskNow);
   if (!r) { disk.set(path, diskNow); live.set(path, diskNow); markClean(path); return { content: diskNow, recovered: null }; }
   disk.set(path, r.base);
   live.set(path, r.content);
+  const entry = models.get(path);
+  if (entry) entry.cleanValue = null;
   track(path);
   return { content: r.content, recovered: { conflict: r.conflict } };
 }
 
 function track(path: string) {
-  if ((live.get(path) ?? '') === (disk.get(path) ?? '')) { markClean(path); dropDrafts(store, [path]); return; }
-  markDirty({ path, session: null, content: () => live.get(path) ?? '', disk: () => disk.get(path) ?? '', saved: c => disk.set(path, c) });
+  if (!saving.has(path) && (live.get(path) ?? '') === (disk.get(path) ?? '')) { markClean(path); dropDrafts(store, [path]); return; }
+  markDirty({
+    path,
+    session: null,
+    content: () => live.get(path) ?? '',
+    disk: () => disk.get(path) ?? '',
+    saved: c => {
+      const prev = disk.get(path);
+      disk.set(path, c);
+      if (observed.get(path) === prev) observed.set(path, c);
+      markModelSaved(path, c);
+      if (dirty(path)) track(path);
+    },
+  });
   schedulePersist();
 }
 
 export const content = (path: string) => live.get(path) ?? disk.get(path) ?? '';
-export const dirty = (path: string) => content(path) !== (disk.get(path) ?? '');
+export const dirty = (path: string) => saving.has(path) || content(path) !== (disk.get(path) ?? '');
 export const baseOf = (path: string) => disk.get(path) ?? '';
 
 export function edited(path: string, text: string) { live.set(path, text); track(path); }
 
+const managed = (path: string) => live.has(path) || disk.has(path);
+
+/** Marca una escritura en vuelo para `path`. La función devuelta la cierra pasando el texto
+ * escrito si tuvo éxito, o `null` si falló. Si el editor no gestiona `path`, no altera
+ * pendientes ni borradores ajenos (decide `saveAll`). */
+export function beginSave(path: string): (wrote?: string | null) => void {
+  if (!managed(path)) return () => {};
+  const base = disk.get(path);
+  const obs = observed.get(path);
+  saving.set(path, (saving.get(path) ?? 0) + 1);
+  let done = false;
+  return (wrote = null) => {
+    if (done) return;
+    done = true;
+    const left = (saving.get(path) ?? 1) - 1;
+    if (left > 0) saving.set(path, left);
+    else saving.delete(path);
+    if (!managed(path)) return;
+    if (wrote !== null && disk.get(path) === base && wrote !== (live.get(path) ?? '')) {
+      // La escritura terminó en disco sin pasar por `saved` (p. ej. tras cambiar de archivo) y nadie
+      // movió la base entretanto: actualiza la base si el editor difiere, conservando lo tecleado o deshecho.
+      // `observed` solo se mueve si no hubo una lectura posterior del disco (p. ej. cambio externo).
+      disk.set(path, wrote);
+      if (observed.get(path) === obs) observed.set(path, wrote);
+      markModelSaved(path, wrote);
+    }
+    if (left <= 0) {
+      if (wrote !== null || (live.get(path) ?? '') === (disk.get(path) ?? '')) track(path);
+      for (const w of [...watchers]) w(path);
+    }
+  };
+}
+
 /** Tras guardar en disco: la base pasa a ser lo guardado. El borrador solo se retira si el
- * buffer no siguió editándose mientras el guardado estaba en vuelo; lo tecleado durante la
- * espera queda sucio sobre la base nueva, como hace `saveAll` al cerrar. */
+ * buffer no siguió editándose mientras el guardado estaba en vuelo; lo tecleado o deshecho
+ * durante la espera queda sucio y pendiente sobre la base nueva, como hace `saveAll` al cerrar. */
 export function saved(path: string, text: string) {
   disk.set(path, text); observed.set(path, text);
+  markModelSaved(path, text);
   const liveNow = live.get(path);
-  if (liveNow === undefined || liveNow === text) { markClean(path); dropDrafts(store, [path]); return; }
-  schedulePersist();
+  if (!saving.has(path) && (liveNow === undefined || liveNow === text)) { markClean(path); dropDrafts(store, [path]); return; }
+  track(path);
 }
 
 /** Descarta el borrador y vuelve al contenido del disco. */
 export function discard(path: string) {
   const d = observed.get(path) ?? disk.get(path) ?? '';
-  disk.set(path, d); live.set(path, d); markClean(path); dropDrafts(store, [path]); models.get(path)?.setValue(d);
+  disk.set(path, d); live.set(path, d); markClean(path); dropDrafts(store, [path]);
+  const entry = models.get(path);
+  if (entry && !entry.model.isDisposed()) syncModel(entry, d, true);
 }
 
-const models = new Map<string, import('monaco-editor').editor.ITextModel>();
+type ModelEntry = {
+  model: import('monaco-editor').editor.ITextModel;
+  /** Último texto lógico sincronizado con el modelo (el cargado o el resultante de una edición). */
+  synced: string;
+  /** Valor de Monaco (con BOM) para el estado limpio de disco; `null` si el modelo partió sucio. */
+  cleanValue: string | null;
+};
+
+const models = new Map<string, ModelEntry>();
+let syncing = false;
+const modelValue = (x: import('monaco-editor').editor.ITextModel) => x.getValue(undefined, true);
+
+function syncModel(entry: ModelEntry, text: string, clean: boolean) {
+  syncing = true;
+  try { entry.model.setValue(text); } finally { syncing = false; }
+  entry.synced = text;
+  entry.cleanValue = clean ? modelValue(entry.model) : null;
+}
+
+function markModelSaved(path: string, text: string) {
+  const entry = models.get(path);
+  if (!entry || entry.model.isDisposed()) return;
+  const liveNow = live.get(path);
+  const clean = liveNow === undefined || liveNow === text;
+  entry.cleanValue = clean ? modelValue(entry.model) : null;
+  if (clean) entry.synced = text;
+}
 /** Avisos de cambio de los montajes vivos. Los modelos sobreviven a los montajes (conservan deshacer),
  * así que su listener no puede quedar atado al `onChange` del montaje que los creó. */
 const watchers = new Set<(path: string) => void>();
@@ -110,13 +188,25 @@ export function mount(el: HTMLElement): Handle {
   watchers.add(watcher);
 
   const model = (m: M, path: string) => {
-    let x = models.get(path);
-    if (!x || x.isDisposed()) {
-      x = m.monaco.editor.createModel(content(path), m.languageFor(path));
-      x.onDidChangeContent(() => { edited(path, x!.getValue()); for (const w of [...watchers]) w(path); });
-      models.set(path, x);
-    } else if (x.getValue() !== content(path)) x.setValue(content(path));
-    return x;
+    const text = content(path);
+    let entry = models.get(path);
+    if (!entry || entry.model.isDisposed()) {
+      const x = m.monaco.editor.createModel(text, m.languageFor(path));
+      const current: ModelEntry = { model: x, synced: text, cleanValue: dirty(path) ? null : modelValue(x) };
+      x.onDidChangeContent(() => {
+        if (syncing) return;
+        const value = modelValue(x);
+        const next = current.cleanValue !== null && value === current.cleanValue ? baseOf(path) : value;
+        current.synced = next;
+        edited(path, next);
+        for (const w of [...watchers]) w(path);
+      });
+      models.set(path, current);
+      entry = current;
+    } else if (entry.synced !== text) {
+      syncModel(entry, text, !dirty(path));
+    }
+    return entry.model;
   };
   const render = () => {
     if (gone || !mod || !host || !cur) return;
