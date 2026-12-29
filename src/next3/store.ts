@@ -3,7 +3,7 @@ import { batch, createEffect, createMemo, createRoot, createSignal } from 'solid
 import { createStore, produce, reconcile } from 'solid-js/store';
 import type { FiligranasBackend, World } from './data/backend';
 import { crearLienzo } from './data/lienzo.ts';
-import { conAceptada, conOmitted, parseOmitted, recolocarNota, sinNota } from './data/pure.ts';
+import { conAceptada, conOmitted, parDeLienzo, parseOmitted, recolocarNota, sinNota } from './data/pure.ts';
 import type { Message, Note, Part, Session, ThemeId, Toast, ToolId } from './types';
 
 const pref = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem('fn3.' + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -186,6 +186,17 @@ export function createApp(api: FiligranasBackend) {
             setLienzoLeido(e.projectId);
           });
         }
+        else if (e.type === 'aristasHuerfanas') {
+          const drop = new Set(e.pares);
+          const limpiar = (cv: World['canvas'][string]) => {
+            const byId = new Map(cv.cards.map(c => [c.id, c]));
+            return { ...cv, edges: cv.edges.filter(ed => { const par = parDeLienzo(ed, byId); return par === null || !drop.has(par); }) };
+          };
+          batch(() => {
+            lienzo.limpiar(e.projectId, limpiar);
+            if (w.canvas?.[e.projectId]) setW('canvas', e.projectId, 'edges', limpiar(w.canvas[e.projectId]).edges);
+          });
+        }
         else if (e.type === 'thread') {
           const s = w.sessions.find(x => x.id === e.id)!;
           setMsgs(e.id, l => [...(l ?? []), { id: crypto.randomUUID(), sessionId: e.id, role: 'agent', author: s.agent, at: Date.now(), text: e.text }]);
@@ -312,7 +323,7 @@ export function createApp(api: FiligranasBackend) {
 
     return { w, setW, ready, msgs, streams, drafts, setDraft, ui, projectId, project, tool, sessionId, session, parent, children, messages, attention, now,
       home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
-      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, abrirNotaEnBrain, lienzoListo, recuerdoDe: (pid: string, noteId: string) => resueltas.get(pid)?.get(noteId) ?? undefined, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
+      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, abrirNotaEnBrain, lienzoListo, enBrain: lienzo.enBrain, recuerdoDe: (pid: string, noteId: string) => resueltas.get(pid)?.get(noteId) ?? undefined, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
   });
 }
 export type App = ReturnType<typeof createApp>;

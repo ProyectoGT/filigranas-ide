@@ -38,11 +38,17 @@ export function createBrainContextTracker(initialProjectId = ''): BrainContextTr
   };
 }
 
+/** Tope de `brain_inferences` en `src-tauri/src/brain.rs` (`LIMIT 61`). Con 61 resultados la lista puede estar truncada. */
+export const BRAIN_INFERENCES_LIMIT = 61;
+
+/** Error inequívoco de `src-tauri/src/brain.rs` (`inference_draft`) cuando una propuesta ya no existe en el proyecto. */
+export const INFERENCIA_NO_DISPONIBLE = 'la inferencia ya no está disponible en este proyecto';
+
 /**
  * Indica si una tarjeta corresponde a una propuesta pendiente que exige confirmación del núcleo en modo real.
- * Cuando `inferencesLoaded` es true, la lista completa de inferencias pendientes del proyecto se ha leído con éxito:
- * una tarjeta `inf-*` ausente de ella (`noteStatus === undefined`) es una tarjeta antigua/huérfana del lienzo.
- * Si las inferencias están cargando o fallaron (`inferencesLoaded === false`), ante la duda se trata como propuesta
+ * Cuando `inferencesLoaded` es true, la lista completa (no truncada) de inferencias pendientes del proyecto se ha leído
+ * con éxito: una tarjeta `inf-*` ausente de ella (`noteStatus === undefined`) es una tarjeta antigua/huérfana del lienzo.
+ * Si las inferencias están cargando, fallaron o alcanzaron el límite (`LIMIT 61`), ante la duda se trata como propuesta
  * para no descartar ni ocultar una propuesta viva en silencio.
  */
 export function isProposalCard(

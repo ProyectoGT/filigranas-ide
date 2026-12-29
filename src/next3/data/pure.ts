@@ -46,12 +46,26 @@ export function sessionNumber(sid: string): number | null {
 type Edge = { from: string; to: string; label?: string; proposed?: boolean };
 type Link = { id: number | null; from: number; to: number };
 
+/** Comprueba si una tarjeta apunta a un recuerdo numérico de Brain (no nota propia `c<timestamp>` ni `inf-*`). */
+export const esTarjetaRecuerdo = (c: { noteId?: string }) =>
+  typeof c.noteId === 'string' && /^(0|[1-9]\d*)$/.test(c.noteId);
+
 /** Par `desde>hasta` de una arista confirmada entre dos recuerdos, o null si no es una relación de Brain. */
 export function parDe(e: Edge): string | null {
   const f = noteOf(e.from), t = noteOf(e.to);
   return e.proposed || f === null || t === null || f === t ? null : `${f}>${t}`;
 }
+/** Par `desde>hasta` descartando aristas cuyos extremos presentes en el lienzo no son recuerdos (p. ej. nota propia `c<timestamp>`). */
+export function parDeLienzo(e: Edge, byId: ReadonlyMap<string, { noteId?: string }>): string | null {
+  const f = byId.get(e.from), t = byId.get(e.to);
+  if ((f && !esTarjetaRecuerdo(f)) || (t && !esTarjetaRecuerdo(t))) return null;
+  return parDe(e);
+}
 export const paresConfirmados = (edges: readonly Edge[]) => new Set(edges.map(parDe).filter((k): k is string => k !== null));
+export const paresConfirmadosDe = (cv: Pick<Tarjetas, 'cards' | 'edges'>) => {
+  const byId = new Map(cv.cards.map(c => [c.id, c]));
+  return new Set(cv.edges.map(e => parDeLienzo(e, byId)).filter((k): k is string => k !== null));
+};
 /** Por cada par que el lienzo da por existente, los ID de Brain que mostraba; `null` si se intentó crear y no se confirmó. */
 export type Relaciones = Map<string, number[] | null>;
 type Tarjetas = { cards: { id: string; noteId?: string; proposed?: boolean }[]; edges: Edge[]; omitted?: string[] };
@@ -76,17 +90,28 @@ export function conOmitted<C extends object>(cv: C, omitted: readonly string[]):
 
 /**
  * Retira una tarjeta del lienzo sin archivar el recuerdo ni borrar relaciones de Brain.
- * Solo añade `noteId` a `omitted` si es un recuerdo (no `inf-*`) y no queda ninguna otra tarjeta suya.
- * Conserva las aristas confirmadas entre recuerdos (`parDe(e) !== null`) para no desvincularlas en el núcleo
- * y que vuelvan a mostrarse si se reañade la tarjeta.
+ * Solo añade `noteId` a `omitted` si es un recuerdo numérico y no queda ninguna otra tarjeta suya.
+ * Conserva una arista tocada solo si une dos recuerdos reales y consta ya en Brain (`enBrain`),
+ * para no desvincular relaciones existentes ni arrastrar aristas pendientes o de notas propias `c<timestamp>`.
  */
-export function quitarTarjeta<C extends Tarjetas>(cv: C, cardId: string): C {
+export function quitarTarjeta<C extends Tarjetas>(
+  cv: C,
+  cardId: string,
+  enBrain: (par: string) => boolean = () => false,
+): C {
   const target = cv.cards.find(c => c.id === cardId);
   if (!target) return cv;
+  const targetIsMemory = esTarjetaRecuerdo(target);
+  const byId = new Map(cv.cards.map(c => [c.id, c]));
   const cards = cv.cards.filter(c => c.id !== cardId);
-  const edges = cv.edges.filter(e => (e.from !== cardId && e.to !== cardId) || parDe(e) !== null);
+  const edges = cv.edges.filter(e => {
+    if (e.from !== cardId && e.to !== cardId) return true;
+    if (!targetIsMemory) return false;
+    const par = parDeLienzo(e, byId);
+    return par !== null && enBrain(par);
+  });
   const omitted = parseOmitted(cv.omitted);
-  if (target.noteId && !target.noteId.startsWith('inf-') && !cards.some(c => c.noteId === target.noteId)) {
+  if (targetIsMemory && target.noteId && !cards.some(c => c.noteId === target.noteId)) {
     omitted.push(target.noteId);
   }
   return conOmitted({ ...cv, cards, edges }, omitted);

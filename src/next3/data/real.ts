@@ -59,7 +59,10 @@ function resetExt(project: string) {
 let freshCanvas = "";
 import { aceptarTarea, reintentarTarea, motivoAceptar, motivoReintentar, type AccionesDeps } from './taskActions';
 const layoutFailed = new Set<string>();
-import { conOmitted, noteOf, paresConfirmados, parseLayout, parseOmitted, type Relaciones } from './pure';
+import { conOmitted, parDeLienzo, paresConfirmadosDe, parseLayout, parseOmitted, type Relaciones } from './pure';
+import { BRAIN_INFERENCES_LIMIT } from '../../brainCanvasModel';
+/** Error inequívoco de `src-tauri/src/brain_links.rs` (`save`) cuando uno de los recuerdos no existe en el proyecto. */
+const RECUERDOS_NO_DISPONIBLES = 'los dos recuerdos deben estar disponibles en este proyecto';
 import { estadoDe, triageVersion, triar } from './triage';
 import { crearPublicacion, estadoPr, lecturaPulls, type EstadoPublicacion } from './entrega';
 import { contarCambios } from './larryResumen';
@@ -114,7 +117,8 @@ function buildWorld(): World {
   const placed = new Set(kept.map(c => c.noteId).filter(Boolean));
   const fresh = notes.filter(n => !placed.has(n.id) && !omittedSet.has(n.id)).map((n, i) => { const k = kept.length + i; return { id: 'c' + n.id, noteId: n.id, x: 40 + (k % cols) * 300, y: 40 + Math.floor(k / cols) * 200, w: 260, proposed: n.status === 'proposal' }; });
   const linkEdges = (ext.project === ap ? ext.links : []).map(l => ({ from: 'c' + l.from, to: 'c' + l.to, label: l.kind }));
-  const ownEdges = ((lay?.edges ?? []) as any[]).filter(e => noteOf(e.from) === null || noteOf(e.to) === null || e.proposed);
+  const keptById = new Map(kept.map(c => [c.id, c]));
+  const ownEdges = ((lay?.edges ?? []) as any[]).filter(e => parDeLienzo(e, keptById) === null);
   const canvas: World['canvas'] = { [ap]: conOmitted({ groups: lay?.groups ?? [], edges: [...ownEdges, ...linkEdges], cards: [...kept, ...fresh] }, omitted) } as any;
   const t0 = Math.min(...appState.tasks.map(t => t.createdAt), now);
   const toMin = (ms: number) => Math.round((ms - now) / 6e4);
@@ -142,8 +146,9 @@ function buildWorld(): World {
     cpu: [], mem: 0, memMax: 0, ports: c.ports ?? [], uptime: c.health ?? c.state })) : [];
   const own = ext.project === ap;
   const coreOwn = appState.contextLoad.project === ap;
+  const inferencesTruncated = Boolean(appState.contextLoad.inferencesTruncated) || appState.brainInferences.length >= BRAIN_INFERENCES_LIMIT;
   const sync = { project: ap, core: coreOwn ? (appState.contextLoad.loading ? 'cargando' : appState.contextLoad.failed.length ? 'error' : 'ok') : 'cargando',
-    inferences: !coreOwn || appState.contextLoad.loading ? 'cargando' : appState.contextLoad.failed.includes('inferences') ? 'error' : 'ok',
+    inferences: !coreOwn || appState.contextLoad.loading ? 'cargando' : appState.contextLoad.failed.includes('inferences') ? 'error' : inferencesTruncated ? 'parcial' : 'ok',
     docker: own ? ext.estado.docker : 'cargando', pulls: own ? ext.estado.pulls : 'cargando', branches: own ? ext.estado.branches : 'cargando', dockerStatus: own && dv ? dv.status : null, dockerMessage: own && dv ? dv.message : null, pullsMessage: own ? ext.pullsMsg : null, branchesMessage: own ? ext.branchesMsg : null,
     lienzo: !own ? 'cargando' : ext.layoutOk ? 'ok' : ext.layoutError ? 'error' : 'cargando', lienzoMessage: own ? ext.layoutError : null } as NonNullable<World['sync']>;
   const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision != null && d.revision > 0 ? ['r' + d.revision] : [], updated: now, by: '', url: d.url }));
@@ -208,7 +213,7 @@ export class RealBackend implements FiligranasBackend {
     startQuota();
     createRoot(() => {
       createEffect(on(() => [appState.projects, appState.activeProject, appState.sessions, appState.permissionsBySession, appState.sendErrBySession,
-        appState.streamingBySession, appState.modelBySession, appState.recentSessions, appState.queuedBySession, appState.brainEntries, appState.brainInferences, appState.contextLoad.project, appState.contextLoad.loading, appState.contextLoad.failed.includes('inferences'), appState.tasks, appState.jevDecisions, appState.studioScreens, appState.dockerContainers, appState.workspaceFiles, appState.openFile, appState.localServices, appState.activeDiffTexts, appState.activeDiffFile, appState.larryPlan, JSON.stringify(appState.gitStatus), appState.gitStatus?.branch,
+        appState.streamingBySession, appState.modelBySession, appState.recentSessions, appState.queuedBySession, appState.brainEntries, appState.brainInferences, appState.contextLoad.project, appState.contextLoad.loading, appState.contextLoad.inferencesTruncated, appState.contextLoad.failed.includes('inferences'), appState.tasks, appState.jevDecisions, appState.studioScreens, appState.dockerContainers, appState.workspaceFiles, appState.openFile, appState.localServices, appState.activeDiffTexts, appState.activeDiffFile, appState.larryPlan, JSON.stringify(appState.gitStatus), appState.gitStatus?.branch,
         JSON.stringify(Object.values(appState.sessions).map(s => [s.id, s.status, s.paused, s.title, s.branch, s.integrated,
           // Leer cada clave: el objeto del store no cambia de referencia cuando cambia una sesión.
           appState.permissionsBySession[s.id]?.length, !!appState.streamingBySession[s.id], appState.sendErrBySession[s.id], appState.modelBySession[s.id], appState.queuedBySession[s.id]?.length])), triageVersion(), appState.chatLayout.active], () => this.emit({ type: 'world', world: buildWorld(), active: appState.activeProject ?? '' }), { defer: true }));
@@ -321,7 +326,8 @@ export class RealBackend implements FiligranasBackend {
     if (ext.project === pid) { ext.layout = cv; ext.layoutOk = true; }
     // Relaciones entre notas confirmadas: las que el usuario dibuja se crean en Brain; las que quita, se borran.
     // Solo se tocan esas, y siempre contra lo que hay ahora en Brain: las que no se llegaron a mostrar no se borran.
-    const quiere = paresConfirmados(cv.edges);
+    const cardsById = new Map(cv.cards.map(c => [c.id, c]));
+    const quiere = paresConfirmadosDe(cv);
     const crear = [...quiere].filter(k => !relaciones.get(k)), quitar = [...relaciones.keys()].filter(k => !quiere.has(k));
     if (!crear.length && !quitar.length) return ok;
     let links: BrainLink[];
@@ -329,11 +335,23 @@ export class RealBackend implements FiligranasBackend {
     const de = (k: string) => links.filter(l => `${l.from}>${l.to}` === k);
     // Las del lienzo son siempre «relacionado»; otra relación del mismo par no es suya.
     const propias = (k: string) => de(k).flatMap(l => (l.kind === 'relacionado' && l.id !== null ? [l.id] : []));
+    const huerfanas = new Set<string>();
     for (const k of crear) {
       if (de(k).length) { relaciones.set(k, propias(k)); continue; }
       const [from, to] = k.split('>').map(Number), l: BrainLink = { id: null, from, to, kind: 'relacionado', note: '' };
       relaciones.set(k, null); // Un fallo no demuestra que no se creara: si luego se quita, hay que comprobarlo.
-      try { const id = await ipcBrain.link(pid, l, true); relaciones.set(k, [id]); links = [...links, { ...l, id }]; } catch (e) { fallo(String(e)); }
+      try { const id = await ipcBrain.link(pid, l, true); relaciones.set(k, [id]); links = [...links, { ...l, id }]; }
+      catch (e) {
+        const msg = String(e);
+        // Arista huérfana invisible (p. ej. nota propia `c<timestamp>` quitada en un lienzo previo):
+        // al menos un extremo no existe en `cv.cards` y el núcleo confirma que los recuerdos no existen.
+        if ((!cardsById.has('c' + from) || !cardsById.has('c' + to)) && msg.includes(RECUERDOS_NO_DISPONIBLES)) {
+          relaciones.delete(k);
+          huerfanas.add(k);
+        } else {
+          fallo(msg);
+        }
+      }
     }
     for (const k of quitar) {
       // Solo las que el lienzo mostraba: una relación nueva del mismo par se conserva.
@@ -343,6 +361,16 @@ export class RealBackend implements FiligranasBackend {
         try { await ipcBrain.unlink(pid, id); links = links.filter(l => l.id !== id); } catch (e) { hecho = false; fallo(String(e)); }
       }
       if (hecho) relaciones.delete(k);
+    }
+    if (huerfanas.size) {
+      const limpio = { ...cv, edges: cv.edges.filter(e => { const par = parDeLienzo(e, cardsById); return par === null || !huerfanas.has(par); }) };
+      try {
+        await ipcBrain.saveCanvas(pid, JSON.stringify(limpio));
+        if (ext.project === pid) ext.layout = limpio;
+        this.emit({ type: 'aristasHuerfanas', projectId: pid, pares: [...huerfanas] });
+      } catch (e) {
+        fallo(`No se pudo guardar el lienzo: ${e}`);
+      }
     }
     if (ext.project === pid) ext.links = links;
     return ok;

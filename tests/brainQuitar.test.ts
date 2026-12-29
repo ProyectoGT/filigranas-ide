@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { isProposalCard } from '../src/brainCanvasModel.ts';
-import { conOmitted, parseOmitted, quitarTarjeta, recolocarNota } from '../src/next3/data/pure.ts';
+import { conOmitted, esTarjetaRecuerdo, parDeLienzo, paresConfirmadosDe, parseOmitted, quitarTarjeta, recolocarNota } from '../src/next3/data/pure.ts';
 
 test('parseOmitted y conOmitted: lectura tolerante, sin duplicados y ausencia cuando está vacío', () => {
   assert.deepEqual(parseOmitted(undefined), []);
@@ -19,39 +19,54 @@ test('parseOmitted y conOmitted: lectura tolerante, sin duplicados y ausencia cu
   assert.deepEqual(con.omitted, ['10', '20']);
 });
 
-test('quitarTarjeta y recolocarNota: duplicados, relaciones confirmadas y reañadido', () => {
+test('quitarTarjeta, parDeLienzo y recolocarNota: duplicados, notas propias c<timestamp>, relaciones enBrain y reañadido', () => {
   const base = {
     cards: [
       { id: 'c10-a', noteId: '10', x: 0, y: 0, w: 260 },
       { id: 'c10', noteId: '10', x: 100, y: 0, w: 260 },
       { id: 'c20', noteId: '20', x: 200, y: 0, w: 260 },
       { id: 'cinf-1', noteId: 'inf-1', x: 300, y: 0, w: 260, proposed: false },
-      { id: 'free-1', x: 400, y: 0, w: 260 },
+      { id: 'c1735500000000', x: 400, y: 0, w: 260 },
     ],
     edges: [
       { from: 'c10', to: 'c20', label: 'relacionado' },
-      { from: 'free-1', to: 'c10' },
+      { from: 'c1735500000000', to: 'c10' },
       { from: 'cinf-1', to: 'c20' },
     ],
     groups: [],
   };
+  const enBrain = (par: string) => par === '10>20';
+  assert.equal(esTarjetaRecuerdo({ noteId: '10' }), true);
+  assert.equal(esTarjetaRecuerdo({ noteId: 'inf-1' }), false);
+  assert.equal(esTarjetaRecuerdo({}), false);
+  assert.deepEqual([...paresConfirmadosDe(base)], ['10>20'], 'c<timestamp> sin noteId no cuenta como relación de Brain');
+  assert.equal(parDeLienzo({ from: 'c1735500000000', to: 'c10' }, new Map(base.cards.map(c => [c.id, c]))), null);
+
+  // Quitar la nota propia c<timestamp> retira también su arista hacia c10.
+  const t0 = quitarTarjeta(base, 'c1735500000000', enBrain);
+  assert.equal(t0.edges.some(e => e.from === 'c1735500000000'), false);
+  assert.equal('omitted' in t0, false);
 
   // Quitar la primera tarjeta del duplicado de 10 no añade 10 a omitted.
-  const t1 = quitarTarjeta(base, 'c10-a');
-  assert.deepEqual(t1.cards.map(c => c.id), ['c10', 'c20', 'cinf-1', 'free-1']);
+  const t1 = quitarTarjeta(t0, 'c10-a', enBrain);
+  assert.deepEqual(t1.cards.map(c => c.id), ['c10', 'c20', 'cinf-1']);
   assert.equal('omitted' in t1, false);
 
   // Quitar la tarjeta antigua inf-1 no añade inf-1 a omitted y retira su arista.
-  const t2 = quitarTarjeta(t1, 'cinf-1');
-  assert.deepEqual(t2.cards.map(c => c.id), ['c10', 'c20', 'free-1']);
+  const t2 = quitarTarjeta(t1, 'cinf-1', enBrain);
+  assert.deepEqual(t2.cards.map(c => c.id), ['c10', 'c20']);
   assert.equal('omitted' in t2, false);
   assert.equal(t2.edges.some(e => e.from === 'cinf-1'), false);
 
-  // Quitar la última tarjeta de 10 añade 10 a omitted, conserva relación Brain c10->c20 y retira free-1->c10.
-  const t3 = quitarTarjeta(t2, 'c10');
-  assert.deepEqual(t3.cards.map(c => c.id), ['c20', 'free-1']);
+  // Quitar la última tarjeta de 10 añade 10 a omitted y conserva solo la relación confirmada en Brain (c10->c20).
+  const t3 = quitarTarjeta(t2, 'c10', enBrain);
+  assert.deepEqual(t3.cards.map(c => c.id), ['c20']);
   assert.deepEqual(t3.omitted, ['10']);
   assert.deepEqual(t3.edges, [{ from: 'c10', to: 'c20', label: 'relacionado' }]);
+
+  // Si la relación entre dos recuerdos aún no consta en Brain (`enBrain` false), quitar la tarjeta sí retira la arista.
+  const t3SinBrain = quitarTarjeta(t2, 'c10', () => false);
+  assert.deepEqual(t3SinBrain.edges, []);
 
   // Reañadir 10 lo saca de omitted y omite la clave vacía.
   const t4 = recolocarNota(t3, { id: '10', status: 'approved' });

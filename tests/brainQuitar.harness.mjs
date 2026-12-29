@@ -21,8 +21,11 @@ const wait = ms => new Promise(r => reloj(r, ms));
 const f = (globalThis.fixture = {
   saveFails: false,
   inferencesFail: false,
+  inferencesNull: false,
   searchEmpty: false,
   decideFails: false,
+  linkError: null,
+  sessionsByProject: {},
   decideCalls: [],
   unlinkCalls: [],
   forgetCalls: [],
@@ -35,7 +38,9 @@ const nuevo = (id, project, title) => ({ id, project, version: 1, title, body: '
 f.brain = {
   inferences: async p => {
     if (f.inferencesFail) throw new Error('inferences_unavailable');
-    return structuredClone(db.inferences.filter(i => i.project === p));
+    if (f.inferencesNull) return null;
+    // Mismo tope que `src-tauri/src/brain.rs` (`ORDER BY created DESC, id DESC LIMIT 61`).
+    return structuredClone(db.inferences.filter(i => i.project === p).slice(-61).reverse());
   },
   search: async p => {
     if (f.searchEmpty) return [];
@@ -59,6 +64,11 @@ f.brain = {
   links: async p => structuredClone(db.links.filter(l => l.project === p)),
   memoryLinks: async () => [],
   link: async (p, l) => {
+    if (f.linkError) throw new Error(f.linkError);
+    // Misma validación que `src-tauri/src/brain_links.rs` (`save`): rechaza IDs inexistentes.
+    if (![l.from, l.to].every(id => db.entries.some(e => e.project === p && e.id === id))) {
+      throw new Error('los dos recuerdos deben estar disponibles en este proyecto');
+    }
     db.links.push({ ...l, project: p, id: ++f.n.link });
     return f.n.link;
   },
@@ -87,7 +97,7 @@ const f = globalThis.fixture;
 const emptyList = async () => [];
 export const api = { listDir: emptyList, openWorktree: async () => {} };
 export const brain = f.brain;
-export const sessions = { list: emptyList };
+export const sessions = { list: async p => structuredClone(f.sessionsByProject[p] ?? []) };
 export const git = { status: async () => null, log: emptyList, branchInventory: async () => null };
 export const gitOps = {};
 export const githubPr = { listRepo: async () => ({ authenticated: true, error: null, pulls: [] }) };
@@ -133,7 +143,7 @@ registerHooks({
   },
 });
 
-const { appActions } = await import(pathToFileURL(repo + '/src/app/store.ts'));
+const { appState, appActions } = await import(pathToFileURL(repo + '/src/app/store.ts'));
 const { RealBackend } = await import(pathToFileURL(repo + '/src/next3/data/real.ts'));
 const { createApp } = await import(pathToFileURL(repo + '/src/next3/store.ts'));
 const { isProposalCard } = await import(pathToFileURL(repo + '/src/brainCanvasModel.ts'));
@@ -166,10 +176,25 @@ async function quitarEnUI(pid, cardId) {
     app.setW('canvas', pid, 'edges', l => l.filter(e => e.from !== cd.id && e.to !== cd.id));
     return true;
   }
-  const next = quitarTarjeta(cv, cd.id);
+  const next = quitarTarjeta(cv, cd.id, par => app.enBrain?.(pid, par) ?? false);
   app.setW('canvas', pid, 'cards', next.cards);
   app.setW('canvas', pid, 'edges', next.edges);
   app.setW('canvas', pid, 'omitted', next.omitted?.length ? next.omitted : undefined);
+  return true;
+}
+
+/** Simula la acción «Aceptar» de Brain.tsx sobre una tarjeta del proyecto activo. */
+async function aceptarEnUI(pid, cardId) {
+  const cv = app.w.canvas[pid];
+  const cd = cv.cards.find(c => c.id === cardId);
+  assert.ok(cd, 'tarjeta existe antes de aceptar: ' + cardId);
+  const noteStatus = app.w.notes.find(n => n.id === cd.noteId)?.status;
+  // Aceptar siempre exige confirmación del núcleo (sin `inferencesLoaded`).
+  if (isProposalCard(cd, noteStatus)) {
+    const ok = await backend.decideProposal(cd.noteId, true, false);
+    if (!ok) return false;
+  }
+  app.setW('canvas', pid, 'cards', x => x.id === cd.id, 'proposed', false);
   return true;
 }
 
@@ -177,7 +202,7 @@ let casos = 0;
 async function preparar(init) {
   const A = 'Q' + ++casos;
   const B = 'QB' + casos;
-  Object.assign(f, { saveFails: false, inferencesFail: false, searchEmpty: false, decideFails: false, decideCalls: [], unlinkCalls: [], forgetCalls: [], avisos: [] });
+  Object.assign(f, { saveFails: false, inferencesFail: false, inferencesNull: false, searchEmpty: false, decideFails: false, linkError: null, sessionsByProject: {}, decideCalls: [], unlinkCalls: [], forgetCalls: [], avisos: [] });
   db.entries = [];
   db.inferences = [];
   db.links = [];
@@ -480,6 +505,179 @@ await caso('cambio de proyecto entre quitar y guardar no mezcla omitted entre A 
   assert.deepEqual(JSON.parse(db.canvas[A]).omitted, ['10'], 'A guarda su omitted');
   assert.equal('omitted' in JSON.parse(db.canvas[B]), false, 'B no hereda omitted de A');
   assert.equal('omitted' in app.w.canvas[B], false, 'en memoria B tampoco tiene omitted de A');
+});
+
+// B1a. Nota propia `c<timestamp>` conectada a un recuerdo: al quitarla no deja arista invisible ni rompe guardados.
+await caso('B1a quitar nota propia c<timestamp> conectada a un recuerdo deja el lienzo guardable y conserva otras relaciones', async () => {
+  const { A, B } = await preparar(A => {
+    db.entries = [nuevo(10, A, 'Diez'), nuevo(20, A, 'Veinte')];
+    db.links = [{ id: 1, project: A, from: 10, to: 20, kind: 'relacionado', note: '' }];
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'c10', noteId: '10', x: 10, y: 10, w: 260 }, { id: 'c20', noteId: '20', x: 300, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+    });
+  });
+  const propiaId = 'c1735500000000';
+  app.setW('canvas', A, 'cards', l => [...l, { id: propiaId, title: 'Nota propia', text: 'Texto', x: 600, y: 10, w: 220 }]);
+  app.setW('canvas', A, 'edges', l => [...l, { from: propiaId, to: 'c10' }]);
+  assert.equal(await guardia.guardar(), true, 'conectar nota propia c<timestamp> con recuerdo no falla al guardar');
+  assert.equal(f.avisos.length, 0, 'sin avisos al guardar nota propia conectada');
+
+  await quitarEnUI(A, propiaId);
+  assert.equal(await guardia.guardar(), true, 'tras quitar nota propia el guardado termina bien');
+  assert.equal(guardia.pendiente(), false, 'nada pendiente tras quitar nota propia');
+  assert.equal(app.w.canvas[A].edges.some(e => e.from === propiaId || e.to === propiaId), false, 'no queda arista invisible');
+  assert.equal(f.avisos.length, 0, 'sin errores tras quitar');
+  assert.equal(db.links.length, 1, 'relación 10>20 conservada en Brain');
+  await appActions.selectProject(B); await wait(90);
+  await appActions.selectProject(A); await wait(90);
+  assert.equal(guardia.pendiente(), false, 'A->B->A limpio');
+  assert.equal(f.avisos.length, 0, 'sin avisos al volver');
+});
+
+// B1b. Recuperación automática sin reiniciar de un lienzo que ya tenía la arista huérfana invisible.
+await caso('B1b lienzo con arista sobrante invisible de nota propia se recupera solo sin reiniciar y conserva otras relaciones', async () => {
+  const { A } = await preparar(A => {
+    db.entries = [nuevo(10, A, 'Diez'), nuevo(20, A, 'Veinte')];
+    db.links = [{ id: 1, project: A, from: 10, to: 20, kind: 'relacionado', note: '' }];
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'c10', noteId: '10', x: 10, y: 10, w: 260 }, { id: 'c20', noteId: '20', x: 300, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+    });
+  });
+  // Inyecta en memoria la arista sobrante invisible que dejaba b4fb619 (c1735500000001 ya no existe en cards).
+  app.setW('canvas', A, 'edges', l => [...l, { from: 'c1735500000001', to: 'c10' }]);
+  assert.equal(await guardia.guardar(), true, 'se recupera solo en el siguiente guardado sin reiniciar');
+  assert.equal(guardia.pendiente(), false, 'no queda pendiente');
+  assert.equal(f.avisos.length, 0, 'no avisa de error tras sanear la arista huérfana');
+  assert.equal(app.w.canvas[A].edges.some(e => e.from === 'c1735500000001'), false, 'arista sobrante retirada de memoria');
+  assert.equal(JSON.parse(db.canvas[A]).edges.some(e => e.from === 'c1735500000001'), false, 'arista sobrante retirada de disco');
+  assert.ok(app.w.canvas[A].edges.some(e => e.from === 'c10' && e.to === 'c20'), 'otras relaciones conservadas en memoria');
+  assert.equal(db.links.length, 1, 'relación 10>20 intacta en Brain');
+});
+
+// B2a. Con 62 propuestas pendientes (LIMIT 61), la más antigua sigue pasando por el núcleo en Quitar/Descartar.
+await caso('B2a con 62 propuestas pendientes (LIMIT 61), Quitar en la más antigua pasa por el núcleo y la descarta', async () => {
+  const { A } = await preparar(A => {
+    for (let id = 1; id <= 62; id++) {
+      db.inferences.push({ id, project: A, draft: { kind: 'decision', title: 'Prop ' + id, body: '' } });
+    }
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'cinf-1', noteId: 'inf-1', x: 10, y: 10, w: 260, proposed: true }],
+      edges: [],
+      groups: [],
+    });
+  });
+  assert.equal(app.w.sync.inferences, 'parcial', 'con 61 resultados recibidos la lista se marca parcial');
+  assert.equal(await quitarEnUI(A, 'cinf-1'), true);
+  assert.deepEqual(f.decideCalls, [{ project: A, id: 1, approve: false }], 'pasa por el núcleo');
+  assert.equal(db.inferences.some(i => i.id === 1), false, 'la propuesta viva se descarta en el núcleo');
+  assert.equal(app.w.canvas[A].cards.some(c => c.id === 'cinf-1'), false);
+});
+
+// B2b. Con 61+ propuestas, Quitar una inf-* realmente inexistente la retira tras la respuesta inequívoca del núcleo;
+// con cualquier otro error se conserva y se avisa.
+await caso('B2b con lista parcial (61+), inf-* inexistente se retira al confirmar el núcleo; otro error la conserva y avisa', async () => {
+  const { A } = await preparar(A => {
+    for (let id = 1; id <= 61; id++) {
+      db.inferences.push({ id, project: A, draft: { kind: 'decision', title: 'Prop ' + id, body: '' } });
+    }
+    db.entries = [nuevo(501, A, 'Recuerdo 501')];
+    db.canvas[A] = JSON.stringify({
+      cards: [
+        { id: 'cinf-999', noteId: 'inf-999', x: 10, y: 10, w: 260, proposed: false },
+        { id: 'c501', noteId: '501', x: 300, y: 10, w: 260, proposed: false },
+      ],
+      edges: [],
+      groups: [],
+    });
+  });
+  assert.equal(app.w.sync.inferences, 'parcial');
+
+  // Error genérico: conserva la tarjeta y avisa.
+  f.decideFails = true;
+  assert.equal(await quitarEnUI(A, 'cinf-999'), false);
+  assert.equal(f.decideCalls.length, 1);
+  assert.ok(f.avisos.length > 0, 'avisa con error genérico');
+  assert.ok(app.w.canvas[A].cards.some(c => c.id === 'cinf-999'), 'conserva tarjeta ante error genérico');
+
+  // Respuesta inequívoca del núcleo («la inferencia ya no está disponible en este proyecto»): retira solo cinf-999.
+  f.decideFails = false;
+  f.avisos = [];
+  assert.equal(await quitarEnUI(A, 'cinf-999'), true);
+  assert.equal(f.decideCalls.length, 2);
+  assert.equal(f.avisos.length, 0, 'sin aviso de error al retirar tarjeta antigua ya resuelta');
+  assert.equal(app.w.canvas[A].cards.some(c => c.id === 'cinf-999'), false, 'retira cinf-999');
+  assert.equal(app.w.canvas[A].cards.some(c => c.id === 'c501'), true, 'conserva c501');
+  assert.ok(db.entries.some(e => e.id === 501), 'conserva el recuerdo 501');
+});
+
+// Menor 1. Aceptar una propuesta ya resuelta en otro sitio avisa y nunca muestra la tarjeta como aceptada.
+await caso('Menor1 Aceptar una propuesta ya resuelta en otro sitio avisa y no la muestra como aceptada', async () => {
+  const { A } = await preparar(A => {
+    db.inferences = [];
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'cinf-777', noteId: 'inf-777', x: 10, y: 10, w: 260, proposed: true }],
+      edges: [],
+      groups: [],
+    });
+  });
+  assert.equal(app.w.sync.inferences, 'ok');
+  assert.equal(await aceptarEnUI(A, 'cinf-777'), false, 'no confirma sin el núcleo');
+  assert.deepEqual(f.decideCalls, [{ project: A, id: 777, approve: true }], 'Aceptar siempre pasa por el núcleo');
+  assert.ok(f.avisos.some(m => m.includes('la inferencia ya no está disponible')), 'avisa al usuario');
+  assert.equal(app.w.canvas[A].cards.find(c => c.id === 'cinf-777')?.proposed, true, 'no se muestra como aceptada');
+});
+
+// CI #385: una respuesta vacía (`null`) de `brain.inferences` en `selectProject` no puede impedir cargar las sesiones.
+await caso('selectProject con brain.inferences devolviendo null carga igualmente las sesiones del proyecto', async () => {
+  const { A } = await preparar(A => {
+    f.inferencesNull = true;
+    f.sessionsByProject[A] = [{ id: 7, project: A, title: 'Sesión 7', name: 'Sesión 7', engine: 'claude', status: 'reposo', worktree: null }];
+    db.canvas[A] = JSON.stringify({ cards: [], edges: [], groups: [] });
+  });
+  assert.equal(appState.sessions['7']?.project, A, 'las sesiones se cargan aunque brain.inferences devuelva null');
+  assert.equal(appState.contextLoad.inferencesTruncated, false, 'inferencesTruncated queda en false');
+});
+
+// Mutación 1 (review #380): quitar un recuerdo con una relación aún no creada en Brain retira esa arista y no la crea.
+await caso('mutación enBrain: quitar un recuerdo con relación pendiente (aún no en Brain) retira la arista y no la crea', async () => {
+  const { A } = await preparar(A => {
+    db.entries = [nuevo(10, A, 'Diez'), nuevo(20, A, 'Veinte')];
+    db.links = [];
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'c10', noteId: '10', x: 10, y: 10, w: 260 }, { id: 'c20', noteId: '20', x: 300, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+    });
+  });
+  app.setW('canvas', A, 'edges', l => [...l, { from: 'c10', to: 'c20' }]);
+  await quitarEnUI(A, 'c10');
+  assert.equal(app.w.canvas[A].edges.some(e => e.from === 'c10' && e.to === 'c20'), false, 'la arista no creada se retira al quitar la tarjeta');
+  assert.equal(await guardia.guardar(), true);
+  assert.equal(db.links.length, 0, 'no se crea en Brain una relación pendiente de una tarjeta quitada');
+});
+
+// Mutación 2 (review #380): una arista sin extremo ante un error distinto del esperado NO se limpia en silencio.
+await caso('mutación saneamiento: error genérico al crear arista sin tarjeta conserva la arista, queda pendiente y avisa', async () => {
+  const { A } = await preparar(A => {
+    db.entries = [nuevo(10, A, 'Diez')];
+    db.links = [];
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'c10', noteId: '10', x: 10, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+    });
+  });
+  app.setW('canvas', A, 'edges', l => [...l, { from: 'c1735500000002', to: 'c10' }]);
+  f.linkError = 'database is locked';
+  assert.equal(await guardia.guardar(), false, 'con error genérico el guardado falla');
+  assert.equal(guardia.pendiente(), true, 'sigue pendiente para reintentar');
+  assert.ok(f.avisos.some(m => m.includes('database is locked')), 'avisa del error genérico');
+  assert.ok(app.w.canvas[A].edges.some(e => e.from === 'c1735500000002' && e.to === 'c10'), 'no limpia la arista en silencio');
+  f.linkError = null;
 });
 
 assert.deepEqual(fallos, [], 'casos fallidos de #359');
