@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { connect, isIP } from 'node:net';
+import { stripVTControlCharacters } from 'node:util';
 
 export function localTarget(raw, origins) {
   const u = new URL(raw);
@@ -65,11 +66,96 @@ export async function networkGate(origins, httpsTarget, localTimeoutMs = 10000) 
   return { port: proxy.address().port, get received() { return received; }, close() { for (const s of sockets) s.destroy(); proxy.closeAllConnections(); proxy.close(); } };
 }
 
-class Pipe {
+const STDERR_TAIL_BYTES = 4096;
+const PIPE_EXIT_GRACE_MS = 200;
+const BROKER_ERROR_LIMIT = 300;
+const OMITTED = '[omitido]';
+
+function sanitizeStderrLine(raw) {
+  const clean = stripVTControlCharacters(raw).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+  const header = /^\[(?:\d+:\d+:)?\d+\/\d+\.\d+:[A-Z]+:([^\s\]]+?)(?::(\d+)|\((\d+)\))\] /.exec(clean);
+  const text = clean.slice(header?.[0].length ?? 0)
+    .replace(/\S*\bhttps?:\/\/\S+/gi, OMITTED)
+    // A path may contain spaces. Its end cannot be inferred reliably.
+    .replace(/(?:(?<!\w)"[^"]*|(?<!\w)'[^']*|\S*)(?:[\\/]|%[\da-f]{2}).*$/i, OMITTED)
+    .replace(/(=\s*)(?!\s|(?:-\d{1,10}|[+]?\d{1,8}|[+-]?0x[\da-f]{1,8})(?=$|[\s),;\]]|\.(?:$|\s))).*$/i, '$1' + OMITTED)
+    .replace(/\b(token\s*:\s*).+$/i, '$1' + OMITTED)
+    .replace(/\S*@\S*/g, OMITTED)
+    .replace(/\b(?:[a-z][a-z0-9-]*\.)+[a-z]{2,}\b(?![\w.-])/gi, OMITTED)
+    .trim();
+  if (!text || text === OMITTED) return text;
+  const filename = header?.[1].split(/[\\/]/).at(-1);
+  return filename && /^[\w.-]+$/.test(filename) ? `${filename}(${header[2] ?? header[3]}): ${text}` : text;
+}
+
+export class Pipe {
   id = 0; pending = new Map(); listeners = []; buffer = Buffer.alloc(0);
+  #disconnection;
+
   constructor(child) {
     this.child = child;
-    const disconnected=()=> { for (const p of this.pending.values()) {clearTimeout(p.timer);p.reject(Error('qa_pipe_disconnected'+(child.exitCode!==null||child.signalCode?` exit=${child.exitCode??child.signalCode}`:'')));}this.pending.clear(); };
+    let stderrTail = Buffer.alloc(0);
+    let stderrTruncated = false;
+    let stderrNewlines = 0;
+    child.stderr.on('error', () => {}); // A diagnostic stream must not take down CDP.
+    child.stderr.on('data', chunk => {
+      for (let at = chunk.indexOf(10); at !== -1; at = chunk.indexOf(10, at + 1)) stderrNewlines++;
+      stderrTruncated ||= stderrTail.length + chunk.length > STDERR_TAIL_BYTES;
+      stderrTail = Buffer.concat([stderrTail, chunk.subarray(-STDERR_TAIL_BYTES)]).subarray(-STDERR_TAIL_BYTES);
+    });
+    const failPending = reason => {
+      // Shutdown only needs the outcome of Browser.close, never its diagnostics.
+      for (const [id, p] of this.pending) {
+        if (p.method !== 'Browser.close') continue;
+        this.pending.delete(id);
+        clearTimeout(p.timer);
+        p.reject(Error(reason));
+      }
+      if (!this.pending.size) return;
+      this.#disconnection = new Promise(resolve => {
+        const finish = () => {
+          clearTimeout(timer);
+          child.off('close', finish);
+          const exit = child.exitCode ?? child.signalCode ?? 'unknown';
+          // A truncated first line may start in the middle of a private path.
+          const firstLineEnd = stderrTruncated ? stderrTail.indexOf(10) : -1;
+          const start = stderrTruncated ? (firstLineEnd < 0 ? stderrTail.length : firstLineEnd + 1) : 0;
+          const prefix = `${reason} exit=${exit} stderr=`;
+          const budget = BROKER_ERROR_LIMIT - prefix.length;
+          let stderr = '';
+          let hasDiagnostic = false;
+          const rawLines = stderrTail.subarray(start).toString().split(/\r?\n|[\u2028\u2029]/);
+          for (const rawLine of rawLines.reverse()) {
+            let line = sanitizeStderrLine(rawLine);
+            if (!line) continue;
+            if (!stderr) {
+              line = line.slice(-(budget - 2));
+              while (JSON.stringify(line).length > budget) line = line.slice(1);
+            }
+            const candidate = stderr ? line + '\n' + stderr : line;
+            if (JSON.stringify(candidate).length > budget) break;
+            stderr = candidate;
+            hasDiagnostic ||= line !== OMITTED;
+          }
+          if (!hasDiagnostic && stderrTail.length) {
+            const lines = Math.max(stderrNewlines + Number(stderrTail.at(-1) !== 10), rawLines.filter(Boolean).length);
+            stderr = lines === 1 ? '[1 línea omitida]' : `[${lines} líneas omitidas]`;
+          }
+          resolve(Error(prefix + JSON.stringify(stderr)));
+        };
+        // 'close' follows process exit and drains stderr. A live child or a lingering
+        // inherited stderr descriptor must not keep the failed calls waiting.
+        const timer = setTimeout(finish, PIPE_EXIT_GRACE_MS);
+        child.once('close', finish);
+        if ((child.exitCode !== null || child.signalCode) && child.stderr.readableEnded) finish();
+      });
+      for (const p of this.pending.values()) {
+        clearTimeout(p.timer);
+        this.#disconnection.then(p.reject);
+      }
+      this.pending.clear();
+    };
+    const disconnected = () => failPending('qa_pipe_disconnected');
     child.stdio[3].on('error',disconnected); child.stdio[4].on('error',disconnected);
     child.stdio[4].on('data', chunk => {
       this.buffer = Buffer.concat([this.buffer, chunk]);
@@ -84,17 +170,38 @@ class Pipe {
         } else for (const fn of this.listeners) fn(msg);
       }
     });
-    child.on('exit', () => { for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(Error('qa_browser_exited')); } this.pending.clear(); });
+    child.on('exit', () => failPending('qa_browser_exited'));
   }
   call(method, params = {}, sessionId) {
+    if (this.#disconnection) {
+      if (method === 'Browser.close') return Promise.reject(Error('qa_browser_exited'));
+      return this.#disconnection.then(error => { throw error; });
+    }
     return new Promise((resolve, reject) => {
       const id = ++this.id;
       const started = Date.now();
       // late>0 means this Node event loop, not the browser, held the reply back.
       const timer = setTimeout(() => { this.pending.delete(id); reject(Error(`qa_timeout_uncertain: ${method} late=${Date.now() - started - 10000}ms`)); }, 10000);
       timer.unref();
-      this.pending.set(id, { resolve, reject, timer });
+      this.pending.set(id, { resolve, reject, timer, method });
       this.child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
+    });
+  }
+
+  async close() {
+    const child = this.child;
+    const exited = () => child.exitCode !== null || child.signalCode !== null;
+    if (exited()) return;
+    try { await this.call('Browser.close'); } catch { if (!exited()) child.kill(); }
+    if (exited()) return;
+    await new Promise(resolve => {
+      const finish = () => {
+        clearTimeout(timer);
+        child.off('exit', finish);
+        resolve();
+      };
+      const timer = setTimeout(() => { child.kill(); finish(); }, 1500);
+      child.once('exit', finish);
     });
   }
 }
@@ -227,7 +334,7 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--disable-features=DnsOverHttps,UseDnsHttpsSvcbAlpn',
       ...(config.headless ? ['--headless=new'] : []), 'about:blank'],
-    { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true, env: browserEnv() });
+    { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true, env: browserEnv() });
     const cdp = new Pipe(child);
     let session;
     let target;
@@ -339,8 +446,7 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
     let closed = false;
     const close = async () => {
       if (closed) return; closed = true; gate.close();
-      try { await cdp.call('Browser.close'); } catch { child.kill(); }
-      await new Promise(resolve => { if (child.exitCode !== null) resolve(); else { child.once('exit', resolve); setTimeout(() => { child.kill(); resolve(); }, 1500).unref(); } });
+      await cdp.close();
       await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
     };
     return { close, cookieStoreMs, async health() { return await cdp.call('Browser.getVersion'); }, async command(cmd) {
@@ -532,7 +638,7 @@ if (process.argv[2] === '--probe') {
         if (!runtime) throw Error('qa_not_open');
         if (msg.kind === 'health') { const h=await runtime.health();return {status:'ready',engine:h.product}; }
         return await runtime.command(msg);
-      } catch (e) { return { status: 'failed', error: String(e.message).slice(0, 300), observation:e.observation }; }
+      } catch (e) { return { status: 'failed', error: String(e.message).slice(0, BROKER_ERROR_LIMIT), observation:e.observation }; }
     }).then(result => process.stdout.write(JSON.stringify(result) + '\n'));
   });
   lines.on('close', () => { chain.then(() => runtime?.close()).finally(() => process.exit()); });
