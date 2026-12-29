@@ -115,12 +115,16 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
           <button class="btn quiet" disabled={busy()} onClick={() => void cancelar()}>Cancelar</button>
         </div>
       )}</Show>
-      <For each={pendiente()?.rawBackups}>{copia => (
-        <div class="set-row" data-copia-bruta={copia.file}>
-          <div><b>{etiquetaCopia(copia.label)}</b><span>{fechaCopia(copia)} · {tamano(copia.size)}</span><code>{copia.file}</code></div>
-          <button class="btn quiet" disabled={busy()} onClick={e => pedirBorrado(copia, e.currentTarget)}>Borrar</button>
+      <Show when={(pendiente()?.rawBackups?.length ?? 0) > 0}>
+        <div class="set-rows">
+          <For each={pendiente()?.rawBackups}>{copia => (
+            <div class="set-row" data-copia-bruta={copia.file}>
+              <div><b>{etiquetaCopia(copia.label)}</b><span>{fechaCopia(copia)} · {tamano(copia.size)}</span><code>{copia.file}</code></div>
+              <button class="btn quiet" disabled={busy()} onClick={e => pedirBorrado(copia, e.currentTarget)}>Borrar</button>
+            </div>
+          )}</For>
         </div>
-      )}</For>
+      </Show>
       <Show when={pendiente()?.pending && !pendiente()?.error}>
         <div class="callout warn" role="status" data-restore-pending>
           <Icon name="alert" size={16} />
@@ -138,6 +142,7 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
           <button class="btn solid" disabled={busy()} onClick={() => void crear()}>Crear copia</button>
         </Show>
       </div>
+      <Show when={nota()}>{n => <p class={n().ok ? 'card-ok' : 'card-err'} role={n().ok ? 'status' : 'alert'}>{n().text}</p>}</Show>
       <Show when={error()}><p class="card-err" role="alert">No se pudieron leer los datos de recuperación: {error()} <button class="btn quiet" onClick={() => void cargar()}>Reintentar</button></p></Show>
       <Show when={copias()} fallback={<Show when={!error()}><p class="quiet" role="status">Leyendo copias…</p></Show>}>
         <div class="set-rows">
@@ -174,7 +179,6 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
           <button class="btn danger" onClick={borrar}>Borrar copia</button>
         </div>
       </dialog>
-      <Show when={nota()}>{n => <p class={n().ok ? 'card-ok' : 'card-err'} role={n().ok ? 'status' : 'alert'}>{n().text}</p>}</Show>
     </div>
   );
 }

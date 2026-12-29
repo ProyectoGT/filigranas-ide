@@ -121,6 +121,7 @@ const confirmar = () => dialogo().querySelector('button:last-child').click();
 
 const desmontar = montar();
 await esperar(() => root.querySelector('[data-copia]') && root.querySelector('[data-copia-bruta]'));
+assert(root.querySelectorAll('[data-datos] > .set-row').length === 1, 'solo la cabecera es hija directa .set-row de data-datos');
 assert(root.textContent.includes('6 KB en copias'), 'el total usa los tamaños de las tres copias');
 const origen = abrir(manual);
 assert(document.activeElement.textContent === 'Cancelar', 'el foco inicial es la acción segura');
@@ -136,6 +137,9 @@ assert(!dialogo() && llamadas.length === 0, 'Cancelar no llama al núcleo');
 abrir(antigua);
 confirmar();
 await esperar(() => root.querySelector('.card-err')?.textContent.includes('ocupado'));
+const avisoErr = root.querySelector('.card-err');
+const lista = root.querySelector('[data-copia]')?.closest('.set-rows');
+assert(avisoErr && lista && (avisoErr.compareDocumentPosition(lista) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0, 'el aviso aparece encima de la lista de copias');
 assert(root.querySelector('[data-copia="' + antigua.file + '"]') && !root.querySelector('.card-ok'), 'el error mantiene la fila y muestra su causa');
 
 abrir(manual);
