@@ -407,6 +407,51 @@ const sendReport = async (outcome: string) => {
     }
     assert(!errores.length, 'desenlaces: ' + errores.join(' | '));
 
+    // --- #359: Quitar tarjeta de recuerdo (relación oculta y recuperada al reañadir) y tarjeta antigua cinf-* muerta ---
+    state.inferencesByProject.A = [];
+    state.entriesByProject.A = [
+      { id: 10, title: 'Base A', body: 'Nota base', kind: 'decision', updated: 1 },
+      { id: 501, title: 'Recuerdo 501', body: 'Cuerpo 501', kind: 'decision', updated: 1 },
+    ];
+    state.linksByProject.A = [{ id: 77, from: 10, to: 501, kind: 'relacionado', note: '' }];
+    state.canvasByProject.A = JSON.stringify({
+      cards: [
+        { id: 'c10', noteId: '10', x: 40, y: 40, w: 240 },
+        { id: 'cinf-99', noteId: 'inf-99', x: 320, y: 40, w: 240, proposed: false },
+        { id: 'c501', noteId: '501', x: 600, y: 40, w: 240, proposed: false },
+      ],
+      edges: [],
+      groups: [],
+    });
+    await appActions.selectProject('B');
+    await appActions.selectProject('A');
+    await waitUntil(() => !!root.querySelector('.cv-card[data-id="cinf-99"]') && !!root.querySelector('.cv-card[data-id="c501"]'), 'tarjetas #359 montadas');
+    await waitUntil(() => root.querySelectorAll('.cv-edges path').length === 1, 'relación c10->c501 dibujada');
+
+    // Quitar la tarjeta antigua cinf-99 no llama a brain_decide_inference y conserva c501.
+    const decideAntes = state.decideCalls.length;
+    (root.querySelector('.cv-card[data-id="cinf-99"]') as HTMLElement).click();
+    await waitUntil(() => !!root.querySelector('.cv-inspect'), 'inspector cinf-99');
+    findButton(root.querySelector('.cv-inspect')!, 'Quitar').click();
+    await waitUntil(() => !root.querySelector('.cv-card[data-id="cinf-99"]'), 'cinf-99 retirada del DOM');
+    assert(state.decideCalls.length === decideAntes, 'Quitar en cinf-99 muerta no llama a brain_decide_inference');
+    assert(!!root.querySelector('.cv-card[data-id="c501"]'), 'c501 se conserva al quitar cinf-99');
+
+    // Quitar c501: no se dibuja la arista c10->c501, no se borra la relación del núcleo, y reañadirla la devuelve.
+    (root.querySelector('.cv-card[data-id="c501"]') as HTMLElement).click();
+    await waitUntil(() => !!root.querySelector('.cv-inspect'), 'inspector c501');
+    findButton(root.querySelector('.cv-inspect')!, 'Quitar').click();
+    await waitUntil(() => !root.querySelector('.cv-card[data-id="c501"]'), 'c501 retirada del DOM');
+    assert(root.querySelectorAll('.cv-edges path').length === 0, 'la arista hacia tarjeta quitada no se dibuja');
+    await wait(850);
+    assert(state.linksByProject.A.some(l => l.id === 77), 'la relación del núcleo no se borra al quitar la tarjeta');
+    assert(state.entriesByProject.A.some(e => e.id === 501), 'el recuerdo 501 no se borra ni archiva');
+
+    // Reañadir 501 a propósito (como hace ⌘K / Workspace.brain): vuelve seleccionada y reaparece su arista.
+    app.abrirNotaEnBrain('501');
+    await waitUntil(() => !!root.querySelector('.cv-card[data-id="c501"].sel'), 'c501 reañadida y seleccionada');
+    await waitUntil(() => root.querySelectorAll('.cv-edges path').length === 1, 'la relación c10->c501 vuelve a dibujarse');
+
     reportPhase('cases_done');
     await sendReport('PASS');
   } catch (err: any) {
