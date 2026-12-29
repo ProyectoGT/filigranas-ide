@@ -180,8 +180,31 @@ const sendReport = async (outcome: string) => {
     await waitUntil(() => !!root.querySelector('.cv-card[data-id="c65"]'), 'Brain montado');
     reportPhase('mounted');
 
+    // Bloqueante 1 (2ª review): abrir paleta, cerrar mientras el lote está pendiente, reabrir antes de que responda
+    // y completar el lote -> el recuerdo 1 aparece en la segunda apertura (no devuelve [] cancelado).
+    state.entriesByIdsDeferred = defer<void>();
+    app.setPalette(true);
+    await waitUntil(() => !!root.querySelector('#palette-q'), 'paleta abierta para reapertura en vuelo');
+    await waitUntil(() => state.entriesByIdsCalls.length === 1, 'lote inicial en vuelo');
+    app.setPalette(false);
+    await waitUntil(() => !root.querySelector('#palette-q'), 'paleta cerrada con lote pendiente');
+    app.setPalette(true);
+    await waitUntil(() => !!root.querySelector('#palette-q'), 'paleta reabierta antes de responder el lote');
+    state.entriesByIdsDeferred.resolve();
+    state.entriesByIdsDeferred = null;
+    const inputReopen = root.querySelector('#palette-q') as HTMLInputElement;
+    inputReopen.value = 'fundacional';
+    inputReopen.dispatchEvent(new Event('input', { bubbles: true }));
+    await waitUntil(
+      () => [...root.querySelectorAll('.palette-list li')].some(li => li.textContent?.includes('Decisión fundacional antigua')),
+      'tras cerrar y reabrir en vuelo el recuerdo 1 aparece en la paleta',
+    );
+    app.setPalette(false);
+    await waitUntil(() => !root.querySelector('#palette-q'), 'paleta cerrada tras verificar reapertura');
+
     // Bloqueante 3: fallo de lectura al abrir la paleta avisa y ofrece reintentar; al reintentar carga el recuerdo.
     state.entriesByIdsFails = true;
+    const callsAntesB3 = state.entriesByIdsCalls.length;
     const toastsAntesB3 = app.toasts.length;
     app.setPalette(true);
     await waitUntil(() => !!root.querySelector('#palette-q'), 'paleta abierta con fallo inicial');
@@ -194,7 +217,7 @@ const sendReport = async (outcome: string) => {
     state.entriesByIdsFails = false;
     const toastsAntesRetry = app.toasts.length;
     falloToast.action!.run();
-    await waitUntil(() => state.entriesByIdsCalls.length === 2, 'reintento consulta por lote');
+    await waitUntil(() => state.entriesByIdsCalls.length === callsAntesB3 + 2, 'reintento consulta por lote');
     const input = root.querySelector('#palette-q') as HTMLInputElement;
 
     // 2. Teclear varias pulsaciones: 0 llamadas nuevas al núcleo.
@@ -224,17 +247,26 @@ const sendReport = async (outcome: string) => {
     assert(!(app.w.canvas.A.omitted ?? []).includes('1'), '1 salió de omitted tras colocarse');
     assert((app.w.canvas.A.omitted ?? []).includes('2'), '2 sigue en omitted');
 
-    // Bloqueante 5: esperar al guardado, salir a B y volver a A -> c1 conserva título, cuerpo y aparece en la paleta.
+    // Bloqueante 5 + Bloqueante 3 (2ª review): guardar, salir a B y volver a A con fallo en brain_entries_by_ids ->
+    // avisa con Reintentar sin borrar c1; al reintentar con éxito restaura título y cuerpo reales en DOM.
     await app.lienzoGuardia.guardar();
     await appActions.selectProject('B');
     await waitUntil(() => app.projectId() === 'B' && app.lienzoListo(), 'cambio a proyecto B');
+    state.entriesByIdsFails = true;
+    const toastsAntesVolver = app.toasts.length;
     await appActions.selectProject('A');
     await waitUntil(() => app.projectId() === 'A' && app.lienzoListo(), 'regreso a proyecto A');
+    await waitUntil(() => app.toasts.length > toastsAntesVolver, 'aviso al fallar la restauración de c1 tras A -> B -> A');
+    const avisoColocada = app.toasts[app.toasts.length - 1];
+    assert(avisoColocada.tone === 'bad' && avisoColocada.action?.label === 'Reintentar', 'aviso de tarjeta colocada ofrece Reintentar');
+    assert(!!root.querySelector('.cv-card[data-id="c1"]'), 'c1 sigue presente en el lienzo aunque falle su lectura');
+    state.entriesByIdsFails = false;
+    avisoColocada.action!.run();
     await waitUntil(
       () => root.querySelector('.cv-card[data-id="c1"] h4')?.textContent?.trim() === 'Decisión fundacional antigua',
-      'c1 conserva título real en DOM tras A -> B -> A',
+      'c1 restaura título real en DOM tras Reintentar',
     );
-    assert(root.querySelector('.cv-card[data-id="c1"] p')?.textContent?.trim() === 'Cuerpo del recuerdo 1', 'c1 conserva cuerpo real tras A -> B -> A');
+    assert(root.querySelector('.cv-card[data-id="c1"] p')?.textContent?.trim() === 'Cuerpo del recuerdo 1', 'c1 restaura cuerpo real tras Reintentar');
 
     // 4. Si falla al cargar al pulsar en la paleta: avisa y sigue en omitted sin crear tarjeta.
     app.setPalette(true);

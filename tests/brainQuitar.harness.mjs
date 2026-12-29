@@ -831,9 +831,9 @@ await caso('#378-B2 no resucita un recuerdo borrado ni revierte ediciones al sal
   assert.equal(app.w.notes.find(n => n.id === '1')?.title, 'Título v2', 'conserva v2 al salir de los 60 y no revierte a v1');
 });
 
-// #378-B4. Cancelación con AbortSignal y tope global de concurrencia con >500 IDs y aperturas solapadas.
-await caso('#378-B4 120 IDs van en 1 lote, AbortSignal detiene lotes no iniciados y concurrencia global <= 8', async () => {
-  const { A } = await preparar(A => {
+// #378-B4. 120 IDs van en 1 lote; >500 IDs van en serie, se detienen si cambia el proyecto y compartir promesa no devuelve vacío.
+await caso('#378-B4 120 IDs en 1 lote, lotes >500 en serie, corte al cambiar de proyecto y promesa compartida íntegra', async () => {
+  const { A, B } = await preparar(A => {
     for (let id = 1; id <= 130; id++) db.entries.push(nuevo(id, A, 'Recuerdo ' + id));
     db.canvas[A] = JSON.stringify({
       cards: [{ id: 'c130', noteId: '130', x: 10, y: 10, w: 260 }],
@@ -848,33 +848,76 @@ await caso('#378-B4 120 IDs van en 1 lote, AbortSignal detiene lotes no iniciado
   assert.equal(res120.length, 120);
   assert.equal(f.entriesByIdsCalls.length, 1, '120 omitted se resuelven en 1 sola llamada');
 
-  // AbortSignal con 1200 IDs (3 lotes de 500): abortar durante el 1er lote impide iniciar el 2º y el 3º.
+  // Dos aperturas solapadas comparten 1 sola llamada y ambas reciben la lista completa (sin cancelación compartida).
   f.entriesByIdsCalls = [];
+  let releaseShared;
+  f.entriesByIdsDeferred = { promise: new Promise(res => { releaseShared = res; }) };
+  const p1 = backend.loadOmittedNotes(A, ids120);
+  const p2 = backend.loadOmittedNotes(A, ids120);
+  await wait(10);
+  assert.equal(f.entriesByIdsCalls.length, 1, 'aperturas solapadas con mismos IDs comparten 1 llamada');
+  releaseShared();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  f.entriesByIdsDeferred = null;
+  assert.equal(r1.length, 120);
+  assert.equal(r2.length, 120);
+
+  // Con 1200 IDs (3 lotes de 500) en serie: cambiar de proyecto durante el 1er lote impide iniciar los lotes 2 y 3.
+  f.entriesByIdsCalls = [];
+  f.entriesByIdsMaxActive = 0;
   let releaseChunk;
   f.entriesByIdsDeferred = { promise: new Promise(res => { releaseChunk = res; }) };
-  const ac = new AbortController();
   const ids1200 = Array.from({ length: 1200 }, (_, i) => String(i + 1));
-  const pAbort = backend.loadOmittedNotes(A, ids1200, ac.signal);
+  const pSeries = backend.loadOmittedNotes(A, ids1200);
   await wait(10);
-  assert.equal(f.entriesByIdsCalls.length, 1, 'solo 1er lote iniciado');
-  ac.abort();
+  assert.equal(f.entriesByIdsCalls.length, 1, 'solo 1er lote iniciado (en serie)');
+  assert.equal(f.entriesByIdsMaxActive, 1, 'lotes de una carga corren en serie');
+  await appActions.selectProject(B);
+  await wait(90);
   releaseChunk();
-  const resAbort = await pAbort;
+  const resAfterSwitch = await pSeries;
   f.entriesByIdsDeferred = null;
-  assert.deepEqual(resAbort, []);
-  assert.equal(f.entriesByIdsCalls.length, 1, 'al abortar no se inician los lotes 2 y 3');
+  assert.deepEqual(resAfterSwitch, []);
+  assert.equal(f.entriesByIdsCalls.length, 1, 'al cambiar de proyecto no se inician los lotes 2 y 3');
+});
 
-  // 12 cargas simultáneas con conjuntos distintos nunca superan el tope global de 8.
-  f.entriesByIdsMaxActive = 0;
-  let releaseMany;
-  f.entriesByIdsDeferred = { promise: new Promise(res => { releaseMany = res; }) };
-  const ps = Array.from({ length: 12 }, (_, i) => backend.loadOmittedNotes(A, [String(i + 1)]));
-  await wait(20);
-  assert.ok(f.entriesByIdsMaxActive <= 8, 'concurrencia global <= 8, fue ' + f.entriesByIdsMaxActive);
-  releaseMany();
-  await Promise.all(ps);
-  f.entriesByIdsDeferred = null;
-  assert.ok(f.entriesByIdsMaxActive <= 8, 'concurrencia máxima <= 8 tras terminar');
+// #378-B3-placed. Fallo al restaurar una tarjeta guardada fuera de los 60 avisa 1 vez, ofrece Reintentar y no borra ni guarda degradado.
+await caso('#378-B3-placed fallo al restaurar tarjeta guardada fuera de los 60 avisa una vez, conserva tarjeta y permite reintentar', async () => {
+  const { A } = await preparar(A => {
+    for (let id = 1; id <= 65; id++) {
+      db.entries.push(nuevo(id, A, id === 1 ? 'Tarjeta guardada fuera de 60' : 'Recuerdo ' + id));
+    }
+    f.entriesByIdsFails = true;
+    db.canvas[A] = JSON.stringify({
+      cards: [
+        { id: 'c1', noteId: '1', x: 10, y: 10, w: 260 },
+        ...Array.from({ length: 60 }, (_, i) => ({ id: 'c' + (i + 6), noteId: String(i + 6), x: 10, y: 10, w: 260 })),
+      ],
+      edges: [],
+      groups: [],
+    });
+  });
+  const diskBefore = db.canvas[A];
+  // Debe haber avisado al usuario con acción Reintentar, sin borrar c1 ni guardar el lienzo degradado.
+  const aviso = app.toasts.find(t => t.tone === 'bad' && t.action?.label === 'Reintentar');
+  assert.ok(aviso, 'emite aviso con acción Reintentar al fallar la restauración de c1');
+  assert.ok(app.w.canvas[A].cards.some(c => c.id === 'c1'), 'conserva la tarjeta c1 en el lienzo');
+  assert.equal(guardia.pendiente(), false, 'no marca edición pendiente ni guarda lienzo degradado');
+  assert.equal(db.canvas[A], diskBefore, 'no reescribe el lienzo en disco');
+
+  // Un refresco posterior mientras sigue fallando NO repite el aviso.
+  const toastsAntesRefresco = app.toasts.length;
+  await appActions.searchBrain('');
+  await wait(40);
+  assert.equal(app.toasts.length, toastsAntesRefresco, 'no repite el aviso en cada refresco');
+
+  // Al desaparecer el fallo y pulsar Reintentar, recupera título y cuerpo de c1.
+  f.entriesByIdsFails = false;
+  aviso.action.run();
+  await wait(40);
+  const recuperada = app.w.notes.find(n => n.id === '1');
+  assert.equal(recuperada?.title, 'Tarjeta guardada fuera de 60', 'Reintentar restaura título');
+  assert.equal(recuperada?.body, 'Cuerpo 1', 'Reintentar restaura cuerpo');
 });
 
 // #378-2. Si no se puede cargar, avisa y sigue en omitted; nunca se quita de omitted antes de tener la tarjeta.
