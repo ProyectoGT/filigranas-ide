@@ -43,7 +43,7 @@ const state = {
   disk: {} as Record<string, string>,
   writes: [] as { path: string; content: string; previous: string | null }[],
   unsaved: [] as number[],
-  writeMode: 'ok' as 'ok' | 'defer',
+  writeMode: 'ok' as 'ok' | 'defer' | 'defer-ack',
   writeDeferreds: [] as Deferred<void>[],
   closed: 0,
   eventos: [] as ((e: unknown) => void)[],
@@ -77,6 +77,11 @@ let cbId = 0;
         }
         state.disk[args.path] = args.content;
         state.writes.push({ path: args.path, content: args.content, previous: args.previous ?? null });
+        if (state.writeMode === 'defer-ack') {
+          const d = defer<void>();
+          state.writeDeferreds.push(d);
+          await d.promise;
+        }
         return null;
       }
       case 'git_diff_texts':
@@ -599,6 +604,72 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000) {
       ed.persistDrafts();
       ok(drafts.storedDraft(localStorage, pAll)?.content === orig, '7d CloseGuard: borrador persistido');
       guardBtn('Cancelar')?.click();
+    }
+
+    // === 8 (Review 3): observed vs confirmación tardía en ambos órdenes ===
+    // 8a. Escritura llega a disco (acuse retenido), cambio externo, reapertura con conflicto, llega acuse tardío y Descartar debe mostrar el disco externo.
+    {
+      const p = P + '/r3-late-ack.txt';
+      state.disk[p] = 'a\\nb\\n';
+      await appActions.openFileInEditor(p);
+      await waitUntil(() => appState.openFile?.path === p && !ed.dirty(p), '8a abrir');
+      editorOf(monaco).executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'X' }]);
+      await waitUntil(() => ed.dirty(p), '8a sucio Xa');
+
+      state.writeMode = 'defer-ack';
+      findBtn('Guardar')!.click();
+      await waitUntil(() => state.disk[p] === 'Xa\\nb\\n' && state.writeDeferreds.length === 1, '8a disco en Xa y acuse retenido');
+
+      editorOf(monaco).executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'Y' }]);
+      await appActions.openFileInEditor(OTHER);
+      await waitUntil(() => appState.openFile?.path === OTHER, '8a cambiado a OTHER');
+
+      state.disk[p] = 'externo\\nb\\n';
+      await appActions.openFileInEditor(p);
+      await waitUntil(() => appState.openFile?.path === p, '8a reabierto con cambio externo');
+      ok(root.textContent!.includes('El archivo cambió en disco'), '8a conflicto visible');
+      ok(ed.content(p) === 'YXa\\nb\\n', '8a conserva edición local');
+
+      for (const d of state.writeDeferreds) d.resolve();
+      state.writeDeferreds = [];
+      state.writeMode = 'ok';
+      await wait(40);
+
+      findBtn('Descartar')!.click();
+      await waitUntil(() => !ed.dirty(p) && !hasTag(), '8a limpio tras Descartar');
+      ok(ed.content(p) === 'externo\\nb\\n', '8a Descartar muestra el disco externo, no Xa: ' + JSON.stringify(ed.content(p)));
+      ok(editorOf(monaco).getModel().getValue() === 'externo\\nb\\n', '8a modelo coincide con disco externo');
+    }
+
+    // 8b. Orden contrario: se vuelve a leer ANTES de que la escritura llegue al disco; al completar y pulsar Descartar debe mostrar Xa (el disco actual), no el texto antiguo.
+    {
+      const p = P + '/r3-read-before-write.txt';
+      state.disk[p] = 'a\\nb\\n';
+      await appActions.openFileInEditor(p);
+      await waitUntil(() => appState.openFile?.path === p && !ed.dirty(p), '8b abrir');
+      editorOf(monaco).executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'X' }]);
+      await waitUntil(() => ed.dirty(p), '8b sucio Xa');
+
+      state.writeMode = 'defer';
+      findBtn('Guardar')!.click();
+      await waitUntil(() => state.writeDeferreds.length === 1, '8b escritura retenida antes de tocar disco');
+
+      editorOf(monaco).executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'Y' }]);
+      await appActions.openFileInEditor(OTHER);
+      await waitUntil(() => appState.openFile?.path === OTHER, '8b en OTHER');
+      await appActions.openFileInEditor(p);
+      await waitUntil(() => appState.openFile?.path === p, '8b reabierto leyendo disco antiguo a');
+
+      for (const d of state.writeDeferreds) d.resolve();
+      state.writeDeferreds = [];
+      state.writeMode = 'ok';
+      await waitUntil(() => state.disk[p] === 'Xa\\nb\\n', '8b escritura llega al disco');
+      await wait(40);
+
+      findBtn('Descartar')!.click();
+      await waitUntil(() => !ed.dirty(p) && !hasTag(), '8b limpio tras Descartar');
+      ok(ed.content(p) === 'Xa\\nb\\n', '8b Descartar muestra Xa (disco actual), no el texto antiguo: ' + JSON.stringify(ed.content(p)));
+      ok(editorOf(monaco).getModel().getValue() === 'Xa\\nb\\n', '8b modelo coincide con disco Xa');
     }
 
     resultEl.textContent = 'PASS';

@@ -137,3 +137,26 @@ test('#357: beginSave sobre una ruta no gestionada por editor.ts no borra pendie
   assert.equal(ed.content(pOk), '', 'no se inventa contenido en editor.ts para ruta no gestionada');
   drafts.resetPending();
 });
+
+test('#357: una respuesta tardía desordenada no retrocede la base ni vuelve a ensuciar (M1)', () => {
+  drafts.resetPending();
+  mem.clear();
+  const p = '/p/m1-desordenado.txt';
+  ed.open(p, 'a');
+  ed.edited(p, 'Xa');
+  const fin1 = ed.beginSave(p);
+  const fin2 = ed.beginSave(p);
+  // Llega la primera respuesta de Xa.
+  ed.saved(p, 'Xa');
+  fin1('Xa');
+  // El usuario sigue tecleando Y y guarda YXa antes de que llegue la segunda respuesta de Xa.
+  ed.edited(p, 'YXa');
+  const fin3 = ed.beginSave(p);
+  ed.saved(p, 'YXa');
+  fin3('YXa');
+  // Llega por último la respuesta antigua de Xa: no debe retroceder la base.
+  fin2('Xa');
+  assert.equal(ed.baseOf(p), 'YXa', 'la base sigue en YXa');
+  assert.equal(ed.dirty(p), false, 'el buffer sigue limpio');
+  assert.deepEqual(drafts.pendingFiles(), [], 'sin pendientes');
+});
