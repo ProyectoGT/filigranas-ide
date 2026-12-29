@@ -41,9 +41,9 @@ function memoriaDeMuestra({ inicio, fin, m }, t0, suelo) {
     consumoPropioMB: suelo === null ? null : r1(app + webview2 - suelo) };
 }
 
-export function resumirFase(muestras, inicio, segundos, suelo) {
-  // Se conserva la ventana real de la consulta. Una consulta que cruza el
-  // origen puede detectar el pico, pero no cuenta como lectura de un hito.
+export function resumirFase(muestras, inicio, segundos, suelo, hasta = Infinity) {
+  // Los hitos siguen el reloj de esta acción. Para atribuir máximos a la
+  // fase solo se usan consultas contenidas por completo en su ventana.
   const lecturas = muestras.filter(m => m.fin >= inicio);
   const hits = Object.fromEntries(segundos.map(s => {
     const objetivo = inicio + s * 1000;
@@ -51,17 +51,23 @@ export function resumirFase(muestras, inicio, segundos, suelo) {
     return [s, m ? memoriaDeMuestra(m, inicio, suelo) : null];
   }));
   const ultima = hits[segundos.at(-1)];
-  const serie = lecturas.filter(m => m.fin <= inicio + (ultima?.finMs ?? segundos.at(-1) * 1000))
+  const fin = Math.min(hasta, inicio + (ultima?.finMs ?? segundos.at(-1) * 1000));
+  const serie = lecturas.filter(m => m.inicio >= inicio && m.fin <= fin)
     .map(m => memoriaDeMuestra(m, inicio, suelo));
+  const cruzanLimite = lecturas.filter(m => (m.inicio < inicio && m.fin > inicio) ||
+    (m.inicio < fin && m.fin > fin)).length;
   const maximos = new Map();
-  for (const { procesos } of serie) for (const p of procesos) {
+  for (const { procesos, inicioMs, finMs } of serie) for (const p of procesos) {
     const k = `${p.pid}/${p.creado}`;
-    const anterior = maximos.get(k);
-    maximos.set(k, { ...p, wsPrivadoMB: Math.max(p.wsPrivadoMB, anterior?.wsPrivadoMB ?? 0),
-      privadosMB: Math.max(p.privadosMB, anterior?.privadosMB ?? 0) });
+    const anterior = maximos.get(k) ?? { pid: p.pid, creado: p.creado, tipo: p.tipo };
+    if (!anterior.wsPrivado || p.wsPrivadoMB > anterior.wsPrivado.MB) anterior.wsPrivado = { MB: p.wsPrivadoMB, inicioMs, finMs };
+    if (!anterior.privados || p.privadosMB > anterior.privados.MB) anterior.privados = { MB: p.privadosMB, inicioMs, finMs };
+    maximos.set(k, anterior);
   }
-  const maximoPropio = suelo !== null && serie.length ? Math.max(...serie.map(m => m.consumoPropioMB)) : null;
-  return { muestras: serie.length, hits, maximosObservados: [...maximos.values()], maximoPropioMB: maximoPropio };
+  const pico = suelo === null ? null : serie.reduce((max, m) => !max || m.consumoPropioMB > max.consumoPropioMB ? m : max, null);
+  return { muestras: serie.length, cruzanLimite, finVentanaMaximoMs: fin - inicio, hits,
+    maximosObservados: [...maximos.values()], maximoPropioMB: pico?.consumoPropioMB ?? null,
+    consultaMaximoPropio: pico ? { inicioMs: pico.inicioMs, finMs: pico.finMs } : null };
 }
 
 export function resumirFrames(intervalos, periodo = null) {
@@ -142,6 +148,14 @@ async function configurarMovimiento(c, movimiento) {
   return media;
 }
 
+export async function prepararRaizLarry(c, raiz) {
+  const proyectos = await c.eval(`window.__TAURI_INTERNALS__.invoke('set_root', { path: ${JSON.stringify(raiz)} })
+    .then(workspace => workspace.projects.filter(p => !p.archived).map(p => p.name))`);
+  if (!Array.isArray(proyectos) || !['diff-grande', 'quick-run'].every(nombre => proyectos.includes(nombre))) {
+    throw new Error('Larry: la raíz aislada no contiene los dos proyectos de prueba');
+  }
+}
+
 export async function medirLarry(app, variante, { suelo, reposoFinal },
   { ahora = Date.now, dormir = pausa, tomar = tomador } = {}) {
   const c = app.cdp;
@@ -152,9 +166,10 @@ export async function medirLarry(app, variante, { suelo, reposoFinal },
     for (const vista of ['fria', 'caliente']) {
       const salida = { vista, fases: {}, fluidez: {} };
       variante.recorridos.push(salida);
-      const fase = async (nombre, inicio, segundos = [1, 5]) => {
+      const fase = async (nombre, inicio, hasta = Infinity) => {
+        const segundos = [1, 5];
         await tomas.hasta(inicio + segundos.at(-1) * 1000);
-        const medida = resumirFase(tomas.muestras, inicio, segundos, suelo);
+        const medida = resumirFase(tomas.muestras, inicio, segundos, suelo, hasta);
         salida.fases[nombre] = medida;
         medida.heapJsBytesAlCerrar = (await c.send('Runtime.getHeapUsage')).usedSize;
         if (Object.values(medida.hits).some(m => !m)) throw new Error(`Larry ${vista}/${nombre}: faltan lecturas CIM en plazo`);
@@ -173,6 +188,8 @@ export async function medirLarry(app, variante, { suelo, reposoFinal },
       salida.fluidez.abrirLarry = await conFrames(c, async () => {
         await c.tecla('5', 'Digit5', 53, 2);
         await c.esperar(porTexto(VISIBLE + ' .pipeline li b', 'Cambios'), 5000);
+        // Ventana igual para A/B: incluye los 320 ms de la transición con movimiento.
+        await dormir(400);
         await dosFrames(c);
       }, periodo);
       const css = await c.eval(`(() => {
@@ -197,15 +214,17 @@ export async function medirLarry(app, variante, { suelo, reposoFinal },
         pintado = await dosFrames(c);
       }, periodo);
       salida.diff = { hastaPrimerPintadoMs: pintado - inicio, nodos: await c.eval(`${consulta(DIFF)}.childElementCount`) };
-      await fase('entrarCambios', inicio);
+      await fase('entrarCambios', inicio, pintado);
       await fase('primerPintado', pintado);
 
-      // Las 19 filas iniciales pueden caber enteras. Abre un pliegue antes de
-      // grabar scroll para garantizar desplazamiento real en el <pre>.
+      // Las 19 filas iniciales pueden caber enteras. Mide la expansión por
+      // separado para que su pintado no quede atribuido al desplazamiento.
+      inicio = ahora();
       await c.clic(consulta(DIFF + ' .fold'));
       await c.esperar(`(() => { const d = ${consulta(DIFF)}; return d.scrollHeight - d.clientHeight >= 800; })()`, 5000);
       await c.eval(`void (${consulta(DIFF)}.scrollTop = 0)`);
       await dosFrames(c);
+      await fase('prepararDesplazamiento', inicio);
       inicio = ahora();
       salida.fluidez.desplazamiento = await conFrames(c, async () => {
         for (let k = 0; k < 20; k++) {

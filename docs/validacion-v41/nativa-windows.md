@@ -211,7 +211,8 @@ Pasos de Ajustes › Datos (RF-28):
 20 000 líneas y las mismas guardas del arnés general. Cada variante arranca un
 documento nuevo, mide la primera apertura de Larry y repite en caliente en ese
 mismo documento, con la hoja ya montada. «Fría» se refiere a la vista. El perfil
-aislado y las cachés del sistema pueden tener uso previo. Por defecto se empieza
+aislado y las cachés del sistema pueden tener uso previo. Un arranque previo
+configura la raíz de prueba y se cierra antes del A/B. Por defecto se empieza
 con transiciones. `--larry-reducido-primero` invierte el orden para una segunda
 pasada. El recorrido completo estima unos cinco minutos, según la cadencia de
 CIM y la carga del equipo. La sonda limpia y la compilación se hacen aparte.
@@ -253,14 +254,17 @@ anteriores cuando se ejecuta sin `--larry-fases`.
   automáticamente. Se espera a que aparezca el diff y pasan dos rAF para dar
   oportunidad al pintado. Es un indicador de pintado de la vista, sin confirmación
   del compositor. Entrar en Cambios y primer pintado se anclan a instantes
-  distintos y sus ventanas pueden solaparse.
+  distintos y los hitos a 1 y 5 s pueden solaparse. El máximo de «entrar»
+  solo usa consultas completadas antes de la marca de pintado. Se cuentan
+  aparte las consultas que cruzan el límite. Si ninguna cabe en esa ventana,
+  se conserva la falta de un máximo atribuible.
 - **Contadores.** Cada fase registra el máximo observado por PID y fecha de
   creación, working set privado y bytes privados, y la primera consulta que
   empieza a partir de 1 y 5 s. Solo el reposo final también registra 60 s.
   Cada lectura incluye el inicio y fin reales de la consulta. Una lectura que
   acaba más de 2,5 s después de su hito se rechaza. CIM se consulta en un hilo
   separado del controlador CDP, con una sola lectura en vuelo. El máximo
-  observado depende de la resolución de ese muestreo. El heap JS al final
+  observado incluye la ventana en la que se leyó y depende de la resolución de ese muestreo. El heap JS al final
   de cada fase y tras un GC al terminar permite contrastar la retención del
   renderer con el working set y la GPU.
 - **A/B.** CDP emula `prefers-reduced-motion`. `openTool()` pasa por
@@ -269,10 +273,12 @@ anteriores cuando se ejecuta sin `--larry-fases`.
   cubre también la transición de la hoja de [320 ms](../../src/next3/styles.css#L131).
   El arnés comprueba el media query y la duración CSS efectiva de la hoja.
 - **Fluidez.** Reposo, apertura de Larry, apertura del diff y desplazamiento
-  tienen ventanas rAF distintas. Se registran el p95, el máximo y los intervalos
+  tienen ventanas rAF distintas. La apertura de Larry incluye la transición completa.
+  Se registran el p95, el máximo y los intervalos
   sobre 16,7 ms. Los fotogramas perdidos se estiman redondeando cada intervalo
   a múltiplos de la mediana rAF del reposo de esa vista. Antes de medir el
   desplazamiento, se abre un pliegue para que el área haga scroll incluso en
-  una ventana alta. Se verifica el desplazamiento del propio `<pre>`.
+  una ventana alta. Esa expansión se registra por separado. Se verifica el
+  desplazamiento del propio `<pre>`.
 - **Pruebas sin abrir la aplicación.**
-  `node --test scripts/validacion-v41/nativo-windows-larry-fases.test.mjs`.
+  `node --experimental-strip-types --test tests/larryFasesMemoria.test.ts`.

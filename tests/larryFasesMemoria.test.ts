@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert';
 import { test } from 'node:test';
-import { leerSuelo, medirLarry, resumirFase, resumirFrames } from './nativo-windows-larry-fases.mjs';
+import { leerSuelo, medirLarry, prepararRaizLarry, resumirFase, resumirFrames } from '../scripts/validacion-v41/nativo-windows-larry-fases.mjs';
 
 const proceso = (pid, categoria, tipo, wsPrivadoMB, creado = pid) =>
   ({ pid, creado, categoria, tipo, wsPrivadoMB, privadosMB: wsPrivadoMB * 2 });
@@ -17,21 +17,34 @@ test('la fase guarda máximos por proceso, lecturas fechadas y consumo propio co
   const medidas = [muestra(0, 900), muestra(480, 200), muestra(1510, 100),
     muestra(5500, 60), muestra(6100, 999)];
   const fase = resumirFase(medidas, 500, [1, 5], 130);
-  assert.equal(fase.muestras, 3);
+  assert.equal(fase.muestras, 2);
+  assert.equal(fase.cruzanLimite, 1);
   assert.equal(fase.hits[1].inicioMs, 1010);
   assert.equal(fase.hits[1].finMs, 1090);
   assert.equal(fase.hits[1].consumoPropioMB, 57);
   assert.equal(fase.hits[5].consumoPropioMB, 17);
-  assert.equal(fase.maximoPropioMB, 157);
-  assert.deepEqual(fase.maximosObservados.map(p => [p.tipo, p.wsPrivadoMB, p.privadosMB]),
-    [['nucleo', 17, 34], ['browser', 20, 40], ['gpu-process', 200, 400], ['renderer', 50, 100]]);
+  assert.equal(fase.maximoPropioMB, 57);
+  assert.deepEqual(fase.consultaMaximoPropio, { inicioMs: 1010, finMs: 1090 });
+  assert.deepEqual(fase.maximosObservados.map(p => [p.tipo, p.wsPrivado.MB, p.privados.MB]),
+    [['nucleo', 17, 34], ['browser', 20, 40], ['gpu-process', 100, 200], ['renderer', 50, 100]]);
+});
+
+test('el pico posterior al pintado no se atribuye a entrar en Cambios', () => {
+  const medidas = [muestra(0, 100, [], 20), muestra(50, 180), muestra(1000, 220), muestra(5000, 150)];
+  const entrada = resumirFase(medidas, 0, [1, 5], 130, 100);
+  assert.equal(entrada.maximoPropioMB, 57);
+  assert.equal(entrada.cruzanLimite, 1);
+  assert.equal(entrada.hits[1].consumoPropioMB, 177);
+  const primerPintado = resumirFase(medidas, 100, [1, 5], 130);
+  assert.equal(primerPintado.maximoPropioMB, 177);
+  assert.equal(primerPintado.hits[5], null);
 });
 
 test('separa PID reutilizados y excluye procesos ajenos del máximo por proceso', () => {
   const medidas = [muestra(1000, 100, [proceso(5, 'webview2', 'renderer', 60, 10)]),
     muestra(5000, 60, [proceso(5, 'webview2', 'renderer', 80, 11), proceso(6, 'otros', 'renderer', 900)])];
   const fase = resumirFase(medidas, 0, [1, 5], null);
-  assert.deepEqual(fase.maximosObservados.filter(p => p.pid === 5).map(p => [p.creado, p.wsPrivadoMB]), [[10, 60], [11, 80]]);
+  assert.deepEqual(fase.maximosObservados.filter(p => p.pid === 5).map(p => [p.creado, p.wsPrivado.MB]), [[10, 60], [11, 80]]);
   assert.equal(fase.maximosObservados.some(p => p.pid === 6), false);
   assert.equal(fase.maximoPropioMB, null);
 });
@@ -62,6 +75,16 @@ test('el suelo limpio exige la misma identidad y una lectura de about:blank', ()
   assert.throws(() => leerSuelo({ ...sonda, binarioSha256: 'otro' }, resultado), /mismo binario/);
   assert.throws(() => leerSuelo({ ...sonda, webview2: '160' }, resultado), /runtime/);
   assert.throws(() => leerSuelo({ ...sonda, fases: sonda.fases.slice(0, 1) }, resultado), /sonda limpia/);
+});
+
+test('preparar la raíz exige ambos proyectos antes de iniciar el A/B', async () => {
+  const cdp = { async eval(expr) {
+    assert.match(expr, /invoke\('set_root'/);
+    assert.ok(expr.includes(JSON.stringify('C:/validacion con espacios/raiz')));
+    return ['diff-grande', 'quick-run'];
+  } };
+  await prepararRaizLarry(cdp, 'C:/validacion con espacios/raiz');
+  await assert.rejects(prepararRaizLarry({ eval: async () => ['diff-grande'] }, 'C:/validacion/raiz'), /dos proyectos/);
 });
 
 function escenario({ movimiento = 'reduce', css = '0s', sinScroll = false, sinMuestras = false, recarga = false } = {}) {
@@ -124,7 +147,7 @@ test('simula los recorridos frío y caliente con cada variante, lectura final y 
     assert.deepEqual(variante.recorridos.map(r => r.vista), ['fria', 'caliente']);
     for (const r of variante.recorridos) {
       assert.deepEqual(Object.keys(r.fases), ['reposo', 'abrirLarry', 'entrarCambios', 'primerPintado',
-        'desplazamiento', 'ocultarLarry', 'salirCambios', 'cambiarProyecto']);
+        'prepararDesplazamiento', 'desplazamiento', 'ocultarLarry', 'salirCambios', 'cambiarProyecto']);
       assert.deepEqual(Object.keys(r.fluidez), ['reposo', 'abrirLarry', 'abrirDiff', 'desplazamiento']);
       assert.deepEqual(Object.keys(r.fases.primerPintado.hits), ['1', '5']);
       assert.equal(r.diff.desplazamientoPx, 640);

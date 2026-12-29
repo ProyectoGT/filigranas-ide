@@ -64,7 +64,7 @@ import { basename, join, resolve } from 'node:path';
 import { MARCAR_VISTA, VISTA_MARCADA, exigirBinarioAislado, exigirPuertoPropio, exigirSinActualizacionDeCli, exigirTrabajoNuevo, exigirWebviewAislado, procesos, ps } from './nativo-windows-guardas.mjs';
 
 import { arbol, contadores, memoria } from './nativo-windows-procesos.mjs';
-import { medirLarry, leerSuelo } from './nativo-windows-larry-fases.mjs';
+import { medirLarry, leerSuelo, prepararRaizLarry } from './nativo-windows-larry-fases.mjs';
 
 const arg = (name, def) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : def; };
 const EXE = resolve(arg('exe', 'src-tauri/target/release/filigranas.exe'));
@@ -322,14 +322,26 @@ const guardar = () => writeFileSync(SALIDA, sinUsuario(JSON.stringify(resultado,
 try {
   const { raiz } = prepararRepo();
   if (LARRY_FASES) {
+    const inicioLarry = performance.now();
     const rutaSuelo = arg('suelo-webview2');
     const suelo = rutaSuelo ? leerSuelo(JSON.parse(readFileSync(rutaSuelo, 'utf8')), resultado) : null;
     const larry = resultado.larryFases = { sueloWebview2MB: suelo, variantes: [] };
+    // set_root persiste la raíz, pero no actualiza la UI del documento vivo.
+    // Ambas variantes arrancan después de ese cambio, en las mismas condiciones.
+    const preparacion = await lanzar();
+    try { await prepararRaizLarry(preparacion.cdp, raiz); }
+    finally {
+      const cierre = await cerrar(preparacion);
+      larry.cierrePreparacion = cierre;
+      resultado.cierres.push(cierre);
+    }
+    if (larry.cierrePreparacion.salida?.code !== 0 || !larry.cierrePreparacion.puertoCdpLibre || larry.cierrePreparacion.huerfanos.length) {
+      throw new Error('Larry: el cierre de preparación no dejó el entorno listo');
+    }
     const orden = process.argv.includes('--larry-reducido-primero') ? ['reduce', 'no-preference'] : ['no-preference', 'reduce'];
     for (const [i, movimiento] of orden.entries()) {
       const app = await lanzar();
       resultado.arranques.push({ n: i + 1, ...app.medida });
-      if (i === 0) await app.cdp.eval(`window.__TAURI_INTERNALS__.invoke('set_root', { path: ${JSON.stringify(raiz)} })`);
       const variante = { movimiento, recorridos: [] };
       larry.variantes.push(variante);
       await medirLarry(app, variante, { suelo, reposoFinal: i === orden.length - 1 });
@@ -337,6 +349,7 @@ try {
       resultado.cierres.push(cierre);
       exigir(cierre.puertoCdpLibre && cierre.huerfanos.length === 0, 'Larry: el cierre dejó el puerto ocupado o procesos huérfanos');
     }
+    larry.duracionMs = Math.round(performance.now() - inicioLarry);
   }
   // 0. Cierre temprano (#301): WM_CLOSE a los 4 s del arranque, con los sondeos de arranque en curso.
   for (let i = 0; !LARRY_FASES && i < CIERRES_TEMPRANOS; i++) {
