@@ -116,7 +116,7 @@ export function Brain(p: { app: App }) {
   async function accept(cd: CanvasCard, share = false) {
     if (!editable()) return;
     const noteStatus = note(cd.noteId)?.status;
-    const title = label(cd);
+    const title = label(cd), antes = cd.id;
     const needsConfirm = a.real && isProposalCard(cd, noteStatus);
     await decidirPropuestaCanvas({
       card: cd,
@@ -130,6 +130,15 @@ export function Brain(p: { app: App }) {
         if (a.w.canvas[snap.projectId]) {
           (a.setW as any)('canvas', snap.projectId, 'cards', (x: CanvasCard) => x.id === cd.id, 'proposed', false);
           a.setW('canvas', snap.projectId, 'edges', e => e.to === cd.id || e.from === cd.id, 'proposed', false);
+        }
+        // La tarjeta ya es la del recuerdo (otro ID): la selección, el arrastre y la conexión a medias la siguen.
+        const entrada = cd.noteId ? a.recuerdoDe(snap.projectId, cd.noteId) : undefined;
+        if (entrada !== undefined) {
+          const nueva = 'c' + entrada;
+          if (sel() === antes) setSel(nueva);
+          if (link() === antes) setLink(nueva);
+          if (drag?.id === antes) drag.id = nueva;
+          drag?.kids?.forEach(k => { if (k.id === antes) k.id = nueva; });
         }
         if (cd.noteId) a.setNote(cd.noteId, { status: 'approved' });
         if (!a.real) a.toast({ tone: 'ok', title: 'Incorporado a Brain', detail: title });
@@ -253,8 +262,8 @@ export function Brain(p: { app: App }) {
             const n = () => note(cd.noteId);
             const hit = () => !!q() && hits().some(h => h.id === cd.id);
             return (
-              <article class={'cv-card ' + (n()?.status ?? cd.tone ?? 'text')} data-id={cd.id}
-                classList={{ sel: sel() === cd.id, proposed: cd.proposed, linking: link() === cd.id, dim: !!q() && !hit(), hit: hit() }}
+              <article class="cv-card" data-id={cd.id}
+                classList={{ [n()?.status ?? cd.tone ?? 'text']: true, sel: sel() === cd.id, proposed: cd.proposed, linking: link() === cd.id, dim: !!q() && !hit(), hit: hit() }}
                 style={{ left: cd.x + 'px', top: cd.y + 'px', width: cd.w + 'px' }}
                 onClick={e => {
                   e.stopPropagation();
