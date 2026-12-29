@@ -1,6 +1,7 @@
 // Único propietario reactivo del estado de Filigranas 2.0 (SolidJS createStore).
 // Sustituye el estado global no tipado `S: any` y las capas de parches de `src/puente/*`.
 import { isTerminalResponseError } from '../permissionResponse';
+import { BRAIN_INFERENCES_LIMIT, INFERENCIA_NO_DISPONIBLE } from '../brainCanvasModel';
 import { withoutMessage } from '../localMessages';
 import { batch } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
@@ -236,7 +237,7 @@ export interface AppState {
   inboxItems: InboxItem[];
   larryPlan: LarryPlan | null;
   /** Propietario y estado de las lecturas del proyecto activo (FE-04): `failed` lista las que no se pudieron leer. */
-  contextLoad: { project: string; loading: boolean; failed: string[] };
+  contextLoad: { project: string; loading: boolean; failed: string[]; inferencesTruncated?: boolean };
   updateInfo: Record<string, unknown> | null;
 
   // Superficies H3 Jev en modo estricto solo-lectura (`observe_only`)
@@ -1234,7 +1235,7 @@ export const appActions = {
         setAppState('jevDecisions', []);
         setAppState('studioScreens', []);
       }
-      setAppState('contextLoad', { project: projectPath, loading: true, failed: changed ? [] : appState.contextLoad.failed });
+      setAppState('contextLoad', { project: projectPath, loading: true, failed: changed ? [] : appState.contextLoad.failed, inferencesTruncated: changed ? false : appState.contextLoad.inferencesTruncated });
     });
     persistPreferences();
 
@@ -1279,7 +1280,7 @@ export const appActions = {
     batch(() => {
       const failed = Object.entries({ git: gitRes, tasks: flowRes, brain: brainRes, inferences: infRes, brainLinks: brainLinksRes, files: filesRes, services: svcRes, docker: dockerRes, jev: jevDecRes, studio: studioRes })
         .filter(([, r]) => !r.ok).map(([k]) => k);
-      setAppState('contextLoad', { project: projectPath, loading: false, failed });
+      setAppState('contextLoad', { project: projectPath, loading: false, failed, inferencesTruncated: infRes.ok && infRes.data.length >= BRAIN_INFERENCES_LIMIT });
       if (sessRes.ok) {
         setProjectSessions(projectPath, sessRes.data);
         const validIds = new Set(sessRes.data.map((s) => String(s.id)));
@@ -1492,6 +1493,10 @@ export const appActions = {
         await this.searchBrain(appState.brainQuery);
         if (isCurrent()) this.pushToast(approve ? 'Inferencia aprobada en Brain' : 'Inferencia descartada', 'ok');
       }
+      return true;
+    }
+    if (!approve && res.error.message.includes(INFERENCIA_NO_DISPONIBLE)) {
+      if (isCurrent()) setAppState('brainInferences', (prev) => prev.filter((i) => i.id !== id));
       return true;
     }
     if (isCurrent()) this.pushToast(res.error.message, 'error');

@@ -1,5 +1,5 @@
 // Guardado diferido del lienzo de Brain: una revisión pendiente por proyecto, sin Solid ni IPC.
-import { paresConfirmados, type Relaciones } from './pure.ts';
+import { paresConfirmadosDe, type Relaciones } from './pure.ts';
 import type { World } from './backend';
 
 type Lienzo = World['canvas'][string];
@@ -62,7 +62,7 @@ export function crearLienzo(escribir: EscribirLienzo, alCambiar: () => void, esp
       const r = de(pid);
       r.leido = leido;
       if (!leido) return;
-      if (desdeDisco) r.relaciones = new Map([...paresConfirmados(cv.edges)].map(k => [k, desdeDisco.get(k) ?? []]));
+      if (desdeDisco) r.relaciones = new Map([...paresConfirmadosDe(cv)].map(k => [k, desdeDisco.get(k) ?? []]));
       const snap = JSON.stringify(cv);
       if (snap === r.visto) return;
       r.visto = snap; r.rev++;
@@ -77,6 +77,12 @@ export function crearLienzo(escribir: EscribirLienzo, alCambiar: () => void, esp
       r.visto = snap; r.editada = ++r.rev; ediciones++;
       programar(pid, r);
       alCambiar();
+    },
+    /** Actualiza la instantánea en memoria tras un saneamiento ya escrito en disco, sin marcar edición pendiente. */
+    limpiar(pid: string, cambio: (cv: Lienzo) => Lienzo) {
+      const r = registros.get(pid);
+      if (!r?.visto) return;
+      r.visto = JSON.stringify(cambio(JSON.parse(r.visto)));
     },
     /** El lienzo en pantalla cambió. Es una edición si difiere de lo último conocido. */
     observar(pid: string, cv: Lienzo) {

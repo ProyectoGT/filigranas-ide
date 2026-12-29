@@ -119,7 +119,8 @@ export function Brain(p: { app: App }) {
     if (!editable()) return;
     const noteStatus = note(cd.noteId)?.status;
     const title = label(cd), antes = cd.id;
-    const needsConfirm = a.real && isProposalCard(cd, noteStatus, inferencesLoaded());
+    // Aceptar siempre exige confirmación del núcleo: nunca puede dar como aceptado lo que el núcleo no confirmó.
+    const needsConfirm = a.real && isProposalCard(cd, noteStatus);
     await decidirPropuestaCanvas({
       card: cd,
       approve: true,
@@ -179,7 +180,7 @@ export function Brain(p: { app: App }) {
     const originPid = pid();
     const cv = a.w.canvas[originPid];
     if (cv) {
-      const next = quitarTarjeta(cv, cd.id);
+      const next = quitarTarjeta(cv, cd.id, par => a.enBrain(originPid, par));
       batch(() => {
         (a.setW as any)('canvas', originPid, 'cards', next.cards);
         a.setW('canvas', originPid, 'edges', next.edges);

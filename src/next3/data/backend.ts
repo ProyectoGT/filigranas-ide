@@ -28,8 +28,8 @@ export type World = {
   sync?: { project: string; core: 'cargando' | 'ok' | 'error'; docker: 'cargando' | 'ok' | 'error'; pulls: 'cargando' | 'ok' | 'error'; dockerStatus: string | null; dockerMessage: string | null; pullsMessage?: string | null; branches?: 'cargando' | 'ok' | 'error'; branchesMessage?: string | null;
     /** Lectura de la disposición guardada del lienzo de Brain, con el motivo si falló. */
     lienzo?: 'cargando' | 'ok' | 'error'; lienzoMessage?: string | null;
-    /** Lectura de inferencias pendientes de Brain para el proyecto activo. */
-    inferences?: 'cargando' | 'ok' | 'error' };
+    /** Lectura de inferencias pendientes de Brain para el proyecto activo (`parcial` si alcanzó `LIMIT 61`). */
+    inferences?: 'cargando' | 'ok' | 'parcial' | 'error' };
 };
 
 export type LiveEvent =
@@ -44,6 +44,8 @@ export type LiveEvent =
   | { type: 'desenlace'; projectId: string; noteId: string; desenlace: 'rechazada' | 'archivada' }
   /** `entrada`: ID del recuerdo que creó el núcleo al aceptar esa propuesta. */
   | { type: 'desenlace'; projectId: string; noteId: string; desenlace: 'aceptada'; entrada: number }
+  /** Aristas huérfanas invisibles rechazadas por el núcleo y ya retiradas del documento guardado. */
+  | { type: 'aristasHuerfanas'; projectId: string; pares: string[] }
   | { type: 'notice'; tone: 'info' | 'ok' | 'warn' | 'bad'; title: string; detail?: string };
 
 export interface FiligranasBackend {
