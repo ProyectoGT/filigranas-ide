@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import fs, { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
-import { launch, probe } from '../src-tauri/src/browser/runtime.mjs';
+import { launch, Pipe, probe } from '../src-tauri/src/browser/runtime.mjs';
 import { copyTemplate, mountBrowser, prepareTemplate } from './chromiumProfile.mjs';
 
 const candidate = (() => {
@@ -17,29 +19,42 @@ const candidate = (() => {
 })();
 const runnerPath = fileURLToPath(new URL('../scripts/run-ts-tests.mjs', import.meta.url));
 
-test('el lanzador con solo opciones conserva el patrón de archivos de la suite', async t => {
+test('el lanzador resuelve el patrón por defecto, opciones y archivo suelto sin duplicar la suite', async t => {
   const root = await mkdtemp(join(tmpdir(), 'filigranas-test-argumentos-'));
   t.after(() => rm(root, { force: true, recursive: true }));
   await mkdir(join(root, 'tests'));
-  await writeFile(join(root, 'tests', 'unico.test.ts'), `
-    import { writeFileSync } from 'node:fs';
-    writeFileSync('ejecutado', '', { flag: 'wx' });
+  await writeFile(join(root, 'tests', 'a.test.ts'), `
+    import { appendFileSync } from 'node:fs';
+    appendFileSync('ejecutado', 'a\\n');
+  `);
+  await writeFile(join(root, 'tests', 'b.test.ts'), `
+    import { appendFileSync } from 'node:fs';
+    appendFileSync('ejecutado', 'b\\n');
   `);
   await writeFile(join(root, 'test-fuera-de-suite.mjs'), 'throw Error("descubrimiento automático");');
-  const runner = spawn(process.execPath, [runnerPath, '--test-concurrency=1', '--test-reporter', 'spec'], {
-    cwd: root,
-    env: { ...process.env, FILIGRANAS_MOUNT_CHROMIUM: join(root, 'chrome-inexistente.exe') },
-    stdio: ['ignore', 'ignore', 'pipe'],
-  });
-  let stderr = '';
-  runner.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
-  const [code] = await once(runner, 'close');
-  assert.equal(code, 0);
-  assert.equal(await readFile(join(root, 'ejecutado'), 'utf8'), '');
+  const runCase = async (args: string[]) => {
+    await rm(join(root, 'ejecutado'), { force: true });
+    const runner = spawn(process.execPath, [runnerPath, ...args], {
+      cwd: root,
+      env: { ...process.env, FILIGRANAS_MOUNT_CHROMIUM: join(root, 'chrome-inexistente.exe') },
+      stdio: ['ignore', 'ignore', 'pipe'],
+    });
+    let stderr = '';
+    runner.stderr.setEncoding('utf8').on('data', chunk => { stderr += chunk; });
+    const [code] = await once(runner, 'close');
+    assert.equal(code, 0);
+    const lines = (await readFile(join(root, 'ejecutado'), 'utf8')).trim().split('\n').sort();
+    return { lines, stderr };
+  };
+  const withOptions = await runCase(['tests/*.test.ts', '--test-concurrency=1', '--test-reporter', 'spec']);
+  assert.deepEqual(withOptions.lines, ['a', 'b']);
   if (process.platform === 'win32') {
-    assert.match(stderr, /Falló la preparación del perfil inicializado \(qa_browser_unavailable\)/);
-    assert.ok(!stderr.includes(root));
+    assert.match(withOptions.stderr, /Falló la preparación del perfil inicializado \(qa_browser_unavailable\)/);
+    assert.ok(!withOptions.stderr.includes(root));
   }
+  assert.deepEqual((await runCase(['tests/*.test.ts'])).lines, ['a', 'b']);
+  assert.deepEqual((await runCase(['tests/*.test.ts', 'tests/a.test.ts'])).lines, ['a']);
+  assert.deepEqual((await runCase(['tests/*.test.ts', '--test-concurrency=1', 'tests/*.test.ts'])).lines, ['a', 'b']);
 });
 
 test('la plantilla cerrada entrega copias independientes a montajes simultáneos', { skip: !candidate }, async t => {
@@ -92,7 +107,9 @@ test('la plantilla cerrada entrega copias independientes a montajes simultáneos
   } finally {
     await other.close();
   }
-  assert.deepEqual((await readdir(root)).sort(), ['manifest.json', 'template']);
+  const entries = await readdir(root);
+  assert.equal(entries.filter(name => name.startsWith('copy-ok-')).length, 2);
+  assert.deepEqual(entries.filter(name => !name.startsWith('copy-')).sort(), ['manifest.json', 'template']);
 });
 
 test('una copia parcial y una plantilla dañada vuelven a un perfil vacío', { skip: !candidate }, async t => {
@@ -116,9 +133,59 @@ test('una copia parcial y una plantilla dañada vuelven a un perfil vacío', { s
     '[chromium] Falló la copia del perfil inicializado (ENOSPC); se usará un perfil nuevo',
     '[chromium] Falló la copia del perfil inicializado (ERR_SQLITE_ERROR); se usará un perfil nuevo',
   ]);
-  assert.deepEqual((await readdir(root)).sort(), [
+  const entries = await readdir(root);
+  assert.equal(entries.filter(name => name.startsWith('copy-failed-')).length, 2);
+  assert.deepEqual(entries.filter(name => !name.startsWith('copy-')).sort(), [
     'manifest.json', ...[copyFailure, corruptTemplate].map(path => path.split(/[\\/]/).at(-1)).sort(), 'template',
   ]);
+});
+
+test('prepara una plantilla válida aunque Chrome tarde en salir tras confirmar el cierre', { skip: !candidate }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'filigranas-test-plantilla-'));
+  t.after(() => rm(root, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 }));
+  const call = Pipe.prototype.call;
+  let closedSlowly = false;
+  t.mock.method(Pipe.prototype, 'call', function (method, ...args) {
+    if (method !== 'Browser.close') return call.call(this, method, ...args);
+    this.child.once('exit', () => { closedSlowly = !this.child.killed; });
+    // Keep real Chrome alive beyond the normal 1,500 ms grace after the reply.
+    setTimeout(() => { call.call(this, method, ...args).catch(() => {}); }, 1_800);
+    return Promise.resolve({});
+  });
+  await prepareTemplate(root, candidate);
+  assert.ok(closedSlowly);
+  assert.ok((await readdir(await copyTemplate(root, candidate))).includes('Local State'));
+});
+
+test('publica la plantilla tras SQLITE_BUSY al validar y EPERM al renombrar', { skip: !candidate }, async t => {
+  const root = await mkdtemp(join(tmpdir(), 'filigranas-test-plantilla-'));
+  t.after(() => rm(root, { force: true, recursive: true, maxRetries: 5, retryDelay: 100 }));
+  const rename = fs.rename;
+  const prepare = DatabaseSync.prototype.prepare;
+  let sqliteAttempts = 0;
+  t.mock.method(DatabaseSync.prototype, 'prepare', function (sql) {
+    if (sql === 'PRAGMA quick_check' && ++sqliteAttempts === 1) {
+      throw Object.assign(Error('SQLite ocupado simulado'), { code: 'ERR_SQLITE_ERROR', errcode: 5 });
+    }
+    return prepare.call(this, sql);
+  });
+  let attempts = 0;
+  const mock = t.mock.method(fs, 'rename', async (source, dest) => {
+    if (dest === join(root, 'template') && ++attempts === 1) {
+      throw Object.assign(Error('bloqueo de perfil simulado'), { code: 'EPERM' });
+    }
+    return rename(source, dest);
+  });
+  syncBuiltinESMExports();
+  try {
+    await prepareTemplate(root, candidate);
+    assert.equal(attempts, 2);
+    assert.equal(sqliteAttempts, 2);
+    assert.ok((await readdir(await copyTemplate(root, candidate))).includes('Local State'));
+  } finally {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test('dos procesos de prueba reciben una sola plantilla publicada y el lanzador limpia la suite', {
@@ -151,10 +218,14 @@ test('dos procesos de prueba reciben una sola plantilla publicada y el lanzador 
   }));
   const runner = spawn(process.execPath, [runnerPath, '--test-concurrency=2', ...workers], {
     env: { ...process.env, FILIGRANAS_MOUNT_CHROMIUM: candidate },
-    stdio: 'ignore',
+    stdio: ['ignore', 'pipe', 'ignore'],
   });
+  let output = '';
+  runner.stdout.setEncoding('utf8').on('data', chunk => { output += chunk; });
   const [code] = await once(runner, 'close');
   assert.equal(code, 0);
+  assert.match(output, /Plantilla preparada en \d+ ms/);
+  assert.match(output, /Copias correctas=2 fallidas=0/);
   const [a, b] = await Promise.all(['a', 'b'].map(async name => JSON.parse(await readFile(join(root, name + '.json'), 'utf8'))));
   assert.equal(a.directory, b.directory);
   assert.equal(a.manifest, b.manifest);

@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { cp, mkdtemp, readFile, realpath, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { setTimeout as delay } from 'node:timers/promises';
 import { launch, probe } from '../src-tauri/src/browser/runtime.mjs';
 
 const chrome = join(process.env.PROGRAMFILES || 'C:/Program Files', 'Google/Chrome/Application/chrome.exe');
@@ -10,7 +11,6 @@ export const mountBrowser = process.env.FILIGRANAS_MOUNT_CHROMIUM ||
 
 const profileErrors = new Set([
   'invalid_local_state', 'invalid_cookie_database', 'profile_browser_mismatch',
-  'qa_test_profile_close_failed',
 ]);
 const systemErrors = new Set([
   'EACCES', 'EBUSY', 'EEXIST', 'EIO', 'EMFILE', 'ENOENT', 'ENOSPC', 'ENOTDIR', 'EPERM',
@@ -19,10 +19,44 @@ const systemErrors = new Set([
 export function profileFailureReason(error) {
   if (systemErrors.has(error?.code)) return error.code;
   if (profileErrors.has(error?.message)) return error.message;
-  if (error?.message?.startsWith('qa_browser_unavailable:')) return 'qa_browser_unavailable';
-  if (error?.message?.startsWith('qa_timeout_uncertain:')) return 'qa_timeout_uncertain';
+  const message = typeof error?.message === 'string' ? error.message : '';
+  if (message === 'qa_test_profile_close_failed') {
+    const exit = Number.isInteger(error.exitCode) ? error.exitCode : 'sin código';
+    const signal = /^SIG[A-Z0-9]+$/.test(error.signalCode ?? '') ? error.signalCode : 'sin señal';
+    return `qa_test_profile_close_failed, salida=${exit}, señal=${signal}`;
+  }
+  if (message.startsWith('qa_browser_unavailable:')) return 'qa_browser_unavailable';
+  if (message.startsWith('qa_timeout_uncertain:')) return 'qa_timeout_uncertain';
   if (error instanceof SyntaxError) return 'invalid_profile_json';
   return 'unexpected_error';
+}
+
+class ProfilePublicationError extends Error {
+  constructor(stage, cause) {
+    super('profile_publication_failed', { cause });
+    this.stage = stage;
+  }
+}
+async function publishSeed(stage, operation) {
+  const deadline = performance.now() + 2_000;
+  for (;;) {
+    try {
+      return await operation();
+    } catch (error) {
+      const busy = ['EBUSY', 'EPERM'].includes(error?.code) ||
+        (error?.code === 'ERR_SQLITE_ERROR' && [5, 6].includes(error.errcode & 255));
+      if (!busy || performance.now() >= deadline) {
+        throw new ProfilePublicationError(stage, error);
+      }
+      await delay(100);
+    }
+  }
+}
+
+export function preparationFailureReason(error) {
+  return error instanceof ProfilePublicationError
+    ? `${error.stage}: ${profileFailureReason(error.cause)}`
+    : profileFailureReason(error);
 }
 
 async function browserIdentity(candidate) {
@@ -53,8 +87,8 @@ export async function prepareTemplate(root, candidate) {
     testProfile: {
       create: () => mkdtemp(join(root, 'seed-')),
       capture: async profile => {
-        await validateProfile(profile);
-        await rename(profile, join(root, 'template'));
+        await publishSeed('validar plantilla', () => validateProfile(profile));
+        await publishSeed('publicar plantilla', () => rename(profile, join(root, 'template')));
       },
     },
   });
@@ -66,7 +100,13 @@ export async function prepareTemplate(root, candidate) {
   }
   const staged = join(root, 'manifest.tmp');
   await writeFile(staged, JSON.stringify({ identity, version }), { flag: 'wx' });
-  await rename(staged, join(root, 'manifest.json'));
+  await publishSeed('publicar manifiesto', () => rename(staged, join(root, 'manifest.json')));
+}
+
+async function countCopy(root, outcome) {
+  await mkdtemp(join(root, `copy-${outcome}-`)).catch(() => {
+    console.warn('[chromium] No se pudo registrar el recuento de copias');
+  });
 }
 
 export async function copyTemplate(root, candidate, copy = cp) {
@@ -82,10 +122,12 @@ export async function copyTemplate(root, candidate, copy = cp) {
       filter: path => !/^(?:singleton.*|lock|lockfile|.*\.lock)$/i.test(basename(path)),
     });
     await validateProfile(profile);
+    await countCopy(root, 'ok');
     return profile;
   } catch (error) {
     if (profile) await rm(profile, { recursive: true, force: true }).catch(() => {});
     console.warn(`[chromium] Falló la copia del perfil inicializado (${profileFailureReason(error)}); se usará un perfil nuevo`);
+    await countCopy(root, 'failed');
     // Keep fallback profiles under the suite root so the supervisor can remove them too.
     return mkdtemp(join(root, 'mount-')).catch(() => undefined);
   }

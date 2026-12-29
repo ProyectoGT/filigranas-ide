@@ -188,11 +188,12 @@ export class Pipe {
     });
   }
 
-  async close() {
+  async close(graceMs) {
     const child = this.child;
     const exited = () => child.exitCode !== null || child.signalCode !== null;
     if (exited()) return;
-    try { await this.call('Browser.close'); } catch { if (!exited()) child.kill(); }
+    // A seed must exit on its own even if the CDP pipe closes before its reply.
+    try { await this.call('Browser.close'); } catch { if (graceMs === undefined && !exited()) child.kill(); }
     if (exited()) return;
     await new Promise(resolve => {
       const finish = () => {
@@ -200,7 +201,7 @@ export class Pipe {
         child.off('exit', finish);
         resolve();
       };
-      const timer = setTimeout(() => { child.kill(); finish(); }, 1500);
+      const timer = setTimeout(() => { child.kill(); finish(); }, graceMs ?? 1500);
       child.once('exit', finish);
     });
   }
@@ -443,9 +444,13 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
     const close = async () => {
       if (closed) return; closed = true; gate.close();
       try {
-        await cdp.close();
+        await cdp.close(testProfile?.capture ? 8_000 : undefined);
         if (testProfile?.capture) {
-          if (child.exitCode !== 0) throw Error('qa_test_profile_close_failed');
+          if (child.exitCode !== 0) {
+            throw Object.assign(Error('qa_test_profile_close_failed'), {
+              exitCode: child.exitCode, signalCode: child.signalCode,
+            });
+          }
           await testProfile.capture(profile);
         }
       } finally {
