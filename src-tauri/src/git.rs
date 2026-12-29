@@ -34,8 +34,9 @@ fn repo(state: &AppState, project: &str) -> CmdResult<PathBuf> {
     Ok(PathBuf::from(project_path(&*state.db.lock().map_err(err)?, project)?))
 }
 
-/// Ruta relativa al repositorio tal como la da `git status`. Rechaza rutas
-/// absolutas y `..` para que nunca se salga del proyecto.
+/// Ruta relativa sin `..` ni componentes absolutos para que nunca se salga del
+/// proyecto. Según el llamador puede ser relativa a la raíz del repositorio
+/// (como la devuelve `git status`) o a la carpeta del proyecto (`diff_texts_at`).
 pub(crate) fn relative(path: &str) -> CmdResult<&str> {
     let ok = !path.is_empty() && Path::new(path).components().all(|c| matches!(c, Component::Normal(_)));
     if ok {
@@ -242,6 +243,9 @@ pub async fn git_diff_texts(app: tauri::AppHandle, project: String, path: String
 }
 
 /// Versión en `against` y versión en disco de un archivo de `repo`.
+/// `path` y `orig` se interpretan desde la carpeta `repo` (`{against}:./{before}`
+/// y `repo.join(path)`), a diferencia de los demás modos de `diff_ref_at`, que
+/// resuelven los blobs desde la raíz del repositorio.
 pub(crate) fn diff_texts_at(repo: &Path, against: &str, path: &str, orig: Option<&str>) -> CmdResult<DiffTexts> {
     let repo = repo.to_path_buf();
     let against = valid_ref(against)?;
@@ -753,6 +757,7 @@ pub(crate) fn diff_ref_at(
     let path = relative(path)?;
     let before = relative(orig.unwrap_or(path))?;
     match mode {
+        // `worktree` resuelve la ruta desde `repo` vía `diff_texts_at`; los demás modos leen blobs desde la raíz del repo.
         "worktree" => diff_texts_at(repo, "HEAD", path, orig),
         "staged" => {
             let old = cat_blob_optional(repo, &format!("HEAD:{before}"))?;
