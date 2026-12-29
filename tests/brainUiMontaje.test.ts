@@ -452,6 +452,27 @@ const sendReport = async (outcome: string) => {
     await waitUntil(() => !!root.querySelector('.cv-card[data-id="c501"].sel'), 'c501 reañadida y seleccionada');
     await waitUntil(() => root.querySelectorAll('.cv-edges path').length === 1, 'la relación c10->c501 vuelve a dibujarse');
 
+    // Menor 1 (#359): Aceptar una tarjeta con proposed=true cuya inferencia ya no existe pasa por el núcleo, avisa y sigue proposed.
+    await app.lienzoGuardia.guardar();
+    await appActions.selectProject('B');
+    state.inferencesByProject.A = [];
+    state.canvasByProject.A = JSON.stringify({
+      cards: [{ id: 'cinf-777', noteId: 'inf-777', x: 40, y: 40, w: 240, proposed: true }],
+      edges: [],
+      groups: [],
+    });
+    await appActions.selectProject('A');
+    await waitUntil(() => !!root.querySelector('.cv-card[data-id="cinf-777"].proposed'), 'cinf-777 montada como proposed');
+    const decideAntesAceptar = state.decideCalls.length;
+    const errToastsAntes = appState.toasts.filter(t => t.kind === 'error').length;
+    state.decideMode = 'fail';
+    findButton(root.querySelector('.cv-card[data-id="cinf-777"]')!, 'Aceptar').click();
+    await waitUntil(() => state.decideCalls.length === decideAntesAceptar + 1, 'Aceptar llama al núcleo aunque inf-777 no esté en inferencias');
+    await wait(50);
+    assert(root.querySelector('.cv-card[data-id="cinf-777"]')?.classList.contains('proposed'), 'Aceptar rechazado no marca la tarjeta como aceptada');
+    assert(appState.toasts.filter(t => t.kind === 'error').length > errToastsAntes, 'Aceptar rechazado avisa con toast de error');
+    state.decideMode = 'ok';
+
     reportPhase('cases_done');
     await sendReport('PASS');
   } catch (err: any) {
