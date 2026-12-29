@@ -270,29 +270,20 @@ El comando usó `--test-concurrency=1`. Los dos montajes están en archivos dist
 
 La espera medida es la primera lectura del almacén de un perfil nuevo. En Chromium, el backend SQLite espera la inicialización de su delegado criptográfico antes de despachar la lectura. OSCrypt usa DPAPI en Windows, mientras que App-Bound Encryption requiere el directorio de datos predeterminado y los montajes usan directorios temporales. Eso sitúa la espera en una ruta que incluye OSCrypt y la base de datos, pero el tiempo de CDP no permite atribuirla a DPAPI, SQLite o al servicio de red por separado. [Carga del backend SQLite](https://chromium.googlesource.com/chromium/src/net/+/HEAD/extras/sqlite/sqlite_persistent_cookie_store.cc) · [OSCrypt en Windows](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/components/os_crypt/async/browser/os_crypt_win.cc) · [Requisitos de App-Bound Encryption](https://chromium.googlesource.com/chromium/src/+/main/chrome/browser/os_crypt/app_bound_encryption_win.cc).
 
-### Comparación local y comprobación en CI
+### Comparación intercalada en CI y corrección
 
-Tres pasadas consecutivas del diagnóstico con Chrome 158.0.8127.110 y Node 26.0.0 en Windows. Cada pasada lanza un perfil nuevo, su copia tras cerrar Chrome, el original reabierto y un segundo perfil nuevo. Cada proceso lee el almacén dos veces; la segunda lectura sirve de control dentro del mismo proceso.
+En Windows, después de la suite del commit `631217c`, la sonda completó 27 rondas intercaladas. Las cifras se refieren a la primera lectura de cookies. [Registro del job de Windows](https://github.com/ProyectoGT/filigranas-ide/actions/runs/52609348383/job/162795300228).
 
-| Perfil | Primera lectura en las tres pasadas |
-|---|---|
-| Nuevo, antes de la copia | 40, 49 y 100 ms |
-| Copia | 33, 3 y 62 ms |
-| Original reabierto | 28, 16 y 25 ms |
-| Nuevo, al final | 54, 85 y 56 ms |
+| Variante | Mediana | Máximo | Esperas > 2 s |
+|---|---:|---:|---:|
+| A · perfil nuevo | 1.518 ms | 2.864 ms | 4 |
+| B · copia de un perfil inicializado | 8 ms | 28 ms | 0 |
+| C · apertura anticipada de SQLite | 1.697,5 ms | 2.740 ms | — |
 
-Las segundas lecturas tardaron de 2 a 45 ms. Copiar el perfil costó de 780 a 877 ms, más que el ahorro local. El atasco de segundos no se reprodujo. Con esos resultados se conserva un perfil nuevo por montaje. El calentamiento único ya estaba activo cuando ocurrió el fallo y la suite de Windows ya ejecuta un archivo a la vez. Desactivar el cifrado cambiaría el comportamiento del almacén que queremos medir.
+Con copia y arranque incluidos, B tardó aproximadamente 505 ms frente a 1.750 ms de A. C no mejoró la mediana. En ninguna variante reapareció la espera de 24–25 s, así que **B no está demostrada contra ese extremo**. La comparación tampoco identifica qué operación interna de Chrome produce el retraso.
 
-La sonda temporal de #379 intercala tres variantes en orden A, B, C hasta agotar el presupuesto. Antes de la suite y después del calentamiento hay hasta dos rondas en 35 s. Después de la suite, incluso si falla, hay hasta 165 s de presupuesto interno con margen reservado para cerrar Chrome y borrar los perfiles, dentro del límite de 3 minutos del paso.
+Se aplica B a los montajes de Windows ejecutados con `pnpm test`. El lanzador inicia Chrome una vez con un perfil temporal vacío y el proxy sin orígenes permitidos, espera al almacén de cookies y cierra el navegador. Publica el manifiesto por renombrado antes de iniciar los procesos de test. El manifiesto registra la versión reportada por Chrome y la identidad de su ejecutable. Cada montaje prepara y valida su propia copia, omite los archivos de bloqueo y comprueba la integridad del SQLite y que el almacén esté vacío. Un fallo de preparación o copia se registra y vuelve al perfil nuevo. El arranque del montaje y sus comprobaciones conservan sus propios errores.
 
-| Variante | Perfil |
-|---|---|
-| A | Nuevo, con la configuración de referencia. |
-| B | Copia temporal de un único perfil sintético inicializado y cerrado previamente. |
-| C | Nuevo, con `--enable-features=SQLitePersistentCookieStoreEarlyInit:check_disk/false`. Chromium adelanta la apertura de SQLite incluso cuando el archivo aún no existe y conserva la inicialización de OSCrypt. |
+El lanzador borra su directorio temporal al salir o al recibir una interrupción gestionable. Los montajes conservan `cookie_store_ready` y los plazos previos. Los comandos directos con `node --test` no inicializan la plantilla. La ruta de lanzamiento de Browser QA usa los valores predeterminados y la sonda de la PR se retira de la CI.
 
-El cambio de Chromium y su prueba con `check_disk=false` describen el comportamiento esperado de C. En Chrome 158 local, `chrome.dll` contiene el nombre de la función y la verificación por CDP confirma que Chrome recibe el argumento completo. Eso verifica la presencia y el paso de la opción; la comparación de tiempos mide su efecto en el runner. [Cambio de Chromium](https://chromium.googlesource.com/chromium/src/net/+/e040f2f39383308cfd3106a37db9aa33c4fac097) · [Prueba del parámetro](https://chromium.googlesource.com/chromium/src/net/+/refs/heads/main/extras/sqlite/sqlite_persistent_cookie_store_unittest.cc).
-
-La sonda visita solo `about:blank`, usa un proxy con lista vacía y borra sus perfiles. Cada muestra registra copia, arranque, primera lectura y tiempo total. Los resúmenes indican `n`, lecturas completas, mediana, máximo y recuentos por encima de 2 y 10 s. Mediana y máximo usan lecturas completas. Los recuentos también incluyen las esperas agotadas cuyo límite observado ya supera el umbral. El control de plantilla y la verificación de C quedan fuera de los resúmenes. Ejecución local con `node scripts/ci/almacen-chromium.mjs antes` o sin `antes` para el muestreo largo, con `FILIGRANAS_MOUNT_CHROMIUM` apuntando a Chrome.
-
-Si A exhibe esperas largas, compara cuántas aparecen en B y C y si baja el tiempo total, incluida la copia de B y el arranque de C. Si todas las variantes son rápidas, la CI no ofrece una muestra del episodio. Si reaparece `Page.navigate` con `documentPaused=0` tras un `cookie_store_ready` rápido, el almacén no explica ese caso. La sonda se retirará en la misma PR una vez elegida la corrección. Los plazos y las aserciones de la suite se conservan.
+Quedan pendientes las tres ejecuciones consecutivas de la suite TS completa y observar nuevas ejecuciones de CI de Windows, en particular si vuelve una espera de 24–25 s.
