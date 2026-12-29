@@ -38,10 +38,22 @@ export function createBrainContextTracker(initialProjectId = ''): BrainContextTr
   };
 }
 
-/** Indica si una tarjeta corresponde a una propuesta que exige confirmación del núcleo en modo real. */
-export function isProposalCard(card: Pick<CanvasCard, 'noteId' | 'proposed'>, noteStatus?: NoteStatus): boolean {
+/**
+ * Indica si una tarjeta corresponde a una propuesta pendiente que exige confirmación del núcleo en modo real.
+ * Cuando `inferencesLoaded` es true, la lista completa de inferencias pendientes del proyecto se ha leído con éxito:
+ * una tarjeta `inf-*` ausente de ella (`noteStatus === undefined`) es una tarjeta antigua/huérfana del lienzo.
+ * Si las inferencias están cargando o fallaron (`inferencesLoaded === false`), ante la duda se trata como propuesta
+ * para no descartar ni ocultar una propuesta viva en silencio.
+ */
+export function isProposalCard(
+  card: Pick<CanvasCard, 'noteId' | 'proposed'>,
+  noteStatus?: NoteStatus,
+  inferencesLoaded = false,
+): boolean {
   if (!card.noteId) return false;
-  return Boolean(card.proposed || noteStatus === 'proposal' || card.noteId.startsWith('inf-'));
+  if (noteStatus === 'proposal') return true;
+  if (inferencesLoaded) return false;
+  return Boolean(card.proposed || card.noteId.startsWith('inf-'));
 }
 
 export type DecisionOutcome = 'confirmed' | 'failed' | 'busy' | 'stale';

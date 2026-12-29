@@ -21,7 +21,7 @@ export function Palette(p: { app: App }) {
   const all = createMemo<Cmd[]>(() => [
     ...a.w.sessions.filter(s => s.projectId === a.projectId() && !s.archived && s.group !== 'archivo').map(s => ({ group: 'Conversaciones', label: s.title, hint: a.w.projects.find(x => x.id === s.projectId)?.name, icon: 'chat', run: () => a.openSession(s.id, s.projectId) })),
     ...TOOLS.map(([id, l, i]) => ({ group: 'Herramientas', label: l, icon: i, run: () => a.openTool(id) })),
-    ...a.w.notes.filter(n => n.projectId === a.projectId()).map(n => ({ group: 'Brain', label: n.title, icon: 'graph', run: () => { { const c = a.w.canvas[a.projectId()]?.cards.find(x => x.noteId === n.id); a.setModes('card', c?.id ?? ''); } a.openTool('brain'); } })),
+    ...a.w.notes.filter(n => n.projectId === a.projectId()).map(n => ({ group: 'Brain', label: n.title, icon: 'graph', run: () => a.abrirNotaEnBrain(n.id) })),
     { group: 'Ir', label: 'Inicio', icon: 'inicio', run: () => a.goHome() },
     ...a.w.projects.filter(pr => !a.real || !appState.projects.find(x => x.path === pr.id)?.archived).map(pr => ({ group: 'Proyectos', label: pr.name, hint: pr.branch, icon: 'workspace', run: () => a.setProject(pr.id) })),
     { group: 'Vista', label: a.focus() ? 'Salir de Focus' : 'Entrar en Focus', hint: combo('.'), icon: 'focus', run: () => a.setFocus(!a.focus()) },

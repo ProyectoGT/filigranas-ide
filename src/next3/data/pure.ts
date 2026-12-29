@@ -54,14 +54,73 @@ export function parDe(e: Edge): string | null {
 export const paresConfirmados = (edges: readonly Edge[]) => new Set(edges.map(parDe).filter((k): k is string => k !== null));
 /** Por cada par que el lienzo da por existente, los ID de Brain que mostraba; `null` si se intentó crear y no se confirmó. */
 export type Relaciones = Map<string, number[] | null>;
-type Tarjetas = { cards: { id: string; noteId?: string; proposed?: boolean }[]; edges: Edge[] };
+type Tarjetas = { cards: { id: string; noteId?: string; proposed?: boolean }[]; edges: Edge[]; omitted?: string[] };
+
+/** Lista tolerante y sin duplicados de `noteId` quitados explícitamente del lienzo. */
+export function parseOmitted(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const seen = new Set<string>();
+  for (const v of raw) if (typeof v === 'string' && v) seen.add(v);
+  return [...seen];
+}
+
+/** Devuelve el lienzo con `omitted` normalizado, o sin esa clave si está vacía. */
+export function conOmitted<C extends object>(cv: C, omitted: readonly string[]): C {
+  const clean = parseOmitted(omitted);
+  if (!clean.length) {
+    const { omitted: _, ...rest } = cv as C & { omitted?: string[] };
+    return rest as C;
+  }
+  return { ...cv, omitted: clean } as C;
+}
+
+/**
+ * Retira una tarjeta del lienzo sin archivar el recuerdo ni borrar relaciones de Brain.
+ * Solo añade `noteId` a `omitted` si es un recuerdo (no `inf-*`) y no queda ninguna otra tarjeta suya.
+ * Conserva las aristas confirmadas entre recuerdos (`parDe(e) !== null`) para no desvincularlas en el núcleo
+ * y que vuelvan a mostrarse si se reañade la tarjeta.
+ */
+export function quitarTarjeta<C extends Tarjetas>(cv: C, cardId: string): C {
+  const target = cv.cards.find(c => c.id === cardId);
+  if (!target) return cv;
+  const cards = cv.cards.filter(c => c.id !== cardId);
+  const edges = cv.edges.filter(e => (e.from !== cardId && e.to !== cardId) || parDe(e) !== null);
+  const omitted = parseOmitted(cv.omitted);
+  if (target.noteId && !target.noteId.startsWith('inf-') && !cards.some(c => c.noteId === target.noteId)) {
+    omitted.push(target.noteId);
+  }
+  return conOmitted({ ...cv, cards, edges }, omitted);
+}
+
+/**
+ * Vuelve a colocar en el lienzo un recuerdo que se había quitado y lo saca de `omitted`.
+ * Si ya tiene tarjeta en el lienzo, solo limpia `omitted` si estaba ahí.
+ */
+export function recolocarNota<C extends { cards: { id: string; noteId?: string; x: number; y: number; w: number; proposed?: boolean }[]; omitted?: string[] }>(
+  cv: C,
+  note: { id: string; status?: string },
+): C {
+  const prevOmitted = parseOmitted(cv.omitted);
+  const nextOmitted = prevOmitted.filter(id => id !== note.id);
+  if (cv.cards.some(c => c.noteId === note.id)) {
+    return nextOmitted.length === prevOmitted.length ? cv : conOmitted(cv, nextOmitted);
+  }
+  const k = cv.cards.length;
+  const card = { id: 'c' + note.id, noteId: note.id, x: 40 + (k % 3) * 300, y: 40 + Math.floor(k / 3) * 200, w: 260, proposed: note.status === 'proposal' };
+  return conOmitted({ ...cv, cards: [...cv.cards, card] }, nextOmitted);
+}
+
 /**
  * Lienzo sin las tarjetas de un recuerdo o propuesta que ya no existe. Las relaciones que ya estaban en Brain (`enBrain`)
  * no se tocan; las que faltaba crear se quitan, porque el núcleo ya no las admite.
  */
 export function sinNota<C extends Tarjetas>(cv: C, noteId: string, enBrain: (par: string) => boolean): C {
   const fuera = new Set(cv.cards.filter(c => c.noteId === noteId).map(c => c.id));
-  return { ...cv, cards: cv.cards.filter(c => !fuera.has(c.id)), edges: cv.edges.filter(e => { const par = parDe(e); return (!fuera.has(e.from) && !fuera.has(e.to)) || (par !== null && enBrain(par)); }) };
+  const omitted = parseOmitted(cv.omitted).filter(id => id !== noteId);
+  return conOmitted(
+    { ...cv, cards: cv.cards.filter(c => !fuera.has(c.id)), edges: cv.edges.filter(e => { const par = parDe(e); return (!fuera.has(e.from) && !fuera.has(e.to)) || (par !== null && enBrain(par)); }) },
+    omitted,
+  );
 }
 
 /**
@@ -82,7 +141,8 @@ export function conAceptada<C extends Tarjetas>(cv: C, noteId: string, entrada: 
     vistas.add(clave);
     return [n];
   });
-  return { ...cv, cards: cv.cards.flatMap(c => (c === suya ? [{ ...c, id, noteId: nota, proposed: false }] : viejas.has(c.id) ? [] : [c])), edges };
+  const omitted = parseOmitted(cv.omitted).filter(x => x !== nota);
+  return conOmitted({ ...cv, cards: cv.cards.flatMap(c => (c === suya ? [{ ...c, id, noteId: nota, proposed: false }] : viejas.has(c.id) ? [] : [c])), edges }, omitted);
 }
 
 /** Qué relaciones crear y cuáles borrar en Brain para que coincidan con las aristas confirmadas entre recuerdos. */

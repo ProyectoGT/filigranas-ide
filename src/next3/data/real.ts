@@ -59,7 +59,7 @@ function resetExt(project: string) {
 let freshCanvas = "";
 import { aceptarTarea, reintentarTarea, motivoAceptar, motivoReintentar, type AccionesDeps } from './taskActions';
 const layoutFailed = new Set<string>();
-import { noteOf, paresConfirmados, parseLayout, type Relaciones } from './pure';
+import { conOmitted, noteOf, paresConfirmados, parseLayout, parseOmitted, type Relaciones } from './pure';
 import { estadoDe, triageVersion, triar } from './triage';
 import { crearPublicacion, estadoPr, lecturaPulls, type EstadoPublicacion } from './entrega';
 import { contarCambios } from './larryResumen';
@@ -107,13 +107,15 @@ function buildWorld(): World {
   const cols = 3;
   // Disposición guardada en el núcleo + tarjetas de notas nuevas en rejilla + relaciones reales.
   const lay = ext.project === ap ? ext.layout : null;
-  // La búsqueda de notas puede estar pendiente, fallar o estar filtrada: su ausencia no borra el lienzo.
+  const omitted = parseOmitted(lay?.omitted);
+  const omittedSet = new Set(omitted);
+  // La búsqueda de notas puede estar pendiente, fallar o estar filtrada: su ausencia no borra el lienzo ni limpia `omitted`.
   const kept = ((lay?.cards ?? []) as any[]).map(c => { const n = notes.find(n => n.id === c.noteId); return { ...c, proposed: n ? n.status === 'proposal' : c.proposed }; });
   const placed = new Set(kept.map(c => c.noteId).filter(Boolean));
-  const fresh = notes.filter(n => !placed.has(n.id)).map((n, i) => { const k = kept.length + i; return { id: 'c' + n.id, noteId: n.id, x: 40 + (k % cols) * 300, y: 40 + Math.floor(k / cols) * 200, w: 260, proposed: n.status === 'proposal' }; });
+  const fresh = notes.filter(n => !placed.has(n.id) && !omittedSet.has(n.id)).map((n, i) => { const k = kept.length + i; return { id: 'c' + n.id, noteId: n.id, x: 40 + (k % cols) * 300, y: 40 + Math.floor(k / cols) * 200, w: 260, proposed: n.status === 'proposal' }; });
   const linkEdges = (ext.project === ap ? ext.links : []).map(l => ({ from: 'c' + l.from, to: 'c' + l.to, label: l.kind }));
   const ownEdges = ((lay?.edges ?? []) as any[]).filter(e => noteOf(e.from) === null || noteOf(e.to) === null || e.proposed);
-  const canvas: World['canvas'] = { [ap]: { groups: lay?.groups ?? [], edges: [...ownEdges, ...linkEdges], cards: [...kept, ...fresh] } } as any;
+  const canvas: World['canvas'] = { [ap]: conOmitted({ groups: lay?.groups ?? [], edges: [...ownEdges, ...linkEdges], cards: [...kept, ...fresh] }, omitted) } as any;
   const t0 = Math.min(...appState.tasks.map(t => t.createdAt), now);
   const toMin = (ms: number) => Math.round((ms - now) / 6e4);
   const tasks: Task[] = appState.tasks.map(t => ({
@@ -139,7 +141,9 @@ function buildWorld(): World {
   const containers = dv ? [...(dv.compose ?? []), ...(dv.linked ?? [])].map(c => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped',
     cpu: [], mem: 0, memMax: 0, ports: c.ports ?? [], uptime: c.health ?? c.state })) : [];
   const own = ext.project === ap;
-  const sync = { project: ap, core: appState.contextLoad.project === ap ? (appState.contextLoad.loading ? 'cargando' : appState.contextLoad.failed.length ? 'error' : 'ok') : 'cargando',
+  const coreOwn = appState.contextLoad.project === ap;
+  const sync = { project: ap, core: coreOwn ? (appState.contextLoad.loading ? 'cargando' : appState.contextLoad.failed.length ? 'error' : 'ok') : 'cargando',
+    inferences: !coreOwn || appState.contextLoad.loading ? 'cargando' : appState.contextLoad.failed.includes('inferences') ? 'error' : 'ok',
     docker: own ? ext.estado.docker : 'cargando', pulls: own ? ext.estado.pulls : 'cargando', branches: own ? ext.estado.branches : 'cargando', dockerStatus: own && dv ? dv.status : null, dockerMessage: own && dv ? dv.message : null, pullsMessage: own ? ext.pullsMsg : null, branchesMessage: own ? ext.branchesMsg : null,
     lienzo: !own ? 'cargando' : ext.layoutOk ? 'ok' : ext.layoutError ? 'error' : 'cargando', lienzoMessage: own ? ext.layoutError : null } as NonNullable<World['sync']>;
   const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision != null && d.revision > 0 ? ['r' + d.revision] : [], updated: now, by: '', url: d.url }));
@@ -204,7 +208,7 @@ export class RealBackend implements FiligranasBackend {
     startQuota();
     createRoot(() => {
       createEffect(on(() => [appState.projects, appState.activeProject, appState.sessions, appState.permissionsBySession, appState.sendErrBySession,
-        appState.streamingBySession, appState.modelBySession, appState.recentSessions, appState.queuedBySession, appState.brainEntries, appState.brainInferences, appState.tasks, appState.jevDecisions, appState.studioScreens, appState.dockerContainers, appState.workspaceFiles, appState.openFile, appState.localServices, appState.activeDiffTexts, appState.activeDiffFile, appState.larryPlan, JSON.stringify(appState.gitStatus), appState.gitStatus?.branch,
+        appState.streamingBySession, appState.modelBySession, appState.recentSessions, appState.queuedBySession, appState.brainEntries, appState.brainInferences, appState.contextLoad.project, appState.contextLoad.loading, appState.contextLoad.failed.includes('inferences'), appState.tasks, appState.jevDecisions, appState.studioScreens, appState.dockerContainers, appState.workspaceFiles, appState.openFile, appState.localServices, appState.activeDiffTexts, appState.activeDiffFile, appState.larryPlan, JSON.stringify(appState.gitStatus), appState.gitStatus?.branch,
         JSON.stringify(Object.values(appState.sessions).map(s => [s.id, s.status, s.paused, s.title, s.branch, s.integrated,
           // Leer cada clave: el objeto del store no cambia de referencia cuando cambia una sesión.
           appState.permissionsBySession[s.id]?.length, !!appState.streamingBySession[s.id], appState.sendErrBySession[s.id], appState.modelBySession[s.id], appState.queuedBySession[s.id]?.length])), triageVersion(), appState.chatLayout.active], () => this.emit({ type: 'world', world: buildWorld(), active: appState.activeProject ?? '' }), { defer: true }));

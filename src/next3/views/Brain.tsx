@@ -1,11 +1,12 @@
 // Brain: un único lienzo infinito. Tarjetas, grupos y conexiones; los agentes proponen,
 // el usuario acepta. Cada tarjeta conserva su procedencia.
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
+import { For, Show, batch, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
 import type { App } from '../store';
 import type { CanvasCard, CanvasEdge, NoteKind, NoteStatus } from '../types';
 import { CIcon, Icon } from '../ui/Icon';
 import './Brain.css';
 import { aplicarDecisionArista, createBrainContextTracker, decidirPropuestaCanvas, isProposalCard, persistirNotaProvisional, provisionalesObsoletas } from '../../brainCanvasModel';
+import { quitarTarjeta } from '../data/pure';
 
 export const KIND: Record<NoteKind, string> = { decision: 'Decisión', requirement: 'Requisito', constraint: 'Restricción', learning: 'Aprendizaje', doc: 'Documento', idea: 'Idea', reference: 'Referencia' };
 export const STATUS: Record<NoteStatus, string> = { verified: 'Verificado', approved: 'Aprobado', hypothesis: 'Hipótesis', proposal: 'Propuesta' };
@@ -113,11 +114,12 @@ export function Brain(p: { app: App }) {
       a.toast({ tone: 'info', title: 'Steve propone una tarjeta', detail: 'Acéptala o descártala en el lienzo' });
     }, 1400);
   }
+  const inferencesLoaded = () => a.real && a.w.sync?.project === pid() && a.w.sync?.inferences === 'ok';
   async function accept(cd: CanvasCard, share = false) {
     if (!editable()) return;
     const noteStatus = note(cd.noteId)?.status;
     const title = label(cd), antes = cd.id;
-    const needsConfirm = a.real && isProposalCard(cd, noteStatus);
+    const needsConfirm = a.real && isProposalCard(cd, noteStatus, inferencesLoaded());
     await decidirPropuestaCanvas({
       card: cd,
       approve: true,
@@ -153,7 +155,7 @@ export function Brain(p: { app: App }) {
   async function remove(cd: CanvasCard) {
     if (!editable()) return;
     const noteStatus = note(cd.noteId)?.status;
-    const proposal = isProposalCard(cd, noteStatus);
+    const proposal = isProposalCard(cd, noteStatus, inferencesLoaded());
     if (proposal) {
       await decidirPropuestaCanvas({
         card: cd,
@@ -175,9 +177,14 @@ export function Brain(p: { app: App }) {
       return;
     }
     const originPid = pid();
-    if (a.w.canvas[originPid]) {
-      (a.setW as any)('canvas', originPid, 'cards', (l: CanvasCard[]) => l.filter(x => x.id !== cd.id));
-      a.setW('canvas', originPid, 'edges', l => l.filter(e => e.from !== cd.id && e.to !== cd.id));
+    const cv = a.w.canvas[originPid];
+    if (cv) {
+      const next = quitarTarjeta(cv, cd.id);
+      batch(() => {
+        (a.setW as any)('canvas', originPid, 'cards', next.cards);
+        a.setW('canvas', originPid, 'edges', next.edges);
+        (a.setW as any)('canvas', originPid, 'omitted', next.omitted?.length ? next.omitted : undefined);
+      });
     }
     if (sel() === cd.id) setSel('');
   }
@@ -249,7 +256,7 @@ export function Brain(p: { app: App }) {
             </div>
           )}</For>
           <svg class="cv-edges">
-            <For each={c().edges}>{e => <path classList={{ proposed: e.proposed, hot: sel() === e.from || sel() === e.to }} d={edgePath(e.from, e.to)} />}</For>
+            <For each={c().edges.filter(e => card(e.from) && card(e.to))}>{e => <path classList={{ proposed: e.proposed, hot: sel() === e.from || sel() === e.to }} d={edgePath(e.from, e.to)} />}</For>
           </svg>
           <For each={c().edges}>{e => (
             <Show when={e.proposed && card(e.from) && card(e.to) && !card(e.to)?.proposed}>
