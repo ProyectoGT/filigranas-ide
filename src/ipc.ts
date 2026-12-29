@@ -2835,12 +2835,13 @@ export const integrations = {
 };
 
 /** RF-28: copias del perfil. `label`: `manual`, `pre-restore` o `pre-vN` (antes de una migración). */
-export type DataBackup = { file: string; label: string; size: number; modified: number | null };
-export type RestoreStatus = { pending: boolean; schemaVersion: number | null; error: string | null; rawBackups: string[] };
+export type DataBackup = { file: string; label: string; size: number | null; modified: number | null };
+export type RestoreStatus = { pending: boolean; schemaVersion: number | null; error: string | null; rawBackups: DataBackup[] };
 export const dataBackups = {
   list: () => invoke<DataBackup[]>('data_backups_list'),
   create: () => invoke<DataBackup[]>('data_backup_create'),
   exportTo: (file: string, dest: string) => invoke<void>('data_backup_export', { file, dest }),
+  delete: (file: string) => invoke<void>('data_backup_delete', { file }),
   /** Restaura una copia propia (`file`) o importa un archivo (`path`) en el próximo arranque. */
   schedule: (src: { file: string } | { path: string }) =>
     invoke<RestoreStatus>('data_restore_schedule', { file: 'file' in src ? src.file : null, path: 'path' in src ? src.path : null }),

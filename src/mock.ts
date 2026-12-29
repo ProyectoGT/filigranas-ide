@@ -1564,6 +1564,10 @@ mockIPC(
         return mockBackups;
       case 'data_backup_export':
         return null;
+      case 'data_backup_delete':
+        if (!mockBackups.some((b) => b.file === a.file)) return fail('Copia de seguridad desconocida');
+        mockBackups = mockBackups.filter((b) => b.file !== a.file);
+        return null;
       case 'data_restore_schedule':
         if (a.file && !mockBackups.some((b) => b.file === a.file)) return fail('Copia de seguridad desconocida');
         mockRestorePending = true;
