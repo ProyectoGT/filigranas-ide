@@ -1,0 +1,487 @@
+// Arnés de tests/brainQuitar.test.ts (#359): almacén, backend y lienzo reales sobre un núcleo simulado con estado.
+// Comprueba los 6 comportamientos exigidos y las precisiones de #359: quitar antes del guardado, tras guardar y al
+// recargar (incluido reinicio limpio), fallo de guardado, duplicados antiguos, propuesta viva, recuerdo nuevo y reañadir,
+// relaciones sin borrar y aislamiento entre proyectos.
+import { registerHooks } from 'node:module';
+import { existsSync } from 'node:fs';
+import { relative, sep } from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import assert from 'node:assert/strict';
+
+const repo = fileURLToPath(new URL('..', import.meta.url)).replace(/[\\/]$/, '');
+const mem = new Map();
+globalThis.localStorage = { getItem: k => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, v), removeItem: k => mem.delete(k) };
+globalThis.window = globalThis;
+globalThis.addEventListener = () => {};
+globalThis.setInterval = () => 0;
+const reloj = globalThis.setTimeout;
+globalThis.setTimeout = (fn, ms, ...r) => reloj(fn, ms === 700 ? 60 : ms, ...r);
+const wait = ms => new Promise(r => reloj(r, ms));
+
+const f = (globalThis.fixture = {
+  saveFails: false,
+  inferencesFail: false,
+  searchEmpty: false,
+  decideFails: false,
+  decideCalls: [],
+  unlinkCalls: [],
+  forgetCalls: [],
+  avisos: [],
+  n: { inf: 0, entrada: 100, link: 0 },
+});
+const db = { inferences: [], entries: [], links: [], canvas: {} };
+const nuevo = (id, project, title) => ({ id, project, version: 1, title, body: 'Cuerpo ' + id, kind: 'decision', updated: 1 });
+
+f.brain = {
+  inferences: async p => {
+    if (f.inferencesFail) throw new Error('inferences_unavailable');
+    return structuredClone(db.inferences.filter(i => i.project === p));
+  },
+  search: async p => {
+    if (f.searchEmpty) return [];
+    return structuredClone(db.entries.filter(e => e.project === p));
+  },
+  decide: async (p, id, approve) => {
+    f.decideCalls.push({ project: p, id, approve });
+    if (f.decideFails) throw new Error('decide_failed');
+    const i = db.inferences.findIndex(x => x.id === id && x.project === p);
+    if (i < 0) throw new Error('la inferencia ya no está disponible en este proyecto');
+    const [inf] = db.inferences.splice(i, 1);
+    if (!approve) return null;
+    db.entries.push(nuevo(++f.n.entrada, p, inf.draft.title));
+    return f.n.entrada;
+  },
+  forget: async (p, id) => {
+    f.forgetCalls.push({ project: p, id });
+    db.entries = db.entries.filter(e => e.id !== id);
+    db.links = db.links.filter(l => l.from !== id && l.to !== id);
+  },
+  links: async p => structuredClone(db.links.filter(l => l.project === p)),
+  memoryLinks: async () => [],
+  link: async (p, l) => {
+    db.links.push({ ...l, project: p, id: ++f.n.link });
+    return f.n.link;
+  },
+  unlink: async (p, id) => {
+    f.unlinkCalls.push({ project: p, id });
+    db.links = db.links.filter(l => l.id !== id);
+  },
+  canvas: async p => db.canvas[p] ?? null,
+  saveCanvas: async (p, v) => {
+    if (f.saveFails) throw new Error('disco lleno');
+    db.canvas[p] = v;
+  },
+};
+
+const stubs = new Map([
+  ['src/permissionJournal.ts', 'export const permissionJournal = { record: () => {}, entries: () => [], hydrate: async () => {}, clear: () => {} };'],
+  ['src/app/codexSessions.ts', 'export const codexRespond = async () => {}; export const isCodexRequest = () => false; export const openCodexSession = async () => {};'],
+  ['src/app/control/controlStore.ts', 'export const controlActions = {}; export const pendingAttention = () => []; export const attentionProject = () => null;'],
+  ['src/next3/data/composer.ts', 'export const insertInto = () => {}; export const send = async () => {};'],
+  ['src/next3/data/quota.ts', 'export const startQuota = () => {};'],
+  ['src/next3/data/sessionConfig.ts', 'export const createConfigured = () => {}; export const effortOf = () => "Medio"; export const engineLabel = x => x;'],
+  ['src/next3/ui/editor.ts', 'export const persistDrafts = () => {};'],
+  ['src/unifiedDiff.ts', 'export const unifiedDiff = () => ({ rows: [] });'],
+  ['src/ipc.ts', `
+const f = globalThis.fixture;
+const emptyList = async () => [];
+export const api = { listDir: emptyList, openWorktree: async () => {} };
+export const brain = f.brain;
+export const sessions = { list: emptyList };
+export const git = { status: async () => null, log: emptyList, branchInventory: async () => null };
+export const gitOps = {};
+export const githubPr = { listRepo: async () => ({ authenticated: true, error: null, pulls: [] }) };
+export const pr = {};
+export const cancelReview = async () => {};
+export const tasks = { flow: async () => ({ tasks: [], plans: [] }) };
+export const flowRuntime = {};
+export const localServices = { list: emptyList };
+export const dockerContainers = { list: async () => ({ status: 'ok', message: null, engine: 'docker', composeFiles: [], compose: [], linked: [], unlinked: [], images: [], stats: {} }) };
+export const jevDecisionsList = emptyList;
+export const contextManifestsList = emptyList;
+export const design = { list: emptyList };
+export const engineering = { snapshot: async () => null };
+export const inbox = { list: emptyList };
+export const h3Admission = { supervisionSnapshot: async () => null };
+export const coolify = { listLinks: emptyList };
+export const jev = {};
+export const larry = {};
+export const providers = {};
+export const remotePairing = {};
+export const sandboxes = {};
+export const updateCheck = async () => null;
+`],
+]);
+
+registerHooks({
+  resolve(spec, ctx, next) {
+    let url;
+    if (spec.startsWith('.') && ctx.parentURL?.startsWith('file:')) {
+      url = new URL(spec, ctx.parentURL);
+      if (!existsSync(fileURLToPath(url)) && existsSync(fileURLToPath(url) + '.ts')) url = new URL(url.href + '.ts');
+    } else if (spec.startsWith('file:')) url = new URL(spec);
+    if (url) {
+      const p = fileURLToPath(url);
+      const rel = relative(repo, p);
+      const key = rel.startsWith('..') ? null : rel.split(sep).join('/');
+      if (key && stubs.has(key)) {
+        return { url: 'data:text/javascript,' + encodeURIComponent(stubs.get(key)), shortCircuit: true };
+      }
+      if (p.endsWith('.ts')) return { url: url.href, shortCircuit: true };
+    }
+    return next(spec, ctx);
+  },
+});
+
+const { appActions } = await import(pathToFileURL(repo + '/src/app/store.ts'));
+const { RealBackend } = await import(pathToFileURL(repo + '/src/next3/data/real.ts'));
+const { createApp } = await import(pathToFileURL(repo + '/src/next3/store.ts'));
+const { isProposalCard } = await import(pathToFileURL(repo + '/src/brainCanvasModel.ts'));
+const pure = await import(pathToFileURL(repo + '/src/next3/data/pure.ts'));
+const quitarTarjeta = pure.quitarTarjeta ?? ((cv, id) => ({
+  ...cv,
+  cards: cv.cards.filter(c => c.id !== id),
+  edges: cv.edges.filter(e => e.from !== id && e.to !== id),
+}));
+
+const avisar = appActions.pushToast;
+appActions.pushToast = function (m, tipo) { if (tipo === 'error') f.avisos.push(m); return avisar.call(this, m, tipo); };
+
+const backend = new RealBackend();
+const app = createApp(backend);
+await app.boot();
+const guardia = app.lienzoGuardia;
+
+/** Simula la acción «Quitar» de Brain.tsx sobre una tarjeta del proyecto activo. */
+async function quitarEnUI(pid, cardId) {
+  const cv = app.w.canvas[pid];
+  const cd = cv.cards.find(c => c.id === cardId);
+  assert.ok(cd, 'tarjeta existe antes de quitar: ' + cardId);
+  const noteStatus = app.w.notes.find(n => n.id === cd.noteId)?.status;
+  const infOk = app.w.sync?.project === pid && app.w.sync?.inferences === 'ok';
+  if (isProposalCard(cd, noteStatus, infOk)) {
+    const ok = await backend.decideProposal(cd.noteId, false, false);
+    if (!ok) return false;
+    app.setW('canvas', pid, 'cards', l => l.filter(x => x.id !== cd.id));
+    app.setW('canvas', pid, 'edges', l => l.filter(e => e.from !== cd.id && e.to !== cd.id));
+    return true;
+  }
+  const next = quitarTarjeta(cv, cd.id);
+  app.setW('canvas', pid, 'cards', next.cards);
+  app.setW('canvas', pid, 'edges', next.edges);
+  app.setW('canvas', pid, 'omitted', next.omitted?.length ? next.omitted : undefined);
+  return true;
+}
+
+let casos = 0;
+async function preparar(init) {
+  const A = 'Q' + ++casos;
+  const B = 'QB' + casos;
+  Object.assign(f, { saveFails: false, inferencesFail: false, searchEmpty: false, decideFails: false, decideCalls: [], unlinkCalls: [], forgetCalls: [], avisos: [] });
+  db.entries = [];
+  db.inferences = [];
+  db.links = [];
+  db.canvas = { [B]: JSON.stringify({ cards: [{ id: 'free-B', x: 10, y: 10, w: 260 }], edges: [], groups: [] }) };
+  await appActions.selectProject(B);
+  await wait(90);
+  init(A, B);
+  await appActions.selectProject(A);
+  await wait(90);
+  assert.equal(app.lienzoListo(), true);
+  assert.equal(guardia.pendiente(), false);
+  f.avisos = [];
+  return { A, B };
+}
+
+const fallos = [];
+const caso = async (nombre, fn) => {
+  try { await fn(); console.log('ok    ' + nombre); }
+  catch (e) { fallos.push(nombre); console.log('FALLO ' + nombre + ': ' + (e.stack || e.message)); }
+};
+
+// 1 y 2. Quitar tarjeta de recuerdo y tarjeta libre, recibir otro cambio antes de 700 ms, guardar y recargar (incluso reinicio).
+await caso('1+2 quitar recuerdo y tarjeta libre: no reaparecen antes del guardado, tras guardar ni al recargar (ni reinicio)', async () => {
+  const { A, B } = await preparar(A => {
+    db.entries = [nuevo(10, A, 'Diez'), nuevo(20, A, 'Veinte')];
+    db.links = [{ id: 1, project: A, from: 10, to: 20, kind: 'relacionado', note: '' }];
+    db.canvas[A] = JSON.stringify({
+      cards: [
+        { id: 'c10', noteId: '10', x: 10, y: 10, w: 260 },
+        { id: 'c20', noteId: '20', x: 300, y: 10, w: 260 },
+        { id: 'free-A', title: 'Libre', text: 'Nota propia', x: 600, y: 10, w: 260 },
+      ],
+      edges: [{ from: 'free-A', to: 'c10' }],
+      groups: [],
+    });
+  });
+  await quitarEnUI(A, 'c10');
+  await quitarEnUI(A, 'free-A');
+  // Llega otro cambio de datos antes del guardado diferido.
+  await backend.larryRefresh();
+  assert.deepEqual(app.w.canvas[A].cards.map(c => c.id), ['c20'], 'antes de guardar: siguen quitadas');
+  assert.deepEqual(app.w.canvas[A].omitted, ['10'], 'solo el recuerdo entra en omitted');
+
+  // Tras guardar: persiste en disco, no archiva el recuerdo ni borra la relación del núcleo.
+  await wait(100);
+  assert.equal(guardia.pendiente(), false);
+  const disco = JSON.parse(db.canvas[A]);
+  assert.deepEqual(disco.cards.map(c => c.id), ['c20']);
+  assert.deepEqual(disco.omitted, ['10']);
+  assert.equal(f.forgetCalls.length, 0, 'nunca archiva ni borra el recuerdo');
+  assert.equal(f.unlinkCalls.length, 0, 'no borra ninguna relación del núcleo');
+  assert.equal(db.links.length, 1, 'la relación sigue en Brain');
+  assert.ok(db.entries.some(e => e.id === 10), 'el recuerdo sigue en Brain');
+
+  // Ausencia temporal de notas (búsqueda vacía) nunca limpia omitted ni borra tarjetas.
+  f.searchEmpty = true;
+  await appActions.selectProject(B); await wait(90);
+  await appActions.selectProject(A); await wait(90);
+  assert.deepEqual(app.w.canvas[A].cards.map(c => c.id), ['c20'], 'búsqueda vacía no borra tarjetas');
+  assert.deepEqual(app.w.canvas[A].omitted, ['10'], 'búsqueda vacía no limpia omitted');
+  f.searchEmpty = false;
+
+  // Recargar con cambio de proyecto A -> B -> A.
+  await appActions.selectProject(B); await wait(90);
+  await appActions.selectProject(A); await wait(90);
+  assert.deepEqual(app.w.canvas[A].cards.map(c => c.id), ['c20'], 'al recargar sigue quitada');
+  assert.deepEqual(app.w.canvas[A].omitted, ['10']);
+
+  // Reinicio limpio (proyecto nuevo sin nada en memoria, hidratado desde el JSON guardado en disco).
+  const savedJson = db.canvas[A];
+  const { A: Aclean } = await preparar(Aclean => {
+    db.entries = [nuevo(10, Aclean, 'Diez'), nuevo(20, Aclean, 'Veinte')];
+    db.links = [{ id: 10, project: Aclean, from: 10, to: 20, kind: 'relacionado', note: '' }];
+    db.canvas[Aclean] = savedJson;
+  });
+  assert.deepEqual(app.w.canvas[Aclean].cards.map(c => c.id), ['c20'], 'tras reinicio limpio sigue quitada');
+  assert.deepEqual(app.w.canvas[Aclean].omitted, ['10']);
+});
+
+// 2b. Lectura tolerante de `omitted` corrupto o con duplicados.
+await caso('2b lectura tolerante de omitted inválido o con duplicados sin perder el lienzo', async () => {
+  const { A } = await preparar(A => {
+    db.entries = [nuevo(10, A, 'Diez'), nuevo(20, A, 'Veinte')];
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'c20', noteId: '20', x: 300, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+      omitted: [null, 123, '', '10', '10', { bad: true }],
+    });
+  });
+  assert.deepEqual(app.w.canvas[A].cards.map(c => c.id), ['c20']);
+  assert.deepEqual(app.w.canvas[A].omitted, ['10']);
+
+  const { A: A2 } = await preparar(A2 => {
+    db.entries = [nuevo(20, A2, 'Veinte')];
+    db.canvas[A2] = JSON.stringify({
+      cards: [{ id: 'c20', noteId: '20', x: 300, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+      omitted: 'no-es-array',
+    });
+  });
+  assert.deepEqual(app.w.canvas[A2].cards.map(c => c.id), ['c20']);
+  assert.equal('omitted' in app.w.canvas[A2], false, 'omitted vacío se omite');
+});
+
+// 3. Fallo de guardado: avisa, conserva la acción y el siguiente guardado la incluye.
+await caso('3 fallo de guardado: avisa, sigue quitada en pantalla y el siguiente guardado la persiste', async () => {
+  const { A, B } = await preparar(A => {
+    db.entries = [nuevo(10, A, 'Diez'), nuevo(20, A, 'Veinte')];
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'c10', noteId: '10', x: 10, y: 10, w: 260 }, { id: 'c20', noteId: '20', x: 300, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+    });
+  });
+  f.saveFails = true;
+  await quitarEnUI(A, 'c10');
+  await wait(100);
+  assert.ok(f.avisos.some(m => m.includes('No se pudo guardar el lienzo')), 'se avisa del fallo');
+  assert.equal(guardia.pendiente(), true, 'queda pendiente');
+  assert.deepEqual(app.w.canvas[A].cards.map(c => c.id), ['c20'], 'sigue quitada en pantalla');
+
+  // Cambio de proyecto con fallo y vuelta: no se pierde ni contamina B.
+  await appActions.selectProject(B); await wait(90);
+  assert.equal('omitted' in JSON.parse(db.canvas[B]), false, 'B no recibe omitted de A');
+  f.saveFails = false;
+  await appActions.selectProject(A); await wait(100);
+  assert.equal(guardia.pendiente(), false, 'reintento al volver guarda');
+  const disco = JSON.parse(db.canvas[A]);
+  assert.deepEqual(disco.cards.map(c => c.id), ['c20']);
+  assert.deepEqual(disco.omitted, ['10']);
+});
+
+// 4a. Dos tarjetas antiguas (cinf-1 muerta + c501): Quitar en cualquiera retira solo esa; la otra y el recuerdo se conservan.
+await caso('4a par antiguo (cinf-1 + c501): quitar cinf-1 no llama a decideProposal ni toca c501; quitar c501 conserva cinf-1', async () => {
+  // Subcaso 1: quitar cinf-1
+  const { A, B } = await preparar(A => {
+    db.entries = [nuevo(501, A, 'Recuerdo 501')];
+    db.inferences = [];
+    db.canvas[A] = JSON.stringify({
+      cards: [
+        { id: 'cinf-1', noteId: 'inf-1', x: 10, y: 10, w: 260, proposed: false },
+        { id: 'c501', noteId: '501', x: 300, y: 10, w: 260, proposed: false },
+      ],
+      edges: [],
+      groups: [],
+    });
+  });
+  assert.equal(app.w.sync.inferences, 'ok');
+  await quitarEnUI(A, 'cinf-1');
+  await backend.larryRefresh();
+  assert.equal(f.decideCalls.length, 0, 'no llama a decideProposal para cinf-1 muerta');
+  assert.deepEqual(app.w.canvas[A].cards.map(c => c.id), ['c501']);
+  await wait(100);
+  const disco1 = JSON.parse(db.canvas[A]);
+  assert.deepEqual(disco1.cards.map(c => c.id), ['c501']);
+  assert.equal('omitted' in disco1, false, 'omitted ausente cuando está vacío');
+  assert.ok(db.entries.some(e => e.id === 501), 'recuerdo 501 conservado');
+  await appActions.selectProject(B); await wait(90);
+  await appActions.selectProject(A); await wait(90);
+  assert.deepEqual(app.w.canvas[A].cards.map(c => c.id), ['c501'], 'cinf-1 sigue quitada al recargar');
+
+  // Subcaso 2: quitar c501, conservar cinf-1 y el recuerdo 501
+  const { A: A2, B: B2 } = await preparar(A2 => {
+    db.entries = [nuevo(501, A2, 'Recuerdo 501')];
+    db.inferences = [];
+    db.canvas[A2] = JSON.stringify({
+      cards: [
+        { id: 'cinf-1', noteId: 'inf-1', x: 10, y: 10, w: 260, proposed: false },
+        { id: 'c501', noteId: '501', x: 300, y: 10, w: 260, proposed: false },
+      ],
+      edges: [],
+      groups: [],
+    });
+  });
+  await quitarEnUI(A2, 'c501');
+  await backend.larryRefresh();
+  assert.deepEqual(app.w.canvas[A2].cards.map(c => c.id), ['cinf-1']);
+  await wait(100);
+  await appActions.selectProject(B2); await wait(90);
+  await appActions.selectProject(A2); await wait(90);
+  assert.deepEqual(app.w.canvas[A2].cards.map(c => c.id), ['cinf-1'], 'c501 sigue quitada al recargar y cinf-1 se conserva');
+  assert.deepEqual(JSON.parse(db.canvas[A2]).omitted, ['501']);
+  assert.ok(db.entries.some(e => e.id === 501), 'recuerdo 501 conservado');
+});
+
+// 4b. Dos tarjetas con el mismo noteId: solo entra en omitted al quitar la última.
+await caso('4b par antiguo con el mismo noteId: no entra en omitted mientras quede otra; al quitar la última, sí entra', async () => {
+  const { A, B } = await preparar(A => {
+    db.entries = [nuevo(501, A, 'Recuerdo 501')];
+    db.canvas[A] = JSON.stringify({
+      cards: [
+        { id: 'c501-old', noteId: '501', x: 10, y: 10, w: 260 },
+        { id: 'c501', noteId: '501', x: 300, y: 10, w: 260 },
+      ],
+      edges: [],
+      groups: [],
+    });
+  });
+  await quitarEnUI(A, 'c501-old');
+  await backend.larryRefresh();
+  await wait(100);
+  assert.deepEqual(app.w.canvas[A].cards.map(c => c.id), ['c501']);
+  assert.equal('omitted' in JSON.parse(db.canvas[A]), false, 'no entra en omitted mientras quede otra tarjeta');
+
+  await quitarEnUI(A, 'c501');
+  await wait(100);
+  assert.deepEqual(app.w.canvas[A].cards, []);
+  assert.deepEqual(JSON.parse(db.canvas[A]).omitted, ['501'], 'al quitar la última sí entra en omitted');
+  await appActions.selectProject(B); await wait(90);
+  await appActions.selectProject(A); await wait(90);
+  assert.deepEqual(app.w.canvas[A].cards, []);
+  assert.ok(db.entries.some(e => e.id === 501), 'el recuerdo sigue existiendo');
+});
+
+// 4c. Si la carga de inferencias falló, una tarjeta inf-* no se quita en silencio sin pasar por el núcleo.
+await caso('4c si falla la carga de inferencias, ante la duda inf-* pasa por decideProposal y no se oculta en silencio', async () => {
+  const { A } = await preparar(A => {
+    f.inferencesFail = true;
+    db.inferences = [{ id: 7, project: A, draft: { kind: 'decision', title: 'Viva', body: '' } }];
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'cinf-7', noteId: 'inf-7', x: 10, y: 10, w: 260, proposed: true }],
+      edges: [],
+      groups: [],
+    });
+  });
+  assert.equal(app.w.sync.inferences, 'error');
+  f.decideFails = true;
+  const ok = await quitarEnUI(A, 'cinf-7');
+  assert.equal(ok, false);
+  assert.equal(f.decideCalls.length, 1, 'intenta decidir en el núcleo ante la duda');
+  assert.deepEqual(app.w.canvas[A].cards.map(c => c.id), ['cinf-7'], 'no la oculta en silencio si el núcleo falla');
+});
+
+// 5. Propuesta viva pendiente: Quitar la descarta en el núcleo y no usa omitted.
+await caso('5 propuesta viva pendiente: Quitar la descarta en el núcleo y no usa omitted', async () => {
+  const { A } = await preparar(A => {
+    db.inferences = [{ id: 9, project: A, draft: { kind: 'decision', title: 'Propuesta viva', body: '' } }];
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'cinf-9', noteId: 'inf-9', x: 10, y: 10, w: 260, proposed: true }],
+      edges: [],
+      groups: [],
+    });
+  });
+  assert.equal(await quitarEnUI(A, 'cinf-9'), true);
+  assert.deepEqual(f.decideCalls, [{ project: A, id: 9, approve: false }]);
+  assert.equal(db.inferences.length, 0, 'descartada en el núcleo');
+  await wait(100);
+  const disco = JSON.parse(db.canvas[A]);
+  assert.deepEqual(disco.cards, []);
+  assert.equal('omitted' in disco, false, 'no usa omitted');
+});
+
+// 6. Recuerdo nuevo llega mientras tanto y aparece con normalidad; tarjeta quitada puede volver a añadirse a propósito.
+await caso('6 recuerdo nuevo aparece con normalidad y tarjeta quitada se reañade con abrirNotaEnBrain y recupera su relación', async () => {
+  const { A, B } = await preparar(A => {
+    db.entries = [nuevo(10, A, 'Diez'), nuevo(20, A, 'Veinte')];
+    db.links = [{ id: 2, project: A, from: 10, to: 20, kind: 'relacionado', note: '' }];
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'c10', noteId: '10', x: 10, y: 10, w: 260 }, { id: 'c20', noteId: '20', x: 300, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+    });
+  });
+  await quitarEnUI(A, 'c10');
+  // Antes de guardar llega un recuerdo nuevo (30): aparece, mientras 10 sigue quitado.
+  db.entries.push(nuevo(30, A, 'Nuevo 30'));
+  await appActions.searchBrain('');
+  assert.deepEqual(app.w.canvas[A].cards.map(c => c.id).sort(), ['c20', 'c30'], 'recuerdo nuevo aparece y quitado sigue quitado');
+  await wait(100);
+  assert.deepEqual(JSON.parse(db.canvas[A]).omitted, ['10']);
+  assert.equal(f.unlinkCalls.length, 0, 'relación intacta en el núcleo');
+
+  // Reañadir a propósito (⌘K / Workspace.brain -> abrirNotaEnBrain): vuelve, sale de omitted y queda seleccionada.
+  app.abrirNotaEnBrain('10');
+  assert.ok(app.w.canvas[A].cards.some(c => c.id === 'c10' && c.noteId === '10'), 'vuelve al lienzo');
+  assert.equal(app.modes.card, 'c10', 'queda seleccionada');
+  assert.ok(app.w.canvas[A].edges.some(e => e.from === 'c10' && e.to === 'c20'), 'vuelve su relación');
+  await wait(100);
+  const disco = JSON.parse(db.canvas[A]);
+  assert.equal('omitted' in disco, false, 'omitted vacío desaparece del JSON guardado');
+
+  // Recargar: sigue presente con su relación.
+  await appActions.selectProject(B); await wait(90);
+  await appActions.selectProject(A); await wait(90);
+  assert.deepEqual(app.w.canvas[A].cards.map(c => c.id).sort(), ['c10', 'c20', 'c30']);
+  assert.ok(app.w.canvas[A].edges.some(e => e.from === 'c10' && e.to === 'c20'));
+});
+
+// Cambio de proyecto entre quitar y guardar: no mezcla omitted entre proyectos.
+await caso('cambio de proyecto entre quitar y guardar no mezcla omitted entre A y B', async () => {
+  const { A, B } = await preparar(A => {
+    db.entries = [nuevo(10, A, 'Diez A')];
+    db.canvas[A] = JSON.stringify({ cards: [{ id: 'c10', noteId: '10', x: 10, y: 10, w: 260 }], edges: [], groups: [] });
+  });
+  await quitarEnUI(A, 'c10');
+  await appActions.selectProject(B);
+  await wait(100);
+  assert.deepEqual(JSON.parse(db.canvas[A]).omitted, ['10'], 'A guarda su omitted');
+  assert.equal('omitted' in JSON.parse(db.canvas[B]), false, 'B no hereda omitted de A');
+  assert.equal('omitted' in app.w.canvas[B], false, 'en memoria B tampoco tiene omitted de A');
+});
+
+assert.deepEqual(fallos, [], 'casos fallidos de #359');
+console.log('ok');
+process.exit(0);

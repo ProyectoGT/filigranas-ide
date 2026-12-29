@@ -13,7 +13,7 @@ export type ThreadResult = { ok: true; id: string } | { ok: false; error: string
 
 export type World = {
   projects: typeof demo.projects; sessions: typeof demo.sessions; agents: typeof demo.agents;
-  notes: typeof demo.notes; canvas: typeof demo.canvas; tasks: typeof demo.tasks; flows: typeof demo.flows; runs: typeof demo.runs;
+  notes: typeof demo.notes; canvas: Record<string, { groups: import('../types').CanvasGroup[]; edges: import('../types').CanvasEdge[]; cards: import('../types').CanvasCard[]; omitted?: string[] }>; tasks: typeof demo.tasks; flows: typeof demo.flows; runs: typeof demo.runs;
   commits: typeof demo.commits; changes: typeof demo.changes; prs: typeof demo.prs; releases: typeof demo.releases;
   artifacts: typeof demo.artifacts; containers: typeof demo.containers; logs: string[]; qa: typeof demo.qaSteps;
   diff: string; away: typeof demo.away;
@@ -27,7 +27,9 @@ export type World = {
   /** Sólo con el backend real: propietario y estado de las lecturas del proyecto (FE-04/FE-13). */
   sync?: { project: string; core: 'cargando' | 'ok' | 'error'; docker: 'cargando' | 'ok' | 'error'; pulls: 'cargando' | 'ok' | 'error'; dockerStatus: string | null; dockerMessage: string | null; pullsMessage?: string | null; branches?: 'cargando' | 'ok' | 'error'; branchesMessage?: string | null;
     /** Lectura de la disposición guardada del lienzo de Brain, con el motivo si falló. */
-    lienzo?: 'cargando' | 'ok' | 'error'; lienzoMessage?: string | null };
+    lienzo?: 'cargando' | 'ok' | 'error'; lienzoMessage?: string | null;
+    /** Lectura de inferencias pendientes de Brain para el proyecto activo. */
+    inferences?: 'cargando' | 'ok' | 'error' };
 };
 
 export type LiveEvent =
