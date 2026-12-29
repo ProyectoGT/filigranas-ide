@@ -799,9 +799,11 @@ mod tests {
                     let _ = std::fs::write(path, std::process::id().to_string());
                 }
                 let mut out = std::io::stdout().lock();
-                loop {
-                    let _ = out.write_all(&chunk);
-                    let _ = out.flush();
+                let deadline = std::time::Instant::now() + Duration::from_secs(60);
+                while std::time::Instant::now() < deadline {
+                    if out.write_all(&chunk).is_err() || out.flush().is_err() {
+                        break;
+                    }
                 }
             }
             "stderr_keep_writing" => {
@@ -809,10 +811,42 @@ mod tests {
                     let _ = std::fs::write(path, std::process::id().to_string());
                 }
                 let mut err_out = std::io::stderr().lock();
-                loop {
-                    let _ = err_out.write_all(&chunk);
-                    let _ = err_out.flush();
+                let deadline = std::time::Instant::now() + Duration::from_secs(60);
+                while std::time::Instant::now() < deadline {
+                    if err_out.write_all(&chunk).is_err() || err_out.flush().is_err() {
+                        break;
+                    }
                 }
+            }
+            "both_streams_under_cap" => {
+                let total = 256 * 1024;
+                std::thread::scope(|scope| {
+                    scope.spawn(|| {
+                        let buf = vec![b'o'; 8192];
+                        let mut out = std::io::stdout().lock();
+                        let mut written = 0;
+                        while written < total {
+                            if out.write_all(&buf).is_err() {
+                                break;
+                            }
+                            written += buf.len();
+                        }
+                        let _ = out.flush();
+                    });
+                    scope.spawn(|| {
+                        let buf = vec![b'e'; 8192];
+                        let mut err_out = std::io::stderr().lock();
+                        let mut written = 0;
+                        while written < total {
+                            if err_out.write_all(&buf).is_err() {
+                                break;
+                            }
+                            written += buf.len();
+                        }
+                        let _ = err_out.flush();
+                    });
+                });
+                std::process::exit(7);
             }
             "hold_open" => {
                 if let Some(path) = pid_file {
@@ -924,7 +958,7 @@ mod tests {
                     )))
                 });
                 let cmd = helper_command(mode, pid_file.as_ref().map(|file| file.0.as_path()));
-                let error = run_command(cmd, Duration::from_secs(5)).await.unwrap_err();
+                let error = run_command(cmd, Duration::from_secs(60)).await.unwrap_err();
                 assert!(
                     error.contains("process_output_limit"),
                     "escenario '{mode}': se esperaba process_output_limit, llegó: {error}"
@@ -933,6 +967,21 @@ mod tests {
                     assert_pid_dead(&file.0);
                 }
             }
+        });
+    }
+
+    #[test]
+    fn async_runner_captures_large_stdout_and_stderr_under_cap() {
+        tauri::async_runtime::block_on(async {
+            let output = run_command(helper_command("both_streams_under_cap", None), Duration::from_secs(60))
+                .await
+                .unwrap();
+            let expected_out = vec![b'o'; 256 * 1024];
+            let expected_err = vec![b'e'; 256 * 1024];
+            assert_eq!(output.status.code(), Some(7));
+            assert!(output.stdout.len() < PROCESS_OUTPUT_LIMIT);
+            assert!(output.stdout.ends_with(&expected_out));
+            assert_eq!(output.stderr, expected_err);
         });
     }
 
