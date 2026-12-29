@@ -286,4 +286,15 @@ Se aplica B a los montajes de Windows ejecutados con `pnpm test`. El lanzador in
 
 El lanzador borra su directorio temporal al salir o al recibir una interrupción gestionable. Los montajes conservan `cookie_store_ready` y los plazos previos. Los comandos directos con `node --test` no inicializan la plantilla. La ruta de lanzamiento de Browser QA usa los valores predeterminados y la sonda de la PR se retira de la CI.
 
+### Comparación local antes y después
+
+Windows, Chrome 158.0.8127.110 y Node 26.0.0. Se ejecutaron los mismos 35 archivos que usan el arnés de montaje o llaman a su lanzador, en siete bloques de cinco con `--test-concurrency=1`. Se midió tiempo de pared de los siete bloques, incluida la preparación de una plantilla por bloque en la segunda pasada. Una instrumentación local registró también las lecturas inferiores al umbral habitual, sin contar la inicialización de la plantilla.
+
+| Pasada | Duración | Pruebas | Lecturas | Mediana | Máximo |
+|---|---:|---:|---:|---:|---:|
+| Antes · perfiles nuevos | 385,4 s | 118/118 | 57 | 1 ms | 117 ms |
+| Después · copias | 325,6 s | 118/118 | 57 | 1 ms | 10 ms |
+
+No hubo fallbacks de la plantilla en la segunda pasada. La mediana ya era baja en local y ninguna lectura superó los 2 s. La diferencia de duración describe estas dos pasadas y no aísla el efecto de la plantilla. Se comprobaron dos trabajadores concurrentes, aislamiento de cookies, almacenamiento y preferencias, la recuperación ante una copia parcial o una base dañada y la limpieza tras `SIGTERM` con Chromium activo.
+
 Quedan pendientes las tres ejecuciones consecutivas de la suite TS completa y observar nuevas ejecuciones de CI de Windows, en particular si vuelve una espera de 24–25 s.
