@@ -82,18 +82,24 @@ const models = new Map<string, import('monaco-editor').editor.ITextModel>();
 const watchers = new Set<(path: string) => void>();
 const font = () => getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'ui-monospace, Menlo, monospace';
 
-export type Handle = { dispose(): void; show(path: string): void; diff(path: string, head: string | null): void; onChange(fn: (path: string) => void): void; onSave(fn: () => void): void };
+export type Handle = { dispose(): void; show(path: string): void; diff(path: string, head: string | null): void; onChange(fn: (path: string) => void): void; onSave(fn: () => void): void; /** `true` si Monaco no pudo cargar y sigue el textarea; `false` cuando un reintento lo monta. */ onFallback(fn: (on: boolean) => void): void };
+
+/** Texto del textarea (siempre LF) con los saltos del archivo. Si están mezclados gana el mayoritario, como en Monaco, que cuenta los CR sueltos como CRLF. */
+function withFileEol(path: string, text: string) {
+  const eols = baseOf(path).match(/\r\n|\r|\n/g) ?? [];
+  return eols.filter(x => x !== '\n').length > eols.length / 2 ? text.replace(/\n/g, '\r\n') : text;
+}
 
 /** Monta el editor en `el`. Empieza con textarea; Monaco se carga con el primer archivo o diff y lo sustituye. */
 export function mount(el: HTMLElement): Handle {
   let cur = '';
   let changeFn: (p: string) => void = () => {};
   let saveFn: () => void = () => {};
+  let fallbackFn: (on: boolean) => void = () => {};
   let diffHead: string | null = null;
   const ta = document.createElement('textarea');
   ta.className = 'code'; ta.spellcheck = false; ta.setAttribute('aria-label', 'Editor de código');
-  // El textarea normaliza los saltos a LF: se devuelven a CRLF si el archivo los usa.
-  ta.addEventListener('input', () => { if (cur) { edited(cur, content(cur).includes('\r\n') ? ta.value.replace(/\n/g, '\r\n') : ta.value); changeFn(cur); } });
+  ta.addEventListener('input', () => { if (cur) { edited(cur, withFileEol(cur, ta.value)); changeFn(cur); } });
   ta.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); saveFn(); } });
   el.appendChild(ta);
   let editor: import('monaco-editor').editor.IStandaloneCodeEditor | null = null;
@@ -139,19 +145,24 @@ export function mount(el: HTMLElement): Handle {
     requested = true;
     load().then(() => {
       if (gone) return;
+      fallbackFn(false);
       // Quien ya escribía en el textarea sigue escribiendo en Monaco, en el mismo punto.
       const typing = document.activeElement === ta;
       const at = (offset: number) => { const lines = ta.value.slice(0, offset).split('\n'); return { lineNumber: lines.length, column: lines.at(-1)!.length + 1 }; };
+      const from = at(ta.selectionStart), to = at(ta.selectionEnd);
       host = document.createElement('div'); host.className = 'monaco-host';
       ta.replaceWith(host);
       render();
       if (!typing) return;
       const target = editor ?? diffEd?.getModifiedEditor();
-      const from = at(ta.selectionStart), to = at(ta.selectionEnd);
       target?.setSelection({ startLineNumber: from.lineNumber, startColumn: from.column, endLineNumber: to.lineNumber, endColumn: to.column });
       target?.revealPosition(to);
       target?.focus();
-    }).catch(() => { /* sin Monaco: el textarea sigue editando con borradores */ });
+    }, () => {
+      // Sin Monaco el textarea sigue editando con borradores; el próximo archivo o diff lo reintenta.
+      requested = false;
+      if (!gone) fallbackFn(true);
+    }).catch(() => { /* Monaco cargó, pero no pudo montarse */ });
   };
 
   return {
@@ -166,5 +177,6 @@ export function mount(el: HTMLElement): Handle {
     diff(path, head) { if (gone) return; cur = path; diffHead = head; paint(); },
     onChange(fn) { changeFn = fn; },
     onSave(fn) { saveFn = fn; },
+    onFallback(fn) { fallbackFn = fn; },
   };
 }

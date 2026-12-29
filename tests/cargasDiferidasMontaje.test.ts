@@ -3,7 +3,12 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { test } from 'node:test';
+import { build } from 'vite';
+import { launch } from './mountChromium.ts';
 import { hasChromium, page, runHarness } from './quickRun.harness.ts';
 
 const COMUN = `
@@ -199,6 +204,94 @@ const caso = Number(new URLSearchParams(location.search).get('caso') ?? 0);
 })();
 `;
 
+// #346: un fallo al cargar Monaco no se queda para toda la sesión. El servidor responde 503 a
+// src/monaco.ts hasta que la página lo arregla; ni el IPC ni el editor se sustituyen.
+const REINTENTO = `${COMUN}
+(async () => {
+  try {
+    const [{ render }, { appState, appActions }, ed, { loadMonaco, monacoIfLoaded }, { Archivos }] = await Promise.all([
+      import('solid-js/web'), import('/src/app/store.ts'), import('/src/next3/ui/editor.ts'), import('/src/monacoLoader.ts'), import('/src/next3/views/Simple.tsx'),
+    ]);
+    localStorage.clear();
+    Object.assign(disco, { '/p/a.txt': 'uno\\r\\ndos', '/p/b.txt': 'contenido b', '/p/mixto.txt': 'a\\nb\\r\\nc\\nd', '/p/cr.txt': 'a\\r\\nb\\rc\\nd', '/q/c.txt': 'contenido c' });
+    const invocar = (window as any).__TAURI_INTERNALS__.invoke;
+    (window as any).__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
+      if (cmd === 'write_text') { disco[args.path] = args.content; return null; }
+      return invocar(cmd, args);
+    };
+    await appActions.selectProject('/p');
+    const root = document.getElementById('root')!;
+    root.style.cssText = 'width:1000px;height:600px';
+    const avisos: any[] = [];
+    const app: any = { real: true, theme: () => 'noche', toast: (t: any) => { avisos.push(t); }, project: () => ({ path: '/p', name: 'p' }) };
+    render(() => <Archivos app={app} />, root);
+    const ta = () => root.querySelector('.editor-slot > textarea.code') as HTMLTextAreaElement | null;
+    const fallos = () => [...root.querySelectorAll('.code-wrap > [role=status] .editor-callout')];
+    const pedidos = async () => (await fetch('/__pedidos__')).json() as Promise<number>;
+    const teclear = (t: string, desde = t.length, hasta = desde) => { const x = ta()!; x.focus(); x.value = t; x.setSelectionRange(desde, hasta); x.dispatchEvent(new Event('input', { bubbles: true })); };
+    const abrir = async (p: string) => ok(await appActions.openFileInEditor(p), 'abierto ' + p);
+    await until(() => !!ta(), 'hueco del editor');
+
+    const region = root.querySelector('.code-wrap > [role=status]');
+    ok(region && !region.textContent, 'la región del aviso existe vacía antes del fallo');
+
+    phase('fallo');
+    await abrir('/p/a.txt');
+    teclear('uno\\ndos y más');
+    await until(async () => await pedidos() === 1, 'primer intento');
+    await until(() => fallos().length === 1, 'aviso de fallo visible');
+    ok(region.isConnected && region.contains(fallos()[0]), 'el aviso llega a la región que ya existía');
+    await wait(700);
+    ok(await pedidos() === 1, 'sin reintentos automáticos');
+    ok(ta()!.value === 'uno\\ndos y más' && document.activeElement === ta(), 'el texto y el foco siguen');
+    ok(Object.values(localStorage).some(v => String(v).includes('dos y más')), 'borrador conservado');
+
+    phase('guardar');
+    ta()!.dispatchEvent(new KeyboardEvent('keydown', { key: 's', ctrlKey: true, bubbles: true }));
+    await until(() => disco['/p/a.txt'] === 'uno\\r\\ndos y más' && !ed.dirty('/p/a.txt'), 'se guarda desde el editor provisional');
+    teclear('uno\\ndos y más, sin guardar');
+
+    phase('segundo-fallo');
+    await abrir('/p/mixto.txt');
+    await until(async () => await pedidos() === 2, 'abrir otro archivo vuelve a intentarlo');
+    await until(() => loadMonaco().then(() => false, () => true), 'el fallo se resuelve');
+    ok(fallos().length === 1 && !avisos.length, 'un único aviso, sin repetirse');
+    teclear('a\\nb\\nc\\nd!');
+    ok(ed.content('/p/mixto.txt') === 'a\\nb\\nc\\nd!', 'saltos mezclados: gana el mayoritario, como en Monaco: ' + JSON.stringify(ed.content('/p/mixto.txt')));
+
+    await abrir('/p/cr.txt');
+    teclear('a\\nb\\nc\\nd!');
+    ok(ed.content('/p/cr.txt') === 'a\\r\\nb\\r\\nc\\r\\nd!', 'un CR suelto cuenta como retorno, como en Monaco: ' + JSON.stringify(ed.content('/p/cr.txt')));
+    await until(() => loadMonaco().then(() => false, () => true), 'el fallo se resuelve');
+
+    phase('otro-proyecto');
+    await appActions.selectProject('/q');
+    ok(!fallos().length, 'sin archivo en el proyecto nuevo no hay aviso');
+    const previos = await pedidos();
+    await abrir('/q/c.txt');
+    ok(!fallos().length, 'el aviso del proyecto anterior no se adelanta al nuevo intento');
+    await until(() => fallos().length === 1, 'si el nuevo intento falla, se avisa');
+    ok(await pedidos() === previos + 1 && region.contains(fallos()[0]), 'un intento y la misma región');
+    await appActions.selectProject('/p');
+
+    phase('reintento');
+    await fetch('/__arreglar__');
+    await abrir('/p/a.txt');
+    ok(appState.openFile?.path === '/p/a.txt' && ta()?.value === 'uno\\ndos y más, sin guardar', 'el borrador vuelve al editor provisional');
+    teclear('uno\\ndos y más, sin guardar', 4, 7);
+    await until(() => !!root.querySelector('.monaco-host .monaco-editor'), 'el reintento monta Monaco');
+    const e = monacoIfLoaded()!.monaco.editor.getEditors()[0] as any;
+    ok(e.getModel().getValue() === 'uno\\r\\ndos y más, sin guardar' && ed.dirty('/p/a.txt'), 'el borrador pasa a Monaco');
+    const s = e.getSelection();
+    ok(s.startLineNumber === 2 && s.startColumn === 1 && s.endLineNumber === 2 && s.endColumn === 4, 'selección conservada: ' + JSON.stringify(s));
+    ok(!ta() && !fallos().length, 'el aviso se retira');
+    await abrir('/p/mixto.txt');
+    await until(() => e.getModel().getValue() === 'a\\nb\\nc\\nd!', 'el otro borrador también se conserva');
+    await report('PASS');
+  } catch (e: any) { await report('FAIL: ' + (e?.stack || String(e))); }
+})();
+`;
+
 test('Browser oculto no carga servicios nuevos y conserva la página abierta al ocultar y mostrar',
   { skip: !hasChromium(), timeout: 90_000 }, async () => {
     const visitas: string[] = [];
@@ -233,4 +326,85 @@ test('Archivos no carga Monaco sin archivo; el primer archivo o diff lo carga si
       timeoutMs: 90_000,
     });
     assert.equal(report, 'PASS', report);
+  });
+
+test('Si Monaco no carga, abrir un archivo lo reintenta sin perder texto, borradores ni guardado',
+  { skip: !hasChromium(), timeout: 120_000 }, async () => {
+    let roto = true;
+    let pedidos = 0;
+    const { report } = await runHarness({
+      pages: { '/r.html': page('/r.tsx') },
+      modules: { '/r.tsx': REINTENTO },
+      json: { '/__pedidos__': () => pedidos, '/__arreglar__': () => { roto = false; return true; } },
+      fail: path => { if (path !== '/src/monaco.ts') return false; pedidos++; return roto; },
+      include: ['monaco-editor'],
+      start: '/r.html',
+      timeoutMs: 90_000,
+    });
+    assert.equal(report, 'PASS', report);
+  });
+
+// En el build, Vite precarga el JS y el CSS del chunk: son fallos distintos de los del servidor de
+// desarrollo. Se compila el cargador real con un Monaco mínimo que trae su hoja de estilos.
+test('En el build, si falla el JS o el CSS de Monaco, el siguiente intento lo carga con sus estilos',
+  { skip: !hasChromium(), timeout: 120_000 }, async () => {
+    const virtuales: Record<string, string> = {
+      'entrada': `import { loadMonaco, monacoIfLoaded } from '/src/monacoLoader.ts';
+        const intento = () => loadMonaco().then(() => 'ok ' + getComputedStyle(document.body).zIndex, () => 'fallo ' + monacoIfLoaded());
+        (async () => {
+          const r = [await intento()];
+          await fetch('/arreglar');
+          r.push(await intento(), String(await loadMonaco().then(m => m === monacoIfLoaded(), () => false)));
+          await fetch('/informe', { method: 'POST', body: JSON.stringify(r) });
+        })();`,
+      'monaco-minimo': "import 'monaco-minimo.css'; export const monaco = {};",
+      'monaco-minimo.css': 'body { position: relative; z-index: 7 }',
+    };
+    const salida = await build({
+      configFile: false, root: process.cwd(), logLevel: 'silent', publicDir: false,
+      plugins: [{
+        name: 'monaco-minimo', enforce: 'pre',
+        resolveId: (id, desde) => id === './monaco' && desde?.includes('monacoLoader') ? 'monaco-minimo' : id in virtuales ? id : null,
+        load: id => virtuales[id] ?? null,
+      }],
+      build: { write: false, rollupOptions: { input: 'entrada' } },
+    });
+    const archivos = new Map((Array.isArray(salida) ? salida : [salida]).flatMap(o => 'output' in o ? o.output : [])
+      .map(f => ['/' + f.fileName, { cuerpo: f.type === 'chunk' ? f.code : f.source, entrada: f.type === 'chunk' && f.isEntry }] as const));
+    const entrada = [...archivos].find(([, f]) => f.entrada)![0];
+
+    const probar = async (roto: RegExp) => {
+      let falla = true;
+      let fallos = 0;
+      let informar!: (v: string) => void;
+      const informe = new Promise<string>(r => { informar = r; });
+      const servidor = createServer((req, res) => {
+        const ruta = req.url ?? '';
+        if (ruta === '/') { res.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><link rel="icon" href="data:,"><body><script type="module" src="${entrada}"></script>`); return; }
+        if (ruta === '/arreglar') { falla = false; res.end(); return; }
+        if (ruta === '/informe') { let b = ''; req.on('data', d => { b += d; }); req.on('end', () => { res.end(); informar(b); }); return; }
+        if (falla && ruta !== entrada && roto.test(ruta)) { fallos++; res.writeHead(503).end(); return; }
+        const f = archivos.get(ruta);
+        res.writeHead(f ? 200 : 404, { 'content-type': ruta.endsWith('.css') ? 'text/css' : 'text/javascript' }).end(f?.cuerpo);
+      });
+      const evidenceDir = await mkdtemp(join(tmpdir(), 'filigranas-monaco-build-'));
+      let navegador: Awaited<ReturnType<typeof launch>> | undefined;
+      let reloj: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await new Promise<void>(r => servidor.listen(0, '127.0.0.1', r));
+        const origen = `http://127.0.0.1:${(servidor.address() as AddressInfo).port}`;
+        navegador = await launch({ origins: [origen], headless: true, evidenceDir });
+        await navegador.command({ sequence: 1, action: { kind: 'navigate', url: origen + '/' } });
+        const r = await Promise.race([informe, new Promise<string>(ok => { reloj = setTimeout(() => ok('"sin informe"'), 20_000); })]);
+        assert.ok(fallos > 0, `${roto}: el fallo se simuló`);
+        assert.deepEqual(JSON.parse(r), ['fallo null', 'ok 7', 'true'], String(roto));
+      } finally {
+        clearTimeout(reloj);
+        await navegador?.close().catch(() => {});
+        servidor.closeAllConnections(); servidor.close();
+        await rm(evidenceDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+      }
+    };
+    await probar(/\.js$/);
+    await probar(/\.css$/);
   });

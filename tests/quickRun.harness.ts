@@ -52,6 +52,8 @@ export type Harness = {
   include?: string[];
   /** Respuestas JSON por ruta, calculadas en cada petición. */
   json?: Record<string, () => unknown>;
+  /** Responde 503 a las rutas para las que devuelve true (fallos de carga simulados). */
+  fail?: (path: string) => boolean;
   timeoutMs?: number;
 };
 
@@ -172,6 +174,10 @@ export async function runHarness(h: Harness): Promise<{ report: string; png: Buf
                 });
               }
             });
+            if (h.fail?.(path)) {
+              res.writeHead(503).end();
+              return;
+            }
             if (h.pages[path]) {
               res.setHeader('content-type', 'text/html; charset=utf-8');
               res.end(h.pages[path]);
