@@ -393,6 +393,17 @@ const [appState, setAppState] = createStore<AppState>(createInitialState());
 const projectLoadGuard = createAsyncLoadGuard();
 /** Lecturas de servicios locales: solo la más reciente puede escribir appState.localServices. */
 let servicesRead = 0;
+/** Lecturas de recuerdos: iniciadas y última aplicada. Una anterior no pisa a otra posterior; si la posterior falla, la anterior vale. */
+let brainRead = 0;
+let brainApplied = 0;
+function applyBrainEntries(seq: number, entries: BrainEntry[]) {
+  if (seq < brainApplied) return;
+  brainApplied = seq;
+  setAppState('brainEntries', entries.filter((e) => e.id === null || !forgottenEntries.has(e.id)));
+}
+/** Propuestas aceptadas y recuerdos archivados: una lectura iniciada antes no los repone. El núcleo no reutiliza sus ID. */
+const acceptedInferences = new Set<number>();
+const forgottenEntries = new Set<number>();
 const historyLoadGuards = new Map<string, ReturnType<typeof createAsyncLoadGuard>>();
 /** Turno del agente que aún recibe fragmentos, por sesión. */
 const liveTurn = new Map<string, string>();
@@ -1228,6 +1239,7 @@ export const appActions = {
     persistPreferences();
 
     const svcSeq = ++servicesRead;
+    const brainSeq = ++brainRead;
     const [
       sessRes,
       gitRes,
@@ -1283,8 +1295,8 @@ export const appActions = {
         setAppState('tasks', flowRes.data.tasks);
         setAppState('plans', flowRes.data.plans);
       }
-      if (brainRes.ok) setAppState('brainEntries', brainRes.data);
-      if (infRes.ok) setAppState('brainInferences', infRes.data);
+      if (brainRes.ok) applyBrainEntries(brainSeq, brainRes.data);
+      if (infRes.ok) setAppState('brainInferences', infRes.data.filter((i) => !acceptedInferences.has(i.id)));
       if (brainLinksRes.ok) setAppState('brainLinks', brainLinksRes.data);
       if (filesRes.ok) setAppState('workspaceFiles', filesRes.data);
       if (svcRes.ok && svcSeq === servicesRead) setAppState('localServices', svcRes.data);
@@ -1451,20 +1463,31 @@ export const appActions = {
     setAppState('brainQuery', query);
     const project = appState.activeProject;
     const gen = projectLoadGuard.currentGeneration();
+    const seq = ++brainRead;
     const res = await safeIpc(() => brain.search(project, query, null));
     if (res.ok && appState.activeProject === project && projectLoadGuard.currentGeneration() === gen) {
-      setAppState('brainEntries', res.data);
+      applyBrainEntries(seq, res.data);
     }
   },
 
-  async decideBrainInference(id: number, approve: boolean, share: boolean): Promise<boolean> {
+  /** Retira un recuerdo que el núcleo ya archivó, sin esperar al refresco. */
+  dropBrainEntry(id: number) {
+    forgottenEntries.add(id);
+    setAppState('brainEntries', (prev) => prev.filter((e) => e.id !== id));
+  },
+
+  /** `onAccepted` recibe el ID del recuerdo en cuanto el núcleo confirma, sin esperar al refresco, que puede tardar o fallar. */
+  async decideBrainInference(id: number, approve: boolean, share: boolean, onAccepted?: (entry: number) => void): Promise<boolean> {
     const project = appState.activeProject;
     if (!project) return false;
     const gen = projectLoadGuard.currentGeneration();
     const res = await safeIpc(() => brain.decide(project, id, approve, share));
     const isCurrent = () => appState.activeProject === project && projectLoadGuard.currentGeneration() === gen;
     if (res.ok) {
-      if (isCurrent()) {
+      if (approve) acceptedInferences.add(id);
+      if (approve && res.data !== null) onAccepted?.(res.data);
+      // Una aceptación también vale para una visita posterior al mismo proyecto: su recuerdo sustituye a la propuesta.
+      if (approve ? appState.activeProject === project : isCurrent()) {
         setAppState('brainInferences', (prev) => prev.filter((i) => i.id !== id));
         await this.searchBrain(appState.brainQuery);
         if (isCurrent()) this.pushToast(approve ? 'Inferencia aprobada en Brain' : 'Inferencia descartada', 'ok');
