@@ -178,3 +178,54 @@ No se sabe si la diferencia se debe a la plataforma, a la versión o al momento.
 - Cualquier otro evento no concluye nada. En macOS, el último fue `Page.lifecycleEvent` aunque la navegación había empezado.
 
 **Siguiente paso:** leer esta línea en el próximo fallo de Windows. Un solo caso orienta, pero no demuestra la causa.
+
+## Actualización del 2026-12-29 (#298): primer diagnóstico real y espera del almacén de cookies
+
+### Primeros tres casos con el diagnóstico nuevo
+
+Ya hay tres fallos de Windows con la línea completa (3 de 3 casos con este diagnóstico). Los tres comparten `browser=ok`, `page=no`, `network=no`, `documentPaused=0`, `gateReceived=0` y `documentResponses=0`.
+
+| Run / job | PR | Caso | Lectura del diagnóstico |
+|---|---|---|---|
+| 52482546593 / 162360485764 | #363 | `splitsWorkspaceMontaje.test.ts:234` | `browser=ok/1ms page=no/1001ms network=no/1001ms lastEvent=Network.loadingFinished/other/8252ms lastPageEvent=Page.lifecycleEvent/page/9501ms`; `browser_launched@1234ms(Chrome/159.0.8154.59)`; `totalMs=12237` |
+| 52487695822 / 162377728978 | #366 | `brainLecturaMontaje.test.ts:150` | `browser=ok/198ms page=no/1000ms network=no/1000ms lastEvent=Target.attachedToTarget/browser/443ms lastPageEvent=Page.lifecycleEvent/page/9501ms`; `browser_launched@988ms(Chrome/159.0.8154.59)`; `totalMs=11990` |
+| 52487695822 / 162377728978 | #366 | `brainUiMontaje.test.ts:398` | `browser=ok/1ms page=no/1000ms network=no/1000ms lastEvent=Network.loadingFinished/other/7007ms lastPageEvent=Page.lifecycleEvent/page/9500ms`; `browser_launched@1740ms(Chrome/159.0.8154.59)`; `totalMs=12742` |
+
+- El proceso principal del navegador responde en todos (`Browser.getVersion` en 1-198 ms). El que más tarda sigue respondiendo en 198 ms, así que el navegador no está bloqueado entero.
+- En el caso de `brainLecturaMontaje`, el último evento fue `Target.attachedToTarget/browser/443ms`: un adjunto de destino 443 ms antes de medir. No es un evento de navegación de la página. En los otros dos, el último evento es de `other` (`Network.loadingFinished`); el último de la página es `Page.lifecycleEvent`, de hace 9,5 s. Ninguno registra el inicio de la navegación.
+- `page=no` y `network=no` se miden a la vez y con 1 s de límite. `page=no` ya podía deberse a una navegación pendiente (sección anterior), y el sondeo de `network` usa un límite corto. Por sí sola, la línea no identifica el bloqueo.
+- En Windows local, con una navegación pendiente a propósito, `Storage.getCookies` respondió `ok/1ms`; no se reprodujo el `network=no`. Sigue siendo una diferencia local (Chrome 158) frente a la CI (Chrome 159), no una prueba.
+
+### Hipótesis: el primer uso del almacén de cookies en un perfil nuevo
+
+Los montajes usan un perfil temporal nuevo por arranque (`mkdtemp` + `--user-data-dir`). La primera navegación HTTP llega después de que el navegador responda, pero antes de que ese perfil haya usado su almacén de cookies.
+
+| Fuente | Plataforma | Qué observó | Qué aporta aquí |
+|---|---|---|---|
+| loomcycle/loomcycle#3524 | macOS, Chrome 158 | `Fetch.requestPaused` no llegaba. Una traza mostró ~20 s en `CookieMonster::GetCookieListWithOptionsAsync`. Se evitó con `--use-mock-keychain` / `--password-store=basic`. | Señala al almacén de cookies como causa de que la petición no llegue a `Fetch`. No es Windows y esos interruptores no tienen equivalente directo allí. |
+| zendriver#319 | Windows | `PersistentCookieStore` / OSCrypt: mediana de ~2 s y casos de más de 20 s en el primer uso. La solución fue esperar a que `Storage.getCookies` respondiera. | Es el caso de Windows y coincide con `network=no` en nuestra CI. |
+
+La hipótesis encaja: navegador principal sano (`browser=ok`), almacén de cookies sin responder (`network=no`), petición que no llega a `Fetch` (`documentPaused=0`) y perfil nuevo en cada montaje. **La causa no está demostrada en nuestra CI**: solo hay tres casos con este diagnóstico, no hay traza del almacén de cookies y `network=no` es un tiempo agotado de 1 s, no una medida de 20 s. Tampoco se ha añadido netlog ni se ha cambiado stderr.
+
+### Qué se ha cambiado
+
+- `launch()` tiene una opción explícita `waitForCookieStore`, desactivada por defecto. Solo `tests/mountChromium.ts` la activa; la aplicación (`launch(msg.config)` del broker), las pruebas que llaman al runtime directamente y el calentamiento de CI (`scripts/ci/arranque-chromium.mjs`) la dejan desactivada.
+- Con la opción activa, después de `Target.setDiscoverTargets` y antes de devolver el navegador, se espera una vez a `Storage.getCookies` y se descarta la respuesta. No se envía `Page.navigate` antes de esa espera y no se añade ningún reintento de navegación.
+- La espera tiene su propio plazo, `COOKIE_STORE_TIMEOUT_MS = 25_000`, independiente del límite de 10 s de `Pipe.call`. No se modifican las líneas de `Pipe` que toca la PR #362/#364.
+- Si vence: error `qa_cookie_store_timeout: <ms>ms`. Si Chrome responde con error: `qa_cookie_store_failed: <ms>ms (<mensaje>)`. El error lleva el tiempo medido (`cookieStoreMs`).
+- Al fallar el lanzamiento, el `catch` cierra el proxy, mata y espera al navegador y borra el perfil temporal con reintentos. Antes no esperaba al proceso ni reintentaba el borrado, y una prueba con el plazo forzado dejó el perfil temporal en disco.
+- El arnés de Brain (`tests/brainUiMontaje.harness.ts`) y el de Quick Run (`tests/quickRun.harness.ts`) registran `cookie_store_ready` (con los ms de la fase) o `cookie_store_failed` en `phases=`. Si la espera supera 2 s, el runtime escribe una sola línea `[chromium] cookie_store_ready <ms>ms`; un montaje normal no añade salida.
+- `tests/cookieStoreReadiness.test.ts` cubre con tubería simulada: respuesta tardía dentro del plazo, sin respuesta, respuesta con error y opción desactivada sin llamar a `Storage.getCookies`. Añade una prueba real de plazo vencido que comprueba que el perfil temporal se borra.
+
+**Por qué 25 s:** zendriver documenta más de 20 s en Windows; 25 s queda claramente por encima. Los tests de montaje más cortos tienen 30 s: el arranque normal ronda 1-2 s y el cierre del perfil ~1-2 s, así que 25 s deja margen para cerrar antes de que expire el test. No se ha subido ningún `timeout` de test ni el límite de 10 s de `Page.navigate`.
+
+### Cómo leer el próximo resultado de Windows
+
+| Resultado | Lectura |
+|---|---|
+| `phases=` contiene `cookie_store_ready` con varios segundos en Windows, y dejan de aparecer `Page.navigate` con `documentPaused=0` | Apoya la hipótesis. No la demuestra con un solo verde: harán falta varias ejecuciones de Windows y comparar con la frecuencia anterior. |
+| Aparece `qa_cookie_store_timeout: <ms>ms` cerca de 25 s | El almacén de cookies no respondió ni en 25 s. Ya es una medida directa del bloqueo; habrá que revisar si el cierre cabe en los tests de 30 s. |
+| El montaje completa `cookie_store_ready` rápido y vuelve el fallo de `Page.navigate` con `documentPaused=0` | La hipótesis no basta: el bloqueo está después de la espera de cookies o hay otra causa. El diagnóstico actual se conserva. |
+| El fallo cambia a `browser=no` o a un error de CDP | Es otra lectura; no se corrige ampliando plazos. |
+
+**La causa sigue sin estar demostrada.** Este cambio hace medible la espera del almacén de cookies y separa esa hipótesis de otros bloqueos; la confirmación o el descarte tienen que venir de nuevos fallos o verdes repetidos en la CI de Windows.

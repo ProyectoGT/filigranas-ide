@@ -154,7 +154,66 @@ export async function navigationDiagnosis(call, session, seen, limitMs = 1000) {
   return `browser=${browser} page=${page} network=${network} ${events}`;
 }
 
-export async function launch(config, { candidates, localTimeoutMs, diagnoseNavigation = false } = {}) {
+export const COOKIE_STORE_TIMEOUT_MS = 25_000;
+export const COOKIE_STORE_SLOW_MS = 2_000;
+
+function callWithDeadline(pipe, timeoutMs, method, params = {}, sessionId) {
+  return new Promise((resolve, reject) => {
+    const id = ++pipe.id;
+    const timer = setTimeout(() => {
+      pipe.pending.delete(id);
+      const error = Error(`qa_deadline_exceeded: ${method} timeoutMs=${timeoutMs}`);
+      error.code = 'QA_DEADLINE_EXCEEDED';
+      reject(error);
+    }, timeoutMs);
+    timer.unref?.();
+    pipe.pending.set(id, { resolve, reject, timer });
+    try {
+      pipe.child.stdio[3].write(JSON.stringify({ id, method, params, sessionId }) + '\0');
+    } catch (error) {
+      clearTimeout(timer);
+      pipe.pending.delete(id);
+      reject(error);
+    }
+  });
+}
+
+export async function ensureCookieStore(call, { enabled = true, timeoutMs = COOKIE_STORE_TIMEOUT_MS } = {}) {
+  if (!enabled) return null;
+  const started = Date.now();
+  let timer;
+  const timeout = (ms = Date.now() - started) => {
+    const error = Error(`qa_cookie_store_timeout: ${ms}ms`);
+    error.code = 'QA_COOKIE_STORE_TIMEOUT';
+    error.cookieStoreMs = ms;
+    return error;
+  };
+  try {
+    if (timeoutMs <= 0) throw timeout(0);
+    await Promise.race([
+      call('Storage.getCookies', {}, undefined, timeoutMs),
+      new Promise((_, reject) => {
+        timer = setTimeout(() => reject(timeout()), timeoutMs);
+      }),
+    ]);
+    return Date.now() - started;
+  } catch (error) {
+    if (error?.code === 'QA_DEADLINE_EXCEEDED' || error?.code === 'QA_COOKIE_STORE_TIMEOUT') {
+      if (error.code === 'QA_COOKIE_STORE_TIMEOUT' && error.cookieStoreMs !== undefined) throw error;
+      throw timeout();
+    }
+    const ms = Date.now() - started;
+    const message = error instanceof Error ? error.message : String(error);
+    const wrapped = Error(`qa_cookie_store_failed: ${ms}ms (${message})`);
+    wrapped.code = 'QA_COOKIE_STORE_FAILED';
+    wrapped.cookieStoreMs = ms;
+    throw wrapped;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+export async function launch(config, { candidates, localTimeoutMs, diagnoseNavigation = false, waitForCookieStore = false, cookieStoreTimeoutMs = COOKIE_STORE_TIMEOUT_MS } = {}) {
   const gate = await networkGate(config.origins, config.httpsTarget, localTimeoutMs);
   const profile = config.profileDir || await mkdtemp(join(tmpdir(), 'filigranas-qa-'));
   if (config.profileDir) await mkdir(profile, { recursive: false });
@@ -268,6 +327,13 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
     await cdp.call('Browser.setDownloadBehavior', { behavior: 'deny' });
     await call('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
     await cdp.call('Target.setDiscoverTargets', { discover: true });
+    const cookieStoreMs = await ensureCookieStore(
+      (method, params, sessionId, timeoutMs) => callWithDeadline(cdp, timeoutMs, method, params, sessionId),
+      { enabled: waitForCookieStore, timeoutMs: cookieStoreTimeoutMs },
+    );
+    if (cookieStoreMs !== null && cookieStoreMs > COOKIE_STORE_SLOW_MS) {
+      console.warn(`[chromium] cookie_store_ready ${cookieStoreMs}ms`);
+    }
     let sequence = 0;
     let evidenceBytes = 0;
     let closed = false;
@@ -277,7 +343,7 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
       await new Promise(resolve => { if (child.exitCode !== null) resolve(); else { child.once('exit', resolve); setTimeout(() => { child.kill(); resolve(); }, 1500).unref(); } });
       await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
     };
-    return { close, async health() { return await cdp.call('Browser.getVersion'); }, async command(cmd) {
+    return { close, cookieStoreMs, async health() { return await cdp.call('Browser.getVersion'); }, async command(cmd) {
       if (closed || cmd.sequence !== sequence + 1) throw Error('qa_sequence_denied');
       sequence++;
       if (sequence > 200) throw Error('qa_budget_exhausted');
@@ -432,7 +498,21 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
       delete observation.text;
       return { sequence, status: 'observed', observation };
     } };
-  } catch (e) { child?.kill(); gate.close(); await rm(profile, { recursive: true, force: true }).catch(() => {}); throw e; }
+  } catch (e) {
+    gate.close();
+    if (child) {
+      const exited = child.exitCode !== null || child.signalCode !== null
+        ? Promise.resolve()
+        : new Promise(resolve => {
+            child.once('exit', resolve);
+            setTimeout(() => { child.kill(); resolve(); }, 1500).unref();
+          });
+      child.kill();
+      await exited;
+    }
+    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+    throw e;
+  }
 }
 
 if (process.argv[2] === '--probe') {

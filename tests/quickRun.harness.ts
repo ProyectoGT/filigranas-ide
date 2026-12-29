@@ -230,6 +230,7 @@ export async function runHarness(h: Harness): Promise<{ report: string; png: Buf
 
     const origins = [origin, ...(h.extraOrigins ?? [])];
     browser = await launch({ origins, headless: true, evidenceDir });
+    markPhase('cookie_store_ready', `${browser.cookieStoreMs}ms`);
     markPhase('browser_launched');
 
     await browser.command({ sequence: ++seq, action: { kind: 'navigate', url: origin + h.start } });
@@ -257,6 +258,10 @@ export async function runHarness(h: Harness): Promise<{ report: string; png: Buf
   } catch (err) {
     if (browser) {
       browserLogs = await collectBrowserLogs(browser, ++seq);
+    }
+    const cookieStoreMs = err && typeof err === 'object' && 'cookieStoreMs' in err ? Number(err.cookieStoreMs) : NaN;
+    if (Number.isFinite(cookieStoreMs) && !phases.some(p => p.phase.startsWith('cookie_store_'))) {
+      markPhase('cookie_store_failed', `${cookieStoreMs}ms`);
     }
     const diag: QuickRunDiagnostics = {
       outcome: timedOut ? `TIMEOUT (${lastReport})` : `HARNESS_ERROR: ${err instanceof Error ? err.message : String(err)}`,

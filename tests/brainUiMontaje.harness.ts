@@ -283,6 +283,7 @@ export async function runBrainMountHarness(options: MountHarnessOptions): Promis
     markPhase('vite_listening', origin);
 
     browser = await launch({ origins: [origin], headless: true, evidenceDir: options.evidenceDir });
+    markPhase('cookie_store_ready', `${browser.cookieStoreMs}ms`);
     // El motor real (Chrome o Edge según plataforma) forma parte del diagnóstico.
     const engine = await browser.health().then((h: { product?: string }) => h.product ?? 'unknown', () => 'unknown');
     markPhase('browser_launched', engine);
@@ -329,6 +330,10 @@ export async function runBrainMountHarness(options: MountHarnessOptions): Promis
   } catch (err) {
     if (browser) {
       browserLogs = await collectBrowserLogs(browser);
+    }
+    const cookieStoreMs = err && typeof err === 'object' && 'cookieStoreMs' in err ? Number(err.cookieStoreMs) : NaN;
+    if (Number.isFinite(cookieStoreMs) && !phases.some(p => p.phase.startsWith('cookie_store_'))) {
+      markPhase('cookie_store_failed', `${cookieStoreMs}ms`);
     }
     const result: MountHarnessResult = {
       outcome: timedOut ? `TIMEOUT (${report})` : `HARNESS_ERROR: ${err instanceof Error ? err.message : String(err)}`,
