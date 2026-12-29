@@ -40,6 +40,14 @@ test('el pico posterior al pintado no se atribuye a entrar en Cambios', () => {
   assert.equal(primerPintado.hits[5], null);
 });
 
+test('el máximo previo al pintado sigue cubriendo una apertura de más de cinco segundos', () => {
+  const medidas = [muestra(1000, 100), muestra(5000, 120), muestra(5500, 250), muestra(6000, 300)];
+  const fase = resumirFase(medidas, 0, [1, 5], 130, 6000);
+  assert.equal(fase.hits[5].consumoPropioMB, 77);
+  assert.equal(fase.maximoPropioMB, 207);
+  assert.deepEqual(fase.consultaMaximoPropio, { inicioMs: 5500, finMs: 5580 });
+});
+
 test('separa PID reutilizados y excluye procesos ajenos del máximo por proceso', () => {
   const medidas = [muestra(1000, 100, [proceso(5, 'webview2', 'renderer', 60, 10)]),
     muestra(5000, 60, [proceso(5, 'webview2', 'renderer', 80, 11), proceso(6, 'otros', 'renderer', 900)])];
@@ -88,7 +96,9 @@ test('preparar la raíz exige ambos proyectos antes de iniciar el A/B', async ()
 });
 
 function escenario({ movimiento = 'reduce', css = '0s', sinScroll = false, sinMuestras = false, recarga = false } = {}) {
-  let reloj = 20000, grabando = false, visible = false, montado = false, cambios = false, scroll = 0, proyecto = 'diff-grande';
+  let reloj = 20000, grabando = false, montado = false, cambios = false, scroll = 0, proyecto = 'diff-grande';
+  const proyectosConLarryAbierto = new Set();
+  const visible = () => proyectosConLarryAbierto.has(proyecto);
   const eventos = [], muestras = [];
   let siguiente = reloj;
   const cdp = {
@@ -113,26 +123,26 @@ function escenario({ movimiento = 'reduce', css = '0s', sinScroll = false, sinMu
       assert.fail(expr);
     },
     async esperar(expr) {
-      if (expr.includes('=== window.__larryHoja')) assert.ok(montado && !visible);
+      if (expr.includes('=== window.__larryHoja')) assert.ok(montado && !visible());
       else if (expr === '!document.querySelector(".sheet-entrega")') assert.equal(montado, false);
       else if (expr.includes('.diffview')) assert.ok(cambios);
       return true;
     },
     async tecla(tecla) {
-      if (tecla === '5') { montado = true; visible = true; eventos.push('Larry'); }
-      else { assert.equal(tecla, 'Escape'); visible = false; assert.equal(cambios, true); eventos.push('ocultar'); }
+      if (tecla === '5') { assert.equal(visible(), false); montado = true; proyectosConLarryAbierto.add(proyecto); eventos.push('Larry'); }
+      else { assert.equal(tecla, 'Escape'); assert.ok(visible()); proyectosConLarryAbierto.delete(proyecto); eventos.push(cambios ? 'ocultar' : 'cerrar resumen'); }
     },
     async clic(expr) { assert.ok(expr.includes('.fold')); },
     async clicVerificado(expr) {
       if (expr.includes('"Cambios"')) { assert.ok(grabando); cambios = true; eventos.push('Cambios'); }
-      else if (expr.includes('"Resumen"')) { assert.ok(visible); cambios = false; eventos.push('Resumen'); }
-      else if (expr.includes('"quick-run"')) { proyecto = 'quick-run'; eventos.push('otro proyecto'); }
-      else if (expr.includes('"diff-grande"')) { proyecto = 'diff-grande'; visible = false; }
+      else if (expr.includes('"Resumen"')) { assert.ok(visible()); cambios = false; eventos.push('Resumen'); }
+      else if (expr.includes('"quick-run"')) { assert.equal(visible(), false); proyecto = 'quick-run'; eventos.push('otro proyecto'); }
+      else if (expr.includes('"diff-grande"')) { proyecto = 'diff-grande'; }
       else assert.fail(expr);
       reloj += 50;
     },
   };
-  return { app: { cdp, hijo: { pid: 1 } }, variante: { movimiento, recorridos: [] }, eventos,
+  return { app: { cdp, hijo: { pid: 1 } }, variante: { movimiento, recorridos: [] }, eventos, proyecto: () => proyecto,
     runtime: { ahora: () => reloj, dormir: async ms => { reloj += ms; },
       tomar: () => ({ muestras, async hasta(t) {
         while (!sinMuestras && siguiente <= t + 500) { muestras.push(muestra(siguiente, 150)); siguiente += 500; }
@@ -142,7 +152,7 @@ function escenario({ movimiento = 'reduce', css = '0s', sinScroll = false, sinMu
 
 test('simula los recorridos frío y caliente con cada variante, lectura final y GC', async () => {
   for (const [movimiento, css] of [['no-preference', '0.32s, 0.32s'], ['reduce', '0s']]) {
-    const { app, variante, eventos, runtime } = escenario({ movimiento, css });
+    const { app, variante, eventos, proyecto, runtime } = escenario({ movimiento, css });
     await medirLarry(app, variante, { suelo: 130, reposoFinal: movimiento === 'reduce' }, runtime);
     assert.deepEqual(variante.recorridos.map(r => r.vista), ['fria', 'caliente']);
     for (const r of variante.recorridos) {
@@ -153,6 +163,8 @@ test('simula los recorridos frío y caliente con cada variante, lectura final y 
       assert.equal(r.diff.desplazamientoPx, 640);
     }
     assert.equal(Boolean(variante.reposoFinal?.hits[60]), movimiento === 'reduce');
+    assert.equal(eventos.filter(e => e === 'cerrar resumen').length, 2);
+    assert.equal(proyecto(), movimiento === 'reduce' ? 'quick-run' : 'diff-grande');
     assert.equal(eventos.filter(e => e === 'gc').length, movimiento === 'reduce' ? 1 : 0);
     assert.equal(eventos.at(-1), 'cerrar lector');
   }

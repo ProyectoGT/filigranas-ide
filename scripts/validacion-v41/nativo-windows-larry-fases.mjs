@@ -51,7 +51,7 @@ export function resumirFase(muestras, inicio, segundos, suelo, hasta = Infinity)
     return [s, m ? memoriaDeMuestra(m, inicio, suelo) : null];
   }));
   const ultima = hits[segundos.at(-1)];
-  const fin = Math.min(hasta, inicio + (ultima?.finMs ?? segundos.at(-1) * 1000));
+  const fin = Number.isFinite(hasta) ? hasta : inicio + (ultima?.finMs ?? segundos.at(-1) * 1000);
   const serie = lecturas.filter(m => m.inicio >= inicio && m.fin <= fin)
     .map(m => memoriaDeMuestra(m, inicio, suelo));
   const cruzanLimite = lecturas.filter(m => (m.inicio < inicio && m.fin > inicio) ||
@@ -168,7 +168,7 @@ export async function medirLarry(app, variante, { suelo, reposoFinal },
       variante.recorridos.push(salida);
       const fase = async (nombre, inicio, hasta = Infinity) => {
         const segundos = [1, 5];
-        await tomas.hasta(inicio + segundos.at(-1) * 1000);
+        await tomas.hasta(Math.max(inicio + segundos.at(-1) * 1000, Number.isFinite(hasta) ? hasta : inicio));
         const medida = resumirFase(tomas.muestras, inicio, segundos, suelo, hasta);
         salida.fases[nombre] = medida;
         medida.heapJsBytesAlCerrar = (await c.send('Runtime.getHeapUsage')).usedSize;
@@ -250,6 +250,11 @@ export async function medirLarry(app, variante, { suelo, reposoFinal },
       await c.clicVerificado(porTexto(VISIBLE + ' .pipeline li b', 'Resumen'), `!${consulta(VISIBLE + ' .change-list')}`, [], []);
       await fase('salirCambios', inicio);
 
+      // La herramienta activa se recuerda por proyecto. Cierra Resumen antes
+      // de cambiar para que la vuelta en caliente empiece con Larry oculto.
+      await c.tecla('Escape', 'Escape', 27);
+      await c.esperar(`!${consulta(VISIBLE)}`, 5000);
+      await dormir(400);
       inicio = ahora();
       await seleccionarProyecto(c, 'quick-run');
       await fase('cambiarProyecto', inicio);
@@ -266,6 +271,10 @@ export async function medirLarry(app, variante, { suelo, reposoFinal },
       await c.send('HeapProfiler.collectGarbage');
       variante.reposoFinal.heapJsBytesTrasGc = (await c.send('Runtime.getHeapUsage')).usedSize;
       if (await c.eval(VISTA_MARCADA) !== 'app') throw new Error('Larry: cambió el documento durante el GC');
+    } else {
+      // La preferencia de proyecto activo sobrevive al cierre de ventana.
+      // El próximo documento debe arrancar sobre el mismo fixture.
+      await seleccionarProyecto(c, 'diff-grande');
     }
   } finally { await tomas.cerrar(); }
 }

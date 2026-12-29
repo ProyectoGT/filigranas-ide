@@ -257,7 +257,10 @@ anteriores cuando se ejecuta sin `--larry-fases`.
   distintos y los hitos a 1 y 5 s pueden solaparse. El máximo de «entrar»
   solo usa consultas completadas antes de la marca de pintado. Se cuentan
   aparte las consultas que cruzan el límite. Si ninguna cabe en esa ventana,
-  se conserva la falta de un máximo atribuible.
+  se conserva la falta de un máximo atribuible. Tras salir de Cambios se
+  cierra Larry antes de cambiar de proyecto para conservar la misma
+  condición de partida en el recorrido caliente. Al cerrar la primera
+  variante se vuelve a seleccionar el fixture para el siguiente arranque.
 - **Contadores.** Cada fase registra el máximo observado por PID y fecha de
   creación, working set privado y bytes privados, y la primera consulta que
   empieza a partir de 1 y 5 s. Solo el reposo final también registra 60 s.
