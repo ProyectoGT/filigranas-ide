@@ -34,9 +34,11 @@ fn repo(state: &AppState, project: &str) -> CmdResult<PathBuf> {
     Ok(PathBuf::from(project_path(&*state.db.lock().map_err(err)?, project)?))
 }
 
-/// Ruta relativa sin `..` ni componentes absolutos para que nunca se salga del
-/// proyecto. Según el llamador puede ser relativa a la raíz del repositorio
-/// (como la devuelve `git status`) o a la carpeta del proyecto (`diff_texts_at`).
+/// Valida léxicamente que `path` no esté vacía y tenga solo componentes normales
+/// (sin `..`, prefijos ni separadores raíz). La contención real en disco al leer
+/// archivos la comprueba `crate::paths::inside`. Según el llamador, la ruta puede
+/// ser relativa a la raíz del repositorio (como la devuelve `git status`) o a la
+/// carpeta del proyecto (`diff_texts_at`).
 pub(crate) fn relative(path: &str) -> CmdResult<&str> {
     let ok = !path.is_empty() && Path::new(path).components().all(|c| matches!(c, Component::Normal(_)));
     if ok {
