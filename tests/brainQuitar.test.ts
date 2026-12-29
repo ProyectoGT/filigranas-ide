@@ -83,6 +83,10 @@ test('quitarTarjeta, parDeLienzo y recolocarNota: duplicados, notas propias c<ti
   assert.deepEqual(t3.omitted, ['10']);
   assert.deepEqual(t3.edges, [{ from: 'c10', to: 'c20', label: 'relacionado' }]);
 
+  // Si la relación entre dos recuerdos aún no consta en Brain (`enBrain` false), quitar la tarjeta sí retira la arista.
+  const t3SinBrain = quitarTarjeta(t2, 'c10', () => false);
+  assert.deepEqual(t3SinBrain.edges, []);
+
   // Reañadir 10 lo saca de omitted y omite la clave vacía.
   const t4 = recolocarNota(t3, { id: '10', status: 'approved' });
   assert.ok(t4.cards.some(c => c.id === 'c10' && c.noteId === '10'));

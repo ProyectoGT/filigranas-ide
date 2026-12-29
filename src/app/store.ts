@@ -1280,7 +1280,7 @@ export const appActions = {
     batch(() => {
       const failed = Object.entries({ git: gitRes, tasks: flowRes, brain: brainRes, inferences: infRes, brainLinks: brainLinksRes, files: filesRes, services: svcRes, docker: dockerRes, jev: jevDecRes, studio: studioRes })
         .filter(([, r]) => !r.ok).map(([k]) => k);
-      setAppState('contextLoad', { project: projectPath, loading: false, failed, inferencesTruncated: infRes.ok && infRes.data.length >= BRAIN_INFERENCES_LIMIT });
+      setAppState('contextLoad', { project: projectPath, loading: false, failed, inferencesTruncated: infRes.ok && Array.isArray(infRes.data) && infRes.data.length >= BRAIN_INFERENCES_LIMIT });
       if (sessRes.ok) {
         setProjectSessions(projectPath, sessRes.data);
         const validIds = new Set(sessRes.data.map((s) => String(s.id)));
@@ -1297,7 +1297,7 @@ export const appActions = {
         setAppState('plans', flowRes.data.plans);
       }
       if (brainRes.ok) applyBrainEntries(brainSeq, brainRes.data);
-      if (infRes.ok) setAppState('brainInferences', infRes.data.filter((i) => !acceptedInferences.has(i.id)));
+      if (infRes.ok && Array.isArray(infRes.data)) setAppState('brainInferences', infRes.data.filter((i) => !acceptedInferences.has(i.id)));
       if (brainLinksRes.ok) setAppState('brainLinks', brainLinksRes.data);
       if (filesRes.ok) setAppState('workspaceFiles', filesRes.data);
       if (svcRes.ok && svcSeq === servicesRead) setAppState('localServices', svcRes.data);

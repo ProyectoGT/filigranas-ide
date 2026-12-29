@@ -21,6 +21,7 @@ const wait = ms => new Promise(r => reloj(r, ms));
 const f = (globalThis.fixture = {
   saveFails: false,
   inferencesFail: false,
+  inferencesNull: false,
   searchEmpty: false,
   decideFails: false,
   entryFails: false,
@@ -31,6 +32,8 @@ const f = (globalThis.fixture = {
   entriesByIdsCalls: [],
   entriesByIdsActive: 0,
   entriesByIdsMaxActive: 0,
+  linkError: null,
+  sessionsByProject: {},
   decideCalls: [],
   unlinkCalls: [],
   forgetCalls: [],
@@ -43,6 +46,7 @@ const nuevo = (id, project, title) => ({ id, project, version: 1, title, body: '
 f.brain = {
   inferences: async p => {
     if (f.inferencesFail) throw new Error('inferences_unavailable');
+    if (f.inferencesNull) return null;
     // Mismo tope que `src-tauri/src/brain.rs` (`ORDER BY created DESC, id DESC LIMIT 61`).
     return structuredClone(db.inferences.filter(i => i.project === p).slice(-61).reverse());
   },
@@ -99,6 +103,7 @@ f.brain = {
   links: async p => structuredClone(db.links.filter(l => l.project === p)),
   memoryLinks: async () => [],
   link: async (p, l) => {
+    if (f.linkError) throw new Error(f.linkError);
     // Misma validación que `src-tauri/src/brain_links.rs` (`save`): rechaza IDs inexistentes.
     if (![l.from, l.to].every(id => db.entries.some(e => e.project === p && e.id === id))) {
       throw new Error('los dos recuerdos deben estar disponibles en este proyecto');
@@ -131,7 +136,7 @@ const f = globalThis.fixture;
 const emptyList = async () => [];
 export const api = { listDir: emptyList, openWorktree: async () => {} };
 export const brain = f.brain;
-export const sessions = { list: emptyList };
+export const sessions = { list: async p => structuredClone(f.sessionsByProject[p] ?? []) };
 export const git = { status: async () => null, log: emptyList, branchInventory: async () => null };
 export const gitOps = {};
 export const githubPr = { listRepo: async () => ({ authenticated: true, error: null, pulls: [] }) };
@@ -177,7 +182,7 @@ registerHooks({
   },
 });
 
-const { appActions } = await import(pathToFileURL(repo + '/src/app/store.ts'));
+const { appState, appActions } = await import(pathToFileURL(repo + '/src/app/store.ts'));
 const { RealBackend } = await import(pathToFileURL(repo + '/src/next3/data/real.ts'));
 const { createApp } = await import(pathToFileURL(repo + '/src/next3/store.ts'));
 const { isProposalCard } = await import(pathToFileURL(repo + '/src/brainCanvasModel.ts'));
@@ -236,7 +241,7 @@ let casos = 0;
 async function preparar(init) {
   const A = 'Q' + ++casos;
   const B = 'QB' + casos;
-  Object.assign(f, { saveFails: false, inferencesFail: false, searchEmpty: false, decideFails: false, entryFails: false, entryDeferred: null, entryCalls: [], entriesByIdsFails: false, entriesByIdsDeferred: null, entriesByIdsCalls: [], entriesByIdsActive: 0, entriesByIdsMaxActive: 0, decideCalls: [], unlinkCalls: [], forgetCalls: [], avisos: [] });
+  Object.assign(f, { saveFails: false, inferencesFail: false, inferencesNull: false, searchEmpty: false, decideFails: false, entryFails: false, entryDeferred: null, entryCalls: [], entriesByIdsFails: false, entriesByIdsDeferred: null, entriesByIdsCalls: [], entriesByIdsActive: 0, entriesByIdsMaxActive: 0, linkError: null, sessionsByProject: {}, decideCalls: [], unlinkCalls: [], forgetCalls: [], avisos: [] });
   db.entries = [];
   db.inferences = [];
   db.links = [];
@@ -663,6 +668,55 @@ await caso('Menor1 Aceptar una propuesta ya resuelta en otro sitio avisa y no la
   assert.deepEqual(f.decideCalls, [{ project: A, id: 777, approve: true }], 'Aceptar siempre pasa por el núcleo');
   assert.ok(f.avisos.some(m => m.includes('la inferencia ya no está disponible')), 'avisa al usuario');
   assert.equal(app.w.canvas[A].cards.find(c => c.id === 'cinf-777')?.proposed, true, 'no se muestra como aceptada');
+});
+
+// CI #385: una respuesta vacía (`null`) de `brain.inferences` en `selectProject` no puede impedir cargar las sesiones.
+await caso('selectProject con brain.inferences devolviendo null carga igualmente las sesiones del proyecto', async () => {
+  const { A } = await preparar(A => {
+    f.inferencesNull = true;
+    f.sessionsByProject[A] = [{ id: 7, project: A, title: 'Sesión 7', name: 'Sesión 7', engine: 'claude', status: 'reposo', worktree: null }];
+    db.canvas[A] = JSON.stringify({ cards: [], edges: [], groups: [] });
+  });
+  assert.equal(appState.sessions['7']?.project, A, 'las sesiones se cargan aunque brain.inferences devuelva null');
+  assert.equal(appState.contextLoad.inferencesTruncated, false, 'inferencesTruncated queda en false');
+});
+
+// Mutación 1 (review #380): quitar un recuerdo con una relación aún no creada en Brain retira esa arista y no la crea.
+await caso('mutación enBrain: quitar un recuerdo con relación pendiente (aún no en Brain) retira la arista y no la crea', async () => {
+  const { A } = await preparar(A => {
+    db.entries = [nuevo(10, A, 'Diez'), nuevo(20, A, 'Veinte')];
+    db.links = [];
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'c10', noteId: '10', x: 10, y: 10, w: 260 }, { id: 'c20', noteId: '20', x: 300, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+    });
+  });
+  app.setW('canvas', A, 'edges', l => [...l, { from: 'c10', to: 'c20' }]);
+  await quitarEnUI(A, 'c10');
+  assert.equal(app.w.canvas[A].edges.some(e => e.from === 'c10' && e.to === 'c20'), false, 'la arista no creada se retira al quitar la tarjeta');
+  assert.equal(await guardia.guardar(), true);
+  assert.equal(db.links.length, 0, 'no se crea en Brain una relación pendiente de una tarjeta quitada');
+});
+
+// Mutación 2 (review #380): una arista sin extremo ante un error distinto del esperado NO se limpia en silencio.
+await caso('mutación saneamiento: error genérico al crear arista sin tarjeta conserva la arista, queda pendiente y avisa', async () => {
+  const { A } = await preparar(A => {
+    db.entries = [nuevo(10, A, 'Diez')];
+    db.links = [];
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'c10', noteId: '10', x: 10, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+    });
+  });
+  app.setW('canvas', A, 'edges', l => [...l, { from: 'c1735500000002', to: 'c10' }]);
+  f.linkError = 'database is locked';
+  assert.equal(await guardia.guardar(), false, 'con error genérico el guardado falla');
+  assert.equal(guardia.pendiente(), true, 'sigue pendiente para reintentar');
+  assert.ok(f.avisos.some(m => m.includes('database is locked')), 'avisa del error genérico');
+  assert.ok(app.w.canvas[A].edges.some(e => e.from === 'c1735500000002' && e.to === 'c10'), 'no limpia la arista en silencio');
+  f.linkError = null;
 });
 
 // #378-1. Con más de 60 recuerdos, uno antiguo en omitted se encuentra y recoloca aunque no esté entre los 60 cargados.
