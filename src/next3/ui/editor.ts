@@ -37,20 +37,28 @@ export function open(path: string, diskNow: string): Opened {
   const liveNow = live.get(path);
   if (liveNow !== undefined && liveNow !== disk.get(path)) {
     // Buffer sucio: la base no se mueve. Si el disco cambió fuera, se avisa como conflicto.
-    if (liveNow === diskNow) { disk.set(path, diskNow); track(path); return { content: liveNow, recovered: null }; }
+    if (liveNow === diskNow) { disk.set(path, diskNow); markModelSaved(path, diskNow); track(path); return { content: liveNow, recovered: null }; }
     return { content: liveNow, recovered: diskNow !== disk.get(path) ? { conflict: true } : null };
   }
   const r = recovery(storedDraft(store, path), diskNow);
   if (!r) { disk.set(path, diskNow); live.set(path, diskNow); markClean(path); return { content: diskNow, recovered: null }; }
   disk.set(path, r.base);
   live.set(path, r.content);
+  const entry = models.get(path);
+  if (entry) entry.cleanValue = null;
   track(path);
   return { content: r.content, recovered: { conflict: r.conflict } };
 }
 
 function track(path: string) {
   if ((live.get(path) ?? '') === (disk.get(path) ?? '')) { markClean(path); dropDrafts(store, [path]); return; }
-  markDirty({ path, session: null, content: () => live.get(path) ?? '', disk: () => disk.get(path) ?? '', saved: c => disk.set(path, c) });
+  markDirty({
+    path,
+    session: null,
+    content: () => live.get(path) ?? '',
+    disk: () => disk.get(path) ?? '',
+    saved: c => { disk.set(path, c); observed.set(path, c); markModelSaved(path, c); },
+  });
   schedulePersist();
 }
 
@@ -65,6 +73,7 @@ export function edited(path: string, text: string) { live.set(path, text); track
  * espera queda sucio sobre la base nueva, como hace `saveAll` al cerrar. */
 export function saved(path: string, text: string) {
   disk.set(path, text); observed.set(path, text);
+  markModelSaved(path, text);
   const liveNow = live.get(path);
   if (liveNow === undefined || liveNow === text) { markClean(path); dropDrafts(store, [path]); return; }
   schedulePersist();
@@ -73,10 +82,38 @@ export function saved(path: string, text: string) {
 /** Descarta el borrador y vuelve al contenido del disco. */
 export function discard(path: string) {
   const d = observed.get(path) ?? disk.get(path) ?? '';
-  disk.set(path, d); live.set(path, d); markClean(path); dropDrafts(store, [path]); models.get(path)?.setValue(d);
+  disk.set(path, d); live.set(path, d); markClean(path); dropDrafts(store, [path]);
+  const entry = models.get(path);
+  if (entry && !entry.model.isDisposed()) syncModel(entry, d, true);
 }
 
-const models = new Map<string, import('monaco-editor').editor.ITextModel>();
+type ModelEntry = {
+  model: import('monaco-editor').editor.ITextModel;
+  /** Último texto lógico sincronizado con el modelo (el cargado o el resultante de una edición). */
+  synced: string;
+  /** Valor de Monaco (con BOM) para el estado limpio de disco; `null` si el modelo partió sucio. */
+  cleanValue: string | null;
+};
+
+const models = new Map<string, ModelEntry>();
+let syncing = false;
+const modelValue = (x: import('monaco-editor').editor.ITextModel) => x.getValue(undefined, true);
+
+function syncModel(entry: ModelEntry, text: string, clean: boolean) {
+  syncing = true;
+  try { entry.model.setValue(text); } finally { syncing = false; }
+  entry.synced = text;
+  entry.cleanValue = clean ? modelValue(entry.model) : null;
+}
+
+function markModelSaved(path: string, text: string) {
+  const entry = models.get(path);
+  if (!entry || entry.model.isDisposed()) return;
+  const liveNow = live.get(path);
+  const clean = liveNow === undefined || liveNow === text;
+  entry.cleanValue = clean ? modelValue(entry.model) : null;
+  if (clean) entry.synced = text;
+}
 /** Avisos de cambio de los montajes vivos. Los modelos sobreviven a los montajes (conservan deshacer),
  * así que su listener no puede quedar atado al `onChange` del montaje que los creó. */
 const watchers = new Set<(path: string) => void>();
@@ -110,13 +147,25 @@ export function mount(el: HTMLElement): Handle {
   watchers.add(watcher);
 
   const model = (m: M, path: string) => {
-    let x = models.get(path);
-    if (!x || x.isDisposed()) {
-      x = m.monaco.editor.createModel(content(path), m.languageFor(path));
-      x.onDidChangeContent(() => { edited(path, x!.getValue()); for (const w of [...watchers]) w(path); });
-      models.set(path, x);
-    } else if (x.getValue() !== content(path)) x.setValue(content(path));
-    return x;
+    const text = content(path);
+    let entry = models.get(path);
+    if (!entry || entry.model.isDisposed()) {
+      const x = m.monaco.editor.createModel(text, m.languageFor(path));
+      const current: ModelEntry = { model: x, synced: text, cleanValue: dirty(path) ? null : modelValue(x) };
+      x.onDidChangeContent(() => {
+        if (syncing) return;
+        const value = modelValue(x);
+        const next = current.cleanValue !== null && value === current.cleanValue ? baseOf(path) : value;
+        current.synced = next;
+        edited(path, next);
+        for (const w of [...watchers]) w(path);
+      });
+      models.set(path, current);
+      entry = current;
+    } else if (entry.synced !== text) {
+      syncModel(entry, text, !dirty(path));
+    }
+    return entry.model;
   };
   const render = () => {
     if (gone || !mod || !host || !cur) return;
