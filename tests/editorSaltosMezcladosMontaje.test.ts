@@ -46,11 +46,17 @@ const state = {
   writeMode: 'ok' as 'ok' | 'defer',
   writeDeferreds: [] as Deferred<void>[],
   closed: 0,
+  eventos: [] as ((e: unknown) => void)[],
 };
 
+let cbId = 0;
 (window as any).__TAURI_INTERNALS__ = {
   metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
-  transformCallback: () => 1,
+  transformCallback: (fn: unknown) => {
+    const id = ++cbId;
+    if (typeof fn === 'function') state.eventos.push(fn as (e: unknown) => void);
+    return id;
+  },
   invoke: async (cmd: string, args: any = {}) => {
     await Promise.resolve();
     switch (cmd) {
@@ -469,6 +475,37 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000) {
 
       findBtn('Descartar')!.click();
       await waitUntil(() => !ed.dirty(p), '7b ' + v.id + ': descartado');
+
+      // 7b-B2: teclear X, guardar, seguir tecleando Y y cambiar de archivo antes de la respuesta;
+      // al volver no debe salir conflicto falso y un nuevo guardado (tras teclear Z) debe funcionar.
+      const pB2 = P + '/b2-switch-' + v.id + '.txt';
+      state.disk[pB2] = v.text;
+      await appActions.openFileInEditor(pB2);
+      await waitUntil(() => appState.openFile?.path === pB2 && !ed.dirty(pB2), '7b-B2 abrir ' + v.id);
+      editorOf(monaco).executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'X' }]);
+      await waitUntil(() => ed.dirty(pB2), '7b-B2 sucio ' + v.id);
+
+      state.writeMode = 'defer';
+      findBtn('Guardar')!.click();
+      await waitUntil(() => state.writeDeferreds.length === 1, '7b-B2 escritura en vuelo ' + v.id);
+      editorOf(monaco).executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'Y' }]);
+      await appActions.openFileInEditor(OTHER);
+      await waitUntil(() => appState.openFile?.path === OTHER, '7b-B2 en OTHER ' + v.id);
+
+      for (const d of state.writeDeferreds) d.resolve();
+      state.writeDeferreds = [];
+      state.writeMode = 'ok';
+      await waitUntil(() => state.disk[pB2] === v.expectedSaved, '7b-B2 escritura completada ' + v.id);
+      await wait(30);
+
+      await appActions.openFileInEditor(pB2);
+      await waitUntil(() => appState.openFile?.path === pB2, '7b-B2 vuelto a ' + v.id);
+      await wait(20);
+      ok(!root.textContent!.includes('El archivo cambió en disco'), '7b-B2 ' + v.id + ': sin falso conflicto al volver');
+      ok(ed.baseOf(pB2) === v.expectedSaved, '7b-B2 ' + v.id + ': base actualizada al guardado completado');
+      editorOf(monaco).executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'Z' }]);
+      findBtn('Guardar')!.click();
+      await waitUntil(() => !ed.dirty(pB2) && state.disk[pB2] === v.expectedSaved.replace('X', 'ZYX'), '7b-B2 ' + v.id + ': guardado posterior funciona');
     }
 
     // 7c. Guardar, deshacer en vuelo y la escritura FALLA: al terminar, el buffer coincide con el disco y queda limpio.
@@ -526,7 +563,8 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000) {
       ok(ed.dirty(p) && drafts.pendingFiles().some(f => f.path === p), '7d: sigue sucio y pendiente tras dos guardados');
       ok(ed.content(p) === orig, '7d: conserva lo deshecho');
 
-      // saveAll con undo en vuelo: al terminar write_text, sigue pendiente y con borrador.
+      // M3: CloseGuard real («Guardar y cerrar») con undo en vuelo: al terminar write_text no cierra,
+      // muestra aviso y conserva pendiente y borrador (falla si se quita beginSave de WindowChrome.tsx).
       const pAll = P + '/b1-saveall.txt';
       state.disk[pAll] = orig;
       findBtn('Descartar')!.click();
@@ -536,28 +574,31 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000) {
       editorOf(monaco).executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'X' }]);
       await waitUntil(() => ed.dirty(pAll), '7d pAll sucio');
 
-      const d = defer<void>();
-      const prom = drafts.saveAll(drafts.pendingFiles(), async (path, content, _s, expected) => {
-        const fin = ed.beginSave(path);
-        let okWrite = false;
-        try {
-          await d.promise;
-          state.disk[path] = content;
-          okWrite = true;
-        } finally {
-          fin(okWrite ? content : null);
-        }
-      });
-      await wait(20);
+      state.closed = 0;
+      for (const fn of state.eventos) fn({ event: 'close-guard', payload: null });
+      const guardBtn = (label: string) =>
+        [...guardRoot.querySelectorAll('button')].find(b => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
+      await waitUntil(() => !!guardBtn('Guardar y cerrar'), '7d CloseGuard abierto');
+
+      state.writeMode = 'defer';
+      guardBtn('Guardar y cerrar')!.click();
+      await waitUntil(() => state.writeDeferreds.length === 1, '7d CloseGuard escritura en vuelo');
       editorOf(monaco).trigger('test', 'undo', null);
       await wait(20);
-      ok(drafts.pendingFiles().some(f => f.path === pAll), '7d saveAll: pendiente durante escritura');
-      d.resolve();
-      await prom;
-      ok(ed.dirty(pAll) && drafts.pendingFiles().some(f => f.path === pAll), '7d saveAll: sigue pendiente al terminar');
-      ok(ed.content(pAll) === orig && state.disk[pAll] === 'Xa\\nb\\nc\\n', '7d saveAll: editor conserva lo deshecho sobre disco nuevo');
+      ok(drafts.pendingFiles().some(f => f.path === pAll), '7d CloseGuard: pendiente durante escritura');
+
+      for (const d of state.writeDeferreds) d.resolve();
+      state.writeDeferreds = [];
+      state.writeMode = 'ok';
+      await waitUntil(() => state.disk[pAll] === 'Xa\\nb\\nc\\n', '7d CloseGuard escritura completada');
+      await wait(40);
+      ok(state.closed === 0, '7d CloseGuard: no cierra si se deshizo en vuelo');
+      ok(guardRoot.textContent!.includes('Hay cambios nuevos sin guardar'), '7d CloseGuard: avisa de cambios nuevos');
+      ok(ed.dirty(pAll) && drafts.pendingFiles().some(f => f.path === pAll), '7d CloseGuard: sigue pendiente al terminar');
+      ok(ed.content(pAll) === orig, '7d CloseGuard: editor conserva lo deshecho sobre disco nuevo');
       ed.persistDrafts();
-      ok(drafts.storedDraft(localStorage, pAll)?.content === orig, '7d saveAll: borrador persistido');
+      ok(drafts.storedDraft(localStorage, pAll)?.content === orig, '7d CloseGuard: borrador persistido');
+      guardBtn('Cancelar')?.click();
     }
 
     resultEl.textContent = 'PASS';

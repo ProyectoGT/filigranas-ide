@@ -104,3 +104,36 @@ test('FE-03: tras reinicio el borrador recuperado conserva su base original', ()
   assert.deepEqual(r, { content: 'borrador', recovered: { conflict: true } });
   assert.equal(ed.baseOf('/p/i.txt'), 'original');
 });
+
+test('#357: beginSave sobre una ruta no gestionada por editor.ts no borra pendiente ni borrador al fallar ni inventa estado al guardar', async () => {
+  drafts.resetPending();
+  mem.clear();
+  const pFail = '/externo/no-gestionado-fallo.ts';
+  const pOk = '/externo/no-gestionado-ok.ts';
+  const entryFail = { path: pFail, session: null, content: () => 'cambio-fallo', disk: () => 'base-fallo' };
+  const entryOk = { path: pOk, session: null, content: () => 'cambio-ok', disk: () => 'base-ok' };
+  drafts.markDirty(entryFail);
+  drafts.markDirty(entryOk);
+  drafts.keepDrafts(localStorage, [entryFail, entryOk]);
+
+  // Guardado fallido vía saveAll + beginSave: debe conservar pendiente y borrador.
+  const failed = await drafts.saveAll(drafts.pendingFiles(), async (path, content) => {
+    const finish = ed.beginSave(path);
+    let ok = false;
+    try {
+      if (path === pFail) throw new Error('conflicto externo');
+      ok = true;
+    } finally {
+      finish(ok ? content : null);
+    }
+  });
+
+  assert.deepEqual(failed.map(f => f.path), [pFail]);
+  assert.deepEqual(drafts.pendingFiles().map(f => f.path), [pFail], 'el archivo fallido sigue pendiente');
+  assert.deepEqual(drafts.storedDraft(localStorage, pFail)?.content, 'cambio-fallo', 'el borrador del fallido se conserva');
+  assert.equal(ed.dirty(pFail), false, 'saving no queda retenido en editor.ts para ruta no gestionada');
+  assert.equal(ed.dirty(pOk), false, 'la ruta guardada no queda sucia en editor.ts');
+  assert.equal(ed.baseOf(pOk), '', 'no se inventa base en editor.ts para ruta no gestionada');
+  assert.equal(ed.content(pOk), '', 'no se inventa contenido en editor.ts para ruta no gestionada');
+  drafts.resetPending();
+});
