@@ -47,13 +47,20 @@ jobs:
         env:
           FILIGRANAS_MOUNT_CHROMIUM: C:\Program Files\Google\Chrome\Application\chrome.exe
         run: node scripts/ci/arranque-chromium.mjs
+      - name: Chromium cookie store timing before suite (Windows)
+        if: runner.os == 'Windows'
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          FILIGRANAS_MOUNT_CHROMIUM: C:\Program Files\Google\Chrome\Application\chrome.exe
+        run: node scripts/ci/almacen-chromium.mjs antes
       - name: TypeScript tests (Windows)
         if: runner.os == 'Windows'
         # Cold Vite transforms and the Chromium proxy contend on Windows under parallel mounts.
         env:
           FILIGRANAS_MOUNT_CHROMIUM: C:\Program Files\Google\Chrome\Application\chrome.exe
         run: node --experimental-strip-types --test --test-concurrency=1 tests/*.test.ts
-      - name: Chromium cookie store timing (Windows)
+      - name: Chromium cookie store timing after suite (Windows)
         if: ${{ !cancelled() && runner.os == 'Windows' }}
         continue-on-error: true
         timeout-minutes: 3
