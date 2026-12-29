@@ -151,14 +151,30 @@ browser=<estado>/<ms> page=<estado>/<ms> network=<estado>/<ms> lastEvent=<métod
 - Solo se escriben nombres de métodos y tiempos, nunca URL, parámetros ni respuestas.
 - El test falla igual, como mucho 1 s más tarde. La aplicación no activa la opción y conserva el texto anterior.
 
-**`page=no` no significa por sí solo que la página esté bloqueada.** Chrome retiene `Runtime.evaluate` mientras hay una navegación pendiente. Comprobado en local con Chrome 158, con el servidor retenido y con la petición pausada en `Fetch`: no respondió en 2,5 s, y tras `Page.stopLoading` respondió en menos de 10 ms.
+**`page` no indica por sí solo si la página está bloqueada ni si hay una navegación pendiente.** Con una navegación pendiente a propósito, `Runtime.evaluate` se comportó así:
+
+| Entorno | Situación | Resultado |
+|---|---|---|
+| Windows local, Chrome 158 | Servidor retenido | Sin respuesta en 2,5 s; tras `Page.stopLoading` respondió en menos de 10 ms |
+| Windows local, Chrome 158 | Petición pausada en `Fetch` | Igual |
+| Windows en la CI (job 162117397182) | Servidor retenido | Sin respuesta en 1 s |
+| macOS en la CI (job 162117397192) | Servidor retenido | Respondió a los 155 ms |
+
+No se sabe si la diferencia se debe a la plataforma, a la versión o al momento.
+
+- `page=ok`: la página responde. No demuestra que la navegación no haya empezado.
+- `page=no`: la página no respondió en 1 s. Puede estar bloqueada o tener una navegación pendiente.
 
 | Lectura con `documentPaused=0` | Interpretación |
 |---|---|
-| `browser=no` | El proceso principal de Chrome no responde |
-| `browser=ok network=no` | El servicio de red no responde. Apunta ahí el bloqueo, antes de pausar la petición |
-| `browser=ok network=ok page=ok` | La navegación no consta como pendiente: Chrome no la inició o la perdió |
-| `browser=ok network=ok page=no`, con `lastPageEvent` de la navegación (`Page.frameStartedNavigating`, `Page.frameStartedLoading` o `Network.requestWillBeSent`) | La navegación empezó y se paró antes de que `Fetch` la pausara |
-| `browser=ok network=ok page=no`, con otro `lastPageEvent` | No consta que empezara: página bloqueada o navegación retenida sin avisar |
+| `browser=no` | El proceso principal de Chrome no respondió en 1 s |
+| `browser=ok network=no` | El servicio de red no respondió en 1 s. Orienta hacia un bloqueo ahí, antes de pausar la petición |
+| `browser=ok network=ok page=ok` | Responden los tres. Se descarta que la página esté bloqueada en ese momento |
+| `browser=ok network=ok page=no` | No concluye: página bloqueada o navegación pendiente |
+
+`lastPageEvent` completa la lectura:
+
+- `Page.frameStartedNavigating` o `Network.requestWillBeSent` con menos de unos 10 s de antigüedad: la navegación empezó y se paró antes de que `Fetch` la pausara.
+- Cualquier otro evento no concluye nada. En macOS, el último fue `Page.lifecycleEvent` aunque la navegación había empezado.
 
 **Siguiente paso:** leer esta línea en el próximo fallo de Windows. Un solo caso orienta, pero no demuestra la causa.
