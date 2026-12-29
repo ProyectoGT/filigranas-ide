@@ -139,6 +139,9 @@ html.term-bottom .desk .top{padding-right:calc(var(--wctl) + 10px)}
 .set-body>.btn{margin-top:12px}
 .scrim.guard{z-index:94}.guard-box{align-self:flex-start;width:min(540px,92vw);padding:22px;border-radius:14px;background:var(--raise);box-shadow:var(--shadow)}
 .guard-box h2{margin:0 0 8px;font-size:26px}.guard-box ul{margin:0 0 10px;padding:0;list-style:none;max-height:30vh;overflow:auto;font-size:12.5px;overflow-wrap:anywhere}.guard-box .row{margin-top:16px}
+.backup-delete{margin:auto;border:1px solid var(--line);color:var(--ink);overflow-wrap:anywhere}
+.backup-delete::backdrop{background:#0005}
+.datos .set-row .backup-actions{display:flex;flex-direction:row;flex-wrap:wrap;justify-content:flex-end;gap:6px}
 
 /* ── Barra de modelo, razonamiento y permisos ── */
 .sbar{position:relative;display:flex;align-items:center;gap:2px;padding:4px 0 0;font-size:12.5px;color:var(--ink2)}
