@@ -1,6 +1,6 @@
 # Auditoría del núcleo TypeScript RF-03 / RF-04 / CA-04 / CA-08
 
-Fecha: 2026-12-14. Base exacta: `7e15f06df1c3f0c27c8d8b267bf27e56b302be47` (`origin/main` al despacho). Rama: `sesion/v41-nucleo-dominio-ts`. Autor: `BilalGates <bidatechsolutions@gmail.com>`.
+Fecha: 2026-12-14. Base exacta: `7e15f06df1c3f0c27c8d8b267bf27e56b302be47` (`origin/main` al despacho). Rama: `sesion/v41-nucleo-dominio-ts`. Autor: la cuenta del usuario.
 
 Modelo y esfuerzo efectivos: Codex `gpt-6.1-sol`, `medium`, comprobados en `orca orchestration worker-show --dispatch ctx_af5bbe08c92d --json --full`, campo `worker.startOptions.launch.effective`. Entorno local macOS, Node `v26.14.0`, pnpm `11.13.1`. Se consultaron las reglas, el inventario V1, la norma del semáforo y la skill `debug`; no hay cambios visuales.
 

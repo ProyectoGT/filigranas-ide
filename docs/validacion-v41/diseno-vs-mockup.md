@@ -15,7 +15,7 @@ Desde la raíz, con Node con WebSocket global y Chrome/Chromium instalado (CHROM
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-node scripts/validacion-v41/comparar-mockup-v4.mjs
+node scripts/validacion-v41/comparar-mockup-v4.mjs --mockup=/ruta/Filigranas-v4-mockup.html
 ```
 
 MOCKUP_V4 o --mockup=/ruta/Filigranas-v4-mockup.html permite localizar la referencia. El arnés regenera JSON, informe y cuatro PNG. Perfil temporal aislado, dos tamaños (1440×900 y 1100×760), escala 1 y tres temas cambiados por Ajustes. Se desactiva la limitación de temporizadores de pestañas de fondo para estabilizar las sondas.

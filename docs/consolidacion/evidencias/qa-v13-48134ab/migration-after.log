@@ -1,4 +1,4 @@
-   Compiling filigranas v0.1.0 (/Users/bilalwriach/repositorios/filigranas-ide-worktrees/qa-v13-definitiva/src-tauri)
+   Compiling filigranas v0.1.0 (~/repositorios/filigranas-ide-worktrees/qa-v13-definitiva/src-tauri)
     Finished `test` profile [unoptimized + debuginfo] target(s) in 7.93s
      Running unittests src/lib.rs (src-tauri/target/debug/build/filigranas/8c179dd69a7fe38b/out/filigranas_lib-8c179dd69a7fe38b)
 

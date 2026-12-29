@@ -3,7 +3,7 @@
 **Última actualización:** 2026-12-05
 **SHA base activo:** `561acb3` (`origin/main`, PRs `#121–#125` integradas); diagnóstico histórico Windows: `e369a3e`
 **Rama de trabajo:** `sesion/v13-cierre-definitivo` (consolidación final local sobre `561acb3`)
-**Worktree activo:** `/Users/bilalwriach/repositorios/filigranas-ide-worktrees/workspace-v13`
+**Worktree activo:** `~/repositorios/filigranas-ide-worktrees/workspace-v13`
 **Entorno activo:** macOS arm64, Node 26.13.1, pnpm 11.13.1, Cargo 1.100.0. Se conservan abajo los antecedentes Windows.
 
 **Estado de continuidad:** especificación canónica completa integrada (`FILIGRANAS_ESPECIFICACION_MAESTRA_WORKSPACE_V1.3.md`: 1.148 líneas, 71 requisitos, 124 escenarios `T00–T123`, 23 secciones). Todo el alcance ejecutable en local está implementado, cableado de extremo a extremo y verificado con pruebas automatizadas; los gates que exigen infraestructura externa real permanecen explícitamente sin certificar hasta disponer de los entornos autorizados. No se ha modificado `/Applications/Filigranas.app` ni publicado nueva release.

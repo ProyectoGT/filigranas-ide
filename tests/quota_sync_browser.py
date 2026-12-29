@@ -11,7 +11,7 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright, expect
 
 URL = sys.argv[1] if len(sys.argv) > 1 else 'http://localhost:1438/?nucleo=simulado'
-OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else Path(r'C:\Users\marcm\Desktop\Repositorios\Proyecto GT\capturas-validacion\sincronizacion-cuotas')
+OUT = Path(sys.argv[2]) if len(sys.argv) > 2 else Path.home() / 'capturas-validacion' / 'sincronizacion-cuotas'
 OUT.mkdir(parents=True, exist_ok=True)
 
 

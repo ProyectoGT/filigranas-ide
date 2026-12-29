@@ -115,7 +115,7 @@ ejecución detectó también `ERR_PROXY_CONNECTION_FAILED` en nuestro motor: se
 corrigió la exclusión DNS del propio proxy y se volvió a ejecutar el recorrido.
 
 Las fotos PNG y manifiestos finales se guardan fuera de Git en
-`C:\Users\marcm\.t3\qa-evidence-h4-browser-qa\`:
+`%USERPROFILE%\.t3\qa-evidence-h4-browser-qa\`:
 - Recorrido local real (claro + oscuro): `activity-light.png`, `activity-dark.png` y `local-cycle.json` (3/3 pruebas reales en `tests/browserQaRuntime.test.ts` con `FILIGRANAS_REAL_BROWSER_QA=1`, `forbiddenHits: 0`, `assertVisual` positivo/negativo sin alteración por el cursor).
 - Smoke público HTTPS real de solo lectura: `public\public-smoke.json` (`cargo test --locked --lib --manifest-path src-tauri/Cargo.toml real_public_https_browser -- --ignored --nocapture` en verde; `https://example.com` por IP fijada vía `http::pinned_addresses`, TLS 1.3 `secure`, mutación bloqueada con `qa_public_https_read_only`).
 - Suite completa Rust: 509/509 pruebas unitarias en verde (19 ignoradas de infraestructura/red externa). Frontend: `pnpm build` en verde y 177/178 pruebas JS en verde (1 fallo ajeno en `tests/publishing.test.ts` por ausencia de `python3` en este host Windows; cubierto en CI).

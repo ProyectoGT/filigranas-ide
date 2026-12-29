@@ -1,6 +1,6 @@
 # Studio, `delegate.rs` y `qa_policy.rs`: H1/B-05, CA-04 y CA-08
 
-Refs #172 #175 #170. Base verificada: `origin/main` @ `d0e5d9f`. Rama: `BilalGates/v41-studio-delegate-qa-h1`. Fecha: 2026-12-14. Modelo efectivo observado: Claude Opus 5.5 (`claude-opus-5-5`). Los commits son de `BilalGates <bidatechsolutions@gmail.com>`, sin `Co-authored-by`, con los hooks activos.
+Refs #172 #175 #170. Base verificada: `origin/main` @ `d0e5d9f`. Rama: `BilalGates/v41-studio-delegate-qa-h1`. Fecha: 2026-12-14. Modelo efectivo observado: Claude Opus 5.5 (`claude-opus-5-5`). Los commits son de la cuenta del usuario, sin `Co-authored-by`, con los hooks activos.
 
 Antecedente: [`studio-backend-rf13.md`](studio-backend-rf13.md) (PR #239) dejó abiertos H1/B-05 (el lock de SQLite seguía tomado durante la E/S de blobs), la resolución de proyecto en `read_screen` y la recolección de blobs huérfanos. Este encargo los cierra y audita `delegate.rs` y `qa_policy.rs`.
 
