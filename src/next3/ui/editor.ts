@@ -84,10 +84,10 @@ const font = () => getComputedStyle(document.documentElement).getPropertyValue('
 
 export type Handle = { dispose(): void; show(path: string): void; diff(path: string, head: string | null): void; onChange(fn: (path: string) => void): void; onSave(fn: () => void): void; /** `true` si Monaco no pudo cargar y sigue el textarea; `false` cuando un reintento lo monta. */ onFallback(fn: (on: boolean) => void): void };
 
-/** Texto del textarea (siempre LF) con los saltos del archivo. Si están mezclados gana el mayoritario, como en Monaco. */
+/** Texto del textarea (siempre LF) con los saltos del archivo. Si están mezclados gana el mayoritario, como en Monaco, que cuenta los CR sueltos como CRLF. */
 function withFileEol(path: string, text: string) {
-  const base = baseOf(path), all = base.split('\n').length - 1, crlf = base.split('\r\n').length - 1;
-  return crlf > all / 2 ? text.replace(/\n/g, '\r\n') : text;
+  const eols = baseOf(path).match(/\r\n|\r|\n/g) ?? [];
+  return eols.filter(x => x !== '\n').length > eols.length / 2 ? text.replace(/\n/g, '\r\n') : text;
 }
 
 /** Monta el editor en `el`. Empieza con textarea; Monaco se carga con el primer archivo o diff y lo sustituye. */

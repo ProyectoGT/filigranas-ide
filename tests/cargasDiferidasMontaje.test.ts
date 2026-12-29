@@ -213,7 +213,7 @@ const REINTENTO = `${COMUN}
       import('solid-js/web'), import('/src/app/store.ts'), import('/src/next3/ui/editor.ts'), import('/src/monacoLoader.ts'), import('/src/next3/views/Simple.tsx'),
     ]);
     localStorage.clear();
-    Object.assign(disco, { '/p/a.txt': 'uno\\r\\ndos', '/p/b.txt': 'contenido b', '/p/mixto.txt': 'a\\nb\\r\\nc\\nd' });
+    Object.assign(disco, { '/p/a.txt': 'uno\\r\\ndos', '/p/b.txt': 'contenido b', '/p/mixto.txt': 'a\\nb\\r\\nc\\nd', '/p/cr.txt': 'a\\r\\nb\\rc\\nd' });
     const invocar = (window as any).__TAURI_INTERNALS__.invoke;
     (window as any).__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
       if (cmd === 'write_text') { disco[args.path] = args.content; return null; }
@@ -254,6 +254,11 @@ const REINTENTO = `${COMUN}
     ok(fallos().length === 1 && !avisos.length, 'un único aviso, sin repetirse');
     teclear('a\\nb\\nc\\nd!');
     ok(ed.content('/p/mixto.txt') === 'a\\nb\\nc\\nd!', 'saltos mezclados: gana el mayoritario, como en Monaco: ' + JSON.stringify(ed.content('/p/mixto.txt')));
+
+    await abrir('/p/cr.txt');
+    teclear('a\\nb\\nc\\nd!');
+    ok(ed.content('/p/cr.txt') === 'a\\r\\nb\\r\\nc\\r\\nd!', 'un CR suelto cuenta como retorno, como en Monaco: ' + JSON.stringify(ed.content('/p/cr.txt')));
+    await until(() => loadMonaco().then(() => false, () => true), 'el fallo se resuelve');
 
     phase('reintento');
     await fetch('/__arreglar__');
