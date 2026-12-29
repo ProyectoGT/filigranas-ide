@@ -60,7 +60,10 @@ function track(path: string) {
     content: () => live.get(path) ?? '',
     disk: () => disk.get(path) ?? '',
     saved: c => {
-      disk.set(path, c); observed.set(path, c); markModelSaved(path, c);
+      const prev = disk.get(path);
+      disk.set(path, c);
+      if (observed.get(path) === prev) observed.set(path, c);
+      markModelSaved(path, c);
       if (dirty(path)) track(path);
     },
   });
@@ -81,6 +84,7 @@ const managed = (path: string) => live.has(path) || disk.has(path);
 export function beginSave(path: string): (wrote?: string | null) => void {
   if (!managed(path)) return () => {};
   const base = disk.get(path);
+  const obs = observed.get(path);
   saving.set(path, (saving.get(path) ?? 0) + 1);
   let done = false;
   return (wrote = null) => {
@@ -93,8 +97,9 @@ export function beginSave(path: string): (wrote?: string | null) => void {
     if (wrote !== null && disk.get(path) === base && wrote !== (live.get(path) ?? '')) {
       // La escritura terminó en disco sin pasar por `saved` (p. ej. tras cambiar de archivo) y nadie
       // movió la base entretanto: actualiza la base si el editor difiere, conservando lo tecleado o deshecho.
+      // `observed` solo se mueve si no hubo una lectura posterior del disco (p. ej. cambio externo).
       disk.set(path, wrote);
-      observed.set(path, wrote);
+      if (observed.get(path) === obs) observed.set(path, wrote);
       markModelSaved(path, wrote);
     }
     if (left <= 0) {
