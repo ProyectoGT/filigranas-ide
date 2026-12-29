@@ -4,6 +4,7 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMou
 import type { App } from '../store';
 import type { CanvasCard, CanvasEdge, NoteKind, NoteStatus } from '../types';
 import { CIcon, Icon } from '../ui/Icon';
+import './Brain.css';
 import { aplicarDecisionArista, createBrainContextTracker, decidirPropuestaCanvas, isProposalCard, persistirNotaProvisional, provisionalesObsoletas } from '../../brainCanvasModel';
 
 export const KIND: Record<NoteKind, string> = { decision: 'Decisión', requirement: 'Requisito', constraint: 'Restricción', learning: 'Aprendizaje', doc: 'Documento', idea: 'Idea', reference: 'Referencia' };
@@ -39,7 +40,22 @@ export function Brain(p: { app: App }) {
     const y1 = ay < by ? A.y + 110 : A.y, y2 = ay < by ? B.y : B.y + 110, m = (y1 + y2) / 2; return `M${ax} ${y1} C${ax} ${m} ${bx} ${m} ${bx} ${y2}`;
   };
 
+  // Mientras no se haya leído la disposición guardada no se edita: el cambio no se podría guardar y la carga lo
+  // sustituiría. Moverse y hacer zoom sí. El aviso sale al intentarlo o si tarda, para que una lectura rápida no parpadee.
+  const [aviso, setAviso] = createSignal(false);
+  const reintentar = () => { setAviso(true); void a.api.releerLienzo?.(); };
+  const fallida = () => a.w.sync?.lienzo === 'error';
+  const bloqueado = () => !a.lienzoListo() && (aviso() || fallida());
+  const editable = () => a.lienzoListo() || (setAviso(true), false);
+  createEffect(on([pid, a.lienzoListo], ([, listo]) => {
+    setAviso(false);
+    if (listo) return;
+    const t = setTimeout(() => setAviso(true), 400);
+    onCleanup(() => clearTimeout(t));
+  }));
+
   function addCard(x: number, y: number, tone: CanvasCard['tone'] = 'text') {
+    if (!editable()) return;
     const id = 'c' + Date.now();
     setCards((l: CanvasCard[]) => [...l, { id, x: x - 110, y: y - 30, w: 220, tone, title: '', text: '', at: Date.now() }]);
     setSel(id); setEditing(id);
@@ -98,6 +114,7 @@ export function Brain(p: { app: App }) {
     }, 1400);
   }
   async function accept(cd: CanvasCard, share = false) {
+    if (!editable()) return;
     const noteStatus = note(cd.noteId)?.status;
     const title = label(cd);
     const needsConfirm = a.real && isProposalCard(cd, noteStatus);
@@ -125,6 +142,7 @@ export function Brain(p: { app: App }) {
     a.setW('canvas', originPid, 'edges', l => aplicarDecisionArista(l, edge, ok));
   }
   async function remove(cd: CanvasCard) {
+    if (!editable()) return;
     const noteStatus = note(cd.noteId)?.status;
     const proposal = isProposalCard(cd, noteStatus);
     if (proposal) {
@@ -155,7 +173,7 @@ export function Brain(p: { app: App }) {
     if (sel() === cd.id) setSel('');
   }
   async function archive(noteId: string) {
-    if (!a.api.archiveNote || archiving.has(noteId)) return;
+    if (!editable() || !a.api.archiveNote || archiving.has(noteId)) return;
     archiving.add(noteId);
     try { await a.api.archiveNote(noteId); } finally { archiving.delete(noteId); }
   }
@@ -166,7 +184,7 @@ export function Brain(p: { app: App }) {
     if (t.closest('.cv-ui,[contenteditable=true],input,button')) return;
     const cardEl = t.closest('.cv-card') as HTMLElement | null;
     const groupEl = t.closest('.cv-group-label') as HTMLElement | null;
-    if (cardEl) { const cd = card(cardEl.dataset.id!)!; drag = { kind: 'card', id: cd.id, sx: e.clientX, sy: e.clientY, ox: cd.x, oy: cd.y }; stage.setPointerCapture(e.pointerId); return; }
+    if (cardEl && a.lienzoListo()) { const cd = card(cardEl.dataset.id!)!; drag = { kind: 'card', id: cd.id, sx: e.clientX, sy: e.clientY, ox: cd.x, oy: cd.y }; stage.setPointerCapture(e.pointerId); return; }
     if (groupEl) {
       const g = c().groups.find(x => x.id === groupEl.dataset.id)!;
       const kids = c().cards.filter(cd => cd.x >= g.x && cd.y >= g.y && cd.x < g.x + g.w && cd.y < g.y + g.h).map(cd => ({ id: cd.id, x: cd.x, y: cd.y }));
@@ -241,7 +259,7 @@ export function Brain(p: { app: App }) {
                 onClick={e => {
                   e.stopPropagation();
                   const l = link();
-                  if (e.shiftKey || l) { if (l && l !== cd.id) { a.setW('canvas', pid(), 'edges', x => [...x, { from: l, to: cd.id }]); setLink(); } else setLink(cd.id); return; }
+                  if (e.shiftKey || l) { if (!editable()) return; if (l && l !== cd.id) { a.setW('canvas', pid(), 'edges', x => [...x, { from: l, to: cd.id }]); setLink(); } else setLink(cd.id); return; }
                   setSel(cd.id);
                 }}
                 onDblClick={e => { e.stopPropagation(); if (!cd.noteId) setEditing(cd.id); }}>
@@ -260,14 +278,14 @@ export function Brain(p: { app: App }) {
                 <Show when={n()?.tags.length}><footer class="cv-tags"><For each={n()!.tags}>{t => <span>#{t}</span>}</For></footer></Show>
                 <Show when={cd.proposed}>
                   <div class="cv-propose"><span>{n()?.source?.author ?? 'Agente'} propone</span>
-                    <button onClick={e => { e.stopPropagation(); void accept(cd); }}>Aceptar</button><button onClick={e => { e.stopPropagation(); void remove(cd); }}>Descartar</button></div>
+                    <button aria-disabled={bloqueado() || undefined} onClick={e => { e.stopPropagation(); void accept(cd); }}>Aceptar</button><button aria-disabled={bloqueado() || undefined} onClick={e => { e.stopPropagation(); void remove(cd); }}>Descartar</button></div>
                 </Show>
               </article>
             );
           }}</For>
         </div>
 
-        <Show when={!c().cards.length}>
+        <Show when={!c().cards.length && a.lienzoListo()}>
           <div class="empty-state center cv-empty"><p>Un lienzo vacío</p><span>Doble clic para escribir. Los agentes también pueden proponer aquí.</span></div>
         </Show>
 
@@ -293,10 +311,10 @@ export function Brain(p: { app: App }) {
                   <button class="prov" onClick={() => a.openSession(n()!.source!.sessionId)}><CIcon name="thread" size={12} />{a.w.sessions.find(s => s.id === n()!.source!.sessionId)?.title} · {n()!.source!.author}</button>
                 </Show>
                 <Show when={n()!.status === 'hypothesis'}><button onClick={() => a.setNote(n()!.id, { status: 'verified' })}>Verificar</button></Show>
-                <Show when={a.real && n()!.status === 'proposal'}><button onClick={() => void accept(cd(), true)}>Aprobar y compartir</button></Show>
+                <Show when={a.real && n()!.status === 'proposal'}><button aria-disabled={bloqueado() || undefined} onClick={() => void accept(cd(), true)}>Aprobar y compartir</button></Show>
                 <Show when={a.real && n()!.status !== 'proposal'}>
                   <button onClick={() => a.api.referenceNote?.(n()!.id)}>@Referenciar</button>
-                  <button onClick={() => void archive(n()!.id)}>Archivar</button>
+                  <button aria-disabled={bloqueado() || undefined} onClick={() => void archive(n()!.id)}>Archivar</button>
                 </Show>
               </Show>
               <Show when={a.real && !cd().noteId}>
@@ -305,22 +323,36 @@ export function Brain(p: { app: App }) {
                 </select>
               </Show>
               <span class="sep" />
-              <button onClick={() => setLink(cd().id)}>Conectar</button>
+              <button aria-disabled={bloqueado() || undefined} onClick={() => editable() && setLink(cd().id)}>Conectar</button>
               <Show when={!cd().noteId}><button onClick={() => setEditing(cd().id)}>Editar</button></Show>
               <Show when={a.real && !cd().noteId && (cd().title || cd().text)}><button onClick={() => void persist(cd())}>Guardar</button></Show>
-              <button class="danger" onClick={() => void remove(cd())}>Quitar</button>
+              <button class="danger" aria-disabled={bloqueado() || undefined} onClick={() => void remove(cd())}>Quitar</button>
             </div>
           );
         }}</Show>
         <Show when={link()}><div class="cv-ui cv-hint glass">Elige la tarjeta de destino · <button onClick={() => setLink()}>Cancelar</button></div></Show>
 
+        <div role="status">
+          <Show when={bloqueado()}>
+            <div class="cv-ui cv-lectura callout glass">
+              <Icon name={fallida() ? 'alert' : 'read'} size={16} />
+              <Show when={fallida()} fallback={<div><strong>Leyendo el lienzo guardado…</strong><span>Puedes moverte y hacer zoom. Podrás editar cuando termine.</span></div>}>
+                <div><strong>No se pudo leer el lienzo guardado</strong><span>No se puede editar para no pisar lo que ya había. Motivo: {a.w.sync?.lienzoMessage}</span></div>
+                <button class="btn solid" onClick={reintentar}>Reintentar</button>
+              </Show>
+            </div>
+          </Show>
+        </div>
+
         <div class="cv-ui cv-tools glass">
-          <button onClick={() => { const r = stage.getBoundingClientRect(); const w = toWorld(r.left + r.width / 2, r.top + r.height / 2); addCard(w.x, w.y, 'text'); }}><CIcon name="plus" size={13} />Nota</button>
-          <button onClick={() => { const r = stage.getBoundingClientRect(); const w = toWorld(r.left + r.width / 2 + 40, r.top + r.height / 2 + 40); addCard(w.x, w.y, 'question'); }}>Pregunta</button>
-          <button onClick={() => { const r = stage.getBoundingClientRect(); const w = toWorld(r.left + 80, r.top + 80); a.setW('canvas', pid(), 'groups', l => [...l, { id: 'g' + Date.now(), label: 'Grupo', x: w.x, y: w.y, w: 420, h: 300 }]); }}>Grupo</button>
+          <button aria-disabled={bloqueado() || undefined} onClick={() => { const r = stage.getBoundingClientRect(); const w = toWorld(r.left + r.width / 2, r.top + r.height / 2); addCard(w.x, w.y, 'text'); }}><CIcon name="plus" size={13} />Nota</button>
+          <button aria-disabled={bloqueado() || undefined} onClick={() => { const r = stage.getBoundingClientRect(); const w = toWorld(r.left + r.width / 2 + 40, r.top + r.height / 2 + 40); addCard(w.x, w.y, 'question'); }}>Pregunta</button>
+          <button aria-disabled={bloqueado() || undefined} onClick={() => { if (!editable()) return; const r = stage.getBoundingClientRect(); const w = toWorld(r.left + 80, r.top + 80); a.setW('canvas', pid(), 'groups', l => [...l, { id: 'g' + Date.now(), label: 'Grupo', x: w.x, y: w.y, w: 420, h: 300 }]); }}>Grupo</button>
           <span class="sep" />
-          <button onClick={ask} disabled={thinking()} hidden={a.real}><Icon name="sparkle" size={13} />{thinking() ? 'Steve piensa…' : 'Pedir a un agente'}</button>
-          <span class="sep" />
+          <Show when={!a.real}>
+            <button onClick={ask} disabled={thinking()}><Icon name="sparkle" size={13} />{thinking() ? 'Steve piensa…' : 'Pedir a un agente'}</button>
+            <span class="sep" />
+          </Show>
           <button onClick={() => zoom(1 / 1.2)} aria-label="Alejar">−</button>
           <span class="zoomv">{Math.round(view().k * 100)} %</span>
           <button onClick={() => zoom(1.2)} aria-label="Acercar">+</button>
