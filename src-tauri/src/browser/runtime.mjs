@@ -73,13 +73,12 @@ const OMITTED = '[omitido]';
 
 function sanitizeStderrLine(raw) {
   const clean = stripVTControlCharacters(raw).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
-  const header = /^\[\d+:\d+:\d+\/\d+\.\d+:[A-Z]+:([^\s\]]+?)(?::(\d+)|\((\d+)\))\] /.exec(clean);
+  const header = /^\[(?:\d+:\d+:)?\d+\/\d+\.\d+:[A-Z]+:([^\s\]]+?)(?::(\d+)|\((\d+)\))\] /.exec(clean);
   const text = clean.slice(header?.[0].length ?? 0)
     .replace(/\S*\bhttps?:\/\/\S+/gi, OMITTED)
     // A path may contain spaces. Its end cannot be inferred reliably.
     .replace(/(?:(?<!\w)"[^"]*|(?<!\w)'[^']*|\S*)(?:[\\/]|%[\da-f]{2}).*$/i, OMITTED)
-    .replace(/\b([\w-]+)(\s*=\s*)("[^"]*(?:"|$)|'[^']*(?:'|$)|\S+)/g,
-      (match, key, separator, value) => /^\d{1,8}$/.test(value) ? match : key + separator + OMITTED)
+    .replace(/(=\s*)(?!\s|(?:-\d{1,10}|[+]?\d{1,8}|[+-]?0x[\da-f]{1,8})(?=$|[\s),;\]]|\.(?:$|\s))).*$/i, '$1' + OMITTED)
     .replace(/\b(token\s*:\s*).+$/i, '$1' + OMITTED)
     .replace(/\S*@\S*/g, OMITTED)
     .replace(/\b(?:[a-z][a-z0-9-]*\.)+[a-z]{2,}\b(?![\w.-])/gi, OMITTED)
@@ -125,7 +124,8 @@ export class Pipe {
           const budget = BROKER_ERROR_LIMIT - prefix.length;
           let stderr = '';
           let hasDiagnostic = false;
-          for (const rawLine of stderrTail.subarray(start).toString().split(/\r?\n/).reverse()) {
+          const rawLines = stderrTail.subarray(start).toString().split(/\r?\n|[\u2028\u2029]/);
+          for (const rawLine of rawLines.reverse()) {
             let line = sanitizeStderrLine(rawLine);
             if (!line) continue;
             if (!stderr) {
@@ -138,7 +138,7 @@ export class Pipe {
             hasDiagnostic ||= line !== OMITTED;
           }
           if (!hasDiagnostic && stderrTail.length) {
-            const lines = stderrNewlines + Number(stderrTail.at(-1) !== 10);
+            const lines = Math.max(stderrNewlines + Number(stderrTail.at(-1) !== 10), rawLines.filter(Boolean).length);
             stderr = lines === 1 ? '[1 línea omitida]' : `[${lines} líneas omitidas]`;
           }
           resolve(Error(prefix + JSON.stringify(stderr)));

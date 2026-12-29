@@ -171,6 +171,9 @@ test('#362: stderr table preserves Chrome diagnostics and hides private fragment
     ['Registry watcher', 'Error observing HKLM: 5'],
     ['Registry value', 'Missing value path for key Software\\Google\\…', 'Missing value path for key [omitido]'],
     ['Update', 'LaunchUpdateCmdElevatedAndWait:  hr = 80070002 with exit code: 32'],
+    ['Update hex', 'LaunchUpdateCmdElevatedAndWait: hr = 0x8007000e with exit code: 32'],
+    ['Negative exit', 'GPU process exited unexpectedly: exit_code=-1073741819'],
+    ['Parenthesized error', 'Launch failed (error=5), code=-25293.'],
     ['Account', 'Edge does not support fetching account capabilities'],
     ['Policy', 'No machine level policy manager exists.'],
   ];
@@ -180,6 +183,12 @@ test('#362: stderr table preserves Chrome diagnostics and hides private fragment
       assert.equal(await stderrDiagnostic(`[123:456:1229/180000.000001:ERROR:private-dir/${source}:42] ${raw}`), `${source}(42): ${expected}`);
     });
   }
+  await t.test('Early Chrome header without pid:tid', async () => {
+    assert.equal(
+      await stderrDiagnostic(String.raw`[1229/105445.458:ERROR:chrome\app\chrome_main_delegate.cc:1252] Remote debugging pipe file descriptors are not open.`),
+      'chrome_main_delegate.cc(1252): Remote debugging pipe file descriptors are not open.',
+    );
+  });
 
   const privateValues = [
     String.raw`C:\Users\synthetic name\profile`, 'C:/Users/synthetic/profile',
@@ -188,6 +197,7 @@ test('#362: stderr table preserves Chrome diagnostics and hides private fragment
     'file:///Users/synthetic/profile', 'file:/Users/synthetic/profile', 'https://synthetic.invalid/?token=secret',
     '~/synthetic/profile', 'file%3A%2F%2F%2FUsers%2Fsynthetic', 'synthetic.invalid/path?token=secret',
     'token=secret', 'token: secret', 'key="secret with spaces"', 'token=123456789',
+    '"user-name" = "synthetic name";', '"token"=abc-secret', 'user[0]=synthetic', 'user:=synthetic', 'contraseñ=synthetic', 'user=secret synthetic',
     '../Users/synthetic/x', './Users/synthetic', 'dir-/Users/synthetic', 'Library/synthetic/x', '~synthetic/Library',
     '"synthetic name/path with spaces"',
     'dir\x1b[31m/Users/synthetic/x', 'synthetic@machine.local', 'synthetic.invalid',
@@ -199,6 +209,11 @@ test('#362: stderr table preserves Chrome diagnostics and hides private fragment
       assert.doesNotMatch(result, /synthetic|machine\.local|secret|123456789/);
     });
   }
+  await t.test('U+2028 and U+2029 act as line breaks', async () => {
+    assert.equal(await stderrDiagnostic('Could not open: /Users/synthetic\u2028final browser error'), 'Could not open: [omitido]\nfinal browser error');
+    assert.equal(await stderrDiagnostic('Could not open: /Users/synthetic\u2029/Users/other'), 'Could not open: [omitido]\n[omitido]');
+    assert.equal(await stderrDiagnostic('synthetic@machine.local\u2028/Users/synthetic/profile'), '[2 líneas omitidas]');
+  });
   assert.equal(await stderrDiagnostic('Request to https://synthetic.invalid/path?token=secret failed: access denied.'),
     'Request to [omitido] failed: access denied.');
   assert.equal(await stderrDiagnostic('synthetic@machine.local\n/Users/synthetic/profile'), '[2 líneas omitidas]');
