@@ -209,9 +209,9 @@ test('describeStudioVersions: en modo real nunca declara aprobada ni verificada 
   assert.equal(unknown[0].label, 'r2');
   assert.equal(unknown[0].approval, 'unknown');
   assert.equal(unknown[0].dotClass, 'dot');
-  assert.match(unknown[0].text, /r2 · actual · aprobación desconocida/);
+  assert.match(unknown[0].text, /r2 · actual · hay una captura aprobada; no consta su revisión/);
   assert.equal(unknown[1].approval, 'unknown');
-  assert.match(unknown[1].text, /r1 · aprobación desconocida/);
+  assert.match(unknown[1].text, /r1 · hay una captura aprobada; no consta su revisión/);
 
   // Sólo cuando existe respaldo explícito por revisión se marca aprobada esa revisión concreta.
   const backed = describeStudioVersions(

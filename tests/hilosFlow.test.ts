@@ -642,6 +642,10 @@ const sendReport = async (outcome: string) => {
     const artNode = flowBox.querySelector<SVGGElement>('[data-hilo-graph-node="artifact"][data-artifact-id="scr-a"]')!;
     artNode.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await waitUntil(() => !!flowBox.querySelector('[data-detail-kind="artifact"][data-detail-id="scr-a"]'), 'inspector muestra artifact scr-a');
+    const artDetail = flowBox.querySelector('[data-detail-kind="artifact"][data-detail-id="scr-a"]')!;
+    assert(artDetail.querySelector('h4')?.textContent?.trim() === 'Revisión', 'en modo real Flow titula el bloque como Revisión');
+    const artChips = [...artDetail.querySelectorAll('.chips code')].map(el => el.textContent?.trim());
+    assert(JSON.stringify(artChips) === JSON.stringify(['r2']), 'en modo real Flow muestra solo la revisión actual [r2]: ' + JSON.stringify(artChips));
 
     // 4. Fallo de creación de subhilo en Workspace no envía al hijo anterior (102)
     state.failSubsession = true;

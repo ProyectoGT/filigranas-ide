@@ -191,7 +191,7 @@ export function formatStudioArtifactMeta(
 /**
  * Proyecta la lista de versiones de Studio (más reciente primero) sin inferir aprobación por posición.
  * En modo real sólo marca `approved` cuando existe respaldo explícito por revisión; en caso contrario
- * muestra texto semántico independiente del color (`sin aprobación` o `aprobación desconocida`).
+ * muestra texto semántico independiente del color (`sin aprobación` o `hay una captura aprobada; no consta su revisión`).
  */
 export function describeStudioVersions(
   versions: readonly StudioVersionEntry[],
@@ -238,7 +238,9 @@ export function describeStudioVersions(
       current,
       approval: 'unknown',
       dotClass: 'dot',
-      text: current ? `${label} · actual · aprobación desconocida` : `${label} · aprobación desconocida`,
+      text: current
+        ? `${label} · actual · hay una captura aprobada; no consta su revisión`
+        : `${label} · hay una captura aprobada; no consta su revisión`,
     };
   });
 }
