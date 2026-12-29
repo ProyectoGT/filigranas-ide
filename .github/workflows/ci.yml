@@ -53,6 +53,13 @@ jobs:
         env:
           FILIGRANAS_MOUNT_CHROMIUM: C:\Program Files\Google\Chrome\Application\chrome.exe
         run: node --experimental-strip-types --test --test-concurrency=1 tests/*.test.ts
+      - name: Chromium cookie store timing (Windows)
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          FILIGRANAS_MOUNT_CHROMIUM: C:\Program Files\Google\Chrome\Application\chrome.exe
+        run: node scripts/ci/almacen-chromium.mjs
       - name: Install Rust and Clippy
         run: rustup toolchain install 1.100.0 --profile minimal --component clippy
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

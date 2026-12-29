@@ -256,3 +256,33 @@ En la CI de Windows de #374 (que solo modifica el editor), con #368/#370 ya inte
 - Es un dato a favor de la hipótesis —el fallo reapareció precisamente en una prueba que navegaba con perfil nuevo sin la espera, mientras la contigua con espera absorbió 2,16 s—, pero **no demuestra la causa**.
 - Las dos pruebas de `tests/windowsChromiumTimeoutDiag.test.ts` que llaman a `launch()` directamente y navegan con perfil nuevo pasan ahora solo `{ waitForCookieStore: true }` (sin activar `diagnoseNavigation` en la de la línea 80, para seguir verificando el formato de error de producción) y suben su límite de 30 s a 45 s (hasta 25 s de espera de cookies + 10 s de `Page.navigate` expirado + arranque y cierre).
 - Las pruebas cuyo objeto es el arranque exacto de producción (`tests/cookieStoreReadiness.test.ts`, `tests/browserQaCompatLayer.test.ts`, `tests/browserQaRuntime.test.ts` opt-in y `scripts/ci/arranque-chromium.mjs`) y el propio broker de producción siguen sin activar `waitForCookieStore`.
+
+### El almacén también agota su propio plazo (#372)
+
+En el [job de Windows 162441871069](https://github.com/ProyectoGT/filigranas-ide/actions/runs/52506651431/job/162441871069), Chrome 159 registró 11 esperas por encima de 2 s. La suite terminó con 659 pruebas correctas, 2 fallidas y 3 omitidas:
+
+| Montaje | Hora UTC de fin | Resultado |
+|---|---|---|
+| StudioComparador | 11:11:57 | `Storage.getCookies` agotó sus 25 s (`qa_cookie_store_timeout: 25012ms`), antes de navegar. |
+| Tema Negro intenso | 11:12:31 | Cookies listas a los 24.573 ms de espera; HTML leído a los 27.780 ms y `qa_navigation_timeout` después. |
+
+El comando usó `--test-concurrency=1`. Los dos montajes están en archivos distintos y sus intervalos, calculados con las horas de fin y las duraciones del log, son aproximadamente 11:11:30–11:11:57 y 11:11:58–11:12:31. No se solaparon. El calentamiento del binario había medido 6,1 s en el primer arranque y 0,4 s en el segundo, antes de la suite. Eso descarta que un arranque frío del binario baste para explicar estos casos; el registro no mide carga del runner ni de sus procesos auxiliares.
+
+La espera medida es la primera lectura del almacén de un perfil nuevo. En Chromium, el backend SQLite espera la inicialización de su delegado criptográfico antes de despachar la lectura. OSCrypt usa DPAPI en Windows, mientras que App-Bound Encryption requiere el directorio de datos predeterminado y los montajes usan directorios temporales. Eso sitúa la espera en una ruta que incluye OSCrypt y la base de datos, pero el tiempo de CDP no permite atribuirla a DPAPI, SQLite o al servicio de red por separado. [Carga del backend SQLite](https://chromium.googlesource.com/chromium/src/net/+/HEAD/extras/sqlite/sqlite_persistent_cookie_store.cc) · [OSCrypt en Windows](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/components/os_crypt/async/browser/os_crypt_win.cc) · [Requisitos de App-Bound Encryption](https://chromium.googlesource.com/chromium/src/+/main/chrome/browser/os_crypt/app_bound_encryption_win.cc).
+
+### Comparación local y comprobación en CI
+
+Tres pasadas consecutivas del diagnóstico con Chrome 158.0.8127.110 y Node 26.0.0 en Windows. Cada pasada lanza un perfil nuevo, su copia tras cerrar Chrome, el original reabierto y un segundo perfil nuevo. Cada proceso lee el almacén dos veces; la segunda lectura sirve de control dentro del mismo proceso.
+
+| Perfil | Primera lectura en las tres pasadas |
+|---|---|
+| Nuevo, antes de la copia | 40, 49 y 100 ms |
+| Copia | 33, 3 y 62 ms |
+| Original reabierto | 28, 16 y 25 ms |
+| Nuevo, al final | 54, 85 y 56 ms |
+
+Las segundas lecturas tardaron de 2 a 45 ms. Copiar el perfil costó de 780 a 877 ms, más que el ahorro local. El atasco de segundos no se reprodujo. Con esos resultados se conserva un perfil nuevo por montaje. El calentamiento único ya estaba activo cuando ocurrió el fallo y la suite de Windows ya ejecuta un archivo a la vez. Desactivar el cifrado cambiaría el comportamiento del almacén que queremos medir.
+
+La CI ejecuta la misma comparación al acabar la suite de Windows, también si algún test falla. La sonda visita solo `about:blank`, usa un proxy con lista vacía, registra tiempos y borra sus perfiles sintéticos. Se puede ejecutar localmente con `node scripts/ci/almacen-chromium.mjs` y `FILIGRANAS_MOUNT_CHROMIUM` apuntando a Chrome.
+
+Una primera lectura lenta con ambos perfiles nuevos y lecturas rápidas en la copia y el original reabierto respaldaría probar una plantilla por montaje, contando también el coste de copiarla. Si la copia también es lenta, la plantilla no evita el trabajo relevante. Si todos los tiempos son bajos, la ejecución no distingue las hipótesis. Si reaparece `Page.navigate` con `documentPaused=0` tras un `cookie_store_ready` rápido, el almacén no explica ese caso. Los plazos y las aserciones de la suite se conservan.
