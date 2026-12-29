@@ -188,11 +188,12 @@ export class Pipe {
     });
   }
 
-  async close() {
+  async close(graceMs) {
     const child = this.child;
     const exited = () => child.exitCode !== null || child.signalCode !== null;
     if (exited()) return;
-    try { await this.call('Browser.close'); } catch { if (!exited()) child.kill(); }
+    // A seed must exit on its own even if the CDP pipe closes before its reply.
+    try { await this.call('Browser.close'); } catch { if (graceMs === undefined && !exited()) child.kill(); }
     if (exited()) return;
     await new Promise(resolve => {
       const finish = () => {
@@ -200,7 +201,7 @@ export class Pipe {
         child.off('exit', finish);
         resolve();
       };
-      const timer = setTimeout(() => { child.kill(); finish(); }, 1500);
+      const timer = setTimeout(() => { child.kill(); finish(); }, graceMs ?? 1500);
       child.once('exit', finish);
     });
   }
@@ -310,12 +311,18 @@ export async function ensureCookieStore(call, { enabled = true, timeoutMs = COOK
   }
 }
 
-export async function launch(config, { candidates, localTimeoutMs, diagnoseNavigation = false, waitForCookieStore = false, cookieStoreTimeoutMs = COOKIE_STORE_TIMEOUT_MS } = {}) {
-  const gate = await networkGate(config.origins, config.httpsTarget, localTimeoutMs);
-  const profile = config.profileDir || await mkdtemp(join(tmpdir(), 'filigranas-qa-'));
-  if (config.profileDir) await mkdir(profile, { recursive: false });
+export async function launch(config, { candidates, localTimeoutMs, diagnoseNavigation = false, waitForCookieStore = false, cookieStoreTimeoutMs = COOKIE_STORE_TIMEOUT_MS, testProfile } = {}) {
+  let gate;
+  let profile;
   let child;
   try {
+    gate = await networkGate(config.origins, config.httpsTarget, localTimeoutMs);
+    if (config.profileDir) {
+      await mkdir(config.profileDir, { recursive: false });
+      profile = config.profileDir;
+    } else {
+      profile = await testProfile?.create() || await mkdtemp(join(tmpdir(), 'filigranas-qa-'));
+    }
     child = spawn(executable(candidates), ['--remote-debugging-pipe', `--user-data-dir=${profile}`,
       `--proxy-server=http://127.0.0.1:${gate.port}`, '--proxy-bypass-list=<-loopback>',
       '--disable-quic', '--disable-background-networking', '--disable-extensions', '--no-first-run',
@@ -436,8 +443,19 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
     let closed = false;
     const close = async () => {
       if (closed) return; closed = true; gate.close();
-      await cdp.close();
-      await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+      try {
+        await cdp.close(testProfile?.capture ? 8_000 : undefined);
+        if (testProfile?.capture) {
+          if (child.exitCode !== 0) {
+            throw Object.assign(Error('qa_test_profile_close_failed'), {
+              exitCode: child.exitCode, signalCode: child.signalCode, timedOut: child.killed,
+            });
+          }
+          await testProfile.capture(profile);
+        }
+      } finally {
+        await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+      }
     };
     return { close, cookieStoreMs, async health() { return await cdp.call('Browser.getVersion'); }, async command(cmd) {
       if (closed || cmd.sequence !== sequence + 1) throw Error('qa_sequence_denied');
@@ -595,7 +613,7 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
       return { sequence, status: 'observed', observation };
     } };
   } catch (e) {
-    gate.close();
+    gate?.close();
     if (child) {
       const exited = child.exitCode !== null || child.signalCode !== null
         ? Promise.resolve()
@@ -606,7 +624,7 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
       child.kill();
       await exited;
     }
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; profile && i < 5; i++) {
       try { await rm(profile, { recursive: true, force: true }); break; }
       catch { if (i < 4) await new Promise(resolve => setTimeout(resolve, 100)); }
     }

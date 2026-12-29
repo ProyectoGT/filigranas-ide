@@ -256,3 +256,47 @@ En la CI de Windows de #374 (que solo modifica el editor), con #368/#370 ya inte
 - Es un dato a favor de la hipótesis —el fallo reapareció precisamente en una prueba que navegaba con perfil nuevo sin la espera, mientras la contigua con espera absorbió 2,16 s—, pero **no demuestra la causa**.
 - Las dos pruebas de `tests/windowsChromiumTimeoutDiag.test.ts` que llaman a `launch()` directamente y navegan con perfil nuevo pasan ahora solo `{ waitForCookieStore: true }` (sin activar `diagnoseNavigation` en la de la línea 80, para seguir verificando el formato de error de producción) y suben su límite de 30 s a 45 s (hasta 25 s de espera de cookies + 10 s de `Page.navigate` expirado + arranque y cierre).
 - Las pruebas cuyo objeto es el arranque exacto de producción (`tests/cookieStoreReadiness.test.ts`, `tests/browserQaCompatLayer.test.ts`, `tests/browserQaRuntime.test.ts` opt-in y `scripts/ci/arranque-chromium.mjs`) y el propio broker de producción siguen sin activar `waitForCookieStore`.
+
+### El almacén también agota su propio plazo (#372)
+
+En el [job de Windows 162441871069](https://github.com/ProyectoGT/filigranas-ide/actions/runs/52506651431/job/162441871069), Chrome 159 registró 11 esperas por encima de 2 s. La suite terminó con 659 pruebas correctas, 2 fallidas y 3 omitidas:
+
+| Montaje | Hora UTC de fin | Resultado |
+|---|---|---|
+| StudioComparador | 11:11:57 | `Storage.getCookies` agotó sus 25 s (`qa_cookie_store_timeout: 25012ms`), antes de navegar. |
+| Tema Negro intenso | 11:12:31 | Cookies listas a los 24.573 ms de espera; HTML leído a los 27.780 ms y `qa_navigation_timeout` después. |
+
+El comando usó `--test-concurrency=1`. Los dos montajes están en archivos distintos y sus intervalos, calculados con las horas de fin y las duraciones del log, son aproximadamente 11:11:30–11:11:57 y 11:11:58–11:12:31. No se solaparon. El calentamiento del binario había medido 6,1 s en el primer arranque y 0,4 s en el segundo, antes de la suite. Eso descarta que un arranque frío del binario baste para explicar estos casos; el registro no mide carga del runner ni de sus procesos auxiliares.
+
+La espera medida es la primera lectura del almacén de un perfil nuevo. En Chromium, el backend SQLite espera la inicialización de su delegado criptográfico antes de despachar la lectura. OSCrypt usa DPAPI en Windows, mientras que App-Bound Encryption requiere el directorio de datos predeterminado y los montajes usan directorios temporales. Eso sitúa la espera en una ruta que incluye OSCrypt y la base de datos, pero el tiempo de CDP no permite atribuirla a DPAPI, SQLite o al servicio de red por separado. [Carga del backend SQLite](https://chromium.googlesource.com/chromium/src/net/+/HEAD/extras/sqlite/sqlite_persistent_cookie_store.cc) · [OSCrypt en Windows](https://chromium.googlesource.com/chromium/src/+/refs/heads/main/components/os_crypt/async/browser/os_crypt_win.cc) · [Requisitos de App-Bound Encryption](https://chromium.googlesource.com/chromium/src/+/main/chrome/browser/os_crypt/app_bound_encryption_win.cc).
+
+### Comparación intercalada en CI y corrección
+
+En Windows, después de la suite del commit `631217c`, la sonda completó 27 rondas intercaladas. Las cifras se refieren a la primera lectura de cookies. [Registro del job de Windows](https://github.com/ProyectoGT/filigranas-ide/actions/runs/52609348383/job/162795300228).
+
+| Variante | Mediana | Máximo | Esperas > 2 s |
+|---|---:|---:|---:|
+| A · perfil nuevo | 1.518 ms | 2.864 ms | 4 |
+| B · copia de un perfil inicializado | 8 ms | 28 ms | 0 |
+| C · apertura anticipada de SQLite | 1.697,5 ms | 2.740 ms | — |
+
+Con copia y arranque incluidos, B tardó aproximadamente 505 ms frente a 1.750 ms de A. C no mejoró la mediana. En ninguna variante reapareció la espera de 24–25 s, así que **B no está demostrada contra ese extremo**. La comparación tampoco identifica qué operación interna de Chrome produce el retraso.
+
+Se aplica B a los montajes de Windows ejecutados con `pnpm test`. El lanzador inicia Chrome una vez con un perfil temporal vacío y el proxy sin orígenes permitidos, espera al almacén de cookies y cierra el navegador. Publica el manifiesto por renombrado antes de iniciar los procesos de test. El manifiesto registra la versión reportada por Chrome y la identidad de su ejecutable. Cada montaje prepara y valida su propia copia, omite los archivos de bloqueo y comprueba la integridad del SQLite y que el almacén esté vacío. Un fallo de preparación o copia se registra y vuelve al perfil nuevo. El arranque del montaje y sus comprobaciones conservan sus propios errores.
+
+El [job de Windows de `a4bd7b5`](https://github.com/ProyectoGT/filigranas-ide/actions/runs/52618156015/job/162825491861) avisó de que falló la preparación y todos los montajes usaron perfiles nuevos. Sus 484 s no son una medida de B. El aviso de esa versión no permite identificar la causa. En local se reprodujo el fallo del cierre anterior al retrasar la salida de Chrome más de 1.500 ms. Solo la preparación de la plantilla dispone ahora de hasta 8 s para esperar la salida limpia tras el cierre de CDP. La publicación también tolera bloqueos transitorios de SQLite o del sistema de archivos. El lanzador registra la duración de una preparación correcta y el recuento final de copias correctas y fallidas.
+
+El lanzador borra el directorio de su propia suite al terminar o si se ejecuta su manejador de interrupción. En Windows, enviar `SIGTERM` desde otro proceso termina el lanzador sin ejecutar el manejador y puede dejar el directorio temporal. Los montajes conservan `cookie_store_ready` y los plazos previos. Los comandos directos con `node --test` no inicializan la plantilla. Browser QA usa los valores predeterminados y la sonda se retiró de la CI.
+
+### Comparación local antes y después
+
+Windows, Chrome 158.0.8127.110 y Node 26.0.0. Se ejecutaron los mismos 35 archivos que usan el arnés de montaje o llaman a su lanzador, en siete bloques de cinco con `--test-concurrency=1`. Se midió tiempo de pared de los siete bloques, incluida la preparación de una plantilla por bloque en la segunda pasada. Una instrumentación local registró también las lecturas inferiores al umbral habitual, sin contar la inicialización de la plantilla.
+
+| Pasada | Duración | Pruebas | Lecturas | Mediana | Máximo |
+|---|---:|---:|---:|---:|---:|
+| Antes · perfiles nuevos | 385,4 s | 118/118 | 57 | 1 ms | 117 ms |
+| Después · copias | 325,6 s | 118/118 | 57 | 1 ms | 10 ms |
+
+No hubo fallbacks de la plantilla en la segunda pasada. La mediana ya era baja en local y ninguna lectura superó los 2 s. La diferencia de duración describe estas dos pasadas y no aísla el efecto de la plantilla. Dos pruebas de diagnóstico que llamaban directamente al runtime usaban su navegador predeterminado (Edge en Windows) en la primera pasada y usaron Chrome, el ejecutable de la plantilla, en la segunda. Se comprobaron dos trabajadores concurrentes, aislamiento de cookies, almacenamiento y preferencias, la recuperación ante una copia parcial o una base dañada y la limpieza con Chromium activo al invocar el manejador mediante `process.emit('SIGTERM')`. Esa simulación no reproduce una señal externa en Windows.
+
+Quedan pendientes las tres ejecuciones consecutivas de la suite TS completa y observar nuevas ejecuciones de CI de Windows, en particular si vuelve una espera de 24–25 s.

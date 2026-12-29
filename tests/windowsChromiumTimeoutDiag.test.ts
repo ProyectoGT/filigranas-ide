@@ -80,7 +80,7 @@ async function navegacionExpirada(abrir: typeof mount.launch, esperado: RegExp) 
 // Espera el almacén de cookies para evitar el bloqueo de perfil nuevo en Windows (#298);
 // 45 s: hasta 25 s de espera de cookies + 10 s de Page.navigate expirado + arranque y cierre.
 test('Page.navigate expirado nombra la etapa del documento y el retraso del bucle', { skip: !hasChromium, timeout: 45_000 }, () =>
-  navegacionExpirada(config => launch(config, { waitForCookieStore: true }),
+  navegacionExpirada(config => launch(config, { waitForCookieStore: true, ...mount.mountProfileOptions }),
     /^qa_timeout_uncertain: Page\.navigate late=-?\d+ms documentPaused=1 gateReceived=1 documentResponses=0$/));
 
 // El estado de page no se fija: con la navegación pendiente, no respondió en Windows y sí en macOS.
@@ -99,7 +99,7 @@ test('un script bloqueado se atribuye a la página navegada con su origen y sin 
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   let browser: Awaited<ReturnType<typeof launch>> | undefined;
   try {
-    browser = await launch({ origins: [origin], headless: true }, { waitForCookieStore: true });
+    browser = await launch({ origins: [origin], headless: true }, { waitForCookieStore: true, ...mount.mountProfileOptions });
     await browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + '/' } });
     const { observation } = await browser.command({ sequence: 2, action: { kind: 'logs' } });
     // Edge can report failures from its own targets in the same log.

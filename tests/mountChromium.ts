@@ -1,12 +1,12 @@
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { launch as launchRuntime, probe as probeRuntime } from '../src-tauri/src/browser/runtime.mjs';
+import { copyTemplate, mountBrowser } from './chromiumProfile.mjs';
 
 // Local Windows mounts match CI: the product prefers Edge there, whose startup stalls under load.
-const windowsChrome = join(process.env.PROGRAMFILES || 'C:/Program Files', 'Google/Chrome/Application/chrome.exe');
-const mountBrowser = process.env.FILIGRANAS_MOUNT_CHROMIUM ||
-  (process.platform === 'win32' && existsSync(windowsChrome) ? windowsChrome : undefined);
 const candidates = mountBrowser ? [mountBrowser] : undefined;
+const suiteRoot = process.env.FILIGRANAS_CHROMIUM_SUITE_ROOT;
+export const mountProfileOptions = suiteRoot && mountBrowser
+  ? { candidates, testProfile: { create: () => copyTemplate(suiteRoot, mountBrowser) } }
+  : {};
 // Cold Vite transforms can exceed the production proxy timeout on the Windows runner.
 // Only the mounts ask for the extra Page.navigate diagnosis and cookie-store readiness (#298);
 // the product and the CI warm-up never do.
@@ -14,6 +14,7 @@ const runtimeOptions = {
   diagnoseNavigation: true,
   waitForCookieStore: true,
   ...(candidates ? { candidates, localTimeoutMs: 30_000 } : {}),
+  ...mountProfileOptions,
 };
 
 // A configured executable must exist. Report configuration errors instead of skipping mounts.
