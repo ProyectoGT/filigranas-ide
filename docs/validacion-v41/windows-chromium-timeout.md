@@ -248,3 +248,11 @@ En **macOS**, ninguna espera superó 2 s.
 | El fallo cambia a `browser=no` o a un error de CDP | Es otra lectura; no se corrige ampliando plazos. |
 
 **La causa sigue sin estar demostrada como causa única.** Este cambio hace medible la espera de `Storage.getCookies` y separa esa fase de otros bloqueos; la confirmación o el descarte tienen que venir de nuevas ejecuciones repetidas en la CI de Windows.
+
+### Fallo en lanzamiento directo sin espera (#374, job 162440376338)
+
+En la CI de Windows de #374 (que solo modifica el editor), con #368/#370 ya integrados en `main`, falló `tests/windowsChromiumTimeoutDiag.test.ts:80` con `Page.navigate late=0ms documentPaused=0 gateReceived=0 documentResponses=0`. Esa prueba llamaba a `launch(config)` directamente, sin `waitForCookieStore`. La prueba siguiente del mismo archivo, que usa `mount.launch` (con la espera activa), registró `cookie_store_ready 2162ms` y pasó.
+
+- Es un dato a favor de la hipótesis —el fallo reapareció precisamente en una prueba que navegaba con perfil nuevo sin la espera, mientras la contigua con espera absorbió 2,16 s—, pero **no demuestra la causa**.
+- Las dos pruebas de `tests/windowsChromiumTimeoutDiag.test.ts` que llaman a `launch()` directamente y navegan con perfil nuevo pasan ahora solo `{ waitForCookieStore: true }` (sin activar `diagnoseNavigation` en la de la línea 80, para seguir verificando el formato de error de producción) y suben su límite de 30 s a 45 s (hasta 25 s de espera de cookies + 10 s de `Page.navigate` expirado + arranque y cierre).
+- Las pruebas cuyo objeto es el arranque exacto de producción (`tests/cookieStoreReadiness.test.ts`, `tests/browserQaCompatLayer.test.ts`, `tests/browserQaRuntime.test.ts` opt-in y `scripts/ci/arranque-chromium.mjs`) y el propio broker de producción siguen sin activar `waitForCookieStore`.
