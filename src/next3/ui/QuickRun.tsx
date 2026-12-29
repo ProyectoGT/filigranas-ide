@@ -108,7 +108,11 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
       if (!popEl?.isConnected) return;
       const target = e.target as Element | null;
       if (target?.closest?.('.monaco-editor, .xterm')) return;
-      if (foreignDialogOwnsKeys(target, popEl)) return;
+      // El compositor del chat vive fuera de Quick Run, pero Escape sin sugerencias ni edición de cola
+      // debe cerrar este detalle antes que la herramienta abierta detrás.
+      const composer = target?.closest?.('.composer .flowtext')?.closest?.('.composer') ?? null;
+      if (composer?.querySelector?.('.suggest')) return;
+      if (foreignDialogOwnsKeys(composer ?? target, popEl)) return;
       e.preventDefault();
       e.stopImmediatePropagation();
       setAbierto(false);
