@@ -570,6 +570,9 @@ const resultEl = document.getElementById('test-result')!;
         assert2(await abrir(caso.file), 'archivo externo abierto (' + caso.label + ')');
         boton(vistaRoot, 'Cambios').click();
         await waitUntil(() => appToasts.some(t => t.title === 'Sin diff'), 'toast Sin diff (' + caso.label + ')');
+        const sinDiffToast = appToasts.find(t => t.title === 'Sin diff');
+        assert2(sinDiffToast?.detail === 'El archivo no pertenece al proyecto activo.',
+          'el detalle no debe incluir prefijo técnico Error: (' + caso.label + '): ' + JSON.stringify(sinDiffToast));
         assert2(state.diffCalls.length === 0, 'no invoca git_diff_texts fuera del proyecto (' + caso.label + ')');
         assert2([...vistaRoot.querySelectorAll('button')].some(b => b.textContent === 'Cambios'), 'sigue en modo edición (' + caso.label + ')');
       }

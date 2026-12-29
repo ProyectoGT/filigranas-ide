@@ -94,7 +94,7 @@ function RealArchivos(p: { app: App }) {
         : await git.diffTexts(project, projectRelativeGitPath(project, f, appState.platform === 'win'), null);
       if (!disposed && token === generation && path() === f) { setMode('diff'); handle?.diff(f, d.old); }
     }
-    catch (e) { a.toast({ tone: 'bad', title: 'Sin diff', detail: String(e) }); }
+    catch (e) { a.toast({ tone: 'bad', title: 'Sin diff', detail: e instanceof Error ? e.message : String(e) }); }
   };
   const sorted = (l: Entry[]) => [...l].sort((x, y) => (x.dir === y.dir ? x.name.localeCompare(y.name) : x.dir ? -1 : 1));
   const Tree = (q: { list: Entry[]; depth: number }) => (

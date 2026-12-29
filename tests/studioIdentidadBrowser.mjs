@@ -134,7 +134,7 @@ try {
       '/repo/beta': [
         // Colisión deliberada de id: 1 con Alfa para probar identidad compuesta (proyecto + artifact).
         { id: 1, name: 'Checkout Beta', url: BASE + '/screen-b1.html', constraints: '', revision: 2, approved: null },
-        { id: 2, name: 'Resumen Beta', url: '   ', constraints: '', revision: 1, approved: null },
+        { id: 2, name: 'Resumen Beta', url: '   ', constraints: '', revision: 0, approved: null },
       ],
     };
 
@@ -335,7 +335,7 @@ try {
   assert.equal(stateA2.brief, '', 'Panel Alfa no debe heredar borrador de Login Alfa');
   // Panel Alfa tiene approved: 77 (shot id, no revisión) → aprobación desconocida, nunca dot.approved ni r1 inventada.
   assert.equal(stateA2.versions.length, 1);
-  assert.equal(stateA2.versions[0].text, 'r2 · actual · aprobación desconocida');
+  assert.equal(stateA2.versions[0].text, 'r2 · actual · hay una captura aprobada; no consta su revisión');
   assert.equal(stateA2.versions[0].approval, 'unknown');
   assert.ok(!stateA2.versions[0].dotClass.includes('approved'));
 
@@ -401,17 +401,19 @@ try {
   assert.equal(stateB1.hasRegion, false, 'Checkout Beta no debe heredar región de Login Alfa');
   assert.equal(stateB1.brief, '', 'Checkout Beta no debe heredar borrador de Login Alfa');
 
-  // URL sólo espacios en Beta (Resumen Beta): ScreenSinUrl sin iframe ni demo.
+  // URL sólo espacios en Beta (Resumen Beta): ScreenSinUrl sin iframe ni demo, y sin revisión registrada.
   await evalJs(`[...document.querySelectorAll('.tool.studio .art-list button')].find(b => b.textContent.includes('Resumen Beta')).click()`);
   await waitFor(`document.querySelector('.tool.studio .flow-name')?.textContent?.includes('Resumen Beta')`);
   const blankUrlBeta = await evalJs(`({
     text: document.querySelector('.tool.studio .art-stage')?.textContent?.trim(),
     hasIframe: !!document.querySelector('.tool.studio iframe.studio-frame'),
     hasMock: !!document.querySelector('.tool.studio .mock, .tool.studio .cmp-layer'),
+    revisionFallback: document.querySelector('.tool.studio .insp ul.rel li')?.textContent?.trim() ?? '',
   })`);
   assert.match(blankUrlBeta.text, /no tiene una URL registrada/i);
   assert.equal(blankUrlBeta.hasIframe, false);
   assert.equal(blankUrlBeta.hasMock, false);
+  assert.equal(blankUrlBeta.revisionFallback, 'Sin revisión registrada.');
 
   // Enviar brief desde Checkout Beta → llega sólo al compositor de Beta con referencia a Beta.
   await evalJs(`[...document.querySelectorAll('.tool.studio .art-list button')].find(b => b.textContent.includes('Checkout Beta')).click()`);

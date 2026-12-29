@@ -209,22 +209,75 @@ test('describeStudioVersions: en modo real nunca declara aprobada ni verificada 
   assert.equal(unknown[0].label, 'r2');
   assert.equal(unknown[0].approval, 'unknown');
   assert.equal(unknown[0].dotClass, 'dot');
-  assert.match(unknown[0].text, /r2 · actual · aprobación desconocida/);
+  assert.match(unknown[0].text, /r2 · actual · hay una captura aprobada; no consta su revisión/);
   assert.equal(unknown[1].approval, 'unknown');
-  assert.match(unknown[1].text, /r1 · aprobación desconocida/);
+  assert.match(unknown[1].text, /r1 · hay una captura aprobada; no consta su revisión/);
 
-  // Sólo cuando existe respaldo explícito por revisión se marca aprobada esa revisión concreta.
-  const backed = describeStudioVersions(
-    [{ label: 'r1', approved: true }, { label: 'r2', approved: false }],
-    { real: true, screenApproved: 77 },
+  // Sin revisiones: devuelve lista vacía en cualquier combinación de modo y screenApproved.
+  for (const real of [true, false]) {
+    for (const screenApproved of [77, null, undefined] as const) {
+      assert.deepEqual(describeStudioVersions([], { real, screenApproved }), []);
+    }
+  }
+
+  // Modo de ejemplo (real: false): la última es «actual» (dot approved) y las anteriores sin sufijo (dot verified),
+  // con independencia de screenApproved o de aprobación explícita en la entrada.
+  for (const screenApproved of [77, null, undefined] as const) {
+    const demo = describeStudioVersions(
+      [{ label: 'v1', approved: false }, { label: 'v2', approved: true }, 'v3'],
+      { real: false, screenApproved },
+    );
+    assert.deepEqual(
+      demo.map(({ label, current, approval, dotClass, text }) => ({ label, current, approval, dotClass, text })),
+      [
+        { label: 'v3', current: true, approval: 'approved', dotClass: 'dot approved', text: 'v3 · actual' },
+        { label: 'v2', current: false, approval: 'unknown', dotClass: 'dot verified', text: 'v2' },
+        { label: 'v1', current: false, approval: 'unknown', dotClass: 'dot verified', text: 'v1' },
+      ],
+    );
+  }
+
+  // Modo real, sin dato explícito y screenApproved === undefined (metadato ausente):
+  // nunca afirma que exista una captura aprobada.
+  const missingMeta = describeStudioVersions(['r1', 'r2'], { real: true, screenApproved: undefined });
+  assert.deepEqual(
+    missingMeta.map(({ label, current, approval, dotClass, text }) => ({ label, current, approval, dotClass, text })),
+    [
+      { label: 'r2', current: true, approval: 'unknown', dotClass: 'dot', text: 'r2 · actual · aprobación desconocida' },
+      { label: 'r1', current: false, approval: 'unknown', dotClass: 'dot', text: 'r1 · aprobación desconocida' },
+    ],
   );
-  assert.equal(backed[0].label, 'r2');
-  assert.equal(backed[0].approval, 'unapproved');
-  assert.equal(backed[0].dotClass, 'dot');
-  assert.equal(backed[1].label, 'r1');
-  assert.equal(backed[1].approval, 'approved');
-  assert.equal(backed[1].dotClass, 'dot approved');
-  assert.match(backed[1].text, /r1 · aprobada/);
+  for (const item of missingMeta) {
+    assert.doesNotMatch(item.text, /captura aprobada/i);
+  }
+
+  // Modo real con respaldo explícito por revisión (true/false), tanto actual como anterior,
+  // independientemente de screenApproved (ID, null o undefined).
+  for (const screenApproved of [77, null, undefined] as const) {
+    const backed = describeStudioVersions(
+      [{ label: 'r1', approved: true }, { label: 'r2', approved: false }],
+      { real: true, screenApproved },
+    );
+    assert.deepEqual(
+      backed.map(({ label, current, approval, dotClass, text }) => ({ label, current, approval, dotClass, text })),
+      [
+        { label: 'r2', current: true, approval: 'unapproved', dotClass: 'dot', text: 'r2 · actual · sin aprobación' },
+        { label: 'r1', current: false, approval: 'approved', dotClass: 'dot approved', text: 'r1 · aprobada' },
+      ],
+    );
+
+    const backedCurrentApproved = describeStudioVersions(
+      [{ label: 'r1', approved: false }, { label: 'r2', approved: true }],
+      { real: true, screenApproved },
+    );
+    assert.deepEqual(
+      backedCurrentApproved.map(({ label, current, approval, dotClass, text }) => ({ label, current, approval, dotClass, text })),
+      [
+        { label: 'r2', current: true, approval: 'approved', dotClass: 'dot approved', text: 'r2 · actual · aprobada' },
+        { label: 'r1', current: false, approval: 'unapproved', dotClass: 'dot', text: 'r1 · sin aprobación' },
+      ],
+    );
+  }
 });
 
 const CHROME_CANDIDATES = [
