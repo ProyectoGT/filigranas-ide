@@ -39,7 +39,9 @@ jobs:
       - name: TypeScript tests
         id: ts-tests
         if: runner.os != 'Windows'
-        run: pnpm test
+        run: |
+          echo "FILIGRANAS_TS_TESTS_START=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_ENV"
+          pnpm test
       - name: macOS Chromium SIGKILL diagnostics
         if: ${{ failure() && steps.ts-tests.outcome == 'failure' && runner.os == 'macOS' }}
         continue-on-error: true

@@ -1,5 +1,5 @@
-// Recoge diagnostico acotado en macOS tras un fallo de la suite TypeScript (#362).
-// Solo lee estado local de cierre, firma y memoria; nunca imprime entorno ni secretos.
+// Diagnóstico acotado en macOS tras un fallo de la suite TypeScript (#362).
+// Lista de permitidos: nunca imprime texto libre de logs, rutas, entorno ni secretos.
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { homedir } from 'node:os';
@@ -7,323 +7,265 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const APP_CHROME = '/Applications/Google Chrome.app';
-const BINARIO_CHROME = `${APP_CHROME}/Contents/MacOS/Google Chrome`;
 const INFO_PLIST_CHROME = `${APP_CHROME}/Contents/Info.plist`;
-
-const VENTANA_INFORMES_MS = 10 * 60 * 1000;
 const MAX_TAMANO_INFORME_BYTES = 2 * 1024 * 1024;
 const MAX_INFORMES = 5;
-const MAX_LINEAS_LOG = 40;
-const MAX_LINEAS_FIRMA = 10;
-const MAX_LINEAS_MEMORIA = 20;
-const MAX_CHARS_LINEA = 320;
+const MAX_EVENTOS_LOG = 40;
 const MAX_BUFFER_BYTES = 2 * 1024 * 1024;
-const TIMEOUT_CMD_MS = 10_000;
-const TIMEOUT_LOG_MS = 15_000;
+const PRESUPUESTO_TOTAL_MS = 45_000;
+const VENTANA_DEFECTO_MS = 15 * 60 * 1000;
+const VENTANA_MAX_MIN = 30;
 
-const PREDICADO_LOG = [
-  '(eventMessage CONTAINS[c] "Chrome" OR process CONTAINS[c] "Chrome")',
-  'AND (',
-  '  process IN {"kernel", "amfid", "syspolicyd", "ReportCrash", "osanalyticshelper", "launchd"}',
-  '  OR eventMessage CONTAINS[c] "SIGKILL"',
-  '  OR eventMessage CONTAINS[c] "kill"',
-  '  OR eventMessage CONTAINS[c] "code sign"',
-  '  OR eventMessage CONTAINS[c] "AMFI"',
-  '  OR eventMessage CONTAINS[c] "jetsam"',
-  '  OR eventMessage CONTAINS[c] "exited"',
-  '  OR eventMessage CONTAINS[c] "terminated"',
+const EMISORES_SISTEMA = new Set([
+  'kernel', 'launchd', 'runningboardd', 'amfid', 'syspolicyd',
+  'taskgated', 'ReportCrash', 'osanalyticshelper',
+]);
+
+const RE_HORA = /^\d{4}-\d{2}-\d{2}[ T]\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:\s?[+-]\d{4}|Z)?$/;
+const RE_IDENT = /^[A-Za-z0-9._ -]{1,48}$/;
+const RE_NAMESPACE = /^[A-Z][A-Z0-9_]{1,31}$/;
+const RE_ENTERO = /^(?:\d{1,10}|0x[0-9a-fA-F]{1,16})$/;
+const RE_VERSION = /^\d+(?:\.\d+){1,4}$/;
+const RE_SIG = /\b(SIG[A-Z0-9]{1,12})\b/;
+const RE_EXC = /\b(EXC_[A-Z_]{1,24})\b/;
+const RE_LOG_COMPACT = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d+)\s+[A-Za-z]{1,3}\s+([A-Za-z0-9._-]+)\[(\d+):[^\]]+\]\s+(.*)$/;
+
+const ETIQUETAS = [
+  ['SIGKILL', /\bsigkill\b/i],
+  ['CODESIGNING', /code\s*sign|cs_kill|invalid\s*page|codesigning/i],
+  ['AMFI', /\bamfi\b|\bamfid\b/i],
+  ['JETSAM', /\bjetsam\b|\bmemorystatus\b/i],
+  ['RUNNINGBOARD', /\brunningboardd?\b/i],
+  ['TERMINATION', /\bterminat(?:ion|ed)\b/i],
+  ['EXITED', /\bexited\b/i],
+  ['KILLED', /\bkill(?:ed|ing)?\b/i],
+  ['CHROME', /chrome|chromium/i],
+  ['PRIVATE', /<private>/i],
+];
+
+const ETIQUETAS_RELEVANTES = new Set(['SIGKILL', 'CODESIGNING', 'AMFI', 'JETSAM', 'TERMINATION', 'EXITED', 'KILLED']);
+
+export const PREDICADO_LOG = [
+  '(',
+  '  process IN {"kernel", "launchd", "runningboardd", "amfid", "syspolicyd", "taskgated", "ReportCrash", "osanalyticshelper"}',
+  '  AND (',
+  '    eventMessage CONTAINS[c] "SIGKILL" OR eventMessage CONTAINS[c] "kill"',
+  '    OR eventMessage CONTAINS[c] "termination" OR eventMessage CONTAINS[c] "terminated"',
+  '    OR eventMessage CONTAINS[c] "exited" OR eventMessage CONTAINS[c] "code sign"',
+  '    OR eventMessage CONTAINS[c] "AMFI" OR eventMessage CONTAINS[c] "jetsam"',
+  '    OR eventMessage CONTAINS[c] "memorystatus" OR eventMessage CONTAINS[c] "Chrome"',
+  '  )',
+  ') OR (',
+  '  process CONTAINS[c] "Chrome"',
+  '  AND (eventMessage CONTAINS[c] "SIGKILL" OR eventMessage CONTAINS[c] "terminated" OR eventMessage CONTAINS[c] "exited")',
   ')',
 ].join(' ');
 
-function escaparRegex(texto) {
-  return texto.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const validarHora = (v) => (RE_HORA.test(String(v ?? '').trim()) ? String(v).trim() : 'desconocida');
+const validarIdent = (v) => {
+  const s = String(v ?? '').trim();
+  return RE_IDENT.test(s) && !s.includes('..') ? s : 'desconocido';
+};
+const validarEntero = (v) => (RE_ENTERO.test(String(v ?? '').trim()) ? String(v).trim() : null);
+const validarNamespace = (v) => (RE_NAMESPACE.test(String(v ?? '').trim()) ? String(v).trim() : 'desconocido');
+const extraerSenal = (v) => String(v ?? '').match(RE_SIG)?.[1] ?? String(v ?? '').match(RE_EXC)?.[1] ?? null;
+
+export function etiquetarTexto(texto) {
+  const s = String(texto ?? '');
+  return ETIQUETAS.filter(([, re]) => re.test(s)).map(([tag]) => tag);
 }
 
-export function sanitizarLinea(linea, opciones = {}) {
-  let texto = String(linea ?? '');
-  texto = texto
-    .replace(/\u001b\[[0-9;]*[A-Za-z]/g, '')
-    .replace(/[\r\n\t]+/g, ' ')
-    .replace(/[\u0000-\u001f\u007f]/g, '')
-    .replace(/ {2,}/g, ' ')
-    .trim();
-
-  const home = opciones.home ?? homedir();
-  if (home && home !== '/' && home.length > 1) {
-    const reHome = new RegExp(escaparRegex(home) + '(?:[/\\\\][^\\s"\'`,;)\\]]*)?', 'g');
-    texto = texto.replace(reHome, '[ruta-usuario]');
+export function calcularVentana(inicioIso, ahoraMs = Date.now()) {
+  const inicioMs = inicioIso ? Date.parse(String(inicioIso)) : Number.NaN;
+  const maxAtrasMs = VENTANA_MAX_MIN * 60 * 1000;
+  let desdeMs = ahoraMs - VENTANA_DEFECTO_MS;
+  if (Number.isFinite(inicioMs) && inicioMs <= ahoraMs) {
+    desdeMs = Math.max(ahoraMs - maxAtrasMs, inicioMs - 30_000);
   }
-
-  texto = texto
-    .replace(/\/Users\/[^/\s"'`,;)\]]+(?:\/[^\s"'`,;)\]]*)?/g, '[ruta-usuario]')
-    .replace(/(?:\/private)?\/var\/folders\/[^\s"'`,;)\]]+/g, '[ruta-temp]')
-    .replace(/\b(?:https?|file):\/\/[^\s"'`,;)\]]+/gi, '[url]')
-    .replace(/\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g, '[omitido]')
-    .replace(
-      /\b(token|secret|password|passwd|apikey|api_key|authorization|bearer|cookie|session|credential|private_key)\s*([=:])\s*(?:"[^"]*"|'[^']*'|[^\s,;)\]]+)/gi,
-      '$1$2[omitido]',
-    )
-    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,}|sk-[A-Za-z0-9_-]{12,})\b/g, '[omitido]')
-    .replace(/\bBearer\s+[A-Za-z0-9._~+/=-]{8,}\b/gi, 'Bearer [omitido]');
-
-  if (texto.length > MAX_CHARS_LINEA) {
-    texto = `${texto.slice(0, MAX_CHARS_LINEA - 1)}…`;
-  }
-  return texto;
+  const minutosLog = Math.min(VENTANA_MAX_MIN, Math.max(1, Math.ceil((ahoraMs - desdeMs) / 60_000) + 1));
+  return { desdeMs, minutosLog };
 }
 
-export function limitarLineas(texto, maxLineas, opciones = {}) {
-  const { desdeFinal = false, home } = opciones;
-  const limpias = String(texto ?? '')
-    .split(/\r?\n/)
-    .map((linea) => sanitizarLinea(linea, { home }))
-    .filter(Boolean);
-  if (limpias.length <= maxLineas) return limpias;
-  return desdeFinal ? limpias.slice(-maxLineas) : limpias.slice(0, maxLineas);
-}
-
-export function resumirInformeIps(contenido, opciones = {}) {
+function parsearJsonIps(contenido) {
   const texto = String(contenido ?? '').trim();
   if (!texto) return null;
-
-  const primerSalto = texto.indexOf('\n');
-  let cabecera = null;
-  let cuerpo = null;
-
-  if (primerSalto > 0) {
-    try {
-      cabecera = JSON.parse(texto.slice(0, primerSalto));
-      cuerpo = JSON.parse(texto.slice(primerSalto + 1));
-    } catch {
-      cabecera = null;
-      cuerpo = null;
-    }
+  const salto = texto.indexOf('\n');
+  if (salto > 0) {
+    try { return { cabecera: JSON.parse(texto.slice(0, salto)), cuerpo: JSON.parse(texto.slice(salto + 1)) }; }
+    catch { /* intenta JSON único */ }
   }
-  if (!cuerpo) {
-    try {
-      cuerpo = JSON.parse(texto);
-    } catch {
-      return null;
-    }
-  }
-
-  const proceso = cuerpo.procName || cabecera?.app_name || 'desconocido';
-  const fecha = cuerpo.captureTime || cabecera?.timestamp || 'desconocida';
-  const exc = cuerpo.exception || {};
-  const term = cuerpo.termination || {};
-
-  const excepcion = [exc.type, exc.signal, exc.subtype].filter(Boolean).join(' / ') || 'sin-excepcion';
-  const namespace = term.namespace || 'desconocido';
-  const partes = [
-    `namespace=${namespace}`,
-  ];
-  if (term.code !== undefined && term.code !== null) partes.push(`code=${term.code}`);
-  if (term.indicator) partes.push(`indicator=${term.indicator}`);
-  if (term.byProc) partes.push(`byProc=${term.byProc}`);
-  if (Array.isArray(term.reasons) && term.reasons.length > 0) {
-    partes.push(`reasons=${term.reasons.slice(0, 3).join('; ')}`);
-  }
-  partes.push(`excepcion=${excepcion}`, `proceso=${proceso}`, `fecha=${fecha}`);
-  return sanitizarLinea(partes.join(' | '), opciones);
+  try { return { cabecera: null, cuerpo: JSON.parse(texto) }; } catch { return null; }
 }
 
-export function resumirInformeCrashTexto(contenido, opciones = {}) {
-  const claves = ['Date/Time:', 'Process:', 'Exception Type:', 'Exception Codes:', 'Termination Reason:'];
-  const halladas = [];
+export function resumirInformeIps(contenido) {
+  const parsed = parsearJsonIps(contenido);
+  if (!parsed?.cuerpo) return null;
+  const { cabecera, cuerpo } = parsed;
+
+  // Informe JetsamEvent: solo si afecta a Chrome/Chromium.
+  if (Array.isArray(cuerpo.processes) || cuerpo.largestProcess) {
+    const procs = Array.isArray(cuerpo.processes) ? cuerpo.processes : [];
+    const chromeProcs = procs.filter((p) => /chrome|chromium/i.test(String(p?.name ?? '')));
+    if (chromeProcs.length === 0 && !/chrome|chromium/i.test(String(cuerpo.largestProcess ?? ''))) return null;
+    const pids = chromeProcs.map((p) => validarEntero(p.pid)).filter(Boolean);
+    const hora = validarHora(cuerpo.date || cabecera?.timestamp);
+    return {
+      linea: `hora=${hora} | tipo=JetsamEvent | namespace=JETSAM | pids=${pids.join(',') || 'desconocido'}`,
+      pids,
+    };
+  }
+
+  const hora = validarHora(cuerpo.captureTime || cabecera?.timestamp);
+  const proceso = validarIdent(cuerpo.procName || cabecera?.app_name);
+  const pid = validarEntero(cuerpo.pid);
+  const exc = cuerpo.exception || {};
+  const term = cuerpo.termination || {};
+  const senal = extraerSenal(exc.signal) || extraerSenal(exc.type) || 'desconocida';
+  const namespace = validarNamespace(term.namespace);
+  const code = validarEntero(term.code);
+  const byProc = term.byProc ? validarIdent(term.byProc) : null;
+  const byPid = validarEntero(term.byPid);
+  const tags = etiquetarTexto([term.indicator, ...(Array.isArray(term.reasons) ? term.reasons : []), exc.type].join(' '));
+  const pids = [pid, byPid].filter(Boolean);
+
+  const partes = [`hora=${hora}`, `proceso=${proceso}`];
+  if (pid) partes.push(`pid=${pid}`);
+  partes.push(`senal=${senal}`, `namespace=${namespace}`);
+  if (code) partes.push(`code=${code}`);
+  if (byProc) partes.push(`byProc=${byProc}`);
+  if (byPid) partes.push(`byPid=${byPid}`);
+  if (tags.length) partes.push(`motivos=${tags.join(',')}`);
+  return { linea: partes.join(' | '), pids };
+}
+
+export function resumirInformeCrashTexto(contenido) {
+  let hora = 'desconocida', proceso = 'desconocido', pid = null, senal = 'desconocida', namespace = 'desconocido', code = null;
+  const tags = new Set();
   for (const linea of String(contenido ?? '').split(/\r?\n/)) {
-    const recortada = linea.trim();
-    if (claves.some((clave) => recortada.startsWith(clave))) {
-      halladas.push(recortada);
+    const s = linea.trim();
+    if (s.startsWith('Date/Time:')) hora = validarHora(s.slice(10));
+    else if (s.startsWith('Process:')) {
+      const m = s.slice(8).trim().match(/^([^\[]+?)\s*\[(\d+)\]/);
+      if (m) { proceso = validarIdent(m[1]); pid = validarEntero(m[2]); }
+    } else if (s.startsWith('Exception Type:')) {
+      senal = extraerSenal(s) || senal;
+      for (const t of etiquetarTexto(s)) tags.add(t);
+    } else if (s.startsWith('Termination Reason:')) {
+      const mNs = s.match(/Namespace\s+([A-Z][A-Z0-9_]{1,31})/);
+      const mCode = s.match(/Code\s+(0x[0-9a-fA-F]+|\d+)/);
+      if (mNs) namespace = validarNamespace(mNs[1]);
+      if (mCode) code = validarEntero(mCode[1]);
+      for (const t of etiquetarTexto(s)) tags.add(t);
     }
   }
-  if (halladas.length === 0) return null;
-  return sanitizarLinea(halladas.join(' | '), opciones);
+  if (proceso === 'desconocido' && senal === 'desconocida' && namespace === 'desconocido') return null;
+  const partes = [`hora=${hora}`, `proceso=${proceso}`];
+  if (pid) partes.push(`pid=${pid}`);
+  partes.push(`senal=${senal}`, `namespace=${namespace}`);
+  if (code) partes.push(`code=${code}`);
+  if (tags.size) partes.push(`motivos=${[...tags].join(',')}`);
+  return { linea: partes.join(' | '), pids: pid ? [pid] : [] };
 }
 
 export function recolectarInformes(directorios, opciones = {}) {
-  const ahoraMs = opciones.ahoraMs ?? Date.now();
-  const ventanaMs = opciones.ventanaMs ?? VENTANA_INFORMES_MS;
+  const desdeMs = opciones.desdeMs ?? (Date.now() - VENTANA_DEFECTO_MS);
   const maxInformes = opciones.maxInformes ?? MAX_INFORMES;
   const candidatos = [];
-
   for (const dir of directorios) {
     if (!dir || !existsSync(dir)) continue;
     let entradas;
-    try {
-      entradas = readdirSync(dir);
-    } catch {
-      continue;
-    }
+    try { entradas = readdirSync(dir); } catch { continue; }
     for (const nombre of entradas) {
-      if (!/(chrome|chromium)/i.test(nombre) || !/\.(ips|crash)$/i.test(nombre)) continue;
+      const esChrome = /(chrome|chromium)/i.test(nombre) && /\.(ips|crash)$/i.test(nombre);
+      const esJetsam = /^JetsamEvent.*\.ips$/i.test(nombre);
+      if (!esChrome && !esJetsam) continue;
       const ruta = join(dir, nombre);
       let info;
-      try {
-        info = statSync(ruta);
-      } catch {
-        continue;
-      }
-      if (!info.isFile()) continue;
-      if (ahoraMs - info.mtimeMs > ventanaMs) continue;
+      try { info = statSync(ruta); } catch { continue; }
+      if (!info.isFile() || info.mtimeMs < desdeMs) continue;
       candidatos.push({ nombre, ruta, mtimeMs: info.mtimeMs, size: info.size });
     }
   }
-
   candidatos.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  const resultados = [];
-
-  for (const item of candidatos.slice(0, maxInformes)) {
-    const nombreSeguro = sanitizarLinea(item.nombre, opciones);
-    if (item.size > MAX_TAMANO_INFORME_BYTES) {
-      resultados.push(`${nombreSeguro}: omitido por tamaño (${item.size} bytes)`);
-      continue;
-    }
+  const lineas = [];
+  const pids = new Set();
+  let omitidos = 0;
+  for (const item of candidatos) {
+    if (lineas.length >= maxInformes) { omitidos++; continue; }
+    if (item.size > MAX_TAMANO_INFORME_BYTES) { omitidos++; continue; }
     let contenido;
-    try {
-      contenido = readFileSync(item.ruta, 'utf8');
-    } catch {
-      resultados.push(`${nombreSeguro}: no legible`);
-      continue;
-    }
-    const resumen = item.nombre.toLowerCase().endsWith('.ips')
-      ? resumirInformeIps(contenido, opciones)
-      : resumirInformeCrashTexto(contenido, opciones);
-    resultados.push(`${nombreSeguro}: ${resumen || 'sin campos de terminación reconocibles'}`);
+    try { contenido = readFileSync(item.ruta, 'utf8'); } catch { omitidos++; continue; }
+    const res = item.nombre.toLowerCase().endsWith('.ips')
+      ? resumirInformeIps(contenido)
+      : resumirInformeCrashTexto(contenido);
+    if (!res) { omitidos++; continue; }
+    lineas.push(res.linea);
+    for (const p of res.pids) pids.add(p);
   }
-
-  return resultados;
+  return { lineas, pids: [...pids], omitidos };
 }
 
-function ejecutar(binario, args, opciones = {}) {
-  const timeout = opciones.timeoutMs ?? TIMEOUT_CMD_MS;
+export function filtrarEventosLog(salida, pidsIniciales = [], maxEventos = MAX_EVENTOS_LOG) {
+  const pids = new Set(pidsIniciales.map(String));
+  const eventos = [];
+  let omitidas = 0;
+  for (const raw of String(salida ?? '').split(/\r?\n/)) {
+    const linea = raw.trim();
+    if (!linea || linea.startsWith('Timestamp ') || linea.startsWith('Filtering the log data')) continue;
+    const m = linea.match(RE_LOG_COMPACT);
+    if (!m) { omitidas++; continue; }
+    const [, horaRaw, emisorRaw, emisorPidRaw, msg] = m;
+    const emisor = validarIdent(emisorRaw);
+    const emisorPid = validarEntero(emisorPidRaw);
+    const tags = etiquetarTexto(msg);
+    const esChrome = tags.includes('CHROME') || /chrome|chromium/i.test(emisor);
+    const objPids = new Set();
+    for (const re of [/\b(?:pid|proc|process)[=:\s]+(\d{1,10})\b/gi, /(?:\[|\()(\d{2,10})(?:\]|\))/g]) {
+      for (const hit of msg.matchAll(re)) {
+        const p = validarEntero(hit[1]);
+        if (p) objPids.add(p);
+      }
+    }
+    const mPor = msg.match(/(?:sent|reported)\s+by\s+([A-Za-z0-9._-]+)(?:\[(\d{1,10})\])?/i);
+    const por = mPor ? validarIdent(mPor[1]) : null;
+    const porPid = mPor?.[2] ? validarEntero(mPor[2]) : null;
+    if (esChrome) {
+      if (emisorPid) pids.add(emisorPid);
+      for (const p of objPids) pids.add(p);
+    }
+    eventos.push({ hora: validarHora(horaRaw), emisor, emisorPid, objPids: [...objPids], por, porPid, tags, esChrome });
+  }
+
+  const seleccion = [];
+  for (const ev of eventos) {
+    const tieneTag = ev.tags.some((t) => ETIQUETAS_RELEVANTES.has(t));
+    const correlacionado = [ev.emisorPid, ...ev.objPids, ev.porPid].some((p) => p && pids.has(p));
+    const sistemaRelevante = EMISORES_SISTEMA.has(ev.emisor) && tieneTag;
+    if (!tieneTag && !ev.esChrome) { omitidas++; continue; }
+    if (!ev.esChrome && !correlacionado && !sistemaRelevante) { omitidas++; continue; }
+    const partes = [`hora=${ev.hora}`, `emisor=${ev.emisor}[${ev.emisorPid || '?'}]`];
+    if (ev.objPids.length) partes.push(`objetivoPid=${ev.objPids.slice(0, 4).join(',')}`);
+    if (ev.por) partes.push(`por=${ev.por}${ev.porPid ? `[${ev.porPid}]` : ''}`);
+    partes.push(`motivos=${ev.tags.join(',') || 'NINGUNO'}`);
+    seleccion.push(partes.join(' | '));
+  }
+  const recortadas = Math.max(0, seleccion.length - maxEventos);
+  return { lineas: seleccion.slice(-maxEventos), omitidas: omitidas + recortadas };
+}
+
+function ejecutar(binario, args, timeoutMs, deadlineMs) {
+  const restante = Math.min(timeoutMs, deadlineMs - Date.now());
+  if (restante <= 500) return { ok: false, estado: 'PRESUPUESTO_AGOTADO', salida: '' };
   const res = spawnSync(binario, args, {
     encoding: 'utf8',
-    timeout,
+    timeout: restante,
+    killSignal: 'SIGKILL',
     maxBuffer: MAX_BUFFER_BYTES,
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const salida = `${res.stdout || ''}\n${res.stderr || ''}`;
-  if (res.error) {
-    return {
-      ok: false,
-      estado: res.error.code || 'ERROR',
-      salida,
-    };
-  }
-  return {
-    ok: res.status === 0,
-    estado: res.signal ? `signal=${res.signal}` : `exit=${res.status}`,
-    salida,
-  };
-}
-
-function imprimirSeccion(titulo) {
-  console.log(`\n=== [diagnostico-sigkill] ${titulo} ===`);
-}
-
-function seccionBinarioYFirma() {
-  imprimirSeccion('1. Binario y firma');
-  if (!existsSync(APP_CHROME)) {
-    console.log('Google Chrome.app no encontrado en /Applications');
-    return;
-  }
-
-  if (existsSync(BINARIO_CHROME)) {
-    const ver = ejecutar(BINARIO_CHROME, ['--version'], { timeoutMs: 5_000 });
-    const lineas = limitarLineas(ver.salida, 3);
-    console.log(`version (--version, ${ver.estado}): ${lineas.join(' | ') || '(sin salida)'}`);
-  } else {
-    console.log('binario principal de Google Chrome no encontrado');
-  }
-
-  if (existsSync(INFO_PLIST_CHROME)) {
-    const plist = ejecutar('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', INFO_PLIST_CHROME], {
-      timeoutMs: 5_000,
-    });
-    const lineas = limitarLineas(plist.salida, 2);
-    console.log(`version (Info.plist, ${plist.estado}): ${lineas.join(' | ') || '(sin salida)'}`);
-  }
-
-  const verify = ejecutar('/usr/bin/codesign', ['--verify', '--strict', '--verbose=2', APP_CHROME], {
-    timeoutMs: TIMEOUT_CMD_MS,
-  });
-  console.log(`codesign --verify (${verify.estado}):`);
-  for (const linea of limitarLineas(verify.salida, MAX_LINEAS_FIRMA)) {
-    console.log(`  ${linea}`);
-  }
-
-  const infoFirma = ejecutar('/usr/bin/codesign', ['-dv', APP_CHROME], { timeoutMs: 5_000 });
-  const camposFirma = limitarLineas(infoFirma.salida, 30).filter((linea) =>
-    /^(Identifier|Format|CodeDirectory|Signature|Authority|TeamIdentifier|Timestamp|Sealed Resources)/i.test(linea),
-  );
-  console.log(`codesign -dv (${infoFirma.estado}):`);
-  for (const linea of camposFirma.slice(0, MAX_LINEAS_FIRMA)) {
-    console.log(`  ${linea}`);
-  }
-
-  const xattr = ejecutar('/usr/bin/xattr', ['-p', 'com.apple.quarantine', APP_CHROME], { timeoutMs: 5_000 });
-  if (xattr.estado === 'ENOENT') {
-    console.log('quarantine: xattr no disponible');
-  } else if (xattr.ok) {
-    console.log('quarantine: presente');
-  } else {
-    console.log('quarantine: ausente');
-  }
-}
-
-function seccionInformes() {
-  imprimirSeccion('2. Informes recientes de cierre de Chrome');
-  const dirs = [
-    join(homedir(), 'Library', 'Logs', 'DiagnosticReports'),
-    '/Library/Logs/DiagnosticReports',
-  ];
-  const informes = recolectarInformes(dirs);
-  if (informes.length === 0) {
-    console.log('sin informes recientes de Chrome en DiagnosticReports (últimos 10 min)');
-    return;
-  }
-  for (const linea of informes) {
-    console.log(`- ${linea}`);
-  }
-}
-
-function seccionRegistroUnificado() {
-  imprimirSeccion('3. Registro unificado (últimos 5m, terminación de Chrome)');
-  const res = ejecutar(
-    '/usr/bin/log',
-    ['show', '--style', 'compact', '--last', '5m', '--predicate', PREDICADO_LOG],
-    { timeoutMs: TIMEOUT_LOG_MS },
-  );
-  if (res.estado === 'ENOENT') {
-    console.log('log no disponible');
-    return;
-  }
-  const lineas = limitarLineas(res.salida, MAX_LINEAS_LOG + 1, { desdeFinal: true }).filter(
-    (linea) => !linea.startsWith('Timestamp ') && !linea.startsWith('Filtering the log data'),
-  );
-  console.log(`log show (${res.estado}, ${lineas.length} líneas mostradas):`);
-  if (lineas.length === 0) {
-    console.log('  (sin coincidencias)');
-    return;
-  }
-  for (const linea of lineas.slice(-MAX_LINEAS_LOG)) {
-    console.log(`  ${linea}`);
-  }
-}
-
-function seccionMemoria() {
-  imprimirSeccion('4. Presión de memoria');
-  const mp = ejecutar('/usr/bin/memory_pressure', ['-Q'], { timeoutMs: 5_000 });
-  console.log(`memory_pressure -Q (${mp.estado}):`);
-  for (const linea of limitarLineas(mp.salida, 10)) {
-    console.log(`  ${linea}`);
-  }
-
-  const vm = ejecutar('/usr/bin/vm_stat', [], { timeoutMs: 5_000 });
-  console.log(`vm_stat (${vm.estado}):`);
-  for (const linea of limitarLineas(vm.salida, MAX_LINEAS_MEMORIA)) {
-    console.log(`  ${linea}`);
-  }
+  if (res.error) return { ok: false, estado: res.error.code || 'ERROR', salida };
+  return { ok: res.status === 0, estado: res.signal ? `signal=${res.signal}` : `exit=${res.status}`, salida };
 }
 
 export function ejecutarDiagnosticoMacOS() {
@@ -331,17 +273,47 @@ export function ejecutarDiagnosticoMacOS() {
     console.log('[diagnostico-sigkill] omitido: solo aplica a macOS');
     return;
   }
-  seccionBinarioYFirma();
-  seccionInformes();
-  seccionRegistroUnificado();
-  seccionMemoria();
+  const deadlineMs = Date.now() + PRESUPUESTO_TOTAL_MS;
+  const { desdeMs, minutosLog } = calcularVentana(process.env.FILIGRANAS_TS_TESTS_START);
+
+  // 1. Informes de cierre y Jetsam primero (rápido y aporta PIDs para correlacionar el log).
+  console.log(`\n=== [diagnostico-sigkill] 1. Informes recientes (ventana ${minutosLog}m) ===`);
+  const informes = recolectarInformes(
+    [join(homedir(), 'Library', 'Logs', 'DiagnosticReports'), '/Library/Logs/DiagnosticReports'],
+    { desdeMs },
+  );
+  for (const linea of informes.lineas) console.log(`- ${linea}`);
+  console.log(`resumen: mostrados=${informes.lineas.length} omitidos=${informes.omitidos}`);
+
+  // 2. Registro unificado con --info y correlación por PID.
+  console.log(`\n=== [diagnostico-sigkill] 2. Registro unificado (últimos ${minutosLog}m) ===`);
+  const logRes = ejecutar('/usr/bin/log', ['show', '--style', 'compact', '--info', '--last', `${minutosLog}m`, '--predicate', PREDICADO_LOG], 18_000, deadlineMs);
+  const eventos = filtrarEventosLog(logRes.salida, informes.pids);
+  for (const linea of eventos.lineas) console.log(`- ${linea}`);
+  console.log(`resumen: estado=${logRes.estado} mostrados=${eventos.lineas.length} omitidas=${eventos.omitidas}`);
+
+  // 3. Versión (solo Info.plist), firma principal (sin --deep) y cuarentena (booleano).
+  console.log('\n=== [diagnostico-sigkill] 3. Binario y firma ===');
+  if (!existsSync(APP_CHROME)) {
+    console.log('app=ausente');
+  } else {
+    const plist = ejecutar('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', INFO_PLIST_CHROME], 4_000, deadlineMs);
+    const ver = plist.salida.trim().match(RE_VERSION)?.[0] ?? 'desconocida';
+    // Verificación del paquete principal sin --deep para respetar el presupuesto de tiempo.
+    const cs = ejecutar('/usr/bin/codesign', ['--verify', '--strict', APP_CHROME], 8_000, deadlineMs);
+    const xa = ejecutar('/usr/bin/xattr', ['-p', 'com.apple.quarantine', APP_CHROME], 4_000, deadlineMs);
+    const quarantine = xa.estado === 'ENOENT' ? 'no-disponible' : xa.ok ? 'presente' : 'ausente';
+    console.log(`version=${ver} | codesign=${cs.ok ? 'valido' : cs.estado} (solo-bundle-principal) | quarantine=${quarantine}`);
+  }
+
+  // 4. Foto única de presión de memoria (porcentaje libre validado).
+  console.log('\n=== [diagnostico-sigkill] 4. Presión de memoria ===');
+  const mp = ejecutar('/usr/bin/memory_pressure', ['-Q'], 4_000, deadlineMs);
+  const pct = mp.salida.match(/(\d{1,3})%/)?.[1] ?? 'desconocido';
+  console.log(`memory_pressure=${mp.estado} | libre=${pct === 'desconocido' ? pct : `${pct}%`}`);
 }
 
 const esPrincipal = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (esPrincipal) {
-  try {
-    ejecutarDiagnosticoMacOS();
-  } catch (error) {
-    console.log(`[diagnostico-sigkill] error no fatal: ${sanitizarLinea(error?.message || String(error))}`);
-  }
+  try { ejecutarDiagnosticoMacOS(); } catch { console.log('[diagnostico-sigkill] error no fatal'); }
 }
