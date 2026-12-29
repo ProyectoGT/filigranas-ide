@@ -31,10 +31,21 @@ const HARNESS_HTML = `<!doctype html>
 </html>`;
 
 const HARNESS_TSX = `
+type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
+function defer<T>(): Deferred<T> {
+  let resolve!: (v: T) => void;
+  let reject!: (e: unknown) => void;
+  const promise = new Promise<T>((res, rej) => { resolve = res; reject = rej; });
+  return { promise, resolve, reject };
+}
+
 const state = {
   disk: {} as Record<string, string>,
   writes: [] as { path: string; content: string; previous: string | null }[],
   unsaved: [] as number[],
+  writeMode: 'ok' as 'ok' | 'defer',
+  writeDeferreds: [] as Deferred<void>[],
+  closed: 0,
 };
 
 (window as any).__TAURI_INTERNALS__ = {
@@ -49,6 +60,11 @@ const state = {
         return c;
       }
       case 'write_text': {
+        if (state.writeMode === 'defer') {
+          const d = defer<void>();
+          state.writeDeferreds.push(d);
+          await d.promise;
+        }
         const current = state.disk[args.path];
         if (args.previous != null && current !== args.previous && current !== args.content) {
           throw new Error('El archivo cambió en disco.');
@@ -63,6 +79,8 @@ const state = {
         state.unsaved.push(args.count);
         return null;
       case 'close_confirmed':
+        state.closed++;
+        return null;
       case 'plugin:event|listen':
       case 'plugin:event|unlisten':
         return null;
@@ -273,6 +291,17 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000) {
       await appActions.openFileInEditor(pReal);
       await waitUntil(() => ed.dirty(pReal) && hasTag(), '5a: borrador real recuperado y sucio');
       ok(root.textContent!.includes('Borrador recuperado'), '5a: aviso de borrador recuperado');
+      // M1: teclear y deshacer sobre un borrador recuperado NO puede darlo por limpio ni borrar el borrador.
+      {
+        const e = editorOf(monaco);
+        e.executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'Q' }]);
+        e.trigger('test', 'undo', null);
+        await wait(20);
+        ok(ed.dirty(pReal) && hasTag(), '5a-M1: sigue sucio tras teclear y deshacer en borrador recuperado');
+        ok(drafts.pendingFiles().some(f => f.path === pReal), '5a-M1: sigue pendiente tras deshacer');
+        ed.persistDrafts();
+        ok(drafts.storedDraft(localStorage, pReal)?.content === 'EDITADO\\ndos\\ntres\\n', '5a-M1: borrador conservado tras deshacer');
+      }
       await appActions.openFileInEditor(OTHER);
       await appActions.openFileInEditor(pReal);
       await waitUntil(() => appState.openFile?.path === pReal, '5a: vuelto tras cambiar');
@@ -285,12 +314,46 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000) {
       await appActions.openFileInEditor(pEol);
       await waitUntil(() => ed.dirty(pEol) && hasTag(), '5b: borrador solo-saltos recuperado y conservado');
       ok(root.textContent!.includes('Borrador recuperado'), '5b: aviso visible para borrador solo-saltos');
+      {
+        const e = editorOf(monaco);
+        e.executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'Q' }]);
+        e.trigger('test', 'undo', null);
+        await wait(20);
+        ok(ed.dirty(pEol) && hasTag(), '5b-M1: sigue sucio tras teclear y deshacer en borrador solo-saltos');
+        ok(drafts.pendingFiles().some(f => f.path === pEol), '5b-M1: sigue pendiente tras deshacer');
+        ed.persistDrafts();
+        ok(drafts.storedDraft(localStorage, pEol)?.content === 'uno\\ndos\\ntres\\n', '5b-M1: borrador solo-saltos conservado tras deshacer');
+      }
       await appActions.openFileInEditor(OTHER);
       await appActions.openFileInEditor(pEol);
       await waitUntil(() => appState.openFile?.path === pEol, '5b: vuelto al borrador solo-saltos');
       ok(ed.dirty(pEol) && ed.content(pEol) === 'uno\\ndos\\ntres\\n', '5b: borrador solo-saltos no se pierde');
       findBtn('Descartar')!.click();
       await waitUntil(() => !ed.dirty(pEol), '5b: descartado explícitamente');
+
+      // M1 (modelo ya existente): repetir borrador solo-saltos sobre un archivo ya abierto antes.
+      const pEolYaAbierto = P + '/borrador-solo-eol-reabierto.txt';
+      state.disk[pEolYaAbierto] = 'uno\\ndos\\r\\ntres\\n';
+      await appActions.openFileInEditor(pEolYaAbierto);
+      await waitUntil(() => appState.openFile?.path === pEolYaAbierto && !ed.dirty(pEolYaAbierto), '5c: abierto limpio');
+      await appActions.openFileInEditor(OTHER);
+      drafts.keepDrafts(localStorage, [
+        { path: pEolYaAbierto, session: null, content: () => 'uno\\ndos\\ntres\\n', disk: () => 'uno\\ndos\\r\\ntres\\n' },
+      ]);
+      await appActions.openFileInEditor(pEolYaAbierto);
+      await waitUntil(() => ed.dirty(pEolYaAbierto) && hasTag(), '5c: borrador recuperado sobre modelo existente');
+      {
+        const e = editorOf(monaco);
+        e.executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'Q' }]);
+        e.trigger('test', 'undo', null);
+        await wait(20);
+        ok(ed.dirty(pEolYaAbierto) && hasTag(), '5c-M1: sigue sucio tras deshacer en modelo reutilizado');
+        ok(drafts.pendingFiles().some(f => f.path === pEolYaAbierto), '5c-M1: sigue pendiente tras deshacer');
+        ed.persistDrafts();
+        ok(drafts.storedDraft(localStorage, pEolYaAbierto)?.content === 'uno\\ndos\\ntres\\n', '5c-M1: borrador conservado');
+      }
+      findBtn('Descartar')!.click();
+      await waitUntil(() => !ed.dirty(pEolYaAbierto), '5c: descartado');
     }
 
     // === 6: Cambio externo en disco (archivo limpio y archivo sucio con conflicto) ===
@@ -321,6 +384,180 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000) {
       findBtn('Descartar')!.click();
       await waitUntil(() => !ed.dirty(pExt), '6b: descartar adopta v3 y queda limpio');
       ok(ed.baseOf(pExt) === 'v3\\nremoto\\r\\nfin\\n', '6b: base actualizada a v3');
+    }
+
+    // === 7 (B1): write_text retenido: deshacer durante guardado, cambiar de archivo y volver, fallo de guardado ===
+    const variantesB1: { id: string; text: string; expectedSaved: string }[] = [
+      { id: 'lf', text: 'a\\nb\\nc\\n', expectedSaved: 'Xa\\nb\\nc\\n' },
+      { id: 'mixto', text: 'a\\nb\\r\\nc\\n', expectedSaved: 'Xa\\nb\\nc\\n' },
+      { id: 'bom', text: '\\uFEFFa\\nb\\r\\nc\\n', expectedSaved: '\\uFEFFXa\\nb\\nc\\n' },
+      { id: 'cr', text: 'a\\rb\\rc', expectedSaved: 'Xa\\r\\nb\\r\\nc' },
+    ];
+
+    // 7a. Guardar y deshacer en vuelo (permaneciendo en el archivo): al terminar, queda sucio, pendiente y con borrador.
+    for (const v of variantesB1) {
+      const p = P + '/b1-undo-' + v.id + '.txt';
+      state.disk[p] = v.text;
+      await appActions.openFileInEditor(p);
+      await waitUntil(() => appState.openFile?.path === p && !ed.dirty(p), '7a abrir ' + v.id);
+      const e = editorOf(monaco);
+      e.executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'X' }]);
+      await waitUntil(() => ed.dirty(p), '7a sucio ' + v.id);
+
+      state.writeMode = 'defer';
+      findBtn('Guardar')!.click();
+      await waitUntil(() => state.writeDeferreds.length === 1, '7a escritura en vuelo ' + v.id);
+
+      // Deshacer mientras write_text sigue pendiente.
+      e.trigger('test', 'undo', null);
+      await wait(20);
+      ok(drafts.pendingFiles().some(f => f.path === p), '7a ' + v.id + ': sigue pendiente mientras la escritura está en vuelo');
+
+      for (const d of state.writeDeferreds) d.resolve();
+      state.writeDeferreds = [];
+      state.writeMode = 'ok';
+      await waitUntil(() => state.disk[p] === v.expectedSaved, '7a escritura completada ' + v.id);
+      await wait(30);
+
+      ok(ed.dirty(p) && hasTag(), '7a ' + v.id + ': sigue sucio tras terminar guardado');
+      ok(ed.content(p) === v.text, '7a ' + v.id + ': editor conserva lo deshecho');
+      ok(drafts.pendingFiles().some(f => f.path === p), '7a ' + v.id + ': pendiente registrado tras terminar guardado');
+      ok(state.unsaved.at(-1) === 1, '7a ' + v.id + ': editor_unsaved es 1');
+      ed.persistDrafts();
+      const stored = drafts.storedDraft(localStorage, p);
+      ok(stored !== null && stored.content === v.text && stored.disk === v.expectedSaved, '7a ' + v.id + ': borrador persistido con la base nueva');
+
+      // Guardar de nuevo escribe lo deshecho y limpia.
+      findBtn('Guardar')!.click();
+      await waitUntil(() => !ed.dirty(p) && state.disk[p] === v.text, '7a ' + v.id + ': segundo guardado escribe lo deshecho');
+      ok(drafts.pendingFiles().length === 0, '7a ' + v.id + ': limpio tras segundo guardado');
+    }
+
+    // 7b. Guardar, deshacer en vuelo, cambiar a otro archivo ANTES de que termine el guardado, dejar que termine y volver.
+    for (const v of variantesB1) {
+      const p = P + '/b1-switch-' + v.id + '.txt';
+      state.disk[p] = v.text;
+      await appActions.openFileInEditor(p);
+      await waitUntil(() => appState.openFile?.path === p && !ed.dirty(p), '7b abrir ' + v.id);
+      const e = editorOf(monaco);
+      e.executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'X' }]);
+      await waitUntil(() => ed.dirty(p), '7b sucio ' + v.id);
+
+      state.writeMode = 'defer';
+      findBtn('Guardar')!.click();
+      await waitUntil(() => state.writeDeferreds.length === 1, '7b escritura en vuelo ' + v.id);
+
+      e.trigger('test', 'undo', null);
+      await appActions.openFileInEditor(OTHER);
+      await waitUntil(() => appState.openFile?.path === OTHER, '7b cambiado a OTHER ' + v.id);
+
+      for (const d of state.writeDeferreds) d.resolve();
+      state.writeDeferreds = [];
+      state.writeMode = 'ok';
+      await waitUntil(() => state.disk[p] === v.expectedSaved, '7b escritura completada en otro archivo ' + v.id);
+      await wait(30);
+
+      ok(drafts.pendingFiles().some(f => f.path === p), '7b ' + v.id + ': sigue pendiente tras terminar en segundo plano');
+      await appActions.openFileInEditor(p);
+      await waitUntil(() => appState.openFile?.path === p, '7b vuelto a ' + v.id);
+      await wait(20);
+      ok(ed.dirty(p) && hasTag(), '7b ' + v.id + ': al volver sigue sucio (no muestra Xa como limpio)');
+      ok(ed.content(p) === v.text, '7b ' + v.id + ': al volver conserva lo deshecho');
+      ok(drafts.pendingFiles().some(f => f.path === p), '7b ' + v.id + ': pendiente presente al volver');
+      ed.persistDrafts();
+      ok(drafts.storedDraft(localStorage, p)?.content === v.text, '7b ' + v.id + ': borrador conservado al volver');
+
+      findBtn('Descartar')!.click();
+      await waitUntil(() => !ed.dirty(p), '7b ' + v.id + ': descartado');
+    }
+
+    // 7c. Guardar, deshacer en vuelo y la escritura FALLA: al terminar, el buffer coincide con el disco y queda limpio.
+    for (const v of variantesB1) {
+      const p = P + '/b1-fail-' + v.id + '.txt';
+      state.disk[p] = v.text;
+      await appActions.openFileInEditor(p);
+      await waitUntil(() => appState.openFile?.path === p && !ed.dirty(p), '7c abrir ' + v.id);
+      const e = editorOf(monaco);
+      e.executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'X' }]);
+      await waitUntil(() => ed.dirty(p), '7c sucio ' + v.id);
+
+      state.writeMode = 'defer';
+      findBtn('Guardar')!.click();
+      await waitUntil(() => state.writeDeferreds.length === 1, '7c escritura en vuelo ' + v.id);
+
+      e.trigger('test', 'undo', null);
+      await wait(20);
+      ok(drafts.pendingFiles().some(f => f.path === p), '7c ' + v.id + ': pendiente mientras falla o completa');
+
+      for (const d of state.writeDeferreds) d.reject(new Error('error de disco simulado'));
+      state.writeDeferreds = [];
+      state.writeMode = 'ok';
+      await waitUntil(() => !ed.dirty(p) && !hasTag(), '7c ' + v.id + ': limpio tras fallar la escritura con buffer igual al disco');
+      ok(state.disk[p] === v.text, '7c ' + v.id + ': disco intacto');
+      ok(drafts.pendingFiles().length === 0, '7c ' + v.id + ': sin pendientes tras fallo');
+      ok(drafts.storedDraft(localStorage, p) === null, '7c ' + v.id + ': sin borrador tras fallo');
+    }
+
+    // 7d. Dos guardados seguidos del mismo archivo + saveAll con undo en vuelo.
+    {
+      const p = P + '/b1-doble-saveall.txt';
+      const orig = 'a\\nb\\r\\nc\\n';
+      state.disk[p] = orig;
+      await appActions.openFileInEditor(p);
+      await waitUntil(() => appState.openFile?.path === p && !ed.dirty(p), '7d abrir');
+      const e = editorOf(monaco);
+      e.executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'X' }]);
+      await waitUntil(() => ed.dirty(p), '7d sucio');
+
+      // Dos guardados seguidos mientras el primero está en vuelo.
+      state.writeMode = 'defer';
+      findBtn('Guardar')!.click();
+      await waitUntil(() => state.writeDeferreds.length === 1, '7d primer guardado en vuelo');
+      e.trigger('test', 'undo', null);
+      findBtn('Guardar')!.click();
+      await waitUntil(() => state.writeDeferreds.length === 2, '7d segundo guardado en vuelo');
+
+      state.writeDeferreds[0].resolve();
+      await waitUntil(() => state.disk[p] === 'Xa\\nb\\nc\\n', '7d primer guardado llega');
+      state.writeDeferreds[1].resolve(); // rechazará por previous !== disco actual
+      state.writeDeferreds = [];
+      state.writeMode = 'ok';
+      await wait(40);
+      ok(ed.dirty(p) && drafts.pendingFiles().some(f => f.path === p), '7d: sigue sucio y pendiente tras dos guardados');
+      ok(ed.content(p) === orig, '7d: conserva lo deshecho');
+
+      // saveAll con undo en vuelo: al terminar write_text, sigue pendiente y con borrador.
+      const pAll = P + '/b1-saveall.txt';
+      state.disk[pAll] = orig;
+      findBtn('Descartar')!.click();
+      await waitUntil(() => !ed.dirty(p), '7d descartar p');
+      await appActions.openFileInEditor(pAll);
+      await waitUntil(() => appState.openFile?.path === pAll && !ed.dirty(pAll), '7d abrir pAll');
+      editorOf(monaco).executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'X' }]);
+      await waitUntil(() => ed.dirty(pAll), '7d pAll sucio');
+
+      const d = defer<void>();
+      const prom = drafts.saveAll(drafts.pendingFiles(), async (path, content, _s, expected) => {
+        const fin = ed.beginSave(path);
+        let okWrite = false;
+        try {
+          await d.promise;
+          state.disk[path] = content;
+          okWrite = true;
+        } finally {
+          fin(okWrite ? content : null);
+        }
+      });
+      await wait(20);
+      editorOf(monaco).trigger('test', 'undo', null);
+      await wait(20);
+      ok(drafts.pendingFiles().some(f => f.path === pAll), '7d saveAll: pendiente durante escritura');
+      d.resolve();
+      await prom;
+      ok(ed.dirty(pAll) && drafts.pendingFiles().some(f => f.path === pAll), '7d saveAll: sigue pendiente al terminar');
+      ok(ed.content(pAll) === orig && state.disk[pAll] === 'Xa\\nb\\nc\\n', '7d saveAll: editor conserva lo deshecho sobre disco nuevo');
+      ed.persistDrafts();
+      ok(drafts.storedDraft(localStorage, pAll)?.content === orig, '7d saveAll: borrador persistido');
     }
 
     resultEl.textContent = 'PASS';
@@ -384,9 +621,10 @@ test('Archivos (#357): saltos mezclados, CR suelto y BOM no marcan «sin guardar
     const addr = server.httpServer?.address();
     assert.ok(addr && typeof addr === 'object');
     const origin = `http://127.0.0.1:${addr.port}`;
-    const browser = await launch({ origins: [origin] });
+    let browser: Awaited<ReturnType<typeof launch>> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      browser = await launch({ origins: [origin] });
       await browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + VIRTUAL_HTML } });
       const outcome = await Promise.race([
         reportDone,
@@ -398,7 +636,7 @@ test('Archivos (#357): saltos mezclados, CR suelto y BOM no marcan «sin guardar
       assert.equal(outcome, 'PASS', outcome);
     } finally {
       clearTimeout(timer);
-      await browser.close();
+      await browser?.close();
       await server.close();
     }
   });
