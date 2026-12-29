@@ -88,10 +88,12 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
       <div class="set-row">
         <div><b>Copias de seguridad</b><span>Se comprueba la integridad de cada copia al crearla</span></div>
         <span class="grow" />
-        <button class="btn quiet" disabled={busy()} onClick={() => void importar()}>Importar…</button>
-        <Show when={!props.recuperacion}>
-          <button class="btn solid" disabled={busy()} onClick={() => void crear()}>Crear copia</button>
-        </Show>
+        <div class="row">
+          <button class="btn quiet" disabled={busy()} onClick={() => void importar()}>Importar…</button>
+          <Show when={!props.recuperacion}>
+            <button class="btn solid" disabled={busy()} onClick={() => void crear()}>Crear copia</button>
+          </Show>
+        </div>
       </div>
       <Show when={error()}><p class="card-err" role="alert">No se pudieron leer los datos de recuperación: {error()} <button class="btn quiet" onClick={() => void cargar()}>Reintentar</button></p></Show>
       <Show when={copias()} fallback={<Show when={!error()}><p class="quiet" role="status">Leyendo copias…</p></Show>}>
