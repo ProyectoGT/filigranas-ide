@@ -10,7 +10,16 @@
   "lifecycle.json": "cc0f8ad9435482c2a187bba6960d855fce01d6439b24b9e8788a6ec48ef50112",
   "lifecycle.py": "310988b36d8322d684d07eef30ba4f83f06953f63f679333b7b3e86661917ec2",
   "probe.py": "053010f067e23fddaf5db6e844811948b1faf6a2120150a4161e1f9e4046e379",
-  "source-state.json": "e991cded08cb960716ba1ab820073dcc0f5d13dfdd58a06346853876e9bcb864",
+  "source-state.json": "f53454d3b5d2c6bc77a7d8c1d8b30f1ff161b6a67c818afaef9e29c5eea999b5",
   "structured.json": "9a00df4472b6fa53fe9f24886cd75e2c1087dbde6de93c4c9283c317490fdaf4",
-  "verify.py": "5233427902587036cff4b9513373c8a69790df0dffabfb4cfadce3ca73b099f2"
+  "verify.py": "5233427902587036cff4b9513373c8a69790df0dffabfb4cfadce3ca73b099f2",
+  "notas": [
+    {
+      "archivo": "docs/antigravity-f0/source-state.json",
+      "huella_anterior": "e991cded08cb960716ba1ab820073dcc0f5d13dfdd58a06346853876e9bcb864",
+      "huella_nueva": "f53454d3b5d2c6bc77a7d8c1d8b30f1ff161b6a67c818afaef9e29c5eea999b5",
+      "fecha": "2026-12-29",
+      "motivo": "anonimización de rutas, sin cambio de contenido técnico"
+    }
+  ]
 }

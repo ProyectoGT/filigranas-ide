@@ -12,7 +12,7 @@
     },
     {
       "path": "docs/consolidacion/sesiones/NEON_PROBE.md",
-      "sha256": "564df263e44f62d1d264a31ad666a99bf2b72a13e95d7fc33146b37016bc6187"
+      "sha256": "a2a0c9d9bb893b414ceee799e94d9b2ede1cb24f1bac1b4137fabc3040c84776"
     }
   ],
   "unitTests": {
@@ -28,5 +28,14 @@
   },
   "hostProbe": "host-probe.json",
   "scope": "CLI detection, no real integration certified",
-  "windowsCapture": "unavailable; no process or file creation"
+  "windowsCapture": "unavailable; no process or file creation",
+  "notas": [
+    {
+      "archivo": "docs/consolidacion/sesiones/NEON_PROBE.md",
+      "huella_anterior": "564df263e44f62d1d264a31ad666a99bf2b72a13e95d7fc33146b37016bc6187",
+      "huella_nueva": "a2a0c9d9bb893b414ceee799e94d9b2ede1cb24f1bac1b4137fabc3040c84776",
+      "fecha": "2026-12-29",
+      "motivo": "anonimización de rutas, sin cambio de contenido técnico"
+    }
+  ]
 }
