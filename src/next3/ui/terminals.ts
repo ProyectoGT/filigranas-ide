@@ -95,7 +95,19 @@ function create(ctx: Ctx): T {
   };
 
   void (async () => {
-    const [{ Terminal }, { FitAddon }] = await Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')]);
+    const coreP = Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')]);
+    const imageP = import('@xterm/addon-image').catch(() => null);
+    const webglP = import('@xterm/addon-webgl').catch(() => null);
+    const unicodeP = import('@xterm/addon-unicode11').catch(() => null);
+    const searchP = import('@xterm/addon-search').catch(() => null);
+
+    const [[{ Terminal }, { FitAddon }], imageMod, webglMod, unicodeMod, searchMod] = await Promise.all([
+      coreP,
+      imageP,
+      webglP,
+      unicodeP,
+      searchP,
+    ]);
     if (disposed) return;
 
     const term = new Terminal({
@@ -116,46 +128,49 @@ function create(ctx: Ctx): T {
     // --- Imágenes inline: Sixel (DCS) e iTerm (OSC 1337), con límites seguros.
     // Anuncia DA1 con «;4;» y responde XTSMGRAPHICS sólo con sixelSupport activo.
     try {
-      const { ImageAddon } = await import('@xterm/addon-image');
-      const image = new ImageAddon({
-        enableSizeReports: true,
-        sixelSupport: true,
-        sixelScrolling: true,
-        sixelPaletteLimit: 256,
-        sixelSizeLimit: 10_000_000,
-        iipSupport: true,
-        iipSizeLimit: 10_000_000,
-        pixelLimit: 4_194_304,
-        storageLimit: 64,
-        showPlaceholder: true,
-      });
-      term.loadAddon(image);
-      meta.sixel = true;
-      addCleanup(() => { try { image.dispose(); } catch { /* tolerante */ } });
+      if (imageMod) {
+        const image = new imageMod.ImageAddon({
+          enableSizeReports: true,
+          sixelSupport: true,
+          sixelScrolling: true,
+          sixelPaletteLimit: 256,
+          sixelSizeLimit: 10_000_000,
+          iipSupport: true,
+          iipSizeLimit: 10_000_000,
+          pixelLimit: 4_194_304,
+          storageLimit: 64,
+          showPlaceholder: true,
+        });
+        term.loadAddon(image);
+        meta.sixel = true;
+        addCleanup(() => { try { image.dispose(); } catch { /* tolerante */ } });
+      }
     } catch { meta.sixel = false; }
 
     // --- GPU: WebGL sólo si el entorno lo da; la pérdida de contexto devuelve
     // el renderer DOM de xterm sin perder buffer ni bytes del PTY.
     try {
-      const { WebglAddon } = await import('@xterm/addon-webgl');
-      const webgl = new WebglAddon();
-      webgl.onContextLoss(() => {
-        try { webgl.dispose(); } catch { /* ya suelto */ }
-        meta.renderer = 'dom';
-        meta.webglContextLost = true;
-      });
-      term.loadAddon(webgl);
-      meta.renderer = 'webgl';
-      addCleanup(() => { try { webgl.dispose(); } catch { /* ya suelto */ } });
+      if (webglMod) {
+        const webgl = new webglMod.WebglAddon();
+        webgl.onContextLoss(() => {
+          try { webgl.dispose(); } catch { /* ya suelto */ }
+          meta.renderer = 'dom';
+          meta.webglContextLost = true;
+        });
+        term.loadAddon(webgl);
+        meta.renderer = 'webgl';
+        addCleanup(() => { try { webgl.dispose(); } catch { /* ya suelto */ } });
+      }
     } catch { meta.renderer = 'dom'; }
 
     // --- Unicode 11: emoji con ancho 2 (👍) y familia ZWJ agrupada.
     try {
-      const { Unicode11Addon } = await import('@xterm/addon-unicode11');
-      term.loadAddon(new Unicode11Addon());
-      if (term.unicode) {
-        term.unicode.activeVersion = '11';
-        meta.unicode = '11';
+      if (unicodeMod) {
+        term.loadAddon(new unicodeMod.Unicode11Addon());
+        if (term.unicode) {
+          term.unicode.activeVersion = '11';
+          meta.unicode = '11';
+        }
       }
     } catch { meta.unicode = null; }
 
@@ -171,9 +186,10 @@ function create(ctx: Ctx): T {
     // --- Búsqueda: controles seguros expuestos por __filTerm.search(...).
     let searchImpl: SearchAddon | null = null;
     try {
-      const mod = await import('@xterm/addon-search');
-      searchImpl = new mod.SearchAddon();
-      term.loadAddon(searchImpl);
+      if (searchMod) {
+        searchImpl = new searchMod.SearchAddon();
+        term.loadAddon(searchImpl);
+      }
     } catch { searchImpl = null; }
 
     const doFit = () => {
@@ -204,21 +220,32 @@ function create(ctx: Ctx): T {
     const rafId = requestAnimationFrame(doFit);
     if (typeof cancelAnimationFrame === 'function') addCleanup(() => cancelAnimationFrame(rafId));
 
+    const handlePtyEvent = (ev: PtyEvent) => {
+      if (disposed) return;
+      if (ev.kind === 'data') {
+        // El flujo pasa por el envoltorio Kitty: lo ajeno llega tal cual.
+        const rest = kitty.feed(ev.data);
+        if (rest) term.write(rest);
+      } else if (ev.kind === 'exit') {
+        ptyId = null;
+        const code = (ev as { code?: unknown }).code;
+        const suffix = typeof code === 'number' && Number.isFinite(code) ? ` (código ${code})` : '';
+        term.writeln(`\r\n[Proceso terminado${suffix}]`);
+      }
+    };
+    let channelReady = false;
+    const pendingEvents: PtyEvent[] = [];
+
     if (ctx.project) {
       try {
         const ch = new Channel<PtyEvent>();
         ch.onmessage = (ev) => {
           if (disposed) return;
-          if (ev.kind === 'data') {
-            // El flujo pasa por el envoltorio Kitty: lo ajeno llega tal cual.
-            const rest = kitty.feed(ev.data);
-            if (rest) term.write(rest);
-          } else if (ev.kind === 'exit') {
-            ptyId = null;
-            const code = (ev as { code?: unknown }).code;
-            const suffix = typeof code === 'number' && Number.isFinite(code) ? ` (código ${code})` : '';
-            term.writeln(`\r\n[Proceso terminado${suffix}]`);
+          if (!channelReady) {
+            pendingEvents.push(ev);
+            return;
           }
+          handlePtyEvent(ev);
         };
         const opened = await pty.open(
           ctx.project,
@@ -247,6 +274,13 @@ function create(ctx: Ctx): T {
       swallow(pty.write(ptyId, d));
     });
     addCleanup(() => sub.dispose());
+
+    // Drena los eventos del canal que llegaron mientras pty.open resolvía,
+    // ya con ptyId y term.onData listos para no perder respuestas (CPR, DA1, Kitty).
+    channelReady = true;
+    while (pendingEvents.length > 0 && !disposed) {
+      handlePtyEvent(pendingEvents.shift()!);
+    }
 
     // Se registra al final: searchImpl sólo se delega cuando ya existe.
     searchControls.findNext = (q, o) => (searchImpl ? searchImpl.findNext(q, o) : false);

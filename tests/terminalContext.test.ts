@@ -63,9 +63,10 @@ const stub = new Map<string, string>([
     unicode={activeVersion:''};
     buffer={active:{cursorX:0,cursorY:0,type:'normal'}};
     constructor(opts){this.options={...(opts||{})};globalThis.fixture.terms.push(this);}
-    loadAddon(){}open(){}write(d){globalThis.fixture.termWrites.push(d);}
+    loadAddon(){}open(){}write(d){globalThis.fixture.termWrites.push(d);if(String(d).includes('\\x1b[6n')){for(const cb of this._onDataCbs)cb('\\x1b[1;3R');}}
+    _onDataCbs=[];
     writeln(line){globalThis.fixture.writelns.push(String(line));}
-    onData(cb){globalThis.fixture.inputs.push(cb);return{dispose(){globalThis.fixture.subDisposes++;}};}
+    onData(cb){this._onDataCbs.push(cb);globalThis.fixture.inputs.push(cb);return{dispose(){globalThis.fixture.subDisposes++;}};}
     dispose(){globalThis.fixture.termDisposes++;}
   }`],
 ]);
@@ -474,4 +475,52 @@ test('limpieza: dispose suelta WebGL, ImageAddon y el estado desaparece sin fuga
   assert.equal(T.search('/p/CLEAN', '', 'c1'), null, 'los controles de búsqueda desaparecen');
   assert.ok(f.webglDisposes > webglBefore, 'WebGL se suelta al desechar');
   assert.ok(f.imageDisposes > imageBefore, 'ImageAddon se suelta al desechar');
+});
+
+test('carrera pty.open: los eventos del canal que llegan antes de resolver no pierden CPR ni Kitty y respetan exit temprano', async () => {
+  let resolveOpen!: (id: number) => void;
+  f.nextOpenPromise = new Promise<number>((r) => { resolveOpen = r; });
+  f.writes.length = 0;
+  f.termWrites.length = 0;
+  f.channels.length = 0;
+  f.closes.length = 0;
+  f.writelns.length = 0;
+
+  T.host('/p/EARLY', '', 'e1');
+  await tick();
+  const ch = f.channels[f.channels.length - 1];
+  assert.ok(ch && typeof ch.onmessage === 'function');
+
+  // El PTY emite una consulta CPR y una consulta Kitty mientras pty.open sigue pendiente.
+  ch.onmessage({ kind: 'data', data: '👍\x1b[6n' });
+  ch.onmessage({ kind: 'data', data: KQ });
+  assert.deepEqual(f.writes, [], 'no debe escribir antes de tener ptyId');
+
+  resolveOpen(501);
+  await tick();
+  assert.deepEqual(
+    f.writes.filter((w: any) => w.id === 501).map((w: any) => w.data),
+    ['\x1b[1;3R', OK31],
+    'CPR y Kitty recibidos durante pty.open deben responderse al quedar listo el canal',
+  );
+  T.retain('/p/EARLY', '', []);
+  await tick();
+
+  // Exit temprano durante pty.open: ptyId no debe quedar activo tras resolver.
+  let resolveExitOpen!: (id: number) => void;
+  f.nextOpenPromise = new Promise<number>((r) => { resolveExitOpen = r; });
+  f.writes.length = 0;
+  f.closes.length = 0;
+  T.host('/p/EARLY_EXIT', '', 'e2');
+  await tick();
+  const ch2 = f.channels[f.channels.length - 1];
+  ch2.onmessage({ kind: 'exit', code: 7 });
+  resolveExitOpen(502);
+  await tick();
+  const onData2 = f.inputs[f.inputs.length - 1];
+  onData2('echo muerto');
+  assert.deepEqual(f.writes, [], 'exit temprano debe bloquear escrituras aunque pty.open resuelva después');
+  T.retain('/p/EARLY_EXIT', '', []);
+  await tick();
+  assert.deepEqual(f.closes, [], 'retain tras exit temprano no debe llamar pty.close');
 });
