@@ -38,6 +38,7 @@ const state = {
     }),
   } as Record<string, string>,
   freezeDiskA: false,
+  canvasReadsA: [] as string[],
 };
 
 let cbId = 0;
@@ -50,8 +51,11 @@ let cbId = 0;
         return [];
       case 'brain_search':
         return [...(state.entriesByProject[args.project] ?? [])];
-      case 'brain_canvas_get':
-        return state.canvasByProject[args.project] ?? null;
+      case 'brain_canvas_get': {
+        const raw = state.canvasByProject[args.project] ?? null;
+        if (args.project === 'A' && raw) state.canvasReadsA.push(raw);
+        return raw;
+      }
       case 'brain_canvas_save':
         if (!(state.freezeDiskA && args.project === 'A')) state.canvasByProject[args.project] = args.layout;
         return null;
@@ -188,14 +192,27 @@ const sendReport = async (outcome: string) => {
     await waitUntil(() => !!root.querySelector('.cv-card[data-id="c701"]'), 'la tarjeta confirmada c701 aparece en DOM');
     assert(!app.w.canvas.A.cards.some(c => c.id === 'c-tmp'), 'c-tmp ya no está en el store');
 
-    // Regreso A -> B -> A con snapshot stale en disco: provisionalesObsoletas impide que reaparezca c-tmp.
-    state.freezeDiskA = false;
+    // Regreso A -> B -> A con snapshot stale REAL en disco: mantenemos freezeDiskA activo
+    // durante la salida a B y el retorno a A para que brain_canvas_get('A') devuelva c-tmp,
+    // y verificamos que provisionalesObsoletas la retira tras rehidratar el lienzo.
+    const readsBeforeReturn = state.canvasReadsA.length;
     await appActions.selectProject('B');
     await waitUntil(() => app.projectId() === 'B', 'en proyecto B');
     await appActions.selectProject('A');
-    await waitUntil(() => app.projectId() === 'A' && !!root.querySelector('.cv-card[data-id="c701"]'), 'de vuelta en A con c701');
+    await waitUntil(
+      () => app.projectId() === 'A' && state.canvasReadsA.length > readsBeforeReturn && app.w.sync?.lienzo === 'ok',
+      'rehidratación del lienzo de A completada desde disco',
+    );
+    const snapshotLeido = JSON.parse(state.canvasReadsA[state.canvasReadsA.length - 1]);
+    assert(
+      snapshotLeido.cards.some((c: any) => c.id === 'c-tmp'),
+      'el snapshot leído al volver a A debe contener la provisional antigua c-tmp',
+    );
+    await waitUntil(() => !!root.querySelector('.cv-card[data-id="c701"]'), 'de vuelta en A con c701');
     await wait(80);
+    state.freezeDiskA = false;
     assert(!root.querySelector('.cv-card[data-id="c-tmp"]'), 'c-tmp no reaparece al volver a A');
+    assert(!app.w.canvas.A.cards.some(c => c.id === 'c-tmp'), 'c-tmp no queda en el store tras rehidratar el snapshot antiguo');
     const matches = app.w.canvas.A.cards.filter(c => {
       const n = app.w.notes.find(x => x.id === c.noteId);
       return (n?.title ?? c.title) === 'Provisional FE-12';
