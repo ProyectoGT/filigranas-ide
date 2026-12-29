@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { test } from 'node:test';
 import { isProposalCard } from '../src/brainCanvasModel.ts';
-import { conOmitted, esTarjetaRecuerdo, parDeLienzo, paresConfirmadosDe, parseOmitted, quitarTarjeta, recolocarNota } from '../src/next3/data/pure.ts';
+import { conOmitted, esTarjetaRecuerdo, omittedFaltantes, parDeLienzo, paresConfirmadosDe, parseOmitted, quitarTarjeta, recolocarNota, recuerdoId } from '../src/next3/data/pure.ts';
 
 test('parseOmitted y conOmitted: lectura tolerante, sin duplicados y ausencia cuando está vacío', () => {
   assert.deepEqual(parseOmitted(undefined), []);
@@ -17,6 +17,18 @@ test('parseOmitted y conOmitted: lectura tolerante, sin duplicados y ausencia cu
 
   const con = conOmitted({ cards: [], edges: [], groups: [] }, ['10', '10', '20']);
   assert.deepEqual(con.omitted, ['10', '20']);
+
+  assert.equal(recuerdoId('0'), 0);
+  assert.equal(recuerdoId('42'), 42);
+  assert.equal(recuerdoId(''), null);
+  assert.equal(recuerdoId('01'), null);
+  assert.equal(recuerdoId('-1'), null);
+  assert.equal(recuerdoId('inf-1'), null);
+  assert.equal(recuerdoId('9007199254740992'), null);
+  assert.deepEqual(
+    omittedFaltantes(['1', '1', '2', 'inf-3', 'basura', '4'], new Set(['2'])),
+    ['1', '4'],
+  );
 });
 
 test('quitarTarjeta, parDeLienzo y recolocarNota: duplicados, notas propias c<timestamp>, relaciones enBrain y reañadido', () => {
