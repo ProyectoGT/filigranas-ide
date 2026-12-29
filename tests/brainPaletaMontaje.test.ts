@@ -28,6 +28,9 @@ const state = {
   entryCalls: [] as { project: string; id: number }[],
   entryFailIds: new Set<number>(),
   entryDeferred: null as Deferred<void> | null,
+  entriesByIdsCalls: [] as { project: string; ids: number[] }[],
+  entriesByIdsFails: false,
+  entriesByIdsDeferred: null as Deferred<void> | null,
   entriesByProject: {
     A: entriesA,
     B: [{ id: 200, version: 1, title: 'Recuerdo B', body: 'Cuerpo B', kind: 'decision', updated: 200 }],
@@ -57,7 +60,9 @@ let cbId = 0;
         return [];
       case 'brain_search':
         // Mismo tope que src-tauri/src/brain.rs (SEARCH_LIMIT = 60).
-        return [...(state.entriesByProject[args.project] ?? [])].slice(-60).reverse();
+        return [...(state.entriesByProject[args.project] ?? [])]
+          .sort((a, b) => b.updated - a.updated || b.id - a.id)
+          .slice(0, 60);
       case 'brain_entry': {
         state.entryCalls.push({ project: args.project, id: args.id });
         if (state.entryDeferred) await state.entryDeferred.promise;
@@ -65,6 +70,16 @@ let cbId = 0;
         const found = (state.entriesByProject[args.project] ?? []).find(e => e.id === args.id);
         if (!found) throw new Error('el recuerdo ya no está disponible en este proyecto');
         return { ...found };
+      }
+      case 'brain_entries_by_ids': {
+        const ids: number[] = Array.isArray(args.ids) ? args.ids : [];
+        state.entriesByIdsCalls.push({ project: args.project, ids: [...ids] });
+        if (state.entriesByIdsDeferred) await state.entriesByIdsDeferred.promise;
+        if (state.entriesByIdsFails) throw new Error('fallo de lectura en lote');
+        const wanted = new Set(ids);
+        return (state.entriesByProject[args.project] ?? [])
+          .filter(e => wanted.has(e.id))
+          .map(e => ({ ...e }));
       }
       case 'brain_canvas_get':
         return state.canvasByProject[args.project] ?? null;
@@ -150,9 +165,10 @@ const sendReport = async (outcome: string) => {
     await waitUntil(() => app.lienzoListo(), 'lienzo A listo');
     reportPhase('boot_done');
 
-    // Al abrir la app con 65 recuerdos solo se cargan 60 y no se invoca brain_entry.
+    // Al abrir la app con 65 recuerdos solo se cargan 60 y no se invoca brain_entry ni brain_entries_by_ids.
     assert(app.w.notes.length === 60, 'solo 60 recuerdos cargados al abrir');
     assert(state.entryCalls.length === 0, '0 llamadas brain_entry al abrir la app');
+    assert(state.entriesByIdsCalls.length === 0, '0 llamadas brain_entries_by_ids al abrir sin tarjetas faltantes');
 
     const root = document.getElementById('root')!;
     render(() => (
@@ -164,21 +180,31 @@ const sendReport = async (outcome: string) => {
     await waitUntil(() => !!root.querySelector('.cv-card[data-id="c65"]'), 'Brain montado');
     reportPhase('mounted');
 
-    // 1. Abrir paleta: consulta solo los 3 ids faltantes de omitted (1, 2 y el borrado 999), sin error por 999.
-    const toastsAntes = app.toasts.length;
+    // Bloqueante 3: fallo de lectura al abrir la paleta avisa y ofrece reintentar; al reintentar carga el recuerdo.
+    state.entriesByIdsFails = true;
+    const toastsAntesB3 = app.toasts.length;
     app.setPalette(true);
-    await waitUntil(() => !!root.querySelector('#palette-q'), 'paleta abierta');
-    await waitUntil(() => state.entryCalls.length === 3, 'consulta los 3 ids faltantes de omitted');
+    await waitUntil(() => !!root.querySelector('#palette-q'), 'paleta abierta con fallo inicial');
+    await waitUntil(() => app.toasts.length > toastsAntesB3, 'aviso visible cuando falla la lectura inicial de omitted');
+    const falloToast = app.toasts[app.toasts.length - 1];
+    assert(falloToast.tone === 'bad', 'toast de error en fallo de apertura');
+    assert(falloToast.action?.label === 'Reintentar', 'toast ofrece acción Reintentar');
+
+    // Reintentar con la paleta abierta tras desaparecer el fallo: 1 llamada por lote, sin error por 999 borrado.
+    state.entriesByIdsFails = false;
+    const toastsAntesRetry = app.toasts.length;
+    falloToast.action!.run();
+    await waitUntil(() => state.entriesByIdsCalls.length === 2, 'reintento consulta por lote');
     const input = root.querySelector('#palette-q') as HTMLInputElement;
 
-    // 2. Teclear varias pulsaciones: 0 llamadas nuevas a brain_entry.
-    const callsTrasAbrir = state.entryCalls.length;
+    // 2. Teclear varias pulsaciones: 0 llamadas nuevas al núcleo.
+    const callsTrasAbrir = state.entriesByIdsCalls.length;
     for (const texto of ['f', 'fu', 'fun', 'fund', 'fundacional']) {
       input.value = texto;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       await wait(10);
     }
-    assert(state.entryCalls.length === callsTrasAbrir, 'teclear en la paleta no dispara consultas al núcleo');
+    assert(state.entriesByIdsCalls.length === callsTrasAbrir, 'teclear en la paleta no dispara consultas al núcleo');
     await waitUntil(
       () => [...root.querySelectorAll('.palette-list li')].some(li => li.textContent?.includes('Decisión fundacional antigua')),
       'recuerdo antiguo en omitted aparece en la paleta',
@@ -187,16 +213,28 @@ const sendReport = async (outcome: string) => {
       ![...root.querySelectorAll('.palette-list li')].some(li => li.textContent?.includes('999')),
       'recuerdo borrado no se ofrece en la paleta',
     );
-    assert(app.toasts.length === toastsAntes, 'id borrado en omitted no provoca aviso de error');
+    assert(app.toasts.length === toastsAntesRetry, 'id borrado en omitted no provoca aviso de error');
 
-    // 3. Elegirlo en la paleta: lo coloca en Brain con su título y lo saca de omitted.
+    // 3. Elegirlo en la paleta: lo coloca en Brain con su título y cuerpo y lo saca de omitted.
     const item = [...root.querySelectorAll('.palette-list li')].find(li => li.textContent?.includes('Decisión fundacional antigua')) as HTMLLIElement;
     item.click();
     await waitUntil(() => !!root.querySelector('.cv-card[data-id="c1"]'), 'tarjeta c1 colocada en el DOM de Brain');
-    const card1Title = root.querySelector('.cv-card[data-id="c1"] h4')?.textContent?.trim();
-    assert(card1Title === 'Decisión fundacional antigua', 'título real en la tarjeta recolocada: ' + card1Title);
+    assert(root.querySelector('.cv-card[data-id="c1"] h4')?.textContent?.trim() === 'Decisión fundacional antigua', 'título real en c1');
+    assert(root.querySelector('.cv-card[data-id="c1"] p')?.textContent?.trim() === 'Cuerpo del recuerdo 1', 'cuerpo real en c1');
     assert(!(app.w.canvas.A.omitted ?? []).includes('1'), '1 salió de omitted tras colocarse');
     assert((app.w.canvas.A.omitted ?? []).includes('2'), '2 sigue en omitted');
+
+    // Bloqueante 5: esperar al guardado, salir a B y volver a A -> c1 conserva título, cuerpo y aparece en la paleta.
+    await app.lienzoGuardia.guardar();
+    await appActions.selectProject('B');
+    await waitUntil(() => app.projectId() === 'B' && app.lienzoListo(), 'cambio a proyecto B');
+    await appActions.selectProject('A');
+    await waitUntil(() => app.projectId() === 'A' && app.lienzoListo(), 'regreso a proyecto A');
+    await waitUntil(
+      () => root.querySelector('.cv-card[data-id="c1"] h4')?.textContent?.trim() === 'Decisión fundacional antigua',
+      'c1 conserva título real en DOM tras A -> B -> A',
+    );
+    assert(root.querySelector('.cv-card[data-id="c1"] p')?.textContent?.trim() === 'Cuerpo del recuerdo 1', 'c1 conserva cuerpo real tras A -> B -> A');
 
     // 4. Si falla al cargar al pulsar en la paleta: avisa y sigue en omitted sin crear tarjeta.
     app.setPalette(true);
@@ -218,13 +256,13 @@ const sendReport = async (outcome: string) => {
     state.entryFailIds.delete(2);
 
     // 5. Cambiar de proyecto mientras la paleta carga omitted: no mezcla resultados de A en B.
-    state.entryDeferred = defer<void>();
+    state.entriesByIdsDeferred = defer<void>();
     app.setPalette(true);
     await waitUntil(() => !!root.querySelector('#palette-q'), 'paleta abierta para cambio de proyecto');
     await appActions.selectProject('B');
     await waitUntil(() => app.projectId() === 'B', 'proyecto activo B');
-    state.entryDeferred.resolve();
-    state.entryDeferred = null;
+    state.entriesByIdsDeferred.resolve();
+    state.entriesByIdsDeferred = null;
     await wait(60);
     const inputB = root.querySelector('#palette-q') as HTMLInputElement;
     inputB.value = 'Segundo recuerdo';
