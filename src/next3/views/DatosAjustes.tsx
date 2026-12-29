@@ -137,10 +137,12 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
           <Show when={total() !== null}><span>{tamano(total())} en copias</span></Show>
         </div>
         <span class="grow" />
-        <button class="btn quiet" disabled={busy()} onClick={() => void importar()}>Importar…</button>
-        <Show when={!props.recuperacion}>
-          <button class="btn solid" disabled={busy()} onClick={() => void crear()}>Crear copia</button>
-        </Show>
+        <div class="row">
+          <button class="btn quiet" disabled={busy()} onClick={() => void importar()}>Importar…</button>
+          <Show when={!props.recuperacion}>
+            <button class="btn solid" disabled={busy()} onClick={() => void crear()}>Crear copia</button>
+          </Show>
+        </div>
       </div>
       <Show when={nota()}>{n => <p class={n().ok ? 'card-ok' : 'card-err'} role={n().ok ? 'status' : 'alert'}>{n().text}</p>}</Show>
       <Show when={error()}><p class="card-err" role="alert">No se pudieron leer los datos de recuperación: {error()} <button class="btn quiet" onClick={() => void cargar()}>Reintentar</button></p></Show>

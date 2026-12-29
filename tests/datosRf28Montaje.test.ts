@@ -3,6 +3,8 @@ import { test } from 'node:test';
 import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './brainUiMontaje.harness.ts';
 
 const entrada = `
+import '/src/next3/styles.css';
+import '/src/next3/patches/after.css';
 import { render } from 'solid-js/web';
 import { DatosAjustes } from '/src/next3/views/DatosAjustes';
 
@@ -22,6 +24,7 @@ window.__TAURI_INTERNALS__ = {
 };
 
 const raiz = document.getElementById('root');
+raiz.className = 'set-body';
 const montar = () => render(() => <DatosAjustes />, raiz);
 const assert = (condicion, mensaje) => { if (!condicion) throw new Error(mensaje); };
 const esperar = async (condicion) => {
@@ -56,6 +59,18 @@ assert(programadas === 0, 'una pulsación tras volver no programa nada');
 restaurar().click();
 await esperar(() => raiz.querySelector('[data-restore-pending]'));
 assert(programadas === 1, 'dos pulsaciones vigentes programan la restauración');
+const filaCabecera = raiz.querySelector('[data-datos] > .set-row');
+const botonesCabecera = [...filaCabecera.querySelectorAll('button')];
+const btnImportar = botonesCabecera.find(b => b.textContent.includes('Importar'));
+const btnCrear = botonesCabecera.find(b => b.textContent.includes('Crear copia'));
+assert(btnImportar && btnCrear, 'existen los botones Importar y Crear copia');
+const rFila = filaCabecera.getBoundingClientRect();
+const rImp = btnImportar.getBoundingClientRect();
+const rCrear = btnCrear.getBoundingClientRect();
+assert(Math.abs(rCrear.top - rImp.top) <= 2, 'Crear copia queda en la misma línea que Importar');
+assert(rCrear.left >= rImp.right, 'Crear copia queda a la derecha de Importar');
+assert(rCrear.width < rFila.width * 0.35, 'Crear copia mantiene su ancho natural (' + Math.round(rCrear.width) + 'px en ' + Math.round(rFila.width) + 'px)');
+assert(Math.abs(rCrear.right - rFila.right) <= 2, 'Crear copia queda alineado al borde derecho de la fila');
 await window.__brainReport('PASS');
 `;
 
