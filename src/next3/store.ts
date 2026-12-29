@@ -3,7 +3,7 @@ import { batch, createEffect, createMemo, createRoot, createSignal } from 'solid
 import { createStore, produce, reconcile } from 'solid-js/store';
 import type { FiligranasBackend, World } from './data/backend';
 import { crearLienzo } from './data/lienzo.ts';
-import { conAceptada, sinNota } from './data/pure.ts';
+import { conAceptada, conOmitted, parseOmitted, recolocarNota, sinNota } from './data/pure.ts';
 import type { Message, Note, Part, Session, ThemeId, Toast, ToolId } from './types';
 
 const pref = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem('fn3.' + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -108,8 +108,13 @@ export function createApp(api: FiligranasBackend) {
         const pendiente = enPantalla ? undefined : lienzo.sinGuardar(pid);
         const prev = enPantalla ? actual : pendiente ?? (fresco ? undefined : actual);
         const have = new Set(prev?.cards.map(c => c.noteId ?? c.id));
-        const nuevas = prev ? world.canvas[pid].cards.filter(c => !have.has(c.noteId ?? c.id) && !resueltas.get(pid)?.has(c.noteId ?? '')) : [];
-        if (prev) world.canvas[pid] = { ...prev, cards: [...prev.cards, ...nuevas] };
+        const omitted = parseOmitted(prev?.omitted);
+        const omittedSet = new Set(omitted);
+        const liveNotes = new Set((world.notes ?? []).filter(n => n.projectId === pid).map(n => n.id));
+        const nuevas = prev
+          ? world.canvas[pid].cards.filter(c => !!c.noteId && liveNotes.has(c.noteId) && !have.has(c.noteId) && !omittedSet.has(c.noteId) && !resueltas.get(pid)?.has(c.noteId))
+          : [];
+        if (prev) world.canvas[pid] = conOmitted({ ...prev, cards: [...prev.cards, ...nuevas] }, omitted);
         const leidas = prev ? undefined : api.canvasLeido?.(pid);
         if (!enPantalla || nuevas.length) cargas.push(() => lienzo.cargado(pid, w.canvas[pid], !!(enPantalla || pendiente || leidas), leidas));
       }
@@ -166,13 +171,17 @@ export function createApp(api: FiligranasBackend) {
           if (visible && e.desenlace === 'rechazada') return;
           if (e.desenlace !== 'rechazada') resueltas.set(e.projectId, (resueltas.get(e.projectId) ?? new Map()).set(e.noteId, e.desenlace === 'aceptada' ? e.entrada : null));
           const cambio = (cv: World['canvas'][string]) => (e.desenlace === 'aceptada' ? conAceptada(cv, e.noteId, e.entrada) : sinNota(cv, e.noteId, par => lienzo.enBrain(e.projectId, par)));
+          const aplicarCambio = (cv: World['canvas'][string]) => {
+            const next = cambio(cv);
+            return next.omitted?.length ? next : { ...next, omitted: undefined };
+          };
           batch(() => {
             lienzo.corregir(e.projectId, cambio);
             if (!visible) return;
             // Al volver y aún sin leer el disco, lo corregido manda: se muestra ya, como cualquier cambio pendiente.
             const pendiente = e.desenlace === 'aceptada' && !lienzo.leido(e.projectId) ? lienzo.sinGuardar(e.projectId) : undefined;
-            if (!pendiente) { setW('canvas', e.projectId, cambio); return; }
-            setW('canvas', e.projectId, pendiente);
+            if (!pendiente) { setW('canvas', e.projectId, aplicarCambio); return; }
+            setW('canvas', e.projectId, pendiente.omitted?.length ? pendiente : { ...pendiente, omitted: undefined });
             lienzo.cargado(e.projectId, pendiente, true);
             setLienzoLeido(e.projectId);
           });
@@ -274,6 +283,28 @@ export function createApp(api: FiligranasBackend) {
     }
     function setNote(id: string, patch: Partial<Note>) { setW('notes', n => n.id === id, patch); }
     function addNote(n: Note) { if (real) { void api.saveNote?.(n.title, n.body, n.kind); return; } setW('notes', l => [n, ...l]); }
+    /** Abre un recuerdo en Brain: si su tarjeta se quitó del lienzo, la vuelve a colocar y la saca de `omitted`. */
+    function abrirNotaEnBrain(noteId: string) {
+      const pid = projectId();
+      const cv = w.canvas?.[pid];
+      const existing = cv?.cards.find(x => x.noteId === noteId);
+      if (existing) {
+        setModes('card', existing.id);
+      } else {
+        const note = w.notes?.find(n => n.id === noteId && n.projectId === pid);
+        if (cv && note && lienzoListo()) {
+          const next = recolocarNota(cv, note);
+          batch(() => {
+            setW('canvas', pid, 'cards', next.cards);
+            setW('canvas', pid, 'omitted', next.omitted?.length ? next.omitted : undefined);
+            setModes('card', 'c' + noteId);
+          });
+        } else {
+          setModes('card', '');
+        }
+      }
+      if (tool() !== 'brain' || home()) openTool('brain');
+    }
 
     const setTheme = (t: ThemeId) => { vt(() => setThemeRaw(t)); keep('theme', t); api.setTheme?.(t); };
     const setSideW = (v: number) => { setSideWRaw(v); keep('sideW', v); };
@@ -281,7 +312,7 @@ export function createApp(api: FiligranasBackend) {
 
     return { w, setW, ready, msgs, streams, drafts, setDraft, ui, projectId, project, tool, sessionId, session, parent, children, messages, attention, now,
       home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
-      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, lienzoListo, recuerdoDe: (pid: string, noteId: string) => resueltas.get(pid)?.get(noteId) ?? undefined, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
+      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, abrirNotaEnBrain, lienzoListo, recuerdoDe: (pid: string, noteId: string) => resueltas.get(pid)?.get(noteId) ?? undefined, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
   });
 }
 export type App = ReturnType<typeof createApp>;

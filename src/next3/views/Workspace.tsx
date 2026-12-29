@@ -202,7 +202,7 @@ export function Workspace(p: { app: App; compact: boolean }) {
     model: (s: { id: string; agent: string }) => cfg.modelLabel(s.id, s.agent),
     effort: (s: { id: string }) => cfg.effortOf(s.id),
   };
-  const brain = (id: string) => { const c = a.w.canvas[a.projectId()]?.cards.find(x => x.noteId === id); a.setModes('card', c?.id ?? ''); a.openTool('brain'); };
+  const brain = (id: string) => a.abrirNotaEnBrain(id);
 
   const reading = () => (
         <div class="reading" classList={{ 'cs-host': !splits.multi() }}>
