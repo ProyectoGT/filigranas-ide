@@ -46,9 +46,16 @@ export function sessionNumber(sid: string): number | null {
 type Edge = { from: string; to: string; label?: string; proposed?: boolean };
 type Link = { id: number | null; from: number; to: number };
 
+/** Id numérico seguro de un recuerdo de Brain, o null si no es un entero decimal válido. */
+export function recuerdoId(raw: string): number | null {
+  if (!/^(0|[1-9]\d*)$/.test(raw)) return null;
+  const n = Number(raw);
+  return Number.isSafeInteger(n) ? n : null;
+}
+
 /** Comprueba si una tarjeta apunta a un recuerdo numérico de Brain (no nota propia `c<timestamp>` ni `inf-*`). */
 export const esTarjetaRecuerdo = (c: { noteId?: string }) =>
-  typeof c.noteId === 'string' && /^(0|[1-9]\d*)$/.test(c.noteId);
+  typeof c.noteId === 'string' && recuerdoId(c.noteId) !== null;
 
 /** Par `desde>hasta` de una arista confirmada entre dos recuerdos, o null si no es una relación de Brain. */
 export function parDe(e: Edge): string | null {
@@ -76,6 +83,11 @@ export function parseOmitted(raw: unknown): string[] {
   const seen = new Set<string>();
   for (const v of raw) if (typeof v === 'string' && v) seen.add(v);
   return [...seen];
+}
+
+/** IDs numéricos en `omitted` que no están presentes en `loadedIds`. */
+export function omittedFaltantes(raw: unknown, loadedIds: ReadonlySet<string>): string[] {
+  return parseOmitted(raw).filter(id => !loadedIds.has(id) && recuerdoId(id) !== null);
 }
 
 /** Devuelve el lienzo con `omitted` normalizado, o sin esa clave si está vacía. */

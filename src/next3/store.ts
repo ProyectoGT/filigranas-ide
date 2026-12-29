@@ -294,27 +294,78 @@ export function createApp(api: FiligranasBackend) {
     }
     function setNote(id: string, patch: Partial<Note>) { setW('notes', n => n.id === id, patch); }
     function addNote(n: Note) { if (real) { void api.saveNote?.(n.title, n.body, n.kind); return; } setW('notes', l => [n, ...l]); }
+    const cargandoNota = new Map<string, Promise<void>>();
     /** Abre un recuerdo en Brain: si su tarjeta se quitó del lienzo, la vuelve a colocar y la saca de `omitted`. */
-    function abrirNotaEnBrain(noteId: string) {
+    function abrirNotaEnBrain(noteId: string): Promise<void> {
       const pid = projectId();
       const cv = w.canvas?.[pid];
       const existing = cv?.cards.find(x => x.noteId === noteId);
       if (existing) {
         setModes('card', existing.id);
-      } else {
-        const note = w.notes?.find(n => n.id === noteId && n.projectId === pid);
-        if (cv && note && lienzoListo()) {
-          const next = recolocarNota(cv, note);
-          batch(() => {
-            setW('canvas', pid, 'cards', next.cards);
-            setW('canvas', pid, 'omitted', next.omitted?.length ? next.omitted : undefined);
-            setModes('card', 'c' + noteId);
-          });
-        } else {
-          setModes('card', '');
-        }
+        if (tool() !== 'brain' || home()) openTool('brain');
+        return Promise.resolve();
       }
-      if (tool() !== 'brain' || home()) openTool('brain');
+      if (!cv || !lienzoListo()) {
+        setModes('card', '');
+        toast({ tone: 'warn', title: 'No se pudo colocar el recuerdo', detail: 'El lienzo de Brain todavía no está listo.' });
+        if (tool() !== 'brain' || home()) openTool('brain');
+        return Promise.resolve();
+      }
+      const note = w.notes?.find(n => n.id === noteId && n.projectId === pid);
+      if (note) {
+        const next = recolocarNota(cv, note);
+        batch(() => {
+          setW('canvas', pid, 'cards', next.cards);
+          setW('canvas', pid, 'omitted', next.omitted?.length ? next.omitted : undefined);
+          setModes('card', 'c' + noteId);
+        });
+        if (tool() !== 'brain' || home()) openTool('brain');
+        return Promise.resolve();
+      }
+      if (!api.loadNote) {
+        setModes('card', '');
+        toast({ tone: 'bad', title: 'No se pudo cargar el recuerdo', detail: 'El recuerdo ya no está disponible en este proyecto.' });
+        return Promise.resolve();
+      }
+      const clave = `${pid}\0${noteId}`;
+      const activa = cargandoNota.get(clave);
+      if (activa) return activa;
+      const tarea = (async () => {
+        try {
+          const loaded = await api.loadNote!(pid, noteId);
+          // Si cambió de proyecto durante la carga, no tocar ni el nuevo ni el anterior.
+          if (projectId() !== pid) return;
+          const cvNow = w.canvas?.[pid];
+          if (!cvNow || !lienzoListo()) {
+            setModes('card', '');
+            toast({ tone: 'warn', title: 'No se pudo colocar el recuerdo', detail: 'El lienzo de Brain todavía no está listo.' });
+            if (tool() !== 'brain' || home()) openTool('brain');
+            return;
+          }
+          const existingNow = cvNow.cards.find(x => x.noteId === noteId);
+          const next = existingNow ? cvNow : recolocarNota(cvNow, loaded);
+          batch(() => {
+            if (!w.notes?.some(n => n.id === loaded.id && n.projectId === pid)) {
+              setW('notes', l => [...(l ?? []), loaded]);
+            }
+            if (!existingNow) {
+              setW('canvas', pid, 'cards', next.cards);
+              setW('canvas', pid, 'omitted', next.omitted?.length ? next.omitted : undefined);
+            }
+            setModes('card', existingNow ? existingNow.id : 'c' + loaded.id);
+          });
+          if (tool() !== 'brain' || home()) openTool('brain');
+        } catch (err) {
+          if (projectId() !== pid) return;
+          setModes('card', '');
+          toast({ tone: 'bad', title: 'No se pudo cargar el recuerdo', detail: String(err instanceof Error ? err.message : err) });
+        }
+      })();
+      const tracked = tarea.finally(() => {
+        if (cargandoNota.get(clave) === tracked) cargandoNota.delete(clave);
+      });
+      cargandoNota.set(clave, tracked);
+      return tracked;
     }
 
     const setTheme = (t: ThemeId) => { vt(() => setThemeRaw(t)); keep('theme', t); api.setTheme?.(t); };

@@ -68,6 +68,10 @@ export interface FiligranasBackend {
   setTheme?(t: ThemeId): void;
   openDiff?(path: string): Promise<void>;
   saveNote?(title: string, body: string, kind?: string): Promise<boolean>;
+  /** Carga un recuerdo concreto del proyecto por su id numérico (p. ej. si quedó fuera del límite de búsqueda). */
+  loadNote?(projectId: string, noteId: string): Promise<import('../types').Note>;
+  /** Carga los recuerdos omitidos que faltan en memoria; ignora archivados o borrados sin producir errores. */
+  loadOmittedNotes?(projectId: string, noteIds: readonly string[]): Promise<import('../types').Note[]>;
   decideProposal?(noteId: string, approve: boolean, share?: boolean): Promise<boolean>;
   archiveNote?(noteId: string): Promise<void>;
   referenceNote?(noteId: string): void;

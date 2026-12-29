@@ -50,16 +50,22 @@ type Externo = 'log' | 'pulls' | 'branches' | 'docker' | 'deploys';
 /** Una lectura del lienzo que no responde en este plazo cuenta como fallida: así siempre se puede reintentar. */
 const ESPERA_LECTURA_MS = 10_000;
 // Cada lectura pertenece a `project`: al cambiar de proyecto se vacía todo y nada de A se proyecta como de B.
-const ext: { log: LogRow[]; pulls: PullSummary[]; inventory: BranchInventory | null; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; layoutOk: boolean; layoutError: string | null; pullsMsg: string | null; branchesMsg: string | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[]; estado: Record<Externo, Lectura> } = { log: [], pulls: [], inventory: null, docker: null, project: '', links: [], layout: null, layoutOk: false, layoutError: null, pullsMsg: null, branchesMsg: null, deploys: [], estado: { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', deploys: 'cargando' } };
+const ext: { log: LogRow[]; pulls: PullSummary[]; inventory: BranchInventory | null; docker: DockerView | null; project: string; links: BrainLink[]; extraEntries: Map<number, BrainEntry>; layout: any | null; layoutOk: boolean; layoutError: string | null; pullsMsg: string | null; branchesMsg: string | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[]; estado: Record<Externo, Lectura> } = { log: [], pulls: [], inventory: null, docker: null, project: '', links: [], extraEntries: new Map(), layout: null, layoutOk: false, layoutError: null, pullsMsg: null, branchesMsg: null, deploys: [], estado: { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', deploys: 'cargando' } };
 function resetExt(project: string) {
-  ext.project = project; ext.log = []; ext.pulls = []; ext.inventory = null; ext.docker = null; ext.links = []; ext.layout = null; ext.layoutOk = false; ext.layoutError = null; ext.pullsMsg = null; ext.branchesMsg = null; ext.deploys = [];
+  ext.project = project; ext.log = []; ext.pulls = []; ext.inventory = null; ext.docker = null; ext.links = []; ext.extraEntries = new Map(); ext.layout = null; ext.layoutOk = false; ext.layoutError = null; ext.pullsMsg = null; ext.branchesMsg = null; ext.deploys = [];
   ext.estado = { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', deploys: 'cargando' };
   layoutFailed.delete(project);
 }
+/** Máximo de lecturas simultáneas por id al resolver recuerdos en `omitted` fuera de los 60 cargados. */
+const OMITTED_LOAD_CONCURRENCY = 8;
+const brainEntryToNote = (b: BrainEntry, projectId: string): Note => ({
+  id: String(b.id), projectId, title: b.title, kind: NOTE_KIND[b.kind] ?? 'doc',
+  status: 'approved', tags: [], at: b.updated * (b.updated < 1e12 ? 1000 : 1), body: b.body, links: [],
+});
 let freshCanvas = "";
 import { aceptarTarea, reintentarTarea, motivoAceptar, motivoReintentar, type AccionesDeps } from './taskActions';
 const layoutFailed = new Set<string>();
-import { conOmitted, parDeLienzo, paresConfirmadosDe, parseLayout, parseOmitted, type Relaciones } from './pure';
+import { conOmitted, parDeLienzo, paresConfirmadosDe, parseLayout, parseOmitted, recuerdoId, type Relaciones } from './pure';
 import { BRAIN_INFERENCES_LIMIT } from '../../brainCanvasModel';
 /** Error inequívoco de `src-tauri/src/brain_links.rs` (`save`) cuando uno de los recuerdos no existe en el proyecto. */
 const RECUERDOS_NO_DISPONIBLES = 'los dos recuerdos deben estar disponibles en este proyecto';
@@ -102,10 +108,20 @@ function buildWorld(): World {
     const run = mine.find(s => s.state === 'running');
     return { id: e, name: engineLabel(e), role: 'Disponible', model: e, state: run ? 'running' : mine.some(s => s.state === 'waiting') ? 'waiting' : 'idle', task: run?.title, projectId: ap };
   });
-  const notes: Note[] = appState.brainEntries.map((b: BrainEntry) => ({
-    id: String(b.id), projectId: ap, title: b.title, kind: NOTE_KIND[b.kind] ?? 'doc',
-    status: 'approved', tags: [], at: b.updated * (b.updated < 1e12 ? 1000 : 1), body: b.body, links: [],
-  }));
+  const seenNoteIds = new Set<string>();
+  const notes: Note[] = appState.brainEntries.map((b: BrainEntry) => {
+    seenNoteIds.add(String(b.id));
+    return brainEntryToNote(b, ap);
+  });
+  if (ext.project === ap) {
+    for (const b of ext.extraEntries.values()) {
+      const id = String(b.id);
+      if (!seenNoteIds.has(id)) {
+        seenNoteIds.add(id);
+        notes.push(brainEntryToNote(b, ap));
+      }
+    }
+  }
   for (const inf of appState.brainInferences) notes.push({ id: 'inf-' + inf.id, projectId: ap, title: inf.draft.title, kind: NOTE_KIND[inf.draft.kind] ?? 'idea', status: 'proposal', tags: [], at: now, body: inf.draft.body, links: [] });
   const cols = 3;
   // Disposición guardada en el núcleo + tarjetas de notas nuevas en rejilla + relaciones reales.
@@ -311,6 +327,37 @@ export class RealBackend implements FiligranasBackend {
     try { await appActions.searchBrain(appState.brainQuery ?? ''); } catch (e) { appActions.pushToast(String(e), 'error'); }
     return true;
   }
+  async loadNote(projectId: string, noteId: string): Promise<Note> {
+    const id = recuerdoId(noteId);
+    if (id === null) throw new Error('Identificador de recuerdo no válido.');
+    const b = await ipcBrain.entry(projectId, id);
+    if (b.id !== null && ext.project === projectId && appState.activeProject === projectId) {
+      ext.extraEntries.set(b.id, b);
+    }
+    return brainEntryToNote(b, projectId);
+  }
+  async loadOmittedNotes(projectId: string, noteIds: readonly string[]): Promise<Note[]> {
+    const ids = [...new Set(noteIds)].map(recuerdoId).filter((id): id is number => id !== null);
+    if (!ids.length) return [];
+    const found: (Note | null)[] = new Array(ids.length).fill(null);
+    let nextIdx = 0;
+    const worker = async () => {
+      while (nextIdx < ids.length) {
+        if (appState.activeProject !== projectId) return;
+        const i = nextIdx++;
+        try {
+          const b = await ipcBrain.entry(projectId, ids[i]);
+          if (appState.activeProject !== projectId) return;
+          found[i] = brainEntryToNote(b, projectId);
+        } catch {
+          // Recuerdo archivado, borrado o no disponible: no se ofrece como recuperable ni provoca error.
+        }
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(OMITTED_LOAD_CONCURRENCY, ids.length) }, worker));
+    if (appState.activeProject !== projectId) return [];
+    return found.filter((n): n is Note => n !== null);
+  }
   /** Relaciones de la disposición ya leída. Antes de leerla no se escribe nada: no se pisa lo que ya había. */
   canvasLeido(pid: string): Relaciones | undefined {
     if (!pid || ext.project !== pid || !ext.layoutOk) return undefined;
@@ -393,10 +440,13 @@ export class RealBackend implements FiligranasBackend {
   }
   /** Archiva (olvida) un recuerdo con control de versión: si otro lo cambió, el núcleo lo rechaza. */
   async archiveNote(noteId: string) {
-    const e = appState.brainEntries.find(b => String(b.id) === noteId);
     const projectId = appState.activeProject;
+    const numId = recuerdoId(noteId);
+    const e = appState.brainEntries.find(b => String(b.id) === noteId)
+      ?? (numId !== null && projectId && ext.project === projectId ? ext.extraEntries.get(numId) : undefined);
     if (!e || e.id === null || !projectId) return;
     try { await ipcBrain.forget(projectId, e.id, e.version ?? 0); } catch (err) { appActions.pushToast(String(err), 'error'); return; }
+    if (ext.project === projectId) ext.extraEntries.delete(e.id);
     // Como al aceptar: el lienzo cambia al confirmar el núcleo, antes de que el autoguardado cree una relación ya imposible.
     appActions.dropBrainEntry(e.id);
     this.emit({ type: 'desenlace', projectId, noteId, desenlace: 'archivada' });
