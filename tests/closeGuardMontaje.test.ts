@@ -377,6 +377,9 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     const arrastrar = () => tarjeta.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, cancelable: true }));
     arrastrar();
     await waitUntil(() => state.unsaved.at(-1) === 1, 'x=31 pendiente');
+    const plazos = new Set<unknown>(), { setTimeout: poner, clearTimeout: quitar } = window;
+    window.setTimeout = ((f: () => void, ms?: number) => { const id = poner(f, ms); if (ms === 3000) plazos.add(id); return id; }) as any;
+    window.clearTimeout = (id => { plazos.delete(id); quitar(id); }) as typeof quitar;
     const cierre = state.closeDeferred = defer<void>();
     emitEvent('close-guard');
     await waitUntil(() => state.closeConfirmed === 7, 'cierre enviado al núcleo');
@@ -386,9 +389,28 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     state.closeDeferred = null;
     cierre.reject(new Error('cierre rechazado'));
     await wait(30);
+    Object.assign(window, { setTimeout: poner, clearTimeout: quitar });
+    const vivos = plazos.size;
     arrastrar();
     assert(app.lienzoGuardia.pendiente(), 'si el cierre falla se puede seguir editando');
     await app.lienzoGuardia.guardar();
+    await wait(1000);
+    // Si el núcleo no contesta, a los 3 s se puede seguir editando y volver a cerrar.
+    state.closeDeferred = defer<void>();
+    emitEvent('close-guard');
+    await waitUntil(() => state.closeConfirmed === 8, 'cierre sin respuesta');
+    await wait(2300); // ya venció el plazo del cierre rechazado, no el de este
+    arrastrar();
+    assert(!app.lienzoGuardia.pendiente(), 'el cierre anterior no libera la edición del segundo intento');
+    assert(vivos === 0, 'un cierre rechazado no deja su plazo en marcha');
+    await wait(900);
+    arrastrar();
+    assert(app.lienzoGuardia.pendiente(), 'sin respuesta, la edición se libera');
+    state.closeDeferred = null;
+    emitEvent('close-guard');
+    await waitUntil(() => state.closeConfirmed === 9, 'sin respuesta, se puede volver a cerrar');
+    assert(lienzo.guardados.at(-1) === x, 'la edición posterior se guarda antes de salir');
+    await wait(3100);
     tarjeta.remove();
     reportPhase('canvas_edit_during_confirm_ok');
 
@@ -398,10 +420,10 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     await waitUntil(() => state.unsaved.at(-1) === 1, 'pendiente antes del fallo');
     emitEvent('close-guard');
     await waitUntil(() => avisos() === 1, 'aviso del fallo al cerrar');
-    assert(state.closeConfirmed === 7, 'un fallo no cierra en silencio');
+    assert(state.closeConfirmed === 9, 'un fallo no cierra en silencio');
     assert(state.unsaved.at(-1) === 1, 'lo que falló sigue pendiente');
     emitEvent('close-guard');
-    await waitUntil(() => state.closeConfirmed === 8, 'el segundo cierre sale sin la revisión avisada');
+    await waitUntil(() => state.closeConfirmed === 10, 'el segundo cierre sale sin la revisión avisada');
 
     // Guardado colgado: aviso al agotar la espera. Una edición nueva anula el permiso de salir sin guardar.
     descartarAvisos();
@@ -410,14 +432,14 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     await waitUntil(() => state.unsaved.at(-1) === 1, 'pendiente antes de colgarse');
     emitEvent('close-guard');
     await waitUntil(() => avisos() === 1, 'aviso al agotar la espera', 5000);
-    assert(state.closeConfirmed === 8, 'la espera agotada no cierra en silencio');
+    assert(state.closeConfirmed === 10, 'la espera agotada no cierra en silencio');
     descartarAvisos();
     mover(71);
     emitEvent('close-guard');
     await waitUntil(() => avisos() === 1, 'la edición nueva vuelve a avisar', 5000);
-    assert(state.closeConfirmed === 8, 'el permiso no se hereda a otra revisión');
+    assert(state.closeConfirmed === 10, 'el permiso no se hereda a otra revisión');
     emitEvent('close-guard');
-    await waitUntil(() => state.closeConfirmed === 9, 'el segundo cierre no se retiene');
+    await waitUntil(() => state.closeConfirmed === 11, 'el segundo cierre no se retiene');
     disposeLienzo();
     await wait(3100);
     reportPhase('canvas_close_fail_ok');

@@ -264,16 +264,28 @@ const decidirFuera=async(aprobar,ok)=>{
  fixture.saveFails=false; await ir('A'); await wait(800);
 };
 const propuesta=()=>[app.w.canvas.A,JSON.parse(fixture.disk.A)].map(cv=>cv.cards.some(c=>c.noteId==='inf-1'));
-for(const [nombre,aprobar] of [['rechazada',false],['aprobada',true]]){
+for(const [nombre,aprobar] of [['rechazada',false],['aceptada',true]]){
  await conPropuesta();
- await caso('H1 guardado fallido + propuesta '+nombre+' tras cambiar de proyecto: no reaparece y la edición local sigue',async()=>{
+ await caso('H1 guardado fallido + propuesta '+nombre+' tras cambiar de proyecto: no vuelve como propuesta y la edición local sigue',async()=>{
   await decidirFuera(aprobar,true);
-  assert.deepEqual(propuesta(),[false,false]); assert.equal(xVista('A'),601); assert.equal(xDisco('A'),601); assert.equal(xDisco('B'),100);
+  // Aceptada, la tarjeta conserva su sitio, como cuando se acepta con el proyecto a la vista.
+  assert.deepEqual(propuesta(),[aprobar,aprobar]); assert.ok(!app.w.canvas.A.cards.some(c=>c.noteId==='inf-1'&&c.proposed)); assert.equal(xVista('A'),601); assert.equal(xDisco('A'),601); assert.equal(xDisco('B'),100);
  });
 }
 await conPropuesta();
 await caso('H1 si la decisión falla, la propuesta se conserva',async()=>{
  await decidirFuera(false,false); assert.deepEqual(propuesta(),[true,true]); assert.equal(xDisco('A'),601);
+});
+await limpio();
+await caso('H1 propuesta aceptada tras cambiar de proyecto: cuenta al cerrar hasta escribirse; lo colocado al cargar, no',async()=>{
+ fixture.appState.brainInferences=[{id:1,draft:{title:'Propuesta',kind:'decision',body:''}}]; await ir('A');
+ assert.equal(guardia.pendiente(),false,'colocar la propuesta al cargar no retiene el cierre'); await wait(800);
+ const enDisco=()=>JSON.parse(fixture.disk.A).cards.find(c=>c.id==='cinf-1')?.proposed; assert.equal(enDisco(),true);
+ let responder; fixture.decision=new Promise(r=>(responder=r)); const d=backend.decideProposal('inf-1',true); await ir('B');
+ const antes=guardia.revision(); fixture.appState.brainInferences=[]; responder(true); await d;
+ assert.equal(guardia.pendiente(),true,'la corrección confirmada retiene el cierre'); assert.ok(guardia.revision()>antes);
+ fixture.saveFails=true; assert.equal(await guardia.guardar(),false); assert.equal(guardia.pendiente(),true,'si falla, sigue pendiente');
+ fixture.saveFails=false; assert.equal(await guardia.guardar(),true); assert.equal(enDisco(),false); assert.equal(guardia.pendiente(),false);
 });
 await limpio();
 await caso('H1 guardado fallido + recuerdo archivado + cambio de proyecto: no reaparece',async()=>{

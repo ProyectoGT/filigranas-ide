@@ -3,7 +3,7 @@ import { batch, createEffect, createMemo, createRoot, createSignal } from 'solid
 import { createStore, produce, reconcile } from 'solid-js/store';
 import type { FiligranasBackend, World } from './data/backend';
 import { crearLienzo } from './data/lienzo.ts';
-import { sinNota } from './data/pure.ts';
+import { conAceptada, sinNota } from './data/pure.ts';
 import type { Message, Note, Part, Session, ThemeId, Toast, ToolId } from './types';
 
 const pref = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem('fn3.' + k); return v ? JSON.parse(v) : d; } catch { return d; } };
@@ -149,11 +149,11 @@ export function createApp(api: FiligranasBackend) {
           if (e.streaming && last?.role === 'agent' && !last.permission) { setMsgs(e.sessionId, list.slice(0, -1)); setStreams(e.sessionId, last); }
           else { setMsgs(e.sessionId, list); setStreams(e.sessionId, undefined); }
         });
-        else if (e.type === 'retirada') {
+        else if (e.type === 'desenlace') {
           const visible = !!w.canvas?.[e.projectId];
           // Con el proyecto a la vista, Brain aplica la decisión y descarta la de una visita anterior.
-          if (visible && e.motivo === 'decidida') return;
-          lienzo.retirar(e.projectId, e.noteId);
+          if (visible && e.desenlace !== 'archivada') return;
+          lienzo.corregir(e.projectId, cv => (e.desenlace === 'aceptada' ? conAceptada : sinNota)(cv, e.noteId));
           if (visible) setW('canvas', e.projectId, cv => sinNota(cv, e.noteId));
         }
         else if (e.type === 'thread') {

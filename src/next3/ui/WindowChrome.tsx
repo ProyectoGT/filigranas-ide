@@ -103,8 +103,11 @@ export function CloseGuard(props: { lienzo?: { pendiente: () => boolean; guardar
   /** Sale sin admitir ediciones mientras el núcleo confirma: ya no daría tiempo a guardarlas. */
   const salir = async () => {
     const soltar = props.lienzo ? bloquearEdicion() : () => {};
-    setTimeout(soltar, ESPERA_LIENZO_MS); // Si el núcleo detiene la salida o no responde, la app sigue en uso.
-    try { await closeConfirmed(); } catch (e) { soltar(); throw e; }
+    // Si el núcleo detiene la salida o no responde, la app sigue en uso y se puede volver a cerrar.
+    let plazo: ReturnType<typeof setTimeout> | undefined;
+    const sinRespuesta = new Promise<never>((_, no) => { plazo = setTimeout(() => { soltar(); no(new Error('la aplicación no respondió al cierre')); }, ESPERA_LIENZO_MS); });
+    // Si se acepta, el plazo sigue: la salida aún puede detenerse y habría que liberar la edición.
+    try { await Promise.race([closeConfirmed(), sinRespuesta]); } catch (e) { clearTimeout(plazo); soltar(); throw e; }
   };
   const cerrarConLienzo = async () => {
     setBusy(true);
