@@ -98,7 +98,93 @@ test('buildHilosFlowDomain: raíz + hijo + nieto + delegación + artifact coinci
   assert.ok(d.graphEdges.some(e => e.kind === 'hierarchy' && e.from === 'session:s1' && e.to === 'session:s2'));
   assert.ok(d.graphEdges.some(e => e.kind === 'hierarchy' && e.from === 'session:s2' && e.to === 'session:s3'));
   assert.ok(d.graphEdges.some(e => e.kind === 'delegation' && e.from === 'session:s3' && e.to === 'task:T-14'));
-  assert.ok(d.graphEdges.some(e => e.kind === 'artifact' && e.from === 'session:s1' && e.to === 'artifact:art-1'));
+  assert.equal(d.artifactById.get('art-1')?.ownerSessionId, null, 'en modo real una pantalla sin dato de sesión no se enlaza con la sesión activa');
+  assert.equal(
+    d.graphEdges.some(e => e.kind === 'artifact' && e.to === 'artifact:art-1'),
+    false,
+    'en modo real no se dibuja arista artificial de sesión a pantalla',
+  );
+});
+
+test('Issue #334: en modo real las pantallas de Studio no cambian de pertenencia al cambiar de sesión activa y sobreviven sin sesiones', () => {
+  const sessions: Session[] = [
+    mkSession({ id: 'r1', projectId: 'A', title: 'Raíz 1', state: 'running' }),
+    mkSession({ id: 'r2', projectId: 'A', title: 'Raíz 2', state: 'idle' }),
+  ];
+  const artifacts = [
+    { id: 'scr-1', name: 'Inicio', kind: 'Pantalla aprobada', versions: ['r2'], updated: 1000, by: '', url: 'http://127.0.0.1:4173' },
+    { id: 'scr-2', name: 'Ajustes', kind: 'Pantalla', versions: ['r1'], updated: 1000, by: '' },
+  ];
+  const sync = { project: 'A', core: 'ok' as const, docker: 'ok' as const, pulls: 'ok' as const, dockerStatus: null, dockerMessage: null };
+
+  const withR1 = buildHilosFlowDomain({
+    projectId: 'A',
+    activeSessionId: 'r1',
+    sessions,
+    tasks: [],
+    artifacts,
+    agents: AGENTS,
+    real: true,
+    dev: false,
+    sync,
+  });
+  const withR2 = buildHilosFlowDomain({
+    projectId: 'A',
+    activeSessionId: 'r2',
+    sessions,
+    tasks: [],
+    artifacts,
+    agents: AGENTS,
+    real: true,
+    dev: false,
+    sync,
+  });
+
+  // 1. Cambiar de sesión activa no altera la pertenencia ni crea aristas artificiales.
+  assert.deepEqual(withR1.artifacts.map(a => [a.id, a.ownerSessionId]), [['scr-1', null], ['scr-2', null]]);
+  assert.deepEqual(withR2.artifacts.map(a => [a.id, a.ownerSessionId]), [['scr-1', null], ['scr-2', null]]);
+  assert.deepEqual(
+    withR1.graphNodes.filter(n => n.kind === 'artifact').map(n => [n.entityId, n.ownerSessionId]),
+    [['scr-1', null], ['scr-2', null]],
+  );
+  assert.equal(withR1.graphEdges.filter(e => e.kind === 'artifact').length, 0);
+  assert.equal(withR2.graphEdges.filter(e => e.kind === 'artifact').length, 0);
+
+  // 2. Proyecto sin sesiones: las pantallas siguen visibles en el dominio (árbol y grafo) y navegables a Studio.
+  const noSessions = buildHilosFlowDomain({
+    projectId: 'A',
+    activeSessionId: null,
+    sessions: [],
+    tasks: [],
+    artifacts,
+    agents: AGENTS,
+    real: true,
+    dev: false,
+    sync,
+  });
+  assert.deepEqual(noSessions.artifacts.map(a => a.id), ['scr-1', 'scr-2']);
+  assert.deepEqual(noSessions.graphNodes.filter(n => n.kind === 'artifact').map(n => n.entityId), ['scr-1', 'scr-2']);
+  assert.equal(noSessions.graphEdges.length, 0);
+  assert.deepEqual(resolveNodeNavigation({ kind: 'artifact', id: 'scr-1' }, noSessions), {
+    kind: 'artifact',
+    artifactId: 'scr-1',
+    tool: 'studio',
+    projectId: 'A',
+  });
+
+  // 3. El modo demo no cambia: sigue enlazando a activeRootId.
+  const demoDom = buildHilosFlowDomain({
+    projectId: 'fil',
+    activeSessionId: 'r1',
+    sessions: [mkSession({ id: 'r1', projectId: 'fil', title: 'Demo raíz' })],
+    tasks: [],
+    artifacts,
+    agents: AGENTS,
+    real: false,
+    dev: true,
+  });
+  assert.deepEqual(demoDom.artifacts.map(a => a.ownerSessionId), ['r1', 'r1']);
+  assert.equal(demoDom.graphEdges.filter(e => e.kind === 'artifact').length, 2);
 });
 
 test('buildFlowDecisions: nunca promueve T-11/T-14 falsos en modo real ni en producción', () => {
@@ -526,6 +612,8 @@ const sendReport = async (outcome: string) => {
     assert(JSON.stringify(graphSessionIds) === JSON.stringify(['101', '102', '103']), 'sesiones en grafo: ' + JSON.stringify(graphSessionIds));
     assert(JSON.stringify(graphTaskIds) === JSON.stringify(['T-11', 'T-14', 'T-30']), 'tareas en grafo: ' + JSON.stringify(graphTaskIds));
     assert(JSON.stringify(graphArtIds) === JSON.stringify(['scr-a']), 'artifacts en grafo: ' + JSON.stringify(graphArtIds));
+    const graphArtEdges = flowBox.querySelectorAll('[data-hilo-edge="artifact"]').length;
+    assert(graphArtEdges === 0, 'en modo real no debe haber aristas artificiales de sesión a artifact, obtenido: ' + graphArtEdges);
 
     findButton(flowBox, 'Árbol').click();
     await waitUntil(() => !!flowBox.querySelector('[data-hilos-view="arbol"]'), 'vista Árbol activa');

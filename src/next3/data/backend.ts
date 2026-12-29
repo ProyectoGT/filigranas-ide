@@ -25,7 +25,9 @@ export type World = {
   files?: { name: string; path: string; dir: boolean }[];
   openFile?: { path: string; content: string } | null;
   /** Sólo con el backend real: propietario y estado de las lecturas del proyecto (FE-04/FE-13). */
-  sync?: { project: string; core: 'cargando' | 'ok' | 'error'; docker: 'cargando' | 'ok' | 'error'; pulls: 'cargando' | 'ok' | 'error'; dockerStatus: string | null; dockerMessage: string | null; pullsMessage?: string | null; branches?: 'cargando' | 'ok' | 'error'; branchesMessage?: string | null };
+  sync?: { project: string; core: 'cargando' | 'ok' | 'error'; docker: 'cargando' | 'ok' | 'error'; pulls: 'cargando' | 'ok' | 'error'; dockerStatus: string | null; dockerMessage: string | null; pullsMessage?: string | null; branches?: 'cargando' | 'ok' | 'error'; branchesMessage?: string | null;
+    /** Lectura de la disposición guardada del lienzo de Brain, con el motivo si falló. */
+    lienzo?: 'cargando' | 'ok' | 'error'; lienzoMessage?: string | null };
 };
 
 export type LiveEvent =
@@ -36,6 +38,8 @@ export type LiveEvent =
   | { type: 'world'; world: World; active: string }
   | { type: 'messages'; sessionId: string; messages: Message[]; streaming: boolean }
   | { type: 'thread'; id: string; text: string }
+  /** Un recuerdo se archivó o una propuesta se decidió, quizá con otro proyecto ya abierto. */
+  | { type: 'desenlace'; projectId: string; noteId: string; desenlace: 'aceptada' | 'rechazada' | 'archivada' }
   | { type: 'notice'; tone: 'info' | 'ok' | 'warn' | 'bad'; title: string; detail?: string };
 
 export interface FiligranasBackend {
@@ -81,8 +85,12 @@ export interface FiligranasBackend {
   /** Recorrido de publicación de PR (revisión → confirmación → publicación) con los contratos `pr` de ipc.ts. */
   publicacion?(onChange: (s: import('./entrega').EstadoPublicacion) => void): import('./entrega').Publicacion;
   containerAction?(id: string, action: string): Promise<void>;
-  /** Guarda la disposición del lienzo y sincroniza las relaciones entre notas con Brain. */
-  saveCanvas?(projectId: string, canvas: World['canvas'][string]): Promise<void>;
+  /** Relaciones leídas junto a la disposición guardada; undefined si aún no se ha leído y no se puede escribir. */
+  canvasLeido?(projectId: string): import('./pure').Relaciones | undefined;
+  /** Vuelve a leer la disposición guardada si no se pudo leer. */
+  releerLienzo?(): Promise<void>;
+  /** Guarda la disposición del lienzo y sincroniza las relaciones entre notas con Brain. False si algo quedó sin aplicar. */
+  saveCanvas?(projectId: string, canvas: World['canvas'][string], relaciones: import('./pure').Relaciones): Promise<boolean>;
   /** Avisos que esperan a una persona fuera de las conversaciones (aprobaciones H4). */
   externalAttention?(): { id: string; title: string; detail: string; projectId?: string; sessionId?: string; open?: () => void }[];
 }

@@ -46,18 +46,20 @@ function phase(p: CoreTask['phase']): Task['state'] {
 
 // Datos de Git, GitHub y Docker que el núcleo no guarda en su store: se consultan aquí.
 type Lectura = 'cargando' | 'ok' | 'error';
-type Externo = 'log' | 'pulls' | 'branches' | 'docker' | 'links' | 'deploys';
+type Externo = 'log' | 'pulls' | 'branches' | 'docker' | 'deploys';
+/** Una lectura del lienzo que no responde en este plazo cuenta como fallida: así siempre se puede reintentar. */
+const ESPERA_LECTURA_MS = 10_000;
 // Cada lectura pertenece a `project`: al cambiar de proyecto se vacía todo y nada de A se proyecta como de B.
-const ext: { log: LogRow[]; pulls: PullSummary[]; inventory: BranchInventory | null; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; layoutOk: boolean; pullsMsg: string | null; branchesMsg: string | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[]; estado: Record<Externo, Lectura> } = { log: [], pulls: [], inventory: null, docker: null, project: '', links: [], layout: null, layoutOk: false, pullsMsg: null, branchesMsg: null, deploys: [], estado: { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', links: 'cargando', deploys: 'cargando' } };
+const ext: { log: LogRow[]; pulls: PullSummary[]; inventory: BranchInventory | null; docker: DockerView | null; project: string; links: BrainLink[]; layout: any | null; layoutOk: boolean; layoutError: string | null; pullsMsg: string | null; branchesMsg: string | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[]; estado: Record<Externo, Lectura> } = { log: [], pulls: [], inventory: null, docker: null, project: '', links: [], layout: null, layoutOk: false, layoutError: null, pullsMsg: null, branchesMsg: null, deploys: [], estado: { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', deploys: 'cargando' } };
 function resetExt(project: string) {
-  ext.project = project; ext.log = []; ext.pulls = []; ext.inventory = null; ext.docker = null; ext.links = []; ext.layout = null; ext.layoutOk = false; ext.pullsMsg = null; ext.branchesMsg = null; ext.deploys = [];
-  ext.estado = { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', links: 'cargando', deploys: 'cargando' };
+  ext.project = project; ext.log = []; ext.pulls = []; ext.inventory = null; ext.docker = null; ext.links = []; ext.layout = null; ext.layoutOk = false; ext.layoutError = null; ext.pullsMsg = null; ext.branchesMsg = null; ext.deploys = [];
+  ext.estado = { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', deploys: 'cargando' };
   layoutFailed.delete(project);
 }
 let freshCanvas = "";
 import { aceptarTarea, reintentarTarea, motivoAceptar, motivoReintentar, type AccionesDeps } from './taskActions';
 const layoutFailed = new Set<string>();
-import { linkPlan, noteOf, parseLayout } from './pure';
+import { noteOf, paresConfirmados, parseLayout, type Relaciones } from './pure';
 import { estadoDe, triageVersion, triar } from './triage';
 import { crearPublicacion, estadoPr, lecturaPulls, type EstadoPublicacion } from './entrega';
 import { contarCambios } from './larryResumen';
@@ -138,7 +140,8 @@ function buildWorld(): World {
     cpu: [], mem: 0, memMax: 0, ports: c.ports ?? [], uptime: c.health ?? c.state })) : [];
   const own = ext.project === ap;
   const sync = { project: ap, core: appState.contextLoad.project === ap ? (appState.contextLoad.loading ? 'cargando' : appState.contextLoad.failed.length ? 'error' : 'ok') : 'cargando',
-    docker: own ? ext.estado.docker : 'cargando', pulls: own ? ext.estado.pulls : 'cargando', branches: own ? ext.estado.branches : 'cargando', dockerStatus: own && dv ? dv.status : null, dockerMessage: own && dv ? dv.message : null, pullsMessage: own ? ext.pullsMsg : null, branchesMessage: own ? ext.branchesMsg : null } as NonNullable<World['sync']>;
+    docker: own ? ext.estado.docker : 'cargando', pulls: own ? ext.estado.pulls : 'cargando', branches: own ? ext.estado.branches : 'cargando', dockerStatus: own && dv ? dv.status : null, dockerMessage: own && dv ? dv.message : null, pullsMessage: own ? ext.pullsMsg : null, branchesMessage: own ? ext.branchesMsg : null,
+    lienzo: !own ? 'cargando' : ext.layoutOk ? 'ok' : ext.layoutError ? 'error' : 'cargando', lienzoMessage: own ? ext.layoutError : null } as NonNullable<World['sync']>;
   const artifacts = appState.studioScreens.map((d, i) => ({ id: String(d.id ?? 'scr' + i), name: d.name, kind: d.approved ? 'Pantalla aprobada' : 'Pantalla', versions: d.revision != null && d.revision > 0 ? ['r' + d.revision] : [], updated: now, by: '', url: d.url }));
   // Releases: etiquetas del historial (git log). Despliegues: enlaces Coolify del proyecto y su último despliegue.
   const releases = extLog.flatMap(l => (l.refs.match(/tag: ([^,)]+)/g) ?? []).map(t => ({ v: t.slice(5).trim(), notes: l.subject, state: extLog.indexOf(l) < ahead ? 'local' : 'etiqueta', at: Date.parse(l.date) || now, sha: l.hash.slice(0, 7) })));
@@ -220,26 +223,65 @@ export class RealBackend implements FiligranasBackend {
   }
   // Una consulta a la vez; los avisos que llegan durante ella se agrupan en una repetición.
   private ext = queuedRefresh(() => this.loadExternal(appState.activeProject ?? ''), () => {}, () => {});
-  private refreshExternal(_project: string) { return this.ext.refresh(); }
+  private refreshExternal(project: string) {
+    // El lienzo no espera a la cola: una consulta lenta de Git o GitHub, quizá de otro proyecto, no impide editarlo.
+    this.abrirExterno(project); void this.leerLienzo(project);
+    return this.ext.refresh();
+  }
+  /** Cambio de proyecto: se descartan los snapshots del anterior antes de esperar nada. */
+  private abrirExterno(project: string) {
+    if (ext.project === project) return;
+    resetExt(project); this.emit({ type: 'world', world: buildWorld(), active: project });
+  }
+  private turno = 0;
+  private lectura: { project: string; fin: Promise<void> } | null = null;
+  /**
+   * Lee la disposición guardada y sus relaciones. Solo hidrata una lectura válida (ausente = vacío válido); si falla,
+   * el JSON no es un documento o no hay respuesta, se conserva lo que haya, no se escribe nada y se puede reintentar.
+   */
+  private leerLienzo(project: string): Promise<void> {
+    if (ext.project !== project || ext.layoutOk) return Promise.resolve();
+    if (this.lectura?.project === project) return this.lectura.fin;
+    const esta = { project, fin: Promise.resolve() };
+    const turno = ++this.turno;
+    let plazo: ReturnType<typeof setTimeout> | undefined;
+    // Otra lectura posterior o un guardado propio ya mandan sobre esta.
+    const vigente = () => turno === this.turno && project === appState.activeProject && ext.project === project && !ext.layoutOk;
+    const fallo = (motivo: string) => {
+      ext.layoutError = motivo;
+      if (!layoutFailed.has(project)) { layoutFailed.add(project); appActions.pushToast('No se pudo leer el lienzo de Brain; no se guardará hasta poder leerlo.', 'error'); }
+    };
+    const avisar = () => this.emit({ type: 'world', world: buildWorld(), active: project });
+    const leer = Promise.allSettled([ipcBrain.links(project), ipcBrain.canvas(project)]).then(([links, layout]) => {
+      if (!vigente()) return;
+      if (links.status === 'fulfilled') ext.links = links.value;
+      const doc = parseLayout(layout);
+      if (doc !== undefined) { ext.layout = doc; ext.layoutOk = true; ext.layoutError = null; freshCanvas = project; }
+      else fallo(layout.status === 'rejected' ? String(layout.reason) : 'El documento guardado no es válido.');
+      avisar();
+    });
+    const limite = new Promise<void>(fin => { plazo = setTimeout(() => { if (vigente()) { fallo('No hubo respuesta en 10 s.'); avisar(); } fin(); }, ESPERA_LECTURA_MS); });
+    esta.fin = Promise.race([leer, limite]).finally(() => { clearTimeout(plazo); if (this.lectura === esta) this.lectura = null; });
+    this.lectura = esta;
+    return esta.fin;
+  }
+  releerLienzo(): Promise<void> {
+    const project = ext.project;
+    if (!project || ext.layoutOk || this.lectura) return this.lectura?.fin ?? Promise.resolve();
+    ext.layoutError = null;
+    this.emit({ type: 'world', world: buildWorld(), active: project });
+    return this.leerLienzo(project);
+  }
   private async loadExternal(project: string) {
     if (!project) return;
-    // Cambio de proyecto: se descartan los snapshots del anterior antes de esperar nada.
-    if (ext.project !== project) { resetExt(project); this.emit({ type: 'world', world: buildWorld(), active: project }); }
+    this.abrirExterno(project);
     const deploys = ipcCoolify.listLinks(project).then(ls => Promise.all(ls.map(async link => ({ link, last: (await ipcCoolify.listDeployments(link.id, 1).catch(() => []))[0] ?? null }))));
-    const [log, pulls, branches, docker, links, layout, dep] = await Promise.allSettled([ipcGit.log(project), githubPr.listRepo(project), ipcGit.branchInventory(project), ipcDocker.list(project), ipcBrain.links(project), ipcBrain.canvas(project), deploys]);
+    const [log, pulls, branches, docker, dep] = await Promise.allSettled([ipcGit.log(project), githubPr.listRepo(project), ipcGit.branchInventory(project), ipcDocker.list(project), deploys, this.leerLienzo(project)]);
     // Respuesta tardía: el proyecto activo cambió o el contexto ya es de otro dueño.
     if (project !== appState.activeProject || ext.project !== project) return;
     // Una lectura fallida marca «error»; los datos previos del mismo proyecto se conservan, nunca los de otro.
     const tomar = <T,>(k: Externo, r: PromiseSettledResult<T>, ok: (v: T) => void) => { if (r.status === 'fulfilled') { ok(r.value); ext.estado[k] = 'ok'; } else ext.estado[k] = 'error'; };
-    tomar('links', links, v => { ext.links = v; });
     tomar('deploys', dep, v => { ext.deploys = v; });
-    // El lienzo sólo se hidrata con una lectura válida (ausente = vacío válido). Si falla o el JSON no es un
-    // documento, no hay hidratación: se conserva el último documento del proyecto, no se escribe nada y se reintenta.
-    if (!ext.layoutOk) {
-      const doc = parseLayout(layout);
-      if (doc !== undefined) { ext.layout = doc; ext.layoutOk = true; freshCanvas = project; }
-      else if (!layoutFailed.has(project)) { layoutFailed.add(project); appActions.pushToast('No se pudo leer el lienzo de Brain; no se guardará hasta poder leerlo.', 'error'); }
-    }
     tomar('log', log, v => { ext.log = v; });
     // Una respuesta con error o sin sesión de GitHub no demuestra que no haya PR: cuenta como lectura fallida.
     tomar('pulls', pulls, v => { const l = lecturaPulls(v); ext.pullsMsg = l.mensaje; if (l.ok) ext.pulls = v.pulls; });
@@ -260,32 +302,65 @@ export class RealBackend implements FiligranasBackend {
     try { await appActions.searchBrain(appState.brainQuery ?? ''); } catch (e) { appActions.pushToast(String(e), 'error'); }
     return true;
   }
-  async saveCanvas(pid: string, cv: World['canvas'][string]) {
-    // Hasta haber leído la disposición guardada no se escribe nada: no se pisa lo que ya había.
-    if (!pid || pid !== appState.activeProject || ext.project !== pid || !ext.layoutOk) return;
-    ext.layout = cv;
-    try { await ipcBrain.saveCanvas(pid, JSON.stringify(cv)); } catch (e) { appActions.pushToast(`No se pudo guardar el lienzo: ${e}`, 'error'); }
+  /** Relaciones de la disposición ya leída. Antes de leerla no se escribe nada: no se pisa lo que ya había. */
+  canvasLeido(pid: string): Relaciones | undefined {
+    if (!pid || ext.project !== pid || !ext.layoutOk) return undefined;
+    const r: Relaciones = new Map();
+    for (const l of ext.links) if (l.id !== null) r.set(`${l.from}>${l.to}`, [...(r.get(`${l.from}>${l.to}`) ?? []), l.id]);
+    return r;
+  }
+  async saveCanvas(pid: string, cv: World['canvas'][string], relaciones: Relaciones): Promise<boolean> {
+    let ok = true;
+    const fallo = (m: string) => { ok = false; appActions.pushToast(m, 'error'); };
+    try { await ipcBrain.saveCanvas(pid, JSON.stringify(cv)); } catch (e) { fallo(`No se pudo guardar el lienzo: ${e}`); return false; }
+    // Una lectura iniciada antes de esta escritura ya no puede sustituirla.
+    if (ext.project === pid) { ext.layout = cv; ext.layoutOk = true; }
     // Relaciones entre notas confirmadas: las que el usuario dibuja se crean en Brain; las que quita, se borran.
-    // Sin haber leído las relaciones no se puede planificar: se crearían duplicados.
-    if (ext.estado.links !== 'ok' || ext.project !== pid) return;
-    const plan = linkPlan(cv.edges, ext.links);
-    let changed = false;
-    for (const [f, t] of plan.create) { try { await ipcBrain.link(pid, { id: null, from: f, to: t, kind: 'relacionado', note: '' }, true); changed = true; } catch (e) { appActions.pushToast(String(e), 'error'); } }
-    for (const id of plan.remove) { try { await ipcBrain.unlink(pid, id); changed = true; } catch (e) { appActions.pushToast(String(e), 'error'); } }
-    if (changed) { try { const l = await ipcBrain.links(pid); if (ext.project === pid) ext.links = l; } catch { /* se recarga en el siguiente refresco */ } }
+    // Solo se tocan esas, y siempre contra lo que hay ahora en Brain: las que no se llegaron a mostrar no se borran.
+    const quiere = paresConfirmados(cv.edges);
+    const crear = [...quiere].filter(k => !relaciones.get(k)), quitar = [...relaciones.keys()].filter(k => !quiere.has(k));
+    if (!crear.length && !quitar.length) return ok;
+    let links: BrainLink[];
+    try { links = await ipcBrain.links(pid); } catch (e) { fallo(`No se pudieron leer las relaciones de Brain: ${e}`); return false; }
+    const de = (k: string) => links.filter(l => `${l.from}>${l.to}` === k);
+    // Las del lienzo son siempre «relacionado»; otra relación del mismo par no es suya.
+    const propias = (k: string) => de(k).flatMap(l => (l.kind === 'relacionado' && l.id !== null ? [l.id] : []));
+    for (const k of crear) {
+      if (de(k).length) { relaciones.set(k, propias(k)); continue; }
+      const [from, to] = k.split('>').map(Number), l: BrainLink = { id: null, from, to, kind: 'relacionado', note: '' };
+      relaciones.set(k, null); // Un fallo no demuestra que no se creara: si luego se quita, hay que comprobarlo.
+      try { const id = await ipcBrain.link(pid, l, true); relaciones.set(k, [id]); links = [...links, { ...l, id }]; } catch (e) { fallo(String(e)); }
+    }
+    for (const k of quitar) {
+      // Solo las que el lienzo mostraba: una relación nueva del mismo par se conserva.
+      const vistas = relaciones.get(k) ?? propias(k);
+      let hecho = true;
+      for (const id of vistas.filter(id => links.some(l => l.id === id))) {
+        try { await ipcBrain.unlink(pid, id); links = links.filter(l => l.id !== id); } catch (e) { hecho = false; fallo(String(e)); }
+      }
+      if (hecho) relaciones.delete(k);
+    }
+    if (ext.project === pid) ext.links = links;
+    return ok;
   }
   async decideProposal(noteId: string, approve: boolean, share = false): Promise<boolean> {
     if (!noteId.startsWith('inf-')) return false;
     const id = Number(noteId.slice(4));
     if (!Number.isFinite(id)) return false;
-    return appActions.decideBrainInference(id, approve, share);
+    const projectId = appState.activeProject ?? '';
+    const ok = await appActions.decideBrainInference(id, approve, share);
+    if (ok) this.emit({ type: 'desenlace', projectId, noteId, desenlace: approve ? 'aceptada' : 'rechazada' });
+    return ok;
   }
   /** Archiva (olvida) un recuerdo con control de versión: si otro lo cambió, el núcleo lo rechaza. */
   async archiveNote(noteId: string) {
     const e = appState.brainEntries.find(b => String(b.id) === noteId);
-    if (!e || e.id === null || !appState.activeProject) return;
-    try { await ipcBrain.forget(appState.activeProject, e.id, e.version ?? 0); await appActions.searchBrain(appState.brainQuery ?? ''); appActions.pushToast('Recuerdo archivado', 'ok'); }
+    const projectId = appState.activeProject;
+    if (!e || e.id === null || !projectId) return;
+    try { await ipcBrain.forget(projectId, e.id, e.version ?? 0); } catch (err) { appActions.pushToast(String(err), 'error'); return; }
+    try { await appActions.searchBrain(appState.brainQuery ?? ''); appActions.pushToast('Recuerdo archivado', 'ok'); }
     catch (err) { appActions.pushToast(String(err), 'error'); }
+    this.emit({ type: 'desenlace', projectId, noteId, desenlace: 'archivada' });
   }
   /** Inserta `@BRAIN-id` en el borrador de la sesión activa. */
   referenceNote(noteId: string) {

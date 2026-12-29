@@ -2,7 +2,7 @@
 
 **Fecha:** 2026-12-04  
 **Sesión:** sesión única directa sobre `workspace-v13` (`sesion/workspace-v13`, base `f6abf6d`), sin coordinador ni agentes externos.  
-**Entorno:** macOS arm64, `codex-cli 0.173.0` (`/Users/bilalwriach/Library/pnpm/bin/codex`).  
+**Entorno:** macOS arm64, `codex-cli 0.173.0` (`~/Library/pnpm/bin/codex`).  
 **Alcance:** únicamente prueba ignorada en `src-tauri/src/codex.rs` (`#[cfg(test)]`) e informe; sin cambios de producción, sin cambios de esquema SQLite y sin llamadas a modelos.
 
 ## 1. Descubrimiento de capacidades y esquema instalado

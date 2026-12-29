@@ -807,7 +807,7 @@ kbd { font-size: 11px; color: var(--ink3); }
 .mini { width: 22px; height: 22px; border-radius: 5px; display: grid; place-items: center; color: var(--ink3); }
 .mini:hover { background: var(--tint); color: var(--ink); }
 .dropdown { position: absolute; right: 0; top: 24px; z-index: 40; min-width: 170px; padding: 4px; border-radius: 8px; border: 1px solid var(--line);
-  background: var(--glass); backdrop-filter: blur(20px) saturate(1.5); -webkit-backdrop-filter: blur(20px) saturate(1.5); box-shadow: 0 8px 24px -10px var(--glass-shade); }
+  background: var(--glass); -webkit-backdrop-filter: blur(20px) saturate(1.5); backdrop-filter: blur(20px) saturate(1.5); box-shadow: 0 8px 24px -10px var(--glass-shade); }
 .dropdown button { display: block; width: 100%; text-align: left; padding: 5px 8px; border-radius: 5px; font-size: 13px; text-transform: none; letter-spacing: 0; color: var(--ink); }
 .dropdown button:hover { background: var(--tint); }
 .inline-new { padding: 2px 4px 2px 8px; } .inline-new.sub { padding-left: 26px; }

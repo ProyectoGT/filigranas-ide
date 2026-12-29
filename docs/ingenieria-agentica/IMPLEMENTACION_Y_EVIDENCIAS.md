@@ -3,7 +3,7 @@
 **Última actualización:** 2026-12-05  
 **SHA base (`origin/main`):** `48134ab` (cierre local v1.3, PR `#128`)  
 **Rama de sesión:** `sesion/ingenieria-agentica`  
-**Worktree:** `/Users/bilalwriach/repositorios/filigranas-ide-worktrees/ingenieria-agentica`  
+**Worktree:** `~/repositorios/filigranas-ide-worktrees/ingenieria-agentica`  
 **Especificación:** [ESPECIFICACION.md](ESPECIFICACION.md) (v1.1)  
 **ADR de arquitectura:** [ADR-002_INGENIERIA_AGENTICA.md](ADR-002_INGENIERIA_AGENTICA.md)  
 **Presupuestos:** [PRESUPUESTOS.md](PRESUPUESTOS.md)

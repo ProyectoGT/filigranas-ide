@@ -20,6 +20,7 @@ const state = {
   saveDeferred: null as Deferred<number> | null,
   saveCalls: [] as { project: string; title: string }[],
   nextEntryId: 500,
+  forgetDeferred: null as Deferred<void> | null,
   inferencesByProject: {
     A: [
       { id: 1, draft: { kind: 'decision', title: 'Propuesta Aceptar', body: 'Detalle 1' } },
@@ -123,6 +124,10 @@ let cbId = 0;
         }
         return commitSave();
       }
+      case 'brain_forget':
+        if (state.forgetDeferred) await state.forgetDeferred.promise;
+        state.entriesByProject[args.project] = state.entriesByProject[args.project].filter(e => e.id !== args.id);
+        return null;
       case 'task_flow':
         return { tasks: [], plans: [] };
       case 'containers_list':
@@ -315,6 +320,71 @@ const sendReport = async (outcome: string) => {
     assert(Boolean(matchesInStore[0].noteId), 'la tarjeta conservada debe ser la confirmada con noteId');
     assert(!root.querySelector('.cv-card[data-id="c-tmp"]'), 'la provisional obsoleta c-tmp no debe reaparecer en DOM');
 
+    // --- CAMBIO DE PROYECTO ANTES DE 700 ms (FE-16): A→B→A inmediato con el estado reactivo real ---
+    await wait(800);
+    const enDisco = (p: string) => JSON.parse(state.canvasByProject[p]).cards;
+    const movida = app.w.canvas.A.cards[0].id;
+    app.setW('canvas', 'A', 'cards', c => c.id === movida, 'x', 4321);
+    void appActions.selectProject('B');
+    void appActions.selectProject('A');
+    await waitUntil(() => app.projectId() === 'A' && app.w.canvas.A?.cards.find(c => c.id === movida)?.x === 4321, 'A→B→A conserva la posición');
+    await wait(900);
+    assert(enDisco('A').find((c: any) => c.id === movida)?.x === 4321, 'el último cambio de A queda guardado');
+    app.setW('canvas', 'A', 'cards', c => c.id === movida, 'x', 4322);
+    await appActions.selectProject('B');
+    await wait(900);
+    assert(enDisco('A').find((c: any) => c.id === movida)?.x === 4322, 'cambiar a B guarda lo pendiente de A');
+    assert(enDisco('B').some((c: any) => c.id === 'c-keep-b') && !enDisco('B').some((c: any) => c.x === 4322), 'B conserva su lienzo, sin tarjetas de A');
+
+    // --- ACEPTAR, DESCARTAR Y ARCHIVAR una tarjeta movida y conectada a mano, ya guardada; con y sin cambio de proyecto ---
+    state.inferencesByProject.A = [11, 12, 13, 14].map(id => ({ id, draft: { kind: 'decision', title: 'Propuesta ' + id, body: '' } }));
+    state.entriesByProject.A.push(...[31, 32].map(id => ({ id, title: 'Recuerdo ' + id, body: '', kind: 'decision', updated: 1, version: 1 })));
+    await appActions.selectProject('A');
+    const casos = [
+      { nombre: 'aceptada con cambio', id: 'cinf-11', accion: 'Aceptar', cambio: true },
+      { nombre: 'aceptada sin cambio', id: 'cinf-12', accion: 'Aceptar', cambio: false },
+      { nombre: 'rechazada con cambio', id: 'cinf-13', accion: 'Descartar', cambio: true },
+      { nombre: 'rechazada sin cambio', id: 'cinf-14', accion: 'Descartar', cambio: false },
+      { nombre: 'archivada con cambio', id: 'c31', accion: 'Archivar', cambio: true },
+      { nombre: 'archivada sin cambio', id: 'c32', accion: 'Archivar', cambio: false },
+    ];
+    await waitUntil(() => casos.every(k => root.querySelector('.cv-card[data-id="' + k.id + '"]')), 'tarjetas de los seis casos');
+    app.setW('canvas', 'A', 'cards', l => [...l, { id: 'libre', title: 'Libre', text: '', tone: 'text', x: 900, y: 900, w: 200 } as any]);
+    casos.forEach((k, i) => {
+      app.setW('canvas', 'A', 'cards', c => c.id === k.id, { x: 1000 + i, y: 2000 + i });
+      app.setW('canvas', 'A', 'edges', l => [...l, { from: 'libre', to: k.id }]);
+    });
+    const leer = (cv: any, k: { id: string }) => {
+      const cd = cv.cards.find((c: any) => c.id === k.id);
+      return cd ? [cd.x, cd.y, !!cd.proposed, cv.edges.some((e: any) => e.from === 'libre' && e.to === k.id)].join() : 'retirada,' + cv.edges.some((e: any) => e.to === k.id);
+    };
+    const enDiscoA = () => JSON.parse(state.canvasByProject.A);
+    await waitUntil(() => casos.every((k, i) => leer(enDiscoA(), k) === [1000 + i, 2000 + i, k.accion !== 'Archivar', true].join()), 'autoguardado previo');
+    const errores: string[] = [];
+    for (const [i, k] of casos.entries()) {
+      state.decideMode = k.cambio ? 'defer' : 'ok';
+      state.decideDeferred = null;
+      state.forgetDeferred = k.cambio ? defer<void>() : null;
+      const num = Number(k.id.replace(/\\D/g, ''));
+      if (k.accion === 'Archivar') void app.api.archiveNote!(String(num));
+      else findButton(root.querySelector('.cv-card[data-id="' + k.id + '"]')!, k.accion).click();
+      if (k.cambio) {
+        await waitUntil(() => k.accion === 'Archivar' || !!state.decideDeferred, 'decisión en vuelo');
+        await appActions.selectProject('B');
+        if (k.accion === 'Archivar') state.forgetDeferred!.resolve();
+        else { state.inferencesByProject.A = state.inferencesByProject.A.filter(x => x.id !== num); state.decideDeferred!.resolve(null); }
+      }
+      await wait(900);
+      const esperado = k.accion === 'Aceptar' ? [1000 + i, 2000 + i, false, true].join() : 'retirada,false';
+      const disco = leer(enDiscoA(), k);
+      if (!k.cambio) await appActions.selectProject('B');
+      await appActions.selectProject('A');
+      await wait(100);
+      const vista = leer(app.w.canvas.A, k);
+      if (disco !== esperado || vista !== esperado) errores.push(k.nombre + ': disco ' + disco + ' · vista ' + vista + ' · esperado ' + esperado);
+    }
+    assert(!errores.length, 'desenlaces: ' + errores.join(' | '));
+
     reportPhase('cases_done');
     await sendReport('PASS');
   } catch (err: any) {
@@ -329,7 +399,7 @@ test('Brain.tsx montado en Chromium real: Aceptar, Descartar, Aprobar y comparti
   { skip: !hasChromium(), timeout: 90_000 }, async () => {
     const result = await runBrainMountHarness({
       entrySource: HARNESS_TSX,
-      reportTimeoutMs: 12_000,
+      reportTimeoutMs: 45_000,
     });
     assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));
   });

@@ -8,7 +8,8 @@ const mountBrowser = process.env.FILIGRANAS_MOUNT_CHROMIUM ||
   (process.platform === 'win32' && existsSync(windowsChrome) ? windowsChrome : undefined);
 const candidates = mountBrowser ? [mountBrowser] : undefined;
 // Cold Vite transforms can exceed the production proxy timeout on the Windows runner.
-const runtimeOptions = candidates ? { candidates, localTimeoutMs: 30_000 } : undefined;
+// Only the mounts ask for the extra Page.navigate diagnosis (#298); the product never does.
+const runtimeOptions = { diagnoseNavigation: true, ...(candidates ? { candidates, localTimeoutMs: 30_000 } : {}) };
 
 // A configured executable must exist. Report configuration errors instead of skipping mounts.
 if (candidates) probeRuntime(candidates);

@@ -99,7 +99,7 @@ Cobertura previa que se conserva y complementa: exclusividad concurrente con bar
 
 ## 6. Límites N/V
 
-1. **Atribución por modelo (LAR-CA-01…CA-08), pendiente de `DEC-05`.** Los commits de este encargo van solo con `BilalGates <bidatechsolutions@gmail.com>` y sin `Co-authored-by`, como exige el encargo; no se registra ni inventa identidad de modelo en el mensaje de Git (LAR-CA-08/09). El modelo efectivo de la sesión queda documentado aquí: GLM-5.3 (`opencode-go/glm-5.3`).
+1. **Atribución por modelo (LAR-CA-01…CA-08), pendiente de `DEC-05`.** Los commits de este encargo van solo con la cuenta del usuario y sin `Co-authored-by`, como exige el encargo; no se registra ni inventa identidad de modelo en el mensaje de Git (LAR-CA-08/09). El modelo efectivo de la sesión queda documentado aquí: GLM-5.3 (`opencode-go/glm-5.3`).
 2. **Prueba nativa con dos agentes reales en ventana Tauri, N/V.** La concurrencia se valida a nivel de contrato: dos hilos reales sobre SQLite con barrera y leases reales, y admisión evaluada con reservas reales; no se ejecutan dos motores (Claude/Codex) vivos compitiendo dentro de la app.
 3. **Reconciliación con efectos externos reales, N/V.** `reconcile` se prueba con el valor booleano de salida confirmada; confirmar la salida de un proceso real (señal, código de salida del proveedor en vivo) queda fuera de esta validación.
 4. **Multi-host, N/V.** La valla de admisión bloquea cualquier reserva sobre el mismo checkout con independencia del `host_id` (conservador), pero no hay prueba con dos máquinas reales compartiendo sistema de ficheros.

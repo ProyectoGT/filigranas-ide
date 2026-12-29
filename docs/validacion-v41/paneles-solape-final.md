@@ -14,7 +14,7 @@ La presentación heredada de `patches/before.css` coloca `.sheet-slot` fija a la
 ```sh
 pnpm install --frozen-lockfile
 pnpm build
-node tests/panelesSolapeFinal.mjs --phase=green
+node tests/panelesSolapeFinal.mjs --phase=green --mockup=/ruta/Filigranas-v4-mockup.html
 ```
 
 Para el rojo se ejecutó el mismo recorrido dirigido sobre el bundle construido antes del cambio, con `--phase=red`. El test reutiliza el driver CDP, el transporte IPC sintético y los helpers de navegación de `comparar-mockup-v4.mjs`; no modifica ese archivo ni ejecuta su suite completa. Si cambia su punto de extensión, el test falla expresamente. Bundle de producción servido por HTTP local, perfil Chromium temporal, escala 1, temas aplicados desde Ajustes. Se miden rectángulos reales con `getBoundingClientRect`, intersección y respuesta a eventos CDP de teclado y puntero.

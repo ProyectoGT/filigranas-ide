@@ -13,7 +13,7 @@
   - `tests/coautoriaUiMontaje.test.ts`
   - `docs/validacion-v41/coautoria-ui-lar-ca.md`
 
-> **Política operativa del repositorio:** los commits de este repositorio siguen usando exclusivamente `BilalGates <bidatechsolutions@gmail.com>` sin `Co-authored-by`. Este trabajo implementa la interfaz del requisito de producto de Larry para proyectos de usuarios.
+> **Política operativa del repositorio:** los commits de este repositorio siguen usando exclusivamente la cuenta del usuario sin `Co-authored-by`. Este trabajo implementa la interfaz del requisito de producto de Larry para proyectos de usuarios.
 
 ## 1. Matriz `LAR-CA-01..10` (capa UI sobre contratos `#247`)
 

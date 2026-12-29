@@ -97,7 +97,7 @@ Las pantallas o funciones que no salen en el Artifact se crean con el mismo esti
 ## Pendiente, en este orden
 
 1. **Validación nativa en el Mac del usuario** (no se puede hacer en la nube):
-   - `pnpm tauri dev` desde un worktree aparte. No tocar `/Users/bilalwriach/repositorios/filigranas-ide` ni sustituir el `.app` instalado sin autorización.
+   - `pnpm tauri dev` desde un worktree aparte. No tocar `~/repositorios/filigranas-ide` ni sustituir el `.app` instalado sin autorización.
    - Revisar: semáforo y arrastre, ⌘Q con un archivo sin guardar, Probar conexión de cada proveedor, Conectar GitHub, Preparar PR en una rama de prueba, Clonar, Actualizaciones.
    - Windows: probar los controles de ventana y el cierre con archivos sin guardar.
 2. **Por validar en Windows:** `pty_busy` usa una instantánea de procesos (hijos del shell); se comprobó que compila contra `windows-sys` para `x86_64-pc-windows-msvc`, no en una máquina real.

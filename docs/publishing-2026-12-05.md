@@ -1,6 +1,6 @@
 # Reparación de publicación · 5 de diciembre de 2026
 
-Base y candidata: `1c56d5922bbc533cfaf3290dcf03c4d17c2afdbb`, main. [CI 47576531774](https://github.com/ProyectoGT/filigranas-ide/actions/runs/47576531774) correcta en los tres checks obligatorios. Se trabaja en `sesion/publishing-repair`, worktree independiente; no se edita la copia principal ni los ámbitos de UX/ingeniería agéntica. La ruta inicial desapareció durante una limpieza externa; se reconstruyó en `/Users/bilalwriach/repositorios/filigranas-publishing-repair` y el usuario confirmó conservarla.
+Base y candidata: `1c56d5922bbc533cfaf3290dcf03c4d17c2afdbb`, main. [CI 47576531774](https://github.com/ProyectoGT/filigranas-ide/actions/runs/47576531774) correcta en los tres checks obligatorios. Se trabaja en `sesion/publishing-repair`, worktree independiente; no se edita la copia principal ni los ámbitos de UX/ingeniería agéntica. La ruta inicial desapareció durante una limpieza externa; se reconstruyó en `~/repositorios/filigranas-publishing-repair` y el usuario confirmó conservarla.
 
 ## Causa demostrada y estado remoto
 

@@ -24,7 +24,7 @@ Recomiendo **02**: los grupos ya son parte importante de esta colección. Su nav
 
 ## Evidencia
 
-Capturas fuera del repositorio en `C:/Users/marcm/Desktop/Repositorios/Proyecto GT/capturas-validacion/selector-proyectos/`: una original proporcionada y 16 tomas nuevas, una por alternativa × 1000/390 px × oscuro/claro, altura 1100 px y escala CSS 1. Para que las fotos se puedan leer fuera del visor, el navegador recibe un fondo de evidencia del tema; los HTML conservan el fondo exterior transparente requerido por el render del hilo.
+Capturas fuera del repositorio en `%USERPROFILE%/Desktop/Repositorios/Proyecto GT/capturas-validacion/selector-proyectos/`: una original proporcionada y 16 tomas nuevas, una por alternativa × 1000/390 px × oscuro/claro, altura 1100 px y escala CSS 1. Para que las fotos se puedan leer fuera del visor, el navegador recibe un fondo de evidencia del tema; los HTML conservan el fondo exterior transparente requerido por el render del hilo.
 
 Comprobado en navegador sobre Windows: siete proyectos en cada opción, ninguna anchura horizontal desbordada en documento/panel/filas en las 16 combinaciones, búsqueda y vacío, selección con flecha + Intro, cierre y foco por Escape, filtros de grupo en 02/04, los dos diálogos y cinco acciones contextuales. Se inspeccionaron visualmente las capturas y los renders. `pnpm install --frozen-lockfile` y `pnpm build` correctos; Vite conserva el aviso de importación estática/dinámica de `@tauri-apps/api/event`.
 
