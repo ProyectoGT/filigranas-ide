@@ -17,38 +17,55 @@ export function Palette(p: { app: App }) {
   const [q, setQ] = createSignal('');
   const [sel, setSel] = createSignal(0);
   const [omittedNotes, setOmittedNotes] = createSignal<Note[]>([]);
+  const [omittedRetry, setOmittedRetry] = createSignal(0);
   let input!: HTMLInputElement;
   let dialog!: HTMLDivElement;
   onMount(() => { const release = installFocusTrap(dialog, () => a.setPalette(false)); input.focus(); onCleanup(release); });
 
   // Solo consulta al núcleo los IDs de `omitted` que quedaron fuera de los 60 cargados, al abrir la paleta
-  // (nunca al abrir la app ni al teclear). La clave primitiva evita reconsultas en cada tick.
+  // (nunca al abrir la app ni al teclear). La clave primitiva evita reconsultas en cada tick e incluye la visita.
   const missingOmittedKey = createMemo(() => {
     const pid = a.projectId();
+    const visita = a.projectVisit();
+    const retry = omittedRetry();
     const cv = a.w.canvas?.[pid];
-    if (!cv?.omitted?.length) return `${pid}\0`;
+    if (!cv?.omitted?.length) return `${visita}\0${retry}\0${pid}\0`;
     const loaded = new Set((a.w.notes ?? []).filter(n => n.projectId === pid).map(n => n.id));
     const missing = omittedFaltantes(cv.omitted, loaded);
-    return `${pid}\0${missing.join(',')}`;
+    return `${visita}\0${retry}\0${pid}\0${missing.join(',')}`;
   });
   let omittedSeq = 0;
   createEffect(() => {
     const key = missingOmittedKey();
-    const sep = key.indexOf('\0');
-    const pid = key.slice(0, sep);
-    const raw = key.slice(sep + 1);
+    const [visitaRaw, , pid, raw] = key.split('\0');
+    const visita = Number(visitaRaw);
     const missing = raw ? raw.split(',') : [];
     const seq = ++omittedSeq;
     setOmittedNotes([]);
     if (!missing.length || !a.api.loadOmittedNotes) return;
     let alive = true;
-    onCleanup(() => { alive = false; });
-    void a.api.loadOmittedNotes(pid, missing).then(
+    const ac = new AbortController();
+    onCleanup(() => { alive = false; ac.abort(); });
+    void a.api.loadOmittedNotes(pid, missing, ac.signal).then(
       notes => {
-        if (!alive || seq !== omittedSeq || a.projectId() !== pid) return;
+        if (!alive || ac.signal.aborted || seq !== omittedSeq || a.projectVisit() !== visita || a.projectId() !== pid) return;
         setOmittedNotes(notes.filter(n => n.projectId === pid));
       },
-      () => {},
+      err => {
+        if (!alive || ac.signal.aborted || seq !== omittedSeq || a.projectVisit() !== visita || a.projectId() !== pid) return;
+        a.toast({
+          tone: 'bad',
+          title: 'No se pudieron cargar los recuerdos quitados',
+          detail: String(err instanceof Error ? err.message : err),
+          action: {
+            label: 'Reintentar',
+            run: () => {
+              if (alive) setOmittedRetry(n => n + 1);
+              else a.setPalette(true);
+            },
+          },
+        });
+      },
     );
   });
 

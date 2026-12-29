@@ -8,6 +8,7 @@ use crate::{err, workspace::project_path, AppState, CmdResult};
 
 const RECALL_LIMIT: usize = 6;
 const SEARCH_LIMIT: usize = 60;
+pub(crate) const ENTRIES_BY_IDS_LIMIT: usize = 500;
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
     conn.execute_batch(
@@ -239,6 +240,43 @@ fn search(conn: &Connection, project: &str, text: &str, kind: Option<&str>) -> C
     rows.collect::<rusqlite::Result<_>>().map_err(err)
 }
 
+fn entries_by_ids(conn: &Connection, project: &str, ids: &[i64]) -> CmdResult<Vec<Entry>> {
+    let mut unique = Vec::new();
+    let mut seen = HashSet::new();
+    for &id in ids {
+        if id >= 0 && seen.insert(id) {
+            unique.push(id);
+            if unique.len() > ENTRIES_BY_IDS_LIMIT {
+                return Err(format!(
+                    "la consulta admite hasta {ENTRIES_BY_IDS_LIMIT} recuerdos"
+                ));
+            }
+        }
+    }
+    if unique.is_empty() {
+        return Ok(Vec::new());
+    }
+    let placeholders = (0..unique.len())
+        .map(|i| format!("?{}", i + 2))
+        .collect::<Vec<_>>()
+        .join(",");
+    let sql = format!(
+        "SELECT {FIELDS} FROM brain_entries b
+         WHERE (b.project=?1 OR b.project IS NULL) AND b.id IN ({placeholders})
+         ORDER BY b.updated DESC,b.id DESC"
+    );
+    let mut query = conn.prepare(&sql).map_err(err)?;
+    let mut values = Vec::with_capacity(unique.len() + 1);
+    values.push(rusqlite::types::Value::from(project.to_string()));
+    for id in unique {
+        values.push(rusqlite::types::Value::from(id));
+    }
+    let rows = query
+        .query_map(rusqlite::params_from_iter(values), entry)
+        .map_err(err)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(err)
+}
+
 fn recall(conn: &Connection, project: &str, task: i64, text: &str) -> CmdResult<Vec<Entry>> {
     let (title, goal, criteria) = conn.query_row(
         "SELECT title,goal,criteria FROM tasks WHERE id=?1 AND project=?2", params![task,project],
@@ -409,6 +447,23 @@ pub async fn brain_entry(app: AppHandle, project: Option<String>, id: i64) -> Cm
         conn.query_row(&format!("SELECT {FIELDS} FROM brain_entries b WHERE b.id=?1 AND (b.project=?2 OR b.project IS NULL)"),
             params![id,project],entry).optional().map_err(err)?.ok_or_else(|| "el recuerdo ya no está disponible en este proyecto".into())
     }).await
+}
+
+#[tauri::command]
+pub async fn brain_entries_by_ids(
+    app: AppHandle,
+    project: Option<String>,
+    ids: Vec<i64>,
+) -> CmdResult<Vec<Entry>> {
+    crate::background_db_read(app, move |conn| {
+        let project = project
+            .as_deref()
+            .map(|path| project_path(conn, path))
+            .transpose()?;
+        let project = project.as_deref().unwrap_or_default();
+        entries_by_ids(conn, project, &ids)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -724,6 +779,29 @@ mod tests {
         forget(&conn,"",global,2).unwrap();
         assert!(search(&conn,"","",None).unwrap().is_empty());
         assert_eq!(search(&conn,"web","privada",None).unwrap().len(),1);
+    }
+
+    #[test]
+    fn entries_by_ids_scopes_project_ignores_missing_and_bounds_limit() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let a1 = save(&conn, "web", draft("Recuerdo A1")).unwrap();
+        let a2 = save(&conn, "web", draft("Recuerdo A2")).unwrap();
+        let global = save(&conn, "web", Draft { global: true, ..draft("Global") }).unwrap();
+        let other = save(&conn, "other", draft("Recuerdo otro proyecto")).unwrap();
+        forget(&conn, "web", a2, 1).unwrap();
+
+        let found = entries_by_ids(&conn, "web", &[a1, a1, a2, global, other, 9999, -1]).unwrap();
+        let ids: Vec<i64> = found.iter().filter_map(|e| e.draft.id).collect();
+        assert_eq!(ids.len(), 2);
+        assert!(ids.contains(&a1));
+        assert!(ids.contains(&global));
+        assert!(!ids.contains(&a2));
+        assert!(!ids.contains(&other));
+
+        assert!(entries_by_ids(&conn, "web", &[]).unwrap().is_empty());
+
+        let too_many: Vec<i64> = (1..=(ENTRIES_BY_IDS_LIMIT as i64 + 1)).collect();
+        assert!(entries_by_ids(&conn, "web", &too_many).is_err());
     }
 
 }

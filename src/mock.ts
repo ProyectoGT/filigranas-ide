@@ -1289,6 +1289,10 @@ mockIPC(
         return mockBrainGraph(a.filter);
       case 'brain_entry':
         return mockBrainEntries.find(e => e.id === a.id && (e.project === a.project || e.global)) ?? fail('Recuerdo no disponible');
+      case 'brain_entries_by_ids': {
+        const wanted = new Set<number>(Array.isArray(a.ids) ? a.ids : []);
+        return mockBrainEntries.filter(e => e.id !== null && wanted.has(e.id) && (e.project === a.project || e.global));
+      }
       case 'brain_search':
         return mockBrainEntries.filter(e => (e.project === a.project || e.global) && (!a.kind || e.kind === a.kind) && e.title.toLocaleLowerCase().includes(a.query.toLocaleLowerCase()));
       case 'task_parallel_limit':

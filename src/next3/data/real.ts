@@ -1,6 +1,6 @@
 // Backend real: proyecta el estado del núcleo (store de src/app sobre IPC Tauri) al contrato
 // del Artifact definitivo. La presentación del Artifact no cambia; sólo cambia la fuente de datos.
-import { createEffect, createRoot, on } from 'solid-js';
+import { createEffect, createRoot, createSignal, on } from 'solid-js';
 import { flowRuntime, tasks as ipcTasks, sessions as ipcSessions, gitOps as ipcGitOps } from '../../ipc';
 import { safeIpc } from '../../app/ipcTyped';
 import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, pr as ipcPr, cancelReview, api as ipcApi, type BranchInventory, type LogRow, type PullSummary, type DockerView, type ContainerAction, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
@@ -49,15 +49,47 @@ type Lectura = 'cargando' | 'ok' | 'error';
 type Externo = 'log' | 'pulls' | 'branches' | 'docker' | 'deploys';
 /** Una lectura del lienzo que no responde en este plazo cuenta como fallida: así siempre se puede reintentar. */
 const ESPERA_LECTURA_MS = 10_000;
-// Cada lectura pertenece a `project`: al cambiar de proyecto se vacía todo y nada de A se proyecta como de B.
-const ext: { log: LogRow[]; pulls: PullSummary[]; inventory: BranchInventory | null; docker: DockerView | null; project: string; links: BrainLink[]; extraEntries: Map<number, BrainEntry>; layout: any | null; layoutOk: boolean; layoutError: string | null; pullsMsg: string | null; branchesMsg: string | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[]; estado: Record<Externo, Lectura> } = { log: [], pulls: [], inventory: null, docker: null, project: '', links: [], extraEntries: new Map(), layout: null, layoutOk: false, layoutError: null, pullsMsg: null, branchesMsg: null, deploys: [], estado: { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', deploys: 'cargando' } };
+// Cada lectura pertenece a `project` y a la visita `extVisita`: al cambiar de proyecto (incluido A -> B -> A)
+// se descarta todo y ninguna respuesta anterior puede modificar el nuevo contexto.
+let extVisita = 0;
+const ext: { log: LogRow[]; pulls: PullSummary[]; inventory: BranchInventory | null; docker: DockerView | null; project: string; links: BrainLink[]; canvasEntries: Map<number, BrainEntry>; pendingPlaced: Set<number>; layout: any | null; layoutOk: boolean; layoutError: string | null; pullsMsg: string | null; branchesMsg: string | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[]; estado: Record<Externo, Lectura> } = { log: [], pulls: [], inventory: null, docker: null, project: '', links: [], canvasEntries: new Map(), pendingPlaced: new Set(), layout: null, layoutOk: false, layoutError: null, pullsMsg: null, branchesMsg: null, deploys: [], estado: { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', deploys: 'cargando' } };
 function resetExt(project: string) {
-  ext.project = project; ext.log = []; ext.pulls = []; ext.inventory = null; ext.docker = null; ext.links = []; ext.extraEntries = new Map(); ext.layout = null; ext.layoutOk = false; ext.layoutError = null; ext.pullsMsg = null; ext.branchesMsg = null; ext.deploys = [];
+  extVisita++;
+  ext.project = project; ext.log = []; ext.pulls = []; ext.inventory = null; ext.docker = null; ext.links = []; ext.canvasEntries = new Map(); ext.pendingPlaced = new Set(); ext.layout = null; ext.layoutOk = false; ext.layoutError = null; ext.pullsMsg = null; ext.branchesMsg = null; ext.deploys = [];
   ext.estado = { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', deploys: 'cargando' };
   layoutFailed.delete(project);
 }
-/** Máximo de lecturas simultáneas por id al resolver recuerdos en `omitted` fuera de los 60 cargados. */
-const OMITTED_LOAD_CONCURRENCY = 8;
+/** Límite por consulta de `brain_entries_by_ids` en `src-tauri/src/brain.rs` y tope global de lotes en vuelo. */
+const ENTRIES_BY_IDS_LIMIT = 500;
+const MAX_BATCH_CONCURRENCY = 8;
+let batchInFlight = 0;
+const batchWaiters: (() => void)[] = [];
+async function withBatchSlot<T>(signal: AbortSignal | undefined, fn: () => Promise<T>): Promise<T | undefined> {
+  if (signal?.aborted) return undefined;
+  if (batchInFlight >= MAX_BATCH_CONCURRENCY) {
+    await new Promise<void>(resolve => {
+      const wake = () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      const onAbort = () => {
+        const i = batchWaiters.indexOf(wake);
+        if (i >= 0) batchWaiters.splice(i, 1);
+        resolve();
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      batchWaiters.push(wake);
+    });
+    if (signal?.aborted) return undefined;
+  }
+  batchInFlight++;
+  try {
+    return await fn();
+  } finally {
+    batchInFlight--;
+    batchWaiters.shift()?.();
+  }
+}
 const brainEntryToNote = (b: BrainEntry, projectId: string): Note => ({
   id: String(b.id), projectId, title: b.title, kind: NOTE_KIND[b.kind] ?? 'doc',
   status: 'approved', tags: [], at: b.updated * (b.updated < 1e12 ? 1000 : 1), body: b.body, links: [],
@@ -65,7 +97,7 @@ const brainEntryToNote = (b: BrainEntry, projectId: string): Note => ({
 let freshCanvas = "";
 import { aceptarTarea, reintentarTarea, motivoAceptar, motivoReintentar, type AccionesDeps } from './taskActions';
 const layoutFailed = new Set<string>();
-import { conOmitted, parDeLienzo, paresConfirmadosDe, parseLayout, parseOmitted, recuerdoId, type Relaciones } from './pure';
+import { conOmitted, parDeLienzo, paresConfirmadosDe, parseLayout, parseOmitted, recuerdoId, tarjetasFaltantes, type Relaciones } from './pure';
 import { BRAIN_INFERENCES_LIMIT } from '../../brainCanvasModel';
 /** Error inequívoco de `src-tauri/src/brain_links.rs` (`save`) cuando uno de los recuerdos no existe en el proyecto. */
 const RECUERDOS_NO_DISPONIBLES = 'los dos recuerdos deben estar disponibles en este proyecto';
@@ -108,15 +140,20 @@ function buildWorld(): World {
     const run = mine.find(s => s.state === 'running');
     return { id: e, name: engineLabel(e), role: 'Disponible', model: e, state: run ? 'running' : mine.some(s => s.state === 'waiting') ? 'waiting' : 'idle', task: run?.title, projectId: ap };
   });
+  // Disposición guardada en el núcleo + tarjetas de notas nuevas en rejilla + relaciones reales.
+  const lay = ext.project === ap ? ext.layout : null;
+  const omitted = parseOmitted(lay?.omitted);
+  const omittedSet = new Set(omitted);
+  const placedOnCanvas = new Set(((lay?.cards ?? []) as any[]).map(c => c?.noteId).filter((id): id is string => typeof id === 'string'));
   const seenNoteIds = new Set<string>();
   const notes: Note[] = appState.brainEntries.map((b: BrainEntry) => {
     seenNoteIds.add(String(b.id));
     return brainEntryToNote(b, ap);
   });
   if (ext.project === ap) {
-    for (const b of ext.extraEntries.values()) {
+    for (const b of ext.canvasEntries.values()) {
       const id = String(b.id);
-      if (!seenNoteIds.has(id)) {
+      if (!seenNoteIds.has(id) && ((placedOnCanvas.has(id) && !omittedSet.has(id)) || (b.id !== null && ext.pendingPlaced.has(b.id)))) {
         seenNoteIds.add(id);
         notes.push(brainEntryToNote(b, ap));
       }
@@ -124,10 +161,6 @@ function buildWorld(): World {
   }
   for (const inf of appState.brainInferences) notes.push({ id: 'inf-' + inf.id, projectId: ap, title: inf.draft.title, kind: NOTE_KIND[inf.draft.kind] ?? 'idea', status: 'proposal', tags: [], at: now, body: inf.draft.body, links: [] });
   const cols = 3;
-  // Disposición guardada en el núcleo + tarjetas de notas nuevas en rejilla + relaciones reales.
-  const lay = ext.project === ap ? ext.layout : null;
-  const omitted = parseOmitted(lay?.omitted);
-  const omittedSet = new Set(omitted);
   // La búsqueda de notas puede estar pendiente, fallar o estar filtrada: su ausencia no borra el lienzo ni limpia `omitted`.
   const kept = ((lay?.cards ?? []) as any[]).map(c => { const n = notes.find(n => n.id === c.noteId); return { ...c, proposed: n ? n.status === 'proposal' : c.proposed }; });
   const placed = new Set(kept.map(c => c.noteId).filter(Boolean));
@@ -225,14 +258,27 @@ function buildMessages(sid: string): Message[] {
 export class RealBackend implements FiligranasBackend {
   private subs = new Set<(e: LiveEvent) => void>();
   private emit = (e: LiveEvent) => this.subs.forEach(f => f(e));
+  private bumpLayoutVer: () => void;
+  private placedSyncSeq = 0;
+  private omittedInFlight = new Map<string, Promise<Note[]>>();
   constructor() {
     startQuota();
+    let bump!: () => void;
     createRoot(() => {
+      const [lv, setLv] = createSignal(0);
+      bump = () => setLv(n => n + 1);
       createEffect(on(() => [appState.projects, appState.activeProject, appState.sessions, appState.permissionsBySession, appState.sendErrBySession,
         appState.streamingBySession, appState.modelBySession, appState.recentSessions, appState.queuedBySession, appState.brainEntries, appState.brainInferences, appState.contextLoad.project, appState.contextLoad.loading, appState.contextLoad.inferencesTruncated, appState.contextLoad.failed.includes('inferences'), appState.tasks, appState.jevDecisions, appState.studioScreens, appState.dockerContainers, appState.workspaceFiles, appState.openFile, appState.localServices, appState.activeDiffTexts, appState.activeDiffFile, appState.larryPlan, JSON.stringify(appState.gitStatus), appState.gitStatus?.branch,
         JSON.stringify(Object.values(appState.sessions).map(s => [s.id, s.status, s.paused, s.title, s.branch, s.integrated,
           // Leer cada clave: el objeto del store no cambia de referencia cuando cambia una sesión.
           appState.permissionsBySession[s.id]?.length, !!appState.streamingBySession[s.id], appState.sendErrBySession[s.id], appState.modelBySession[s.id], appState.queuedBySession[s.id]?.length])), triageVersion(), appState.chatLayout.active], () => this.emit({ type: 'world', world: buildWorld(), active: appState.activeProject ?? '' }), { defer: true }));
+      createEffect(on(
+        () => [appState.activeProject, appState.contextLoad.project, appState.contextLoad.loading, appState.brainEntries, lv()] as const,
+        ([ap, coreProject, loading]) => {
+          if (!ap || coreProject !== ap || loading) return;
+          void this.syncPlacedEntries(ap);
+        },
+      ));
       createEffect(() => {
         for (const sid of new Set([...Object.keys(appState.turnsBySession), ...Object.keys(appState.permissionsBySession), ...Object.keys(appState.reasoningBySession ?? {})])) {
           const list = appState.turnsBySession[sid];
@@ -245,6 +291,7 @@ export class RealBackend implements FiligranasBackend {
       createEffect(on(() => appState.activeProject, (p) => { if (p) void this.refreshExternal(p); }));
       setInterval(() => { if (appState.activeProject) void this.refreshExternal(appState.activeProject); }, 60_000);
     });
+    this.bumpLayoutVer = bump;
   }
   // Una consulta a la vez; los avisos que llegan durante ella se agrupan en una repetición.
   private ext = queuedRefresh(() => this.loadExternal(appState.activeProject ?? ''), () => {}, () => {});
@@ -281,7 +328,7 @@ export class RealBackend implements FiligranasBackend {
       if (!vigente()) return;
       if (links.status === 'fulfilled') ext.links = links.value;
       const doc = parseLayout(layout);
-      if (doc !== undefined) { ext.layout = doc; ext.layoutOk = true; ext.layoutError = null; freshCanvas = project; }
+      if (doc !== undefined) { ext.layout = doc; ext.layoutOk = true; ext.layoutError = null; freshCanvas = project; this.bumpLayoutVer(); }
       else fallo(layout.status === 'rejected' ? String(layout.reason) : 'El documento guardado no es válido.');
       avisar();
     });
@@ -327,36 +374,105 @@ export class RealBackend implements FiligranasBackend {
     try { await appActions.searchBrain(appState.brainQuery ?? ''); } catch (e) { appActions.pushToast(String(e), 'error'); }
     return true;
   }
+  /**
+   * Resuelve con una consulta por lote (`brain_entries_by_ids`) las tarjetas colocadas en el lienzo que quedaron
+   * fuera de los 60 resultados de `brain_search`, y limpia entradas ya cubiertas por la búsqueda o retiradas del lienzo.
+   */
+  private async syncPlacedEntries(project: string): Promise<void> {
+    if (ext.project !== project || !ext.layoutOk || appState.activeProject !== project) return;
+    const visita = extVisita;
+    const seq = ++this.placedSyncSeq;
+    const searchIds = new Set(appState.brainEntries.map(b => String(b.id)));
+    const placedIds = new Set(tarjetasFaltantes(ext.layout?.cards, new Set()));
+    let pruned = false;
+    for (const id of [...ext.canvasEntries.keys()]) {
+      const sid = String(id);
+      if (searchIds.has(sid) || (!placedIds.has(sid) && !ext.pendingPlaced.has(id))) {
+        ext.canvasEntries.delete(id);
+        ext.pendingPlaced.delete(id);
+        pruned = true;
+      }
+    }
+    const missing = [...placedIds].filter(id => !searchIds.has(id)).map(recuerdoId).filter((id): id is number => id !== null);
+    if (!missing.length) {
+      if (pruned) this.emit({ type: 'world', world: buildWorld(), active: project });
+      return;
+    }
+    if (typeof ipcBrain.entriesByIds !== 'function') return;
+    try {
+      const loaded = await this.fetchEntriesByIds(project, visita, missing);
+      if (visita !== extVisita || seq !== this.placedSyncSeq || ext.project !== project || appState.activeProject !== project) return;
+      const nowSearch = new Set(appState.brainEntries.map(b => String(b.id)));
+      const nowPlaced = new Set(tarjetasFaltantes(ext.layout?.cards, new Set()));
+      const nextMap = new Map<number, BrainEntry>();
+      for (const b of loaded) {
+        if (b.id !== null && !nowSearch.has(String(b.id)) && (nowPlaced.has(String(b.id)) || ext.pendingPlaced.has(b.id))) {
+          nextMap.set(b.id, b);
+        }
+      }
+      // Conservar entradas recién recolocadas aún pendientes del guardado diferido si no estaban en `missing`.
+      for (const id of ext.pendingPlaced) {
+        const cur = ext.canvasEntries.get(id);
+        if (cur && !nowSearch.has(String(id)) && !nextMap.has(id)) nextMap.set(id, cur);
+      }
+      ext.canvasEntries = nextMap;
+      this.emit({ type: 'world', world: buildWorld(), active: project });
+    } catch {
+      // Si falla la resolución auxiliar de tarjetas colocadas, el lienzo sigue operativo sin perder datos.
+    }
+  }
+  private async fetchEntriesByIds(project: string, visita: number, ids: readonly number[], signal?: AbortSignal): Promise<BrainEntry[]> {
+    const unique = [...new Set(ids)].filter(id => Number.isSafeInteger(id) && id >= 0);
+    if (!unique.length) return [];
+    const out: BrainEntry[] = [];
+    for (let i = 0; i < unique.length; i += ENTRIES_BY_IDS_LIMIT) {
+      if (signal?.aborted || visita !== extVisita || appState.activeProject !== project) return [];
+      const chunk = unique.slice(i, i + ENTRIES_BY_IDS_LIMIT);
+      const res = await withBatchSlot(signal, async () => {
+        if (signal?.aborted || visita !== extVisita || appState.activeProject !== project) return [];
+        const rows = await ipcBrain.entriesByIds(project, chunk);
+        return Array.isArray(rows) ? rows : [];
+      });
+      if (!res || signal?.aborted || visita !== extVisita || appState.activeProject !== project) return [];
+      out.push(...res);
+    }
+    return out;
+  }
+  estaEnBusqueda(projectId: string, noteId: string): boolean {
+    return appState.activeProject === projectId && appState.brainEntries.some(b => String(b.id) === noteId);
+  }
   async loadNote(projectId: string, noteId: string): Promise<Note> {
     const id = recuerdoId(noteId);
     if (id === null) throw new Error('Identificador de recuerdo no válido.');
+    const visita = extVisita;
     const b = await ipcBrain.entry(projectId, id);
-    if (b.id !== null && ext.project === projectId && appState.activeProject === projectId) {
-      ext.extraEntries.set(b.id, b);
+    if (!b || typeof b !== 'object') throw new Error('el recuerdo ya no está disponible en este proyecto');
+    if (b.id !== null && visita === extVisita && ext.project === projectId && appState.activeProject === projectId) {
+      ext.canvasEntries.set(b.id, b);
+      ext.pendingPlaced.add(b.id);
     }
     return brainEntryToNote(b, projectId);
   }
-  async loadOmittedNotes(projectId: string, noteIds: readonly string[]): Promise<Note[]> {
+  async loadOmittedNotes(projectId: string, noteIds: readonly string[], signal?: AbortSignal): Promise<Note[]> {
     const ids = [...new Set(noteIds)].map(recuerdoId).filter((id): id is number => id !== null);
-    if (!ids.length) return [];
-    const found: (Note | null)[] = new Array(ids.length).fill(null);
-    let nextIdx = 0;
-    const worker = async () => {
-      while (nextIdx < ids.length) {
-        if (appState.activeProject !== projectId) return;
-        const i = nextIdx++;
-        try {
-          const b = await ipcBrain.entry(projectId, ids[i]);
-          if (appState.activeProject !== projectId) return;
-          found[i] = brainEntryToNote(b, projectId);
-        } catch {
-          // Recuerdo archivado, borrado o no disponible: no se ofrece como recuperable ni provoca error.
-        }
-      }
-    };
-    await Promise.all(Array.from({ length: Math.min(OMITTED_LOAD_CONCURRENCY, ids.length) }, worker));
-    if (appState.activeProject !== projectId) return [];
-    return found.filter((n): n is Note => n !== null);
+    if (!ids.length || signal?.aborted) return [];
+    const visita = extVisita;
+    const dedupKey = `${visita}\0${projectId}\0${ids.join(',')}`;
+    const existing = this.omittedInFlight.get(dedupKey);
+    if (existing) {
+      const notes = await existing;
+      return signal?.aborted || visita !== extVisita || appState.activeProject !== projectId ? [] : notes;
+    }
+    const task = (async () => {
+      const rows = await this.fetchEntriesByIds(projectId, visita, ids, signal);
+      if (signal?.aborted || visita !== extVisita || appState.activeProject !== projectId) return [];
+      return rows.map(b => brainEntryToNote(b, projectId));
+    })();
+    const tracked = task.finally(() => {
+      if (this.omittedInFlight.get(dedupKey) === tracked) this.omittedInFlight.delete(dedupKey);
+    });
+    this.omittedInFlight.set(dedupKey, tracked);
+    return tracked;
   }
   /** Relaciones de la disposición ya leída. Antes de leerla no se escribe nada: no se pisa lo que ya había. */
   canvasLeido(pid: string): Relaciones | undefined {
@@ -370,7 +486,15 @@ export class RealBackend implements FiligranasBackend {
     const fallo = (m: string) => { ok = false; appActions.pushToast(m, 'error'); };
     try { await ipcBrain.saveCanvas(pid, JSON.stringify(cv)); } catch (e) { fallo(`No se pudo guardar el lienzo: ${e}`); return false; }
     // Una lectura iniciada antes de esta escritura ya no puede sustituirla.
-    if (ext.project === pid) { ext.layout = cv; ext.layoutOk = true; }
+    if (ext.project === pid) {
+      ext.layout = cv;
+      ext.layoutOk = true;
+      ext.pendingPlaced.clear();
+      const placedIds = new Set(tarjetasFaltantes(cv.cards, new Set()));
+      for (const id of [...ext.canvasEntries.keys()]) {
+        if (!placedIds.has(String(id))) ext.canvasEntries.delete(id);
+      }
+    }
     // Relaciones entre notas confirmadas: las que el usuario dibuja se crean en Brain; las que quita, se borran.
     // Solo se tocan esas, y siempre contra lo que hay ahora en Brain: las que no se llegaron a mostrar no se borran.
     const cardsById = new Map(cv.cards.map(c => [c.id, c]));
@@ -443,10 +567,10 @@ export class RealBackend implements FiligranasBackend {
     const projectId = appState.activeProject;
     const numId = recuerdoId(noteId);
     const e = appState.brainEntries.find(b => String(b.id) === noteId)
-      ?? (numId !== null && projectId && ext.project === projectId ? ext.extraEntries.get(numId) : undefined);
+      ?? (numId !== null && projectId && ext.project === projectId ? ext.canvasEntries.get(numId) : undefined);
     if (!e || e.id === null || !projectId) return;
     try { await ipcBrain.forget(projectId, e.id, e.version ?? 0); } catch (err) { appActions.pushToast(String(err), 'error'); return; }
-    if (ext.project === projectId) ext.extraEntries.delete(e.id);
+    if (ext.project === projectId) { ext.canvasEntries.delete(e.id); ext.pendingPlaced.delete(e.id); }
     // Como al aceptar: el lienzo cambia al confirmar el núcleo, antes de que el autoguardado cree una relación ya imposible.
     appActions.dropBrainEntry(e.id);
     this.emit({ type: 'desenlace', projectId, noteId, desenlace: 'archivada' });

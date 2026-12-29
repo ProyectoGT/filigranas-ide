@@ -90,6 +90,16 @@ export function omittedFaltantes(raw: unknown, loadedIds: ReadonlySet<string>): 
   return parseOmitted(raw).filter(id => !loadedIds.has(id) && recuerdoId(id) !== null);
 }
 
+/** IDs numéricos de tarjetas colocadas en el lienzo que no están presentes en `loadedIds`. */
+export function tarjetasFaltantes(cards: readonly { noteId?: string }[] | undefined, loadedIds: ReadonlySet<string>): string[] {
+  if (!Array.isArray(cards)) return [];
+  const seen = new Set<string>();
+  for (const c of cards) {
+    if (typeof c?.noteId === 'string' && !loadedIds.has(c.noteId) && recuerdoId(c.noteId) !== null) seen.add(c.noteId);
+  }
+  return [...seen];
+}
+
 /** Devuelve el lienzo con `omitted` normalizado, o sin esa clave si está vacía. */
 export function conOmitted<C extends object>(cv: C, omitted: readonly string[]): C {
   const clean = parseOmitted(omitted);

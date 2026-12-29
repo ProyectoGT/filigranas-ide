@@ -1903,6 +1903,7 @@ export const brain = {
     invoke<number | null>('brain_decide_inference', { project, id, approve, share: share ?? null }),
   graph: (filter: BrainGraphFilter) => invoke<BrainGraphData>('brain_graph', { filter }),
   entry: (project: string | null, id: number) => invoke<BrainEntry>('brain_entry', { project, id }),
+  entriesByIds: (project: string | null, ids: number[]) => invoke<BrainEntry[]>('brain_entries_by_ids', { project, ids }),
   search: (project: string | null, query: string, kind: BrainKind | null) => invoke<BrainEntry[]>('brain_search', { project, query, kind }),
   preview: (project: string, task: number, query: string) => invoke<BrainEntry[]>('brain_preview', { project, task, query }),
   save: (project: string | null, draft: BrainDraft, confirmed: boolean) => invoke<number>('brain_save', { project, draft, confirmed }),

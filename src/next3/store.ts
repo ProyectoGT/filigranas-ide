@@ -40,8 +40,10 @@ export function createApp(api: FiligranasBackend) {
     });
     const real = !!api.activeProject;
     const [projectId, setProjectIdRaw] = createSignal(real ? api.activeProject!() : 'fil');
+    // Generación por visita al proyecto: invalida lecturas tardías incluso en retornos A -> B -> A.
+    const [projectVisit, setProjectVisit] = createSignal(0);
     const ensureUi = (pid: string) => { if (!ui[pid]) setUi(pid, { tool: null, session: w.sessions?.find(s => s.projectId === pid && !s.parentId)?.id ?? '' }); };
-    const setProjectId = (pid: string) => { ensureUi(pid); setProjectIdRaw(pid); };
+    const setProjectId = (pid: string) => { ensureUi(pid); if (pid !== projectId()) setProjectVisit(v => v + 1); setProjectIdRaw(pid); };
     const [home, setHome] = createSignal(true);
     const [expanded, setExpanded] = createSignal(false);
     const [focus, setFocusRaw] = createSignal(false);
@@ -298,6 +300,7 @@ export function createApp(api: FiligranasBackend) {
     /** Abre un recuerdo en Brain: si su tarjeta se quitó del lienzo, la vuelve a colocar y la saca de `omitted`. */
     function abrirNotaEnBrain(noteId: string): Promise<void> {
       const pid = projectId();
+      const visita = projectVisit();
       const cv = w.canvas?.[pid];
       const existing = cv?.cards.find(x => x.noteId === noteId);
       if (existing) {
@@ -312,7 +315,8 @@ export function createApp(api: FiligranasBackend) {
         return Promise.resolve();
       }
       const note = w.notes?.find(n => n.id === noteId && n.projectId === pid);
-      if (note) {
+      const confiableEnMemoria = !api.loadNote || !api.estaEnBusqueda || api.estaEnBusqueda(pid, noteId);
+      if (note && confiableEnMemoria) {
         const next = recolocarNota(cv, note);
         batch(() => {
           setW('canvas', pid, 'cards', next.cards);
@@ -327,14 +331,14 @@ export function createApp(api: FiligranasBackend) {
         toast({ tone: 'bad', title: 'No se pudo cargar el recuerdo', detail: 'El recuerdo ya no está disponible en este proyecto.' });
         return Promise.resolve();
       }
-      const clave = `${pid}\0${noteId}`;
+      const clave = `${visita}\0${pid}\0${noteId}`;
       const activa = cargandoNota.get(clave);
       if (activa) return activa;
       const tarea = (async () => {
         try {
           const loaded = await api.loadNote!(pid, noteId);
-          // Si cambió de proyecto durante la carga, no tocar ni el nuevo ni el anterior.
-          if (projectId() !== pid) return;
+          // Si cambió de proyecto durante la carga (incluido A -> B -> A), no tocar ningún lienzo.
+          if (projectVisit() !== visita || projectId() !== pid) return;
           const cvNow = w.canvas?.[pid];
           if (!cvNow || !lienzoListo()) {
             setModes('card', '');
@@ -345,9 +349,9 @@ export function createApp(api: FiligranasBackend) {
           const existingNow = cvNow.cards.find(x => x.noteId === noteId);
           const next = existingNow ? cvNow : recolocarNota(cvNow, loaded);
           batch(() => {
-            if (!w.notes?.some(n => n.id === loaded.id && n.projectId === pid)) {
-              setW('notes', l => [...(l ?? []), loaded]);
-            }
+            const idx = (w.notes ?? []).findIndex(n => n.id === loaded.id && n.projectId === pid);
+            if (idx >= 0) setW('notes', idx, loaded);
+            else setW('notes', l => [...(l ?? []), loaded]);
             if (!existingNow) {
               setW('canvas', pid, 'cards', next.cards);
               setW('canvas', pid, 'omitted', next.omitted?.length ? next.omitted : undefined);
@@ -356,7 +360,7 @@ export function createApp(api: FiligranasBackend) {
           });
           if (tool() !== 'brain' || home()) openTool('brain');
         } catch (err) {
-          if (projectId() !== pid) return;
+          if (projectVisit() !== visita || projectId() !== pid) return;
           setModes('card', '');
           toast({ tone: 'bad', title: 'No se pudo cargar el recuerdo', detail: String(err instanceof Error ? err.message : err) });
         }
@@ -372,7 +376,7 @@ export function createApp(api: FiligranasBackend) {
     const setSideW = (v: number) => { setSideWRaw(v); keep('sideW', v); };
     const setSideOpen = (v: boolean) => { vt(() => setSideOpenRaw(v)); keep('sideOpen', v); };
 
-    return { w, setW, ready, msgs, streams, drafts, setDraft, ui, projectId, project, tool, sessionId, session, parent, children, messages, attention, now,
+    return { w, setW, ready, msgs, streams, drafts, setDraft, ui, projectId, projectVisit, project, tool, sessionId, session, parent, children, messages, attention, now,
       home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
       toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, abrirNotaEnBrain, lienzoListo, enBrain: lienzo.enBrain, recuerdoDe: (pid: string, noteId: string) => resueltas.get(pid)?.get(noteId) ?? undefined, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
   });
