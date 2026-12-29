@@ -44,15 +44,14 @@ export function Palette(p: { app: App }) {
     setOmittedNotes([]);
     if (!missing.length || !a.api.loadOmittedNotes) return;
     let alive = true;
-    const ac = new AbortController();
-    onCleanup(() => { alive = false; ac.abort(); });
-    void a.api.loadOmittedNotes(pid, missing, ac.signal).then(
+    onCleanup(() => { alive = false; });
+    void a.api.loadOmittedNotes(pid, missing).then(
       notes => {
-        if (!alive || ac.signal.aborted || seq !== omittedSeq || a.projectVisit() !== visita || a.projectId() !== pid) return;
+        if (!alive || seq !== omittedSeq || a.projectVisit() !== visita || a.projectId() !== pid) return;
         setOmittedNotes(notes.filter(n => n.projectId === pid));
       },
       err => {
-        if (!alive || ac.signal.aborted || seq !== omittedSeq || a.projectVisit() !== visita || a.projectId() !== pid) return;
+        if (!alive || seq !== omittedSeq || a.projectVisit() !== visita || a.projectId() !== pid) return;
         a.toast({
           tone: 'bad',
           title: 'No se pudieron cargar los recuerdos quitados',

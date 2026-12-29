@@ -52,44 +52,15 @@ const ESPERA_LECTURA_MS = 10_000;
 // Cada lectura pertenece a `project` y a la visita `extVisita`: al cambiar de proyecto (incluido A -> B -> A)
 // se descarta todo y ninguna respuesta anterior puede modificar el nuevo contexto.
 let extVisita = 0;
-const ext: { log: LogRow[]; pulls: PullSummary[]; inventory: BranchInventory | null; docker: DockerView | null; project: string; links: BrainLink[]; canvasEntries: Map<number, BrainEntry>; pendingPlaced: Set<number>; layout: any | null; layoutOk: boolean; layoutError: string | null; pullsMsg: string | null; branchesMsg: string | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[]; estado: Record<Externo, Lectura> } = { log: [], pulls: [], inventory: null, docker: null, project: '', links: [], canvasEntries: new Map(), pendingPlaced: new Set(), layout: null, layoutOk: false, layoutError: null, pullsMsg: null, branchesMsg: null, deploys: [], estado: { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', deploys: 'cargando' } };
+const ext: { log: LogRow[]; pulls: PullSummary[]; inventory: BranchInventory | null; docker: DockerView | null; project: string; links: BrainLink[]; canvasEntries: Map<number, BrainEntry>; pendingPlaced: Set<number>; placedWarned: boolean; layout: any | null; layoutOk: boolean; layoutError: string | null; pullsMsg: string | null; branchesMsg: string | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[]; estado: Record<Externo, Lectura> } = { log: [], pulls: [], inventory: null, docker: null, project: '', links: [], canvasEntries: new Map(), pendingPlaced: new Set(), placedWarned: false, layout: null, layoutOk: false, layoutError: null, pullsMsg: null, branchesMsg: null, deploys: [], estado: { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', deploys: 'cargando' } };
 function resetExt(project: string) {
   extVisita++;
-  ext.project = project; ext.log = []; ext.pulls = []; ext.inventory = null; ext.docker = null; ext.links = []; ext.canvasEntries = new Map(); ext.pendingPlaced = new Set(); ext.layout = null; ext.layoutOk = false; ext.layoutError = null; ext.pullsMsg = null; ext.branchesMsg = null; ext.deploys = [];
+  ext.project = project; ext.log = []; ext.pulls = []; ext.inventory = null; ext.docker = null; ext.links = []; ext.canvasEntries = new Map(); ext.pendingPlaced = new Set(); ext.placedWarned = false; ext.layout = null; ext.layoutOk = false; ext.layoutError = null; ext.pullsMsg = null; ext.branchesMsg = null; ext.deploys = [];
   ext.estado = { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', deploys: 'cargando' };
   layoutFailed.delete(project);
 }
-/** Límite por consulta de `brain_entries_by_ids` en `src-tauri/src/brain.rs` y tope global de lotes en vuelo. */
+/** Límite por consulta de `brain_entries_by_ids` en `src-tauri/src/brain.rs`. */
 const ENTRIES_BY_IDS_LIMIT = 500;
-const MAX_BATCH_CONCURRENCY = 8;
-let batchInFlight = 0;
-const batchWaiters: (() => void)[] = [];
-async function withBatchSlot<T>(signal: AbortSignal | undefined, fn: () => Promise<T>): Promise<T | undefined> {
-  if (signal?.aborted) return undefined;
-  if (batchInFlight >= MAX_BATCH_CONCURRENCY) {
-    await new Promise<void>(resolve => {
-      const wake = () => {
-        signal?.removeEventListener('abort', onAbort);
-        resolve();
-      };
-      const onAbort = () => {
-        const i = batchWaiters.indexOf(wake);
-        if (i >= 0) batchWaiters.splice(i, 1);
-        resolve();
-      };
-      signal?.addEventListener('abort', onAbort, { once: true });
-      batchWaiters.push(wake);
-    });
-    if (signal?.aborted) return undefined;
-  }
-  batchInFlight++;
-  try {
-    return await fn();
-  } finally {
-    batchInFlight--;
-    batchWaiters.shift()?.();
-  }
-}
 const brainEntryToNote = (b: BrainEntry, projectId: string): Note => ({
   id: String(b.id), projectId, title: b.title, kind: NOTE_KIND[b.kind] ?? 'doc',
   status: 'approved', tags: [], at: b.updated * (b.updated < 1e12 ? 1000 : 1), body: b.body, links: [],
@@ -375,10 +346,10 @@ export class RealBackend implements FiligranasBackend {
     return true;
   }
   /**
-   * Resuelve con una consulta por lote (`brain_entries_by_ids`) las tarjetas colocadas en el lienzo que quedaron
+   * Resuelve en serie por lotes (`brain_entries_by_ids`) las tarjetas colocadas en el lienzo que quedaron
    * fuera de los 60 resultados de `brain_search`, y limpia entradas ya cubiertas por la búsqueda o retiradas del lienzo.
    */
-  private async syncPlacedEntries(project: string): Promise<void> {
+  private async syncPlacedEntries(project: string, manualRetry = false): Promise<void> {
     if (ext.project !== project || !ext.layoutOk || appState.activeProject !== project) return;
     const visita = extVisita;
     const seq = ++this.placedSyncSeq;
@@ -395,6 +366,7 @@ export class RealBackend implements FiligranasBackend {
     }
     const missing = [...placedIds].filter(id => !searchIds.has(id)).map(recuerdoId).filter((id): id is number => id !== null);
     if (!missing.length) {
+      ext.placedWarned = false;
       if (pruned) this.emit({ type: 'world', world: buildWorld(), active: project });
       return;
     }
@@ -410,31 +382,36 @@ export class RealBackend implements FiligranasBackend {
           nextMap.set(b.id, b);
         }
       }
-      // Conservar entradas recién recolocadas aún pendientes del guardado diferido si no estaban en `missing`.
       for (const id of ext.pendingPlaced) {
         const cur = ext.canvasEntries.get(id);
         if (cur && !nowSearch.has(String(id)) && !nextMap.has(id)) nextMap.set(id, cur);
       }
       ext.canvasEntries = nextMap;
+      ext.placedWarned = false;
       this.emit({ type: 'world', world: buildWorld(), active: project });
-    } catch {
-      // Si falla la resolución auxiliar de tarjetas colocadas, el lienzo sigue operativo sin perder datos.
+    } catch (err) {
+      if (visita !== extVisita || seq !== this.placedSyncSeq || ext.project !== project || appState.activeProject !== project) return;
+      if (!ext.placedWarned || manualRetry) {
+        ext.placedWarned = true;
+        this.emit({
+          type: 'notice',
+          tone: 'bad',
+          title: 'No se pudieron cargar recuerdos del lienzo',
+          detail: String(err instanceof Error ? err.message : err),
+          action: { label: 'Reintentar', run: () => { void this.syncPlacedEntries(project, true); } },
+        });
+      }
     }
   }
-  private async fetchEntriesByIds(project: string, visita: number, ids: readonly number[], signal?: AbortSignal): Promise<BrainEntry[]> {
+  private async fetchEntriesByIds(project: string, visita: number, ids: readonly number[]): Promise<BrainEntry[]> {
     const unique = [...new Set(ids)].filter(id => Number.isSafeInteger(id) && id >= 0);
     if (!unique.length) return [];
     const out: BrainEntry[] = [];
     for (let i = 0; i < unique.length; i += ENTRIES_BY_IDS_LIMIT) {
-      if (signal?.aborted || visita !== extVisita || appState.activeProject !== project) return [];
-      const chunk = unique.slice(i, i + ENTRIES_BY_IDS_LIMIT);
-      const res = await withBatchSlot(signal, async () => {
-        if (signal?.aborted || visita !== extVisita || appState.activeProject !== project) return [];
-        const rows = await ipcBrain.entriesByIds(project, chunk);
-        return Array.isArray(rows) ? rows : [];
-      });
-      if (!res || signal?.aborted || visita !== extVisita || appState.activeProject !== project) return [];
-      out.push(...res);
+      if (visita !== extVisita || appState.activeProject !== project) return [];
+      const rows = await ipcBrain.entriesByIds(project, unique.slice(i, i + ENTRIES_BY_IDS_LIMIT));
+      if (visita !== extVisita || appState.activeProject !== project) return [];
+      if (Array.isArray(rows)) out.push(...rows);
     }
     return out;
   }
@@ -453,20 +430,19 @@ export class RealBackend implements FiligranasBackend {
     }
     return brainEntryToNote(b, projectId);
   }
-  async loadOmittedNotes(projectId: string, noteIds: readonly string[], signal?: AbortSignal): Promise<Note[]> {
+  async loadOmittedNotes(projectId: string, noteIds: readonly string[]): Promise<Note[]> {
     const ids = [...new Set(noteIds)].map(recuerdoId).filter((id): id is number => id !== null);
-    if (!ids.length || signal?.aborted) return [];
+    if (!ids.length) return [];
     const visita = extVisita;
     const dedupKey = `${visita}\0${projectId}\0${ids.join(',')}`;
     const existing = this.omittedInFlight.get(dedupKey);
     if (existing) {
       const notes = await existing;
-      return signal?.aborted || visita !== extVisita || appState.activeProject !== projectId ? [] : notes;
+      return visita !== extVisita || appState.activeProject !== projectId ? [] : notes;
     }
     const task = (async () => {
-      const rows = await this.fetchEntriesByIds(projectId, visita, ids, signal);
-      if (signal?.aborted || visita !== extVisita || appState.activeProject !== projectId) return [];
-      return rows.map(b => brainEntryToNote(b, projectId));
+      const rows = await this.fetchEntriesByIds(projectId, visita, ids);
+      return visita !== extVisita || appState.activeProject !== projectId ? [] : rows.map(b => brainEntryToNote(b, projectId));
     })();
     const tracked = task.finally(() => {
       if (this.omittedInFlight.get(dedupKey) === tracked) this.omittedInFlight.delete(dedupKey);

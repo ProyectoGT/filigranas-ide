@@ -46,7 +46,7 @@ export type LiveEvent =
   | { type: 'desenlace'; projectId: string; noteId: string; desenlace: 'aceptada'; entrada: number }
   /** Aristas huérfanas invisibles rechazadas por el núcleo y ya retiradas del documento guardado. */
   | { type: 'aristasHuerfanas'; projectId: string; pares: string[] }
-  | { type: 'notice'; tone: 'info' | 'ok' | 'warn' | 'bad'; title: string; detail?: string };
+  | { type: 'notice'; tone: 'info' | 'ok' | 'warn' | 'bad'; title: string; detail?: string; action?: { label: string; run: () => void } };
 
 export interface FiligranasBackend {
   world(): Promise<World>;
@@ -72,8 +72,8 @@ export interface FiligranasBackend {
   estaEnBusqueda?(projectId: string, noteId: string): boolean;
   /** Carga un recuerdo concreto del proyecto por su id numérico (p. ej. si quedó fuera del límite de búsqueda). */
   loadNote?(projectId: string, noteId: string): Promise<import('../types').Note>;
-  /** Carga por lote los recuerdos omitidos que faltan en memoria; propaga errores reales y respeta cancelación. */
-  loadOmittedNotes?(projectId: string, noteIds: readonly string[], signal?: AbortSignal): Promise<import('../types').Note[]>;
+  /** Carga por lote los recuerdos omitidos que faltan en memoria; propaga errores reales. */
+  loadOmittedNotes?(projectId: string, noteIds: readonly string[]): Promise<import('../types').Note[]>;
   decideProposal?(noteId: string, approve: boolean, share?: boolean): Promise<boolean>;
   archiveNote?(noteId: string): Promise<void>;
   referenceNote?(noteId: string): void;
