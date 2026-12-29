@@ -23,6 +23,7 @@ const variantes = [
 const ms = desde => Math.round(performance.now() - desde);
 const disponible = () => Math.floor(limite - performance.now() - margenCierre);
 const registrar = datos => console.log('[almacen-chromium]', JSON.stringify(datos));
+const codigo = error => /^[A-Z0-9_]+$/.test(error.code ?? '') ? error.code : 'desconocido';
 
 async function medir(perfil, variante, ronda, copiaMs = 0, verificar = false) {
   const gate = await networkGate([]);
@@ -63,7 +64,10 @@ async function medir(perfil, variante, ronda, copiaMs = 0, verificar = false) {
       if (child.pid) {
         await cdp.close();
         if (child.exitCode === null && child.signalCode === null) {
-          await once(child, 'exit', { signal: AbortSignal.timeout(1_000) });
+          await once(child, 'exit', { signal: AbortSignal.timeout(1_000) }).catch(error => {
+            resultado.fallo = 'cierre';
+            resultado.codigo = codigo(error);
+          });
         }
       }
     } finally {
@@ -113,8 +117,15 @@ async function comparar() {
           const muestra = await medir(perfil, variante, ronda, copiaMs);
           muestras.get(variante).push(muestra);
           if (muestra.fallo) process.exitCode = 1;
+        } catch (error) {
+          const muestra = { variante: variante.nombre, ronda, fallo: 'preparacion', codigo: codigo(error) };
+          registrar(muestra);
+          muestras.get(variante).push(muestra);
+          process.exitCode = 1;
         } finally {
-          await borrar(perfil);
+          await borrar(perfil).catch(error => {
+            registrar({ variante: variante.nombre, ronda, limpiezaDiferida: codigo(error) });
+          });
         }
       }
     }
@@ -127,7 +138,7 @@ async function comparar() {
   }
 }
 
-await comparar().catch(() => {
-  console.log('::warning::[almacen-chromium] no se pudo completar la comparación de perfiles temporales');
+await comparar().catch(error => {
+  console.log(`::warning::[almacen-chromium] no se pudo completar la comparación de perfiles temporales (${codigo(error)})`);
   process.exitCode = 1;
 });
