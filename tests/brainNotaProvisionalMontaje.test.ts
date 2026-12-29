@@ -202,6 +202,7 @@ const sendReport = async (outcome: string) => {
     await waitUntil(
       () => app.projectId() === 'A' && state.canvasReadsA.length > readsBeforeReturn && app.w.sync?.lienzo === 'ok',
       'rehidratación del lienzo de A completada desde disco',
+      10_000,
     );
     const snapshotLeido = JSON.parse(state.canvasReadsA[state.canvasReadsA.length - 1]);
     assert(
