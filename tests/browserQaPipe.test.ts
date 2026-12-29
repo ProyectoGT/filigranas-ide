@@ -189,6 +189,7 @@ test('#362: stderr table preserves Chrome diagnostics and hides private fragment
     '~/synthetic/profile', 'file%3A%2F%2F%2FUsers%2Fsynthetic', 'synthetic.invalid/path?token=secret',
     'token=secret', 'token: secret', 'key="secret with spaces"', 'token=123456789',
     '../Users/synthetic/x', './Users/synthetic', 'dir-/Users/synthetic', 'Library/synthetic/x', '~synthetic/Library',
+    '"synthetic name/path with spaces"',
     'dir\x1b[31m/Users/synthetic/x', 'synthetic@machine.local', 'synthetic.invalid',
   ];
   for (const [index, raw] of privateValues.entries()) {

@@ -77,7 +77,7 @@ function sanitizeStderrLine(raw) {
   const text = clean.slice(header?.[0].length ?? 0)
     .replace(/\S*\bhttps?:\/\/\S+/gi, OMITTED)
     // A path may contain spaces. Its end cannot be inferred reliably.
-    .replace(/\S*(?:[\\/]|%[\da-f]{2}).*$/i, OMITTED)
+    .replace(/(?:(?<!\w)"[^"]*|(?<!\w)'[^']*|\S*)(?:[\\/]|%[\da-f]{2}).*$/i, OMITTED)
     .replace(/\b([\w-]+)(\s*=\s*)("[^"]*(?:"|$)|'[^']*(?:'|$)|\S+)/g,
       (match, key, separator, value) => /^\d{1,8}$/.test(value) ? match : key + separator + OMITTED)
     .replace(/\b(token\s*:\s*).+$/i, '$1' + OMITTED)
