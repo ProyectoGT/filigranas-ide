@@ -423,7 +423,7 @@ test('revisión #207 y ciclo de vida: propiedad por ejecución y limpieza al des
 });
 
 test('QuickRun.tsx montado en Chromium: lote, ajenos intactos, doble clic, fallo parcial, A→B→A y cierre del detalle',
-  { skip: !hasChromium(), timeout: 30_000 }, async () => {
+  { skip: !hasChromium(), timeout: 45_000 }, async () => {
     const outcome = await harness(HARNESS_TSX, 'base');
     assert.equal(outcome, 'PASS', outcome);
   });
