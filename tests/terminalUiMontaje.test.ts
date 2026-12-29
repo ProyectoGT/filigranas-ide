@@ -316,7 +316,7 @@ const ROOT_HTML = `
 
 test(
   'RF-16 / FE-02 / UX-34 / CA-10: montaje real de xterm 6.0.0 en Chromium headless, sin GPU cae fiel al renderer DOM (A->B->A, tema reactivo, resize, inflight, exit)',
-  { skip: !hasChromium(), timeout: 30_000 },
+  { skip: !hasChromium(), timeout: 45_000 },
   async () => {
     const result = await runBrainMountHarness({
       entrySource: HARNESS_TSX,

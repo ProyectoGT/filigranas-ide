@@ -522,7 +522,7 @@ const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
 `;
 
 test('SessionBar.tsx real con OpenCode en Chromium: catálogo, variantes reales, creación, variante ausente, modelo retirado y A->B->A',
-  { skip: !hasChromium(), timeout: 30_000 }, async () => {
+  { skip: !hasChromium(), timeout: 45_000 }, async () => {
     let report = 'NO_REPORT';
     let reportResolve!: (v: string) => void;
     const reportDone = new Promise<string>((r) => { reportResolve = r; });
@@ -573,9 +573,10 @@ test('SessionBar.tsx real con OpenCode en Chromium: catálogo, variantes reales,
     const addr = server.httpServer?.address();
     assert.ok(addr && typeof addr === 'object');
     const origin = `http://127.0.0.1:${addr.port}`;
-    const browser = await launch({ origins: [origin] });
+    let browser: Awaited<ReturnType<typeof launch>> | undefined;
     let timer: ReturnType<typeof setTimeout> | undefined;
     try {
+      browser = await launch({ origins: [origin] });
       await browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + VIRTUAL_HTML } });
       const outcome = await Promise.race([
         reportDone,
@@ -587,7 +588,7 @@ test('SessionBar.tsx real con OpenCode en Chromium: catálogo, variantes reales,
       assert.equal(outcome, 'PASS', outcome);
     } finally {
       clearTimeout(timer);
-      await browser.close();
+      await browser?.close();
       await server.close();
     }
   });

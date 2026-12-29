@@ -833,7 +833,7 @@ function assert(cond: unknown, msg: string): asserts cond {
 
 test(
   'RealConexiones montado en Chromium real: error IPC vs vacío con Reintentar, carreras fuera de orden, bloqueo doble clic, error en revokeDevice, higiene/redacción de secretos, TTL y portapapeles de enlace Remote',
-  { skip: !hasChromium(), timeout: 30_000 },
+  { skip: !hasChromium(), timeout: 45_000 },
   async () => {
     const result = await runBrainMountHarness({
       entrySource: CONEXIONES_HARNESS_TSX,
@@ -846,7 +846,7 @@ test(
 
 test(
   'RealSeguridad y RealPreferencias montados en Chromium real: sbx fallo vs éxito, bloqueo doble clic, redacción, cleanup al desmontar y preferencias reactivas',
-  { skip: !hasChromium(), timeout: 30_000 },
+  { skip: !hasChromium(), timeout: 45_000 },
   async () => {
     const result = await runBrainMountHarness({
       entrySource: SEGURIDAD_PREFS_HARNESS_TSX,
@@ -859,7 +859,7 @@ test(
 
 test(
   'Navigator montado en Chromium real: tooltip con teclado (focus/blur/Escape), lista vacía sin .thread-band, visible acotado, at<=0 sin 01:00 y respaldo permission/error',
-  { skip: !hasChromium(), timeout: 30_000 },
+  { skip: !hasChromium(), timeout: 45_000 },
   async () => {
     const result = await runBrainMountHarness({
       entrySource: NAVIGATOR_HARNESS_TSX,
@@ -872,7 +872,7 @@ test(
 
 test(
   'SpecView montado en Chromium real: transición A -> B (sin fuga stale) -> null con requisitos, ADRs y badge de riesgo',
-  { skip: !hasChromium(), timeout: 30_000 },
+  { skip: !hasChromium(), timeout: 45_000 },
   async () => {
     const result = await runBrainMountHarness({
       entrySource: SPEC_HARNESS_TSX,
