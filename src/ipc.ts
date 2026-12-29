@@ -2842,6 +2842,8 @@ export const dataBackups = {
   create: () => invoke<DataBackup[]>('data_backup_create'),
   exportTo: (file: string, dest: string) => invoke<void>('data_backup_export', { file, dest }),
   delete: (file: string) => invoke<void>('data_backup_delete', { file }),
+  /** Comprueba ahora, en el disco, si sin `file` no quedaría ninguna copia restaurable. */
+  isLastRecoverable: (file: string) => invoke<boolean>('data_backup_is_last_recoverable', { file }),
   /** Restaura una copia propia (`file`) o importa un archivo (`path`) en el próximo arranque. */
   schedule: (src: { file: string } | { path: string }) =>
     invoke<RestoreStatus>('data_restore_schedule', { file: 'file' in src ? src.file : null, path: 'path' in src ? src.path : null }),

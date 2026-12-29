@@ -869,6 +869,27 @@ pub async fn data_backup_delete(app: AppHandle, file: String) -> CmdResult<()> {
     }).await.map_err(err)?
 }
 
+/// ¿Se quedaría el perfil sin ninguna copia restaurable al borrar `file`?
+///
+/// Solo cuenta como alternativa otra copia de `list_in` que supere `validate_source`, lo mismo
+/// que se exige para restaurarla. Si no se puede comprobar, no cuenta. La elegida no se valida:
+/// si fallara por estar ocupada, callar el aviso tranquilizaría sin base.
+fn is_last_recoverable_in(dir: &Path, file: &str) -> CmdResult<bool> {
+    // Un respaldo en bruto no se puede restaurar: borrarlo no quita ninguna opción de recuperación.
+    if raw_backup_name(file) { return Ok(false); }
+    backup_path(dir, file)?;
+    // De la más reciente a la más antigua; termina en la primera que sirve.
+    Ok(!list_in(dir)?.iter().any(|b| b.file != file && validate_source(&dir.join(&b.file)).is_ok()))
+}
+
+#[tauri::command]
+pub async fn data_backup_is_last_recoverable(app: AppHandle, file: String) -> CmdResult<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = RESTORE_COMMAND.lock().map_err(err)?;
+        is_last_recoverable_in(&data_dir(&app)?, &file)
+    }).await.map_err(err)?
+}
+
 /// Deja una copia propia (`file`) o un archivo importado (`path`) para restaurar al reiniciar.
 #[tauri::command]
 pub async fn data_restore_schedule(app: AppHandle, file: Option<String>, path: Option<String>) -> CmdResult<RestoreStatus> {
@@ -1134,6 +1155,91 @@ mod tests {
         for name in [PENDING, RESTORE_ERROR, RESTORE_OVERRIDE, SIDECARS[0], SIDECARS[1], SIDECARS[2]] {
             assert_eq!(fs::read(dir.join(name)).unwrap(), b"conservar");
         }
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn last_recoverable_warning_ignores_copies_that_could_not_be_restored() {
+        let dir = perfil();
+        create_in(&dir).unwrap();
+        let chosen = list_in(&dir).unwrap().pop().unwrap().file;
+        assert!(is_last_recoverable_in(&dir, &chosen).unwrap(), "es la única copia");
+
+        create_in(&dir).unwrap();
+        let other = list_in(&dir).unwrap().into_iter().find(|b| b.file != chosen).unwrap().file;
+        assert!(!is_last_recoverable_in(&dir, &chosen).unwrap(), "queda otra que sirve");
+        assert!(!is_last_recoverable_in(&dir, &other).unwrap());
+
+        // Dañada, incompleta, recién reservada, de otra versión o de otra aplicación.
+        let valid = fs::read(dir.join(&other)).unwrap();
+        let mut damaged = valid.clone();
+        for byte in &mut damaged[4096..] { *byte = 0xff; }
+        for (case, bytes) in [("dañada", damaged), ("incompleta", valid[..valid.len() / 2].to_vec()), ("en curso", Vec::new())] {
+            fs::write(dir.join(&other), bytes).unwrap();
+            assert!(is_last_recoverable_in(&dir, &chosen).unwrap(), "{case}");
+        }
+        for sql in [format!("PRAGMA user_version={}", db::SCHEMA_VERSION + 1), "DROP TABLE settings".into()] {
+            fs::write(dir.join(&other), &valid).unwrap();
+            Connection::open(dir.join(&other)).unwrap().execute_batch(&sql).unwrap();
+            assert!(is_last_recoverable_in(&dir, &chosen).unwrap(), "{sql}");
+        }
+
+        // Se decide con lo que hay ahora en el disco, no con una respuesta anterior.
+        fs::write(dir.join(&other), &valid).unwrap();
+        assert!(!is_last_recoverable_in(&dir, &chosen).unwrap());
+        // Una elegida dañada no oculta que tampoco queda otra.
+        fs::write(dir.join(&other), b"basura").unwrap();
+        fs::write(dir.join(&chosen), b"basura").unwrap();
+        assert!(is_last_recoverable_in(&dir, &chosen).unwrap());
+        assert!(dir.join(&chosen).is_file() && dir.join(&other).is_file(), "comprobar no borra nada");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn last_recoverable_warning_counts_any_listed_label_but_not_raw_pending_or_set_aside() {
+        let dir = perfil();
+        create_in(&dir).unwrap();
+        let chosen = list_in(&dir).unwrap().pop().unwrap().file;
+        let bytes = fs::read(dir.join(&chosen)).unwrap();
+        // Contenido válido, pero en sitios desde los que no se puede elegir para restaurar.
+        let raw = format!("{RAW_BACKUP_PREFIX}{}", uuid::Uuid::new_v4());
+        let holding = dir.join(format!("{DELETE_HOLDING_PREFIX}{}", uuid::Uuid::new_v4())).join("respaldo");
+        fs::create_dir(dir.join(&raw)).unwrap();
+        fs::create_dir_all(&holding).unwrap();
+        for path in [dir.join(&raw).join(DB_FILE), holding.join(DB_FILE), dir.join(PENDING)] {
+            fs::write(path, &bytes).unwrap();
+        }
+        assert!(is_last_recoverable_in(&dir, &chosen).unwrap());
+        assert!(!is_last_recoverable_in(&dir, &raw).unwrap(), "un respaldo en bruto no es recuperable");
+        for name in ["filigranas.db", "../copia", "filigranas.db.manual-desconocida.sqlite3"] {
+            assert!(is_last_recoverable_in(&dir, name).is_err(), "{name}");
+        }
+
+        for label in ["manual", "pre-restore", "pre-v8", "pre-update"] {
+            let other = dir.join(format!("{DB_FILE}.{label}-{}.sqlite3", uuid::Uuid::new_v4()));
+            fs::write(&other, &bytes).unwrap();
+            assert!(!is_last_recoverable_in(&dir, &chosen).unwrap(), "{label}");
+            fs::remove_file(other).unwrap();
+        }
+        // La copia protegida por una restauración interrumpida sigue en la lista y se puede restaurar.
+        let previous = preserve_previous(&dir).unwrap();
+        mark_in_progress(&dir, &previous).unwrap();
+        assert!(!is_last_recoverable_in(&dir, &chosen).unwrap(), "protegida");
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_copy_that_cannot_be_checked_does_not_count_as_an_alternative() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = perfil();
+        create_in(&dir).unwrap();
+        create_in(&dir).unwrap();
+        let copies = list_in(&dir).unwrap();
+        let held = fs::OpenOptions::new().read(true).share_mode(0).open(dir.join(&copies[1].file)).unwrap();
+        assert!(is_last_recoverable_in(&dir, &copies[0].file).unwrap());
+        drop(held);
+        assert!(!is_last_recoverable_in(&dir, &copies[0].file).unwrap());
         fs::remove_dir_all(dir).unwrap();
     }
 

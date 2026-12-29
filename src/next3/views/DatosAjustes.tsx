@@ -17,6 +17,9 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
   const [nota, setNota] = createSignal<{ ok: boolean; text: string } | null>(null);
   const [confirmar, setConfirmar] = createSignal<string | null>(null);
   const [borrado, setBorrado] = createSignal<DataBackup | null>(null);
+  // Qué queda si se borra la copia elegida; se pregunta al núcleo cada vez que se abre el diálogo.
+  const [alternativa, setAlternativa] = createSignal<'comprobando' | 'queda' | 'ninguna' | 'desconocida'>('comprobando');
+  let consulta = 0;
   let dialogo!: HTMLDialogElement;
   let cancelarBorrado!: HTMLButtonElement;
   let cabeceraCopias!: HTMLDivElement;
@@ -78,8 +81,17 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
     setBorrado(copia);
     dialogo.showModal();
     cancelarBorrado.focus();
+    void comprobarAlternativa(copia.file);
+  };
+  const comprobarAlternativa = async (file: string) => {
+    const actual = ++consulta;
+    setAlternativa('comprobando');
+    const resultado = await dataBackups.isLastRecoverable(file).then(ultima => ultima ? 'ninguna' as const : 'queda' as const, () => 'desconocida' as const);
+    // Una respuesta tardía no puede decidir el aviso de otra copia.
+    if (actual === consulta) setAlternativa(resultado);
   };
   const cerrarBorrado = () => {
+    consulta++;
     dialogo.close();
     setBorrado(null);
     origenBorrado?.focus();
@@ -87,7 +99,7 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
   };
   const borrar = () => {
     const copia = borrado();
-    if (!copia) return;
+    if (!copia || alternativa() === 'comprobando') return;
     cerrarBorrado();
     cabeceraCopias.focus();
     void hacer(async () => {
@@ -174,11 +186,22 @@ export function DatosAjustes(props: { recuperacion?: boolean }) {
             <p><strong>{etiquetaCopia(copia.label)}</strong> · {fechaCopia(copia)} · {tamano(copia.size)}<br /><code>{copia.file}</code></p>
           )}</Show>
           <p>Esta acción no se puede deshacer.</p>
+          <Show when={alternativa() === 'comprobando'}><p class="quiet" role="status">Comprobando si queda otra copia…</p></Show>
+          <Show when={alternativa() === 'ninguna' || alternativa() === 'desconocida'}>
+            <div class="callout warn" role="alert" data-ultima-copia>
+              <Icon name="alert" size={16} />
+              <Show when={alternativa() === 'ninguna'} fallback={
+                <div><strong>Puede que sea tu última copia</strong><span>No se ha podido comprobar si queda otra que sirva para recuperar tus datos si la base se daña.</span></div>
+              }>
+                <div><strong>Te quedarás sin copias para recuperar tus datos</strong><span>No hay ninguna otra que sirva si la base se daña.</span></div>
+              </Show>
+            </div>
+          </Show>
         </div>
         <div class="row">
           <button ref={cancelarBorrado} class="btn quiet" onClick={cerrarBorrado}>Cancelar</button>
           <span class="grow" />
-          <button class="btn danger" onClick={borrar}>Borrar copia</button>
+          <button class="btn danger" disabled={alternativa() === 'comprobando'} onClick={borrar}>Borrar copia</button>
         </div>
       </dialog>
     </div>

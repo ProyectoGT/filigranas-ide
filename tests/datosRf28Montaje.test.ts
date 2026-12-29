@@ -106,6 +106,7 @@ const llamadas = [];
 window.__TAURI_INTERNALS__ = { invoke: async (cmd, p) => {
   if (cmd === 'data_backups_list') return copias;
   if (cmd === 'data_restore_status') return { pending: false, schemaVersion: null, error: null, rawBackups };
+  if (cmd === 'data_backup_is_last_recoverable') return false;
   if (cmd === 'data_backup_delete') {
     llamadas.push(p.file);
     if (p.file === antigua.file) throw new Error('El archivo está ocupado.');
@@ -132,7 +133,11 @@ const abrir = (copia) => {
   return origen;
 };
 const dialogo = () => root.querySelector('dialog[open]');
-const confirmar = () => dialogo().querySelector('button:last-child').click();
+const confirmar = async () => {
+  const aceptar = dialogo().querySelector('button:last-child');
+  await esperar(() => !aceptar.disabled);
+  aceptar.click();
+};
 
 const desmontar = montar();
 await esperar(() => root.querySelector('[data-copia]') && root.querySelector('[data-copia-bruta]'));
@@ -150,7 +155,7 @@ assert(dialogo().textContent.includes(antigua.file) && !dialogo().textContent.in
 dialogo().querySelector('button').click();
 assert(!dialogo() && llamadas.length === 0, 'Cancelar no llama al núcleo');
 abrir(antigua);
-confirmar();
+await confirmar();
 await esperar(() => root.querySelector('.card-err')?.textContent.includes('ocupado'));
 const avisoErr = root.querySelector('.card-err');
 const lista = root.querySelector('[data-copia]')?.closest('.set-rows');
@@ -158,7 +163,7 @@ assert(avisoErr && lista && (avisoErr.compareDocumentPosition(lista) & Node.DOCU
 assert(root.querySelector('[data-copia="' + antigua.file + '"]') && !root.querySelector('.card-ok'), 'el error mantiene la fila y muestra su causa');
 
 abrir(manual);
-confirmar();
+await confirmar();
 await esperar(() => !root.querySelector('[data-copia="' + manual.file + '"]') && root.querySelector('.card-ok'));
 assert(llamadas.length === 2 && llamadas[1] === manual.file, 'solo se borra la copia confirmada');
 abrir(corrupta);
@@ -168,10 +173,103 @@ await esperar(() => root.querySelector('[data-copia-bruta]'));
 assert(!dialogo(), 'al salir se descarta la confirmación');
 abrir(corrupta);
 assert(dialogo().textContent.includes(corrupta.file) && dialogo().textContent.includes('2 KB'), 'la carpeta en bruto muestra tipo y tamaño');
-confirmar();
+await confirmar();
 await esperar(() => !root.querySelector('[data-copia-bruta]') && root.querySelector('.card-ok'));
 assert(llamadas.length === 3 && llamadas[2] === corrupta.file, 'se puede borrar una carpeta en bruto');
 abrir(antigua);
+await document.fonts.ready;
+await window.__brainReport('PASS');
+`,
+  });
+  assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));
+});
+
+test('Datos avisa antes de borrar la última copia recuperable y solo entonces', {
+  skip: !hasChromium(), timeout: 90_000,
+}, async () => {
+  const result = await runBrainMountHarness({
+    title: 'Filigranas · Borrar la última copia',
+    rootHtml: '<style>#test-result {display:none}</style><main class="set-body" id="app"></main>',
+    evidenceDir: process.env.FILIGRANAS_371_CAPTURE,
+    reportTimeoutMs: 25_000,
+    entrySource: `
+import '/src/styles/fonts.css';
+import '/src/next3/styles.css';
+import '/src/next3/patches/after.css';
+import { render } from 'solid-js/web';
+import { DatosAjustes } from '/src/next3/views/DatosAjustes';
+
+const a = { file: 'filigranas.db.manual-4a05f534-c25b-458e-be7d-73cccaf1777a.sqlite3', label: 'manual', size: 1024, modified: 1798452000 };
+const b = { file: 'filigranas.db.pre-restore-e117cac6-4bdb-40e9-83c6-961cd706935d.sqlite3', label: 'pre-restore', size: 3072, modified: 1798452000 };
+let copias = [a, b];
+const preguntas = [];
+const borradas = [];
+window.__TAURI_INTERNALS__ = { invoke: async (cmd, p) => {
+  if (cmd === 'data_backups_list') return copias;
+  if (cmd === 'data_restore_status') return { pending: false, schemaVersion: null, error: null, rawBackups: [] };
+  if (cmd === 'data_backup_is_last_recoverable') return new Promise((ok, mal) => preguntas.push({ file: p.file, ok, mal }));
+  if (cmd === 'data_backup_delete') { borradas.push(p.file); copias = copias.filter(c => c.file !== p.file); return; }
+  throw new Error('Comando inesperado: ' + cmd);
+} };
+const root = document.getElementById('app');
+render(() => <DatosAjustes />, root);
+const assert = (condicion, mensaje) => { if (!condicion) throw new Error(mensaje); };
+const esperar = async (condicion, mensaje) => {
+  for (let i = 0; i < 80; i++) {
+    if (condicion()) return;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error(mensaje);
+};
+const dialogo = () => root.querySelector('dialog[open]');
+const aviso = () => root.querySelector('dialog[open] [data-ultima-copia]');
+const aceptar = () => dialogo().querySelector('button:last-child');
+const cancelar = () => dialogo().querySelector('button').click();
+const abrir = (copia) => root.querySelector('[data-copia="' + copia.file + '"] button:last-child').click();
+
+await esperar(() => root.querySelector('[data-copia]'), 'no hay copias');
+assert(preguntas.length === 0, 'mostrar la lista no comprueba ninguna copia');
+
+// Queda otra: la confirmación es la de siempre.
+abrir(a);
+assert(aceptar().disabled && !aviso(), 'no se puede aceptar antes de saber qué queda');
+aceptar().click();
+assert(dialogo() && borradas.length === 0, 'aceptar antes de tiempo no borra');
+preguntas[0].ok(false);
+await esperar(() => !aceptar().disabled, 'la comprobación no termina');
+assert(!aviso() && !dialogo().querySelector('[role=status]'), 'con otra copia recuperable la confirmación no cambia');
+assert(dialogo().querySelectorAll('p').length === 2, 'solo los dos párrafos habituales');
+cancelar();
+
+// La lista de la pantalla sigue mostrando dos, pero la otra ya no sirve: manda el núcleo.
+abrir(a);
+assert(preguntas.length === 2 && preguntas[1].file === a.file, 'se vuelve a preguntar en cada confirmación');
+preguntas[1].ok(true);
+await esperar(aviso, 'falta el aviso de última copia');
+assert(aviso().getAttribute('role') === 'alert' && aviso().textContent.includes('sin copias para recuperar tus datos'), 'el aviso dice la consecuencia');
+assert(aviso().closest('#backup-delete-details'), 'el aviso forma parte de la descripción del diálogo');
+assert(!aceptar().disabled, 'se puede borrar igualmente');
+cancelar();
+assert(!dialogo() && borradas.length === 0 && root.querySelectorAll('[data-copia]').length === 2, 'cancelar no borra nada');
+
+// Una respuesta tardía de otra copia no decide este aviso.
+abrir(a);
+cancelar();
+abrir(b);
+preguntas[2].ok(false);
+await new Promise(resolve => setTimeout(resolve, 50));
+assert(aceptar().disabled, 'la respuesta anterior se descarta');
+// Sin respuesta fiable, se avisa.
+preguntas[3].mal('El perfil está ocupado.');
+await esperar(aviso, 'falta el aviso cuando no se puede comprobar');
+assert(aviso().textContent.includes('No se ha podido comprobar') && !aceptar().disabled, 'avisa sin impedir el borrado');
+aceptar().click();
+await esperar(() => root.querySelector('.card-ok'), 'no se borró');
+assert(borradas.length === 1 && borradas[0] === b.file, 'solo se borra la confirmada');
+
+abrir(a);
+preguntas[4].ok(true);
+await esperar(aviso, 'falta el aviso final');
 await document.fonts.ready;
 await window.__brainReport('PASS');
 `,

@@ -35,7 +35,7 @@ fn profile_backup_commands_are_not_exposed_to_the_remote_app() {
     let (_dir, host, conn, device, key, _) = fixture();
     let mut session = Session { host: &host, conn, key, device, upload: None };
     for method in ["data_backups_list", "data_backup_create", "data_backup_export",
-        "data_restore_schedule", "data_backup_delete"] {
+        "data_restore_schedule", "data_backup_delete", "data_backup_is_last_recoverable"] {
         assert!(session.handle(method, &json!({ "file": "filigranas.db" }))
             .unwrap_err().starts_with("remote_method_unknown"));
     }

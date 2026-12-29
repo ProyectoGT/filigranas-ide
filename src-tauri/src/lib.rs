@@ -200,6 +200,7 @@ fn main_webview_only<R: tauri::Runtime>(
 fn profile_command_allowed(open: bool, command: &str) -> bool {
     open || matches!(command,
         "profile_ready" | "data_backups_list" | "data_backup_export" | "data_backup_delete"
+        | "data_backup_is_last_recoverable"
         | "data_restore_schedule" | "data_restore_cancel" | "data_restore_status")
 }
 
@@ -772,6 +773,7 @@ pub fn run() {
             data_backup::data_backup_create,
             data_backup::data_backup_export,
             data_backup::data_backup_delete,
+            data_backup::data_backup_is_last_recoverable,
             data_backup::data_restore_schedule,
             data_backup::data_restore_cancel,
             data_backup::data_restore_status,
@@ -859,7 +861,7 @@ mod tests {
 
     #[test]
     fn ipc_before_profile_open_is_limited_to_recovery() {
-        for command in ["profile_ready", "data_backups_list", "data_backup_export", "data_backup_delete",
+        for command in ["profile_ready", "data_backups_list", "data_backup_export", "data_backup_delete", "data_backup_is_last_recoverable",
             "data_restore_status", "data_restore_schedule", "data_restore_cancel"] {
             assert!(profile_command_allowed(false, command));
         }
