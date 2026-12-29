@@ -117,13 +117,21 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
 }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 4000) {
+async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 4000, diag?: () => string) {
   const t0 = Date.now();
+  let polls = 0;
+  let maxTickMs = 0;
   while (Date.now() - t0 < timeoutMs) {
+    polls++;
     if (fn()) return;
+    const tickStart = Date.now();
     await wait(20);
+    const tickMs = Date.now() - tickStart;
+    if (tickMs > maxTickMs) maxTickMs = tickMs;
   }
-  throw new Error('Timeout: ' + msg);
+  if (fn()) return;
+  const extra = diag ? ' ' + diag() : '';
+  throw new Error('Timeout: ' + msg + ' (elapsed=' + (Date.now() - t0) + 'ms polls=' + polls + ' maxTick=' + maxTickMs + 'ms' + extra + ')');
 }
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 
@@ -338,6 +346,9 @@ const state = {
   resizes: [] as { id: number; cols: number; rows: number }[],
   closes: [] as number[],
 };
+const openListeners = new Set<() => void>();
+const writeListeners = new Set<() => void>();
+const notify = (set: Set<() => void>) => { for (const fn of [...set]) fn(); };
 
 function emitPty(ptyId: number, ev: any) {
   const rec = state.opens.find(o => o.id === ptyId);
@@ -373,10 +384,12 @@ function emitPty(ptyId: number, ev: any) {
       case 'pty_open': {
         const id = nextPtyId++;
         state.opens.push({ id, chId: args.onEvent?.id ?? -1, seq: 0 });
+        notify(openListeners);
         return id;
       }
       case 'pty_write':
         state.writes.push({ id: args.id, data: args.data });
+        notify(writeListeners);
         return null;
       case 'pty_resize':
         state.resizes.push({ id: args.id, cols: args.cols, rows: args.rows });
@@ -394,13 +407,50 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
 }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 5000) {
+async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 5000, diag?: () => string) {
   const t0 = Date.now();
+  let polls = 0;
+  let maxTickMs = 0;
   while (Date.now() - t0 < timeoutMs) {
+    polls++;
     if (fn()) return;
+    const tickStart = Date.now();
     await wait(40);
+    const tickMs = Date.now() - tickStart;
+    if (tickMs > maxTickMs) maxTickMs = tickMs;
   }
-  throw new Error('Timeout: ' + msg);
+  if (fn()) return;
+  const extra = diag ? ' ' + diag() : '';
+  throw new Error('Timeout: ' + msg + ' (elapsed=' + (Date.now() - t0) + 'ms polls=' + polls + ' maxTick=' + maxTickMs + 'ms' + extra + ')');
+}
+function waitForEvent(
+  listeners: Set<() => void>,
+  fn: () => boolean,
+  msg: string,
+  timeoutMs: number,
+  diag?: () => string,
+): Promise<void> {
+  if (fn()) return Promise.resolve();
+  return new Promise<void>((resolve, reject) => {
+    const t0 = Date.now();
+    const check = () => {
+      if (!fn()) return;
+      cleanup();
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      if (fn()) { resolve(); return; }
+      const elapsed = Date.now() - t0;
+      const extra = diag ? ' ' + diag() : '';
+      reject(new Error('Timeout: ' + msg + ' (elapsed=' + elapsed + 'ms late=' + Math.max(0, elapsed - timeoutMs) + 'ms' + extra + ')'));
+    }, timeoutMs);
+    const cleanup = () => {
+      clearTimeout(timer);
+      listeners.delete(check);
+    };
+    listeners.add(check);
+  });
 }
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 const resultados: { nombre: string; ok: boolean; detalle: string }[] = [];
@@ -442,14 +492,24 @@ const rgbMagenta = (s: number, v: number) => {
   try {
     reportPhase('entry_started');
     const { installTerminals } = await import('/src/next3/ui/terminals.ts');
+    reportPhase('imports_ok');
     installTerminals();
     const T = (window as any).__filTerm;
     assert(T, '__filTerm debe quedar instalado');
     const stage = document.getElementById('term-stage') as HTMLDivElement;
     const host = T.host('/p/gpu', '', 'g1') as HTMLDivElement;
     stage.replaceChildren(host);
-    await waitUntil(() => state.opens.length === 1 && !!host.querySelector('.xterm-screen'), 'terminal montado y PTY abierto');
+    const termDiag = () => {
+      const st = T.state('/p/gpu', '', 'g1');
+      return 'opens=' + state.opens.length
+        + ' writes=' + state.writes.length
+        + ' screen=' + !!host.querySelector('.xterm-screen')
+        + ' rows=' + !!host.querySelector('.xterm-rows')
+        + ' state=' + JSON.stringify(st ? { r: st.renderer, lost: st.webglContextLost, u: st.unicode, sx: st.sixel } : null);
+    };
+    await waitForEvent(openListeners, () => state.opens.length === 1 && !!host.querySelector('.xterm-screen'), 'terminal montado y PTY abierto', 5000, termDiag);
     const ptyId = state.opens[0].id;
+    reportPhase('mounted_open');
 
     /* 1) Renderer real: con WebGL2 en el entorno debe activarse; si no, dom fiel. */
     const glProbe = document.createElement('canvas');
@@ -477,28 +537,37 @@ const rgbMagenta = (s: number, v: number) => {
         if (ext) { ext.loseContext(); perdida = true; }
       }
       assert(perdida, 'debe poder forzar la pérdida del contexto WebGL');
-      await waitUntil(() => T.state('/p/gpu', '', 'g1').webglContextLost === true, 'onContextLoss debe dispararse y caer a DOM', 8000);
+      await waitUntil(() => T.state('/p/gpu', '', 'g1').webglContextLost === true, 'onContextLoss debe dispararse y caer a DOM', 8000, termDiag);
       const st1 = T.state('/p/gpu', '', 'g1');
       R('webgl_fallback', st1.renderer === 'dom' && st1.webglContextLost === true, 'renderer=' + st1.renderer);
     } else {
       R('webgl_fallback', true, 'sin WebGL2 en el entorno: renderer dom fiel');
     }
+    reportPhase('webgl_fallback');
 
     /* 3) La sesión sigue viva tras la caída: los bytes del PTY siguen pintándose. */
     emitPty(ptyId, { kind: 'data', data: 'VIVO-GPU\\r\\n' });
-    await waitUntil(() => rowsText(host).includes('VIVO-GPU'), 'el texto del PTY debe renderizarse tras la caída', 5000);
+    await waitUntil(() => rowsText(host).includes('VIVO-GPU'), 'el texto del PTY debe renderizarse tras la caída', 5000, () => termDiag() + ' rowsText=' + JSON.stringify(rowsText(host).slice(0, 80)));
     R('sesion_viva', true);
+    reportPhase('sesion_viva');
 
     /* 4) Unicode 11 medido por CPR: el emoji debe ocupar 2 celdas. */
     emitPty(ptyId, { kind: 'data', data: '\\x1b[2J\\x1b[1;1H' });
     const wB = state.writes.length;
     emitPty(ptyId, { kind: 'data', data: '👍\\x1b[6n' });
     let cpr = '';
-    await waitUntil(() => {
-      cpr = state.writes.slice(wB).map(w => w.data).join('');
-      return /\\[\\d+;\\d+R/.test(cpr);
-    }, 'CPR tras emoji', 4000);
+    await waitForEvent(
+      writeListeners,
+      () => {
+        cpr = state.writes.slice(wB).map(w => w.data).join('');
+        return /\\[\\d+;\\d+R/.test(cpr);
+      },
+      'CPR tras emoji',
+      4000,
+      () => termDiag() + ' writesFrom=' + wB + ' cpr=' + JSON.stringify(cpr),
+    );
     R('unicode11_cpr', /\\[1;3R/.test(cpr), 'CPR=' + JSON.stringify(cpr));
+    reportPhase('cpr_ok');
 
     /* 5) Kitty Graphics por el cableado real (emitPty → kitty.feed → respuestas al PTY). */
     async function kittyProbe(bytes: string, esperaMs = 250): Promise<string> {
@@ -567,16 +636,25 @@ const rgbMagenta = (s: number, v: number) => {
     R('kitty_delete_estado', stD.kitty.stored === 0 && stD.kitty.painted === 0, JSON.stringify(stD.kitty));
 
     /* 6) Sixel real: DA1 anuncia «;4;», XTSMGRAPHICS responde y pinta píxeles. */
+    reportPhase('kitty_ok');
     async function esperaRespuesta(bytes: string, re: RegExp, ms = 3000): Promise<string> {
       const before = state.writes.length;
       emitPty(ptyId, { kind: 'data', data: bytes });
-      const t0 = Date.now();
-      while (Date.now() - t0 < ms) {
-        const joined = state.writes.slice(before).map(w => w.data).join('');
-        if (re.test(joined)) return joined;
-        await wait(60);
+      let joined = '';
+      try {
+        await waitForEvent(
+          writeListeners,
+          () => {
+            joined = state.writes.slice(before).map(w => w.data).join('');
+            return re.test(joined);
+          },
+          'respuesta ' + re.source,
+          ms,
+        );
+      } catch {
+        joined = state.writes.slice(before).map(w => w.data).join('');
       }
-      return state.writes.slice(before).map(w => w.data).join('');
+      return joined;
     }
     emitPty(ptyId, { kind: 'data', data: '\\x1b[2J\\x1b[1;1H' });
     const da1 = await esperaRespuesta('\\x1b[c', /c$/);
