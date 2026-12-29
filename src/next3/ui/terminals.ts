@@ -235,6 +235,7 @@ function create(ctx: Ctx): T {
     };
     let channelReady = false;
     const pendingEvents: PtyEvent[] = [];
+    addCleanup(() => { pendingEvents.length = 0; });
 
     if (ctx.project) {
       try {
@@ -247,6 +248,7 @@ function create(ctx: Ctx): T {
           }
           handlePtyEvent(ev);
         };
+        addCleanup(() => { ch.onmessage = () => {}; });
         const opened = await pty.open(
           ctx.project,
           parseSessionId(ctx),
@@ -255,6 +257,7 @@ function create(ctx: Ctx): T {
           ch,
         );
         if (disposed) {
+          pendingEvents.length = 0;
           swallow(pty.close(opened));
           return;
         }
@@ -277,10 +280,15 @@ function create(ctx: Ctx): T {
 
     // Drena los eventos del canal que llegaron mientras pty.open resolvía,
     // ya con ptyId y term.onData listos para no perder respuestas (CPR, DA1, Kitty).
-    channelReady = true;
+    // channelReady se activa tras vaciar para que cualquier evento reentrante conserve el orden.
     while (pendingEvents.length > 0 && !disposed) {
       handlePtyEvent(pendingEvents.shift()!);
     }
+    if (disposed) {
+      pendingEvents.length = 0;
+      return;
+    }
+    channelReady = true;
 
     // Se registra al final: searchImpl sólo se delega cuando ya existe.
     searchControls.findNext = (q, o) => (searchImpl ? searchImpl.findNext(q, o) : false);

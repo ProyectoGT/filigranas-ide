@@ -22,6 +22,7 @@ const f: any = (globalThis as any).fixture = {
   writelns: [] as string[],
   terms: [] as any[],
   termWrites: [] as string[],
+  onTermWrite: null as ((d: string) => void) | null,
   roDisconnects: 0,
   subDisposes: 0,
   termDisposes: 0,
@@ -63,7 +64,7 @@ const stub = new Map<string, string>([
     unicode={activeVersion:''};
     buffer={active:{cursorX:0,cursorY:0,type:'normal'}};
     constructor(opts){this.options={...(opts||{})};globalThis.fixture.terms.push(this);}
-    loadAddon(){}open(){}write(d){globalThis.fixture.termWrites.push(d);if(String(d).includes('\\x1b[6n')){for(const cb of this._onDataCbs)cb('\\x1b[1;3R');}}
+    loadAddon(){}open(){}write(d){globalThis.fixture.termWrites.push(d);if(globalThis.fixture.onTermWrite)globalThis.fixture.onTermWrite(String(d));if(String(d).includes('\\x1b[6n')){for(const cb of this._onDataCbs)cb('\\x1b[1;3R');}}
     _onDataCbs=[];
     writeln(line){globalThis.fixture.writelns.push(String(line));}
     onData(cb){this._onDataCbs.push(cb);globalThis.fixture.inputs.push(cb);return{dispose(){globalThis.fixture.subDisposes++;}};}
@@ -523,4 +524,65 @@ test('carrera pty.open: los eventos del canal que llegan antes de resolver no pi
   T.retain('/p/EARLY_EXIT', '', []);
   await tick();
   assert.deepEqual(f.closes, [], 'retain tras exit temprano no debe llamar pty.close');
+});
+
+test('cierre antes de abrir: descarta eventos encolados, cierra el PTY tardío y el vaciado conserva el orden ante reentrada', async () => {
+  // 1) Cierre antes de que resuelva pty.open: los eventos acumulados se vacían y el PTY tardío se cierra.
+  let resolveClosedOpen!: (id: number) => void;
+  f.nextOpenPromise = new Promise<number>((r) => { resolveClosedOpen = r; });
+  f.termWrites.length = 0;
+  f.writes.length = 0;
+  f.closes.length = 0;
+  f.channels.length = 0;
+
+  T.host('/p/CLOSE_BEFORE_OPEN', '', 'c1');
+  await tick();
+  const chClosed = f.channels[f.channels.length - 1];
+  const initialHandler = chClosed.onmessage;
+  assert.equal(typeof initialHandler, 'function');
+
+  chClosed.onmessage({ kind: 'data', data: 'ANTES_DE_CERRAR' });
+  T.retain('/p/CLOSE_BEFORE_OPEN', '', []);
+  assert.notEqual(chClosed.onmessage, initialHandler, 'al cerrar debe desenganchar el handler del canal para no retener la cola');
+  chClosed.onmessage({ kind: 'data', data: 'DESPUES_DE_CERRAR' });
+
+  resolveClosedOpen(601);
+  await tick();
+  assert.deepEqual(f.closes, [601], 'el PTY que abre tras cerrar debe cerrarse y no quedar huérfano');
+  assert.deepEqual(f.termWrites, [], 'ningún evento encolado ni posterior debe escribirse tras cerrar');
+  assert.deepEqual(f.writes, [], 'no debe responder al PTY tras cerrar');
+
+  // 2) Reentrada durante el vaciado: un evento que llega mientras se drena la cola conserva el orden.
+  let resolveOrderOpen!: (id: number) => void;
+  f.nextOpenPromise = new Promise<number>((r) => { resolveOrderOpen = r; });
+  f.termWrites.length = 0;
+  f.channels.length = 0;
+
+  T.host('/p/DRAIN_ORDER', '', 'd1');
+  await tick();
+  const chOrder = f.channels[f.channels.length - 1];
+  chOrder.onmessage({ kind: 'data', data: 'PRIMERO' });
+  chOrder.onmessage({ kind: 'data', data: 'SEGUNDO' });
+
+  let reentered = false;
+  f.onTermWrite = (d: string) => {
+    if (d === 'PRIMERO' && !reentered) {
+      reentered = true;
+      chOrder.onmessage({ kind: 'data', data: 'TERCERO' });
+    }
+  };
+  try {
+    resolveOrderOpen(602);
+    await tick();
+  } finally {
+    f.onTermWrite = null;
+  }
+
+  assert.deepEqual(
+    f.termWrites,
+    ['PRIMERO', 'SEGUNDO', 'TERCERO'],
+    'un evento que llegue durante el vaciado debe conservar el orden sin adelantarse ni duplicarse',
+  );
+  T.retain('/p/DRAIN_ORDER', '', []);
+  await tick();
 });
