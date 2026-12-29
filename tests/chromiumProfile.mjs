@@ -14,29 +14,30 @@ const profileErrors = new Set([
 ]);
 const systemErrors = new Set([
   'EACCES', 'EBUSY', 'EEXIST', 'EIO', 'EMFILE', 'ENOENT', 'ENOSPC', 'ENOTDIR', 'EPERM',
-  'ERR_SQLITE_ERROR', 'QA_COOKIE_STORE_TIMEOUT', 'QA_COOKIE_STORE_FAILED',
+  'QA_COOKIE_STORE_TIMEOUT', 'QA_COOKIE_STORE_FAILED',
 ]);
+const publicationStages = new Set(['validar plantilla', 'publicar plantilla', 'publicar manifiesto']);
 export function profileFailureReason(error) {
+  if (error?.code === 'ERR_SQLITE_ERROR') {
+    return Number.isInteger(error.errcode) ? `ERR_SQLITE_ERROR:${error.errcode}` : 'ERR_SQLITE_ERROR';
+  }
   if (systemErrors.has(error?.code)) return error.code;
   if (profileErrors.has(error?.message)) return error.message;
   const message = typeof error?.message === 'string' ? error.message : '';
   if (message === 'qa_test_profile_close_failed') {
+    if (error.timedOut) return 'qa_test_profile_close_failed, plazo de cierre agotado';
     const exit = Number.isInteger(error.exitCode) ? error.exitCode : 'sin código';
     const signal = /^SIG[A-Z0-9]+$/.test(error.signalCode ?? '') ? error.signalCode : 'sin señal';
     return `qa_test_profile_close_failed, salida=${exit}, señal=${signal}`;
   }
   if (message.startsWith('qa_browser_unavailable:')) return 'qa_browser_unavailable';
   if (message.startsWith('qa_timeout_uncertain:')) return 'qa_timeout_uncertain';
+  if (message.startsWith('qa_pipe_disconnected')) return 'qa_pipe_disconnected';
+  if (message.startsWith('qa_browser_exited')) return 'qa_browser_exited';
   if (error instanceof SyntaxError) return 'invalid_profile_json';
   return 'unexpected_error';
 }
 
-class ProfilePublicationError extends Error {
-  constructor(stage, cause) {
-    super('profile_publication_failed', { cause });
-    this.stage = stage;
-  }
-}
 async function publishSeed(stage, operation) {
   const deadline = performance.now() + 2_000;
   for (;;) {
@@ -46,7 +47,8 @@ async function publishSeed(stage, operation) {
       const busy = ['EBUSY', 'EPERM'].includes(error?.code) ||
         (error?.code === 'ERR_SQLITE_ERROR' && [5, 6].includes(error.errcode & 255));
       if (!busy || performance.now() >= deadline) {
-        throw new ProfilePublicationError(stage, error);
+        if (error && typeof error === 'object') error.stage = stage;
+        throw error;
       }
       await delay(100);
     }
@@ -54,8 +56,8 @@ async function publishSeed(stage, operation) {
 }
 
 export function preparationFailureReason(error) {
-  return error instanceof ProfilePublicationError
-    ? `${error.stage}: ${profileFailureReason(error.cause)}`
+  return publicationStages.has(error?.stage)
+    ? `${error.stage}: ${profileFailureReason(error)}`
     : profileFailureReason(error);
 }
 

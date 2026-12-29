@@ -10,7 +10,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { launch, Pipe, probe } from '../src-tauri/src/browser/runtime.mjs';
-import { copyTemplate, mountBrowser, prepareTemplate } from './chromiumProfile.mjs';
+import { copyTemplate, mountBrowser, preparationFailureReason, prepareTemplate, profileFailureReason } from './chromiumProfile.mjs';
 
 const candidate = (() => {
   if (process.platform !== 'win32') return undefined;
@@ -18,6 +18,29 @@ const candidate = (() => {
   catch { return undefined; }
 })();
 const runnerPath = fileURLToPath(new URL('../scripts/run-ts-tests.mjs', import.meta.url));
+
+test('profileFailureReason clasifica desconexión, salida, SQLite y plazo de cierre sin filtrar rutas', () => {
+  assert.equal(profileFailureReason(Error('qa_pipe_disconnected en /ruta/privada/usuario')), 'qa_pipe_disconnected');
+  assert.equal(profileFailureReason(Error('qa_browser_exited: C:\\Privado\\chrome.exe')), 'qa_browser_exited');
+  assert.equal(profileFailureReason(Object.assign(Error('base ocupada /privado'), { code: 'ERR_SQLITE_ERROR', errcode: 5 })), 'ERR_SQLITE_ERROR:5');
+  assert.equal(profileFailureReason(Object.assign(Error('base dañada /privado'), { code: 'ERR_SQLITE_ERROR', errcode: 26 })), 'ERR_SQLITE_ERROR:26');
+  assert.equal(
+    profileFailureReason(Object.assign(Error('qa_test_profile_close_failed'), { exitCode: null, signalCode: null, timedOut: true })),
+    'qa_test_profile_close_failed, plazo de cierre agotado',
+  );
+  assert.equal(
+    profileFailureReason(Object.assign(Error('qa_test_profile_close_failed'), { exitCode: 1, signalCode: null, timedOut: false })),
+    'qa_test_profile_close_failed, salida=1, señal=sin señal',
+  );
+  assert.equal(
+    preparationFailureReason(Object.assign(Error('ocupada'), { code: 'ERR_SQLITE_ERROR', errcode: 5, stage: 'validar plantilla' })),
+    'validar plantilla: ERR_SQLITE_ERROR:5',
+  );
+  assert.equal(
+    preparationFailureReason(Object.assign(Error('ocupada'), { code: 'EBUSY', stage: '/ruta/privada' })),
+    'EBUSY',
+  );
+});
 
 test('el lanzador resuelve el patrón por defecto, opciones y archivo suelto sin duplicar la suite', async t => {
   const root = await mkdtemp(join(tmpdir(), 'filigranas-test-argumentos-'));
@@ -131,7 +154,7 @@ test('una copia parcial y una plantilla dañada vuelven a un perfil vacío', { s
   const warnings = warn.mock.calls.map(call => String(call.arguments[0]));
   assert.deepEqual(warnings, [
     '[chromium] Falló la copia del perfil inicializado (ENOSPC); se usará un perfil nuevo',
-    '[chromium] Falló la copia del perfil inicializado (ERR_SQLITE_ERROR); se usará un perfil nuevo',
+    '[chromium] Falló la copia del perfil inicializado (ERR_SQLITE_ERROR:26); se usará un perfil nuevo',
   ]);
   const entries = await readdir(root);
   assert.equal(entries.filter(name => name.startsWith('copy-failed-')).length, 2);

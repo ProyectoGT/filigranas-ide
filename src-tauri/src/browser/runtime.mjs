@@ -448,7 +448,7 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
         if (testProfile?.capture) {
           if (child.exitCode !== 0) {
             throw Object.assign(Error('qa_test_profile_close_failed'), {
-              exitCode: child.exitCode, signalCode: child.signalCode,
+              exitCode: child.exitCode, signalCode: child.signalCode, timedOut: child.killed,
             });
           }
           await testProfile.capture(profile);
