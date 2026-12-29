@@ -44,7 +44,7 @@ function RealArchivos(p: { app: App }) {
   let disposed = false;
   createEffect(on(() => appState.activeProject, () => {
     generation++;
-    setKids({}); setOpen({}); setLoading({}); setErrors({}); setRecovered(null); setMode('edit');
+    setKids({}); setOpen({}); setLoading({}); setErrors({}); setRecovered(null); setMode('edit'); setFallback(false);
   }));
   onCleanup(() => { disposed = true; generation++; handle?.dispose(); });
   const [rev, setRev] = createSignal(0);
@@ -115,11 +115,11 @@ function RealArchivos(p: { app: App }) {
           <button class="btn quiet sm" classList={{ on: mode() === 'diff' }} onClick={() => void showDiff()}>{mode() === 'diff' ? 'Editar' : 'Cambios'}</button>
           <Show when={isDirty()}><button class="btn quiet sm" onClick={() => { ed.discard(path()); setRecovered(null); setRev(r => r + 1); handle?.show(path()); }}>Descartar</button><button class="btn solid sm" onClick={() => void save()}>Guardar</button></Show></header>
         <Show when={recovered()}>{r => <div class="callout settled editor-callout" classList={{ bad: r().conflict }}><Icon name="alert" size={16} /><div><strong>Borrador recuperado</strong><span>{r().conflict ? 'El archivo cambió en disco desde que guardaste el borrador. Revisa antes de guardar.' : 'Tenías cambios sin guardar en este archivo.'}</span></div></div>}</Show>
-        <Show when={fallback()}><div class="callout settled editor-callout" role="status"><Icon name="alert" size={16} /><div><strong>El editor completo no se pudo cargar</strong><span>Puedes seguir escribiendo y guardando aquí. Se reintentará al abrir un archivo; si sigue fallando, reinicia Filigranas.</span></div></div></Show>
       </Show>
+      <div role="status"><Show when={fallback() && appState.openFile}><div class="callout settled editor-callout"><Icon name="alert" size={16} /><div><strong>El editor completo no se pudo cargar</strong><span>Puedes seguir escribiendo y guardando aquí. Se reintentará al abrir un archivo; si sigue fallando, reinicia Filigranas.</span></div></div></Show></div>
       <div class="editor-slot" classList={{ gone: !appState.openFile }} ref={el => queueMicrotask(() => {
         if (disposed) return;
-        handle = ed.mount(el); handle.onChange(() => setRev(r => r + 1)); handle.onSave(() => void save()); handle.onFallback(setFallback);
+        handle = ed.mount(el); handle.onChange(() => setRev(r => r + 1)); handle.onSave(() => void save()); handle.onFallback(on => setFallback(on && !!path()));
         if (path()) handle.show(path());
       })} />
     </div>

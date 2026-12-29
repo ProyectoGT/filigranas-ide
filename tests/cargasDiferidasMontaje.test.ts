@@ -213,7 +213,7 @@ const REINTENTO = `${COMUN}
       import('solid-js/web'), import('/src/app/store.ts'), import('/src/next3/ui/editor.ts'), import('/src/monacoLoader.ts'), import('/src/next3/views/Simple.tsx'),
     ]);
     localStorage.clear();
-    Object.assign(disco, { '/p/a.txt': 'uno\\r\\ndos', '/p/b.txt': 'contenido b', '/p/mixto.txt': 'a\\nb\\r\\nc\\nd', '/p/cr.txt': 'a\\r\\nb\\rc\\nd' });
+    Object.assign(disco, { '/p/a.txt': 'uno\\r\\ndos', '/p/b.txt': 'contenido b', '/p/mixto.txt': 'a\\nb\\r\\nc\\nd', '/p/cr.txt': 'a\\r\\nb\\rc\\nd', '/q/c.txt': 'contenido c' });
     const invocar = (window as any).__TAURI_INTERNALS__.invoke;
     (window as any).__TAURI_INTERNALS__.invoke = async (cmd: string, args: any) => {
       if (cmd === 'write_text') { disco[args.path] = args.content; return null; }
@@ -226,17 +226,21 @@ const REINTENTO = `${COMUN}
     const app: any = { real: true, theme: () => 'noche', toast: (t: any) => { avisos.push(t); }, project: () => ({ path: '/p', name: 'p' }) };
     render(() => <Archivos app={app} />, root);
     const ta = () => root.querySelector('.editor-slot > textarea.code') as HTMLTextAreaElement | null;
-    const fallos = () => [...root.querySelectorAll('.editor-callout[role=status]')];
+    const fallos = () => [...root.querySelectorAll('.code-wrap > [role=status] .editor-callout')];
     const pedidos = async () => (await fetch('/__pedidos__')).json() as Promise<number>;
     const teclear = (t: string, desde = t.length, hasta = desde) => { const x = ta()!; x.focus(); x.value = t; x.setSelectionRange(desde, hasta); x.dispatchEvent(new Event('input', { bubbles: true })); };
     const abrir = async (p: string) => ok(await appActions.openFileInEditor(p), 'abierto ' + p);
     await until(() => !!ta(), 'hueco del editor');
+
+    const region = root.querySelector('.code-wrap > [role=status]');
+    ok(region && !region.textContent, 'la región del aviso existe vacía antes del fallo');
 
     phase('fallo');
     await abrir('/p/a.txt');
     teclear('uno\\ndos y más');
     await until(async () => await pedidos() === 1, 'primer intento');
     await until(() => fallos().length === 1, 'aviso de fallo visible');
+    ok(region.isConnected && region.contains(fallos()[0]), 'el aviso llega a la región que ya existía');
     await wait(700);
     ok(await pedidos() === 1, 'sin reintentos automáticos');
     ok(ta()!.value === 'uno\\ndos y más' && document.activeElement === ta(), 'el texto y el foco siguen');
@@ -259,6 +263,16 @@ const REINTENTO = `${COMUN}
     teclear('a\\nb\\nc\\nd!');
     ok(ed.content('/p/cr.txt') === 'a\\r\\nb\\r\\nc\\r\\nd!', 'un CR suelto cuenta como retorno, como en Monaco: ' + JSON.stringify(ed.content('/p/cr.txt')));
     await until(() => loadMonaco().then(() => false, () => true), 'el fallo se resuelve');
+
+    phase('otro-proyecto');
+    await appActions.selectProject('/q');
+    ok(!fallos().length, 'sin archivo en el proyecto nuevo no hay aviso');
+    const previos = await pedidos();
+    await abrir('/q/c.txt');
+    ok(!fallos().length, 'el aviso del proyecto anterior no se adelanta al nuevo intento');
+    await until(() => fallos().length === 1, 'si el nuevo intento falla, se avisa');
+    ok(await pedidos() === previos + 1 && region.contains(fallos()[0]), 'un intento y la misma región');
+    await appActions.selectProject('/p');
 
     phase('reintento');
     await fetch('/__arreglar__');
