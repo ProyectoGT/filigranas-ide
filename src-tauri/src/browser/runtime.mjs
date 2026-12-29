@@ -125,7 +125,36 @@ export function browserEnv(env = process.env) {
 
 export function probe(candidates) { return {status:'available',node:process.version,browser:executable(candidates),platform:process.platform}; }
 
-export async function launch(config, { candidates, localTimeoutMs } = {}) {
+/**
+ * Test mounts only (#298): after Page.navigate has already timed out, asks once whether the browser,
+ * the page and the network service still answer. With a navigation pending, Runtime.evaluate went
+ * unanswered on Windows but was answered on macOS: page=no does not prove a hung page, nor page=ok
+ * that no navigation is pending. Reports method names and times, never URLs, params or replies.
+ */
+export async function navigationDiagnosis(call, session, seen, limitMs = 1000) {
+  const now = Date.now();
+  // Read before probing: the probes must not count as activity.
+  const last = e => e ? `${e.method}/${e.source}/${now - e.at}ms` : 'none';
+  const events = `lastEvent=${last(seen.any)} lastPageEvent=${last(seen.page)}`;
+  const answers = async (method, params, sid) => {
+    let timer;
+    const state = await Promise.race([
+      call(method, params, sid).then(() => 'ok', () => 'error'),
+      new Promise(resolve => { timer = setTimeout(() => resolve('no'), limitMs); }),
+    ]);
+    clearTimeout(timer);
+    return `${state}/${Date.now() - now}ms`;
+  };
+  const [browser, page, network] = await Promise.all([
+    answers('Browser.getVersion', {}),
+    answers('Runtime.evaluate', { expression: '1', returnByValue: true }, session),
+    // Cookies live in the network service; the reply is discarded.
+    answers('Storage.getCookies', {}),
+  ]);
+  return `browser=${browser} page=${page} network=${network} ${events}`;
+}
+
+export async function launch(config, { candidates, localTimeoutMs, diagnoseNavigation = false } = {}) {
   const gate = await networkGate(config.origins, config.httpsTarget, localTimeoutMs);
   const profile = config.profileDir || await mkdtemp(join(tmpdir(), 'filigranas-qa-'));
   if (config.profileDir) await mkdir(profile, { recursive: false });
@@ -220,6 +249,12 @@ export async function launch(config, { candidates, localTimeoutMs } = {}) {
       if (msg.method === 'Target.targetCreated' && msg.params.targetInfo.type === 'page' &&
           target && msg.params.targetInfo.targetId !== target) cdp.call('Target.closeTarget', { targetId: msg.params.targetInfo.targetId }).catch(() => {});
     });
+    const seen={any:undefined,page:undefined};
+    if (diagnoseNavigation) cdp.listeners.push(msg => {
+      const source=!msg.sessionId ? 'browser' : msg.sessionId===session ? 'page' : 'other';
+      seen.any={method:msg.method,source,at:Date.now()};
+      if (source==='page') seen.page=seen.any;
+    });
     await cdp.call('Target.setAutoAttach',{autoAttach:true,waitForDebuggerOnStart:true,flatten:true});
     ({targetId:target}=await cdp.call('Target.createTarget', { url: 'about:blank' }));
     session=await (attached.get(target)||new Promise(resolve=>ready.set(target,resolve)));
@@ -283,9 +318,11 @@ export async function launch(config, { candidates, localTimeoutMs } = {}) {
         if (config.httpsTarget) {if(new URL(a.url).origin!==config.httpsTarget.origin)throw Error('qa_network_denied');}
         else localTarget(a.url, config.origins);
         // Stage reached when the commit never came: browser never asked, the gate never got it, or no response.
-        const result = await call('Page.navigate', { url: a.url }).catch(e => {
+        const result = await call('Page.navigate', { url: a.url }).catch(async e => {
           if (!String(e.message).startsWith('qa_timeout_uncertain')) throw e;
-          throw Error(`${e.message} documentPaused=${documents.paused} gateReceived=${gate.received} documentResponses=${documents.responses}`);
+          const stage = `${e.message} documentPaused=${documents.paused} gateReceived=${gate.received} documentResponses=${documents.responses}`;
+          if (!diagnoseNavigation) throw Error(stage);
+          throw Error(`${stage} ${await navigationDiagnosis((...args) => cdp.call(...args), session, seen)}`);
         });
         if (result.errorText) throw Error('qa_navigation_failed: ' + result.errorText);
         // Wait for the real document, bounded. No automatic replay on timeout.

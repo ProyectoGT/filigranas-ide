@@ -99,3 +99,82 @@ El paso «Chromium cold start (Windows)» ejecuta `scripts/ci/arranque-chromium.
 El fallo aparece en 4 de 68 registros (6 %). Harían falta unas 50 ejecuciones seguidas sin él para atribuir la mejora al calentamiento con un 95 % de confianza.
 
 Los `Page.navigate` con `documentPaused=0` siguen abiertos: este paso no los explica ni los corrige.
+
+## Actualización del 2026-12-29 (#298)
+
+### Casos nuevos
+
+| Run / job | PR | Casos | Montajes |
+|---|---|---|---|
+| 52405397995 / 162103972439 | #341 (documentos y un script) | 2 | `conexionesSeguridadSpecNavigatorMontaje` (Navigator) y `contextoReal` |
+
+- Son ya 7 casos de `Page.navigate` con `documentPaused=0` en 4 ejecuciones. Los dos nuevos dan `late=0ms gateReceived=0 documentResponses=0`.
+- Arranque medido antes de la suite: 5,0 s y 0,2 s. En los dos casos, Chrome ya había respondido a `Browser.getVersion` 0,26 s y 1,4 s después de empezar el montaje. El arranque en frío no los explica.
+- El fallo de `terminalUiMontaje` en #342 (job 162096473543) es otro síntoma: la página cargó y lo que no llegó a tiempo fue el montaje de la terminal. No se cuenta aquí.
+
+### Qué tienen en común los 7 casos
+
+| Aspecto | Observado |
+|---|---|
+| Imagen | `20261213.340.1` en las 4 ejecuciones |
+| Chrome | 159.0.8154.59 en los 5 casos que lo registran; los otros 2 no lo registran |
+| Posición | Sin patrón: `editorUi`, `quickRun`, Navigator, `contextoReal`, tema y terminal (2) |
+| Montaje anterior | Correcto en 5 de los 7. Los otros 2 forman parte de tres fallos seguidos en 52156137777 |
+| Ventana | 6 sin ventana y 1 con ella |
+| Puertos | Vite usa un puerto distinto en cada caso |
+| Procesos sin cerrar | El registro no lista procesos huérfanos al terminar. No descarta los que quedaran entre un montaje y otro |
+
+### Hipótesis sobre el arnés
+
+| Hipótesis | Resultado | Evidencia |
+|---|---|---|
+| `Page.navigate` se envía antes de `Fetch.enable` o de `Target.setAutoAttach` | Descartada | `launch()` espera a que la página termine su preparación. En una traza local, la respuesta de `Fetch.enable` llega unos 570 ms antes de `Page.navigate` |
+| Sesión CDP equivocada | Descartada | `Fetch.enable` y `Page.navigate` usan la sesión del mismo destino, el que devuelve `Target.createTarget` |
+| Evento perdido antes de registrar el oyente | Descartada | El oyente se registra antes de la primera llamada CDP |
+| El proxy no acepta conexiones | Sin indicios | Escucha antes de lanzar Chrome. `Fetch` pausa la petición antes de enviarla al proxy, y aquí no llega a pausarse |
+| Cerrar la pestaña inicial bloquea la navegación | Sin demostrar | `launch()` cierra la pestaña inicial justo antes de `Page.navigate`. 10 arranques locales (5 sin ventana y 5 con ella) navegaron bien; son muy pocos para un fallo tan raro |
+| El navegador entero deja de responder | Poco probable | En los 6 casos con `totalMs`, el cierre terminó en 1,9-6,2 s. Si `Browser.close` no respondiera, tardaría al menos 10 s |
+
+**Causa: sigue sin conocerse.** No se cambia el arnés ni se amplía ningún plazo.
+
+### Diagnóstico añadido
+
+Solo en los montajes (`tests/mountChromium.ts`) y solo cuando `Page.navigate` ya ha agotado sus 10 s, el error añade:
+
+```
+browser=<estado>/<ms> page=<estado>/<ms> network=<estado>/<ms> lastEvent=<método>/<origen>/<ms> lastPageEvent=<método>/page/<ms>
+```
+
+- `browser`, `page` y `network` son `Browser.getVersion`, `Runtime.evaluate` y `Storage.getCookies`, lanzadas a la vez con un límite de 1 s. Estados: `ok`, `error` (respondió con un error) o `no` (sin respuesta).
+- `network` pregunta por las cookies porque las gestiona el servicio de red de Chrome. La respuesta se descarta.
+- `lastEvent` es el último evento CDP recibido, con su origen (`browser`, `page` u `other`) y su antigüedad. `lastPageEvent` es el último de la página navegada. Si no hubo ninguno, el valor es `none`.
+- Solo se escriben nombres de métodos y tiempos, nunca URL, parámetros ni respuestas.
+- El test falla igual, como mucho 1 s más tarde. La aplicación no activa la opción y conserva el texto anterior.
+
+**`page` no indica por sí solo si la página está bloqueada ni si hay una navegación pendiente.** Con una navegación pendiente a propósito, `Runtime.evaluate` se comportó así:
+
+| Entorno | Situación | Resultado |
+|---|---|---|
+| Windows local, Chrome 158 | Servidor retenido | Sin respuesta en 2,5 s; tras `Page.stopLoading` respondió en menos de 10 ms |
+| Windows local, Chrome 158 | Petición pausada en `Fetch` | Igual |
+| Windows en la CI (job 162117397182) | Servidor retenido | Sin respuesta en 1 s |
+| macOS en la CI (job 162117397192) | Servidor retenido | Respondió a los 155 ms |
+
+No se sabe si la diferencia se debe a la plataforma, a la versión o al momento.
+
+- `page=ok`: la página responde. No demuestra que la navegación no haya empezado.
+- `page=no`: la página no respondió en 1 s. Puede estar bloqueada o tener una navegación pendiente.
+
+| Lectura con `documentPaused=0` | Interpretación |
+|---|---|
+| `browser=no` | El proceso principal de Chrome no respondió en 1 s |
+| `browser=ok network=no` | El servicio de red no respondió en 1 s. Orienta hacia un bloqueo ahí, antes de pausar la petición |
+| `browser=ok network=ok page=ok` | Responden los tres. Se descarta que la página esté bloqueada en ese momento |
+| `browser=ok network=ok page=no` | No concluye: página bloqueada o navegación pendiente |
+
+`lastPageEvent` completa la lectura:
+
+- `Page.frameStartedNavigating` o `Network.requestWillBeSent` con menos de unos 10 s de antigüedad: la navegación empezó y se paró antes de que `Fetch` la pausara.
+- Cualquier otro evento no concluye nada. En macOS, el último fue `Page.lifecycleEvent` aunque la navegación había empezado.
+
+**Siguiente paso:** leer esta línea en el próximo fallo de Windows. Un solo caso orienta, pero no demuestra la causa.
