@@ -262,8 +262,8 @@ export function Brain(p: { app: App }) {
             const n = () => note(cd.noteId);
             const hit = () => !!q() && hits().some(h => h.id === cd.id);
             return (
-              <article class={'cv-card ' + (n()?.status ?? cd.tone ?? 'text')} data-id={cd.id}
-                classList={{ sel: sel() === cd.id, proposed: cd.proposed, linking: link() === cd.id, dim: !!q() && !hit(), hit: hit() }}
+              <article class="cv-card" data-id={cd.id}
+                classList={{ [n()?.status ?? cd.tone ?? 'text']: true, sel: sel() === cd.id, proposed: cd.proposed, linking: link() === cd.id, dim: !!q() && !hit(), hit: hit() }}
                 style={{ left: cd.x + 'px', top: cd.y + 'px', width: cd.w + 'px' }}
                 onClick={e => {
                   e.stopPropagation();
