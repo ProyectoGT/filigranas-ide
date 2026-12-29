@@ -427,3 +427,334 @@ test('QuickRun.tsx montado en Chromium: lote, ajenos intactos, doble clic, fallo
     const outcome = await harness(HARNESS_TSX, 'base');
     assert.equal(outcome, 'PASS', outcome);
   });
+
+const HARNESS_ESCAPE = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {')) + `
+(async () => {
+  const res: Record<string, string> = {};
+  try {
+    const { render } = await import('solid-js/web');
+    const { appActions } = await import('/src/app/store.ts');
+    const { QuickRun } = await import('/src/next3/ui/QuickRun.tsx');
+    const root = document.getElementById('root')!;
+    const outside = document.createElement('button');
+    outside.id = 'outside-area';
+    outside.textContent = 'Fuera';
+    document.body.append(outside);
+
+    await appActions.selectProject('A');
+    render(() => <QuickRun />, root);
+    const estado = () => (root.querySelector('.qr') as HTMLElement)?.dataset.estado;
+    const run = () => root.querySelector('.qr-run') as HTMLButtonElement;
+    const more = () => root.querySelector('.qr-more') as HTMLButtonElement;
+    const pop = () => root.querySelector('.qr-pop') as HTMLElement | null;
+    const esc = (target: EventTarget, extra: KeyboardEventInit = {}) => {
+      const ev = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...extra });
+      target.dispatchEvent(ev);
+      return ev;
+    };
+    const escenario = async (k: string, fn: () => Promise<void>) => { try { await fn(); res[k] = 'PASS'; } catch (e: any) { res[k] = 'FAIL: ' + (e?.message ?? String(e)); } };
+
+    let windowEsc = 0;
+    const onWin = (e: KeyboardEvent) => { if (e.key === 'Escape') windowEsc++; };
+    window.addEventListener('keydown', onWin);
+
+    await escenario('escapeCierraYDevuelveFoco', async () => {
+      await until(() => estado() === 'parado', 'A cargado y parado');
+      run().click();
+      await until(() => estado() === 'enMarcha', 'a-web iniciado por Quick Run');
+      const accionesAntes = actions('A').length;
+
+      // Abrir detalle y pulsar Escape con el foco dentro del panel.
+      more().click();
+      await until(() => !!pop(), 'detalle abierto');
+      const refreshBtn = pop()!.querySelector('[aria-label="Actualizar estado"]') as HTMLButtonElement;
+      refreshBtn.focus();
+      ok(document.activeElement === refreshBtn, 'foco dentro del panel');
+      windowEsc = 0;
+      const ev1 = esc(refreshBtn);
+      await wait(30);
+      ok(!pop(), 'Escape cierra el detalle de Quick Run');
+      ok(more().getAttribute('aria-expanded') === 'false', 'aria-expanded pasa a false');
+      ok(document.activeElement === more(), 'Escape devuelve el foco al botón que abre el detalle');
+      ok(ev1.defaultPrevented && windowEsc === 0, 'Escape no se propaga a otros atajos de ventana');
+      ok(actions('A').length === accionesAntes && db.A[0].state === 'running', 'Escape no detiene servicios en marcha');
+
+      // Abrir detalle y pulsar Escape con el foco en el propio botón que lo abre.
+      more().focus();
+      more().click();
+      await until(() => !!pop(), 'detalle reabierto');
+      windowEsc = 0;
+      esc(more());
+      await wait(30);
+      ok(!pop() && document.activeElement === more() && windowEsc === 0, 'Escape desde el botón disparador cierra solo Quick Run');
+
+      // Campos editables: cerrar con Escape conserva lo escrito y no intercepta IME.
+      await appActions.selectProject('C');
+      await until(() => estado() === 'vacio', 'C vacío');
+      more().click();
+      await until(() => !!root.querySelector('.qr-form'), 'formulario visible en C');
+      const inputs = root.querySelectorAll('.qr-form input') as NodeListOf<HTMLInputElement>;
+      const type = (el: HTMLInputElement, v: string) => { el.value = v; el.dispatchEvent(new InputEvent('input', { bubbles: true })); };
+      type(inputs[0], 'web-dev');
+      type(inputs[1], 'pnpm dev');
+      type(inputs[2], '5173');
+      inputs[1].focus();
+      esc(inputs[1], { isComposing: true });
+      await wait(20);
+      ok(!!pop(), 'Escape durante composición IME no cierra el panel');
+      esc(inputs[1]);
+      await wait(30);
+      ok(!pop() && document.activeElement === more(), 'Escape desde un campo editable cierra y devuelve el foco');
+      more().click();
+      await until(() => !!root.querySelector('.qr-form'), 'formulario reabierto');
+      const inputs2 = root.querySelectorAll('.qr-form input') as NodeListOf<HTMLInputElement>;
+      ok(inputs2[0].value === 'web-dev' && inputs2[1].value === 'pnpm dev' && inputs2[2].value === '5173', 'lo escrito en el formulario se conserva al reabrir');
+      esc(more());
+      await until(() => !pop(), 'detalle cerrado tras comprobar formulario');
+    });
+
+    await escenario('clicFueraNoCierra', async () => {
+      await appActions.selectProject('A');
+      await until(() => estado() === 'enMarcha' || estado() === 'parado', 'A listo');
+      if (!pop()) more().click();
+      await until(() => !!pop(), 'detalle abierto para clic fuera');
+      outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
+      outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+      outside.click();
+      await wait(40);
+      ok(!!pop() && more().getAttribute('aria-expanded') === 'true', 'el clic fuera no cierra el detalle de Quick Run');
+      (root.querySelector('.qr-pop [aria-label="Cerrar detalle"]') as HTMLButtonElement).click();
+      await until(() => !pop(), 'cerrado por su botón');
+    });
+
+    await escenario('escapeNoInterceptaOtrosContextos', async () => {
+      // 1. Panel cerrado: Escape llega a la ventana sin interceptarse.
+      if (pop()) {
+        (root.querySelector('.qr-pop [aria-label="Cerrar detalle"]') as HTMLButtonElement).click();
+        await until(() => !pop(), 'panel cerrado antes de empezar');
+      }
+      ok(!pop(), 'panel cerrado inicialmente');
+      windowEsc = 0;
+      const evClosed = esc(document.body);
+      ok(!evClosed.defaultPrevented && windowEsc === 1, 'con panel cerrado Escape no se intercepta');
+
+      // Abrir detalle para los casos con foco en otros contextos.
+      more().click();
+      await until(() => !!pop(), 'detalle abierto');
+
+      // 2. Terminal (.xterm)
+      const term = document.createElement('div');
+      term.className = 'xterm';
+      const termIn = document.createElement('textarea');
+      term.append(termIn);
+      document.body.append(term);
+      termIn.focus();
+      let termGot = 0;
+      termIn.addEventListener('keydown', e => { if (e.key === 'Escape') termGot++; });
+      const evTerm = esc(termIn);
+      await wait(20);
+      ok(!!pop() && termGot === 1 && !evTerm.defaultPrevented, 'en terminal (.xterm) Escape no cierra Quick Run');
+      term.remove();
+
+      // 3. Editor (.monaco-editor)
+      const ed = document.createElement('div');
+      ed.className = 'monaco-editor';
+      const edIn = document.createElement('textarea');
+      ed.append(edIn);
+      document.body.append(ed);
+      edIn.focus();
+      let edGot = 0;
+      edIn.addEventListener('keydown', e => { if (e.key === 'Escape') edGot++; });
+      const evEd = esc(edIn);
+      await wait(20);
+      ok(!!pop() && edGot === 1 && !evEd.defaultPrevented, 'en editor (.monaco-editor) Escape no cierra Quick Run');
+      ed.remove();
+
+      // 4. Diálogo modal por encima (p. ej. Paleta o CloseGuard)
+      const modal = document.createElement('div');
+      modal.setAttribute('role', 'dialog');
+      modal.setAttribute('aria-modal', 'true');
+      const modalBtn = document.createElement('button');
+      modalBtn.textContent = 'Modal';
+      modal.append(modalBtn);
+      document.body.append(modal);
+      modalBtn.focus();
+      let modalGot = 0;
+      modal.addEventListener('keydown', e => { if (e.key === 'Escape') modalGot++; });
+      const evModal = esc(modalBtn);
+      await wait(20);
+      ok(!!pop() && modalGot === 1 && !evModal.defaultPrevented, 'con diálogo modal por encima Escape no cierra Quick Run');
+      modal.remove();
+
+      // 5. Otro diálogo no modal (p. ej. SessionBar o diálogo de herramienta)
+      const otherDlg = document.createElement('div');
+      otherDlg.setAttribute('role', 'dialog');
+      const otherBtn = document.createElement('button');
+      otherBtn.textContent = 'Otro';
+      otherDlg.append(otherBtn);
+      document.body.append(otherDlg);
+      otherBtn.focus();
+      const evOther = esc(otherBtn);
+      await wait(20);
+      ok(!!pop() && !evOther.defaultPrevented, 'con foco en otro role="dialog" Escape no cierra Quick Run');
+      otherDlg.remove();
+
+      // 6. Campo editable externo (p. ej. buscador o edición de la cola del compositor)
+      const extIn = document.createElement('input');
+      document.body.append(extIn);
+      extIn.focus();
+      const evExt = esc(extIn);
+      await wait(20);
+      ok(!!pop() && !evExt.defaultPrevented, 'con foco en un campo editable externo Escape no cierra Quick Run');
+      extIn.remove();
+
+      const fakeComp = document.createElement('div');
+      fakeComp.className = 'composer';
+      const qList = document.createElement('ol');
+      qList.className = 'queue';
+      const qEdit = document.createElement('input');
+      qEdit.className = 'q-t';
+      qList.append(qEdit);
+      fakeComp.append(qList);
+      document.body.append(fakeComp);
+      qEdit.focus();
+      const evQueue = esc(qEdit);
+      await wait(20);
+      ok(!!pop() && !evQueue.defaultPrevented, 'editando un mensaje en cola (.composer .queue input.q-t) Escape no cierra Quick Run');
+      fakeComp.remove();
+
+      // Cierre final limpio
+      (root.querySelector('.qr-pop [aria-label="Cerrar detalle"]') as HTMLButtonElement).click();
+      await until(() => !pop(), 'panel cerrado al terminar');
+    });
+
+    window.removeEventListener('keydown', onWin);
+    outside.remove();
+  } catch (e: any) { res.harness = 'FAIL: ' + (e?.message ?? String(e)); }
+  await (window as any).__quickRunReport(JSON.stringify(res));
+})();
+`;
+
+test('QuickRun.tsx (#367): Escape cierra y devuelve el foco, clic fuera no cierra y no intercepta otros contextos', { skip: !hasChromium(), timeout: 45_000 }, async t => {
+  const res = JSON.parse(await harness(HARNESS_ESCAPE, 'escape')) as Record<string, string>;
+  assert.equal(res.harness, undefined, res.harness);
+  for (const k of ['escapeCierraYDevuelveFoco', 'clicFueraNoCierra', 'escapeNoInterceptaOtrosContextos'])
+    await t.test(k, () => assert.equal(res[k], 'PASS', res[k]));
+});
+
+const DESK_COMPOSER_HTML = `<!doctype html><html lang="es"><head><meta charset="utf-8" /><link rel="icon" href="data:," /></head>
+<body><iframe id="app" width="1280" height="800" style="border:0"></iframe><script type="module">
+const report = async body => {
+  const text = String(body ?? '');
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      const res = await fetch('${REPORT}', { method: 'POST', body: text, keepalive: true });
+      if (res.ok) return true;
+    } catch {}
+    await new Promise(r => setTimeout(r, attempt * 60));
+  }
+  try { return !!navigator.sendBeacon?.('${REPORT}', text); } catch { return false; }
+};
+const wait = ms => new Promise(r => setTimeout(r, ms));
+async function until(fn, m, t = 35000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < t) {
+    try { if (await fn()) return; } catch {}
+    await wait(30);
+  }
+  throw new Error('Timeout (' + t + 'ms): ' + m);
+}
+const ok = (c, m) => { if (!c) throw new Error(m); };
+const run = async () => {
+  try {
+    const f = document.getElementById('app');
+    f.src = '/index.html?caso=qr-escape-compositor';
+    await until(() => !!f.contentDocument?.querySelector('header.top .qr') && !!f.contentDocument?.querySelector('section.ws .composer .flowtext'), 'Desk con Quick Run y compositor montados');
+    const win = f.contentWindow;
+    const doc = f.contentDocument;
+
+    // Abrir una herramienta detrás (Flow) para comprobar que Escape desde el compositor cierra Quick Run y NO la herramienta.
+    doc.querySelector('header.top [aria-label="Herramientas"]').click();
+    await until(() => !!doc.querySelector('.desk.pair') && !!doc.querySelector('.sheet.shown'), 'herramienta abierta en Desk', 15000);
+
+    const more = () => doc.querySelector('.qr-more');
+    const pop = () => doc.querySelector('.qr-pop');
+    const editor = () => doc.querySelector('section.ws .composer .flowtext .ce') || doc.querySelector('section.ws .composer .flowtext textarea');
+    const leerTexto = () => {
+      const ta = doc.querySelector('section.ws .composer .flowtext textarea');
+      const ce = doc.querySelector('section.ws .composer .flowtext .ce');
+      return (ta && ta.value) || (ce && ce.textContent) || '';
+    };
+    const escribir = (texto) => {
+      const ce = doc.querySelector('section.ws .composer .flowtext .ce');
+      const ta = doc.querySelector('section.ws .composer .flowtext textarea');
+      if (ce) {
+        ce.focus();
+        ce.textContent = texto;
+        ce.dispatchEvent(new Event('input', { bubbles: true }));
+      } else if (ta) {
+        ta.focus();
+        ta.value = texto;
+        ta.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    };
+    const esc = (target, extra = {}) => {
+      const ev = new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...extra });
+      target.dispatchEvent(ev);
+      return ev;
+    };
+
+    // 1. Abrir Quick Run, escribir en el compositor y pulsar Escape: cierra solo Quick Run, devuelve foco a .qr-more, conserva texto y la herramienta sigue abierta.
+    more().click();
+    await until(() => !!pop(), 'detalle abierto', 5000);
+    escribir('borrador en compositor');
+    await wait(60);
+    ok(!!pop(), 'escribir en el compositor no cierra el detalle');
+    const target1 = editor();
+    target1.focus();
+    esc(target1);
+    await wait(60);
+    ok(!pop(), 'Escape desde el compositor cierra el detalle de Quick Run');
+    ok(doc.activeElement === more(), 'Escape desde el compositor devuelve el foco a .qr-more');
+    ok(!!doc.querySelector('.desk.pair') && !!doc.querySelector('.sheet.shown'), 'la herramienta abierta detrás sigue abierta');
+    ok(leerTexto().includes('borrador en compositor'), 'el texto del compositor no se pierde');
+
+    // 2. Composición IME en el compositor: Escape no cierra Quick Run.
+    more().click();
+    await until(() => !!pop(), 'detalle reabierto para IME', 5000);
+    const target2 = editor();
+    target2.focus();
+    esc(target2, { isComposing: true });
+    await wait(40);
+    ok(!!pop() && !!doc.querySelector('.desk.pair'), 'Escape con isComposing en el compositor no cierra Quick Run ni la herramienta');
+
+    // 3. Sugerencias abiertas en el compositor (/): Escape cierra las sugerencias y deja Quick Run y la herramienta abiertos.
+    escribir('/');
+    await until(() => !!doc.querySelector('section.ws .composer .suggest'), 'sugerencias abiertas en el compositor', 5000);
+    const target3 = editor();
+    target3.focus();
+    esc(target3);
+    await until(() => !doc.querySelector('section.ws .composer .suggest'), 'Escape cierra las sugerencias del compositor', 5000);
+    await wait(40);
+    ok(!!pop(), 'con sugerencias abiertas, Escape deja abierto Quick Run');
+    ok(!!doc.querySelector('.desk.pair') && !!doc.querySelector('.sheet.shown'), 'la herramienta sigue abierta tras cerrar sugerencias');
+
+    await report('PASS');
+  } catch (e) {
+    await report('FAIL: ' + (e?.stack || e?.message || String(e)));
+  }
+};
+if (document.readyState === 'complete') setTimeout(run, 0);
+else window.addEventListener('load', () => setTimeout(run, 0), { once: true });
+</script></body></html>`;
+
+test('Desk real (#367): Escape desde el compositor cierra Quick Run sin cerrar la herramienta y respeta IME y sugerencias',
+  { skip: !hasChromium(), timeout: 60_000 }, async () => {
+    const { report } = await runHarness({
+      pages: { '/desk-composer.html': DESK_COMPOSER_HTML },
+      modules: {},
+      start: '/desk-composer.html',
+      timeoutMs: 50_000,
+    });
+    assert.equal(report, 'PASS', report);
+  });

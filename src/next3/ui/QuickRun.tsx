@@ -4,6 +4,7 @@ import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from
 import { createStore } from 'solid-js/store';
 import { localServices, type LocalService, type ServiceAction, type ServiceSuggestion } from '../../ipc';
 import { appActions, appState } from '../../app/store';
+import { foreignDialogOwnsKeys } from '../../shortcutScope';
 import { Icon } from './Icon';
 import { ETIQUETA, RUN_CAMBIADO, confirmar, esPropio, estadoServicio, nombreProyecto, paraIniciar, propiedad, propiosEnMarcha, puerto, puertoEfectivo, resumen, soltar, textoPuerto, errorParaChat, sesionDestino, type QrCarga, type QrFallo } from './quickRunCiclo';
 import { pedirPreview } from './previewIntent';
@@ -37,6 +38,8 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
   let recheck: ReturnType<typeof setTimeout> | undefined;
   let abriendoBrowser = false;
   let browserTimer: ReturnType<typeof setTimeout> | undefined;
+  let moreBtn: HTMLButtonElement | undefined;
+  let popEl: HTMLElement | undefined;
   const visita = () => ({ project: proyecto(), gen: generacion });
   const vigente = (v: { project: string | null; gen: number }) => vivo && v.gen === generacion && v.project === proyecto();
   onCleanup(() => { vivo = false; abriendoBrowser = false; generacion++; clearTimeout(recheck); clearTimeout(browserTimer); });
@@ -97,6 +100,26 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
       abriendoBrowser = false;
       clearTimeout(browserTimer);
     }
+  });
+  createEffect(() => {
+    if (!abierto()) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
+      if (!popEl?.isConnected) return;
+      const target = e.target as Element | null;
+      if (target?.closest?.('.monaco-editor, .xterm')) return;
+      // El compositor del chat vive fuera de Quick Run, pero Escape sin sugerencias ni edición de cola
+      // debe cerrar este detalle antes que la herramienta abierta detrás.
+      const composer = target?.closest?.('.composer .flowtext')?.closest?.('.composer') ?? null;
+      if (composer?.querySelector?.('.suggest')) return;
+      if (foreignDialogOwnsKeys(composer ?? target, popEl)) return;
+      e.preventDefault();
+      e.stopImmediatePropagation();
+      setAbierto(false);
+      if (moreBtn?.isConnected) moreBtn.focus();
+    };
+    document.addEventListener('keydown', onKeyDown);
+    onCleanup(() => document.removeEventListener('keydown', onKeyDown));
   });
   function reiniciarVisita() {
     setAbierto(false); setServicios([]); setSugerencias([]); setFallos([]); setRegistro(null); setAviso(''); setCarga('cargando');
@@ -256,9 +279,9 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
           <Icon name={r().estado === 'enMarcha' ? 'stop' : 'run'} size={15} />
           <Show when={marca()}><b class="qr-badge" aria-hidden="true">{marca()}</b></Show>
         </button>
-        <button class="ghost sm qr-more" title="Detalle de Quick Run" aria-label="Detalle de Quick Run" aria-expanded={abierto()} onClick={() => { const a = !abierto(); setAbierto(a); if (a) void cargar(); }}><Icon name="chevron" size={12} /></button>
+        <button ref={moreBtn} class="ghost sm qr-more" title="Detalle de Quick Run" aria-label="Detalle de Quick Run" aria-expanded={abierto()} onClick={() => { const a = !abierto(); setAbierto(a); if (a) void cargar(); }}><Icon name="chevron" size={12} /></button>
         <Show when={abierto()}>
-          <section class="qr-pop glass" role="dialog" aria-label="Quick Run">
+          <section ref={popEl} class="qr-pop glass" role="dialog" aria-label="Quick Run">
             <header class="qr-head">
               <div><b>Quick Run</b><span>{nombreProyecto(proyecto()!)} · <em class="qr-state">{ETIQUETA[r().estado]}</em>{r().ajenos ? ` · ${r().ajenos} ya activo${r().ajenos === 1 ? '' : 's'} fuera de Quick Run` : ''}</span></div>
               <button class="ghost sm" title="Actualizar estado" aria-label="Actualizar estado" disabled={ocupado()} onClick={() => void cargar()}><Icon name="undo" size={13} /></button>
