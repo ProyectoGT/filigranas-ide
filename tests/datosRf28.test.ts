@@ -8,6 +8,7 @@ test('etiquetas legibles para cada origen de copia', () => {
   assert.equal(etiquetaCopia('raw'), 'Respaldo de una base dañada');
   assert.equal(etiquetaCopia('pre-restore'), 'Base sustituida al restaurar');
   assert.equal(etiquetaCopia('pre-v8'), 'Antes de migrar a la versión 8');
+  assert.equal(etiquetaCopia('pre-update'), 'Antes de actualizar Filigranas');
   assert.equal(etiquetaCopia('otra'), 'otra');
 });
 

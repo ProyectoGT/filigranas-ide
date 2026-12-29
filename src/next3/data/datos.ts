@@ -5,6 +5,7 @@ export function etiquetaCopia(label: string): string {
   if (label === 'manual') return 'Copia manual';
   if (label === 'raw') return 'Respaldo de una base dañada';
   if (label === 'pre-restore') return 'Base sustituida al restaurar';
+  if (label === 'pre-update') return 'Antes de actualizar Filigranas';
   const m = /^pre-v(\d+)$/.exec(label);
   if (m) return `Antes de migrar a la versión ${m[1]}`;
   return label;
