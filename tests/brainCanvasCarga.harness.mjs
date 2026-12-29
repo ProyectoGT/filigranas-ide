@@ -14,7 +14,7 @@ globalThis.setInterval=()=>0;
 const fixture = globalThis.fixture = {
  writes:[], readFails:false, saveFails:false, saveGate:null, linksFail:false, linksFailAfterOp:false, unlinkFails:false, links:{}, linkCalls:[], toasts:[], disk:{}, raw:null,
  appState: { activeProject:'A', projects:[{path:'A',name:'A'},{path:'B',name:'B'}],sessions:{},chatLayout:{root:{kind:'chat',key:'main',session:null},active:'main'},recentSessions:[], permissionsBySession:{},sendErrBySession:{},streamingBySession:{},modelBySession:{},queuedBySession:{},turnsBySession:{},brainEntries:[],brainInferences:[],tasks:[],jevDecisions:[],studioScreens:[],dockerContainers:[{id:'container-A',name:'container-A',image:'test',state:'running',ports:[],health:null,service:null}],workspaceFiles:[],localServices:[],gitStatus:null,theme:'dark',contextLoad:{project:'A',loading:false,failed:[]}},
- appActions:{pushToast:(m)=>{fixture.toasts.push(m)},searchBrain:async()=>{},decideBrainInference:()=>fixture.decision},
+ appActions:{pushToast:(m)=>{fixture.toasts.push(m)},searchBrain:async()=>{},dropBrainEntry:id=>{fixture.appState.brainEntries=fixture.appState.brainEntries.filter(e=>e.id!==id)},decideBrainInference:async(id,aprobar,compartir,alAceptar)=>{const r=await fixture.decision;if(r&&aprobar)alAceptar?.(r.entry);return !!r;}},
 };
 const stubs = new Map([
  ['src/app/store.ts','export const appState=globalThis.fixture.appState; export const appActions=globalThis.fixture.appActions;'],
@@ -130,7 +130,7 @@ const guardia=app.lienzoGuardia;
 const pares=p=>(fixture.links[p]??[]).map(l=>l.from+'>'+l.to).sort();
 const limpio=async()=>{
  fixture.linksFail=false; fixture.linksFailAfterOp=false; fixture.unlinkFails=false;
- fixture.saveFails=false; fixture.saveGate=null; fixture.readFails=false; fixture.links={}; fixture.linkCalls=[];
+ fixture.saveFails=false; fixture.saveGate=null; fixture.readGate=null; fixture.readFails=false; fixture.links={}; fixture.linkCalls=[];
  await ir('B'); await wait(800);
  fixture.disk={A:doc('A'),B:doc('B')};
  await ir('A'); await wait(800);
@@ -251,25 +251,27 @@ await caso('G5 cargar sin editar no deja nada pendiente, tampoco si llega una no
  assert.equal(colocada,true); assert.equal(conNota,false); assert.ok(JSON.parse(fixture.disk.B).cards.some(c=>c.noteId==='77'),'su sitio se guarda igualmente');
 });
 // --- Segunda review de #330: lo pendiente no repone lo que otro flujo ya confirmó.
+// Como en el núcleo, el ID de una propuesta no se repite: cada caso usa el suyo.
+let num=0;
 const conPropuesta=async()=>{
- await limpio(); fixture.saveFails=true;
- fixture.appState.brainInferences=[{id:1,draft:{title:'Propuesta',kind:'decision',body:''}}]; await ir('A');
- assert.ok(app.w.canvas.A.cards.some(c=>c.id==='cinf-1'),'propuesta en pantalla');
+ await limpio(); num++; fixture.saveFails=true;
+ fixture.appState.brainInferences=[{id:num,draft:{title:'Propuesta',kind:'decision',body:''}}]; await ir('A');
+ assert.ok(app.w.canvas.A.cards.some(c=>c.id==='cinf-'+num),'propuesta en pantalla');
  mover('A',601);
 };
 const decidirFuera=async(aprobar,ok)=>{
  let responder; fixture.decision=new Promise(r=>(responder=r));
- const d=backend.decideProposal('inf-1',aprobar); void ir('B'); await wait(50);
- fixture.appState.brainInferences=[]; responder(ok); await d; await wait(20);
+ const d=backend.decideProposal('inf-'+num,aprobar); void ir('B'); await wait(50);
+ fixture.appState.brainInferences=[]; responder(ok&&{entry:aprobar?501:null}); await d; await wait(20);
  fixture.saveFails=false; await ir('A'); await wait(800);
 };
-const propuesta=()=>[app.w.canvas.A,JSON.parse(fixture.disk.A)].map(cv=>cv.cards.some(c=>c.noteId==='inf-1'));
+const propuesta=(id='inf-'+num)=>[app.w.canvas.A,JSON.parse(fixture.disk.A)].map(cv=>cv.cards.some(c=>c.noteId===id));
 for(const [nombre,aprobar] of [['rechazada',false],['aceptada',true]]){
  await conPropuesta();
  await caso('H1 guardado fallido + propuesta '+nombre+' tras cambiar de proyecto: no vuelve como propuesta y la edición local sigue',async()=>{
   await decidirFuera(aprobar,true);
-  // Aceptada, la tarjeta conserva su sitio, como cuando se acepta con el proyecto a la vista.
-  assert.deepEqual(propuesta(),[aprobar,aprobar]); assert.ok(!app.w.canvas.A.cards.some(c=>c.noteId==='inf-1'&&c.proposed)); assert.equal(xVista('A'),601); assert.equal(xDisco('A'),601); assert.equal(xDisco('B'),100);
+  // Aceptada, la tarjeta pasa a ser la del recuerdo que devolvió el núcleo (#349).
+  assert.deepEqual(propuesta(),[false,false]); assert.deepEqual(propuesta('501'),[aprobar,aprobar]); assert.equal(xVista('A'),601); assert.equal(xDisco('A'),601); assert.equal(xDisco('B'),100);
  });
 }
 await conPropuesta();
@@ -278,11 +280,12 @@ await caso('H1 si la decisión falla, la propuesta se conserva',async()=>{
 });
 await limpio();
 await caso('H1 propuesta aceptada tras cambiar de proyecto: cuenta al cerrar hasta escribirse; lo colocado al cargar, no',async()=>{
- fixture.appState.brainInferences=[{id:1,draft:{title:'Propuesta',kind:'decision',body:''}}]; await ir('A');
+ num++;
+ fixture.appState.brainInferences=[{id:num,draft:{title:'Propuesta',kind:'decision',body:''}}]; await ir('A');
  assert.equal(guardia.pendiente(),false,'colocar la propuesta al cargar no retiene el cierre'); await wait(800);
- const enDisco=()=>JSON.parse(fixture.disk.A).cards.find(c=>c.id==='cinf-1')?.proposed; assert.equal(enDisco(),true);
- let responder; fixture.decision=new Promise(r=>(responder=r)); const d=backend.decideProposal('inf-1',true); await ir('B');
- const antes=guardia.revision(); fixture.appState.brainInferences=[]; responder(true); await d;
+ const enDisco=()=>JSON.parse(fixture.disk.A).cards.find(c=>['cinf-'+num,'c501'].includes(c.id))?.proposed; assert.equal(enDisco(),true);
+ let responder; fixture.decision=new Promise(r=>(responder=r)); const d=backend.decideProposal('inf-'+num,true); await ir('B');
+ const antes=guardia.revision(); fixture.appState.brainInferences=[]; responder({entry:501}); await d;
  assert.equal(guardia.pendiente(),true,'la corrección confirmada retiene el cierre'); assert.ok(guardia.revision()>antes);
  fixture.saveFails=true; assert.equal(await guardia.guardar(),false); assert.equal(guardia.pendiente(),true,'si falla, sigue pendiente');
  fixture.saveFails=false; assert.equal(await guardia.guardar(),true); assert.equal(enDisco(),false); assert.equal(guardia.pendiente(),false);
@@ -325,6 +328,77 @@ await caso('#337 lo pendiente de una visita anterior se puede seguir editando au
  fixture.readFails=true; await ir('A'); await wait(20);
  assert.equal(xVista('A'),701); assert.equal(app.lienzoListo(),true);
  fixture.readFails=false; fixture.saveFails=false; mover('A',702); await wait(800); assert.equal(xDisco('A'),702);
+});
+// --- #349: una propuesta aceptada es una sola tarjeta, la del recuerdo que devolvió el núcleo.
+const inferencia=()=>({id:num,draft:{title:'Propuesta',kind:'decision',body:''}});
+const recuerdo=id=>({id,version:1,title:'Recuerdo '+id,body:'',kind:'decision',updated:1});
+const RELACIONES=[{id:90,from:42,to:43,kind:'depende',note:'previa'}];
+const conConexiones=async()=>{
+ await limpio(); num++; await ir('B'); await wait(20);
+ fixture.links={A:RELACIONES.map(l=>({...l}))}; fixture.appState.brainEntries=[recuerdo(42),recuerdo(43)]; fixture.appState.brainInferences=[inferencia()];
+ fixture.disk.A=JSON.stringify({groups:[{id:'g',x:600,y:600,w:500,h:400,label:'G'}],
+  cards:[{id:'free-A',x:100,y:100,w:260},{id:'c42',noteId:'42',x:0,y:0,w:260},{id:'c43',noteId:'43',x:0,y:300,w:260},{id:'cinf-'+num,noteId:'inf-'+num,x:640,y:650,w:333,proposed:true}],
+  edges:[{from:'free-A',to:'cinf-'+num},{from:'c42',to:'cinf-'+num,label:'propuesta',proposed:true},{from:'cinf-'+num,to:'c43'}]});
+ await ir('A'); await wait(800); fixture.linkCalls=[]; fixture.writes.length=0;
+};
+/** El núcleo acepta: la propuesta deja de existir y aparece el recuerdo 501, como lo ve la siguiente lectura. */
+const aceptar=()=>{
+ let responder; fixture.decision=new Promise(r=>(responder=r)); const d=backend.decideProposal('inf-'+num,true);
+ return { nucleo:()=>{ if(fixture.appState.activeProject==='A'){fixture.appState.brainInferences=[]; fixture.appState.brainEntries=[recuerdo(42),recuerdo(43),recuerdo(501)];} }, responder:async()=>{ responder({entry:501}); assert.ok(await d); } };
+};
+const una=(cv,donde)=>{
+ assert.deepEqual(cv.cards.filter(c=>c.noteId==='inf-'+num||c.noteId==='501').map(c=>[c.id,c.noteId,c.x,c.y,c.w,!!c.proposed]),[['c501','501',640,650,333,false]],donde+': una sola tarjeta');
+ assert.deepEqual(cv.edges.filter(e=>!(e.from==='c42'&&e.to==='c43')).map(e=>e.from+'>'+e.to+(e.proposed?'?':'')).sort(),['c42>c501','c501>c43','free-A>c501'],donde+': conexiones');
+ assert.deepEqual(cv.groups.map(g=>g.id),['g']);
+};
+const comprobar=async()=>{
+ await wait(800); una(app.w.canvas.A,'vista'); una(JSON.parse(fixture.disk.A),'disco');
+ assert.deepEqual(pares('A'),['42>43','42>501','501>43']); assert.deepEqual(fixture.links.A[0],RELACIONES[0]); assert.equal(fixture.linkCalls.length,2,'cada relación se crea una vez');
+ // Recargar: nada en memoria manda sobre lo guardado.
+ fixture.appState.brainEntries=[]; await ir('B'); await wait(800); fixture.appState.brainEntries=[recuerdo(42),recuerdo(43),recuerdo(501)]; await ir('A'); await wait(800);
+ una(app.w.canvas.A,'recargado'); una(JSON.parse(fixture.disk.A),'disco tras recargar'); assert.equal(fixture.linkCalls.length,2);
+ assert.equal(guardia.pendiente(),false);
+};
+await conConexiones();
+await caso('#349 aceptada a la vista, con el recuerdo ya colocado por otro cambio',async()=>{
+ const a=aceptar(); a.nucleo(); await ir('A'); await a.responder(); await comprobar();
+});
+await conConexiones();
+await caso('#349 aceptada a la vista: un mundo con la propuesta antigua no la repone',async()=>{
+ const a=aceptar(); await a.responder(); await ir('A'); una(app.w.canvas.A,'antes de guardar'); a.nucleo(); await ir('A'); await comprobar();
+});
+await conConexiones();
+await caso('#349 aceptada tras cambiar de proyecto',async()=>{
+ const a=aceptar(); fixture.appState.brainEntries=[]; fixture.appState.brainInferences=[]; await ir('B'); await a.responder(); await wait(20);
+ fixture.appState.brainEntries=[recuerdo(42),recuerdo(43),recuerdo(501)]; await ir('A'); await comprobar(); assert.equal(xDisco('B'),100);
+});
+await conConexiones();
+await caso('#349 A→B→A y confirmación con A ya leído',async()=>{
+ const a=aceptar(); await ir('B'); await ir('A'); a.nucleo(); await ir('A'); await a.responder(); await comprobar();
+});
+await conConexiones();
+await caso('#349 A→B→A y confirmación mientras se lee A: ni se bloquea ni se duplica',async()=>{
+ const a=aceptar(); await ir('B'); let abrir; fixture.readGate=new Promise(r=>(abrir=r)); a.nucleo(); void ir('A'); a.nucleo(); await wait(20);
+ assert.equal(app.lienzoListo(),false); await a.responder(); await wait(800); abrir(); fixture.readGate=null; await wait(50);
+ assert.equal(app.lienzoListo(),true); await ir('A'); await comprobar();
+});
+await conConexiones();
+await caso('#349 si falla el guardado, sigue pendiente y se reintenta sin duplicar',async()=>{
+ fixture.saveFails=true; const a=aceptar(); a.nucleo(); await ir('A'); await a.responder(); await wait(800);
+ assert.equal(guardia.pendiente(),true); una(app.w.canvas.A,'vista'); await ir('B'); await wait(50); await ir('A'); una(app.w.canvas.A,'al volver');
+ fixture.saveFails=false; assert.equal(await guardia.guardar(),true); await comprobar();
+});
+await conConexiones();
+await caso('#349 una relación del mismo par que ya está en Brain no se duplica ni se borra',async()=>{
+ const a=aceptar(); a.nucleo(); await ir('A'); fixture.links.A.push({id:95,from:42,to:501,kind:'refina',note:'de otro'}); await a.responder(); await wait(800);
+ assert.deepEqual(fixture.linkCalls.map(l=>l.from+'>'+l.to),['501>43']); assert.deepEqual(fixture.links.A.find(l=>l.id===95),{id:95,from:42,to:501,kind:'refina',note:'de otro'});
+});
+await limpio();
+await caso('#349 un lienzo guardado con las dos tarjetas no se toca',async()=>{
+ await ir('B'); fixture.appState.brainInferences=[]; fixture.appState.brainEntries=[recuerdo(501)];
+ const doble=JSON.stringify({cards:[{id:'cinf-1',noteId:'inf-1',x:1,y:2,w:260,proposed:false},{id:'c501',noteId:'501',x:3,y:4,w:260,proposed:false}],groups:[],edges:[]});
+ fixture.disk.A=doble; await ir('A'); await wait(800);
+ assert.deepEqual(app.w.canvas.A.cards.map(c=>c.id),['cinf-1','c501']); assert.deepEqual(JSON.parse(fixture.disk.A).cards,JSON.parse(doble).cards);
 });
 assert.deepEqual(fallos,[],'casos de FE-16 que fallan');
 console.log('ok'); process.exit(0);

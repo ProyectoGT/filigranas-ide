@@ -39,7 +39,9 @@ export type LiveEvent =
   | { type: 'messages'; sessionId: string; messages: Message[]; streaming: boolean }
   | { type: 'thread'; id: string; text: string }
   /** Un recuerdo se archivó o una propuesta se decidió, quizá con otro proyecto ya abierto. */
-  | { type: 'desenlace'; projectId: string; noteId: string; desenlace: 'aceptada' | 'rechazada' | 'archivada' }
+  | { type: 'desenlace'; projectId: string; noteId: string; desenlace: 'rechazada' | 'archivada' }
+  /** `entrada`: ID del recuerdo que creó el núcleo al aceptar esa propuesta. */
+  | { type: 'desenlace'; projectId: string; noteId: string; desenlace: 'aceptada'; entrada: number }
   | { type: 'notice'; tone: 'info' | 'ok' | 'warn' | 'bad'; title: string; detail?: string };
 
 export interface FiligranasBackend {

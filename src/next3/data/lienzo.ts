@@ -52,6 +52,8 @@ export function crearLienzo(escribir: EscribirLienzo, alCambiar: () => void, esp
     pendiente: () => editados().length > 0,
     /** Cambia con cada edición, de cualquier proyecto. */
     revision: () => ediciones,
+    /** Si esa relación consta en Brain; las dibujadas y aún sin crear, no. */
+    enBrain: (pid: string, par: string) => !!registros.get(pid)?.relaciones.get(par),
     leido: (pid: string) => registros.get(pid)?.leido ?? false,
     /** Último contenido sin guardar; manda sobre lo que haya en disco. */
     sinGuardar: (pid: string): Lienzo | undefined => { const r = registros.get(pid); return r && r.rev > r.escrita ? JSON.parse(r.visto) : undefined; },

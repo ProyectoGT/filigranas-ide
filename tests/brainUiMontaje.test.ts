@@ -64,6 +64,8 @@ const state = {
     }),
   } as Record<string, string>,
   freezeDiskA: false,
+  linksByProject: { A: [], B: [] } as Record<string, any[]>,
+  nextLinkId: 0,
 };
 
 let cbId = 0;
@@ -83,10 +85,12 @@ let cbId = 0;
         return null;
       case 'brain_links':
       case 'brain_memory_links':
-        return [];
+        return [...(state.linksByProject[args.project] ?? [])];
       case 'brain_link_save':
-        return 1;
+        state.linksByProject[args.project].push({ ...args.link, id: ++state.nextLinkId });
+        return state.nextLinkId;
       case 'brain_link_remove':
+        state.linksByProject[args.project] = state.linksByProject[args.project].filter(l => l.id !== args.id);
         return null;
       case 'brain_decide_inference': {
         state.decideCalls.push({ project: args.project, id: args.id, approve: args.approve, share: args.share ?? null });
@@ -230,9 +234,18 @@ const sendReport = async (outcome: string) => {
     await wait(30);
     assert(state.decideCalls.length === 2, 'doble pulsación en Aceptar debe ignorarse (solo 1 llamada nueva)');
     state.inferencesByProject.A = state.inferencesByProject.A.filter(i => i.id !== 1);
+    state.entriesByProject.A.push({ id: 901, title: 'Confirmada 1', body: 'OK', kind: 'decision', updated: 2 });
+    app.setModes('card', 'cinf-1');
+    findButton(root.querySelector('.cv-inspect')!, 'Conectar').click();
     state.decideDeferred!.resolve(901);
-    await waitUntil(() => !root.querySelector('.cv-card[data-id="cinf-1"]')?.classList.contains('proposed'), 'reintento Aceptar confirma tarjeta');
-    assert(app.w.canvas.A.edges.some(e => e.to === 'cinf-1' && !e.proposed), 'reintento Aceptar confirma relación');
+    // Una sola tarjeta, la del recuerdo, en el sitio de la propuesta y con su relación, selección y conexión a medias (#349).
+    await waitUntil(() => !!root.querySelector('.cv-card[data-id="c901"]') && !root.querySelector('.cv-card[data-id="cinf-1"]'), 'reintento Aceptar deja solo la tarjeta del recuerdo');
+    const c901 = app.w.canvas.A.cards.filter(c => c.noteId === '901');
+    assert(c901.length === 1 && c901[0].x === 320 && c901[0].y === 40 && c901[0].w === 240 && !c901[0].proposed, 'el recuerdo ocupa el sitio de la propuesta');
+    assert(app.w.canvas.A.edges.some(e => e.from === 'c10' && e.to === 'c901' && !e.proposed), 'reintento Aceptar confirma relación');
+    assert(!app.w.canvas.A.edges.some(e => e.to === 'cinf-1'), 'ninguna relación queda en la propuesta');
+    await waitUntil(() => !!root.querySelector('.cv-card[data-id="c901"].sel.linking'), 'la selección y la conexión a medias siguen a la tarjeta');
+    findButton(root.querySelector('.cv-hint')!, 'Cancelar').click();
 
     // --- 2. DESCARTAR: fallo conserva tarjeta y relación; reintento retira tarjeta y relación ---
     state.decideMode = 'fail';
@@ -264,9 +277,11 @@ const sendReport = async (outcome: string) => {
 
     state.decideMode = 'ok';
     findButton(inspect, 'Aprobar y compartir').click();
-    await waitUntil(() => !root.querySelector('.cv-card[data-id="cinf-3"]')?.classList.contains('proposed'), 'reintento Aprobar y compartir confirma tarjeta');
+    await waitUntil(() => !root.querySelector('.cv-card[data-id="cinf-3"]'), 'reintento Aprobar y compartir confirma tarjeta');
     assert(state.decideCalls.at(-1)?.share === true, 'Aprobar y compartir envía share=true');
-    assert(app.w.canvas.A.edges.some(e => e.to === 'cinf-3' && !e.proposed), 'reintento Aprobar y compartir confirma relación');
+    const id3 = 'c' + state.nextEntryId;
+    assert(!!root.querySelector('.cv-card[data-id="' + id3 + '"].sel'), 'queda la tarjeta del recuerdo, seleccionada');
+    assert(app.w.canvas.A.edges.some(e => e.to === id3 && !e.proposed), 'reintento Aprobar y compartir confirma relación');
 
     // --- 4. A -> B -> A durante promesa en vuelo: respuesta tardía no muta la nueva visita a A ---
     state.decideMode = 'defer';
@@ -341,8 +356,8 @@ const sendReport = async (outcome: string) => {
     state.entriesByProject.A.push(...[31, 32].map(id => ({ id, title: 'Recuerdo ' + id, body: '', kind: 'decision', updated: 1, version: 1 })));
     await appActions.selectProject('A');
     const casos = [
-      { nombre: 'aceptada con cambio', id: 'cinf-11', accion: 'Aceptar', cambio: true },
-      { nombre: 'aceptada sin cambio', id: 'cinf-12', accion: 'Aceptar', cambio: false },
+      { nombre: 'aceptada con cambio', id: 'cinf-11', accion: 'Aceptar', cambio: true, final: 'c911' },
+      { nombre: 'aceptada sin cambio', id: 'cinf-12', accion: 'Aceptar', cambio: false, final: '' },
       { nombre: 'rechazada con cambio', id: 'cinf-13', accion: 'Descartar', cambio: true },
       { nombre: 'rechazada sin cambio', id: 'cinf-14', accion: 'Descartar', cambio: false },
       { nombre: 'archivada con cambio', id: 'c31', accion: 'Archivar', cambio: true },
@@ -372,15 +387,22 @@ const sendReport = async (outcome: string) => {
         await waitUntil(() => k.accion === 'Archivar' || !!state.decideDeferred, 'decisión en vuelo');
         await appActions.selectProject('B');
         if (k.accion === 'Archivar') state.forgetDeferred!.resolve();
-        else { state.inferencesByProject.A = state.inferencesByProject.A.filter(x => x.id !== num); state.decideDeferred!.resolve(null); }
+        else {
+          state.inferencesByProject.A = state.inferencesByProject.A.filter(x => x.id !== num);
+          if (k.accion === 'Aceptar') state.entriesByProject.A.push({ id: 911, title: 'Confirmada 11', body: '', kind: 'decision', updated: 2 });
+          state.decideDeferred!.resolve(k.accion === 'Aceptar' ? 911 : null);
+        }
       }
       await wait(900);
       const esperado = k.accion === 'Aceptar' ? [1000 + i, 2000 + i, false, true].join() : 'retirada,false';
-      const disco = leer(enDiscoA(), k);
+      // Aceptada: una sola tarjeta, la del recuerdo, con el sitio y la conexión de la propuesta (#349).
+      const buscada = k.accion === 'Aceptar' ? { id: k.final || 'c' + state.nextEntryId } : k;
+      const sola = (cv: any) => leer(cv, buscada) + (buscada !== k && cv.cards.some((c: any) => c.id === k.id) ? ',duplicada' : '');
+      const disco = sola(enDiscoA());
       if (!k.cambio) await appActions.selectProject('B');
       await appActions.selectProject('A');
       await wait(100);
-      const vista = leer(app.w.canvas.A, k);
+      const vista = sola(app.w.canvas.A);
       if (disco !== esperado || vista !== esperado) errores.push(k.nombre + ': disco ' + disco + ' · vista ' + vista + ' · esperado ' + esperado);
     }
     assert(!errores.length, 'desenlaces: ' + errores.join(' | '));

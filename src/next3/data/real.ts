@@ -348,8 +348,15 @@ export class RealBackend implements FiligranasBackend {
     const id = Number(noteId.slice(4));
     if (!Number.isFinite(id)) return false;
     const projectId = appState.activeProject ?? '';
-    const ok = await appActions.decideBrainInference(id, approve, share);
-    if (ok) this.emit({ type: 'desenlace', projectId, noteId, desenlace: approve ? 'aceptada' : 'rechazada' });
+    // Aceptada en cuanto lo confirma el núcleo: el lienzo cambia ya y cuenta como pendiente al cerrar. El refresco sigue aparte.
+    if (approve) return new Promise((resolver, fallar) => {
+      appActions.decideBrainInference(id, true, share, entrada => {
+        this.emit({ type: 'desenlace', projectId, noteId, desenlace: 'aceptada', entrada });
+        resolver(true);
+      }).then(resolver, fallar);
+    });
+    const ok = await appActions.decideBrainInference(id, false, share);
+    if (ok) this.emit({ type: 'desenlace', projectId, noteId, desenlace: 'rechazada' });
     return ok;
   }
   /** Archiva (olvida) un recuerdo con control de versión: si otro lo cambió, el núcleo lo rechaza. */
@@ -358,9 +365,11 @@ export class RealBackend implements FiligranasBackend {
     const projectId = appState.activeProject;
     if (!e || e.id === null || !projectId) return;
     try { await ipcBrain.forget(projectId, e.id, e.version ?? 0); } catch (err) { appActions.pushToast(String(err), 'error'); return; }
+    // Como al aceptar: el lienzo cambia al confirmar el núcleo, antes de que el autoguardado cree una relación ya imposible.
+    appActions.dropBrainEntry(e.id);
+    this.emit({ type: 'desenlace', projectId, noteId, desenlace: 'archivada' });
     try { await appActions.searchBrain(appState.brainQuery ?? ''); appActions.pushToast('Recuerdo archivado', 'ok'); }
     catch (err) { appActions.pushToast(String(err), 'error'); }
-    this.emit({ type: 'desenlace', projectId, noteId, desenlace: 'archivada' });
   }
   /** Inserta `@BRAIN-id` en el borrador de la sesión activa. */
   referenceNote(noteId: string) {
