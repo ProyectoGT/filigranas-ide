@@ -3,11 +3,27 @@ import { once } from 'node:events';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { mountBrowser, prepareTemplate } from '../tests/chromiumProfile.mjs';
+import { mountBrowser, prepareTemplate, profileFailureReason } from '../tests/chromiumProfile.mjs';
 
 const testArgs = process.argv.slice(2);
+const valueOptions = new Set([
+  '--test-concurrency', '--test-coverage-branches', '--test-coverage-exclude',
+  '--test-coverage-functions', '--test-coverage-include', '--test-coverage-lines',
+  '--test-global-setup', '--test-isolation', '--experimental-test-isolation',
+  '--test-name-pattern', '--test-reporter', '--test-reporter-destination',
+  '--test-rerun-failures', '--test-shard', '--test-skip-pattern', '--test-timeout',
+  '--import', '--require', '-r',
+]);
+function includesTestPath(args) {
+  for (let i = 0; i < args.length; i++) {
+    if (args[i] === '--') return i + 1 < args.length;
+    if (!args[i].startsWith('-')) return true;
+    if (valueOptions.has(args[i])) i++;
+  }
+  return false;
+}
 const args = [...process.execArgv, '--experimental-strip-types', '--test',
-  ...(testArgs.length ? testArgs : ['tests/*.test.ts'])];
+  ...testArgs, ...(includesTestPath(testArgs) ? [] : ['tests/*.test.ts'])];
 const env = { ...process.env };
 delete env.FILIGRANAS_CHROMIUM_SUITE_ROOT;
 delete env.NODE_TEST_CONTEXT;
@@ -43,8 +59,8 @@ try {
       env.FILIGRANAS_CHROMIUM_SUITE_ROOT = root;
       // The parent publishes a closed template before any test worker is spawned.
       await prepareTemplate(root, mountBrowser);
-    } catch {
-      console.warn('[chromium] Falló la preparación del perfil inicializado; se usarán perfiles nuevos');
+    } catch (error) {
+      console.warn(`[chromium] Falló la preparación del perfil inicializado (${profileFailureReason(error)}); se usarán perfiles nuevos`);
     }
   }
   if (!interruption) {

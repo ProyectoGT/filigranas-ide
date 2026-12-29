@@ -9,7 +9,7 @@
     "app": "tauri dev --config src-tauri/tauri.dev.conf.json",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
-    "test": "node scripts/test-ts.mjs",
+    "test": "node scripts/run-ts-tests.mjs",
     "tauri": "tauri"
   },
   "dependencies": {

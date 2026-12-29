@@ -8,6 +8,23 @@ const chrome = join(process.env.PROGRAMFILES || 'C:/Program Files', 'Google/Chro
 export const mountBrowser = process.env.FILIGRANAS_MOUNT_CHROMIUM ||
   (process.platform === 'win32' && existsSync(chrome) ? chrome : undefined);
 
+const profileErrors = new Set([
+  'invalid_local_state', 'invalid_cookie_database', 'profile_browser_mismatch',
+  'qa_test_profile_close_failed',
+]);
+const systemErrors = new Set([
+  'EACCES', 'EBUSY', 'EEXIST', 'EIO', 'EMFILE', 'ENOENT', 'ENOSPC', 'ENOTDIR', 'EPERM',
+  'ERR_SQLITE_ERROR', 'QA_COOKIE_STORE_TIMEOUT', 'QA_COOKIE_STORE_FAILED',
+]);
+export function profileFailureReason(error) {
+  if (systemErrors.has(error?.code)) return error.code;
+  if (profileErrors.has(error?.message)) return error.message;
+  if (error?.message?.startsWith('qa_browser_unavailable:')) return 'qa_browser_unavailable';
+  if (error?.message?.startsWith('qa_timeout_uncertain:')) return 'qa_timeout_uncertain';
+  if (error instanceof SyntaxError) return 'invalid_profile_json';
+  return 'unexpected_error';
+}
+
 async function browserIdentity(candidate) {
   const path = await realpath(candidate);
   const { size, mtimeMs } = await stat(path);
@@ -66,9 +83,9 @@ export async function copyTemplate(root, candidate, copy = cp) {
     });
     await validateProfile(profile);
     return profile;
-  } catch {
+  } catch (error) {
     if (profile) await rm(profile, { recursive: true, force: true }).catch(() => {});
-    console.warn('[chromium] Falló la copia del perfil inicializado; se usará un perfil nuevo');
+    console.warn(`[chromium] Falló la copia del perfil inicializado (${profileFailureReason(error)}); se usará un perfil nuevo`);
     // Keep fallback profiles under the suite root so the supervisor can remove them too.
     return mkdtemp(join(root, 'mount-')).catch(() => undefined);
   }

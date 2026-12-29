@@ -284,7 +284,7 @@ Con copia y arranque incluidos, B tardó aproximadamente 505 ms frente a 1.750 m
 
 Se aplica B a los montajes de Windows ejecutados con `pnpm test`. El lanzador inicia Chrome una vez con un perfil temporal vacío y el proxy sin orígenes permitidos, espera al almacén de cookies y cierra el navegador. Publica el manifiesto por renombrado antes de iniciar los procesos de test. El manifiesto registra la versión reportada por Chrome y la identidad de su ejecutable. Cada montaje prepara y valida su propia copia, omite los archivos de bloqueo y comprueba la integridad del SQLite y que el almacén esté vacío. Un fallo de preparación o copia se registra y vuelve al perfil nuevo. El arranque del montaje y sus comprobaciones conservan sus propios errores.
 
-El lanzador borra su directorio temporal al salir o al recibir una interrupción gestionable. Los montajes conservan `cookie_store_ready` y los plazos previos. Los comandos directos con `node --test` no inicializan la plantilla. La ruta de lanzamiento de Browser QA usa los valores predeterminados y la sonda de la PR se retira de la CI.
+El lanzador borra el directorio de su propia suite al terminar o si se ejecuta su manejador de interrupción. En Windows, enviar `SIGTERM` desde otro proceso termina el lanzador sin ejecutar el manejador y puede dejar el directorio temporal. Los montajes conservan `cookie_store_ready` y los plazos previos. Los comandos directos con `node --test` no inicializan la plantilla. Browser QA usa los valores predeterminados y la sonda se retiró de la CI.
 
 ### Comparación local antes y después
 
@@ -295,6 +295,6 @@ Windows, Chrome 158.0.8127.110 y Node 26.0.0. Se ejecutaron los mismos 35 archiv
 | Antes · perfiles nuevos | 385,4 s | 118/118 | 57 | 1 ms | 117 ms |
 | Después · copias | 325,6 s | 118/118 | 57 | 1 ms | 10 ms |
 
-No hubo fallbacks de la plantilla en la segunda pasada. La mediana ya era baja en local y ninguna lectura superó los 2 s. La diferencia de duración describe estas dos pasadas y no aísla el efecto de la plantilla. Dos pruebas de diagnóstico que llamaban directamente al runtime usaban su navegador predeterminado (Edge en Windows) en la primera pasada y usaron Chrome, el ejecutable de la plantilla, en la segunda. Se comprobaron dos trabajadores concurrentes, aislamiento de cookies, almacenamiento y preferencias, la recuperación ante una copia parcial o una base dañada y la limpieza tras `SIGTERM` con Chromium activo.
+No hubo fallbacks de la plantilla en la segunda pasada. La mediana ya era baja en local y ninguna lectura superó los 2 s. La diferencia de duración describe estas dos pasadas y no aísla el efecto de la plantilla. Dos pruebas de diagnóstico que llamaban directamente al runtime usaban su navegador predeterminado (Edge en Windows) en la primera pasada y usaron Chrome, el ejecutable de la plantilla, en la segunda. Se comprobaron dos trabajadores concurrentes, aislamiento de cookies, almacenamiento y preferencias, la recuperación ante una copia parcial o una base dañada y la limpieza con Chromium activo al invocar el manejador mediante `process.emit('SIGTERM')`. Esa simulación no reproduce una señal externa en Windows.
 
 Quedan pendientes las tres ejecuciones consecutivas de la suite TS completa y observar nuevas ejecuciones de CI de Windows, en particular si vuelve una espera de 24–25 s.
