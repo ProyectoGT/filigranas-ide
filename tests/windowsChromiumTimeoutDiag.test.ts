@@ -76,9 +76,11 @@ async function navegacionExpirada(abrir: typeof mount.launch, esperado: RegExp) 
   }
 }
 
-// Sin opciones, como lo abre la aplicación: el texto termina en documentResponses.
-test('Page.navigate expirado nombra la etapa del documento y el retraso del bucle', { skip: !hasChromium, timeout: 30_000 }, () =>
-  navegacionExpirada(config => launch(config),
+// Sin diagnoseNavigation, como lo abre la aplicación: el texto termina en documentResponses.
+// Espera el almacén de cookies para evitar el bloqueo de perfil nuevo en Windows (#298);
+// 45 s: hasta 25 s de espera de cookies + 10 s de Page.navigate expirado + arranque y cierre.
+test('Page.navigate expirado nombra la etapa del documento y el retraso del bucle', { skip: !hasChromium, timeout: 45_000 }, () =>
+  navegacionExpirada(config => launch(config, { waitForCookieStore: true }),
     /^qa_timeout_uncertain: Page\.navigate late=-?\d+ms documentPaused=1 gateReceived=1 documentResponses=0$/));
 
 // El estado de page no se fija: con la navegación pendiente, no respondió en Windows y sí en macOS.
@@ -87,7 +89,8 @@ test('#298: en los montajes, Page.navigate expirado añade si responden el naveg
   navegacionExpirada(mount.launch,
     /^qa_timeout_uncertain: Page\.navigate late=-?\d+ms documentPaused=1 gateReceived=1 documentResponses=0 browser=ok\/\d+ms page=(ok|no|error)\/\d+ms network=ok\/\d+ms lastEvent=[A-Za-z.]+\/(browser|page|other)\/\d+ms lastPageEvent=[A-Za-z.]+\/page\/\d+ms$/));
 
-test('un script bloqueado se atribuye a la página navegada con su origen y sin ruta', { skip: !hasChromium, timeout: 30_000 }, async () => {
+// 45 s: hasta 25 s de espera de cookies en perfil nuevo (#298) + arranque, navegación y cierre.
+test('un script bloqueado se atribuye a la página navegada con su origen y sin ruta', { skip: !hasChromium, timeout: 45_000 }, async () => {
   const server = createServer((_req, res) => {
     res.writeHead(200, { 'content-type': 'text/html' });
     res.end('<!doctype html><script src="http://127.0.0.1:1/privado/x.js?q=1"></script>');
@@ -96,7 +99,7 @@ test('un script bloqueado se atribuye a la página navegada con su origen y sin 
   const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   let browser: Awaited<ReturnType<typeof launch>> | undefined;
   try {
-    browser = await launch({ origins: [origin], headless: true });
+    browser = await launch({ origins: [origin], headless: true }, { waitForCookieStore: true });
     await browser.command({ sequence: 1, action: { kind: 'navigate', url: origin + '/' } });
     const { observation } = await browser.command({ sequence: 2, action: { kind: 'logs' } });
     // Edge can report failures from its own targets in the same log.
