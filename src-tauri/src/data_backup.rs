@@ -468,8 +468,14 @@ fn apply_pending(dir: &Path, keep_existing_marker: bool) -> Result<Connection, R
             remove_if_present(&pending).map_err(err)?;
             sync_directory(dir).map_err(err)?;
             remove_if_present(&dir.join(IN_PROGRESS)).map_err(err)?;
-            remove_if_present(&dir.join(RESTORE_OVERRIDE)).map_err(err)?;
-            sync_directory(dir).map_err(err)?;
+            // Confirmada la nueva base (sin pendiente ni marcador), ningún fallo posterior
+            // de limpieza puede deshacerla ni devolverla a la base anterior.
+            if let Err(e) = remove_if_present(&dir.join(RESTORE_OVERRIDE)) {
+                crate::diag::warn("datos.restore", "no se pudo retirar el indicador de sustitución", serde_json::json!({ "error": e.to_string() }));
+            }
+            if let Err(e) = sync_directory(dir) {
+                crate::diag::warn("datos.restore", "no se pudo sincronizar el directorio tras confirmar la restauración", serde_json::json!({ "error": e.to_string() }));
+            }
             Ok(conn)
         })();
         applied.map_err(|cause: String| {
@@ -1234,8 +1240,9 @@ mod tests {
 
     #[test]
     fn cuts_during_override_substitution_never_open_half_restored_database() {
-        // Simula cortes en cada paso de la sustitución con marcador sin resolver (válido e inválido),
-        // verificando 1.er y 2.º arranque tras cada corte.
+        // Comprueba cómo responde `open_profile` (en 1.er y 2.º arranque) a cada estado
+        // intermedio en disco del orden de limpieza con `restore-override` (válido e inválido).
+        // Que `apply_pending` conserve el marcador sin resolver hasta abrir B se prueba en los tests de B2.
         for valid_marker in [false, true] {
             for cut in 0..=4 {
                 let dir = perfil();
@@ -1310,6 +1317,112 @@ mod tests {
                 }
                 fs::remove_dir_all(dir).unwrap();
             }
+        }
+    }
+
+    #[test]
+    fn failed_override_cleanup_after_confirmation_keeps_new_copy_and_orphan_is_harmless() {
+        // Multiplataforma: un directorio en lugar de `restore-override` hace fallar `remove_file`
+        // justo después de retirar `pending` y el marcador (B3).
+        let dir = perfil();
+        create_in(&dir).unwrap();
+        let copy_b = dir.join(&list_in(&dir).unwrap()[0].file);
+        db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "copia A").unwrap();
+        create_in(&dir).unwrap();
+        let copy_a = dir.join(&list_in(&dir).unwrap().into_iter().find(|b| {
+            let conn = read_source(&dir.join(&b.file)).unwrap();
+            db::get_setting(&conn, "marca").unwrap().as_deref() == Some("copia A")
+        }).unwrap().file);
+        fs::write(dir.join(IN_PROGRESS), b"").unwrap();
+        for name in SIDECARS { remove_if_present(&dir.join(name)).unwrap(); }
+        fs::copy(&copy_a, dir.join(DB_FILE)).unwrap();
+
+        schedule_in(&dir, &copy_b).unwrap();
+        let flag = dir.join(RESTORE_OVERRIDE);
+        fs::remove_file(&flag).unwrap();
+        fs::create_dir(&flag).unwrap();
+
+        // 1.er arranque: B queda confirmada y abre pese al fallo al retirar `restore-override`.
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("original"));
+        assert!(!dir.join(PENDING).exists());
+        assert!(!dir.join(IN_PROGRESS).exists());
+        assert!(status_in(&dir).unwrap().error.is_none());
+
+        // 2.º arranque con `restore-override` huérfano: sigue abriendo B sin falso error.
+        fs::remove_dir(&flag).unwrap();
+        fs::write(&flag, b"").unwrap();
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("original"));
+        assert!(status_in(&dir).unwrap().error.is_none());
+        assert!(!should_restore(&dir).unwrap());
+
+        // Una restauración posterior retira el `restore-override` huérfano y se aplica con normalidad.
+        db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "despues de B").unwrap();
+        schedule_in(&dir, &copy_a).unwrap();
+        assert!(!flag.exists(), "programar una copia posterior debe retirar el restore-override huérfano");
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("copia A"));
+        assert!(status_in(&dir).unwrap().error.is_none());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn locked_override_after_confirmation_opens_new_copy_across_startups() {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Reproducción real en Windows de B3: `restore-override` retenido con share_mode(3)
+        // tanto con marcador vacío como con marcador válido cuyo respaldo está bloqueado.
+        for valid_marker in [false, true] {
+            let dir = perfil();
+            create_in(&dir).unwrap();
+            let copy_b = dir.join(&list_in(&dir).unwrap()[0].file);
+            db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "copia A").unwrap();
+            create_in(&dir).unwrap();
+            let copy_a = dir.join(&list_in(&dir).unwrap().into_iter().find(|b| {
+                let conn = read_source(&dir.join(&b.file)).unwrap();
+                db::get_setting(&conn, "marca").unwrap().as_deref() == Some("copia A")
+            }).unwrap().file);
+            db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "trabajo anterior").unwrap();
+            let previous = preserve_previous(&dir).unwrap();
+            let Previous::Snapshot(ref prev_path) = previous else { panic!("falta la instantánea") };
+            if valid_marker {
+                mark_in_progress(&dir, &previous).unwrap();
+            } else {
+                fs::write(dir.join(IN_PROGRESS), b"").unwrap();
+            }
+            for name in SIDECARS { remove_if_present(&dir.join(name)).unwrap(); }
+            fs::copy(&copy_a, dir.join(DB_FILE)).unwrap();
+
+            let _backup_lock = if valid_marker {
+                Some(fs::OpenOptions::new().read(true).share_mode(0).open(prev_path).unwrap())
+            } else {
+                None
+            };
+            schedule_in(&dir, &copy_b).unwrap();
+            let override_lock = fs::OpenOptions::new().read(true).share_mode(3).open(dir.join(RESTORE_OVERRIDE)).unwrap();
+
+            // 1.er arranque: B abre bien aunque el borrado de `restore-override` falle por bloqueo.
+            drop(open_profile(&dir).unwrap());
+            assert_eq!(marca(&dir).as_deref(), Some("original"), "valid={valid_marker}: 1.er arranque debe abrir B");
+            assert!(dir.join(RESTORE_OVERRIDE).exists());
+            assert!(!dir.join(IN_PROGRESS).exists());
+            assert!(!dir.join(PENDING).exists());
+            assert!(status_in(&dir).unwrap().error.is_none());
+            drop(override_lock);
+            drop(_backup_lock);
+
+            // 2.º arranque: sigue abriendo B sin aviso falso, con `restore-override` aún huérfano.
+            drop(open_profile(&dir).unwrap());
+            assert_eq!(marca(&dir).as_deref(), Some("original"), "valid={valid_marker}: 2.º arranque debe abrir B");
+            assert!(status_in(&dir).unwrap().error.is_none());
+
+            // Una restauración posterior retira el `restore-override` huérfano sin interferencias.
+            schedule_in(&dir, &copy_a).unwrap();
+            assert!(!dir.join(RESTORE_OVERRIDE).exists());
+            drop(open_profile(&dir).unwrap());
+            assert_eq!(marca(&dir).as_deref(), Some("copia A"), "valid={valid_marker}: restauración posterior");
+            fs::remove_dir_all(dir).unwrap();
         }
     }
 
