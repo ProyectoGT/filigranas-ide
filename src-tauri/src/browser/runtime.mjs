@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { connect, isIP } from 'node:net';
+import { stripVTControlCharacters } from 'node:util';
 
 export function localTarget(raw, origins) {
   const u = new URL(raw);
@@ -68,6 +69,25 @@ export async function networkGate(origins, httpsTarget, localTimeoutMs = 10000) 
 const STDERR_TAIL_BYTES = 4096;
 const PIPE_EXIT_GRACE_MS = 200;
 const BROKER_ERROR_LIMIT = 300;
+const OMITTED = '[omitido]';
+
+function sanitizeStderrLine(raw) {
+  const clean = stripVTControlCharacters(raw).replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '');
+  const header = /^\[\d+:\d+:\d+\/\d+\.\d+:[A-Z]+:([^\s\]]+?)(?::(\d+)|\((\d+)\))\] /.exec(clean);
+  const text = clean.slice(header?.[0].length ?? 0)
+    .replace(/\S*\bhttps?:\/\/\S+/gi, OMITTED)
+    // A path may contain spaces. Its end cannot be inferred reliably.
+    .replace(/\S*(?:[\\/]|%[\da-f]{2}).*$/i, OMITTED)
+    .replace(/\b([\w-]+)(\s*=\s*)("[^"]*(?:"|$)|'[^']*(?:'|$)|\S+)/g,
+      (match, key, separator, value) => /^\d{1,8}$/.test(value) ? match : key + separator + OMITTED)
+    .replace(/\b(token\s*:\s*).+$/i, '$1' + OMITTED)
+    .replace(/\S*@\S*/g, OMITTED)
+    .replace(/\b(?:[a-z][a-z0-9-]*\.)+[a-z]{2,}\b(?![\w.-])/gi, OMITTED)
+    .trim();
+  if (!text || text === OMITTED) return text;
+  const filename = header?.[1].split(/[\\/]/).at(-1);
+  return filename && /^[\w.-]+$/.test(filename) ? `${filename}(${header[2] ?? header[3]}): ${text}` : text;
+}
 
 export class Pipe {
   id = 0; pending = new Map(); listeners = []; buffer = Buffer.alloc(0);
@@ -77,8 +97,10 @@ export class Pipe {
     this.child = child;
     let stderrTail = Buffer.alloc(0);
     let stderrTruncated = false;
+    let stderrNewlines = 0;
     child.stderr.on('error', () => {}); // A diagnostic stream must not take down CDP.
     child.stderr.on('data', chunk => {
+      for (let at = chunk.indexOf(10); at !== -1; at = chunk.indexOf(10, at + 1)) stderrNewlines++;
       stderrTruncated ||= stderrTail.length + chunk.length > STDERR_TAIL_BYTES;
       stderrTail = Buffer.concat([stderrTail, chunk.subarray(-STDERR_TAIL_BYTES)]).subarray(-STDERR_TAIL_BYTES);
     });
@@ -102,15 +124,22 @@ export class Pipe {
           const prefix = `${reason} exit=${exit} stderr=`;
           const budget = BROKER_ERROR_LIMIT - prefix.length;
           let stderr = '';
+          let hasDiagnostic = false;
           for (const rawLine of stderrTail.subarray(start).toString().split(/\r?\n/).reverse()) {
-            const line = rawLine.replace(/^\[\d+:\d+:\d+\/\d+\.\d+:[A-Z]+:[^\s\]]+\] /, '');
+            let line = sanitizeStderrLine(rawLine);
             if (!line) continue;
-            // Keep plain diagnostic text only. Drop entire lines with path, URL,
-            // credential or control syntax rather than guessing where a value ends.
-            if (!/^[A-Za-z0-9 (),\[\]_-]+$/.test(line)) continue;
-            const candidate = stderr ? line + '\n' + stderr : line.slice(-(budget - 2));
+            if (!stderr) {
+              line = line.slice(-(budget - 2));
+              while (JSON.stringify(line).length > budget) line = line.slice(1);
+            }
+            const candidate = stderr ? line + '\n' + stderr : line;
             if (JSON.stringify(candidate).length > budget) break;
             stderr = candidate;
+            hasDiagnostic ||= line !== OMITTED;
+          }
+          if (!hasDiagnostic && stderrTail.length) {
+            const lines = stderrNewlines + Number(stderrTail.at(-1) !== 10);
+            stderr = lines === 1 ? '[1 línea omitida]' : `[${lines} líneas omitidas]`;
           }
           resolve(Error(prefix + JSON.stringify(stderr)));
         };

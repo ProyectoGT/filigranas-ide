@@ -28,7 +28,7 @@ test('#362: a broken CDP pipe reports the later exit and bounded, sanitized stde
   const pending = [pipe.call('Target.setAutoAttach'), pipe.call('Browser.getVersion')];
   const rejected = pending.map(call => assert.rejects(call, (error: Error) => {
     assert.match(error.message, /^qa_pipe_disconnected exit=23 stderr=/);
-    assert.match(error.message, /stderr="final browser error"$/);
+    assert.match(error.message, /startup\.cc\(42\): final browser error"$/);
     assert.doesNotMatch(error.message, /discarded|synthetic-home|other-user/);
     assert.ok(error.message.length <= 300);
     return true;
@@ -134,6 +134,74 @@ test('#362 M3: the broker limit keeps the exit code and the end of stderr', asyn
   child.exit(23);
   child.emit('close', 23, null);
   await rejected;
+});
+
+async function stderrDiagnostic(stderr: string) {
+  const child = new BrowserProcess();
+  const call = new Pipe(child).call('Browser.getVersion');
+  child.stderr.write(stderr);
+  child.input.emit('error', new Error('EPIPE'));
+  child.exit(23);
+  child.emit('close', 23, null);
+  return call.then(() => assert.fail('Expected a disconnected pipe'), (error: Error) => {
+    assert.match(error.message, /^qa_pipe_disconnected exit=23 stderr=/);
+    assert.ok(error.message.length <= 300);
+    return JSON.parse(error.message.split(' stderr=')[1]) as string;
+  });
+}
+
+test('#362: stderr table preserves Chrome diagnostics and hides private fragments', async t => {
+  const diagnostics = [
+    ['Profile creation', 'Failed to create <perfil>/SingletonLock: File exists (17)', 'Failed to create [omitido]'],
+    ['Singleton lock', 'Could not open singleton lock: Permission denied (13)'],
+    ['Socket directory', 'Failed to create socket directory.'],
+    ['ProcessSingleton', 'Failed to create a ProcessSingleton for your profile directory. This means…'],
+    ['Mach port', 'bootstrap_look_up org.chromium.Chromium.MachPortRendezvousServer.1: Permission denied (1100)'],
+    ['Sandbox', 'bootstrap_check_in …MachPortRendezvousServer.1234: Permission denied (1100)'],
+    ['GPU launch', 'GPU process launch failed: error_code=1003'],
+    ['GPU exit', 'GPU process exited unexpectedly: exit_code=15'],
+    ['GPU unusable', "GPU process isn't usable. Goodbye."],
+    ['GPU crash', 'The GPU process has crashed 3 time(s)'],
+    ['Keychain', 'Keychain lookup failed: … (-25293)'],
+    ['Missing library', 'dyld[1234]: Library not loaded: @rpath/…', 'dyld[1234]: Library not loaded: [omitido]'],
+    ['Loader reason', '  Reason: tried: no such file', 'Reason: tried: no such file'],
+    ['Pipe write', 'write() failed: Broken pipe (32)'],
+    ['Pipe read', 'Connection terminated while reading from pipe'],
+    ['Pipe failure', 'Could not write into pipe'],
+    ['Registry watcher', 'Error observing HKLM: 5'],
+    ['Registry value', 'Missing value path for key Software\\Google\\…', 'Missing value path for key [omitido]'],
+    ['Update', 'LaunchUpdateCmdElevatedAndWait:  hr = 80070002 with exit code: 32'],
+    ['Account', 'Edge does not support fetching account capabilities'],
+    ['Policy', 'No machine level policy manager exists.'],
+  ];
+  for (const [label, raw, expected = raw] of diagnostics) {
+    await t.test(label, async () => {
+      const source = label === 'Profile creation' ? 'process_singleton_posix.cc' : 'startup.cc';
+      assert.equal(await stderrDiagnostic(`[123:456:1229/180000.000001:ERROR:private-dir/${source}:42] ${raw}`), `${source}(42): ${expected}`);
+    });
+  }
+
+  const privateValues = [
+    String.raw`C:\Users\synthetic name\profile`, 'C:/Users/synthetic/profile',
+    String.raw`\\synthetic.invalid\share`, '//synthetic.invalid/share', String.raw`\??\C:\Users\synthetic\profile`,
+    '/Users/synthetic name/profile', '--user-data-dir=/var/synthetic/profile',
+    'file:///Users/synthetic/profile', 'file:/Users/synthetic/profile', 'https://synthetic.invalid/?token=secret',
+    '~/synthetic/profile', 'file%3A%2F%2F%2FUsers%2Fsynthetic', 'synthetic.invalid/path?token=secret',
+    'token=secret', 'token: secret', 'key="secret with spaces"', 'token=123456789',
+    '../Users/synthetic/x', './Users/synthetic', 'dir-/Users/synthetic', 'Library/synthetic/x', '~synthetic/Library',
+    'dir\x1b[31m/Users/synthetic/x', 'synthetic@machine.local', 'synthetic.invalid',
+  ];
+  for (const [index, raw] of privateValues.entries()) {
+    await t.test(`privacy case ${index + 1}`, async () => {
+      const result = await stderrDiagnostic(`Could not open: ${raw}`);
+      assert.match(result, /^Could not open: .*\[omitido\]/);
+      assert.doesNotMatch(result, /synthetic|machine\.local|secret|123456789/);
+    });
+  }
+  assert.equal(await stderrDiagnostic('Request to https://synthetic.invalid/path?token=secret failed: access denied.'),
+    'Request to [omitido] failed: access denied.');
+  assert.equal(await stderrDiagnostic('synthetic@machine.local\n/Users/synthetic/profile'), '[2 líneas omitidas]');
+  assert.equal(await stderrDiagnostic('/Users/synthetic/' + 'é'.repeat(3000)), '[1 línea omitida]');
 });
 
 test('#362: a disconnected pipe without an exit settles and removes its close listener', { timeout: 2000 }, async () => {
