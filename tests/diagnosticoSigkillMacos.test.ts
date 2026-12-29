@@ -90,6 +90,25 @@ test('filtrarEventosLog prioriza SIGKILL y correlacionados frente a 40 salidas o
   assert.match(sinPid.lineas[0], /objetivoPid=4123.*por=kernel_task\[0\].*SIGKILL/);
 });
 
+test('filtrarEventosLog mantiene SIGKILL sin PID frente a 60 jetsam y aprende PID de Google Chrome Helper (Renderer)', () => {
+  const sigkill = '2026-12-29 20:32:37.100 I  launchd[1:10] [pid 4123] exited due to SIGKILL | sent by kernel_task[0]';
+  const jetsam60 = Array.from({ length: 60 }, (_, i) =>
+    `2026-12-29 20:33:${String(i % 60).padStart(2, '0')}.000 I  kernel[0:1] memorystatus jetsam pid ${6000 + i}`,
+  );
+  const sinPid = filtrarEventosLog([sigkill, ...jetsam60].join('\n'), [], 40);
+  assert.equal(sinPid.lineas.length, 40);
+  assert.match(sinPid.lineas[0], /emisor=launchd\[1\].*objetivoPid=4123.*SIGKILL/);
+
+  const helper = '2026-12-29 20:32:36.900 I  Google Chrome Helper (Renderer)[4123:10] exited';
+  const otrosSigkill = Array.from({ length: 40 }, (_, i) =>
+    `2026-12-29 20:33:${String(i).padStart(2, '0')}.000 I  launchd[1:10] [pid ${7000 + i}] exited due to SIGKILL | sent by kernel_task[0]`,
+  );
+  const conHelper = filtrarEventosLog([helper, sigkill, ...otrosSigkill].join('\n'), [], 40);
+  assert.equal(conHelper.lineas.length, 40);
+  assert.equal(conHelper.lineas.some((l) => l.includes('objetivoPid=4123') && l.includes('SIGKILL')), true);
+  assert.equal(filtrarEventosLog([helper, sigkill].join('\n'), [], 40).lineas[0].includes('emisor=Google Chrome Helper (Renderer)[4123]'), true);
+});
+
 test('filtrarEventosLog separa PID de víctima y causante y oculta nombres no permitidos', () => {
   const salida = [
     '2026-12-29 20:32:37.100 I  launchd[1:10] [pid 4123] exited due to SIGKILL | sent by Other Process[54]',

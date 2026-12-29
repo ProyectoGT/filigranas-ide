@@ -45,7 +45,7 @@ const RE_ENTERO = /^(?:\d{1,10}|0x[0-9a-fA-F]{1,16})$/;
 const RE_VERSION = /^\d+(?:\.\d+){1,4}$/;
 const RE_SIG = /\b(SIG[A-Z0-9]{1,12})\b/;
 const RE_EXC = /\b(EXC_[A-Z_]{1,24})\b/;
-const RE_LOG_COMPACT = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{1,6}) +[A-Za-z]{1,3} +([A-Za-z0-9._-]+)\[(\d+):[^\]]+\] +(.*)$/;
+const RE_LOG_COMPACT = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{1,6}) +[A-Za-z]{1,3} +([^[\r\n]+?)\[(\d+):[^\]]+\] +(.*)$/;
 const RE_POR = /(?:sent|reported)\s+by\s+([^[\r\n|()]+?)(?:\[(\d{1,10})\])?(?=\s*(?:\||$|\(|,))/i;
 
 export const PREDICADO_LOG =
@@ -223,10 +223,11 @@ export function filtrarEventosLog(salida, pidsIniciales = [], maxEventos = MAX_E
   const candidatos = [];
   for (const ev of eventos) {
     const tieneTag = ev.tags.some((t) => ETIQUETAS_RELEVANTES.has(t));
+    const esSigkill = ev.tags.includes('SIGKILL');
     const esCritico = ev.tags.some((t) => ETIQUETAS_CRITICAS.has(t));
     const correlacionado = [ev.emisorPid, ...ev.objPids].some((p) => p && pids.has(p));
     if ((!tieneTag && !ev.esChrome) || (!ev.esChrome && !correlacionado && !(EMISORES_SISTEMA.has(ev.emisor) && tieneTag))) { omitidas++; continue; }
-    const prioridad = (correlacionado && esCritico) ? 3 : (esCritico || correlacionado) ? 2 : ev.esChrome ? 1 : 0;
+    const prioridad = (correlacionado && esSigkill) ? 5 : esSigkill ? 4 : (correlacionado && esCritico) ? 3 : (correlacionado || esCritico) ? 2 : ev.esChrome ? 1 : 0;
     candidatos.push({
       idx: ev.idx,
       prioridad,
