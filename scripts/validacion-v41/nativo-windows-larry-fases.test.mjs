@@ -1,0 +1,145 @@
+import { strict as assert } from 'node:assert';
+import { test } from 'node:test';
+import { leerSuelo, medirLarry, resumirFase, resumirFrames } from './nativo-windows-larry-fases.mjs';
+
+const proceso = (pid, categoria, tipo, wsPrivadoMB, creado = pid) =>
+  ({ pid, creado, categoria, tipo, wsPrivadoMB, privadosMB: wsPrivadoMB * 2 });
+const muestra = (inicio, gpu, extras = [], duracion = 80) => ({
+  inicio, fin: inicio + duracion,
+  m: {
+    categorias: { filigranas: { wsPrivadoMB: 17 }, webview2: { wsPrivadoMB: 70 + gpu } },
+    detalle: [proceso(1, 'filigranas', null, 17), proceso(2, 'webview2', 'browser', 20),
+      proceso(3, 'webview2', 'gpu-process', gpu), proceso(4, 'webview2', 'renderer', 50), ...extras],
+  },
+});
+
+test('la fase guarda máximos por proceso, lecturas fechadas y consumo propio con el mismo suelo', () => {
+  const medidas = [muestra(0, 900), muestra(480, 200), muestra(1510, 100),
+    muestra(5500, 60), muestra(6100, 999)];
+  const fase = resumirFase(medidas, 500, [1, 5], 130);
+  assert.equal(fase.muestras, 3);
+  assert.equal(fase.hits[1].inicioMs, 1010);
+  assert.equal(fase.hits[1].finMs, 1090);
+  assert.equal(fase.hits[1].consumoPropioMB, 57);
+  assert.equal(fase.hits[5].consumoPropioMB, 17);
+  assert.equal(fase.maximoPropioMB, 157);
+  assert.deepEqual(fase.maximosObservados.map(p => [p.tipo, p.wsPrivadoMB, p.privadosMB]),
+    [['nucleo', 17, 34], ['browser', 20, 40], ['gpu-process', 200, 400], ['renderer', 50, 100]]);
+});
+
+test('separa PID reutilizados y excluye procesos ajenos del máximo por proceso', () => {
+  const medidas = [muestra(1000, 100, [proceso(5, 'webview2', 'renderer', 60, 10)]),
+    muestra(5000, 60, [proceso(5, 'webview2', 'renderer', 80, 11), proceso(6, 'otros', 'renderer', 900)])];
+  const fase = resumirFase(medidas, 0, [1, 5], null);
+  assert.deepEqual(fase.maximosObservados.filter(p => p.pid === 5).map(p => [p.creado, p.wsPrivadoMB]), [[10, 60], [11, 80]]);
+  assert.equal(fase.maximosObservados.some(p => p.pid === 6), false);
+  assert.equal(fase.maximoPropioMB, null);
+});
+
+test('una consulta que cruza el hito o termina tarde no puede rellenarlo', () => {
+  const fase = resumirFase([muestra(950, 10), muestra(3000, 20, [], 700),
+    muestra(5000, 30), muestra(60010, 40)], 0, [1, 5, 60], 100);
+  assert.equal(fase.hits[1], null);
+  assert.equal(fase.hits[5].inicioMs, 5000);
+  assert.equal(fase.hits[60].inicioMs, 60010);
+});
+
+test('el cálculo rAF distingue el presupuesto fijo de fotogramas perdidos estimados', () => {
+  assert.deepEqual(resumirFrames([16.9, 16.9, 16.9, 34, 50.7], 16.9), {
+    frames: 5, periodoBaseMs: 16.9, p95Ms: 50.7, maxMs: 50.7, framesSobre16_7: 5, perdidosEstimados: 3,
+  });
+  assert.equal(resumirFrames([8.3, 8.3, 16.6]).perdidosEstimados, 1);
+  assert.equal(resumirFrames([]).p95Ms, null);
+  assert.equal(resumirFrames([], 16.9).perdidosEstimados, null);
+});
+
+test('el suelo limpio exige la misma identidad y una lectura de about:blank', () => {
+  const resultado = { binario: { sha256: 'abc' }, identificador: 'validacion', webview2: '159' };
+  const sonda = { binarioSha256: 'abc', identificador: 'validacion', webview2: '159',
+    fases: [{ fase: 'app en reposo', categorias: { webview2: 150 } },
+      { fase: 'about:blank en reposo', categorias: { webview2: 130 } }] };
+  assert.equal(leerSuelo(sonda, resultado), 130);
+  assert.throws(() => leerSuelo({ ...sonda, binarioSha256: 'otro' }, resultado), /mismo binario/);
+  assert.throws(() => leerSuelo({ ...sonda, webview2: '160' }, resultado), /runtime/);
+  assert.throws(() => leerSuelo({ ...sonda, fases: sonda.fases.slice(0, 1) }, resultado), /sonda limpia/);
+});
+
+function escenario({ movimiento = 'reduce', css = '0s', sinScroll = false, sinMuestras = false, recarga = false } = {}) {
+  let reloj = 20000, grabando = false, visible = false, montado = false, cambios = false, scroll = 0, proyecto = 'diff-grande';
+  const eventos = [], muestras = [];
+  let siguiente = reloj;
+  const cdp = {
+    async send(cmd, params) {
+      if (cmd === 'Emulation.setEmulatedMedia') assert.equal(params.features[0].value, movimiento);
+      else if (cmd === 'Runtime.getHeapUsage') return { usedSize: 3456 };
+      else if (cmd === 'HeapProfiler.collectGarbage') eventos.push('gc');
+      else assert.fail(cmd);
+    },
+    async eval(expr) {
+      if (expr.includes('tauri.localhost')) return recarga && !expr.includes('window.__toma = true') ? 'recargada' : 'app';
+      if (expr.includes('matchMedia')) return { reduce: movimiento === 'reduce', calm: false, viewTransition: true };
+      if (expr.includes('classList.contains(\'cur\')')) return expr.includes(proyecto);
+      if (expr.includes('window.__larryFrames =')) { grabando = true; return true; }
+      if (expr.includes('cancelAnimationFrame')) { grabando = false; return Array(100).fill(16.8); }
+      if (expr.includes('getComputedStyle')) return css;
+      if (expr.includes('resolve(Date.now())')) return (reloj += 32);
+      if (expr.includes('childElementCount')) return 19;
+      if (expr.includes('scrollTop += 32')) { assert.equal(grabando, true); scroll += 32; return; }
+      if (expr.includes('scrollTop = 0')) { scroll = 0; return; }
+      if (expr.endsWith('.scrollTop')) return sinScroll ? 0 : scroll;
+      assert.fail(expr);
+    },
+    async esperar(expr) {
+      if (expr.includes('=== window.__larryHoja')) assert.ok(montado && !visible);
+      else if (expr === '!document.querySelector(".sheet-entrega")') assert.equal(montado, false);
+      else if (expr.includes('.diffview')) assert.ok(cambios);
+      return true;
+    },
+    async tecla(tecla) {
+      if (tecla === '5') { montado = true; visible = true; eventos.push('Larry'); }
+      else { assert.equal(tecla, 'Escape'); visible = false; assert.equal(cambios, true); eventos.push('ocultar'); }
+    },
+    async clic(expr) { assert.ok(expr.includes('.fold')); },
+    async clicVerificado(expr) {
+      if (expr.includes('"Cambios"')) { assert.ok(grabando); cambios = true; eventos.push('Cambios'); }
+      else if (expr.includes('"Resumen"')) { assert.ok(visible); cambios = false; eventos.push('Resumen'); }
+      else if (expr.includes('"quick-run"')) { proyecto = 'quick-run'; eventos.push('otro proyecto'); }
+      else if (expr.includes('"diff-grande"')) { proyecto = 'diff-grande'; visible = false; }
+      else assert.fail(expr);
+      reloj += 50;
+    },
+  };
+  return { app: { cdp, hijo: { pid: 1 } }, variante: { movimiento, recorridos: [] }, eventos,
+    runtime: { ahora: () => reloj, dormir: async ms => { reloj += ms; },
+      tomar: () => ({ muestras, async hasta(t) {
+        while (!sinMuestras && siguiente <= t + 500) { muestras.push(muestra(siguiente, 150)); siguiente += 500; }
+        reloj = Math.max(reloj, t + 500);
+      }, async cerrar() { eventos.push('cerrar lector'); } }) } };
+}
+
+test('simula los recorridos frío y caliente con cada variante, lectura final y GC', async () => {
+  for (const [movimiento, css] of [['no-preference', '0.32s, 0.32s'], ['reduce', '0s']]) {
+    const { app, variante, eventos, runtime } = escenario({ movimiento, css });
+    await medirLarry(app, variante, { suelo: 130, reposoFinal: movimiento === 'reduce' }, runtime);
+    assert.deepEqual(variante.recorridos.map(r => r.vista), ['fria', 'caliente']);
+    for (const r of variante.recorridos) {
+      assert.deepEqual(Object.keys(r.fases), ['reposo', 'abrirLarry', 'entrarCambios', 'primerPintado',
+        'desplazamiento', 'ocultarLarry', 'salirCambios', 'cambiarProyecto']);
+      assert.deepEqual(Object.keys(r.fluidez), ['reposo', 'abrirLarry', 'abrirDiff', 'desplazamiento']);
+      assert.deepEqual(Object.keys(r.fases.primerPintado.hits), ['1', '5']);
+      assert.equal(r.diff.desplazamientoPx, 640);
+    }
+    assert.equal(Boolean(variante.reposoFinal?.hits[60]), movimiento === 'reduce');
+    assert.equal(eventos.filter(e => e === 'gc').length, movimiento === 'reduce' ? 1 : 0);
+    assert.equal(eventos.at(-1), 'cerrar lector');
+  }
+});
+
+test('rechaza CSS no aplicado, scroll ficticio, lecturas ausentes y recargas', async () => {
+  for (const [ajustes, error] of [[{ css: '0.32s' }, /transición/],
+    [{ sinScroll: true }, /no se desplazó/], [{ sinMuestras: true }, /faltan lecturas/], [{ recarga: true }, /cambió el documento/]]) {
+    const { app, variante, eventos, runtime } = escenario(ajustes);
+    await assert.rejects(medirLarry(app, variante, { suelo: null, reposoFinal: false }, runtime), error);
+    assert.equal(eventos.at(-1), 'cerrar lector');
+  }
+});

@@ -53,13 +53,18 @@
  *     --identificador com.filigranas.ide.validacion \
  *     --trabajo <carpeta nueva fuera del perfil de usuario> [--arranques 5] [--reposo 60] [--soak-min 0]
  *     [--salida docs/validacion-v41/nativo-windows-resultado.json]
+ *   --larry-fases ejecuta solo el recorrido A/B de #318 y exige --salida.
+ *   Admite --larry-reducido-primero y --suelo-webview2 <json de la sonda limpia>.
  */
 import { spawn, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { appendFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { cpus, totalmem, release, version as osVersion } from 'node:os';
 import { basename, join, resolve } from 'node:path';
-import { MARCAR_VISTA, VISTA_MARCADA, exigirBinarioAislado, exigirPuertoPropio, exigirSinActualizacionDeCli, exigirTrabajoNuevo, exigirWebviewAislado, leerContadores, procesos, ps } from './nativo-windows-guardas.mjs';
+import { MARCAR_VISTA, VISTA_MARCADA, exigirBinarioAislado, exigirPuertoPropio, exigirSinActualizacionDeCli, exigirTrabajoNuevo, exigirWebviewAislado, procesos, ps } from './nativo-windows-guardas.mjs';
+
+import { arbol, contadores, memoria } from './nativo-windows-procesos.mjs';
+import { medirLarry, leerSuelo } from './nativo-windows-larry-fases.mjs';
 
 const arg = (name, def) => { const i = process.argv.indexOf(`--${name}`); return i > 0 ? process.argv[i + 1] : def; };
 const EXE = resolve(arg('exe', 'src-tauri/target/release/filigranas.exe'));
@@ -68,10 +73,12 @@ const TRABAJO = resolve(arg('trabajo', ''));
 const ARRANQUES = Number(arg('arranques', '5'));
 const REPOSO_S = Number(arg('reposo', '60'));
 const SOAK_MIN = Number(arg('soak-min', '0'));
+const LARRY_FASES = process.argv.includes('--larry-fases');
 const SALIDA = resolve(arg('salida', 'docs/validacion-v41/nativo-windows-resultado.json'));
 const PUERTO = Number(arg('puerto', '9339'));
 const CIERRES_TEMPRANOS = Number(arg('cierres-tempranos', '2'));
 
+if (LARRY_FASES && !arg('salida')) throw new Error('--larry-fases exige --salida para conservar las evidencias anteriores');
 exigirBinarioAislado(EXE, ID);
 exigirTrabajoNuevo(arg('trabajo') && TRABAJO);
 exigirSinActualizacionDeCli(ID);
@@ -96,49 +103,9 @@ const log = (...a) => console.log(`[${new Date().toISOString().slice(11, 19)}]`,
 const pct = (xs, p) => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.ceil(p / 100 * s.length) - 1)]; };
 const r1 = x => x == null ? null : Math.round(x * 10) / 10;
 const mediana = xs => { if (!xs.length) return null; const s = [...xs].sort((a, b) => a - b), m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
-const MB = b => r1(b / 1048576);
 
 // ---------- Procesos (PowerShell + CIM) ----------
 const arr = x => Array.isArray(x) ? x : x ? [x] : [];
-function arbol(raiz, lista = procesos()) {
-  const hijos = new Map();
-  for (const p of lista) { if (!hijos.has(p.ParentProcessId)) hijos.set(p.ParentProcessId, []); hijos.get(p.ParentProcessId).push(p); }
-  const raizP = lista.find(p => p.ProcessId === raiz);
-  if (!raizP) return [];
-  const out = [raizP]; const cola = [raizP];
-  while (cola.length) {
-    const p = cola.shift();
-    // Un PID reutilizado por un proceso anterior a su «padre» no es hijo suyo.
-    for (const h of hijos.get(p.ProcessId) ?? []) if (h.Creado >= p.Creado && !out.includes(h)) { out.push(h); cola.push(h); }
-  }
-  return out;
-}
-/** Contadores crudos por PID: memoria y tiempo de CPU acumulado (100 ns). */
-function contadores(t) {
-  const filas = leerContadores(t, ['WorkingSet', 'WorkingSetPrivate', 'PrivateBytes', 'PercentProcessorTime', 'Timestamp_Sys100NS']);
-  return filas.map(f => ({ pid: f.IDProcess, nombre: f.Name, ws: Number(f.WorkingSet), wsPrivado: Number(f.WorkingSetPrivate), privados: Number(f.PrivateBytes), cpu100ns: Number(f.PercentProcessorTime), ts: Number(f.Timestamp_Sys100NS) }));
-}
-/** Categoría de un proceso del árbol para separar el consumo propio del ajeno. */
-const PROVEEDORES = /^(codex|claude|opencode|agy|antigravity|gemini)/i;
-function categoria(nombre, padres) {
-  const n = nombre.replace(/#\d+$/, '');
-  if (n === 'filigranas') return 'filigranas';
-  if (n === 'msedgewebview2') return 'webview2';
-  // Un conhost o node que cuelga de un proveedor es parte del proveedor.
-  if (PROVEEDORES.test(n) || padres.some(p => PROVEEDORES.test(p))) return 'proveedores';
-  return 'otros';
-}
-function memoria(raiz) {
-  const t = arbol(raiz); const c = contadores(t);
-  const porPid = new Map(t.map(p => [p.ProcessId, p]));
-  const padres = pid => { const out = []; let p = porPid.get(pid); while (p && p.ProcessId !== raiz) { p = porPid.get(p.ParentProcessId); if (p) out.push(p.Name.replace(/\.exe$/i, '')); } return out; };
-  const suma = (k, xs = c) => xs.reduce((s, x) => s + x[k], 0);
-  const cat = x => categoria(x.nombre, padres(x.pid));
-  const categorias = {};
-  for (const k of ['filigranas', 'webview2', 'proveedores', 'otros']) { const xs = c.filter(x => cat(x) === k); categorias[k] = { procesos: xs.length, wsPrivadoMB: MB(suma('wsPrivado', xs)) }; }
-  return { procesos: c.length, wsPrivadoMB: MB(suma('wsPrivado')), wsTotalMB: MB(suma('ws')), privadosMB: MB(suma('privados')), categorias,
-    detalle: c.map(x => ({ pid: x.pid, nombre: x.nombre, categoria: cat(x), tipo: porPid.get(x.pid)?.Tipo ?? null, wsPrivadoMB: MB(x.wsPrivado) })) };
-}
 /** Resumen de memoria para seguir el crecimiento por fases: categorías, GPU y renderers de WebView2, heap JS y nodos. */
 async function resumenMemoria(raiz, cdp, esperada = 'app') {
   const inicial = await cdp.eval(MARCAR_VISTA);
@@ -354,8 +321,25 @@ const guardar = () => writeFileSync(SALIDA, sinUsuario(JSON.stringify(resultado,
 
 try {
   const { raiz } = prepararRepo();
+  if (LARRY_FASES) {
+    const rutaSuelo = arg('suelo-webview2');
+    const suelo = rutaSuelo ? leerSuelo(JSON.parse(readFileSync(rutaSuelo, 'utf8')), resultado) : null;
+    const larry = resultado.larryFases = { sueloWebview2MB: suelo, variantes: [] };
+    const orden = process.argv.includes('--larry-reducido-primero') ? ['reduce', 'no-preference'] : ['no-preference', 'reduce'];
+    for (const [i, movimiento] of orden.entries()) {
+      const app = await lanzar();
+      resultado.arranques.push({ n: i + 1, ...app.medida });
+      if (i === 0) await app.cdp.eval(`window.__TAURI_INTERNALS__.invoke('set_root', { path: ${JSON.stringify(raiz)} })`);
+      const variante = { movimiento, recorridos: [] };
+      larry.variantes.push(variante);
+      await medirLarry(app, variante, { suelo, reposoFinal: i === orden.length - 1 });
+      const cierre = await cerrar(app);
+      resultado.cierres.push(cierre);
+      exigir(cierre.puertoCdpLibre && cierre.huerfanos.length === 0, 'Larry: el cierre dejó el puerto ocupado o procesos huérfanos');
+    }
+  }
   // 0. Cierre temprano (#301): WM_CLOSE a los 4 s del arranque, con los sondeos de arranque en curso.
-  for (let i = 0; i < CIERRES_TEMPRANOS; i++) {
+  for (let i = 0; !LARRY_FASES && i < CIERRES_TEMPRANOS; i++) {
     const app = await lanzar();
     await sleep(Math.max(0, 4000 - app.medida.hastaDeskMs));
     const cierre = await cerrar(app);
@@ -364,7 +348,7 @@ try {
     await sleep(1500);
   }
   // 1. Arranques.
-  for (let i = 0; i < ARRANQUES; i++) {
+  for (let i = 0; !LARRY_FASES && i < ARRANQUES; i++) {
     const app = await lanzar();
     resultado.arranques.push({ n: i + 1, ...app.medida });
     log(`arranque ${i + 1}: desk en ${app.medida.hastaDeskMs} ms`);
