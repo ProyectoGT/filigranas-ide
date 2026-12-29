@@ -50,6 +50,7 @@ function RealArchivos(p: { app: App }) {
   const [rev, setRev] = createSignal(0);
   const [recovered, setRecovered] = createSignal<null | { conflict: boolean }>(null);
   const [mode, setMode] = createSignal<'edit' | 'diff'>('edit');
+  const [fallback, setFallback] = createSignal(false);
   const path = () => appState.openFile?.path ?? '';
   const isDirty = () => { rev(); return !!path() && ed.dirty(path()); };
   let handle: ed.Handle | undefined;
@@ -114,10 +115,11 @@ function RealArchivos(p: { app: App }) {
           <button class="btn quiet sm" classList={{ on: mode() === 'diff' }} onClick={() => void showDiff()}>{mode() === 'diff' ? 'Editar' : 'Cambios'}</button>
           <Show when={isDirty()}><button class="btn quiet sm" onClick={() => { ed.discard(path()); setRecovered(null); setRev(r => r + 1); handle?.show(path()); }}>Descartar</button><button class="btn solid sm" onClick={() => void save()}>Guardar</button></Show></header>
         <Show when={recovered()}>{r => <div class="callout settled editor-callout" classList={{ bad: r().conflict }}><Icon name="alert" size={16} /><div><strong>Borrador recuperado</strong><span>{r().conflict ? 'El archivo cambió en disco desde que guardaste el borrador. Revisa antes de guardar.' : 'Tenías cambios sin guardar en este archivo.'}</span></div></div>}</Show>
+        <Show when={fallback()}><div class="callout settled editor-callout" role="status"><Icon name="alert" size={16} /><div><strong>El editor completo no se pudo cargar</strong><span>Puedes seguir escribiendo y guardando aquí. Se reintentará al abrir un archivo; si sigue fallando, reinicia Filigranas.</span></div></div></Show>
       </Show>
       <div class="editor-slot" classList={{ gone: !appState.openFile }} ref={el => queueMicrotask(() => {
         if (disposed) return;
-        handle = ed.mount(el); handle.onChange(() => setRev(r => r + 1)); handle.onSave(() => void save());
+        handle = ed.mount(el); handle.onChange(() => setRev(r => r + 1)); handle.onSave(() => void save()); handle.onFallback(setFallback);
         if (path()) handle.show(path());
       })} />
     </div>

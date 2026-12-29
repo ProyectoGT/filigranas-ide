@@ -82,13 +82,14 @@ const models = new Map<string, import('monaco-editor').editor.ITextModel>();
 const watchers = new Set<(path: string) => void>();
 const font = () => getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'ui-monospace, Menlo, monospace';
 
-export type Handle = { dispose(): void; show(path: string): void; diff(path: string, head: string | null): void; onChange(fn: (path: string) => void): void; onSave(fn: () => void): void };
+export type Handle = { dispose(): void; show(path: string): void; diff(path: string, head: string | null): void; onChange(fn: (path: string) => void): void; onSave(fn: () => void): void; /** `true` si Monaco no pudo cargar y sigue el textarea; `false` cuando un reintento lo monta. */ onFallback(fn: (on: boolean) => void): void };
 
 /** Monta el editor en `el`. Empieza con textarea; Monaco se carga con el primer archivo o diff y lo sustituye. */
 export function mount(el: HTMLElement): Handle {
   let cur = '';
   let changeFn: (p: string) => void = () => {};
   let saveFn: () => void = () => {};
+  let fallbackFn: (on: boolean) => void = () => {};
   let diffHead: string | null = null;
   const ta = document.createElement('textarea');
   ta.className = 'code'; ta.spellcheck = false; ta.setAttribute('aria-label', 'Editor de código');
@@ -139,19 +140,24 @@ export function mount(el: HTMLElement): Handle {
     requested = true;
     load().then(() => {
       if (gone) return;
+      fallbackFn(false);
       // Quien ya escribía en el textarea sigue escribiendo en Monaco, en el mismo punto.
       const typing = document.activeElement === ta;
       const at = (offset: number) => { const lines = ta.value.slice(0, offset).split('\n'); return { lineNumber: lines.length, column: lines.at(-1)!.length + 1 }; };
+      const from = at(ta.selectionStart), to = at(ta.selectionEnd);
       host = document.createElement('div'); host.className = 'monaco-host';
       ta.replaceWith(host);
       render();
       if (!typing) return;
       const target = editor ?? diffEd?.getModifiedEditor();
-      const from = at(ta.selectionStart), to = at(ta.selectionEnd);
       target?.setSelection({ startLineNumber: from.lineNumber, startColumn: from.column, endLineNumber: to.lineNumber, endColumn: to.column });
       target?.revealPosition(to);
       target?.focus();
-    }).catch(() => { /* sin Monaco: el textarea sigue editando con borradores */ });
+    }, () => {
+      // Sin Monaco el textarea sigue editando con borradores; el próximo archivo o diff lo reintenta.
+      requested = false;
+      if (!gone) fallbackFn(true);
+    }).catch(() => { /* Monaco cargó, pero no pudo montarse */ });
   };
 
   return {
@@ -166,5 +172,6 @@ export function mount(el: HTMLElement): Handle {
     diff(path, head) { if (gone) return; cur = path; diffHead = head; paint(); },
     onChange(fn) { changeFn = fn; },
     onSave(fn) { saveFn = fn; },
+    onFallback(fn) { fallbackFn = fn; },
   };
 }
