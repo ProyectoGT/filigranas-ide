@@ -348,9 +348,12 @@ export class RealBackend implements FiligranasBackend {
     const id = Number(noteId.slice(4));
     if (!Number.isFinite(id)) return false;
     const projectId = appState.activeProject ?? '';
-    const ok = await appActions.decideBrainInference(id, approve, share);
-    if (ok) this.emit({ type: 'desenlace', projectId, noteId, desenlace: approve ? 'aceptada' : 'rechazada' });
-    return ok;
+    const hecho = await appActions.decideBrainInference(id, approve, share);
+    if (!hecho) return false;
+    if (!approve) this.emit({ type: 'desenlace', projectId, noteId, desenlace: 'rechazada' });
+    // El núcleo siempre devuelve el recuerdo creado al aceptar; sin ese ID no se enlaza por título ni texto.
+    else if (hecho.entry !== null) this.emit({ type: 'desenlace', projectId, noteId, desenlace: 'aceptada', entrada: hecho.entry });
+    return true;
   }
   /** Archiva (olvida) un recuerdo con control de versión: si otro lo cambió, el núcleo lo rechaza. */
   async archiveNote(noteId: string) {

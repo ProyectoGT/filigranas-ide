@@ -43,7 +43,7 @@ export function sessionNumber(sid: string): number | null {
   return Number.isSafeInteger(n) ? n : null;
 }
 
-type Edge = { from: string; to: string; proposed?: boolean };
+type Edge = { from: string; to: string; label?: string; proposed?: boolean };
 type Link = { id: number | null; from: number; to: number };
 
 /** Par `desde>hasta` de una arista confirmada entre dos recuerdos, o null si no es una relación de Brain. */
@@ -61,10 +61,25 @@ export function sinNota<C extends Tarjetas>(cv: C, noteId: string): C {
   return { ...cv, cards: cv.cards.filter(c => !fuera.has(c.id)), edges: cv.edges.filter(e => parDe(e) !== null || (!fuera.has(e.from) && !fuera.has(e.to))) };
 }
 
-/** Lienzo con una propuesta ya aceptada: conserva su sitio y sus conexiones, como al aceptarla a la vista. */
-export function conAceptada<C extends Tarjetas>(cv: C, noteId: string): C {
-  const suyas = new Set(cv.cards.filter(c => c.noteId === noteId).map(c => c.id));
-  return { ...cv, cards: cv.cards.map(c => (suyas.has(c.id) ? { ...c, proposed: false } : c)), edges: cv.edges.map(e => (suyas.has(e.from) || suyas.has(e.to) ? { ...e, proposed: false } : e)) };
+/**
+ * Lienzo con una propuesta ya aceptada: su tarjeta pasa a ser la del recuerdo `entrada` que devolvió el núcleo, con su
+ * sitio, tamaño y conexiones. Si ese recuerdo ya se había colocado aparte, queda una sola tarjeta con las conexiones de ambas.
+ */
+export function conAceptada<C extends Tarjetas>(cv: C, noteId: string, entrada: number): C {
+  const suya = cv.cards.find(c => c.noteId === noteId);
+  if (!suya) return cv;
+  const nota = String(entrada), id = 'c' + nota;
+  const viejas = new Set(cv.cards.filter(c => c.noteId === noteId || c.noteId === nota).map(c => c.id));
+  const vistas = new Set<string>();
+  const edges = cv.edges.flatMap(e => {
+    if (!viejas.has(e.from) && !viejas.has(e.to)) return [e];
+    const n = { ...e, from: viejas.has(e.from) ? id : e.from, to: viejas.has(e.to) ? id : e.to, proposed: false };
+    const clave = JSON.stringify([n.from, n.to, n.label ?? '']);
+    if (n.from === n.to || vistas.has(clave)) return [];
+    vistas.add(clave);
+    return [n];
+  });
+  return { ...cv, cards: cv.cards.flatMap(c => (c === suya ? [{ ...c, id, noteId: nota, proposed: false }] : viejas.has(c.id) ? [] : [c])), edges };
 }
 
 /** Qué relaciones crear y cuáles borrar en Brain para que coincidan con las aristas confirmadas entre recuerdos. */

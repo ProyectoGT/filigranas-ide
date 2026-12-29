@@ -1457,19 +1457,21 @@ export const appActions = {
     }
   },
 
-  async decideBrainInference(id: number, approve: boolean, share: boolean): Promise<boolean> {
+  /** Con éxito devuelve el ID del recuerdo creado al aceptar (`null` al descartar). */
+  async decideBrainInference(id: number, approve: boolean, share: boolean): Promise<{ entry: number | null } | false> {
     const project = appState.activeProject;
     if (!project) return false;
     const gen = projectLoadGuard.currentGeneration();
     const res = await safeIpc(() => brain.decide(project, id, approve, share));
     const isCurrent = () => appState.activeProject === project && projectLoadGuard.currentGeneration() === gen;
     if (res.ok) {
-      if (isCurrent()) {
+      // Una aceptación también vale para una visita posterior al mismo proyecto: su recuerdo sustituye a la propuesta.
+      if (approve ? appState.activeProject === project : isCurrent()) {
         setAppState('brainInferences', (prev) => prev.filter((i) => i.id !== id));
         await this.searchBrain(appState.brainQuery);
         if (isCurrent()) this.pushToast(approve ? 'Inferencia aprobada en Brain' : 'Inferencia descartada', 'ok');
       }
-      return true;
+      return { entry: res.data };
     }
     if (isCurrent()) this.pushToast(res.error.message, 'error');
     return false;

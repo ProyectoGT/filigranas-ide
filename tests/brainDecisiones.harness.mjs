@@ -56,8 +56,9 @@ export const brain = {
     }
     if (approve) {
       f.entriesByProject[p] = [...(f.entriesByProject[p] ?? []), { id: 100 + id, title: 'Confirmada ' + id, body: 'OK', kind: 'decision', updated: 1 }];
+      return 100 + id;
     }
-    return {};
+    return null;
   },
 };
 export const sessions = { list: emptyList };
@@ -133,8 +134,12 @@ assert.equal(failToasts[0].kind, 'error');
 // 3. Reintento con éxito en el mismo contexto: devuelve true, retira inferencia, refresca búsqueda y emite toast ok.
 fixture.decideMode = 'ok';
 const toastsBeforeOk = appState.toasts.length;
+const eventos = [];
+const dejar = backend.subscribe(e => { if (e.type === 'desenlace') eventos.push(e); });
 const okRetry = await backend.decideProposal('inf-7', true, true);
 assert.equal(okRetry, true);
+dejar();
+assert.deepEqual(eventos, [{ type: 'desenlace', projectId: 'A', noteId: 'inf-7', desenlace: 'aceptada', entrada: 107 }], 'el aviso lleva el ID que devolvió el núcleo');
 assert.equal(appState.brainInferences.length, 0, 'la propuesta confirmada se retira');
 assert.ok(appState.brainEntries.some(e => e.id === 107), 'recuerdo confirmado cargado');
 assert.equal(fixture.decideCalls.at(-1).share, true);
@@ -153,7 +158,7 @@ await appActions.selectProject('B');
 assert.equal(appState.activeProject, 'B');
 assert.equal(appState.brainInferences[0].id, 9);
 const toastsBeforeResolveAB = appState.toasts.length;
-fixture.decideDeferred.resolve({});
+fixture.decideDeferred.resolve(null);
 assert.equal(await pendingAB, true);
 assert.equal(appState.brainInferences.length, 1, 'las inferencias de B permanecen intactas');
 assert.equal(appState.brainInferences[0].id, 9);
@@ -171,11 +176,24 @@ assert.equal(appState.activeProject, 'A');
 assert.equal(appState.brainInferences[0].id, 8);
 const toastsBeforeResolveABA = appState.toasts.length;
 const searchBeforeResolveABA = fixture.searchCalls.length;
-fixture.decideDeferred.resolve({});
+fixture.decideDeferred.resolve(null);
 assert.equal(await pendingABA, true);
 assert.equal(appState.brainInferences.length, 1, 'respuesta tardía tras A->B->A no muta la generación nueva de A');
 assert.equal(appState.toasts.length, toastsBeforeResolveABA, 'no se muestra toast obsoleto tras A->B->A');
 assert.equal(fixture.searchCalls.length, searchBeforeResolveABA, 'no se relanza searchBrain obsoleto tras A->B->A');
+
+// 6. A -> B -> A con una aceptación: la visita nueva retira la propuesta y muestra el recuerdo creado, sin toast obsoleto.
+fixture.decideMode = 'defer';
+const aceptada = backend.decideProposal('inf-8', true, false);
+await appActions.selectProject('B');
+await appActions.selectProject('A');
+fixture.entriesByProject.A.push({ id: 108, title: 'Confirmada 8', body: 'OK', kind: 'decision', updated: 1 });
+const toastsAntes = appState.toasts.length;
+fixture.decideDeferred.resolve(108);
+assert.equal(await aceptada, true);
+assert.equal(appState.brainInferences.length, 0);
+assert.ok(appState.brainEntries.some(e => e.id === 108));
+assert.equal(appState.toasts.length, toastsAntes);
 
 console.log('ok');
 process.exit(0);
