@@ -157,7 +157,7 @@ export async function navigationDiagnosis(call, session, seen, limitMs = 1000) {
 export const COOKIE_STORE_TIMEOUT_MS = 25_000;
 export const COOKIE_STORE_SLOW_MS = 2_000;
 
-function callWithDeadline(pipe, timeoutMs, method, params = {}, sessionId) {
+export function callWithDeadline(pipe, timeoutMs, method, params = {}, sessionId) {
   return new Promise((resolve, reject) => {
     const id = ++pipe.id;
     const timer = setTimeout(() => {
@@ -181,7 +181,6 @@ function callWithDeadline(pipe, timeoutMs, method, params = {}, sessionId) {
 export async function ensureCookieStore(call, { enabled = true, timeoutMs = COOKIE_STORE_TIMEOUT_MS } = {}) {
   if (!enabled) return null;
   const started = Date.now();
-  let timer;
   const timeout = (ms = Date.now() - started) => {
     const error = Error(`qa_cookie_store_timeout: ${ms}ms`);
     error.code = 'QA_COOKIE_STORE_TIMEOUT';
@@ -190,26 +189,17 @@ export async function ensureCookieStore(call, { enabled = true, timeoutMs = COOK
   };
   try {
     if (timeoutMs <= 0) throw timeout(0);
-    await Promise.race([
-      call('Storage.getCookies', {}, undefined, timeoutMs),
-      new Promise((_, reject) => {
-        timer = setTimeout(() => reject(timeout()), timeoutMs);
-      }),
-    ]);
+    await call('Storage.getCookies', {}, undefined, timeoutMs);
     return Date.now() - started;
   } catch (error) {
-    if (error?.code === 'QA_DEADLINE_EXCEEDED' || error?.code === 'QA_COOKIE_STORE_TIMEOUT') {
-      if (error.code === 'QA_COOKIE_STORE_TIMEOUT' && error.cookieStoreMs !== undefined) throw error;
-      throw timeout();
-    }
+    if (error?.code === 'QA_COOKIE_STORE_TIMEOUT') throw error;
+    if (error?.code === 'QA_DEADLINE_EXCEEDED') throw timeout();
     const ms = Date.now() - started;
     const message = error instanceof Error ? error.message : String(error);
     const wrapped = Error(`qa_cookie_store_failed: ${ms}ms (${message})`);
     wrapped.code = 'QA_COOKIE_STORE_FAILED';
     wrapped.cookieStoreMs = ms;
     throw wrapped;
-  } finally {
-    clearTimeout(timer);
   }
 }
 
@@ -510,7 +500,10 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
       child.kill();
       await exited;
     }
-    await rm(profile, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }).catch(() => {});
+    for (let i = 0; i < 5; i++) {
+      try { await rm(profile, { recursive: true, force: true }); break; }
+      catch { if (i < 4) await new Promise(resolve => setTimeout(resolve, 100)); }
+    }
     throw e;
   }
 }
