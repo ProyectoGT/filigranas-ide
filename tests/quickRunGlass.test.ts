@@ -47,18 +47,19 @@ async function compileStylesCss(target: string | string[]): Promise<string> {
   throw new Error(`No se generó CSS compilado para target=${JSON.stringify(target)}`);
 }
 
-function extractGlassRule(css: string): string {
-  const start = css.indexOf('.glass{');
-  assert.notEqual(start, -1, 'No se encontró la regla .glass en el CSS compilado');
+function extractRule(css: string, selector: string): string {
+  const token = `${selector}{`;
+  const start = css.indexOf(token);
+  assert.notEqual(start, -1, `No se encontró la regla ${selector} en el CSS compilado`);
   const end = css.indexOf('}', start);
-  assert.notEqual(end, -1, 'Regla .glass sin cierre');
+  assert.notEqual(end, -1, `Regla ${selector} sin cierre`);
   return css.slice(start, end + 1);
 }
 
 test('el CSS compilado de .glass conserva backdrop-filter estándar en los objetivos de vite.config.ts', async () => {
   const winTarget = await loadViteBuildTarget('windows');
   const winCss = await compileStylesCss(winTarget);
-  const winGlass = extractGlassRule(winCss);
+  const winGlass = extractRule(winCss, '.glass');
   assert.match(
     winGlass,
     /(?:^|[{;])backdrop-filter:blur\(22px\)\s*saturate\(1\.6\)/,
@@ -67,7 +68,7 @@ test('el CSS compilado de .glass conserva backdrop-filter estándar en los objet
 
   const macTarget = await loadViteBuildTarget('macos');
   const macCss = await compileStylesCss(macTarget);
-  const macGlass = extractGlassRule(macCss);
+  const macGlass = extractRule(macCss, '.glass');
   assert.match(
     macGlass,
     /(?:^|[{;])-webkit-backdrop-filter:blur\(22px\)\s*saturate\(1\.6\)/,
@@ -77,6 +78,31 @@ test('el CSS compilado de .glass conserva backdrop-filter estándar en los objet
     macGlass,
     /(?:^|[{;])backdrop-filter:blur\(22px\)\s*saturate\(1\.6\)/,
     `target macOS (${JSON.stringify(macTarget)}) perdió backdrop-filter estándar en .glass: ${macGlass}`,
+  );
+});
+
+test('el CSS compilado de .dropdown conserva backdrop-filter estándar en los objetivos de vite.config.ts', async () => {
+  const winTarget = await loadViteBuildTarget('windows');
+  const winCss = await compileStylesCss(winTarget);
+  const winDropdown = extractRule(winCss, '.dropdown');
+  assert.match(
+    winDropdown,
+    /(?:^|[{;])backdrop-filter:blur\(20px\)\s*saturate\(1\.5\)/,
+    `target Windows (${JSON.stringify(winTarget)}) perdió backdrop-filter estándar en .dropdown: ${winDropdown}`,
+  );
+
+  const macTarget = await loadViteBuildTarget('macos');
+  const macCss = await compileStylesCss(macTarget);
+  const macDropdown = extractRule(macCss, '.dropdown');
+  assert.match(
+    macDropdown,
+    /(?:^|[{;])-webkit-backdrop-filter:blur\(20px\)\s*saturate\(1\.5\)/,
+    `target macOS (${JSON.stringify(macTarget)}) perdió -webkit-backdrop-filter en .dropdown: ${macDropdown}`,
+  );
+  assert.match(
+    macDropdown,
+    /(?:^|[{;])backdrop-filter:blur\(20px\)\s*saturate\(1\.5\)/,
+    `target macOS (${JSON.stringify(macTarget)}) perdió backdrop-filter estándar en .dropdown: ${macDropdown}`,
   );
 });
 
@@ -136,4 +162,80 @@ async function until(fn: () => boolean, m: string, t = 15000) {
     timeoutMs: 45_000,
   });
   assert.ok(report.startsWith('PASS blur(22px)'), report);
+});
+
+test('Sidebar .dropdown aplica backdrop-filter efectivo en Chromium con el CSS compilado para Windows', {
+  skip: !hasChromium(),
+  timeout: 60_000,
+}, async () => {
+  const winTarget = await loadViteBuildTarget('windows');
+  const winCss = await compileStylesCss(winTarget);
+  const entry = `
+const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
+async function until(fn: () => boolean, m: string, t = 15000) {
+  const t0 = Date.now();
+  while (Date.now() - t0 < t) { if (fn()) return; await wait(20); }
+  throw new Error('Timeout: ' + m);
+}
+(async () => {
+  try {
+    const [{ render }, { Sidebar }] = await Promise.all([
+      import('solid-js/web'),
+      import('/src/next3/views/Sidebar.tsx'),
+    ]);
+    for (const el of [...document.querySelectorAll('style[data-vite-dev-id], link[rel="stylesheet"]')]) el.remove();
+    const st = document.createElement('style');
+    st.textContent = await fetch('/__win_css__').then(r => r.text());
+    document.head.appendChild(st);
+    const app: any = {
+      real: false,
+      w: {
+        projects: [
+          { id: 'fil', name: 'Filigranas', path: '~/proyectos/filigranas', branch: 'main', seed: 12, hue: 210, status: '', next: '', progress: 0 },
+          { id: 'bit', name: 'Bitacora', path: '~/proyectos/bitacora', branch: 'main', seed: 44, hue: 140, status: '', next: '', progress: 0 },
+        ],
+        sessions: [
+          { id: 's1', projectId: 'fil', title: 'Revisar estilos compilados', agent: 'Pep', model: 'sonnet', state: 'idle', updatedAt: Date.now() },
+        ],
+      },
+      sideW: () => 264,
+      setSideW: () => {},
+      home: () => false,
+      goHome: () => {},
+      projectId: () => 'fil',
+      setProject: () => {},
+      sessionId: () => 's1',
+      openSession: () => {},
+      tool: () => null,
+      openTool: () => {},
+      theme: () => 'claro',
+      setTheme: () => {},
+      attention: () => [],
+      children: () => [],
+      toast: () => {},
+      setW: () => {},
+    };
+    const root = document.getElementById('root')!;
+    render(() => <Sidebar app={app} />, root);
+    await until(() => !!root.querySelector('button[aria-label="Nuevo o importar proyecto"]'), 'Sidebar montado');
+    (root.querySelector('button[aria-label="Nuevo o importar proyecto"]') as HTMLButtonElement).click();
+    await until(() => !!root.querySelector('.dropdown'), 'menú .dropdown abierto');
+    const dd = root.querySelector('.dropdown') as HTMLElement;
+    const bf = getComputedStyle(dd).backdropFilter;
+    await (window as any).__quickRunReport(bf && bf !== 'none' ? 'PASS ' + bf : 'FAIL backdropFilter=' + bf);
+  } catch (e: any) {
+    await (window as any).__quickRunReport('FAIL ' + (e?.stack || e));
+  }
+})();
+`;
+  const { report } = await runHarness({
+    pages: {
+      '/dropdown.html': page('/entry.tsx', '<div id="root"></div>'),
+      '/__win_css__': winCss,
+    },
+    modules: { '/entry.tsx': entry },
+    start: '/dropdown.html',
+    timeoutMs: 45_000,
+  });
+  assert.ok(report.startsWith('PASS blur(20px)'), report);
 });
