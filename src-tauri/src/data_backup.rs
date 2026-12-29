@@ -441,7 +441,7 @@ impl From<String> for RestoreFailure {
 }
 
 /// Conserva el pendiente hasta que la base restaurada supera la apertura y las migraciones.
-fn apply_pending(dir: &Path, prior_marker: Option<&Previous>) -> Result<Connection, RestoreFailure> {
+fn apply_pending(dir: &Path, keep_existing_marker: bool) -> Result<Connection, RestoreFailure> {
     let pending = dir.join(PENDING);
     validate_source(&pending)?;
     if let Err(e) = clean_restore_temps(dir) {
@@ -452,7 +452,10 @@ fn apply_pending(dir: &Path, prior_marker: Option<&Previous>) -> Result<Connecti
     let result = (|| {
         copy_private(&pending, &tmp).map_err(err)?;
         let previous = preserve_previous(dir)?;
-        mark_in_progress(dir, &previous)?;
+        // Con un marcador previo sin resolver, nunca se sustituye por uno que apunte a la base vigente (A).
+        if !keep_existing_marker {
+            mark_in_progress(dir, &previous)?;
+        }
         let mut replaced = false;
         let mut removed_sidecars = false;
         let applied = (|| {
@@ -462,28 +465,20 @@ fn apply_pending(dir: &Path, prior_marker: Option<&Previous>) -> Result<Connecti
             fs::rename(&tmp, &db_path).map_err(err)?;
             replaced = true;
             let conn = db::open(&db_path).map_err(err)?;
-            remove_if_present(&dir.join(RESTORE_OVERRIDE)).map_err(err)?;
             remove_if_present(&pending).map_err(err)?;
             sync_directory(dir).map_err(err)?;
             remove_if_present(&dir.join(IN_PROGRESS)).map_err(err)?;
+            remove_if_present(&dir.join(RESTORE_OVERRIDE)).map_err(err)?;
             sync_directory(dir).map_err(err)?;
             Ok(conn)
         })();
         applied.map_err(|cause: String| {
             if !(replaced || (removed_sidecars && matches!(previous, Previous::Raw(_)))) {
-                if let Some(old_previous) = prior_marker {
-                    if let Err(restore_err) = mark_in_progress(dir, old_previous) {
-                        return RestoreFailure {
-                            cause: format!("{cause}. No se pudo conservar el marcador anterior: {restore_err}"),
-                            rollback_failed: true,
-                        };
-                    }
-                }
                 return cause.into();
             }
             let had_previous = !matches!(previous, Previous::Absent);
             match rollback(dir, &previous) {
-                Ok(()) if replaced && had_previous => format!("{cause}. Se ha recuperado la base anterior.").into(),
+                Ok(()) if replaced && had_previous && !keep_existing_marker => format!("{cause}. Se ha recuperado la base anterior.").into(),
                 Ok(()) => cause.into(),
                 Err(recovery) => RestoreFailure {
                     cause: format!("{cause}. No se pudo revertir la restauración: {recovery}. La copia anterior sigue guardada en el perfil."),
@@ -512,7 +507,7 @@ pub(crate) fn open_profile(dir: &Path) -> CmdResult<Connection> {
                 if remove_if_present(&dir.join(IN_PROGRESS)).map_err(err)? {
                     sync_directory(dir).map_err(err)?;
                 }
-                match apply_pending(dir, None) {
+                match apply_pending(dir, false) {
                     Ok(conn) => return Ok(conn),
                     Err(failure) => Some(failure),
                 }
@@ -523,7 +518,7 @@ pub(crate) fn open_profile(dir: &Path) -> CmdResult<Connection> {
             }),
             Err(_) if override_marker => {
                 unresolved_marker = true;
-                match apply_pending(dir, Some(&previous)) {
+                match apply_pending(dir, true) {
                     Ok(conn) => return Ok(conn),
                     Err(failure) => Some(failure),
                 }
@@ -532,13 +527,13 @@ pub(crate) fn open_profile(dir: &Path) -> CmdResult<Connection> {
         },
         Err(_) if override_marker => {
             unresolved_marker = true;
-            match apply_pending(dir, None) {
+            match apply_pending(dir, true) {
                 Ok(conn) => return Ok(conn),
                 Err(failure) => Some(failure),
             }
         }
         Err(e) => return Err(e),
-        Ok(None) if pending_is_new => match apply_pending(dir, None) {
+        Ok(None) if pending_is_new => match apply_pending(dir, false) {
             Ok(conn) => return Ok(conn),
             Err(failure) => Some(failure),
         },
@@ -1095,22 +1090,227 @@ mod tests {
     fn unreadable_marker_stays_blocked_when_new_selection_is_cancelled_or_fails() {
         let dir = perfil();
         create_in(&dir).unwrap();
-        let copy_b = dir.join(&list_in(&dir).unwrap()[0].file);
-        fs::write(dir.join(IN_PROGRESS), b"no es JSON").unwrap();
+        let copy_c = dir.join(&list_in(&dir).unwrap()[0].file);
+        db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "copia A").unwrap();
+        fs::write(dir.join(IN_PROGRESS), b"").unwrap();
 
-        schedule_in(&dir, &copy_b).unwrap();
+        schedule_in(&dir, &copy_c).unwrap();
         cancel_in(&dir).unwrap();
         assert!(open_profile(&dir).is_err(), "cancelar no debe abrir con un marcador inválido");
+        assert!(open_profile(&dir).is_err(), "el segundo arranque tras cancelar tampoco debe abrir");
 
+        // Caso B2-2: marcador inválido + copia B que falla al migrar -> 1.er, 2.º y 3.er arranque bloqueados.
         let unmigratable = dir.join("no-migra.sqlite3");
         Connection::open(&unmigratable).unwrap().execute_batch(
             "CREATE TABLE settings(key, value); PRAGMA user_version=1;",
         ).unwrap();
         schedule_in(&dir, &unmigratable).unwrap();
-        assert!(open_profile(&dir).is_err(), "si la copia nueva falla con marcador inválido, el perfil no debe abrir");
-        assert!(dir.join(IN_PROGRESS).exists());
-        assert!(status_in(&dir).unwrap().error.is_some());
+        assert!(open_profile(&dir).is_err(), "1.er arranque: si B falla al migrar con marcador inválido, no debe abrir");
+        assert_eq!(fs::read(dir.join(IN_PROGRESS)).unwrap(), b"", "el marcador inválido no debe sustituirse por uno válido hacia A");
+        let err_msg = status_in(&dir).unwrap().error.unwrap();
+        assert!(!err_msg.contains("Se ha recuperado"), "no debe presentar A como estado recuperado: {err_msg}");
+        assert!(open_profile(&dir).is_err(), "2.º arranque: no debe abrir A");
+        cancel_in(&dir).unwrap();
+        assert!(open_profile(&dir).is_err(), "3.er arranque (tras cancelar): tampoco debe abrir A");
+
+        // Salida desde la pantalla de recuperación eligiendo otra copia válida C.
+        schedule_in(&dir, &copy_c).unwrap();
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("original"));
+        assert!(!should_restore(&dir).unwrap());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn unreadable_marker_with_locked_db_stays_blocked_on_subsequent_startups() {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Caso B2-1: marcador vacío + otro programa bloquea el rename (share_mode 3) -> 1.er, 2.º y 3.er arranque bloqueados.
+        let dir = perfil();
+        create_in(&dir).unwrap();
+        let copy_b = dir.join(&list_in(&dir).unwrap()[0].file);
+        db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "copia A").unwrap();
+        fs::write(dir.join(IN_PROGRESS), b"").unwrap();
+
+        let locked = fs::OpenOptions::new().read(true).share_mode(3).open(dir.join(DB_FILE)).unwrap();
+        schedule_in(&dir, &copy_b).unwrap();
+        assert!(open_profile(&dir).is_err(), "1.er arranque: bloqueado en el rename");
+        assert_eq!(fs::read(dir.join(IN_PROGRESS)).unwrap(), b"", "el marcador vacío no debe sustituirse por uno válido hacia A");
+        assert!(status_in(&dir).unwrap().error.is_some());
+        drop(locked);
+
+        assert!(open_profile(&dir).is_err(), "2.º arranque (sin bloqueo): no debe abrir A");
+        cancel_in(&dir).unwrap();
+        assert!(open_profile(&dir).is_err(), "3.er arranque (tras cancelar): no debe abrir A");
+
+        // Salida desde recuperación eligiendo otra copia válida.
+        schedule_in(&dir, &copy_b).unwrap();
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("original"));
+        assert!(!should_restore(&dir).unwrap());
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn valid_marker_with_blocked_backup_and_unmigratable_copy_recovers_original() {
+        // Caso B2-3: marcador válido con su respaldo bloqueado/inaccesible + B falla al migrar.
+        let dir = perfil();
+        create_in(&dir).unwrap();
+        let copy_c = dir.join(&list_in(&dir).unwrap()[0].file);
+        db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "copia A").unwrap();
+        create_in(&dir).unwrap();
+        let copy_a = dir.join(&list_in(&dir).unwrap().into_iter().find(|b| {
+            let conn = read_source(&dir.join(&b.file)).unwrap();
+            db::get_setting(&conn, "marca").unwrap().as_deref() == Some("copia A")
+        }).unwrap().file);
+        db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "trabajo anterior").unwrap();
+        let previous = preserve_previous(&dir).unwrap();
+        let Previous::Snapshot(ref prev_path) = previous else { panic!("falta la instantánea") };
+        mark_in_progress(&dir, &previous).unwrap();
+        let original_marker = fs::read(dir.join(IN_PROGRESS)).unwrap();
+        for name in SIDECARS { remove_if_present(&dir.join(name)).unwrap(); }
+        fs::copy(&copy_a, dir.join(DB_FILE)).unwrap();
+
+        let unmigratable = dir.join("no-migra.sqlite3");
+        Connection::open(&unmigratable).unwrap().execute_batch(
+            "CREATE TABLE settings(key, value); PRAGMA user_version=1;",
+        ).unwrap();
+
+        // Bloquea el respaldo del marcador (en Windows con share_mode(0); en Unix moviéndolo temporalmente).
+        #[cfg(windows)]
+        let _guard = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new().read(true).share_mode(0).open(prev_path).unwrap()
+        };
+        #[cfg(not(windows))]
+        let backup_aside = {
+            let aside = dir.join("respaldo-apartado.tmp");
+            fs::rename(prev_path, &aside).unwrap();
+            aside
+        };
+
+        schedule_in(&dir, &unmigratable).unwrap();
+        assert!(open_profile(&dir).is_err(), "1.er arranque: B falla al migrar y el respaldo anterior está bloqueado");
+        assert_eq!(fs::read(dir.join(IN_PROGRESS)).unwrap(), original_marker, "el marcador debe seguir apuntando al trabajo anterior");
+        assert!(!status_in(&dir).unwrap().error.unwrap().contains("Se ha recuperado"));
+        assert!(open_profile(&dir).is_err(), "2.º arranque (respaldo aún bloqueado): no debe abrir A");
+
+        // Se libera el respaldo: el 3.er arranque recupera el trabajo anterior, no A.
+        #[cfg(windows)]
+        drop(_guard);
+        #[cfg(not(windows))]
+        fs::rename(&backup_aside, prev_path).unwrap();
+
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("trabajo anterior"), "3.er arranque: debe recuperar el trabajo anterior");
+        assert!(status_in(&dir).unwrap().error.unwrap().contains("interrumpió"));
+        assert!(!should_restore(&dir).unwrap());
+
+        // También se puede salir desde recuperación eligiendo C mientras el respaldo siga bloqueado.
+        mark_in_progress(&dir, &previous).unwrap();
+        for name in SIDECARS { remove_if_present(&dir.join(name)).unwrap(); }
+        fs::copy(&copy_a, dir.join(DB_FILE)).unwrap();
+        #[cfg(windows)]
+        let _guard2 = {
+            use std::os::windows::fs::OpenOptionsExt;
+            fs::OpenOptions::new().read(true).share_mode(0).open(prev_path).unwrap()
+        };
+        #[cfg(not(windows))]
+        let backup_aside2 = {
+            let aside = dir.join("respaldo-apartado-2.tmp");
+            fs::rename(prev_path, &aside).unwrap();
+            aside
+        };
+        schedule_in(&dir, &copy_c).unwrap();
+        drop(open_profile(&dir).unwrap());
+        assert_eq!(marca(&dir).as_deref(), Some("original"));
+        assert!(!should_restore(&dir).unwrap());
+        #[cfg(windows)]
+        drop(_guard2);
+        #[cfg(not(windows))]
+        let _ = fs::remove_file(backup_aside2);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn cuts_during_override_substitution_never_open_half_restored_database() {
+        // Simula cortes en cada paso de la sustitución con marcador sin resolver (válido e inválido),
+        // verificando 1.er y 2.º arranque tras cada corte.
+        for valid_marker in [false, true] {
+            for cut in 0..=4 {
+                let dir = perfil();
+                create_in(&dir).unwrap();
+                let copy_b = dir.join(&list_in(&dir).unwrap()[0].file);
+                db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "copia A").unwrap();
+                create_in(&dir).unwrap();
+                let copy_a = dir.join(&list_in(&dir).unwrap().into_iter().find(|b| {
+                    let conn = read_source(&dir.join(&b.file)).unwrap();
+                    db::get_setting(&conn, "marca").unwrap().as_deref() == Some("copia A")
+                }).unwrap().file);
+                db::set_setting(&db::open(&dir.join(DB_FILE)).unwrap(), "marca", "trabajo anterior").unwrap();
+                let previous = preserve_previous(&dir).unwrap();
+                if valid_marker {
+                    mark_in_progress(&dir, &previous).unwrap();
+                } else {
+                    fs::write(dir.join(IN_PROGRESS), b"").unwrap();
+                }
+                for name in SIDECARS { remove_if_present(&dir.join(name)).unwrap(); }
+                fs::copy(&copy_a, dir.join(DB_FILE)).unwrap();
+
+                schedule_in(&dir, &copy_b).unwrap();
+                match cut {
+                    // 0: corte antes de crear restore-override
+                    0 => { remove_if_present(&dir.join(RESTORE_OVERRIDE)).unwrap(); }
+                    // 1: corte tras preserve_previous, antes de rename
+                    1 => { let _ = preserve_previous(&dir).unwrap(); }
+                    // 2: corte tras sustituir DB por B y abrirla, antes de retirar pending
+                    2 => {
+                        fs::copy(dir.join(PENDING), dir.join(DB_FILE)).unwrap();
+                        drop(db::open(&dir.join(DB_FILE)).unwrap());
+                    }
+                    // 3: corte tras retirar pending, antes de retirar marcador y restore-override
+                    3 => {
+                        fs::copy(dir.join(PENDING), dir.join(DB_FILE)).unwrap();
+                        drop(db::open(&dir.join(DB_FILE)).unwrap());
+                        remove_if_present(&dir.join(PENDING)).unwrap();
+                    }
+                    // 4: corte tras retirar pending y marcador, con restore-override huérfano
+                    4 => {
+                        fs::copy(dir.join(PENDING), dir.join(DB_FILE)).unwrap();
+                        drop(db::open(&dir.join(DB_FILE)).unwrap());
+                        remove_if_present(&dir.join(PENDING)).unwrap();
+                        remove_if_present(&dir.join(IN_PROGRESS)).unwrap();
+                    }
+                    _ => unreachable!(),
+                }
+
+                let first = open_profile(&dir);
+                match (valid_marker, cut) {
+                    (false, 0) | (false, 3) => {
+                        assert!(first.is_err(), "valid={valid_marker} cut={cut}: 1.er arranque debe seguir bloqueado");
+                        assert!(open_profile(&dir).is_err(), "valid={valid_marker} cut={cut}: 2.º arranque también bloqueado");
+                        // Salida desde recuperación
+                        schedule_in(&dir, &copy_b).unwrap();
+                        drop(open_profile(&dir).unwrap());
+                        assert_eq!(marca(&dir).as_deref(), Some("original"));
+                    }
+                    (true, 0) | (true, 3) => {
+                        drop(first.unwrap());
+                        assert_eq!(marca(&dir).as_deref(), Some("trabajo anterior"), "valid={valid_marker} cut={cut}: 1.er arranque recupera trabajo anterior");
+                        drop(open_profile(&dir).unwrap());
+                        assert_eq!(marca(&dir).as_deref(), Some("trabajo anterior"), "valid={valid_marker} cut={cut}: 2.º arranque mantiene trabajo anterior");
+                    }
+                    (_, 1) | (_, 2) | (_, 4) => {
+                        drop(first.unwrap());
+                        assert_eq!(marca(&dir).as_deref(), Some("original"), "valid={valid_marker} cut={cut}: 1.er arranque abre B");
+                        drop(open_profile(&dir).unwrap());
+                        assert_eq!(marca(&dir).as_deref(), Some("original"), "valid={valid_marker} cut={cut}: 2.º arranque mantiene B");
+                    }
+                    _ => unreachable!(),
+                }
+                fs::remove_dir_all(dir).unwrap();
+            }
+        }
     }
 
     #[test]
@@ -1273,7 +1473,7 @@ mod tests {
         assert!(fs::metadata(dir.join(SIDECARS[0])).unwrap().len() > 0);
         assert!(dir.join(SIDECARS[1]).exists());
 
-        drop(apply_pending(&dir, None).unwrap());
+        drop(apply_pending(&dir, false).unwrap());
         assert_eq!(marca(&dir).as_deref(), Some("original"));
         let copia = list_in(&dir).unwrap().into_iter().find(|b| b.label == "pre-restore").unwrap();
         let conn = read_source(&dir.join(copia.file)).unwrap();
