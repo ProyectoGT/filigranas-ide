@@ -73,26 +73,33 @@ export const baseOf = (path: string) => disk.get(path) ?? '';
 
 export function edited(path: string, text: string) { live.set(path, text); track(path); }
 
+const managed = (path: string) => live.has(path) || disk.has(path);
+
 /** Marca una escritura en vuelo para `path`. La función devuelta la cierra pasando el texto
- * escrito si tuvo éxito, o `null` si falló. */
+ * escrito si tuvo éxito, o `null` si falló. Si el editor no gestiona `path`, no altera
+ * pendientes ni borradores ajenos (decide `saveAll`). */
 export function beginSave(path: string): (wrote?: string | null) => void {
+  if (!managed(path)) return () => {};
+  const base = disk.get(path);
   saving.set(path, (saving.get(path) ?? 0) + 1);
   let done = false;
   return (wrote = null) => {
     if (done) return;
     done = true;
-    if (wrote !== null && (live.get(path) ?? '') === (disk.get(path) ?? '') && wrote !== (live.get(path) ?? '')) {
-      // La escritura terminó en disco tras cambiar de archivo (sin `saved`) y el buffer se había
-      // deshecho hasta la base antigua: actualiza la base para conservar lo deshecho como sucio.
+    const left = (saving.get(path) ?? 1) - 1;
+    if (left > 0) saving.set(path, left);
+    else saving.delete(path);
+    if (!managed(path)) return;
+    if (wrote !== null && disk.get(path) === base && wrote !== (live.get(path) ?? '')) {
+      // La escritura terminó en disco sin pasar por `saved` (p. ej. tras cambiar de archivo) y nadie
+      // movió la base entretanto: actualiza la base si el editor difiere, conservando lo tecleado o deshecho.
       disk.set(path, wrote);
       observed.set(path, wrote);
       markModelSaved(path, wrote);
     }
-    const left = (saving.get(path) ?? 1) - 1;
-    if (left > 0) saving.set(path, left);
-    else {
-      saving.delete(path);
+    if (left <= 0) {
       if (wrote !== null || (live.get(path) ?? '') === (disk.get(path) ?? '')) track(path);
+      for (const w of [...watchers]) w(path);
     }
   };
 }
