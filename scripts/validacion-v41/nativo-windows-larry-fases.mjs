@@ -23,7 +23,7 @@ if (!isMainThread && workerData?.pid) {
 export function leerSuelo(sonda, resultado) {
   const suelo = sonda.fases?.find(f => f.fase === 'about:blank en reposo')?.categorias?.webview2;
   if (sonda.binarioSha256 !== resultado.binario.sha256 || sonda.identificador !== resultado.identificador ||
-      (sonda.webview2 && resultado.webview2 && sonda.webview2 !== resultado.webview2) || !Number.isFinite(suelo) || suelo <= 0) {
+      (typeof sonda.webview2 !== 'string' || !sonda.webview2.trim() || sonda.webview2 !== resultado.webview2) || !Number.isFinite(suelo) || suelo <= 0) {
     throw new Error('El suelo debe venir de la sonda limpia para el mismo binario, identificador y runtime');
   }
   return suelo;
@@ -32,7 +32,7 @@ export function leerSuelo(sonda, resultado) {
 function memoriaDeMuestra({ inicio, fin, m }, t0, suelo) {
   const procesos = m.detalle.flatMap(p => {
     const tipo = p.categoria === 'filigranas' ? 'nucleo' :
-      p.categoria === 'webview2' && ['browser', 'gpu-process', 'renderer'].includes(p.tipo) ? p.tipo : null;
+      p.categoria === 'webview2' ? p.tipo ?? 'webview2' : null;
     return tipo ? [{ pid: p.pid, creado: p.creado, tipo, wsPrivadoMB: p.wsPrivadoMB, privadosMB: p.privadosMB }] : [];
   });
   const app = m.categorias.filigranas.wsPrivadoMB;
@@ -127,6 +127,17 @@ async function conFrames(c, accion, periodo) {
 }
 
 const dosFrames = c => c.eval('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve(Date.now()))))');
+async function esperarVistaEstable(c) {
+  // Dos cuadros materializan transiciones recién programadas, incluidos los
+  // pseudo-elementos de View Transition. Las animaciones infinitas no bloquean.
+  await dosFrames(c);
+  await c.esperar(`!document.getAnimations().some(a => {
+    const fin = a.effect?.getComputedTiming().endTime;
+    return Number.isFinite(fin) && (a.pending || a.playState === 'running');
+  })`, 5000);
+  await dosFrames(c);
+}
+
 const consulta = selector => `document.querySelector(${JSON.stringify(selector)})`;
 const porTexto = (selector, texto) => `[...document.querySelectorAll(${JSON.stringify(selector)})].find(e => e.textContent.trim() === ${JSON.stringify(texto)})`;
 const proyecto = nombre => porTexto('section.proj .prow-main .pname', nombre);
@@ -162,29 +173,36 @@ export async function medirLarry(app, variante, { suelo, reposoFinal },
   variante.media = await configurarMovimiento(c, variante.movimiento);
   if (await c.eval(MARCAR_VISTA) !== 'app') throw new Error('Larry: falta el documento de la app');
   const tomas = tomar(app.hijo.pid);
+  const comienzo = async (preparacion = false) => {
+    // Deja el mismo margen de 400 ms a las acciones previas en ambas variantes.
+    if (preparacion) await dormir(400);
+    await esperarVistaEstable(c);
+    return ahora();
+  };
   try {
     for (const vista of ['fria', 'caliente']) {
       const salida = { vista, fases: {}, fluidez: {} };
       variante.recorridos.push(salida);
-      const fase = async (nombre, inicio, hasta = Infinity) => {
+      const fase = async (nombre, inicio, hasta = Infinity, heapAlPintar = null) => {
         const segundos = [1, 5];
         await tomas.hasta(Math.max(inicio + segundos.at(-1) * 1000, Number.isFinite(hasta) ? hasta : inicio));
         const medida = resumirFase(tomas.muestras, inicio, segundos, suelo, hasta);
         salida.fases[nombre] = medida;
-        medida.heapJsBytesAlCerrar = (await c.send('Runtime.getHeapUsage')).usedSize;
+        if (heapAlPintar) medida.heapJsAlPintar = heapAlPintar;
+        else medida.heapJsBytesAlCerrar = (await c.send('Runtime.getHeapUsage')).usedSize;
         if (Object.values(medida.hits).some(m => !m)) throw new Error(`Larry ${vista}/${nombre}: faltan lecturas CIM en plazo`);
         if (await c.eval(VISTA_MARCADA) !== 'app') throw new Error(`Larry ${vista}/${nombre}: cambió el documento durante la medida`);
       };
       await seleccionarProyecto(c, 'diff-grande');
       const esperada = vista === 'fria' ? `!${consulta(HOJA)}` : `${consulta(HOJA)} === window.__larryHoja && !${consulta(VISIBLE)}`;
       await c.esperar(esperada, 5000);
-      let inicio = ahora();
+      let inicio = await comienzo(true);
       salida.fluidez.reposo = await conFrames(c, () => dormir(2500));
       const periodo = salida.fluidez.reposo.periodoBaseMs;
       if (salida.fluidez.reposo.frames < 30) throw new Error('Larry: reposo sin suficientes intervalos rAF para estimar la cadencia');
       await fase('reposo', inicio);
 
-      inicio = ahora();
+      inicio = await comienzo();
       salida.fluidez.abrirLarry = await conFrames(c, async () => {
         await c.tecla('5', 'Digit5', 53, 2);
         await c.esperar(porTexto(VISIBLE + ' .pipeline li b', 'Cambios'), 5000);
@@ -205,6 +223,7 @@ export async function medirLarry(app, variante, { suelo, reposoFinal },
 
       // Cambios selecciona el primer archivo por sí solo. No hacemos clic en
       // grande.txt una segunda vez ni atribuimos un diff ya pintado a ese clic.
+      await esperarVistaEstable(c);
       let pintado;
       salida.fluidez.abrirDiff = await conFrames(c, async () => {
         inicio = ahora();
@@ -213,19 +232,21 @@ export async function medirLarry(app, variante, { suelo, reposoFinal },
         await c.esperar(`${consulta(VISIBLE + ' .diff-head b')}?.textContent === 'grande.txt' && ${consulta(DIFF)}?.childElementCount > 0`, 15000, 10);
         pintado = await dosFrames(c);
       }, periodo);
+      const heapBytes = (await c.send('Runtime.getHeapUsage')).usedSize;
+      const heapAlPintar = { bytes: heapBytes, lecturaTrasPintadoMs: ahora() - pintado };
       salida.diff = { hastaPrimerPintadoMs: pintado - inicio, nodos: await c.eval(`${consulta(DIFF)}.childElementCount`) };
-      await fase('entrarCambios', inicio, pintado);
+      await fase('entrarCambios', inicio, pintado, heapAlPintar);
       await fase('primerPintado', pintado);
 
       // Las 19 filas iniciales pueden caber enteras. Mide la expansión por
       // separado para que su pintado no quede atribuido al desplazamiento.
-      inicio = ahora();
+      inicio = await comienzo();
       await c.clic(consulta(DIFF + ' .fold'));
       await c.esperar(`(() => { const d = ${consulta(DIFF)}; return d.scrollHeight - d.clientHeight >= 800; })()`, 5000);
       await c.eval(`void (${consulta(DIFF)}.scrollTop = 0)`);
       await dosFrames(c);
       await fase('prepararDesplazamiento', inicio);
-      inicio = ahora();
+      inicio = await comienzo();
       salida.fluidez.desplazamiento = await conFrames(c, async () => {
         for (let k = 0; k < 20; k++) {
           await c.eval(`void (${consulta(DIFF)}.scrollTop += 32)`);
@@ -237,7 +258,7 @@ export async function medirLarry(app, variante, { suelo, reposoFinal },
       if (salida.diff.desplazamientoPx < 600) throw new Error('El diff no se desplazó la distancia prevista');
       await fase('desplazamiento', inicio);
 
-      inicio = ahora();
+      inicio = await comienzo();
       await c.tecla('Escape', 'Escape', 27);
       await c.esperar(`!${consulta(VISIBLE)} && ${consulta(HOJA + ' .diffview')}`, 5000);
       await fase('ocultarLarry', inicio);
@@ -246,7 +267,7 @@ export async function medirLarry(app, variante, { suelo, reposoFinal },
       // estas dos ventanas de memoria.
       await c.tecla('5', 'Digit5', 53, 2);
       await c.esperar(consulta(DIFF), 5000);
-      inicio = ahora();
+      inicio = await comienzo(true);
       await c.clicVerificado(porTexto(VISIBLE + ' .pipeline li b', 'Resumen'), `!${consulta(VISIBLE + ' .change-list')}`, [], []);
       await fase('salirCambios', inicio);
 
@@ -254,14 +275,15 @@ export async function medirLarry(app, variante, { suelo, reposoFinal },
       // de cambiar para que la vuelta en caliente empiece con Larry oculto.
       await c.tecla('Escape', 'Escape', 27);
       await c.esperar(`!${consulta(VISIBLE)}`, 5000);
-      await dormir(400);
-      inicio = ahora();
+      inicio = await comienzo(true);
       await seleccionarProyecto(c, 'quick-run');
       await fase('cambiarProyecto', inicio);
     }
 
+    // Vuelve al mismo proyecto del reposo inicial, con el panel ya cerrado.
+    await seleccionarProyecto(c, 'diff-grande');
     if (reposoFinal) {
-      const inicio = ahora();
+      const inicio = await comienzo(true);
       await tomas.hasta(inicio + 60000);
       variante.reposoFinal = resumirFase(tomas.muestras, inicio, [1, 5, 60], suelo);
       variante.reposoFinal.heapJsBytesAlCerrar = (await c.send('Runtime.getHeapUsage')).usedSize;
@@ -271,10 +293,6 @@ export async function medirLarry(app, variante, { suelo, reposoFinal },
       await c.send('HeapProfiler.collectGarbage');
       variante.reposoFinal.heapJsBytesTrasGc = (await c.send('Runtime.getHeapUsage')).usedSize;
       if (await c.eval(VISTA_MARCADA) !== 'app') throw new Error('Larry: cambió el documento durante el GC');
-    } else {
-      // La preferencia de proyecto activo sobrevive al cierre de ventana.
-      // El próximo documento debe arrancar sobre el mismo fixture.
-      await seleccionarProyecto(c, 'diff-grande');
     }
   } finally { await tomas.cerrar(); }
 }

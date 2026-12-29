@@ -263,18 +263,26 @@ anteriores cuando se ejecuta sin `--larry-fases`.
   variante se vuelve a seleccionar el fixture para el siguiente arranque.
 - **Contadores.** Cada fase registra el máximo observado por PID y fecha de
   creación, working set privado y bytes privados, y la primera consulta que
-  empieza a partir de 1 y 5 s. Solo el reposo final también registra 60 s.
+  empieza a partir de 1 y 5 s. El desglose incluye todos los procesos de
+  WebView2, también los auxiliares. Solo el reposo final registra 60 s. Se
+  vuelve a `diff-grande` con Larry oculto para ambos reposos. El final conserva
+  el historial de uso del recorrido.
   Cada lectura incluye el inicio y fin reales de la consulta. Una lectura que
   acaba más de 2,5 s después de su hito se rechaza. CIM se consulta en un hilo
   separado del controlador CDP, con una sola lectura en vuelo. El máximo
-  observado incluye la ventana en la que se leyó y depende de la resolución de ese muestreo. El heap JS al final
-  de cada fase y tras un GC al terminar permite contrastar la retención del
-  renderer con el working set y la GPU.
+  observado incluye la ventana en la que se leyó y depende de la resolución de
+  ese muestreo. El heap JS de entrada en Cambios se consulta justo después
+  de la marca de pintado, antes de esperar los hitos CIM, y conserva el
+  retraso observado. Para las demás fases se lee al cerrar la toma. El GC
+  final añade una lectura de heap para contrastarla con el working set y la GPU.
 - **A/B.** CDP emula `prefers-reduced-motion`. `openTool()` pasa por
   [la función de transiciones](../../src/next3/store.ts#L18), que omite
   `startViewTransition` con `reduce`. [La regla CSS](../../src/next3/styles.css#L774)
   cubre también la transición de la hoja de [320 ms](../../src/next3/styles.css#L131).
   El arnés comprueba el media query y la duración CSS efectiva de la hoja.
+  Las dos variantes dan el mismo margen de 400 ms a la selección de proyecto
+  y a la reapertura o cierre de preparación de Larry. Antes de medir se
+  esperan dos cuadros, el fin de las animaciones finitas y otros dos cuadros.
 - **Fluidez.** Reposo, apertura de Larry, apertura del diff y desplazamiento
   tienen ventanas rAF distintas. La apertura de Larry incluye la transición completa.
   Se registran el p95, el máximo y los intervalos
