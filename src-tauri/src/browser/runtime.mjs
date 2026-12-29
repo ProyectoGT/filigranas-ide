@@ -127,9 +127,9 @@ export function probe(candidates) { return {status:'available',node:process.vers
 
 /**
  * Test mounts only (#298): after Page.navigate has already timed out, asks once whether the browser,
- * the page and the network service still answer. Chromium holds Runtime.evaluate while a navigation
- * is pending, so page=no alone does not mean a hung page. Reports method names and times, never URLs,
- * params or replies.
+ * the page and the network service still answer. With a navigation pending, Runtime.evaluate went
+ * unanswered on Windows but was answered on macOS: page=no does not prove a hung page, nor page=ok
+ * that no navigation is pending. Reports method names and times, never URLs, params or replies.
  */
 export async function navigationDiagnosis(call, session, seen, limitMs = 1000) {
   const now = Date.now();

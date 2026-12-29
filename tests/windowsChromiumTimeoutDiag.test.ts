@@ -81,11 +81,11 @@ test('Page.navigate expirado nombra la etapa del documento y el retraso del bucl
   navegacionExpirada(config => launch(config),
     /^qa_timeout_uncertain: Page\.navigate late=-?\d+ms documentPaused=1 gateReceived=1 documentResponses=0$/));
 
-// page=no es lo normal aquí: Chromium retiene Runtime.evaluate mientras la navegación está pendiente.
+// El estado de page no se fija: con la navegación pendiente, no respondió en Windows y sí en macOS.
 // 45 s, como otros montajes: mount.launch puede gastar 10 s más en su reintento de arranque.
 test('#298: en los montajes, Page.navigate expirado añade si responden el navegador, la página y la red', { skip: !hasChromium, timeout: 45_000 }, () =>
   navegacionExpirada(mount.launch,
-    /^qa_timeout_uncertain: Page\.navigate late=-?\d+ms documentPaused=1 gateReceived=1 documentResponses=0 browser=ok\/\d+ms page=no\/\d+ms network=ok\/\d+ms lastEvent=[A-Za-z.]+\/(browser|page|other)\/\d+ms lastPageEvent=[A-Za-z.]+\/page\/\d+ms$/));
+    /^qa_timeout_uncertain: Page\.navigate late=-?\d+ms documentPaused=1 gateReceived=1 documentResponses=0 browser=ok\/\d+ms page=(ok|no|error)\/\d+ms network=ok\/\d+ms lastEvent=[A-Za-z.]+\/(browser|page|other)\/\d+ms lastPageEvent=[A-Za-z.]+\/page\/\d+ms$/));
 
 test('un script bloqueado se atribuye a la página navegada con su origen y sin ruta', { skip: !hasChromium, timeout: 30_000 }, async () => {
   const server = createServer((_req, res) => {
