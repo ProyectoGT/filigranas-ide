@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { createHash } from 'node:crypto';
 import { createInterface } from 'node:readline';
 import { connect, isIP } from 'node:net';
+import { stripVTControlCharacters } from 'node:util';
 
 export function localTarget(raw, origins) {
   const u = new URL(raw);
@@ -65,11 +66,52 @@ export async function networkGate(origins, httpsTarget, localTimeoutMs = 10000) 
   return { port: proxy.address().port, get received() { return received; }, close() { for (const s of sockets) s.destroy(); proxy.closeAllConnections(); proxy.close(); } };
 }
 
-class Pipe {
+const STDERR_TAIL_BYTES = 4096;
+const PIPE_EXIT_GRACE_MS = 200;
+
+export class Pipe {
   id = 0; pending = new Map(); listeners = []; buffer = Buffer.alloc(0);
+  #disconnection;
+
   constructor(child) {
     this.child = child;
-    const disconnected=()=> { for (const p of this.pending.values()) {clearTimeout(p.timer);p.reject(Error('qa_pipe_disconnected'+(child.exitCode!==null||child.signalCode?` exit=${child.exitCode??child.signalCode}`:'')));}this.pending.clear(); };
+    let stderrTail = Buffer.alloc(0);
+    let stderrTruncated = false;
+    child.stderr.on('data', chunk => {
+      stderrTruncated ||= stderrTail.length + chunk.length > STDERR_TAIL_BYTES;
+      stderrTail = Buffer.concat([stderrTail, chunk.subarray(-STDERR_TAIL_BYTES)]).subarray(-STDERR_TAIL_BYTES);
+    });
+    const disconnected = () => {
+      if (!this.pending.size) return;
+      this.#disconnection = new Promise(resolve => {
+        const finish = () => {
+          clearTimeout(timer);
+          child.off('close', finish);
+          const exit = child.exitCode ?? child.signalCode ?? 'unknown';
+          // A truncated first line may start in the middle of a private path.
+          const firstLineEnd = stderrTruncated ? stderrTail.indexOf(10) : -1;
+          const start = stderrTruncated ? (firstLineEnd < 0 ? stderrTail.length : firstLineEnd + 1) : 0;
+          const tail = stderrTail.subarray(start);
+          const stderr = stripVTControlCharacters(tail.toString())
+            .replace(/\r\n?/g, '\n')
+            .replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '')
+            // Drop the rest of each line containing a path, including paths with spaces.
+            .replace(/(?:[\w+.-]+:\/\/|[A-Za-z]:[\\/]|~[\\/]|\\|(?<![\w./-])\/)[^\n]*/g, '[path]')
+            .trim();
+          resolve(Error(`qa_pipe_disconnected exit=${exit} stderr=${JSON.stringify(stderr)}`));
+        };
+        // 'close' follows process exit and drains stderr. A live child or a lingering
+        // inherited stderr descriptor must not keep the failed calls waiting.
+        const timer = setTimeout(finish, PIPE_EXIT_GRACE_MS);
+        child.once('close', finish);
+        if ((child.exitCode !== null || child.signalCode) && child.stderr.readableEnded) finish();
+      });
+      for (const p of this.pending.values()) {
+        clearTimeout(p.timer);
+        this.#disconnection.then(p.reject);
+      }
+      this.pending.clear();
+    };
     child.stdio[3].on('error',disconnected); child.stdio[4].on('error',disconnected);
     child.stdio[4].on('data', chunk => {
       this.buffer = Buffer.concat([this.buffer, chunk]);
@@ -87,6 +129,7 @@ class Pipe {
     child.on('exit', () => { for (const p of this.pending.values()) { clearTimeout(p.timer); p.reject(Error('qa_browser_exited')); } this.pending.clear(); });
   }
   call(method, params = {}, sessionId) {
+    if (this.#disconnection) return this.#disconnection.then(error => { throw error; });
     return new Promise((resolve, reject) => {
       const id = ++this.id;
       const started = Date.now();
@@ -168,7 +211,7 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
       '--force-webrtc-ip-handling-policy=disable_non_proxied_udp',
       '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', '--disable-features=DnsOverHttps,UseDnsHttpsSvcbAlpn',
       ...(config.headless ? ['--headless=new'] : []), 'about:blank'],
-    { stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true, env: browserEnv() });
+    { stdio: ['ignore', 'ignore', 'pipe', 'pipe', 'pipe'], windowsHide: true, env: browserEnv() });
     const cdp = new Pipe(child);
     let session;
     let target;
