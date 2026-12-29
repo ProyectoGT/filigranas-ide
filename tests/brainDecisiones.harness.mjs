@@ -138,6 +138,7 @@ const eventos = [];
 const dejar = backend.subscribe(e => { if (e.type === 'desenlace') eventos.push(e); });
 const okRetry = await backend.decideProposal('inf-7', true, true);
 assert.equal(okRetry, true);
+await new Promise(r => setTimeout(r, 10)); // el refresco sigue tras confirmar
 dejar();
 assert.deepEqual(eventos, [{ type: 'desenlace', projectId: 'A', noteId: 'inf-7', desenlace: 'aceptada', entrada: 107 }], 'el aviso lleva el ID que devolvió el núcleo');
 assert.equal(appState.brainInferences.length, 0, 'la propuesta confirmada se retira');
@@ -191,6 +192,7 @@ fixture.entriesByProject.A.push({ id: 108, title: 'Confirmada 8', body: 'OK', ki
 const toastsAntes = appState.toasts.length;
 fixture.decideDeferred.resolve(108);
 assert.equal(await aceptada, true);
+await new Promise(r => setTimeout(r, 10));
 assert.equal(appState.brainInferences.length, 0);
 assert.ok(appState.brainEntries.some(e => e.id === 108));
 assert.equal(appState.toasts.length, toastsAntes);

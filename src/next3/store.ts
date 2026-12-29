@@ -87,8 +87,9 @@ export function createApp(api: FiligranasBackend) {
     // Proyecto cuyo lienzo procede de una disposición leída. Antes de eso, lo que se edite no se podría guardar.
     const [lienzoLeido, setLienzoLeido] = createSignal('');
     const lienzoListo = () => !real || lienzoLeido() === projectId();
-    // Propuestas aceptadas en esta sesión: proyecto → propuesta → recuerdo. El núcleo no reutiliza esos ID.
-    const aceptadas = new Map<string, Map<string, number>>();
+    // Notas que ya no existen en esta sesión: proyecto → propuesta aceptada → su recuerdo, o recuerdo archivado → null.
+    // Un mundo con datos anteriores no repone su tarjeta. El núcleo no reutiliza esos ID.
+    const resueltas = new Map<string, Map<string, number | null>>();
     if (real) createRoot(() => createEffect(() => {
       const pid = projectId(), cv = w.canvas?.[pid];
       // Al cambiar de proyecto se escribe ya lo pendiente del que se deja y se reintenta lo del que se abre.
@@ -107,7 +108,7 @@ export function createApp(api: FiligranasBackend) {
         const pendiente = enPantalla ? undefined : lienzo.sinGuardar(pid);
         const prev = enPantalla ? actual : pendiente ?? (fresco ? undefined : actual);
         const have = new Set(prev?.cards.map(c => c.noteId ?? c.id));
-        const nuevas = prev ? world.canvas[pid].cards.filter(c => !have.has(c.noteId ?? c.id) && !aceptadas.get(pid)?.has(c.noteId ?? '')) : [];
+        const nuevas = prev ? world.canvas[pid].cards.filter(c => !have.has(c.noteId ?? c.id) && !resueltas.get(pid)?.has(c.noteId ?? '')) : [];
         if (prev) world.canvas[pid] = { ...prev, cards: [...prev.cards, ...nuevas] };
         const leidas = prev ? undefined : api.canvasLeido?.(pid);
         if (!enPantalla || nuevas.length) cargas.push(() => lienzo.cargado(pid, w.canvas[pid], !!(enPantalla || pendiente || leidas), leidas));
@@ -163,8 +164,8 @@ export function createApp(api: FiligranasBackend) {
           const visible = !!w.canvas?.[e.projectId];
           // Con el proyecto a la vista, Brain aplica el rechazo y descarta el de una visita anterior.
           if (visible && e.desenlace === 'rechazada') return;
-          if (e.desenlace === 'aceptada') aceptadas.set(e.projectId, (aceptadas.get(e.projectId) ?? new Map()).set(e.noteId, e.entrada));
-          const cambio = (cv: World['canvas'][string]) => (e.desenlace === 'aceptada' ? conAceptada(cv, e.noteId, e.entrada) : sinNota(cv, e.noteId));
+          if (e.desenlace !== 'rechazada') resueltas.set(e.projectId, (resueltas.get(e.projectId) ?? new Map()).set(e.noteId, e.desenlace === 'aceptada' ? e.entrada : null));
+          const cambio = (cv: World['canvas'][string]) => (e.desenlace === 'aceptada' ? conAceptada(cv, e.noteId, e.entrada) : sinNota(cv, e.noteId, par => lienzo.enBrain(e.projectId, par)));
           batch(() => {
             lienzo.corregir(e.projectId, cambio);
             if (!visible) return;
@@ -280,7 +281,7 @@ export function createApp(api: FiligranasBackend) {
 
     return { w, setW, ready, msgs, streams, drafts, setDraft, ui, projectId, project, tool, sessionId, session, parent, children, messages, attention, now,
       home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
-      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, lienzoListo, recuerdoDe: (pid: string, noteId: string) => aceptadas.get(pid)?.get(noteId), lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
+      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, lienzoListo, recuerdoDe: (pid: string, noteId: string) => resueltas.get(pid)?.get(noteId) ?? undefined, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
   });
 }
 export type App = ReturnType<typeof createApp>;

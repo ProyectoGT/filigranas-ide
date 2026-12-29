@@ -55,10 +55,13 @@ export const paresConfirmados = (edges: readonly Edge[]) => new Set(edges.map(pa
 /** Por cada par que el lienzo da por existente, los ID de Brain que mostraba; `null` si se intentó crear y no se confirmó. */
 export type Relaciones = Map<string, number[] | null>;
 type Tarjetas = { cards: { id: string; noteId?: string; proposed?: boolean }[]; edges: Edge[] };
-/** Lienzo sin las tarjetas de un recuerdo o propuesta que ya no existe. Las relaciones de Brain no se tocan. */
-export function sinNota<C extends Tarjetas>(cv: C, noteId: string): C {
+/**
+ * Lienzo sin las tarjetas de un recuerdo o propuesta que ya no existe. Las relaciones que ya estaban en Brain (`enBrain`)
+ * no se tocan; las que faltaba crear se quitan, porque el núcleo ya no las admite.
+ */
+export function sinNota<C extends Tarjetas>(cv: C, noteId: string, enBrain: (par: string) => boolean): C {
   const fuera = new Set(cv.cards.filter(c => c.noteId === noteId).map(c => c.id));
-  return { ...cv, cards: cv.cards.filter(c => !fuera.has(c.id)), edges: cv.edges.filter(e => parDe(e) !== null || (!fuera.has(e.from) && !fuera.has(e.to))) };
+  return { ...cv, cards: cv.cards.filter(c => !fuera.has(c.id)), edges: cv.edges.filter(e => { const par = parDe(e); return (!fuera.has(e.from) && !fuera.has(e.to)) || (par !== null && enBrain(par)); }) };
 }
 
 /**

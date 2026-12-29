@@ -14,7 +14,7 @@ globalThis.setInterval=()=>0;
 const fixture = globalThis.fixture = {
  writes:[], readFails:false, saveFails:false, saveGate:null, linksFail:false, linksFailAfterOp:false, unlinkFails:false, links:{}, linkCalls:[], toasts:[], disk:{}, raw:null,
  appState: { activeProject:'A', projects:[{path:'A',name:'A'},{path:'B',name:'B'}],sessions:{},chatLayout:{root:{kind:'chat',key:'main',session:null},active:'main'},recentSessions:[], permissionsBySession:{},sendErrBySession:{},streamingBySession:{},modelBySession:{},queuedBySession:{},turnsBySession:{},brainEntries:[],brainInferences:[],tasks:[],jevDecisions:[],studioScreens:[],dockerContainers:[{id:'container-A',name:'container-A',image:'test',state:'running',ports:[],health:null,service:null}],workspaceFiles:[],localServices:[],gitStatus:null,theme:'dark',contextLoad:{project:'A',loading:false,failed:[]}},
- appActions:{pushToast:(m)=>{fixture.toasts.push(m)},searchBrain:async()=>{},decideBrainInference:()=>fixture.decision},
+ appActions:{pushToast:(m)=>{fixture.toasts.push(m)},searchBrain:async()=>{},dropBrainEntry:id=>{fixture.appState.brainEntries=fixture.appState.brainEntries.filter(e=>e.id!==id)},decideBrainInference:async(id,aprobar,compartir,alAceptar)=>{const r=await fixture.decision;if(r&&aprobar)alAceptar?.(r.entry);return !!r;}},
 };
 const stubs = new Map([
  ['src/app/store.ts','export const appState=globalThis.fixture.appState; export const appActions=globalThis.fixture.appActions;'],
