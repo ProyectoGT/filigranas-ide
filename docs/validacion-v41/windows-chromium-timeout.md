@@ -295,6 +295,6 @@ Windows, Chrome 158.0.8127.110 y Node 26.0.0. Se ejecutaron los mismos 35 archiv
 | Antes · perfiles nuevos | 385,4 s | 118/118 | 57 | 1 ms | 117 ms |
 | Después · copias | 325,6 s | 118/118 | 57 | 1 ms | 10 ms |
 
-No hubo fallbacks de la plantilla en la segunda pasada. La mediana ya era baja en local y ninguna lectura superó los 2 s. La diferencia de duración describe estas dos pasadas y no aísla el efecto de la plantilla. Se comprobaron dos trabajadores concurrentes, aislamiento de cookies, almacenamiento y preferencias, la recuperación ante una copia parcial o una base dañada y la limpieza tras `SIGTERM` con Chromium activo.
+No hubo fallbacks de la plantilla en la segunda pasada. La mediana ya era baja en local y ninguna lectura superó los 2 s. La diferencia de duración describe estas dos pasadas y no aísla el efecto de la plantilla. Dos pruebas de diagnóstico que llamaban directamente al runtime usaban su navegador predeterminado (Edge en Windows) en la primera pasada y usaron Chrome, el ejecutable de la plantilla, en la segunda. Se comprobaron dos trabajadores concurrentes, aislamiento de cookies, almacenamiento y preferencias, la recuperación ante una copia parcial o una base dañada y la limpieza tras `SIGTERM` con Chromium activo.
 
 Quedan pendientes las tres ejecuciones consecutivas de la suite TS completa y observar nuevas ejecuciones de CI de Windows, en particular si vuelve una espera de 24–25 s.
