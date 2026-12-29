@@ -761,12 +761,6 @@ fn delete_raw_backup(dir: &Path, path: &Path) -> CmdResult<()> {
     delete_raw_backup_with(dir, path, |file| fs::remove_file(file), |d| fs::remove_dir(d), |from, to| fs::rename(from, to))
 }
 
-fn can_clean_delete_holding_on_restart(dir: &Path, validated: bool) -> bool {
-    validated
-        && matches!(fs::symlink_metadata(dir.join(IN_PROGRESS)), Err(e) if e.kind() == io::ErrorKind::NotFound)
-        && matches!(fs::symlink_metadata(dir.join(DB_FILE)), Ok(meta) if meta.is_file() && !is_link(&meta))
-}
-
 fn delete_raw_backup_with(
     dir: &Path,
     path: &Path,
@@ -820,8 +814,8 @@ fn delete_raw_backup_with(
             {
                 return Err(format!("{cause}{state}"));
             }
-            let holding_note = if can_clean_delete_holding_on_restart(dir, validated) {
-                " Quedó apartado y se eliminará automáticamente al volver a abrir Filigranas."
+            let holding_note = if validated {
+                " Quedó apartado y Filigranas lo eliminará en un próximo inicio, cuando sea posible."
             } else {
                 " Quedó apartado en la carpeta del perfil."
             };
@@ -1260,10 +1254,10 @@ mod tests {
         assert!(!err_before.contains("incompleto") && !err_before.contains("apartado"), "{err_before}");
         assert!(raw.join(DB_FILE).is_file() && raw.join(SIDECARS[0]).is_file());
 
-        // 2. Fallo antes de borrar ningún archivo, sin poder devolverlo (con base vigente): avisa de limpieza al reiniciar, sin nombre interno.
+        // 2. Fallo antes de borrar ningún archivo, sin poder devolverlo: avisa de limpieza en un próximo inicio, sin nombre interno.
         let err_apart = delete_raw_backup_with(&dir, &raw, |_| Err(denied()), |d| fs::remove_dir(d), |_, _| Err(denied())).unwrap_err();
         assert!(err_apart.contains("No se ha borrado ningún archivo"), "{err_apart}");
-        assert!(err_apart.contains("al volver a abrir Filigranas") && !err_apart.contains(DELETE_HOLDING_PREFIX), "{err_apart}");
+        assert!(err_apart.contains("en un próximo inicio, cuando sea posible") && !err_apart.contains(DELETE_HOLDING_PREFIX), "{err_apart}");
         clean_delete_holdings(&dir).unwrap();
 
         // 3. Fallo tras borrar parte de los archivos, devuelto a su sitio.
@@ -1289,25 +1283,25 @@ mod tests {
         assert!(err_already_empty.contains("ya estaba vacía") && !err_already_empty.contains("parte"), "{err_already_empty}");
         fs::remove_dir(&raw).unwrap();
 
-        // 6. B1 + M1: todos borrados, falla remove_dir y no se puede devolver (con base vigente).
+        // 6. B1 + M1: todos borrados, falla remove_dir y no se puede devolver.
         let raw = make_raw(&[(DB_FILE, b"base"), (SIDECARS[0], b"wal")]);
         let err_empty_apart = delete_raw_backup_with(&dir, &raw, |f| fs::remove_file(f), |_| Err(denied()), |_, _| Err(denied())).unwrap_err();
-        assert!(err_empty_apart.contains("todos los archivos") && err_empty_apart.contains("al volver a abrir Filigranas"), "{err_empty_apart}");
+        assert!(err_empty_apart.contains("todos los archivos") && err_empty_apart.contains("en un próximo inicio, cuando sea posible"), "{err_empty_apart}");
         assert!(!err_empty_apart.contains("parte") && !err_empty_apart.contains(DELETE_HOLDING_PREFIX), "{err_empty_apart}");
         clean_delete_holdings(&dir).unwrap();
 
-        // 7. M1: contenido inesperado y no se puede devolver -> NO promete borrado al reiniciar.
+        // 7. Contenido inesperado y no se puede devolver -> NO promete borrado en un próximo inicio.
         let raw = make_raw(&[(DB_FILE, b"base"), ("ajeno", b"dato")]);
         let err_unexpected_apart = delete_raw_backup_with(&dir, &raw, |f| fs::remove_file(f), |d| fs::remove_dir(d), |_, _| Err(denied())).unwrap_err();
         assert!(err_unexpected_apart.contains("inesperados") && err_unexpected_apart.contains("apartado en la carpeta del perfil"), "{err_unexpected_apart}");
-        assert!(!err_unexpected_apart.contains("al volver a abrir Filigranas") && !err_unexpected_apart.contains(DELETE_HOLDING_PREFIX), "{err_unexpected_apart}");
+        assert!(!err_unexpected_apart.contains("próximo inicio") && !err_unexpected_apart.contains(DELETE_HOLDING_PREFIX), "{err_unexpected_apart}");
 
-        // 8. M1: sin base vigente y no se puede devolver -> NO promete borrado al reiniciar.
+        // 8. Sin base vigente y no se puede devolver -> usa la misma frase condicionada a cuando sea posible.
         let raw = make_raw(&[(DB_FILE, b"base")]);
         fs::remove_file(dir.join(DB_FILE)).unwrap();
         let err_no_db_apart = delete_raw_backup_with(&dir, &raw, |_| Err(denied()), |d| fs::remove_dir(d), |_, _| Err(denied())).unwrap_err();
-        assert!(err_no_db_apart.contains("apartado en la carpeta del perfil"), "{err_no_db_apart}");
-        assert!(!err_no_db_apart.contains("al volver a abrir Filigranas") && !err_no_db_apart.contains(DELETE_HOLDING_PREFIX), "{err_no_db_apart}");
+        assert!(err_no_db_apart.contains("en un próximo inicio, cuando sea posible"), "{err_no_db_apart}");
+        assert!(!err_no_db_apart.contains(DELETE_HOLDING_PREFIX), "{err_no_db_apart}");
 
         fs::remove_dir_all(dir).unwrap();
     }
