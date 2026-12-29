@@ -3,13 +3,15 @@ import type { DataBackup } from '../../ipc';
 
 export function etiquetaCopia(label: string): string {
   if (label === 'manual') return 'Copia manual';
+  if (label === 'raw') return 'Respaldo de una base dañada';
   if (label === 'pre-restore') return 'Base sustituida al restaurar';
   const m = /^pre-v(\d+)$/.exec(label);
   if (m) return `Antes de migrar a la versión ${m[1]}`;
   return label;
 }
 
-export function tamano(bytes: number): string {
+export function tamano(bytes: number | null): string {
+  if (bytes === null) return 'tamaño desconocido';
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1).replace('.', ',')} MB`;
