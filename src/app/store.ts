@@ -268,24 +268,11 @@ function detectPlatform(): 'mac' | 'win' | 'other' {
   return 'other';
 }
 
-/**
- * El esquema v1 sólo valida `light | dark | amoled`: un `codex` o `negro` guardado por versiones previas
- * caería en `dark`. Se rescata como Negro intenso (`amoled`) antes de migrar; lo desconocido sigue al fallback.
- */
-function storedLegacyTheme(storage: Pick<Storage, 'getItem'>): ThemeId | null {
-  try {
-    const theme = JSON.parse(storage.getItem(UI_STORAGE_KEY) ?? 'null')?.theme;
-    return theme === 'codex' || theme === 'negro' ? 'amoled' : null;
-  } catch {
-    return null;
-  }
-}
-
 function createInitialState(): AppState {
   const storage = safeStorage();
-  const legacyTheme = storage ? storedLegacyTheme(storage) : null;
   const persisted = storage ? migrateUiStorageV0ToV1(storage) : null;
-  const theme = legacyTheme ?? persisted?.theme ?? 'dark';
+  // Dos temas: claro y oscuro. Lo guardado como negro (amoled, codex) se abre en el oscuro.
+  const theme: ThemeId = persisted?.theme === 'light' ? 'light' : 'dark';
 
   return {
     version: UI_STORE_VERSION,
@@ -451,10 +438,6 @@ export function applyThemeToDocument(): void {
     html.dataset.theme = 'light';
     html.dataset.fil = 'claro';
     delete html.dataset.tone;
-  } else if (appState.theme === 'amoled') {
-    html.dataset.theme = 'amoled';
-    html.dataset.fil = 'negro';
-    html.dataset.tone = 'negro';
   } else {
     html.dataset.theme = 'dark';
     html.dataset.fil = 'noche';
@@ -515,8 +498,9 @@ export const appActions = {
   },
 
   setTheme(theme: ThemeId) {
-    setAppState('theme', theme);
-    setAppState('themePref', theme);
+    const elegido: ThemeId = theme === 'light' ? 'light' : 'dark';
+    setAppState('theme', elegido);
+    setAppState('themePref', elegido);
     applyThemeToDocument();
     persistPreferences();
   },
@@ -1054,13 +1038,13 @@ export const appActions = {
     setAppState('effortBySession', sid, effort);
   },
 
-  async renameSession(sid: string, title: string) {
+  async renameSession(sid: string, title: string, silent = false) {
     const numId = Number(sid);
     if (!Number.isFinite(numId) || !title.trim()) return;
     const res = await safeIpc(() => sessions.rename(numId, title.trim()));
     if (res.ok) {
       await this.refreshSessions();
-      this.pushToast('Sesión renombrada', 'ok');
+      if (!silent) this.pushToast('Sesión renombrada', 'ok');
     } else {
       this.pushToast(res.error.message, 'error');
     }
@@ -1370,7 +1354,6 @@ export const appActions = {
       setProjectSessions(project, listRes.data);
     }
     this.openSessionInWorkbench(sid);
-    this.pushToast('Nueva sesión lista', 'ok');
     return sid;
   },
 

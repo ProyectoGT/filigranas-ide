@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './brainUiMontaje.harness.ts';
 
-// UX-34 / UX-43 / CA-05: monta Ajustes → Preferencias real (createApp + RealBackend + appActions) en
+// El archivo conserva su nombre: CA-12 lo registra como la suite de esta retirada.
+// UX-34 / UX-43 / CA-05 y #388 (un tema claro y uno oscuro): monta Ajustes → Preferencias real (createApp + RealBackend + appActions) en
 // Chromium headless con los estilos de producción. Cuatro cargas reales de la página (location.reload)
-// encadenadas por sessionStorage: migración de `codex`, cambio entre los tres temas, persistencia,
+// encadenadas por sessionStorage: migración de `codex`, cambio entre los dos temas, persistencia,
 // fallback ante un valor desconocido sin perder otras preferencias y migración de `amoled` heredado (v0).
 const HARNESS_TSX = `
 const KEY = 'filigranas.ui.v1';
@@ -65,6 +66,7 @@ const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((
     }
     await import('/src/next3/styles.css');
     await import('/src/next3/patches/after.css');
+    await import('/src/next3/pulido.css');
     const [{ render }, { appState, appActions }, { RealBackend }, { createApp }, { Ajustes }, types] = await Promise.all([
       import('solid-js/web'),
       import('/src/app/store.ts'),
@@ -85,47 +87,51 @@ const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((
     const cards = () => [...root.querySelectorAll('.themes .theme-card')] as HTMLButtonElement[];
     const card = (id: string) => root.querySelector('.theme-card[data-theme-id="' + id + '"]') as HTMLButtonElement;
     const active = () => cards().filter(c => c.classList.contains('on')).map(c => c.dataset.themeId).join();
-    await waitUntil(() => cards().length === 3, 'tres tarjetas de tema montadas');
+    await waitUntil(() => cards().length === 2, 'dos tarjetas de tema montadas');
     reportPhase('mounted', 'step ' + step + ' fil=' + html.dataset.fil);
 
     if (step === 0 || step === 1) {
-      // 1. Migración: «codex» heredado se abre como Negro intenso sin perder borradores.
-      assert(appState.theme === 'amoled', 'codex heredado → amoled (es ' + appState.theme + ')');
-      assert(html.dataset.fil === 'negro', 'data-fil negro (es ' + html.dataset.fil + ')');
-      assert(app.theme() === 'negro', 'Next ve negro (es ' + app.theme() + ')');
-      assert(active() === 'negro', 'tarjeta activa negro (es ' + active() + ')');
+      // 1. Migración: «codex» heredado se abre en Oscuro sin perder borradores.
+      assert(appState.theme === 'dark', 'codex heredado → dark (es ' + appState.theme + ')');
+      assert(html.dataset.fil === 'noche', 'data-fil noche (es ' + html.dataset.fil + ')');
+      assert(app.theme() === 'noche', 'Next ve noche (es ' + app.theme() + ')');
+      assert(active() === 'noche', 'tarjeta activa noche (es ' + active() + ')');
       assert(appState.drafts.s1 === 'borrador vivo', 'el borrador heredado se conserva');
-      assert(types.toThemeId('codex') === 'negro' && types.toThemeId('amoled') === 'negro' && types.toThemeId('light') === 'claro'
+      assert(['codex', 'amoled', 'negro'].every(x => types.toThemeId(x) === 'noche') && types.toThemeId('light') === 'claro'
         && types.toThemeId('dark') === 'noche' && types.toThemeId('turquesa') === 'claro' && types.toThemeId(null, 'noche') === 'noche', 'toThemeId mapea heredados y cae al fallback');
 
-      // 2. Tres tarjetas con nombres del contrato y ninguna otra vía de tema en Preferencias.
-      assert(cards().map(c => c.querySelector('b')!.textContent).join('|') === 'Claro|Noche|Negro intenso', 'nombres: ' + cards().map(c => c.querySelector('b')!.textContent).join('|'));
+      // 2. Dos tarjetas y ninguna otra vía de tema en Preferencias.
+      assert(cards().map(c => c.querySelector('b')!.textContent).join('|') === 'Claro|Oscuro', 'nombres: ' + cards().map(c => c.querySelector('b')!.textContent).join('|'));
       assert(!/Tema Codex/i.test(root.textContent ?? ''), 'no queda el toggle «Tema Codex» en Preferencias');
       assert(!/AMOLED/.test(root.textContent ?? ''), 'no queda la descripción AMOLED del toggle duplicado');
 
       // 3. Cambio real desde Ajustes, con DOM, núcleo, Next, Monaco y localStorage coherentes.
-      const expect: Record<string, [string, string, string]> = { claro: ['light', 'claro', 'light'], noche: ['dark', 'noche', 'dark'], negro: ['amoled', 'negro', 'dark'] };
-      for (const id of ['claro', 'noche', 'negro']) {
+      const expect: Record<string, [string, string, string]> = { claro: ['light', 'claro', 'light'], noche: ['dark', 'noche', 'dark'] };
+      const probe = document.createElement('div');
+      document.body.appendChild(probe);
+      const color = (v: string) => { probe.style.color = 'var(' + v + ')'; return getComputedStyle(probe).color; };
+      const medidas: Record<string, string> = {};
+      const bajos: string[] = [];
+      for (const id of ['noche', 'claro']) {
         card(id).click();
         const [core, fil, scheme] = expect[id];
         await waitUntil(() => appState.theme === core && html.dataset.fil === fil && app.theme() === id && active() === id, 'cambio a ' + id + ' (' + appState.theme + '/' + html.dataset.fil + '/' + active() + ')');
         assert(stored().theme === core, 'persistido ' + core + ' (es ' + stored().theme + ')');
         assert(cs(html, 'color-scheme') === scheme, id + ' color-scheme ' + scheme + ' (es ' + cs(html, 'color-scheme') + ')');
         assert(card(id).getAttribute('aria-pressed') === 'true', id + ' aria-pressed');
+        // 4. Contraste medido sobre los colores resueltos de cada tema.
+        const bg = getComputedStyle(document.body).backgroundColor;
+        for (const [k, v] of Object.entries({
+          ink_bg: ratio(color('--ink'), bg), ink2_bg: ratio(color('--ink2'), bg), ink3_bg: ratio(color('--ink3'), bg),
+          ink_raise: ratio(color('--ink'), color('--raise')), ink3_raise: ratio(color('--ink3'), color('--raise')),
+          bad_bg: ratio(color('--bad'), bg), warn_bg: ratio(color('--warn'), bg), ok_bg: ratio(color('--ok'), bg),
+        })) {
+          medidas[id + '.' + k] = v.toFixed(2);
+          if (v < (k.startsWith('ink_') ? 7 : 4.5)) bajos.push(id + '.' + k + '=' + v.toFixed(2));
+        }
       }
 
-      // 4. Contraste medido sobre colores resueltos en [data-fil=negro].
-      const probe = document.createElement('div');
-      document.body.appendChild(probe);
-      const color = (v: string) => { probe.style.color = 'var(' + v + ')'; return getComputedStyle(probe).color; };
-      const bg = getComputedStyle(document.body).backgroundColor;
-      const raise = color('--raise'), ink = color('--ink'), ink2 = color('--ink2'), ink3 = color('--ink3'), bad = color('--bad'), warn = color('--warn'), ok = color('--ok');
-      assert(bg === 'rgb(0, 0, 0)', 'fondo negro intenso neutro (es ' + bg + ')');
-      const m = {
-        ink_bg: ratio(ink, bg), ink2_bg: ratio(ink2, bg), ink3_bg: ratio(ink3, bg), ink_raise: ratio(ink, raise), ink3_raise: ratio(ink3, raise),
-        bad_bg: ratio(bad, bg), warn_bg: ratio(warn, bg), ok_bg: ratio(ok, bg),
-      };
-      for (const [k, v] of Object.entries(m)) assert(v >= (k.startsWith('ink_') ? 7 : 4.5), 'contraste ' + k + ' = ' + v.toFixed(2));
+      assert(!bajos.length, 'contraste insuficiente: ' + bajos.join(' · '));
 
       // 5. El color dinámico del proyecto (--h) no alcanza a los semánticos.
       const glyph = document.createElement('div');
@@ -141,10 +147,10 @@ const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((
       const at210 = sample();
       assert(at0[0] !== at210[0], 'el color del proyecto sí sigue a --h (' + at0[0] + ' → ' + at210[0] + ')');
       assert(at0.slice(1).join() === at210.slice(1).join(), '--bad/--warn/--ok invariantes al cambiar --h: ' + at0.slice(1) + ' vs ' + at210.slice(1));
-      assert(at0[1] === bad, 'un error dentro del proyecto usa --bad, no el hue del proyecto');
+      assert(at0[1] === at0[2], 'un error dentro del proyecto usa --bad, no el hue del proyecto');
       html.style.removeProperty('--h');
-      sessionStorage.setItem(MEASURE, JSON.stringify({ ...m, bg, ink, ink3, bad }));
-      reportPhase('negro_ok', Object.entries(m).map(([k, v]) => k + '=' + v.toFixed(2)).join(' '));
+      sessionStorage.setItem(MEASURE, JSON.stringify(medidas));
+      reportPhase('temas_ok', Object.entries(medidas).map(([k, v]) => k + '=' + v).join(' '));
 
       sessionStorage.setItem(STEP, '2');
       location.reload();
@@ -152,9 +158,8 @@ const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((
     }
 
     if (step === 2) {
-      // 6. Tras recargar, Negro intenso se restaura y la tarjeta queda marcada.
-      assert(appState.theme === 'amoled' && html.dataset.fil === 'negro' && active() === 'negro', 'restauración tras recarga: ' + appState.theme + '/' + html.dataset.fil + '/' + active());
-      assert(getComputedStyle(document.body).backgroundColor === 'rgb(0, 0, 0)', 'fondo negro tras recarga');
+      // 6. Tras recargar, Claro se restaura y la tarjeta queda marcada.
+      assert(appState.theme === 'light' && html.dataset.fil === 'claro' && active() === 'claro', 'restauración tras recarga: ' + appState.theme + '/' + html.dataset.fil + '/' + active());
       // Valor desconocido con otras preferencias que no deben perderse.
       localStorage.setItem(KEY, JSON.stringify({ ...stored(), theme: 'turquesa', calma: true, drafts: { s9: 'sigue aquí' } }));
       sessionStorage.setItem(STEP, '3');
@@ -163,7 +168,7 @@ const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((
     }
 
     if (step === 3) {
-      // 7. Fallback seguro: tema desconocido → Noche; calma y borradores intactos.
+      // 7. Fallback seguro: tema desconocido → Oscuro; calma y borradores intactos.
       assert(appState.theme === 'dark' && html.dataset.fil === 'noche' && active() === 'noche', 'fallback noche: ' + appState.theme + '/' + html.dataset.fil + '/' + active());
       assert(appState.calma === true && appState.drafts.s9 === 'sigue aquí', 'calma y borradores conservados');
       // Preferencia v0 heredada de Contraluz: «amoled».
@@ -174,8 +179,8 @@ const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((
       return;
     }
 
-    // 8. v0 «amoled» → Negro intenso.
-    assert(appState.theme === 'amoled' && html.dataset.fil === 'negro' && active() === 'negro', 'amoled v0 → negro: ' + appState.theme + '/' + html.dataset.fil + '/' + active());
+    // 8. v0 «amoled» → Oscuro.
+    assert(appState.theme === 'dark' && html.dataset.fil === 'noche' && active() === 'noche', 'amoled v0 → noche: ' + appState.theme + '/' + html.dataset.fil + '/' + active());
     reportPhase('medidas', sessionStorage.getItem(MEASURE) ?? '');
     sessionStorage.clear();
     localStorage.clear();
@@ -188,16 +193,16 @@ const ratio = (a: string, b: string) => { const [x, y] = [lum(a), lum(b)].sort((
 })();
 `;
 
-test('Tema Negro intenso montado en Chromium real: tres temas en Ajustes, persistencia, migración, contraste y semánticos invariantes',
+test('Temas Claro y Oscuro montados en Chromium real: dos tarjetas en Ajustes, persistencia, migración, contraste y semánticos invariantes',
   { skip: !hasChromium(), timeout: 90_000 }, async () => {
     const result = await runBrainMountHarness({
       entrySource: HARNESS_TSX,
-      title: 'Tema Negro Intenso Harness',
+      title: 'Temas Claro y Oscuro Harness',
       reportTimeoutMs: 40_000,
       rootHtml: '<div id="root" style="width:1280px;height:800px;position:relative"></div>',
     });
     assert.equal(result.outcome, 'PASS', formatMountDiagnostics(result));
-    const medidas = result.phases.find(p => p.phase === 'page:negro_ok')?.detail;
-    assert.ok(medidas, 'se midieron contrastes en negro');
-    console.log('contrastes [data-fil=negro]:', medidas);
+    const medidas = result.phases.find(p => p.phase === 'page:temas_ok')?.detail;
+    assert.ok(medidas, 'se midieron contrastes');
+    console.log('contrastes:', medidas);
   });

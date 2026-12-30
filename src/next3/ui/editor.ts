@@ -26,7 +26,7 @@ addEventListener('beforeunload', persistDrafts);
 addEventListener('pagehide', persistDrafts);
 
 /** Un tema de Monaco por cada tema real: Claro, Noche y Negro intenso. */
-export function setEditorTheme(t: 'claro' | 'noche' | 'negro') {
+export function setEditorTheme(t: 'claro' | 'noche') {
   setMonacoThemeName(monacoThemeFor(t));
   mod?.applyMonacoTheme();
 }

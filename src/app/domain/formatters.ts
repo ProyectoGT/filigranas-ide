@@ -63,7 +63,7 @@ export interface SettingsSearchEntry {
 }
 
 export const SETTINGS_SEARCH_INDEX: SettingsSearchEntry[] = [
-  { group: 'apariencia', title: 'Tema y material Contraluz VI', keywords: ['tema', 'claro', 'oscuro', 'grafito', 'negro', 'amoled', 'papel', 'mineral', 'glass', 'cristal'] },
+  { group: 'apariencia', title: 'Apariencia', keywords: ['tema', 'claro', 'oscuro', 'apariencia'] },
   { group: 'apariencia', title: 'Modo Calma y ritmo visual', keywords: ['calma', 'animaciones', 'movimiento', 'reduced', 'instrumental', 'organico', 'tempo', 'grano'] },
   { group: 'espacio', title: 'Focus, consola inferior y corredera', keywords: ['focus', 'consola', 'terminal', 'corredera', 'panel', 'layout', 'workspace'] },
   { group: 'motores', title: 'Motores, proveedores y cuotas', keywords: ['claude', 'codex', 'gemini', 'opencode', 'ollama', 'proveedor', 'modelo', 'cuota', 'api'] },
