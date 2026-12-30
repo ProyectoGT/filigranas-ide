@@ -566,8 +566,14 @@ mockIPC(
           createdAt: Math.floor(Date.now() / 1000),
         };
       }
-      case 'remote_server_status':
+      case 'remote_server_start':
+        mockRemoteAddr = '192.168.1.20:47821';
+        return { running: true, addr: mockRemoteAddr, connected: [] };
+      case 'remote_server_stop':
+        mockRemoteAddr = null;
         return { running: false, addr: null, connected: [] };
+      case 'remote_server_status':
+        return { running: !!mockRemoteAddr, addr: mockRemoteAddr, connected: [] };
       case 'legacy_credentials_status':
         return { affected: [], pending: [] };
       case 'coolify_instances_list':
@@ -596,8 +602,6 @@ mockIPC(
             granularPermissionsKnown: false,
           },
         };
-      case 'remote_server_start':
-      case 'remote_server_stop':
       case 'remote_project_grant':
       case 'remote_project_revoke':
       case 'remote_device_revoke':
@@ -2142,6 +2146,7 @@ async function demoTurn(text: string, session: number | null) {
 
 let mockComposer = { enabled: true, suggestions: true, ai: true, jev: false, resume: true, provider: 'auto', model: null, dailyLimit: 30 };
 let mockGlobalPaused = false;
+let mockRemoteAddr: string | null = null;
 let mockHalted = false;
 let mockPausedBeforeHalt = false;
 const mockQuotaPolicies = new Map<string, string>();

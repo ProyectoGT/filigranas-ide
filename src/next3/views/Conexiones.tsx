@@ -10,6 +10,7 @@ import {
 import { safeIpc } from '../../app/ipcTyped';
 import { appActions, appState, type TempoPref } from '../../app/store';
 import { controlActions } from '../../app/control/controlStore';
+import { EnlacesProyecto, EnlazarServicio, crearEnlaces } from './CoolifyEnlace';
 import {
   credencialesVista,
   redactarSecretos,
@@ -23,7 +24,8 @@ export const REMOTE_INVITE_TTL_MS = 5 * 60 * 1000;
 const toast = (ok: boolean, m: string, secretos?: readonly (string | null | undefined)[]) =>
   appActions.pushToast(redactarSecretos(m, secretos), ok ? 'ok' : 'error');
 
-export function RealConexiones(props?: { inviteTtlMs?: number }) {
+export function RealConexiones(props?: { inviteTtlMs?: number; onLinksChange?: () => void }) {
+  const enlaces = crearEnlaces(() => props?.onLinksChange?.());
   const [instState, setInstState] = createSignal<EstadoCarga<CoolifyInstance[]>>({ fase: 'cargando' });
   const [svc, setSvc] = createSignal<Record<string, DiscoveredCoolifyService[]>>({});
   const [dkName, setDkName] = createSignal('staging');
@@ -38,6 +40,7 @@ export function RealConexiones(props?: { inviteTtlMs?: number }) {
   const [savingDk, setSavingDk] = createSignal(false);
   const [importingCf, setImportingCf] = createSignal(false);
   const [creatingInvite, setCreatingInvite] = createSignal(false);
+  const [switchingServer, setSwitchingServer] = createSignal(false);
   const [testingIds, setTestingIds] = createSignal<Record<string, boolean>>({});
   const [discoveringIds, setDiscoveringIds] = createSignal<Record<string, boolean>>({});
   const [revokingIds, setRevokingIds] = createSignal<Record<number, boolean>>({});
@@ -164,6 +167,29 @@ export function RealConexiones(props?: { inviteTtlMs?: number }) {
     }
   };
 
+  const servidor = () => { const s = serverState(); return s.fase === 'listo' ? s.datos : null; };
+  // `lan`: en loopback ningún otro equipo podría usar la invitación.
+  const switchServer = async () => {
+    const actual = servidor();
+    if (!actual || switchingServer()) return;
+    setSwitchingServer(true);
+    try {
+      const r = await safeIpc(() => (actual.running ? remotePairing.serverStop() : remotePairing.serverStart('lan')));
+      if (!alive) return;
+      if (r.ok) {
+        // Una lectura anterior a este cambio ya no vale.
+        refreshSeq++;
+        setServerState({ fase: 'listo', datos: r.data });
+        if (!r.data.running) { inviteSeq++; hideInvite(); }
+      } else {
+        toast(false, r.error.message);
+        void refresh();
+      }
+    } finally {
+      if (alive) setSwitchingServer(false);
+    }
+  };
+
   const createInvite = async () => {
     if (creatingInvite()) return;
     const seq = ++inviteSeq;
@@ -247,12 +273,13 @@ export function RealConexiones(props?: { inviteTtlMs?: number }) {
                   <button class="btn quiet" disabled={!!discoveringIds()[i.instanceId]} onClick={() => void discoverServices(i)}>Descubrir</button>
                 </div>
                 <For each={svc()[i.instanceId] ?? []}>{x => (
-                  <div class="set-row sub"><div><b>{x.projectName} · {x.serviceName}</b><span>{x.environmentName} · {x.serviceKind}{x.branch ? ' · ' + x.branch : ''}{x.domains.length ? ' · ' + x.domains.join(', ') : ''}</span></div><span class="grow" /><em>{x.status}{x.autoDeploy ? ' · auto' : ''}</em></div>
+                  <div class="set-row sub"><div><b>{x.projectName} · {x.serviceName}</b><span>{x.environmentName} · {x.serviceKind}{x.branch ? ' · ' + x.branch : ''}{x.domains.length ? ' · ' + x.domains.join(', ') : ''}</span></div><span class="grow" /><em>{x.status}{x.autoDeploy ? ' · auto' : ''}</em><EnlazarServicio enlaces={enlaces} instancia={i} servicio={x} /></div>
                 )}</For>
               </>
             )}</For>
           </Match>
         </Switch>
+        <EnlacesProyecto enlaces={enlaces} />
         <form class="set-row form" onSubmit={saveDk}>
           <input aria-label="Nombre de la instancia" value={dkName()} onInput={e => setDkName(e.currentTarget.value)} />
           <input aria-label="URL de Coolify" placeholder="https://coolify…" value={dkUrl()} onInput={e => setDkUrl(e.currentTarget.value)} />
@@ -285,14 +312,15 @@ export function RealConexiones(props?: { inviteTtlMs?: number }) {
               <Match when={serverState().fase === 'listo'}>
                 <span>{(() => {
                   const s = (serverState() as { fase: 'listo'; datos: RemoteServerStatus }).datos;
-                  return s.running ? `Escuchando en ${s.addr ?? '—'} · ${s.connected.length} conectados` : 'Detenido';
+                  return s.running ? `Escuchando en ${s.addr ?? '—'} · ${s.connected.length} conectados` : 'Detenido · al encenderlo, los equipos de tu red privada pueden entrar con una invitación';
                 })()}</span>
               </Match>
             </Switch>
           </div>
           <span class="grow" />
           <button class="btn quiet" onClick={() => void refresh()}>{serverState().fase === 'error' ? 'Reintentar' : 'Actualizar'}</button>
-          <button class="btn solid" disabled={creatingInvite()} onClick={() => void createInvite()}>Invitar equipo</button>
+          <Show when={servidor()}>{s => <button class={'btn ' + (s().running ? 'quiet' : 'solid')} data-remote-switch={s().running ? 'on' : 'off'} disabled={switchingServer()} onClick={() => void switchServer()}>{switchingServer() ? (s().running ? 'Apagando…' : 'Encendiendo…') : s().running ? 'Apagar' : 'Encender'}</button>}</Show>
+          <button class={'btn ' + (servidor()?.running === false ? 'quiet' : 'solid')} disabled={creatingInvite() || switchingServer() || servidor()?.running === false} title={servidor()?.running === false ? 'Enciende el servidor para invitar' : undefined} onClick={() => void createInvite()}>Invitar equipo</button>
         </div>
         <Show when={invite()}>{link => (
           <div class="set-row">
