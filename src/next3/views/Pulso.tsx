@@ -11,11 +11,11 @@ import {
 } from '../data/pulso';
 import './Pulso.css';
 
-const COMPACT_LIMIT = 4;
 
 export function Pulso(p: { app: App }) {
   const a = p.app;
   const [expanded, setExpanded] = createSignal(false);
+  const [armed, setArmed] = createSignal(false);
 
   const pulso = createMemo(() => {
     const rawAttention = a.attention();
@@ -141,25 +141,16 @@ export function Pulso(p: { app: App }) {
     void a.openSession(item.sessionId, item.projectId);
   };
 
-  const visibleRequests = createMemo(() => {
-    const all = pulso().requests;
-    return expanded() ? all : all.slice(0, COMPACT_LIMIT);
-  });
-
-  const visibleActivity = createMemo(() => {
-    const all = pulso().activity;
-    const rem = Math.max(1, COMPACT_LIMIT - visibleRequests().length);
-    return expanded() ? all : all.slice(0, rem);
-  });
-
-  const hiddenCount = createMemo(() => {
-    const d = pulso();
-    return (d.requests.length - visibleRequests().length) + (d.activity.length - visibleActivity().length);
-  });
+  const total = createMemo(() => pulso().requests.length + pulso().activity.length);
 
   const statusText = createMemo(() => {
     const d = pulso();
     if (d.halted) return 'Detenido · nuevos efectos bloqueados';
+    // Lo que espera por ti va delante de lo que está en marcha.
+    if (d.pendingCount > 0) {
+      const pend = d.pendingCount === 1 ? '1 pendiente' : `${d.pendingCount} pendientes`;
+      return d.runningCount > 0 ? `${pend} · ${d.runningCount} en ejecución` : pend;
+    }
     if (d.runningCount > 0) {
       const ses = d.runningCount === 1 ? '1 en ejecución' : `${d.runningCount} en ejecución`;
       const prj = d.activeProjectCount === 1 ? '1 proyecto' : `${d.activeProjectCount} proyectos`;
@@ -172,41 +163,18 @@ export function Pulso(p: { app: App }) {
   const statusTone = createMemo(() => {
     const d = pulso();
     if (d.halted) return 'bad';
+    if (d.requests.some(r => r.tone === 'bad')) return 'bad';
+    if (d.pendingCount > 0) return 'waiting';
     if (d.runningCount > 0) return 'running';
     if (d.automationsPaused) return 'paused';
     return '';
   });
 
-  const badge = createMemo(() => {
-    const d = pulso();
-    if (d.pendingCount > 0) {
-      const hasBad = d.requests.some(r => r.tone === 'bad');
-      return {
-        tone: hasBad ? 'bad' : 'warn',
-        text: `${d.pendingCount} ${d.pendingCount === 1 ? 'pendiente' : 'pendientes'}`,
-      };
-    }
-    if (d.halted) return { tone: 'bad', text: 'Detenido' };
-    if (d.automationsPaused) return { tone: 'paused', text: 'En pausa' };
-    return null;
-  });
-
   return (
     <section class="pulso" aria-label="Pulso global" data-pulso-pending={pulso().pendingCount} data-pulso-running={pulso().runningCount}>
-      <div class="pulso-head">
-        <svg class="ico pulso-ico" width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-          <path d="M1.5 8.5h2.7l1.8-4.5 2.5 8 1.8-4.5 1.2 1h3" />
-        </svg>
-        <span class="pulso-title">Pulso</span>
-        <span class="pulso-spacer" />
-        <Show when={badge()}>{b => (
-          <span class={`pulso-badge ${b().tone}`} aria-live="polite">{b().text}</span>
-        )}</Show>
-      </div>
-
-      <Show when={visibleRequests().length > 0 || visibleActivity().length > 0}>
+      <Show when={expanded() && total() > 0}>
         <ul class="pulso-list" aria-label="Actividad y solicitudes de Pulso">
-          <For each={visibleRequests()}>{item => (
+          <For each={pulso().requests}>{item => (
             <li class="pulso-li">
               <button
                 type="button"
@@ -225,7 +193,7 @@ export function Pulso(p: { app: App }) {
             </li>
           )}</For>
 
-          <For each={visibleActivity()}>{item => (
+          <For each={pulso().activity}>{item => (
             <li class="pulso-li">
               <button
                 type="button"
@@ -247,44 +215,42 @@ export function Pulso(p: { app: App }) {
       </Show>
 
       <div class="pulso-foot" aria-live="polite">
-        <span class={`pulso-dot ${statusTone()}`} aria-hidden="true" />
-        <span class="pulso-foot-text">{statusText()}</span>
-        <Show when={hiddenCount() > 0 || expanded()}>
+        <button type="button" class="pulso-line" aria-expanded={expanded()} disabled={!total()} title={total() ? (expanded() ? 'Ocultar actividad' : 'Ver actividad') : undefined} onClick={() => setExpanded(v => !v)}>
+          <span class={`pulso-dot ${statusTone()}`} aria-hidden="true" />
+          <span class="pulso-foot-text">{statusText()}</span>
+        </button>
+        <Show when={a.real}>
           <button
             type="button"
-            class="pulso-toggle"
-            aria-expanded={expanded()}
-            onClick={() => setExpanded(v => !v)}
-          >
-            {expanded() ? 'Menos' : `+${hiddenCount()}`}
-          </button>
-        </Show>
-      </div>
-
-      <Show when={a.real}>
-        <div class="pulso-actions" role="group" aria-label="Controles globales de Pulso">
-          <button
-            type="button"
-            class={'pulso-act' + (appState.halt ? ' on-solid' : ' danger')}
-            data-pulso-halt={appState.halt ? 'on' : 'off'}
-            aria-pressed={appState.halt}
-            title={appState.halt ? 'Reanudar nuevos efectos en todos los proyectos' : 'Pausa todas las sesiones en marcha y bloquea nuevos efectos'}
-            onClick={() => appActions.toggleHalt()}
-          >
-            {appState.halt ? 'Reanudar' : 'Detener todo'}
-          </button>
-          <button
-            type="button"
-            class={'pulso-act' + (globallyPaused() ? ' on' : '')}
+            class="mini"
+            classList={{ on: globallyPaused() }}
             data-pulso-pause={globallyPaused() ? 'on' : 'off'}
             aria-pressed={globallyPaused()}
-            title={globallyPaused() ? 'Reanudar automatizaciones en todos los proyectos' : 'Pausa global de automatizaciones en todos los proyectos'}
+            aria-label={globallyPaused() ? 'Reanudar automatizaciones' : 'Pausar automatizaciones'}
+            title={globallyPaused() ? 'Reanudar automatizaciones en todos los proyectos' : 'Pausar automatizaciones en todos los proyectos'}
             onClick={() => controlActions.togglePause(appState.activeProject)}
           >
-            {globallyPaused() ? 'Reanudar auto.' : 'Pausa global'}
+            <svg class="ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={globallyPaused() ? 'M5.5 3.5v9l7-4.5z' : 'M6 4v8M10 4v8'} /></svg>
           </button>
-        </div>
-      </Show>
+          {/* Detener solo existe cuando hay algo que detener, y pide un segundo clic. */}
+          <Show when={appState.halt || pulso().runningCount > 0}>
+            <button
+              type="button"
+              class="mini pulso-stop"
+              classList={{ armed: armed(), on: appState.halt }}
+              data-pulso-halt={appState.halt ? 'on' : 'off'}
+              aria-pressed={appState.halt}
+              aria-label={appState.halt ? 'Reanudar' : armed() ? 'Confirmar: detener todas las sesiones' : 'Detener todas las sesiones'}
+              title={appState.halt ? 'Reanudar en todos los proyectos' : 'Detener todas las sesiones en marcha'}
+              onClick={() => { if (appState.halt || armed()) { setArmed(false); appActions.toggleHalt(); } else { setArmed(true); setTimeout(() => setArmed(false), 3000); } }}
+            >
+              <Show when={!appState.halt && !armed()} fallback={<span>{appState.halt ? 'Reanudar' : '¿Detener todo?'}</span>}>
+                <svg class="ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.2" /></svg>
+              </Show>
+            </button>
+          </Show>
+        </Show>
+      </div>
     </section>
   );
 }

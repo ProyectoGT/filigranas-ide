@@ -233,6 +233,9 @@ const sendReport = async (outcome: string) => {
     assert(haltBtn, 'Botón Detener todo presente en Pulso');
     assert(haltBtn.dataset.pulsoHalt === 'off', 'Detener todo inicialmente inactivo');
     haltBtn.click();
+    await waitUntil(() => haltBtn.getAttribute('aria-label')?.startsWith('Confirmar') === true, 'el primer clic pide confirmación');
+    assert(appState.halt === false, 'el primer clic no detiene nada');
+    haltBtn.click();
     await waitUntil(() => root.querySelector<HTMLButtonElement>('[data-pulso-halt]')?.dataset.pulsoHalt === 'on', 'Detener todo activado');
     assert(appState.halt === true, 'appState.halt activado');
     root.querySelector<HTMLButtonElement>('[data-pulso-halt]')!.click();

@@ -229,6 +229,10 @@ try {
     throw new Error('Timeout esperando condición: ' + predicate + '\ndiag: ' + diag + '\nerrors: ' + JSON.stringify(pageErrors));
   };
 
+  // Plegado, Pulso es una línea que ya dice lo pendiente; al pulsarla se despliega la lista completa.
+  await waitFor(`/^2 pendientes · 2 en ejecución$/.test(document.querySelector('aside.side .pulso-foot-text')?.textContent?.trim() ?? '')`);
+  assert.equal(await evalJs(`document.querySelectorAll('.pulso-item').length`), 0, 'plegado no ocupa el lateral con filas');
+  await evalJs(`document.querySelector('.pulso-line').click()`);
   await waitFor(`document.querySelector('aside.side section.pulso') && document.querySelectorAll('.pulso-item').length >= 3`);
 
   // 1. Verificar posición: Pulso está en el lateral izquierdo, inmediatamente encima de .side-foot (Ajustes).
@@ -251,7 +255,6 @@ try {
         aria: el.getAttribute('aria-label'),
       })),
       footText: pulso.querySelector('.pulso-foot-text').textContent.trim(),
-      badgeText: pulso.querySelector('.pulso-badge')?.textContent?.trim() ?? null,
     };
   })()`);
 
@@ -264,8 +267,7 @@ try {
   assert.ok(layout.items.some(i => i.kind === 'error' && i.project === '/repo/beta' && i.session === '204'), 'error de Beta visible');
   assert.ok(layout.items.some(i => i.kind === 'paused' && i.project === '/repo/beta' && i.session === '203'), 'pausa de Beta visible');
   assert.ok(layout.items.some(i => i.kind === 'running' && i.project === '/repo/beta' && i.session === '202'), 'ejecución de Beta visible');
-  assert.match(layout.footText, /2 en ejecución · 2 proyectos/);
-  assert.equal(layout.badgeText, '2 pendientes');
+  assert.equal(layout.footText, '2 pendientes · 2 en ejecución');
 
   // 3. Permiso activo en Alfa (presente en msgs/attention Y en permissionsBySession): una sola entrada,
   //    y un segundo permiso distinto de la misma sesión 101 aparece como segunda solicitud sin fusionarse.
@@ -277,7 +279,7 @@ try {
 
   const activePerm1 = await evalJs(`({
     count101: document.querySelectorAll('.pulso-item[data-pulso-kind="permission"][data-pulso-session="101"]').length,
-    badge: document.querySelector('.pulso-badge')?.textContent?.trim(),
+    badge: document.querySelector('.pulso-foot-text')?.textContent?.trim().split(' · ')[0],
   })`);
   assert.equal(activePerm1.count101, 1, 'el mismo permiso activo no se duplica entre attention y permissionsBySession');
   assert.equal(activePerm1.badge, '3 pendientes');
@@ -290,7 +292,7 @@ try {
 
   const activePerm2 = await evalJs(`({
     count101: document.querySelectorAll('.pulso-item[data-pulso-kind="permission"][data-pulso-session="101"]').length,
-    badge: document.querySelector('.pulso-badge')?.textContent?.trim(),
+    badge: document.querySelector('.pulso-foot-text')?.textContent?.trim().split(' · ')[0],
   })`);
   assert.equal(activePerm2.count101, 2, 'dos permisos distintos de la misma sesión activa se mantienen separados');
   assert.equal(activePerm2.badge, '4 pendientes');
@@ -309,7 +311,7 @@ try {
       project: el.dataset.pulsoProject,
       text: el.textContent.trim(),
       aria: el.getAttribute('aria-label'),
-      badge: document.querySelector('.pulso-badge')?.textContent?.trim(),
+      badge: document.querySelector('.pulso-foot-text')?.textContent?.trim().split(' · ')[0],
     };
   })()`);
   assert.equal(afterPerm.project, '/repo/beta');
