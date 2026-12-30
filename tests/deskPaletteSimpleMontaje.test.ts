@@ -282,6 +282,7 @@ const cases: Record<string, string> = {
     const { Desk } = await retryImport(() => import('/src/next3/views/Desk.tsx'));
     document.documentElement.classList.add('calm');
     app.setSideOpen(false); app.openTool('archivos');
+    app.setW('sessions', sessions => [...sessions, { id: '201', projectId: '/repo/beta', title: 'Error de Beta', state: 'error', agent: 'codex' } as any]);
     const stop = render(() => <Desk app={app} />, root); await wait(100);
     const nativeAdd = window.addEventListener, nativeRemove = window.removeEventListener;
     const active = new Map();
@@ -318,7 +319,7 @@ const cases: Record<string, string> = {
     const { Desk } = await retryImport(() => import('/src/next3/views/Desk.tsx'));
     app.setSideOpen(false);
     const stop = render(() => <Desk app={app} />, root);
-    assert(root.querySelector('.attn-pill').textContent.includes('Nada te espera'), 'Contador vacío veraz');
+    assert(!root.querySelector('.attn-pill'), 'Sin nada pendiente no hay aviso');
     app.setW('sessions', sessions => [...sessions, { id: '201', projectId: '/repo/beta', title: 'Error de Beta', state: 'error', agent: 'codex' } as any]);
     assert(root.querySelector('.attn-pill').textContent.includes('1 te espera'), 'Cuenta el aviso real de Beta');
     root.querySelector('.attn-pill').click();

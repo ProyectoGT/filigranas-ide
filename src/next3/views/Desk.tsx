@@ -49,10 +49,12 @@ function Bell(p: { app: App }) {
     document.addEventListener('keydown', key);
     onCleanup(() => { document.removeEventListener('pointerdown', outside); document.removeEventListener('keydown', key); });
   });
-  const n = () => a.attention().length;
+  // Lo que ya tienes delante no se anuncia: el permiso de la conversación abierta se ve en ella.
+  const lista = () => a.attention().filter(x => a.home() || x.sessionId !== a.sessionId());
+  const n = () => lista().length;
   // Agrupación por proyecto y tipo con la lógica de avisos del núcleo (notificaciones.ts).
   const ICON: Record<string, string> = { permission: 'lock', error: 'warn', decision: 'review', proposal: 'review' };
-  const groups = () => agruparAvisos(a.attention().map(x => ({ proj: a.w.projects.find(p => p.id === x.projectId)?.name ?? '', project: x.projectId, icon: ICON[x.kind], t: x.title, s: x.detail, id: x.sessionId, act: x.sessionId ? 'session' : '', x } as any)));
+  const groups = () => agruparAvisos(lista().map(x => ({ proj: a.w.projects.find(p => p.id === x.projectId)?.name ?? '', project: x.projectId, icon: ICON[x.kind], t: x.title, s: x.detail, id: x.sessionId, act: x.sessionId ? 'session' : '', x } as any)));
   return (
     <div ref={container} class="bell">
       <button ref={trigger} class="attn-pill" classList={{ quiet: !n() }} onClick={() => setOpen(!open())} aria-expanded={open()} title={etiquetaContador(n())}><span class="attn-dot" />{n() ? n() + (n() === 1 ? ' te espera' : ' te esperan') : 'Nada te espera'}</button>
@@ -66,6 +68,33 @@ function Bell(p: { app: App }) {
             </li>); }}</For></>}</For>
         </ul>
       </Show>
+    </div>
+  );
+}
+
+type Aviso = { id: string; tone: string; title: string; detail?: string; action?: { label: string; run: () => void }; close: () => void };
+
+/** Todo lo informativo se dice aquí: una sola línea, centrada al pie. Los errores mandan sobre lo demás; sin avisos, dice quién te espera. */
+function Avisos(p: { app: App }) {
+  const a = p.app;
+  const todos = (): Aviso[] => [
+    ...appState.toasts.map(x => ({ id: x.id, tone: x.kind === 'error' ? 'bad' : x.kind, title: x.message, close: () => appActions.dismissToast(x.id) })),
+    ...a.toasts.map(x => ({ id: String(x.id), tone: x.tone, title: x.title, detail: x.detail, action: x.action, close: () => a.setToasts(l => l.filter(y => y.id !== x.id)) })),
+  ];
+  const actual = () => { const l = todos(); return l.filter(x => x.tone === 'bad').at(-1) ?? l.at(-1); };
+  const espera = () => a.attention().some(x => a.home() || x.sessionId !== a.sessionId());
+  return (
+    <div class="avisos">
+      <div class="aviso-vivo" aria-live="polite">
+        <Show when={actual()?.id} keyed>{_id => { const x = actual()!; return (
+          <p class={'aviso ' + x.tone} role={x.tone === 'bad' ? 'alert' : undefined} title={[x.title, x.detail].filter(Boolean).join(' · ')}>
+            <b>{x.title}</b><Show when={x.detail}><span>{x.detail}</span></Show>
+            <Show when={x.action}><button onClick={() => { x.action!.run(); x.close(); }}>{x.action!.label}</button></Show>
+            <Show when={x.tone === 'bad'}><button aria-label="Cerrar aviso" onClick={x.close}>Cerrar</button></Show>
+          </p>
+        ); }}</Show>
+      </div>
+      <Show when={!actual() && espera()}><Bell app={a} /></Show>
     </div>
   );
 }
@@ -134,6 +163,7 @@ export function Desk(p: { app: App }) {
       if (foreignDialogOwnsKeys(e.target, document.querySelector('.desk'))) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key === 'k') { e.preventDefault(); a.setPalette(!a.palette()); }
+      else if (mod && !e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); void a.newSession(); }
       else if (mod && e.key === '.') { e.preventDefault(); a.setFocus(!a.focus()); }
       else if (mod && e.key === '\\') { e.preventDefault(); a.setSideOpen(!a.sideOpen()); }
       else if (mod && e.key === ',') { e.preventDefault(); a.openTool('ajustes'); }
@@ -154,14 +184,13 @@ export function Desk(p: { app: App }) {
       <div class="drag-strip" data-tauri-drag-region />
       <header class="top">
         <span class="lights" aria-hidden="true" />
-        <button class="ghost sm" title={'Columna  ' + combo('\\')} onClick={() => a.setSideOpen(!a.sideOpen())}><CIcon name="side" size={15} /></button>
+        <button class="ghost sm" title={(a.sideOpen() ? 'Ocultar proyectos  ' : 'Mostrar proyectos  ') + combo('\\')} aria-label={a.sideOpen() ? 'Ocultar proyectos' : 'Mostrar proyectos'} onClick={() => a.setSideOpen(!a.sideOpen())}><CIcon name="side" size={15} /></button>
         <span class="grow" data-tauri-drag-region />
         <Show when={a.real}><QuickRun app={a} /></Show>
-        <Bell app={a} />
         <button class="mini-search" aria-label="Buscar" onClick={() => a.setPalette(true)}><CIcon name="search" size={13} /><span>Buscar</span><kbd>{combo('K')}</kbd></button>
         <Show when={a.session() && (layout() === 'solo' || layout() === 'bottom')}><button class="ghost sm hilos-btn" title="Contexto e hilos" aria-label="Contexto e hilos" onClick={toggleContext}><CIcon name="thread" size={15} /></button></Show>
         <button class="ghost sm" classList={{ active: panelOpen() }} title={'Herramientas  ' + combo('J')} aria-label="Herramientas" onClick={() => a.openTool(panelOpen() ? null : lastPanel)}><CIcon name="lens" size={15} /><Show when={pending()}><i class="rail-dot" /></Show></button>
-        <button class="ghost sm" classList={{ active: a.focus() }} title={'Focus  ' + combo('.')} onClick={() => a.setFocus(!a.focus())}><Icon name="focus" size={15} /></button>
+        <button class="ghost sm" classList={{ active: a.focus() }} title={(a.focus() ? 'Salir de Focus  ' : 'Focus  ') + combo('.')} aria-label="Focus" onClick={() => a.setFocus(!a.focus())}><Icon name="focus" size={15} /></button>
       </header>
 
       <div class="zones">
@@ -190,18 +219,10 @@ export function Desk(p: { app: App }) {
               </Show>
             )}</For>
           </div>
+          <Avisos app={a} />
         </main>
       </div>
 
-      <div class="toasts" aria-live="polite">
-        <For each={a.toasts}>{x => (
-          <div class={'toast glass ' + x.tone}><span class="tdot" /><div><b>{x.title}</b><Show when={x.detail}><span>{x.detail}</span></Show></div>
-            <Show when={x.action}><button onClick={() => { x.action!.run(); a.setToasts(l => l.filter(y => y.id !== x.id)); }}>{x.action!.label}</button></Show></div>
-        )}</For>
-        <For each={appState.toasts}>{x => (
-          <div class={'toast glass ' + (x.kind === 'error' ? 'bad' : x.kind)} role={x.kind === 'error' ? 'alert' : undefined}><span class="tdot" /><div><b>{x.message}</b></div><button aria-label="Cerrar aviso" onClick={() => appActions.dismissToast(x.id)}><Icon name="close" size={12} /></button></div>
-        )}</For>
-      </div>
       <Show when={appState.platform === 'win'}><WindowControls /></Show>
       <CloseGuard lienzo={a.lienzoGuardia} />
       <Show when={a.palette()}><Palette app={a} /></Show>
