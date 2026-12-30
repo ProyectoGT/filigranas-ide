@@ -1,7 +1,7 @@
 /* Parches finales del Artifact definitivo, después de styles.css. */
 .ws-head .ghost-txt{display:none!important}.hcol-head [data-h=close]{display:none!important}.hilos-btn .ico,.hilos-btn svg{width:17px;height:17px}
-.side-search{display:none!important}.top .search-orig{display:none!important}.mini-search{display:inline-flex;align-items:center;gap:7px;height:28px;width:180px;padding:0 6px 0 10px;margin-left:8px;margin-right:2px;border-radius:7px;background:color-mix(in srgb,var(--ink) 5%,transparent);color:var(--ink3);font-size:12.5px;transition:background .15s,width .2s}.mini-search:hover{background:color-mix(in srgb,var(--ink) 8%,transparent);color:var(--ink2)}.mini-search span{flex:1;text-align:left}.mini-search kbd{font-size:10.5px;padding:0 4px;border-radius:4px;background:color-mix(in srgb,var(--ink) 6%,transparent)}
-.lbx{position:fixed;inset:0;z-index:90;display:grid;place-items:center;background:color-mix(in srgb,var(--bg) 70%,#000 30%);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);animation:fade .18s;cursor:zoom-out}.lbx figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:10px;max-width:90vw;max-height:88vh}.lbx img{max-width:90vw;max-height:80vh;border-radius:10px;box-shadow:0 24px 60px -20px #0008}.lbx .ph{width:min(560px,80vw);aspect-ratio:4/3;border-radius:12px;display:grid;place-items:center;color:var(--ink3);background:repeating-linear-gradient(135deg,var(--tint) 0 10px,var(--paper) 10px 20px);box-shadow:0 24px 60px -20px #0008}.lbx figcaption{color:var(--ink);font:13px Geist,sans-serif}.lbx figcaption em{color:var(--ink3);font-style:normal;margin-left:8px}.file.img,.chip-f.img{cursor:zoom-in}
+.side-search{display:none!important}.top .search-orig{display:none!important}.mini-search{display:inline-flex;align-items:center;gap:7px;height:28px;width:180px;padding:0 6px 0 10px;margin-left:8px;margin-right:2px;border-radius:7px;background:color-mix(in srgb,var(--ink) 5%,var(--bg));color:var(--ink3);font-size:12.5px;transition:background .15s,width .2s}.mini-search:hover{background:color-mix(in srgb,var(--ink) 8%,var(--bg));color:var(--ink2)}.mini-search span{flex:1;text-align:left}.mini-search kbd{font-size:10.5px;padding:0 4px;border-radius:4px;background:color-mix(in srgb,var(--ink) 6%,var(--bg))}
+.lbx{position:fixed;inset:0;z-index:90;display:grid;place-items:center;background:color-mix(in srgb,var(--bg) 70%,#000 30%);animation:fade .18s;cursor:zoom-out}.lbx figure{margin:0;display:flex;flex-direction:column;align-items:center;gap:10px;max-width:90vw;max-height:88vh}.lbx img{max-width:90vw;max-height:80vh;border-radius:10px;box-shadow:0 24px 60px -20px #0008}.lbx .ph{width:min(560px,80vw);aspect-ratio:4/3;border-radius:12px;display:grid;place-items:center;color:var(--ink3);background:repeating-linear-gradient(135deg,var(--tint) 0 10px,var(--paper) 10px 20px);box-shadow:0 24px 60px -20px #0008}.lbx figcaption{color:var(--ink);font:13px Geist,sans-serif}.lbx figcaption em{color:var(--ink3);font-style:normal;margin-left:8px}.file.img,.chip-f.img{cursor:zoom-in}
 /* Terminal real (xterm + PTY) dentro de los paneles del Artifact. */
 .tt-pane.real{position:relative;min-height:0}
 .tt-pane.real .tt-x,.tt-pane.real .tt-xterm{position:absolute;inset:6px 8px}
@@ -16,7 +16,7 @@
 /* Cola de mensajes mientras el agente responde (modo real). Tokens del Artifact. */
 .composer .queue { list-style: none; margin: 0 0 6px; padding: 4px; display: grid; gap: 2px; background: var(--raise); border-radius: 11px; box-shadow: var(--shadow); }
 .composer .queue li { display: grid; grid-template-columns: 18px 1fr auto auto auto auto; align-items: center; gap: 6px; padding: 4px 6px; border-radius: 7px; font-size: 13px; color: var(--ink2); }
-.composer .queue li:hover { background: color-mix(in srgb, var(--ink) 5%, transparent); }
+.composer .queue li:hover { background: color-mix(in srgb, var(--ink) 5%, var(--bg)); }
 .composer .queue .q-n { font: 500 11px/1 var(--mono, ui-monospace); color: var(--ink3); text-align: center; }
 .composer .queue .q-t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .composer .queue input.q-t { font: inherit; color: var(--ink); background: transparent; border: 0; outline: 0; }
@@ -71,7 +71,7 @@
 /* Studio real: región anotada y brief */
 .compare.annotating{cursor:crosshair;margin:0 auto;position:relative}
 .compare.annotating .studio-frame{pointer-events:none}
-.studio-region{position:absolute;z-index:3;border:1.5px solid var(--acc);background:color-mix(in srgb,var(--acc) 12%,transparent);border-radius:4px;pointer-events:none}
+.studio-region{position:absolute;z-index:3;border:1.5px solid var(--acc);background:color-mix(in srgb,var(--acc) 12%,var(--bg));border-radius:4px;pointer-events:none}
 .studio-brief{display:flex;flex-direction:column;gap:8px}
 .studio-brief textarea{min-height:72px;resize:vertical;padding:8px 10px;border-radius:8px;border:1px solid var(--line,rgba(0,0,0,.12));background:transparent;color:inherit;font:inherit}
 .flow-list.spec{overflow:auto}.spec-sum{padding:10px 14px;flex-wrap:wrap}
@@ -90,7 +90,7 @@ html:not([data-platform=mac]){--lights:0px}
 .wctl{position:fixed;top:0;right:0;z-index:95;display:flex;height:38px}
 .wctl button{width:46px;height:38px;display:grid;place-items:center;color:var(--ink2);border-radius:0;transition:background .12s}
 .wctl svg{width:10px;height:10px;fill:none;stroke:currentColor;stroke-width:1}
-.wctl button:hover{background:color-mix(in srgb,var(--ink) 9%,transparent);color:var(--ink)}
+.wctl button:hover{background:color-mix(in srgb,var(--ink) 9%,var(--bg));color:var(--ink)}
 .wctl .x:hover{background:#c42b1c;color:#fff}
 .top .lights{width:var(--lights)}
 html:not([data-platform=mac]) .side:before{left:16px}
@@ -108,9 +108,9 @@ html.term-bottom .desk .top{padding-right:calc(var(--wctl) + 10px)}
 .desk.pair{--tools:104px}.desk.pair:has(.top .attn-pill){--tools:150px}
 .desk.pair .ws-head{right:var(--tools);padding-left:max(18px,calc(var(--lights) + 6px - var(--sidew,0px)))}
 .desk.pair .mini-search{width:28px;padding:0 7px;margin:0;background:0 0}.desk.pair .mini-search>:not(.ico):not(svg){display:none}
-.desk.pair .attn-pill{font-size:0;gap:0;padding:0 9px}
+
 @media(max-width:1100px){.mini-search{width:28px;padding:0 7px;margin:0;background:0 0}.mini-search>:not(.ico):not(svg){display:none}.attn-pill{font-size:0;gap:0;padding:0 9px}.desk,.desk:has(.top .attn-pill){--tools:160px}}
-.toasts{right:14px!important}
+
 
 /* ── Herramientas ── */
 .desk.pair .sheet-head{padding-right:calc(var(--wctl) + 8px)}
@@ -153,7 +153,7 @@ html.term-bottom .desk .top{padding-right:calc(var(--wctl) + 10px)}
 .sb-menu.m-effort{width:200px;left:min(150px,20%)}.sb-menu.m-perm{left:min(200px,12%)}
 .sb-engines{margin-bottom:6px}.sb-menu .sb-engines button{flex:1 1 auto;justify-content:center;white-space:nowrap}
 .sb-list{list-style:none;margin:0;padding:0}.sb-list button{display:grid;gap:1px;width:100%;padding:7px 10px;border-radius:7px;text-align:left}
-.sb-list button:hover{background:color-mix(in srgb,var(--ink) 5%,transparent)}.sb-list button.on{background:var(--tint)}
+.sb-list button:hover{background:color-mix(in srgb,var(--ink) 5%,var(--bg))}.sb-list button.on{background:var(--tint)}
 .sb-list b{font-weight:500;font-size:13px}.sb-list span{font-size:12px;line-height:1.4;color:var(--ink3)}
 .sb-note{margin:0;padding:8px 10px;font-size:12.5px;line-height:1.45;color:var(--ink3)}.sb-note p{margin:0 0 8px}.sb-note.bad{color:var(--bad)}
 .ws .clip.on{background:var(--tint);color:var(--ink)}
@@ -166,12 +166,11 @@ html.term-bottom .desk .top{padding-right:calc(var(--wctl) + 10px)}
 .md h1,.md h2,.md h3,.md h4{margin:1.1em 0 .4em;font:600 1.05em/1.35 Geist,system-ui,sans-serif}.md h1{font-size:1.25em}.md h2{font-size:1.15em}
 .md ul,.md ol{padding-left:1.4em}.md li{margin:.2em 0}
 .md code{padding:1px 5px;border-radius:5px;background:var(--tint);font:.87em 'Geist Mono',ui-monospace,monospace;overflow-wrap:anywhere}
-.md pre{padding:12px 14px;border-radius:8px;background:color-mix(in srgb,var(--ink) 4%,transparent);overflow:auto}.md pre code{padding:0;background:0 0;overflow-wrap:normal;white-space:pre}
+.md pre{padding:12px 14px;border-radius:8px;background:color-mix(in srgb,var(--ink) 4%,var(--bg));overflow:auto}.md pre code{padding:0;background:0 0;overflow-wrap:normal;white-space:pre}
 .md a{color:var(--acc);text-decoration:underline;text-underline-offset:2px}
 .md table{display:block;overflow:auto;border-collapse:collapse}.md th,.md td{padding:5px 10px;border-bottom:1px solid var(--line);text-align:left}
 
 /* ── Tema Codex (AMOLED) ── */
-[data-fil=codex]{--bg:#000;--paper:#050505;--raise:#111;--ink:#ededed;--ink2:#a6a6a6;--ink3:#757575;--line:#222;--tint:#1a1a1a;--me:#171717;--acc:#a9c6ae;--acc2:#b4a9e0;--warn:#e2b15c;--warn-bg:#2a2317;--bad:#ef8a7c;--bad-bg:#2d1a18;--ok:#95cf9f;--ok-bg:#18261b;--glass:rgba(17,17,17,.8);--glass-edge:rgba(255,255,255,.07);--glass-shade:rgba(0,0,0,.5);--shadow:0 0 0 1px rgba(255,255,255,.06),0 18px 44px -14px #000;--light:none;--dot:rgba(255,255,255,.035);--g-sat:26%;--g-lit:70%;color-scheme:dark}
 
 /* ── Herramientas en panel estrecho: una columna en vez de aplastar el contenido ── */
 @container (max-width:760px){

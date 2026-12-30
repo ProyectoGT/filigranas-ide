@@ -100,24 +100,24 @@ test('CA-12 paridad · Equipo: Ajustes > Jev lee las mismas fuentes que la retir
   assert.match(tools, /En marcha en todos los proyectos/, 'sesiones en marcha visibles desde Ajustes');
 });
 
-// ── Tema Codex → Negro intenso (UX-34): fusionada en PR #222 ─────────────────────────────────────
+// ── Tema Codex y Negro intenso (UX-34, PR #222) → único tema oscuro (#388) ─────────────────────────────────────
 
 test('CA-12 · Tema Codex retirado: sin consumidores de la superficie vieja y con los datos conservados', () => {
   const conexiones = read('src/next3/views/Conexiones.tsx');
   assert.doesNotMatch(conexiones, /Tema Codex|amoled|data-theme/i, 'Conexiones ya no alterna amoled/dark ni ofrece el interruptor');
 
   const palette = read('src/next3/views/Palette.tsx');
-  assert.match(palette, /THEMES\.filter\(\(\[id\]\) => id !== a\.theme\(\)\)/, 'los comandos de tema salen del catálogo de tres temas');
+  assert.match(palette, /THEMES\.filter\(\(\[id\]\) => id !== a\.theme\(\)\)/, 'los comandos de tema salen del catálogo');
   assert.doesNotMatch(palette, /Tema Codex|amoled/, 'sin comando «Tema Codex (AMOLED)»');
 
   // Comportamiento puro del traductor de valores guardados (aquí siempre; en Chromium solo si lo hay).
-  assert.deepEqual(THEMES.map(([id]) => id), ['claro', 'noche', 'negro'], 'catálogo UX-34 de tres temas');
-  assert.equal(THEMES[2][1], 'Negro intenso', 'tercera tarjeta');
-  assert.equal(toThemeId('codex'), 'negro', 'guardado heredado codex → Negro intenso');
-  assert.equal(toThemeId('amoled'), 'negro', 'guardado heredado amoled → Negro intenso');
-  assert.equal(toThemeId('negro'), 'negro', 'guardado nuevo');
+  assert.deepEqual(THEMES.map(([id]) => id), ['claro', 'noche'], 'catálogo de dos temas: uno claro y uno oscuro');
+  assert.deepEqual(THEMES.map(([, n]) => n), ['Claro', 'Oscuro'], 'nombres de las tarjetas');
+  assert.equal(toThemeId('codex'), 'noche', 'guardado heredado codex → Oscuro');
+  assert.equal(toThemeId('amoled'), 'noche', 'guardado heredado amoled → Oscuro');
+  assert.equal(toThemeId('negro'), 'noche', 'Negro intenso retirado → Oscuro');
   assert.equal(toThemeId('light'), 'claro', 'light → Claro');
-  assert.equal(toThemeId('dark'), 'noche', 'dark → Noche');
+  assert.equal(toThemeId('dark'), 'noche', 'dark → Oscuro');
   assert.equal(toThemeId('turquesa'), 'claro', 'valor desconocido cae al fallback sin tocar lo guardado');
   assert.equal(toThemeId(null, 'noche'), 'noche', 'ausente cae al fallback');
 
@@ -125,12 +125,11 @@ test('CA-12 · Tema Codex retirado: sin consumidores de la superficie vieja y co
   const ui = read('src/ui/store.ts');
   assert.match(ui, /export type ThemeId = 'light' \| 'dark' \| 'amoled';/, 'el núcleo conserva amoled como tema válido');
   assert.match(ui, /VALID_THEMES = new Set<ThemeId>\(\['light', 'dark', 'amoled'\]\)/, 'VALID_THEMES no descarta el valor guardado');
-  const app = read('src/app/store.ts');
-  assert.match(app, /theme === 'codex' \|\| theme === 'negro' \? 'amoled' : null/, 'rescate codex/negro → amoled antes de migrar');
+  // Lo guardado con un tema retirado abre en Oscuro; ninguna hoja conserva el negro como tercer fondo.
   const next = read('src/next3/store.ts');
-  assert.match(next, /v === 'negro' \|\| v === 'amoled' \|\| v === 'codex' \? 'negro' : 'claro'/, 'fn3.theme heredado a Negro intenso');
-  // Compatibilidad visual declarada en UX-34: la regla [data-fil=codex] no se retira.
-  assert.match(read('src/next3/styles.css'), /\[data-fil=negro\], \[data-fil=codex\]/, 'regla de compatibilidad codex conservada');
+  assert.match(next, /toThemeId\(pref<unknown>\('theme', 'claro'\)\)/, 'fn3.theme heredado pasa por el mismo traductor');
+  for (const css of ['src/next3/styles.css', 'src/next3/patches/after.css', 'src/next3/pulido.css', 'src/app/control/control-tokens.css'])
+    assert.doesNotMatch(read(css), /data-fil=(?:negro|codex)|data-tone=/, css + ' sin regla del negro retirado');
 });
 
 // ── Ampliar → paneles libres (UX-39): fusionada en PR #223 ───────────────────────────────────────

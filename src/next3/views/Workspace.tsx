@@ -150,7 +150,16 @@ export function Workspace(p: { app: App; compact: boolean }) {
     scroller.scrollTop = saved !== undefined && saved >= 0 ? saved : scroller.scrollHeight;
     measure();
   });
-  const ro = new ResizeObserver(() => measure());
+  // Una conversación cargada mientras estaba oculta (Inicio, Ajustes) no pudo desplazarse: se coloca al mostrarse.
+  let oculto = true;
+  const ro = new ResizeObserver(() => {
+    const visibleAhora = !!scroller?.clientHeight;
+    // Pegada al final sigue pegada al final aunque el ancho cambie (abrir una herramienta, mover el divisor).
+    const alFinal = a.real && a.sessionId() ? (appState.scrollBySession[a.sessionId()!] ?? -1) < 0 : false;
+    if (visibleAhora && (oculto || alFinal)) restoreScroll();
+    oculto = !visibleAhora;
+    measure();
+  });
   const bindScroller = (el: HTMLDivElement) => { scroller = el; ro.observe(el); restoreScroll(); };
   const measure = () => {
     if (!scroller) return;
@@ -165,10 +174,12 @@ export function Workspace(p: { app: App; compact: boolean }) {
     scroller.scrollTo({ top: el.offsetTop - 60, behavior: 'smooth' });
     el.classList.remove('flash'); void el.offsetWidth; el.classList.add('flash');
   };
-  let shown = '';
+  let shown = '', previos = 0;
   createEffect(on(() => [a.sessionId(), a.messages().length, a.streams[a.sessionId()!]?.text], () => queueMicrotask(() => {
     if (!scroller) return;
-    const near = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 280;
+    // Si el historial llega después de abrir la conversación, también se empieza por el final.
+    const near = !previos || scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 280;
+    previos = a.messages().length;
     // Al volver a una conversación se recupera donde la dejaste; -1 o nada = pegada al final.
     const saved = a.real && a.sessionId() !== shown ? appState.scrollBySession[a.sessionId()!] : undefined;
     if (saved !== undefined && saved >= 0) scroller.scrollTop = saved;
@@ -212,8 +223,6 @@ export function Workspace(p: { app: App; compact: boolean }) {
             <div class="column">
               <Show when={a.session()} fallback={<div class="empty-state"><p class="serif">Ninguna conversación abierta</p><span>{a.project() ? `Escribe abajo para empezar una en ${a.project()!.name}, o elige una de la izquierda.` : 'Elige o crea un proyecto en la columna izquierda.'}</span></div>}>
                 <div class="session-head">
-                  <h1>{a.session()!.title}</h1>
-                  <p>{a.project()?.name} · {a.messages().length} mensajes<Show when={a.children(a.sessionId()!).length}> · {a.children(a.sessionId()!).length} hilos</Show></p>
                   <Show when={hilos().activeTree.length > 1}>
                     <div class="chips" data-hilos-strip="true" style={{ 'margin-top': '8px' }}>
                       <For each={hilos().activeTree}>{node => (
@@ -224,7 +233,7 @@ export function Workspace(p: { app: App; compact: boolean }) {
                           data-depth={node.depth}
                           onClick={() => openHiloSession(node.id)}
                         >
-                          {node.roleLabel}: {node.session.title}
+                          {node.session.title}
                         </button>
                       )}</For>
                       <button class="chip-soft" data-open-flow="true" onClick={() => a.openTool('flow')}>Flujo</button>
@@ -233,10 +242,12 @@ export function Workspace(p: { app: App; compact: boolean }) {
                 </div>
               </Show>
               <Show when={a.session() && !a.messages().length && !a.streams[a.sessionId()!]}>
-                <div class="empty-state"><p class="serif">Conversación en blanco</p><span>Escribe, suelta archivos o llama a un agente con @.</span></div>
+                <div class="empty-state blank"><p class="serif">¿Qué hacemos?</p><span>Escribe, suelta archivos o llama a un agente con @. El título sale solo del primer mensaje.</span></div>
               </Show>
               <For each={a.messages()}>{m => <MessageView m={m} onPermission={(x, sc) => a.respond(m.id, x, sc)} sessionScope={a.real} onBrain={brain} thread={m.thread ? a.w.sessions.find(t => t.id === m.thread!.id) : undefined} onThread={id => a.openSession(id)} />}</For>
               <Show when={a.streams[a.sessionId()!]}>{s => <MessageView m={s()} streaming onPermission={() => {}} />}</Show>
+              {/* El compositor continúa la conversación: va tras el último mensaje y solo se queda abajo cuando el texto no cabe. */}
+              <Show when={!splits.multi()}><div class="dock"><Composer app={a} compact={p.compact} bar={false} /></div></Show>
             </div>
           </div>
           <Show when={a.messages().length > 3}><Navigator messages={a.messages()} visible={visible()} onJump={jump} /></Show>
@@ -251,6 +262,7 @@ export function Workspace(p: { app: App; compact: boolean }) {
             <button class="crumb-back" data-hilo-crumb={anc.id} onClick={() => openHiloSession(anc.id)} title="Volver a la sesión superior"><CIcon name="thread" size={13} />{anc.title}</button>
             <span class="crumb-sep">›</span>
           </>}</For>
+          <Show when={!p.compact && !hilos().ancestorsOf(a.sessionId()).length}><span class="crumb-proj" data-tauri-drag-region>{a.project()?.name}</span></Show>
           <span class="crumb-cur" data-tauri-drag-region>{a.session()?.title}</span>
           <Show when={a.session()}>{s => <span class="crumb-agent"><Mark state={s().state} />{s().agent}<Show when={!p.compact}><em>{s().model}</em></Show></span>}</Show>
         </div>
@@ -307,9 +319,6 @@ export function Workspace(p: { app: App; compact: boolean }) {
         </Show>
         <Show when={ctx() && !p.compact}><Context app={a} /></Show>
       </div>
-      <Show when={!splits.multi()}>
-        <div class="dock"><Composer app={a} compact={p.compact} bar={false} /></div>
-      </Show>
     </section>
   );
 }

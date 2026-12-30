@@ -137,3 +137,61 @@ test('continuidad Next 3: streaming, permisos pendientes y remontaje de sesión 
   assert.equal(app.messages().length, 2);
   assert.equal(app.messages()[1].text, 'listo');
 });
+
+test('entrar en una herramienta desde Inicio carga el historial de la conversación activa, una sola vez', async () => {
+  const { createApp } = await import('../src/next3/store.ts');
+  const abiertas: string[] = [];
+  const app = createApp({
+    activeProject: () => 'p1',
+    async world() {
+      return {
+        projects: [{ id: 'p1', name: 'prueba', path: '/tmp/prueba' }],
+        sessions: [{ id: 's1', projectId: 'p1', title: 'sesión 1', agent: 'Claude', state: 'idle', updatedAt: 1 }],
+        agents: [], notes: [], canvas: {}, tasks: [], flows: [], runs: [], commits: [], changes: [], prs: [], releases: [], deploys: [],
+        artifacts: [], containers: [], logs: [], qa: [], diff: '', away: [], files: [], services: [],
+      };
+    },
+    async messages() { return []; },
+    subscribe() { return () => {}; },
+    async openSession(sid: string) { abiertas.push(sid); },
+  } as any);
+  await app.boot();
+  assert.equal(app.home(), true);
+  app.openTool('ajustes');
+  assert.deepEqual(abiertas, ['s1']);
+  app.openTool(null);
+  app.openTool('entrega');
+  assert.deepEqual(abiertas, ['s1'], 'ya fuera de Inicio no se vuelve a abrir');
+  app.goHome();
+  app.setProject('p1');
+  assert.equal(app.home(), false);
+  assert.deepEqual(abiertas, ['s1', 's1'], 'volver al proyecto activo también abre su historial');
+});
+
+test('Nueva sesión solo reutiliza una conversación cuyo historial se sabe vacío', async () => {
+  const { createApp } = await import('../src/next3/store.ts');
+  const antigua = { id: 's1', projectId: 'p1', title: 'Sesión nueva', agent: 'Claude', state: 'idle' as const, updatedAt: 1 };
+  const abiertas: string[] = [];
+  let creadas = 0;
+  const app = createApp({
+    activeProject: () => 'p1',
+    async world() {
+      return {
+        projects: [{ id: 'p1', name: 'prueba', path: '/tmp/prueba' }],
+        sessions: [antigua], agents: [], notes: [], canvas: {},
+      };
+    },
+    subscribe() { return () => {}; },
+    async createSession() {
+      creadas++;
+      app.setW('sessions', list => [...list, { ...antigua, id: 's2' }]);
+      return 's2';
+    },
+    async openSession(sid: string) { abiertas.push(sid); },
+  } as any);
+  await app.boot();
+  await app.newSession();
+  await app.newSession();
+  assert.equal(creadas, 1);
+  assert.deepEqual(abiertas, ['s2', 's2']);
+});

@@ -108,10 +108,8 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
 
     const pickRootButton = () =>
       [...root.querySelectorAll('.hv-blank button')].find(b => b.textContent?.includes('Usar carpeta de proyectos')) as HTMLButtonElement | undefined;
-    const projectStat = () => {
-      const stat = [...root.querySelectorAll('.hv-stat')].find(el => el.querySelector('.hv-k')?.textContent?.trim() === 'Proyectos');
-      return stat?.querySelector('.hv-v')?.textContent?.trim() ?? '';
-    };
+    // El recuento vive en la línea de resumen de Inicio.
+    const projectStat = () => root.querySelector('.hv-lede')?.textContent?.match(/(\\d+) proyectos?/)?.[1] ?? '';
     const filterOptions = () =>
       [...root.querySelectorAll('select[aria-label="Filtrar proyecto"] option')].map(o => o.textContent?.trim() ?? '');
     const sidebarProjectNames = () =>

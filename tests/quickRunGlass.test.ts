@@ -56,57 +56,19 @@ function extractRule(css: string, selector: string): string {
   return css.slice(start, end + 1);
 }
 
-test('el CSS compilado de .glass conserva backdrop-filter estándar en los objetivos de vite.config.ts', async () => {
-  const winTarget = await loadViteBuildTarget('windows');
-  const winCss = await compileStylesCss(winTarget);
-  const winGlass = extractRule(winCss, '.glass');
-  assert.match(
-    winGlass,
-    /(?:^|[{;])backdrop-filter:blur\(22px\)\s*saturate\(1\.6\)/,
-    `target Windows (${JSON.stringify(winTarget)}) perdió backdrop-filter estándar en .glass: ${winGlass}`,
-  );
+// Criterio vigente (#388, #311): paneles opacos. Lo que hay detrás no se transparenta ni se desenfoca.
+for (const selector of ['.glass', '.dropdown']) {
+  test(`el CSS compilado de ${selector} es opaco en los objetivos de vite.config.ts`, async () => {
+    for (const platform of ['windows', 'macos'] as const) {
+      const target = await loadViteBuildTarget(platform);
+      const rule = extractRule(await compileStylesCss(target), selector);
+      assert.doesNotMatch(rule, /backdrop-filter:(?!none)/, `target ${platform} (${JSON.stringify(target)}) desenfoca el fondo en ${selector}: ${rule}`);
+      assert.match(rule, /background(?:-color)?:/, `target ${platform}: ${selector} declara fondo propio: ${rule}`);
+    }
+  });
+}
 
-  const macTarget = await loadViteBuildTarget('macos');
-  const macCss = await compileStylesCss(macTarget);
-  const macGlass = extractRule(macCss, '.glass');
-  assert.match(
-    macGlass,
-    /(?:^|[{;])-webkit-backdrop-filter:blur\(22px\)\s*saturate\(1\.6\)/,
-    `target macOS (${JSON.stringify(macTarget)}) perdió -webkit-backdrop-filter en .glass: ${macGlass}`,
-  );
-  assert.match(
-    macGlass,
-    /(?:^|[{;])backdrop-filter:blur\(22px\)\s*saturate\(1\.6\)/,
-    `target macOS (${JSON.stringify(macTarget)}) perdió backdrop-filter estándar en .glass: ${macGlass}`,
-  );
-});
-
-test('el CSS compilado de .dropdown conserva backdrop-filter estándar en los objetivos de vite.config.ts', async () => {
-  const winTarget = await loadViteBuildTarget('windows');
-  const winCss = await compileStylesCss(winTarget);
-  const winDropdown = extractRule(winCss, '.dropdown');
-  assert.match(
-    winDropdown,
-    /(?:^|[{;])backdrop-filter:blur\(20px\)\s*saturate\(1\.5\)/,
-    `target Windows (${JSON.stringify(winTarget)}) perdió backdrop-filter estándar en .dropdown: ${winDropdown}`,
-  );
-
-  const macTarget = await loadViteBuildTarget('macos');
-  const macCss = await compileStylesCss(macTarget);
-  const macDropdown = extractRule(macCss, '.dropdown');
-  assert.match(
-    macDropdown,
-    /(?:^|[{;])-webkit-backdrop-filter:blur\(20px\)\s*saturate\(1\.5\)/,
-    `target macOS (${JSON.stringify(macTarget)}) perdió -webkit-backdrop-filter en .dropdown: ${macDropdown}`,
-  );
-  assert.match(
-    macDropdown,
-    /(?:^|[{;])backdrop-filter:blur\(20px\)\s*saturate\(1\.5\)/,
-    `target macOS (${JSON.stringify(macTarget)}) perdió backdrop-filter estándar en .dropdown: ${macDropdown}`,
-  );
-});
-
-test('Quick Run aplica backdrop-filter efectivo en Chromium con el CSS compilado para Windows', {
+test('Quick Run pinta un panel opaco en Chromium con el CSS compilado para Windows', {
   skip: !hasChromium(),
   timeout: 60_000,
 }, async () => {
@@ -121,6 +83,21 @@ let cb = 0;
     ? [{ id: 'dev', name: 'dev', command: 'npm run dev', port: 4719, state: 'running', pid: 4242, exitCode: null, logs: null, run: 'r1', portOpen: true }]
     : [],
 };
+// Claro y oscuro: fondo sin canal alfa, sin desenfoque y sin opacidad en el propio panel.
+function opacidad(el: HTMLElement): string[] {
+  const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+  const malos: string[] = [];
+  for (const [theme, fil] of [['light', 'claro'], ['dark', 'noche']]) {
+    document.documentElement.dataset.theme = theme;
+    for (const x of [document.documentElement, document.body]) x.dataset.fil = fil;
+    const cs = getComputedStyle(el);
+    c.clearRect(0, 0, 1, 1); c.fillStyle = 'rgba(0,0,0,0)'; c.fillStyle = cs.backgroundColor; c.fillRect(0, 0, 1, 1);
+    const alfa = c.getImageData(0, 0, 1, 1).data[3];
+    if (alfa !== 255) malos.push(fil + ': fondo ' + cs.backgroundColor);
+    if (cs.backdropFilter && cs.backdropFilter !== 'none') malos.push(fil + ': backdrop ' + cs.backdropFilter);
+  }
+  return malos;
+}
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 async function until(fn: () => boolean, m: string, t = 15000) {
   const t0 = Date.now();
@@ -141,12 +118,12 @@ async function until(fn: () => boolean, m: string, t = 15000) {
     await appActions.selectProject('/tmp/quick-run');
     const root = document.getElementById('root')!;
     render(() => <header class="top"><QuickRun /></header>, root);
-    await until(() => !!root.querySelector('.qr-more'), 'Quick Run montado');
-    (root.querySelector('.qr-more') as HTMLButtonElement).click();
+    await until(() => !!root.querySelector('.qr-run'), 'Quick Run montado');
+    root.querySelector('.qr-run')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     await until(() => !!root.querySelector('.qr-pop'), 'panel abierto');
     const pop = root.querySelector('.qr-pop') as HTMLElement;
-    const bf = getComputedStyle(pop).backdropFilter;
-    await (window as any).__quickRunReport(bf && bf !== 'none' ? 'PASS ' + bf : 'FAIL backdropFilter=' + bf);
+    const malos = opacidad(pop);
+    await (window as any).__quickRunReport(malos.length ? 'FAIL ' + malos.join(' · ') : 'PASS');
   } catch (e: any) {
     await (window as any).__quickRunReport('FAIL ' + (e?.stack || e));
   }
@@ -161,16 +138,31 @@ async function until(fn: () => boolean, m: string, t = 15000) {
     start: '/glass.html',
     timeoutMs: 45_000,
   });
-  assert.ok(report.startsWith('PASS blur(22px)'), report);
+  assert.ok(report === 'PASS', report);
 });
 
-test('Sidebar .dropdown aplica backdrop-filter efectivo en Chromium con el CSS compilado para Windows', {
+test('Sidebar .dropdown pinta un panel opaco en Chromium con el CSS compilado para Windows', {
   skip: !hasChromium(),
   timeout: 60_000,
 }, async () => {
   const winTarget = await loadViteBuildTarget('windows');
   const winCss = await compileStylesCss(winTarget);
   const entry = `
+// Claro y oscuro: fondo sin canal alfa, sin desenfoque y sin opacidad en el propio panel.
+function opacidad(el: HTMLElement): string[] {
+  const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+  const malos: string[] = [];
+  for (const [theme, fil] of [['light', 'claro'], ['dark', 'noche']]) {
+    document.documentElement.dataset.theme = theme;
+    for (const x of [document.documentElement, document.body]) x.dataset.fil = fil;
+    const cs = getComputedStyle(el);
+    c.clearRect(0, 0, 1, 1); c.fillStyle = 'rgba(0,0,0,0)'; c.fillStyle = cs.backgroundColor; c.fillRect(0, 0, 1, 1);
+    const alfa = c.getImageData(0, 0, 1, 1).data[3];
+    if (alfa !== 255) malos.push(fil + ': fondo ' + cs.backgroundColor);
+    if (cs.backdropFilter && cs.backdropFilter !== 'none') malos.push(fil + ': backdrop ' + cs.backdropFilter);
+  }
+  return malos;
+}
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 async function until(fn: () => boolean, m: string, t = 15000) {
   const t0 = Date.now();
@@ -203,6 +195,7 @@ async function until(fn: () => boolean, m: string, t = 15000) {
       home: () => false,
       goHome: () => {},
       projectId: () => 'fil',
+      project: () => app.w.projects[0],
       setProject: () => {},
       sessionId: () => 's1',
       openSession: () => {},
@@ -221,8 +214,8 @@ async function until(fn: () => boolean, m: string, t = 15000) {
     (root.querySelector('button[aria-label="Nuevo o importar proyecto"]') as HTMLButtonElement).click();
     await until(() => !!root.querySelector('.dropdown'), 'menú .dropdown abierto');
     const dd = root.querySelector('.dropdown') as HTMLElement;
-    const bf = getComputedStyle(dd).backdropFilter;
-    await (window as any).__quickRunReport(bf && bf !== 'none' ? 'PASS ' + bf : 'FAIL backdropFilter=' + bf);
+    const malos = opacidad(dd);
+    await (window as any).__quickRunReport(malos.length ? 'FAIL ' + malos.join(' · ') : 'PASS');
   } catch (e: any) {
     await (window as any).__quickRunReport('FAIL ' + (e?.stack || e));
   }
@@ -237,5 +230,5 @@ async function until(fn: () => boolean, m: string, t = 15000) {
     start: '/dropdown.html',
     timeoutMs: 45_000,
   });
-  assert.ok(report.startsWith('PASS blur(20px)'), report);
+  assert.ok(report === 'PASS', report);
 });

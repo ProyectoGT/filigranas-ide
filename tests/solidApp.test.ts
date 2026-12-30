@@ -14,7 +14,7 @@ test('formateadores de dominio y búsqueda de ajustes por sinónimos', () => {
   assert.equal(fmtTokens(1500), '1.5k');
   assert.equal(fmtTokens(2_400_000), '2.4M');
   assert.equal(hace(Date.now() - 5000), 'hace un momento');
-  assert.ok(SETTINGS_SEARCH_INDEX.some((s) => s.keywords.includes('amoled')));
+  assert.ok(SETTINGS_SEARCH_INDEX.some((s) => s.keywords.includes('oscuro')));
   assert.ok(SETTINGS_SEARCH_INDEX.some((s) => s.keywords.includes('observe_only')));
 });
 

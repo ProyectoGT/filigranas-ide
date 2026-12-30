@@ -11,6 +11,7 @@ import { restaurarSesion } from '../data/triage';
 import { engineLabel } from '../data/sessionConfig';
 import { clonarProyecto, elegirRaizProyectos } from '../data/projects';
 import { Pulso } from './Pulso';
+import { combo } from '../ui/WindowChrome';
 
 /** `autofocus` no actúa en nodos insertados después de cargar la página. */
 const focusIn = (el: HTMLInputElement) => queueMicrotask(() => el.focus());
@@ -90,12 +91,7 @@ export function Sidebar(p: { app: App }) {
     a.toast({ tone: 'ok', title: 'Proyecto registrado', detail: name });
     setOpenP(o => ({ ...o, [id]: true }));
   }
-  function addSession(pid: string, title: string) {
-    if (a.real) { void a.api.createSession!(pid, title); return; }
-    const id = 's' + Date.now().toString(36);
-    a.setW('sessions', l => [...l, { id, projectId: pid, title, agent: 'Pep', model: 'claude-sonnet-5-5', state: 'idle', updatedAt: Date.now() }]);
-    a.openSession(id);
-  }
+  const [renaming, setRenaming] = createSignal<string | null>(null);
 
   const Row = (r: { s: Session; depth: number; last?: boolean }) => {
     const kids = () => a.children(r.s.id);
@@ -106,13 +102,18 @@ export function Sidebar(p: { app: App }) {
           <Show when={kids().length} fallback={<span class="twisty" />}>
             <button class="twisty" aria-label={open() ? 'Plegar hilos' : 'Desplegar hilos'} aria-expanded={open()} onClick={() => setOpenS(o => ({ ...o, [r.s.id]: !open() }))}><CIcon name="caret" size={12} class={open() ? 'rot' : ''} /></button>
           </Show>
-          <button class="srow-main" onClick={() => a.openSession(r.s.id)}>
+          <Show when={renaming() !== r.s.id} fallback={
+            <form class="inline-new srow-edit" onSubmit={e => { e.preventDefault(); void a.renameSession(r.s.id, (e.currentTarget.elements.namedItem('rn') as HTMLInputElement).value); setRenaming(null); }}>
+              <input name="rn" id={'side-rn-' + r.s.id} aria-label="Nombre de la sesión" value={r.s.title} ref={el => queueMicrotask(() => { el.focus(); el.select(); })} onBlur={() => setRenaming(null)} onKeyDown={e => { if (e.key === 'Escape') { e.stopPropagation(); setRenaming(null); } }} />
+            </form>}>
+          <button class="srow-main" title={r.s.title + ' · doble clic para renombrar'} onClick={() => a.openSession(r.s.id)} onDblClick={() => setRenaming(r.s.id)}>
             <Mark state={open() || !kids().length ? r.s.state : treeState(r.s)} />
             <span class="stitle" title={r.s.pending ?? undefined}>{r.s.title}</span>
             <Show when={r.s.unread} fallback={<span class="smeta">{r.depth ? engineLabel(r.s.agent) : r.s.state === 'idle' ? ago(r.s.updatedAt) : ''}</span>}>
               <span class="unread">{r.s.unread}</span>
             </Show>
           </button>
+          </Show>
         </div>
         <Show when={open()}>
           <For each={kids()}>{(k, i) => <Row s={k} depth={r.depth + 1} last={i() === kids().length - 1} />}</For>
@@ -125,8 +126,8 @@ export function Sidebar(p: { app: App }) {
     <aside class="side" style={{ width: a.sideW() + 'px' }} aria-label="Proyectos y sesiones">
       <div class="side-top" data-tauri-drag-region />
       <label class="side-search"><CIcon name="search" size={14} /><input id="side-q" placeholder="Buscar" value={q()} onInput={e => setQ(e.currentTarget.value)} /><kbd>⌘K</kbd></label>
-      <button class="nav-item" classList={{ on: a.home() }} onClick={() => a.goHome()}><CIcon name="home" size={15} /><span>Inicio</span>
-        <Show when={a.attention().length}><span class="count warn">{a.attention().length}</span></Show></button>
+      <button class="nav-item nav-new" disabled={!a.projectId()} title={a.project() ? 'Nueva sesión en ' + a.project()!.name : 'Elige un proyecto'} onClick={() => void a.newSession()}><CIcon name="plus" size={15} /><span>Nueva sesión</span><kbd>{combo('T')}</kbd></button>
+      <button class="nav-item" classList={{ on: a.home() }} onClick={() => a.goHome()}><CIcon name="home" size={15} /><span>Inicio</span></button>
 
       <div class="side-scroll">
         <Show when={matches()} fallback={<>
@@ -168,10 +169,10 @@ export function Sidebar(p: { app: App }) {
                     <Show when={!open() && live(pr.id)}><span class="smeta">{live(pr.id)} en marcha</span></Show>
                     <Show when={!open() && alert(pr.id)}><span class="mark mark-waiting" /></Show>
                   </button>
-                  <button class="mini hover-only" aria-label={'Nueva sesión en ' + pr.name} onClick={() => { setOpenP(o => ({ ...o, [pr.id]: true })); setNewIn(pr.id); }}><CIcon name="plus" size={13} /></button>
+                  <button class="mini hover-only" aria-label={'Nueva sesión en ' + pr.name} title={'Nueva sesión en ' + pr.name} onClick={() => { setOpenP(o => ({ ...o, [pr.id]: true })); void a.newSession(pr.id); }}><CIcon name="plus" size={13} /></button>
                   <button
                     type="button"
-                    class="mini"
+                    class="mini hover-only"
                     title="Archivar proyecto (no borra archivos del disco)"
                     aria-label={'Archivar proyecto ' + pr.name}
                     data-archive-project={pr.id}
@@ -186,11 +187,6 @@ export function Sidebar(p: { app: App }) {
                   </button>
                 </div>
                 <Show when={open()}>
-                  <Show when={newIn() === pr.id}>
-                    <form class="inline-new sub" onSubmit={e => { e.preventDefault(); const v = (e.currentTarget.elements.namedItem('ns') as HTMLInputElement).value.trim(); if (v) addSession(pr.id, v); setNewIn(null); }}>
-                      <input name="ns" id={'side-ns-' + pr.id} placeholder="Nombre de la sesión" ref={focusIn} onBlur={() => setNewIn(null)} />
-                    </form>
-                  </Show>
                   <For each={roots(pr.id)} fallback={<p class="side-empty">{a.real && pr.id !== a.projectId() ? 'Abre el proyecto para ver sus sesiones' : 'Sin sesiones'}</p>}>{s => <Row s={s} depth={0} />}</For>
                   <Show when={archived(pr.id).length}>
                     <div class="srow"><span class="twisty" /><button class="srow-main" aria-expanded={!!showArch()[pr.id]} onClick={() => setShowArch(o => ({ ...o, [pr.id]: !o[pr.id] }))}>
@@ -268,7 +264,7 @@ export function Sidebar(p: { app: App }) {
 
       <div class="side-foot">
         <button class="nav-item" classList={{ on: a.tool() === 'ajustes' && !a.home() }} onClick={() => a.openTool('ajustes')}><CIcon name="ajustes" size={15} /><span>Ajustes</span></button>
-        <button class="mini" title={'Tema: ' + themeLabel(a.theme()) + ' → ' + themeLabel(nextTheme(a.theme()))} aria-label={'Cambiar tema a ' + themeLabel(nextTheme(a.theme()))} onClick={() => a.setTheme(nextTheme(a.theme()))}><span class="theme-dot" /></button>
+        <button class="mini" title={'Cambiar a tema ' + themeLabel(nextTheme(a.theme())).toLowerCase()} aria-label={'Cambiar a tema ' + themeLabel(nextTheme(a.theme())).toLowerCase()} onClick={() => a.setTheme(nextTheme(a.theme()))}><span class="theme-dot" /></button>
       </div>
       <div class="side-grip" onPointerDown={e => {
         const x0 = e.clientX, w0 = a.sideW(); (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);

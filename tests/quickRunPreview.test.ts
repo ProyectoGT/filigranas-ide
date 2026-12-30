@@ -110,7 +110,7 @@ const report = (body: string) => (window as any).__quickRunReport(body);
     render(() => <><div class="top"><QuickRun app={app} /></div><Show when={browserMontado()}><div style="width:900px;height:500px"><Browser app={app} /></div></Show></>, root);
     const estado = () => (root.querySelector('.qr') as HTMLElement)?.dataset.estado;
     const abrir = async () => {
-      if (!root.querySelector('.qr-pop')) (root.querySelector('.qr-more') as HTMLButtonElement).click();
+      if (!root.querySelector('.qr-pop')) root.querySelector('.qr-run')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
       await until(() => !!root.querySelector('.qr-pop li'), 'detalle con servicios');
     };
     const clickPreview = async (id: string) => {

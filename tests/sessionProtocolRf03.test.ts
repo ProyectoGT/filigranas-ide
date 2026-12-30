@@ -110,7 +110,7 @@ test('Subagente: se filtran deltas, assistant y result internos; control_request
 test('Permisos: los IDs de Claude Code y ACP conservan su identidad exacta', () => {
   const id = '3f2c1a9e-0b7d-4e1c-9a55-12ab34cd56ef';
   const claude = normalizeSessionMsg({ type: 'control_request', request_id: id, request: { subtype: 'can_use_tool', tool_name: 'Edit', input: { file_path: 'a' } } });
-  assert.deepEqual(claude, { kind: 'permission', perm: { requestId: id, toolName: 'Edit', summary: JSON.stringify({ file_path: 'a' }, null, 2) } });
+  assert.deepEqual(claude, { kind: 'permission', perm: { requestId: id, toolName: 'Edit', summary: 'a' } });
   // ACP: el backend publica `"<sesión>:<id rpc>"`; ni se recorta ni se reinterpreta.
   const acp = normalizeSessionMsg({ type: 'permission', requestId: '7:0', toolCall: { title: 'Run ls', kind: 'execute', rawInput: { command: 'ls' } } });
   assert.equal(acp.kind === 'permission' && acp.perm.requestId, '7:0');
@@ -250,4 +250,15 @@ test('streamJournal: thinking se conserva para el remontaje pero los permisos no
   const copia = streamJournal.attach(1);
   copia.pop();
   assert.equal(streamJournal.size(1), 1, 'attach devuelve una copia');
+});
+
+test('resumen del permiso: legible si solo hay comando o ruta, y completo en cuanto hay algo más', () => {
+  const pedir = (input: unknown) => (normalizeSessionMsg(({ type: 'control_request', request_id: 'r', request: { subtype: 'can_use_tool', tool_name: 'Bash', input } })) as any).perm.summary;
+  assert.equal(pedir({ command: 'pnpm test' }), 'pnpm test');
+  assert.equal(pedir({ command: '' }), JSON.stringify({ command: '' }, null, 2));
+  assert.equal(pedir({ file_path: ' ' }), JSON.stringify({ file_path: ' ' }, null, 2));
+  const conMas = { command: 'pnpm test', cwd: '/etc', dangerouslyDisableSandbox: true };
+  assert.equal(pedir(conMas), JSON.stringify(conMas, null, 2), 'nada de lo que se autoriza queda oculto');
+  const ambos = { command: 'cat', file_path: '/a' };
+  assert.equal(pedir(ambos), JSON.stringify(ambos, null, 2));
 });

@@ -386,7 +386,7 @@
 }
 
 .ci-check-row.selected {
-  background: color-mix(in srgb, var(--ink, #1c1b19) 5%, transparent);
+  background: color-mix(in srgb, var(--ink, #1c1b19) 5%, var(--bg));
 }
 
 .ci-check-main {

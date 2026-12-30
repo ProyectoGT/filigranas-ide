@@ -133,7 +133,9 @@ const actions = (p?: string) => calls.filter(c => c.cmd === 'service_action' && 
     const qr = () => root.querySelector('.qr') as HTMLElement;
     const estado = () => qr()?.dataset.estado;
     const run = () => root.querySelector('.qr-run') as HTMLButtonElement;
-    const more = () => root.querySelector('.qr-more') as HTMLButtonElement;
+    // Botón único: el detalle se abre con clic derecho (o desde la paleta) y el foco vuelve a él.
+    const more = () => root.querySelector('.qr-run') as HTMLButtonElement;
+    const detalle = () => more().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     const pop = () => root.querySelector('.qr-pop');
     const btn = (scope: ParentNode, text: string) => [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
     const row = (id: string) => root.querySelector('li[data-servicio="' + id + '"]') as HTMLElement | null;
@@ -150,10 +152,10 @@ const actions = (p?: string) => calls.filter(c => c.cmd === 'service_action' && 
     ok(actions('A')[0].id === 'a-web' && actions('A')[0].action === 'start', 'solo arranca a-web, no la API preexistente');
     ctl.hold!.resolve(); ctl.hold = null;
     await until(() => estado() === 'enMarcha', 'efecto confirmado por estado real: en marcha');
-    ok(run().getAttribute('aria-label')!.includes('detener el servicio iniciado'), 'la acción principal pasa a detener lo propio');
+    ok(run().getAttribute('aria-label')! === 'Detener el proyecto', 'la acción principal pasa a detener lo propio');
 
     // 2. Detalle: nombre, comando, puerto configurado sin afirmarlo, registro y origen.
-    more().click();
+    detalle();
     await until(() => !!pop(), 'detalle abierto');
     ok(row('a-web')!.textContent!.includes('iniciado aquí') && row('a-api')!.textContent!.includes('ya activo'), 'origen de cada servicio visible');
     ok(row('a-web')!.textContent!.includes('pnpm dev:a-web') && row('a-web')!.textContent!.includes('Puerto 5173 configurado · no comprobado'), 'comando y puerto configurado sin declararlo listo');
@@ -168,7 +170,7 @@ const actions = (p?: string) => calls.filter(c => c.cmd === 'service_action' && 
 
     // 4. A -> B -> A con una orden en vuelo: la respuesta tardía no toca la nueva visita ni otro proyecto.
     ctl.holdNext = true;
-    more().click(); await until(() => !!pop(), 'detalle A');
+    detalle(); await until(() => !!pop(), 'detalle A');
     btn(pop()!, 'Reiniciar iniciados')!.click();
     await until(() => actions('A').length === 2 && !!ctl.hold, 'reinicio de A en vuelo');
     ok(actions('A')[1].id === 'a-web' && actions('A')[1].action === 'restart', 'reiniciar en lote solo toca lo propio');
@@ -221,22 +223,40 @@ const actions = (p?: string) => calls.filter(c => c.cmd === 'service_action' && 
     await until(() => inputs[1].value === 'pnpm dev' && inputs[2].value === '5173', 'propuesta copiada al formulario');
     ok(!calls.some(c => c.cmd === 'service_save') && actions().length === n, 'usar la propuesta no guarda ni ejecuta');
     const type = (el: HTMLInputElement, v: string) => { el.value = v; el.dispatchEvent(new InputEvent('input', { bubbles: true })); };
+    // Vaciar el formulario no vuelve a escribir la propuesta por su cuenta.
+    for (const el of inputs) type(el, '');
+    await wait(40);
+    ok(inputs[1].value === '' && inputs[0].value === '', 'vaciar los campos se respeta');
     type(inputs[0], 'web'); type(inputs[1], 'pnpm dev'); type(inputs[2], '99999');
-    btn(root, 'Guardar servicio')!.click();
+    btn(root, 'Guardar y arrancar')!.click();
     await until(() => !!root.querySelector('.qr-form [role=alert]'), 'puerto inválido rechazado');
-    ok(!calls.some(c => c.cmd === 'service_save'), 'no se guarda con puerto inválido');
+    ok(!calls.some(c => c.cmd === 'service_save') && actions().length === n, 'con puerto inválido no se guarda ni ejecuta');
     type(inputs[2], '5173');
-    btn(root, 'Guardar servicio')!.click();
-    await until(() => estado() === 'parado' && !!row('nuevo'), 'servicio guardado y listado parado');
+    const listGate = defer<void>();
+    ctl.holdList = { project: 'C', gate: listGate, all: true };
+    const guardar = btn(root, 'Guardar y arrancar')!;
+    try {
+      guardar.click();
+      guardar.click();
+      await until(() => actions('C').some(c => c.id === 'nuevo' && c.action === 'start'), 'arranca el ID guardado antes de releer la lista');
+      ok(estado() === 'ocupado' && run().disabled, 'la operación conserva el bloqueo hasta reconciliar el arranque');
+      ok(calls.filter(c => c.cmd === 'service_save').length === 1, 'el doble clic no crea otro servicio');
+    } finally {
+      ctl.holdList = null;
+      listGate.resolve();
+    }
+    await until(() => estado() === 'enMarcha', 'servicio guardado y arrancado');
     const save = calls.find(c => c.cmd === 'service_save')!;
     ok(save.project === 'C' && save.form.command === 'pnpm dev' && save.form.port === 5173 && save.form.id === null, 'alta con los datos escritos en C');
-    ok(actions().length === n, 'guardar no ejecuta el servicio');
+    ok(actions().length === n + 1 && actions('C').at(-1)!.id === 'nuevo' && actions('C').at(-1)!.action === 'start', '«Guardar y arrancar» arranca una vez, y solo lo guardado');
+    ok(!pop(), 'tras arrancar no queda el detalle abierto');
 
     // 9b. Las paradas en lote envían la ejecución propia esperada.
     ok(actions('B').filter(c => c.action === 'stop').every(c => !!c.expectedRun), 'stop en lote con expectedRun');
     ok(actions('A').filter(c => c.action === 'restart').every(c => !!c.expectedRun), 'restart en lote con expectedRun');
 
     // 9. Lectura fallida: estado desconocido, distinto de parado.
+    detalle(); await until(() => !!pop(), 'detalle de C');
     ctl.failList = true;
     (root.querySelector('.qr-pop [aria-label="Actualizar estado"]') as HTMLButtonElement).click();
     await until(() => estado() === 'desconocido', 'estado desconocido si no se puede leer');
@@ -293,7 +313,7 @@ const actions = (p?: string) => calls.filter(c => c.cmd === 'service_action' && 
     const inputs2 = root.querySelectorAll('.qr-form input') as NodeListOf<HTMLInputElement>;
     type(inputs2[0], 'api-c'); type(inputs2[1], 'pnpm dev:c'); type(inputs2[2], '5180');
     ctl.holdSave = defer<void>();
-    btn(root, 'Guardar servicio')!.click();
+    btn(root, 'Guardar y arrancar')!.click();
     await until(() => estado() === 'ocupado', 'guardado de C en vuelo');
     await appActions.selectProject('B');
     await until(() => appState.activeProject === 'B' && estado() === 'parado', 'visita intermedia a B');
@@ -335,7 +355,7 @@ const HARNESS_REPRO = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {')
     const estado = () => (root.querySelector('.qr') as HTMLElement)?.dataset.estado;
     const run = () => root.querySelector('.qr-run') as HTMLButtonElement;
     const pop = () => root.querySelector('.qr-pop');
-    const abrir = async () => { if (!pop()) (root.querySelector('.qr-more') as HTMLButtonElement).click(); await until(() => !!pop(), 'detalle'); };
+    const abrir = async () => { if (!pop()) run().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })); await until(() => !!pop(), 'detalle'); };
     const actualizar = async () => { await abrir(); (root.querySelector('.qr-pop [aria-label="Actualizar estado"]') as HTMLButtonElement).click(); await wait(80); };
     const btn = (scope: ParentNode, text: string) => [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text) as HTMLButtonElement | undefined;
     const row = (id: string) => root.querySelector('li[data-servicio="' + id + '"]') as HTMLElement | null;
@@ -445,7 +465,9 @@ const HARNESS_ESCAPE = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {'
     render(() => <QuickRun />, root);
     const estado = () => (root.querySelector('.qr') as HTMLElement)?.dataset.estado;
     const run = () => root.querySelector('.qr-run') as HTMLButtonElement;
-    const more = () => root.querySelector('.qr-more') as HTMLButtonElement;
+    // Botón único: el detalle se abre con clic derecho (o desde la paleta) y el foco vuelve a él.
+    const more = () => root.querySelector('.qr-run') as HTMLButtonElement;
+    const detalle = () => more().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     const pop = () => root.querySelector('.qr-pop') as HTMLElement | null;
     const esc = (target: EventTarget, extra: KeyboardEventInit = {}) => {
       const ev = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...extra });
@@ -465,7 +487,7 @@ const HARNESS_ESCAPE = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {'
       const accionesAntes = actions('A').length;
 
       // Abrir detalle y pulsar Escape con el foco dentro del panel.
-      more().click();
+      detalle();
       await until(() => !!pop(), 'detalle abierto');
       const refreshBtn = pop()!.querySelector('[aria-label="Actualizar estado"]') as HTMLButtonElement;
       refreshBtn.focus();
@@ -481,7 +503,7 @@ const HARNESS_ESCAPE = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {'
 
       // Abrir detalle y pulsar Escape con el foco en el propio botón que lo abre.
       more().focus();
-      more().click();
+      detalle();
       await until(() => !!pop(), 'detalle reabierto');
       windowEsc = 0;
       esc(more());
@@ -491,7 +513,7 @@ const HARNESS_ESCAPE = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {'
       // Campos editables: cerrar con Escape conserva lo escrito y no intercepta IME.
       await appActions.selectProject('C');
       await until(() => estado() === 'vacio', 'C vacío');
-      more().click();
+      detalle();
       await until(() => !!root.querySelector('.qr-form'), 'formulario visible en C');
       const inputs = root.querySelectorAll('.qr-form input') as NodeListOf<HTMLInputElement>;
       const type = (el: HTMLInputElement, v: string) => { el.value = v; el.dispatchEvent(new InputEvent('input', { bubbles: true })); };
@@ -505,7 +527,7 @@ const HARNESS_ESCAPE = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {'
       esc(inputs[1]);
       await wait(30);
       ok(!pop() && document.activeElement === more(), 'Escape desde un campo editable cierra y devuelve el foco');
-      more().click();
+      detalle();
       await until(() => !!root.querySelector('.qr-form'), 'formulario reabierto');
       const inputs2 = root.querySelectorAll('.qr-form input') as NodeListOf<HTMLInputElement>;
       ok(inputs2[0].value === 'web-dev' && inputs2[1].value === 'pnpm dev' && inputs2[2].value === '5173', 'lo escrito en el formulario se conserva al reabrir');
@@ -516,7 +538,7 @@ const HARNESS_ESCAPE = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {'
     await escenario('clicFueraNoCierra', async () => {
       await appActions.selectProject('A');
       await until(() => estado() === 'enMarcha' || estado() === 'parado', 'A listo');
-      if (!pop()) more().click();
+      if (!pop()) detalle();
       await until(() => !!pop(), 'detalle abierto para clic fuera');
       outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, cancelable: true }));
       outside.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
@@ -539,7 +561,7 @@ const HARNESS_ESCAPE = HARNESS_TSX.slice(0, HARNESS_TSX.indexOf('(async () => {'
       ok(!evClosed.defaultPrevented && windowEsc === 1, 'con panel cerrado Escape no se intercepta');
 
       // Abrir detalle para los casos con foco en otros contextos.
-      more().click();
+      detalle();
       await until(() => !!pop(), 'detalle abierto');
 
       // 2. Terminal (.xterm)
@@ -677,7 +699,8 @@ const run = async () => {
     doc.querySelector('header.top [aria-label="Herramientas"]').click();
     await until(() => !!doc.querySelector('.desk.pair') && !!doc.querySelector('.sheet.shown'), 'herramienta abierta en Desk', 15000);
 
-    const more = () => doc.querySelector('.qr-more');
+    const more = () => doc.querySelector('.qr-run');
+    const detalle = () => more().dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     const pop = () => doc.querySelector('.qr-pop');
     const editor = () => doc.querySelector('section.ws .composer .flowtext .ce') || doc.querySelector('section.ws .composer .flowtext textarea');
     const leerTexto = () => {
@@ -704,8 +727,8 @@ const run = async () => {
       return ev;
     };
 
-    // 1. Abrir Quick Run, escribir en el compositor y pulsar Escape: cierra solo Quick Run, devuelve foco a .qr-more, conserva texto y la herramienta sigue abierta.
-    more().click();
+    // 1. Abrir Quick Run, escribir en el compositor y pulsar Escape: cierra solo Quick Run, devuelve foco a .qr-run, conserva texto y la herramienta sigue abierta.
+    detalle();
     await until(() => !!pop(), 'detalle abierto', 5000);
     escribir('borrador en compositor');
     await wait(60);
@@ -715,12 +738,12 @@ const run = async () => {
     esc(target1);
     await wait(60);
     ok(!pop(), 'Escape desde el compositor cierra el detalle de Quick Run');
-    ok(doc.activeElement === more(), 'Escape desde el compositor devuelve el foco a .qr-more');
+    ok(doc.activeElement === more(), 'Escape desde el compositor devuelve el foco a .qr-run');
     ok(!!doc.querySelector('.desk.pair') && !!doc.querySelector('.sheet.shown'), 'la herramienta abierta detrás sigue abierta');
     ok(leerTexto().includes('borrador en compositor'), 'el texto del compositor no se pierde');
 
     // 2. Composición IME en el compositor: Escape no cierra Quick Run.
-    more().click();
+    detalle();
     await until(() => !!pop(), 'detalle reabierto para IME', 5000);
     const target2 = editor();
     target2.focus();

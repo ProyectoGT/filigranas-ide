@@ -157,7 +157,8 @@ export function Flow(p: { app: App }) {
     const ro = new ResizeObserver(() => setW(box.clientWidth));
     ro.observe(box);
     onCleanup(() => ro.disconnect());
-    setTimeout(() => box?.scrollTo({ left: x(nowMin()) - box.clientWidth * .7 }), 60);
+    // Ajustado cabe entero: desplazarlo solo escondería los nombres de los carriles.
+    setTimeout(() => { if (scale() !== 'fit') box?.scrollTo({ left: x(nowMin()) - box.clientWidth * .7 }); }, 60);
   });
   const nowScroll = () => box?.scrollTo({ left: x(nowMin()) - box.clientWidth / 2, behavior: 'smooth' });
 
@@ -283,10 +284,10 @@ export function Flow(p: { app: App }) {
           </span>
         </div>
         <div class="fh-counts">
-          <span class="warn">◆ <b>{count(['blocked', 'waiting'])}</b> te esperan</span>
-          <span><Mark state="running" /> <b>{count(['running'])}</b> en marcha</span>
-          <span class="bad"><b>{count(['error'])}</b> con error</span>
-          <span><b>{count(['done'])}</b> cerradas</span>
+          <Show when={count(['blocked', 'waiting'])}><span class="warn"><b>{count(['blocked', 'waiting'])}</b> te {count(['blocked', 'waiting']) === 1 ? 'espera' : 'esperan'}</span></Show>
+          <span><b>{count(['running'])}</b> en marcha</span>
+          <Show when={count(['error'])}><span class="bad"><b>{count(['error'])}</b> con error</span></Show>
+          <span><b>{count(['done'])}</b> {count(['done']) === 1 ? 'cerrada' : 'cerradas'}</span>
         </div>
         <div class="seg-mini">
           <button
@@ -446,7 +447,7 @@ export function Flow(p: { app: App }) {
                         }}</For>
                         <For each={hierarchyLayout().nodes}>{item => (
                           <g
-                            class={'task s-' + item.node.session.state}
+                            class={'task hilo s-' + item.node.session.state}
                             classList={{ sel: a.sessionId() === item.node.id || (focus()?.kind === 'session' && focus()?.id === item.node.id) }}
                             data-hilo-graph-node="session"
                             data-session-id={item.node.id}
@@ -558,7 +559,7 @@ export function Flow(p: { app: App }) {
                           </g>
                         )}</For>
                         {/* Larry · Git */}
-                        <text class="sec-l" x="14" y={gitY() - 20}>LARRY · GIT</text>
+                        <text class="sec-l" x="14" y={gitY() - 20}>Larry</text>
                         <Show when={a.real} fallback={<>
                           <For each={[['main', 'b8c2e01 → a41c9e2', 0], ['sesion/permisos', 'PR #147 · borrador', 1], ['CI', '4 comprobaciones', 2]] as const}>{([n, s, i]) => <>
                             <text class="lane-l" x="14" y={gitY() + i * 34 + 4}>{n}</text><text class="lane-s" x="14" y={gitY() + i * 34 + 15}>{s}</text>

@@ -78,6 +78,10 @@ import { contarCambios } from './larryResumen';
 import { unirCambiosPorRuta } from './larryCambios';
 import { seleccionIndice, type AccionIndice } from './larryRevision';
 
+/** Nombre automático del núcleo («sesión 3»): no lo eligió nadie, así que no se enseña como título. */
+export const SIN_TITULO = 'Sesión nueva';
+const tituloSesion = (s: CoreSession) => s.title || (/^sesi[oó]n \d+$/i.test(s.name ?? '') ? SIN_TITULO : s.name) || SIN_TITULO;
+
 function buildWorld(): World {
   const ap = appState.activeProject ?? '';
   const now = Date.now();
@@ -98,7 +102,7 @@ function buildWorld(): World {
     return {
       group: tri.grupo, pending: tri.pendiente, archived: tri.archivada,
       paused: Boolean(s.paused),
-      id: sid, projectId: ap, title: s.title || s.name || `Sesión #${s.id}`,
+      id: sid, projectId: ap, title: tituloSesion(s),
       agent: s.engine, model: appState.modelBySession?.[sid] ?? s.engine, state: state(sid, s),
       updatedAt: lastActive.get(sid) ?? now, parentId: s.parentSession && ids.has(String(s.parentSession)) ? String(s.parentSession) : undefined,
       context: [s.branch, s.task].filter(Boolean) as string[],
@@ -650,12 +654,18 @@ export class RealBackend implements FiligranasBackend {
     const s = appState.sessions[sid];
     if (!s) throw new Error(`La sesión ${sid} ya no existe.`);
     appActions.openSessionInWorkbench(sid);
+    // El historial ACP puede haber llegado antes de que Next se suscribiera.
+    if (appState.turnsBySession[sid]) {
+      this.emit({ type: 'messages', sessionId: sid, messages: buildMessages(sid), streaming: !!appState.streamingBySession[sid] });
+    }
   }
   async createSession(project: string, title: string) {
     if (project !== appState.activeProject) await this.selectProject(project);
     const made = await createConfigured();
     if (made && title) await appActions.renameSession(made.sid, title);
+    return made?.sid ?? null;
   }
+  async renameSession(sid: string, title: string) { await appActions.renameSession(sid, title, true); }
   createThread(parentId: string, engine: string) { return appActions.createSubsession(parentId, engine); }
   async createProject(name: string) { await appActions.createProject(name); }
   externalAttention() {
@@ -670,6 +680,6 @@ export class RealBackend implements FiligranasBackend {
     });
     return [...h4, ...perms];
   }
-  setTheme(t: ThemeId) { appActions.setTheme(t === 'claro' ? 'light' : t === 'negro' ? 'amoled' : 'dark'); }
+  setTheme(t: ThemeId) { appActions.setTheme(t === 'claro' ? 'light' : 'dark'); }
   subscribe(fn: (e: LiveEvent) => void) { this.subs.add(fn); return () => { this.subs.delete(fn); }; }
 }

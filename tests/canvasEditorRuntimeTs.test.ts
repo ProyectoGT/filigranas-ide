@@ -225,13 +225,12 @@ test('D10b terminalHost: aparcar sobre una clave cuyo terminal previo falla al c
   assert.equal(terminalHost.parkedCount, 0);
 });
 
-// ---- D11 · Tema de Monaco: Negro intenso compartía tema con Noche ----
-test('D11 tema: los tres temas reales (Claro, Noche, Negro intenso) tienen tema de Monaco propio', () => {
+// ---- D11 · Tema de Monaco: Claro y Oscuro, cada uno con el suyo ----
+test('D11 tema: los dos temas reales (Claro y Oscuro) tienen tema de Monaco propio', () => {
   assert.equal(themeState.monacoThemeFor('claro'), 'contraluz-light');
   assert.equal(themeState.monacoThemeFor('noche'), 'contraluz-dark');
-  assert.equal(themeState.monacoThemeFor('negro'), 'contraluz-negro');
-  ed.setEditorTheme('negro');
-  assert.equal(themeState.monacoThemeName(), 'contraluz-negro');
+  ed.setEditorTheme('noche');
+  assert.equal(themeState.monacoThemeName(), 'contraluz-dark');
   ed.setEditorTheme('claro');
   assert.equal(themeState.monacoThemeName(), 'contraluz-light');
 });

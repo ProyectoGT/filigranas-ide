@@ -201,8 +201,7 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
     controlState = storeMod.controlState;
     APPROVAL_TTL_MS = logicMod.APPROVAL_TTL_MS;
     reportPhase('modules_loaded');
-    document.documentElement.dataset.theme = 'amoled';
-    document.documentElement.dataset.tone = 'negro';
+    document.documentElement.dataset.theme = 'dark';
     const root = document.getElementById('root')!;
     render(() => <ControlSurface />, root);
 
@@ -395,26 +394,24 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
     assertOk(ipc.cancelCalls.includes('rev-late-A'), 'revisión tardía de A cancelada en el núcleo');
     reportPhase('case4_races_ok');
 
-    // === 5. Tokens de Negro intenso con data-theme="amoled" data-tone="negro" ===
+    // === 5. Tokens del drawer legibles en los dos temas, Oscuro y Claro ===
     const drawer = testid('control-surface')!;
-    const bgNegro = getComputedStyle(drawer).backgroundColor;
-    assertOk(bgNegro === 'rgb(13, 13, 15)', 'fondo negro intenso real: ' + bgNegro);
-    const t1 = colorOf('--t1', drawer);
-    const t3 = colorOf('--t3', drawer);
-    assertOk(contrast(t1, bgNegro) >= 7, 'contraste t1 AAA: ' + contrast(t1, bgNegro).toFixed(2));
-    assertOk(contrast(t3, bgNegro) >= 4.5, 'contraste t3 AA: ' + contrast(t3, bgNegro).toFixed(2));
-    const ok = colorOf('--sig-ok', drawer);
-    const bad = colorOf('--sig-bad', drawer);
-    const dec = colorOf('--sig-dec', drawer);
-    assertOk(new Set([ok, bad, dec]).size === 3, 'semántica ok/bad/dec independiente');
-    assertOk(contrast(ok, bgNegro) >= 3 && contrast(bad, bgNegro) >= 3, 'señales legibles sobre negro');
-    delete document.documentElement.dataset.tone;
-    const bgAmoledSinTono = getComputedStyle(drawer).backgroundColor;
-    assertOk(bgAmoledSinTono !== bgNegro, 'el tono negro es el que aplica el negro intenso');
+    const medido: string[] = [];
+    const fondos = new Set<string>();
+    for (const tema of ['dark', 'light']) {
+      document.documentElement.dataset.theme = tema;
+      const bg = getComputedStyle(drawer).backgroundColor;
+      fondos.add(bg);
+      const [t1, t3, ok, bad, dec] = ['--t1', '--t3', '--sig-ok', '--sig-bad', '--sig-dec'].map(v => colorOf(v, drawer));
+      assertOk(contrast(t1, bg) >= 7, tema + ': contraste t1 AAA: ' + contrast(t1, bg).toFixed(2));
+      assertOk(contrast(t3, bg) >= 4.5, tema + ': contraste t3 AA: ' + contrast(t3, bg).toFixed(2));
+      assertOk(new Set([ok, bad, dec]).size === 3, tema + ': semántica ok/bad/dec independiente');
+      assertOk(contrast(ok, bg) >= 3 && contrast(bad, bg) >= 3, tema + ': señales legibles');
+      medido.push(tema + ' ' + bg + ' t1=' + contrast(t1, bg).toFixed(2));
+    }
+    assertOk(fondos.size === 2, 'cada tema tiene su fondo: ' + [...fondos].join(' / '));
     document.documentElement.dataset.theme = 'dark';
-    document.documentElement.dataset.tone = 'negro';
-    assertOk(getComputedStyle(drawer).backgroundColor === bgNegro, 'dark+negro mantiene el mismo negro');
-    reportPhase('case5_tokens_ok', bgNegro + ' t1=' + contrast(t1, bgNegro).toFixed(2));
+    reportPhase('case5_tokens_ok', medido.join(' · '));
 
     await sendReport('PASS');
   } catch (err: any) {

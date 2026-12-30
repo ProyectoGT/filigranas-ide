@@ -44,7 +44,7 @@
   margin: 0 0 .75em;
   border-radius: 9px;
   border: 1px solid var(--line, #e4e0d7);
-  background: color-mix(in srgb, var(--ink, #1c1b19) 4%, transparent);
+  background: color-mix(in srgb, var(--ink, #1c1b19) 4%, var(--bg));
   overflow: hidden;
 }
 

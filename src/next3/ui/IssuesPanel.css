@@ -16,8 +16,8 @@
 .iss-seg { display: inline-flex; gap: 2px; padding: 2px; border-radius: 9px; background: var(--tint); }
 .iss-seg button { height: 24px; padding: 0 10px; border-radius: 7px; font-size: 12px; color: var(--ink2); transition: background var(--q, 140ms), color var(--q, 140ms); }
 .iss-seg button:hover { color: var(--ink); }
-.iss-seg button.on { background: var(--raise); color: var(--ink); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, transparent); }
-.iss-busca { flex: 1; min-width: 150px; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: color-mix(in srgb, var(--ink) 5%, transparent); font-size: 12.5px; }
+.iss-seg button.on { background: var(--raise); color: var(--ink); box-shadow: 0 1px 2px color-mix(in srgb, var(--ink) 14%, var(--bg)); }
+.iss-busca { flex: 1; min-width: 150px; height: 28px; padding: 0 10px; border: 0; border-radius: 8px; background: color-mix(in srgb, var(--ink) 5%, var(--bg)); font-size: 12.5px; }
 .iss-busca::placeholder { color: var(--ink3); }
 
 /* Cuerpo: lista a la izquierda, detalle a la derecha */
@@ -35,7 +35,7 @@
 .iss-error span { display: block; font-size: 12px; overflow-wrap: anywhere; }
 .iss-error .quiet { color: inherit; opacity: .85; }
 .iss-reintentar { margin-top: 8px; height: 26px; padding: 0 10px; border-radius: 7px; font-size: 12px; font-weight: 500; border: 1px solid currentColor; transition: background var(--q, 140ms); }
-.iss-reintentar:hover { background: color-mix(in srgb, currentColor 10%, transparent); }
+.iss-reintentar:hover { background: color-mix(in srgb, currentColor 10%, var(--bg)); }
 .iss-vacio { margin: 0; padding: 14px 6px; color: var(--ink2); }
 .iss-vacio .quiet { display: block; margin-top: 2px; font-size: 12px; }
 .iss-vacio-busca { list-style: none; padding: 10px 6px; color: var(--ink3); font-size: 12.5px; }
@@ -43,9 +43,9 @@
 
 /* Filas del listado */
 .iss-lista { flex: 1; margin: 0; padding: 2px; list-style: none; display: grid; gap: 6px; align-content: start; }
-.iss-row { display: block; width: 100%; text-align: left; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 3%, transparent); transition: background var(--q, 140ms); }
-.iss-row:hover { background: color-mix(in srgb, var(--ink) 6%, transparent); }
-.iss-row.sel { background: var(--tint); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 40%, transparent); }
+.iss-row { display: block; width: 100%; text-align: left; padding: 8px 10px; border-radius: 10px; background: color-mix(in srgb, var(--ink) 3%, var(--bg)); transition: background var(--q, 140ms); }
+.iss-row:hover { background: color-mix(in srgb, var(--ink) 6%, var(--bg)); }
+.iss-row.sel { background: var(--tint); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--acc) 40%, var(--bg)); }
 .iss-l1 { display: flex; align-items: center; gap: 7px; min-width: 0; }
 .iss-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--ink3); }
 .iss-dot[data-estado=abierta] { background: var(--ok); }
@@ -67,14 +67,14 @@
 .iss-det-titulo { min-width: 0; font-weight: 500; font-size: 14.5px; overflow: hidden; text-overflow: ellipsis; }
 .iss-state { flex: none; font-size: 11px; font-weight: 600; padding: 1px 8px; border-radius: 99px; }
 .iss-state[data-estado=abierta] { background: var(--ok-bg); color: var(--ok); }
-.iss-state[data-estado=completada] { background: color-mix(in srgb, var(--acc2) 14%, transparent); color: var(--acc2); }
+.iss-state[data-estado=completada] { background: color-mix(in srgb, var(--acc2) 14%, var(--bg)); color: var(--acc2); }
 .iss-state[data-estado=cerrada], .iss-state[data-estado=no-planificada] { background: var(--tint); color: var(--ink2); }
 .iss-state[data-estado=desconocida] { background: var(--warn-bg); color: var(--warn); }
 .iss-det-close { margin-left: auto; }
 .iss-meta-grid { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 3px 12px; font-size: 12px; }
 .iss-meta-grid dt { color: var(--ink3); }
 .iss-meta-grid dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.iss-texto { flex: 1; min-height: 80px; margin: 0; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 4%, transparent); font: 12px/1.55 'Geist Mono', ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; }
+.iss-texto { flex: 1; min-height: 80px; margin: 0; padding: 10px 12px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 4%, var(--bg)); font: 12px/1.55 'Geist Mono', ui-monospace, Menlo, monospace; white-space: pre-wrap; overflow-wrap: anywhere; overflow: auto; }
 .iss-acciones { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .iss-link { display: inline-flex; align-items: center; gap: 4px; color: var(--acc); font-size: 12.5px; }
 .iss-link:hover { text-decoration: underline; }
