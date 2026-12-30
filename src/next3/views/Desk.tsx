@@ -72,15 +72,15 @@ function Bell(p: { app: App }) {
   );
 }
 
-type Aviso = { id: string; tone: string; title: string; detail?: string; action?: { label: string; run: () => void }; close: () => void };
+type Aviso = { id: string; at: number; tone: string; title: string; detail?: string; action?: { label: string; run: () => void }; close: () => void };
 
 /** Todo lo informativo se dice aquí: una sola línea, centrada al pie. Los errores mandan sobre lo demás; sin avisos, dice quién te espera. */
 function Avisos(p: { app: App }) {
   const a = p.app;
   const todos = (): Aviso[] => [
-    ...appState.toasts.map(x => ({ id: x.id, tone: x.kind === 'error' ? 'bad' : x.kind, title: x.message, close: () => appActions.dismissToast(x.id) })),
-    ...a.toasts.map(x => ({ id: String(x.id), tone: x.tone, title: x.title, detail: x.detail, action: x.action, close: () => a.setToasts(l => l.filter(y => y.id !== x.id)) })),
-  ];
+    ...appState.toasts.map(x => ({ id: x.id, at: x.at, tone: x.kind === 'error' ? 'bad' : x.kind, title: x.message, close: () => appActions.dismissToast(x.id) })),
+    ...a.toasts.map(x => ({ id: String(x.id), at: x.at, tone: x.tone, title: x.title, detail: x.detail, action: x.action, close: () => a.setToasts(l => l.filter(y => y.id !== x.id)) })),
+  ].sort((a, b) => a.at - b.at);
   const actual = () => { const l = todos(); return l.filter(x => x.tone === 'bad').at(-1) ?? l.at(-1); };
   const espera = () => a.attention().some(x => a.home() || x.sessionId !== a.sessionId());
   return (

@@ -57,4 +57,4 @@ export interface Flow { id: string; projectId: string; name: string; version: st
 export interface RunStep { node: string; state: Busy | 'blocked' | 'skipped'; startedAt?: number; ms?: number; output?: string }
 export interface Run { id: string; flowId: string; n: number; state: Busy; startedAt: number; steps: RunStep[] }
 
-export interface Toast { id: string; tone: 'info' | 'ok' | 'warn' | 'bad'; title: string; detail?: string; action?: { label: string; run: () => void } }
+export interface Toast { id: string; at: number; tone: 'info' | 'ok' | 'warn' | 'bad'; title: string; detail?: string; action?: { label: string; run: () => void } }

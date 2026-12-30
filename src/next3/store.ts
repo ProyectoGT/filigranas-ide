@@ -124,9 +124,9 @@ export function createApp(api: FiligranasBackend) {
         setLienzoLeido(Object.keys(world.canvas ?? {}).find(lienzo.leido) ?? '');
       });
     }
-    function toast(t: Omit<Toast, 'id'>, ms = 5200) {
+    function toast(t: Omit<Toast, 'id' | 'at'>, ms = 5200) {
       const id = crypto.randomUUID();
-      setToasts(toasts.length, { ...t, id });
+      setToasts(toasts.length, { ...t, id, at: performance.now() });
       setTimeout(() => setToasts(l => l.filter(x => x.id !== id)), ms);
     }
     async function load(sid: string) { if (sid && !msgs[sid]) setMsgs(sid, await api.messages(sid)); }

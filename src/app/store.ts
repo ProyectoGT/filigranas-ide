@@ -133,6 +133,7 @@ export interface ToastNotice {
   id: string;
   message: string;
   kind: 'info' | 'ok' | 'warn' | 'error';
+  at: number;
 }
 
 export interface OpenEditorFile {
@@ -485,7 +486,8 @@ export const appActions = {
       return;
     }
     const id = `t-${++toastSeq}`;
-    setAppState('toasts', (prev) => [...prev.slice(-3), { id, message, kind }]);
+    const at = performance.now();
+    setAppState('toasts', (prev) => [...prev.slice(-3), { id, message, kind, at }]);
     if (typeof setTimeout !== 'undefined') {
       setTimeout(() => {
         setAppState('toasts', (prev) => prev.filter((t) => t.id !== id));
