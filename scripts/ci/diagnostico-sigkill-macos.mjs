@@ -28,9 +28,17 @@ const NAMESPACES_PERMITIDOS = new Set(['SIGNAL', 'CODESIGNING', 'JETSAM', 'GUARD
 const SENALES_PERMITIDAS = new Set(['SIGKILL', 'SIGTERM', 'SIGABRT', 'SIGSEGV', 'SIGBUS', 'SIGILL', 'SIGTRAP', 'SIGSYS', 'SIGPIPE', 'SIGINT', 'SIGHUP', 'EXC_BAD_ACCESS', 'EXC_CRASH', 'EXC_GUARD', 'EXC_RESOURCE', 'EXC_CORPSE_NOTIFY']);
 const TIPOS_PERMITIDOS = new Set(['JetsamEvent']);
 
+const RECHAZOS_FIRMA = ['AppleMobileFileIntegrityError', 'GK process assessment failed'];
+const RUIDO_ESTADO = ['ignoring jetsam update', 'rbsstatecaptureset'];
+const RUIDO_CICLO = ['codesigninghelper', 'automatictermination'];
+const RE_TERMINACION = /\b(?:sigkill|kill(?:ed|ing)?|terminat(?:ion|ed)|exited)\b/i;
+const RE_FALLO_EXPLICITO = /\b(?:sigkill|killed|exited|terminated|termination (?:reported|reason)|invalid|denied|rejected|failed|cs_kill|AppleMobileFileIntegrityError)\b/i;
+// log show filtra por el mensaje de launchd antes de añadir el descriptor del servicio en compact.
+const RE_SIGKILL_INDEXACION = /^(?:\[(?:[^/\]\r\n]+\/){2}com\.apple\.mdworker(?:\.[\w.-]+)? +\[\d+\]:\] )?exited due to SIGKILL \| sent by mds\[\d+\], ran for [0-9][\da-z.]*$/i;
+
 const ETIQUETAS = [
-  ['SIGKILL', /\bsigkill\b/i], ['CODESIGNING', /code\s*sign|cs_kill|invalid\s*page|codesigning/i],
-  ['AMFI', /\bamfi\b|\bamfid\b/i], ['JETSAM', /\bjetsam\b|\bmemorystatus\b/i],
+  ['SIGKILL', /\bsigkill\b/i], ['CODESIGNING', /code\s*sign|cs_kill|invalid\s*page|AppleMobileFileIntegrityError|GK process assessment failed/i],
+  ['AMFI', /\bamfid?\b|AppleMobileFileIntegrityError/i], ['JETSAM', /\bjetsam\b|\bmemorystatus\b/i],
   ['RUNNINGBOARD', /\brunningboardd?\b/i], ['TERMINATION', /\bterminat(?:ion|ed)\b/i],
   ['EXITED', /\bexited\b/i], ['KILLED', /\bkill(?:ed|ing)?\b/i],
   ['CHROME', /chrome|chromium/i], ['PRIVATE', /<private>/i],
@@ -52,26 +60,44 @@ function contieneAlguno(campo, terminos) {
   return `(${terminos.map((termino) => `${campo} CONTAINS[c] "${termino}"`).join(' OR ')})`;
 }
 
+// El PID de RunningBoard va al final del descriptor. El número dentro de <...> es el UID.
+const PATRONES_PID = [
+  /\b(?:pid|proc|process)[=:\s]+#\b/,
+  /\[pid\/#(?=[/\]])/,
+  /\[(?:app|osservice|anon|daemon|xpcservice)<[^\[\]\r\n]*>:#\]/,
+  /\[(?:app|osservice|anon|daemon|xpcservice)<[^\[\]\r\n]*>\(#\)\]/,
+  /\b[\w.-]+\[#\]/,
+  /(?:^|\s)\[#\](?!:\])/,
+];
+const RE_PID_LOG = new RegExp(PATRONES_PID.map((re) => re.source.replace('#', '([1-9]\\d{0,9})')).join('|'), 'gi');
+
+function mensajeCoincide(re) {
+  return `eventMessage MATCHES[c] ${JSON.stringify(re)}`;
+}
+
 export function predicadoLog(pidsInformes = []) {
   const chrome = ['Chrome', 'Chromium'];
   const procesos = `process IN {${[...EMISORES_SISTEMA].map((p) => `"${p}"`).join(', ')}}`;
   const procesoChrome = contieneAlguno('process', chrome);
-  const fallosSistema = contieneAlguno('eventMessage', ['code sign', 'codesigning', 'cs_kill', 'invalid page', 'AMFI', 'jetsam', 'memorystatus']);
-  const fallos = contieneAlguno('eventMessage', ['kill', 'terminated', 'termination', 'exited']);
+  const fallosSistema = contieneAlguno('eventMessage', ['code sign', 'codesigning', 'cs_kill', 'invalid page', 'AMFI', 'jetsam', 'memorystatus', ...RECHAZOS_FIRMA]);
+  const fallos = mensajeCoincide(`(?s).*${RE_TERMINACION.source}.*`);
   const objetivos = [contieneAlguno('eventMessage', chrome)];
   const pids = [...new Set(pidsInformes.map(String))]
     .filter((pid) => /^[1-9]\d{0,9}$/.test(pid) && pid !== '1')
     .slice(0, MAX_EVENTOS_LOG);
   if (pids.length) {
     const pid = `(?:${pids.join('|')})`;
-    const patron = String.raw`.*(?:\b(?:pid|proc|process)[=:\s]+${pid}\b|\[${pid}\]|\(${pid}\)).*`;
-    objetivos.push(`eventMessage MATCHES[c] ${JSON.stringify(patron)}`);
+    const patron = PATRONES_PID.map((re) => re.source.replace('#', pid)).join('|');
+    objetivos.push(mensajeCoincide(`(?s).*(?:${patron}).*`));
   }
-  // launchd registra SIGKILL rutinarios. Exige evidencia de Chrome antes de llenar el búfer.
-  const fallosDeOtrosEmisores = '(process != "launchd" AND eventMessage CONTAINS[c] "SIGKILL")';
   const falloConObjetivo = `(${fallos} AND (${objetivos.join(' OR ')}))`;
-  return `(${procesos} AND (${fallosSistema} OR ${fallosDeOtrosEmisores} OR ${falloConObjetivo}))`
+  const arranque = '(process == "launchd" AND eventMessage CONTAINS[c] "spawned with pid")';
+  const candidatos = `(${procesos} AND (${fallosSistema} OR eventMessage CONTAINS[c] "SIGKILL" OR ${falloConObjetivo} OR ${arranque}))`
     + ` OR (${procesoChrome} AND (${fallos} OR ${fallosSistema}))`;
+  // Conserva SIGKILL sin nombre ni informe. Excluye solo la salida conocida del worker de Spotlight.
+  const ruidoIndexacion = `(process == "launchd" AND ${mensajeCoincide(RE_SIGKILL_INDEXACION.source)})`;
+  const ruidoCiclo = `(${contieneAlguno('eventMessage', RUIDO_CICLO)} AND NOT (${mensajeCoincide(`(?s).*${RE_FALLO_EXPLICITO.source}.*`)}))`;
+  return `(${candidatos}) AND type != "stateEvent" AND NOT (${contieneAlguno('eventMessage', RUIDO_ESTADO)} OR ${ruidoIndexacion} OR ${ruidoCiclo})`;
 }
 
 const canonHora = (v) => {
@@ -154,7 +180,7 @@ export function resumirInformeIps(contenido) {
       pid, senal: exc.signal || exc.type, namespace: term.namespace, code: term.code,
       byProc: term.byProc, byPid, motivos,
     }),
-    pids: [pid, byPid].filter(Boolean),
+    pids: pid ? [pid] : [],
   };
 }
 
@@ -221,6 +247,13 @@ export function filtrarEventosLog(salida, pidsIniciales = [], maxEventos = MAX_E
     if (!m) { omitidas++; continue; }
     const [, hora, emisorRaw, emisorPidRaw, msg] = m;
     const emisor = canonProceso(emisorRaw);
+    const texto = msg.toLowerCase();
+    if (RUIDO_ESTADO.some((frase) => texto.includes(frase))
+      || (emisor === 'launchd' && RE_SIGKILL_INDEXACION.test(msg))
+      || (RUIDO_CICLO.some((frase) => texto.includes(frase)) && !RE_FALLO_EXPLICITO.test(msg))) {
+      omitidas++;
+      continue;
+    }
     const emisorPid = canonEntero(emisorPidRaw);
     const tags = etiquetarTexto(msg);
     const emisorChrome = /chrome|chromium/i.test(emisorRaw);
@@ -230,11 +263,9 @@ export function filtrarEventosLog(salida, pidsIniciales = [], maxEventos = MAX_E
     const msgVictima = mPor ? msg.replace(mPor[0], ' ') : msg;
     const esChrome = emisorChrome || /chrome|chromium/i.test(msgVictima);
     const objPids = new Set();
-    for (const re of [/\b(?:pid|proc|process)[=:\s]+(\d{1,10})\b/gi, /(?:\[|\()(\d{2,10})(?:\]|\))/g]) {
-      for (const hit of msgVictima.matchAll(re)) {
-        const p = canonEntero(hit[1]);
-        if (p && p !== porPid) objPids.add(p);
-      }
+    for (const hit of msgVictima.matchAll(RE_PID_LOG)) {
+      const p = hit.slice(1).find(Boolean);
+      if (p && p !== porPid) objPids.add(p);
     }
     if (emisorChrome && emisorPid) pids.add(emisorPid);
     if (esChrome) for (const p of objPids) pids.add(p);

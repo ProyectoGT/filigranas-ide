@@ -62,6 +62,7 @@ test('resumirInformeIps y .crash convierten valores fuera de lista cerrada a otr
   assert.equal(resIps.linea.includes('MARCADOR_SINTETICO'), false);
   assert.equal(resIps.linea.includes('\n'), false);
   assert.match(resIps.linea, /hora=otro \| proceso=otro \| pid=4123 \| senal=SIGKILL \| namespace=otro \| byProc=otro \| byPid=0/);
+  assert.deepEqual(resIps.pids, ['4123']);
 
   const resCrash = resumirInformeCrashTexto([
     'Process: ghp_1234567890abcdef [4125]',
@@ -126,7 +127,7 @@ test('el ruido de launchd del job 163140203633 no desplaza la salida de Chromium
   assert.doesNotMatch(lineas.join('\n'), /\/Users|PRIVATE_FIXTURE|Indexer/);
 });
 
-test('el predicado de macOS filtra el ruido de launchd antes de la captura', { skip: process.platform !== 'darwin' }, () => {
+test('el predicado de macOS conserva señales y rechazos sin capturar ruido rutinario', { skip: process.platform !== 'darwin' }, () => {
   const evaluar = `
     ObjC.import('Foundation');
     function run(argv) {
@@ -137,22 +138,94 @@ test('el predicado de macOS filtra el ruido de launchd antes de la captura', { s
       }));
     }
   `;
-  const eventos = [
-    { process: 'launchd', eventMessage: '[pid 5000] exited due to SIGKILL | sent by Indexer[54]' },
-    { process: 'launchd', eventMessage: '[pid 41230] exited due to SIGKILL' },
-    { process: 'launchd', eventMessage: '[pid 4123] exited due to SIGKILL' },
-    { process: 'launchd', eventMessage: 'Chromium[7750] exited' },
-    { process: 'amfid', eventMessage: '<private> code signature invalid' },
-    { process: 'Google Chrome for Testing', eventMessage: 'exited' },
-    { process: 'runningboardd', eventMessage: 'acquired assertion for Google Chrome' },
+  const casos = [
+    { process: 'launchd', eventMessage: '[gui/501/com.apple.mdworker.shared.ABC [5010]:] exited due to SIGKILL | sent by mds[54], ran for 3ms', esperado: [false, false] },
+    { process: 'launchd', eventMessage: 'exited due to SIGKILL | sent by mds[54], ran for 3ms', esperado: [false, false] },
+    { process: 'launchd', eventMessage: 'exited due to SIGKILL | sent by launchd[1], ran for 3ms', esperado: [true, true] },
+    { process: 'launchd', eventMessage: '[pid/4123/private.fixture [99]:] exited due to SIGKILL | sent by launchd[1]', esperado: [true, true] },
+    { process: 'launchd', eventMessage: '[pid/4123/private.fixture [99]:] exited due to SIGKILL | sent by mds[54], ran for 3ms', esperado: [true, true] },
+    { process: 'launchd', eventMessage: '[pid 4123] exited due to SIGKILL', esperado: [true, true] },
+    { process: 'launchd', eventMessage: '[pid/41230/private.fixture [99]:] exited normally', esperado: [false, false] },
+    { process: 'launchd', eventMessage: '[pid/4123/private.fixture [99]:] exited normally', esperado: [false, true] },
+    { process: 'runningboardd', eventMessage: '[app<private.fixture(501)>:4123] termination reported by launchd', esperado: [false, true] },
+    { process: 'runningboardd', eventMessage: '[app<private.fixture(4123)>:501] termination reported by launchd', esperado: [false, false] },
+    { process: 'launchd', eventMessage: '[gui/501/com.google.Chrome [99]:] spawned with pid 4123', esperado: [true, true] },
+    { process: 'launchd', eventMessage: 'internal event: spawned with pid 4123', esperado: [true, true] },
+    { process: 'launchd', eventMessage: 'Chromium[7750] exited', esperado: [true, true] },
+    { process: 'amfid', eventMessage: '<private> code signature invalid', esperado: [true, true] },
+    { process: 'amfid', eventMessage: 'validation error Error Domain=AppleMobileFileIntegrityError Code=-413 <private>', esperado: [true, true] },
+    { process: 'syspolicyd', eventMessage: 'GK process assessment failed: <private>', esperado: [true, true] },
+    { process: 'kernel', eventMessage: 'memorystatus: killing pid 4123 due to jetsam', esperado: [true, true] },
+    { process: 'Google Chrome for Testing', eventMessage: 'exited', esperado: [true, true] },
+    { process: 'runningboardd', eventMessage: 'acquired assertion for Google Chrome', esperado: [false, false] },
+    { process: 'runningboardd', eventMessage: 'Acquiring assertion AutomaticTermination for Google Chrome', esperado: [false, false] },
+    { process: 'runningboardd', eventMessage: 'AutomaticTermination: Google Chrome termination reported by launchd', esperado: [true, true] },
+    { process: 'runningboardd', eventMessage: 'Google Chrome CodeSigningHelper cached signing identity', esperado: [false, false] },
+    { process: 'runningboardd', eventMessage: 'Google Chrome CodeSigningHelper code signature invalid', esperado: [true, true] },
+    { process: 'runningboardd', eventMessage: '[app<application.com.google.Chrome(501)>:4123] Ignoring jetsam update', esperado: [false, false] },
+    { process: 'runningboardd', type: 'stateEvent', eventMessage: 'RBSStateCaptureSet: Google Chrome SIGKILL', esperado: [false, false] },
+    { process: 'runningboardd', type: 'stateEvent', eventMessage: 'Google Chrome exited due to SIGKILL', esperado: [false, false] },
+    { process: 'runningboardd', eventMessage: 'RBSStateCaptureSet: Google Chrome SIGKILL', esperado: [false, false] },
   ];
+  const eventos = casos.map(({ process, type, eventMessage }) => ({ process, type: type ?? 'logEvent', eventMessage }));
   const salida = execFileSync('/usr/bin/osascript', [
     '-l', 'JavaScript', '-e', evaluar, JSON.stringify(eventos), predicadoLog(), predicadoLog(['4123']),
   ], { encoding: 'utf8', timeout: 5000 });
-  assert.deepEqual(JSON.parse(salida), [
-    [false, false, false, true, true, true, false],
-    [false, false, true, true, true, true, false],
-  ]);
+  const [sinInformes, conInformes] = JSON.parse(salida);
+  for (const [i, caso] of casos.entries()) {
+    assert.deepEqual([sinInformes[i], conInformes[i]], caso.esperado, caso.eventMessage);
+  }
+});
+
+test('correlaciona un SIGKILL sin nombre ni informe con el PID anunciado al arrancar Chrome', () => {
+  const arranque = '2026-12-29 20:32:37.100 I  launchd[1:10] [gui/501/com.google.Chrome [99]:] spawned with pid 4123';
+  const senal = '2026-12-29 20:32:37.110 I  launchd[1:10] [pid/4123/private.fixture [99]:] exited due to SIGKILL | sent by launchd[1]';
+  const otraSenal = '2026-12-29 20:32:37.120 I  launchd[1:10] [pid/41230/private.fixture [99]:] exited due to SIGKILL | sent by launchd[1]';
+  const { lineas } = filtrarEventosLog([arranque, senal, otraSenal].join('\n'), [], 1);
+  assert.equal(lineas.length, 1);
+  assert.match(lineas[0], /objetivoPid=4123 \| por=launchd\[1\].*SIGKILL/);
+  assert.doesNotMatch(lineas[0], /private\.fixture|objetivoPid=99/);
+});
+
+test('conserva los rechazos de AMFI y Gatekeeper y redacta el texto del rechazo', () => {
+  const { lineas } = filtrarEventosLog([
+    '2026-12-29 20:32:37.100 E  amfid[99:30] validation error Error Domain=AppleMobileFileIntegrityError Code=-413 <private> /Users/fixture',
+    '2026-12-29 20:32:37.110 E  syspolicyd[100:30] GK process assessment failed: <private> /Users/fixture',
+  ].join('\n'));
+  assert.equal(lineas.length, 2);
+  assert.match(lineas[0], /emisor=amfid\[99\].*motivos=CODESIGNING,AMFI,PRIVATE/);
+  assert.match(lineas[1], /emisor=syspolicyd\[100\].*motivos=CODESIGNING,PRIVATE/);
+  assert.doesNotMatch(lineas.join('\n'), /-413|\/Users|fixture|AppleMobileFileIntegrityError/);
+});
+
+test('el estado rutinario no consume plazas del resumen ni desplaza los fallos reales', () => {
+  const fallo = [
+    '2026-12-29 20:32:37.100 E  amfid[99:30] code signature invalid for Google Chrome pid 4123',
+    '2026-12-29 20:32:37.110 E  runningboardd[120:20] Google Chrome CodeSigningHelper code signature invalid',
+  ];
+  const ruido = [
+    'launchd[1:10] [gui/501/com.apple.mdworker.shared.ABC [5010]:] exited due to SIGKILL | sent by mds[54], ran for 3ms',
+    'runningboardd[120:20] Ignoring jetsam update for [app<application.com.google.Chrome(501)>:4123]',
+    'runningboardd[120:20] Acquiring assertion AutomaticTermination for Google Chrome',
+    'runningboardd[120:20] Google Chrome CodeSigningHelper cached signing identity',
+    'runningboardd[120:20] RBSStateCaptureSet Google Chrome SIGKILL',
+  ];
+  const lineasRutinarias = Array.from({ length: 60 }, () => ruido.map((msg) => `2026-12-29 20:33:00.000 I  ${msg}`)).flat();
+  const { lineas, omitidas } = filtrarEventosLog([...fallo, ...lineasRutinarias].join('\n'));
+  assert.equal(lineas.length, 2);
+  assert.equal(omitidas, lineasRutinarias.length);
+  assert.match(lineas[0], /emisor=amfid\[99\].*CODESIGNING/);
+  assert.match(lineas[1], /emisor=runningboardd\[120\].*CODESIGNING/);
+});
+
+test('runningboardd separa el PID final del UID y no correlaciona señales del UID', () => {
+  const terminacion = '2026-12-29 20:32:37.100 I  runningboardd[120:20] [app<application.com.google.Chrome(501)>:4123] termination reported by launchd (2, 9, 9)';
+  const senalUid = '2026-12-29 20:32:37.110 I  launchd[1:10] [pid 501] exited due to SIGKILL';
+  const senalPid = '2026-12-29 20:32:37.120 I  launchd[1:10] [pid 4123] exited due to SIGKILL';
+  const { lineas } = filtrarEventosLog([terminacion, senalPid, senalUid].join('\n'), [], 2);
+  assert.equal(lineas.length, 2);
+  assert.match(lineas[0], /emisor=runningboardd\[120\] \| objetivoPid=4123 \| por=launchd/);
+  assert.match(lineas[1], /emisor=launchd\[1\] \| objetivoPid=4123.*SIGKILL/);
 });
 
 test('filtrarEventosLog separa PID de víctima y causante y oculta nombres no permitidos', () => {
