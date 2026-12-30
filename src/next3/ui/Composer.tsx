@@ -12,7 +12,7 @@ import { CIcon, Icon } from './Icon';
 import { FileTile } from './MessageView';
 import { SessionBar } from './SessionBar';
 import { combo } from './WindowChrome';
-import { createConfigured } from '../data/sessionConfig';
+import { PERMS, createConfigured, permOf } from '../data/sessionConfig';
 
 const TOOLS: [ToolId, string, string][] = [
   ['flow', 'Flow', 'Plan y ejecución'], ['brain', 'Brain', 'Lienzo de conocimiento'], ['entrega', 'Larry', 'Git, PR, releases'], ['studio', 'Studio', 'Diseño y artifacts'],
@@ -293,6 +293,13 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
         return;
       }
       kept.delete(sid);
+      // El título sale del primer mensaje: nadie tiene que inventarlo antes de empezar.
+      const enviada = a.w.sessions.find(s => s.id === sid);
+      if (!enviada || enviada.title === 'Sesión nueva') {
+        const frase = saved.map(x => (x.kind === 'text' ? x.text : '')).join(' ').replace(/\s+/g, ' ').trim().split(/[.?!\n]/)[0];
+        const titulo = frase.length > 48 ? frase.slice(0, 48).replace(/\s+\S*$/, '') + '…' : frase;
+        if (titulo && !titulo.startsWith('/')) void appActions.renameSession(sid, titulo[0].toUpperCase() + titulo.slice(1), true);
+      }
       if (mounted && targetSid() === sid) {
         adoptDraft(true);
         queueMicrotask(() => {
@@ -359,7 +366,6 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
         </ol>
       </Show>
       <div class="composer-box">
-        <button class="clip" classList={{ on: a.tool() === 'terminal' }} title={'Terminal  ' + combo('7')} aria-label="Terminal" onClick={() => a.openTool('terminal')}><CIcon name="terminal" size={15} /></button>
         <button class="clip" title="Adjuntar" onClick={() => fileInput.click()} aria-label="Adjuntar imágenes, documentos o archivos"><Icon name="clip" size={16} /></button>
         <input ref={fileInput} id={p.sessionId === undefined ? 'composer-files' : undefined} type="file" multiple hidden onChange={e => { insertFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
         <div class="flowtext">
@@ -367,16 +373,23 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
           <Index each={parts()}>{(part, i) => part().kind === 'file'
             ? <FileTile part={part() as any} onRemove={() => remove(i)} />
             : <textarea ref={el => (areas[i] = el)} rows={1} id={p.sessionId === undefined ? 'composer-' + i : undefined}
-                placeholder={i === 0 && parts().length === 1 ? (running() ? 'Añade algo mientras trabaja…' : 'Escribe, adjunta, @ agente, / herramienta') : ''}
+                placeholder={i === 0 && parts().length === 1 ? (running() ? 'Añade algo mientras trabaja…' : targetSid() && (a.msgs[targetSid()!]?.length ?? 0) > 0 ? 'Continúa la conversación…' : 'Escribe un mensaje…') : ''}
                 value={(part() as any).text}
                 onFocus={() => setActive(i)}
                 onInput={e => { setText(i, e.currentTarget.value); setSel(0); fit(e.currentTarget); syncDraft(); }}
                 onPaste={e => { const f = [...(e.clipboardData?.files ?? [])]; if (f.length) { e.preventDefault(); insertFiles(f); } }}
                 onKeyDown={e => key(e, i)} />}</Index>
         </div>
-        <Show when={running() && empty()} fallback={<button class="send" disabled={empty() || busy()} onClick={submit} aria-label="Enviar"><Icon name="send" size={16} /></button>}>
+        <Show when={running() && empty()} fallback={<button class="send" disabled={empty() || busy()} onClick={submit} aria-label="Enviar"><svg class="ico" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5" /></svg></button>}>
           <button class="send stop" aria-label="Detener" onClick={() => { const sid = targetSid(); if (a.real) { if (sid) real.stop(sid); return; } a.toast({ tone: 'info', title: 'Detención solicitada', detail: (targetSession()?.agent ?? a.session()?.agent) + ' terminará el paso actual' }); }}><Icon name="stop" size={14} /></button>
         </Show>
+      </div>
+      <div class="composer-meta">
+        <Show when={a.real}><span classList={{ wide: permOf(targetSid()) === 'full' }}>{PERMS.find(x => x[0] === permOf(targetSid()))?.[1]}</span></Show>
+        <Show when={a.project()?.branch}><span class="mono" title={a.project()!.path}>{a.project()!.branch}</span></Show>
+        <span class="grow" />
+        <button type="button" classList={{ on: a.tool() === 'terminal' }} title={'Terminal  ' + combo('7')} aria-label="Terminal" onClick={() => a.openTool('terminal')}>Terminal</button>
+        <Show when={!p.compact}><span class="cm-hint"><kbd>⇧ ↵</kbd> salto de línea</span></Show>
       </div>
       <Show when={a.real && p.bar !== false}><SessionBar app={a} compact={p.compact} sessionId={p.sessionId} /></Show>
     </div>

@@ -84,11 +84,11 @@ const phase = (p: string, d = '') => (window as any).__brainPhase?.(p, d);
 
     // 1. Mismo chat en dos paneles: una sola sesión canónica, mismo historial, 2 compositores atados a s1.
     assert(panes().length === 0 && root.querySelector('.reading.cs-host .cs-tools'), 'panel único con controles discretos');
-    assert(root.querySelectorAll('section.ws > .dock .composer').length === 1, 'modo panel único conserva el dock global');
+    assert(root.querySelectorAll('section.ws .column > .dock .composer').length === 1, 'modo panel único conserva el dock global');
     (root.querySelector('.cs-tools [data-split=row]') as HTMLButtonElement).click();
     await waitUntil(() => panes().length === 2, 'dos paneles');
     assert(paneSessions().join() === 's1,s1', 'mismo chat en ambos paneles: ' + paneSessions());
-    assert(root.querySelectorAll('section.ws > .dock').length === 0, 'en split no queda dock global duplicado');
+    assert(root.querySelectorAll('section.ws .column > .dock').length === 0, 'en split no queda dock global duplicado');
     assert(root.querySelectorAll('.cs-pane .composer').length === 2, 'cada panel monta su propio .composer');
     const activePane = () => root.querySelector('.cs-pane.active');
     const otherS1 = () => panes().find(p => !p.classList.contains('active') && p.dataset.session === 's1') ?? null;

@@ -177,9 +177,8 @@ function Reasoning(p: { text: string }) {
         aria-controls={panelId}
         onClick={() => setOpen(v => !v)}
       >
-        <Icon name="sparkle" size={13} />
-        <span>Razonamiento</span>
-        <Icon name="chevron" size={13} class={'chev' + (open() ? ' up' : '')} />
+        <Icon name="chevron" size={12} class={'fold' + (open() ? ' open' : '')} />
+        <span>Actividad del agente</span>
       </button>
       <div id={panelId} class="collapse" classList={{ open: open() }} aria-hidden={!open()}>
         <div class="mv-reasoning-body">{p.text}</div>
@@ -208,11 +207,10 @@ function Tools(p: { m: Message }) {
         aria-expanded={open()}
         aria-controls={panelId}
       >
-        <span class="tools-glyphs"><For each={tools()}>{t => <Icon name={icon(t.kind)} size={14} class={t.status} />}</For></span>
-        <span class="tools-sum-label">{tools().length === 1 ? tools()[0].label.split('/').pop() : tools().length + ' acciones'}</span>
+        <Icon name="chevron" size={12} class={'fold' + (open() ? ' open' : '')} />
+        <span class="tools-sum-label">{tools().length === 1 ? '1 herramienta utilizada' : tools().length + ' herramientas utilizadas'}</span>
         <Show when={sum().add + sum().del}><span class="diff"><b>+{sum().add}</b> <i>−{sum().del}</i></span></Show>
         <Show when={tools().some(t => t.status === 'failed')}><span class="tag bad">falló</span></Show>
-        <Icon name="chevron" size={13} class={'chev' + (open() ? ' up' : '')} />
       </button>
       <div id={panelId} class="collapse" classList={{ open: open() }} aria-hidden={!open()}>
         <ul class="tools-list">
@@ -292,9 +290,9 @@ export function MessageView(p: MessageViewProps) {
           <div><strong>{perm().action}</strong><span class="path">{perm().target}</span></div>
           <Show when={perm().status === 'pending'} fallback={<span class={'tag ' + (perm().status === 'allowed' ? 'ok' : 'bad')}>{perm().status === 'allowed' ? 'Permitido' : 'Denegado'}</span>}>
             <div class="perm-actions">
-              <button type="button" class="btn quiet" onClick={() => p.onPermission(false)}>Denegar</button>
-              <Show when={p.sessionScope}><button type="button" class="btn quiet" onClick={() => p.onPermission(true, 'session')}>Para la sesión</button></Show>
               <button type="button" class="btn solid" onClick={() => p.onPermission(true)}>Permitir</button>
+              <Show when={p.sessionScope}><button type="button" class="btn quiet" onClick={() => p.onPermission(true, 'session')}>Para la sesión</button></Show>
+              <button type="button" class="btn quiet" onClick={() => p.onPermission(false)}>Denegar</button>
             </div>
           </Show>
         </div>

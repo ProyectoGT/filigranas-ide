@@ -388,6 +388,8 @@ function pickFiles(input: HTMLInputElement, files: File[]) {
         streams: {},
         tool: () => null,
         openTool: () => {},
+        project: () => undefined,
+        msgs: {},
         sessionId: () => 'demo-1',
         session: () => ({ id: 'demo-1', agent: 'Claude', state: 'idle' }),
         send: () => {},
