@@ -1,6 +1,6 @@
 // Pulso global compacto en la columna izquierda, encima de Ajustes (RF-10, UX-35, UX-43).
 // Reutiliza exclusivamente fuentes y acciones canónicas existentes, sin store paralelo ni polling.
-import { For, Show, createMemo, createSignal } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
 import { appActions, appState } from '../../app/store';
 import { controlActions, globallyPaused } from '../../app/control/controlStore';
 import type { App } from '../store';
@@ -16,6 +16,12 @@ export function Pulso(p: { app: App }) {
   const a = p.app;
   const [expanded, setExpanded] = createSignal(false);
   const [armed, setArmed] = createSignal(false);
+  let armTimer: ReturnType<typeof setTimeout> | undefined;
+  const disarm = () => {
+    clearTimeout(armTimer);
+    setArmed(false);
+  };
+  onCleanup(disarm);
 
   const pulso = createMemo(() => {
     const rawAttention = a.attention();
@@ -170,6 +176,20 @@ export function Pulso(p: { app: App }) {
     return '';
   });
 
+  createEffect(() => {
+    if (appState.halt || pulso().runningCount === 0) disarm();
+  });
+
+  function stopAll() {
+    if (appState.halt || armed()) {
+      disarm();
+      appActions.toggleHalt();
+    } else {
+      setArmed(true);
+      armTimer = setTimeout(disarm, 3000);
+    }
+  }
+
   return (
     <section class="pulso" aria-label="Pulso global" data-pulso-pending={pulso().pendingCount} data-pulso-running={pulso().runningCount}>
       <Show when={expanded() && total() > 0}>
@@ -242,7 +262,7 @@ export function Pulso(p: { app: App }) {
               aria-pressed={appState.halt}
               aria-label={appState.halt ? 'Reanudar' : armed() ? 'Confirmar: detener todas las sesiones' : 'Detener todas las sesiones'}
               title={appState.halt ? 'Reanudar en todos los proyectos' : 'Detener todas las sesiones en marcha'}
-              onClick={() => { if (appState.halt || armed()) { setArmed(false); appActions.toggleHalt(); } else { setArmed(true); setTimeout(() => setArmed(false), 3000); } }}
+              onClick={stopAll}
             >
               <Show when={!appState.halt && !armed()} fallback={<span>{appState.halt ? 'Reanudar' : '¿Detener todo?'}</span>}>
                 <svg class="ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.2" /></svg>
