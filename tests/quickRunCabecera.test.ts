@@ -136,15 +136,15 @@ const run = async () => {
       await until(() => { hookIframeErrors(); return !!f.contentDocument?.querySelector('header.top .qr'); }, c.id + ': Quick Run montado', mountTimeout, iframeDiag);
       phase('case_' + c.id + '_mounted');
       const win = f.contentWindow;
-      // Un servicio iniciado por Quick Run para que la marca numérica también entre en la medida.
+      // Un servicio iniciado por Quick Run para medir la cabecera con el proyecto en marcha.
       const dbg = win.__filigranasDebug;
       const project = dbg.state.activeProject;
       await win.__TAURI_INTERNALS__.invoke('service_save', { project, form: { id: null, name: 'web', command: 'pnpm dev', port: 5173 } });
-      win.document.querySelector('.qr-more').click();
+      win.document.querySelector('.qr-run').dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
       await until(() => win.document.querySelector('.qr[data-estado=parado]'), c.id + ': servicio listado', 15000, iframeDiag);
-      win.document.querySelector('.qr-more').click();
+      win.document.querySelector('.qr-run').dispatchEvent(new win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
       win.document.querySelector('.qr-run').click();
-      await until(() => win.document.querySelector('.qr[data-estado=enMarcha] .qr-badge'), c.id + ': en marcha con marca', 15000, iframeDiag);
+      await until(() => win.document.querySelector('.qr[data-estado=enMarcha] .qr-run.live'), c.id + ': en marcha', 15000, iframeDiag);
       if (c.panel) {
         win.document.querySelector('header.top [aria-label="Herramientas"]').click();
         await until(() => win.document.querySelector('.desk.pair, .desk.wide'), c.id + ': panel abierto', 15000, iframeDiag);

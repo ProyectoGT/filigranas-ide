@@ -19,7 +19,7 @@
 .qr .qr-note.bad { background: var(--bad-bg); color: var(--bad); }
 .qr .qr-note .btn { margin-left: 6px; }
 .qr .qr-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
-.qr .qr-list li { padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 3%, transparent); display: grid; gap: 4px; }
+.qr .qr-list li { padding: 6px 8px; border-radius: 8px; background: color-mix(in srgb, var(--ink) 3%, var(--bg)); display: grid; gap: 4px; }
 .qr .qr-row { display: flex; align-items: center; gap: 6px; }
 .qr .qr-row b { font-weight: 500; }
 .qr .qr-sstate { color: var(--ink3); font-size: 11.5px; }
@@ -29,10 +29,10 @@
 .qr .qr-dot.exited { border-style: dashed; }
 .qr .qr-cmd, .qr .qr-port code { font: 11.5px 'Geist Mono', monospace; color: var(--ink2); overflow-wrap: anywhere; }
 .qr .qr-port { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; color: var(--ink3); font-size: 11.5px; }
-.qr .qr-log { margin: 0; max-height: 180px; overflow: auto; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 6%, transparent); font: 11px/1.45 'Geist Mono', monospace; white-space: pre-wrap; }
+.qr .qr-log { margin: 0; max-height: 180px; overflow: auto; padding: 6px 8px; border-radius: 6px; background: color-mix(in srgb, var(--ink) 6%, var(--bg)); font: 11px/1.45 'Geist Mono', monospace; white-space: pre-wrap; }
 .qr .qr-form { display: grid; gap: 6px; padding: 2px 4px; }
 .qr .qr-form p { margin: 0; color: var(--ink2); }
-.qr .qr-form input { height: 28px; padding: 0 8px; border-radius: 7px; background: color-mix(in srgb, var(--ink) 5%, transparent); font-size: 12.5px; }
+.qr .qr-form input { height: 28px; padding: 0 8px; border-radius: 7px; background: color-mix(in srgb, var(--ink) 5%, var(--bg)); font-size: 12.5px; }
 .qr .qr-form .btn { justify-self: start; }
 /* El grupo ocupa unos 44px más en la franja de la derecha: la cabecera de la conversación se aparta lo mismo. */
 .desk.desk:has(.top .qr) { --tools: 344px; }

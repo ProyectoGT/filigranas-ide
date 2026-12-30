@@ -1,6 +1,6 @@
 // Quick Run en la cabecera: arranca los servicios locales configurados del proyecto activo
 // sobre el runtime existente (localServices) y controla en lote solo los que inició él mismo.
-import { For, Show, createEffect, createMemo, createSignal, on, onCleanup } from 'solid-js';
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, untrack } from 'solid-js';
 import { createStore } from 'solid-js/store';
 import { localServices, type LocalService, type ServiceAction, type ServiceSuggestion } from '../../ipc';
 import { appActions, appState } from '../../app/store';
@@ -20,7 +20,7 @@ const [propios, setPropios] = createStore<Record<string, Record<string, string>>
 const [enVuelo, setEnVuelo] = createStore<Record<string, string | null>>({});
 
 /** Sin `app` no hay a qué Browser enviar la preview: solo se ofrece copiar la URL. */
-export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 'home'> } = {}) {
+export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 'home'> & Partial<Pick<App, 'toast'>> } = {}) {
   const proyecto = () => appState.activeProject;
   const [abierto, setAbierto] = createSignal(false);
   const [carga, setCarga] = createSignal<QrCarga>('cargando');
@@ -38,7 +38,7 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
   let recheck: ReturnType<typeof setTimeout> | undefined;
   let abriendoBrowser = false;
   let browserTimer: ReturnType<typeof setTimeout> | undefined;
-  let moreBtn: HTMLButtonElement | undefined;
+  let runBtn: HTMLButtonElement | undefined;
   let popEl: HTMLElement | undefined;
   const visita = () => ({ project: proyecto(), gen: generacion });
   const vigente = (v: { project: string | null; gen: number }) => vivo && v.gen === generacion && v.project === proyecto();
@@ -116,7 +116,7 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
       e.preventDefault();
       e.stopImmediatePropagation();
       setAbierto(false);
-      if (moreBtn?.isConnected) moreBtn.focus();
+      if (runBtn?.isConnected) runBtn.focus();
     };
     document.addEventListener('keydown', onKeyDown);
     onCleanup(() => document.removeEventListener('keydown', onKeyDown));
@@ -194,6 +194,10 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
     setAviso(avisos.join(' '));
     if (lista) { setServicios(lista); setCarga('ok'); } else setCarga('error');
     if (nuevos.length || avisos.length) setAbierto(true);
+    else if (action === 'start' && lista) {
+      const s = lista.find(x => ids.includes(x.id) && puertoEfectivo(x)) ?? lista.find(x => ids.includes(x.id));
+      if (s) p.app?.toast?.({ tone: 'ok', title: `${s.name} en marcha`, detail: url(s).replace(/^http:\/\/|\/$/g, '') || undefined, action: url(s) ? { label: 'Abrir', run: () => abrirPreview(s) } : undefined });
+    } else if (action === 'stop') p.app?.toast?.({ tone: 'info', title: 'Proyecto detenido' });
     // Una sola relectura para ver un arranque que muere al instante; sin sondeo continuo.
     if (action !== 'stop' && action !== 'remove') { clearTimeout(recheck); recheck = setTimeout(() => { if (vigente(v)) void cargar(); }, 900); }
   }
@@ -229,6 +233,7 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
     if (port === undefined) { setForm('error', 'El puerto debe ser un número entre 1 y 65535, o quedar vacío.'); return; }
     setEnVuelo(project, 'save');
     let guardado = false;
+    const nombre = form.nombre.trim();
     try {
       // Guardar solo configura: no arranca nada.
       await localServices.save(project, { id: null, name: form.nombre.trim(), command: form.comando.trim(), port });
@@ -243,15 +248,34 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
     if (!vigente(v)) { if (vivo && project === proyecto()) void cargar(); return; }
     setForm({ nombre: '', comando: '', puerto: '', error: '' });
     await cargar();
+    // El botón dice «Guardar y arrancar», con el comando a la vista: desde aquí ya basta un clic.
+    const nuevo = servicios().find(s => s.name === nombre && s.state !== 'running');
+    if (vigente(v) && nuevo) { setAbierto(false); void ejecutar([nuevo.id], 'start'); }
   }
+
+  // Un solo botón: arranca o detiene. El detalle aparece solo si falta configurar o algo falla,
+  // y también con clic derecho o desde la paleta («Servicios del proyecto»).
+  const detalle = () => { const x = !abierto(); setAbierto(x); if (x) void cargar(); };
+  document.addEventListener('filigranas:servicios', detalle);
+  onCleanup(() => document.removeEventListener('filigranas:servicios', detalle));
+  // Primera vez: el comando detectado llega escrito, a falta de confirmarlo.
+  // Solo una vez por visita, para que vaciar el campo no lo vuelva a rellenar.
+  let propuesto = -1;
+  createEffect(() => {
+    const x = sugerencias()[0];
+    if (!abierto() || !x || propuesto === generacion) return;
+    propuesto = generacion;
+    if (!untrack(() => form.nombre || form.comando || form.puerto)) usarSugerencia(x);
+  });
 
   const titulo = () => {
     const x = r();
-    if (x.estado === 'parado') return 'Quick Run: iniciar servicios del proyecto';
-    if (x.estado === 'enMarcha') return `Quick Run: detener ${x.enMarcha === 1 ? 'el servicio iniciado' : `los ${x.enMarcha} servicios iniciados`} aquí`;
-    return 'Quick Run · ' + ETIQUETA[x.estado];
+    if (x.estado === 'parado') return 'Arrancar el proyecto';
+    if (x.estado === 'enMarcha') return x.enMarcha === 1 ? 'Detener el proyecto' : `Detener los ${x.enMarcha} servicios del proyecto`;
+    if (x.estado === 'vacio') return 'Arrancar el proyecto: falta indicar el comando';
+    return 'Arrancar el proyecto · ' + ETIQUETA[x.estado];
   };
-  const marca = () => ({ ocupado: '…', cargando: '…', desconocido: '?', parcial: '!', fallo: '!', enMarcha: String(r().enMarcha), vacio: '', parado: '' }[r().estado]);
+  const marca = () => ({ ocupado: '…', cargando: '…', desconocido: '?', parcial: '!', fallo: '!', enMarcha: '', vacio: '', parado: '' }[r().estado]);
   const url = (s: LocalService) => { const port = puertoEfectivo(s); return port ? `http://127.0.0.1:${port}/` : ''; };
   const copiar = (t: string) => { void navigator.clipboard?.writeText(t).catch(() => {}); };
   // Abre la URL elegida en el Browser del mismo proyecto y visita. No comprueba el puerto ni lo da por listo.
@@ -275,15 +299,14 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
   return (
     <Show when={proyecto()}>
       <div class="qr" data-estado={r().estado}>
-        <button class="ghost sm qr-run" classList={{ live: r().estado === 'enMarcha' }} disabled={ocupado()} title={titulo()} aria-label={titulo()} onClick={principal}>
-          <Icon name={r().estado === 'enMarcha' ? 'stop' : 'run'} size={15} />
+        <button ref={runBtn} class="ghost sm qr-run" aria-expanded={abierto()} onContextMenu={e => { e.preventDefault(); detalle(); }} classList={{ live: r().estado === 'enMarcha' }} disabled={ocupado()} title={titulo()} aria-label={titulo()} onClick={principal}>
+          <svg class="ico" width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={r().estado === 'enMarcha' ? 'M4.5 4.5h7v7h-7z' : 'M5 3.2v9.6l7.6-4.8z'} /></svg>
           <Show when={marca()}><b class="qr-badge" aria-hidden="true">{marca()}</b></Show>
         </button>
-        <button ref={moreBtn} class="ghost sm qr-more" title="Detalle de Quick Run" aria-label="Detalle de Quick Run" aria-expanded={abierto()} onClick={() => { const a = !abierto(); setAbierto(a); if (a) void cargar(); }}><Icon name="chevron" size={12} /></button>
         <Show when={abierto()}>
           <section ref={popEl} class="qr-pop glass" role="dialog" aria-label="Quick Run">
             <header class="qr-head">
-              <div><b>Quick Run</b><span>{nombreProyecto(proyecto()!)} · <em class="qr-state">{ETIQUETA[r().estado]}</em>{r().ajenos ? ` · ${r().ajenos} ya activo${r().ajenos === 1 ? '' : 's'} fuera de Quick Run` : ''}</span></div>
+              <div><b>Arrancar proyecto</b><span>{nombreProyecto(proyecto()!)} · <em class="qr-state">{ETIQUETA[r().estado]}</em>{r().ajenos ? ` · ${r().ajenos} ya activo${r().ajenos === 1 ? '' : 's'} fuera de Quick Run` : ''}</span></div>
               <button class="ghost sm" title="Actualizar estado" aria-label="Actualizar estado" disabled={ocupado()} onClick={() => void cargar()}><Icon name="undo" size={13} /></button>
               <button class="ghost sm" title="Cerrar detalle (no detiene servicios)" aria-label="Cerrar detalle" onClick={() => setAbierto(false)}><Icon name="close" size={13} /></button>
             </header>
@@ -333,7 +356,7 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
             </ul>
             <Show when={carga() === 'ok' && !servicios().length}>
               <form class="qr-form" onSubmit={guardar}>
-                <p>Este proyecto no tiene servicios configurados. Añade el comando con el que ya lo arrancas; guardarlo no lo ejecuta.</p>
+                <p>¿Con qué comando se arranca este proyecto? Solo se pregunta una vez.</p>
                 <Show when={sugerencias().length}>
                   <div class="qr-batch" data-sugerencias>
                     <For each={sugerencias()}>{x => <button type="button" class="btn quiet" title={`Detectado en ${x.source}`} onClick={() => usarSugerencia(x)}><code>{x.command}</code></button>}</For>
@@ -343,7 +366,7 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
                 <input class="mono" placeholder="Comando" aria-label="Comando de arranque" value={form.comando} onInput={e => setForm('comando', e.currentTarget.value)} spellcheck={false} />
                 <input placeholder="Puerto (opcional)" aria-label="Puerto" inputmode="numeric" value={form.puerto} onInput={e => setForm('puerto', e.currentTarget.value)} />
                 <Show when={form.error}><p class="qr-note bad" role="alert">{form.error}</p></Show>
-                <button class="btn solid" type="submit" disabled={ocupado()}>Guardar servicio</button>
+                <button class="btn solid" type="submit" disabled={ocupado()}>Guardar y arrancar</button>
               </form>
             </Show>
           </section>
