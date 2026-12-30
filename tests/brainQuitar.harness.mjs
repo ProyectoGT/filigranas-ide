@@ -24,6 +24,14 @@ const f = (globalThis.fixture = {
   inferencesNull: false,
   searchEmpty: false,
   decideFails: false,
+  entryFails: false,
+  entryDeferred: null,
+  entryCalls: [],
+  entriesByIdsFails: false,
+  entriesByIdsDeferred: null,
+  entriesByIdsCalls: [],
+  entriesByIdsActive: 0,
+  entriesByIdsMaxActive: 0,
   linkError: null,
   sessionsByProject: {},
   decideCalls: [],
@@ -33,7 +41,7 @@ const f = (globalThis.fixture = {
   n: { inf: 0, entrada: 100, link: 0 },
 });
 const db = { inferences: [], entries: [], links: [], canvas: {} };
-const nuevo = (id, project, title) => ({ id, project, version: 1, title, body: 'Cuerpo ' + id, kind: 'decision', updated: 1 });
+const nuevo = (id, project, title) => ({ id, project, version: 1, title, body: 'Cuerpo ' + id, kind: 'decision', updated: id });
 
 f.brain = {
   inferences: async p => {
@@ -44,7 +52,38 @@ f.brain = {
   },
   search: async p => {
     if (f.searchEmpty) return [];
-    return structuredClone(db.entries.filter(e => e.project === p));
+    // Mismo tope que `src-tauri/src/brain.rs` (`SEARCH_LIMIT = 60`, `ORDER BY updated DESC, id DESC`).
+    return structuredClone(
+      db.entries
+        .filter(e => e.project === p)
+        .sort((a, b) => b.updated - a.updated || b.id - a.id)
+        .slice(0, 60),
+    );
+  },
+  entry: async (p, id) => {
+    f.entryCalls.push({ project: p, id });
+    if (f.entryDeferred) await f.entryDeferred.promise;
+    if (f.entryFails) throw new Error('entry_io_failed');
+    const found = db.entries.find(e => e.project === p && e.id === id);
+    if (!found) throw new Error('el recuerdo ya no está disponible en este proyecto');
+    return structuredClone(found);
+  },
+  entriesByIds: async (p, ids) => {
+    f.entriesByIdsCalls.push({ project: p, ids: [...ids] });
+    f.entriesByIdsActive++;
+    if (f.entriesByIdsActive > f.entriesByIdsMaxActive) f.entriesByIdsMaxActive = f.entriesByIdsActive;
+    try {
+      if (f.entriesByIdsDeferred) await f.entriesByIdsDeferred.promise;
+      if (f.entriesByIdsFails) throw new Error('entries_by_ids_failed');
+      const wanted = new Set(ids);
+      return structuredClone(
+        db.entries
+          .filter(e => e.project === p && wanted.has(e.id))
+          .sort((a, b) => b.updated - a.updated || b.id - a.id),
+      );
+    } finally {
+      f.entriesByIdsActive--;
+    }
   },
   decide: async (p, id, approve) => {
     f.decideCalls.push({ project: p, id, approve });
@@ -202,7 +241,7 @@ let casos = 0;
 async function preparar(init) {
   const A = 'Q' + ++casos;
   const B = 'QB' + casos;
-  Object.assign(f, { saveFails: false, inferencesFail: false, inferencesNull: false, searchEmpty: false, decideFails: false, linkError: null, sessionsByProject: {}, decideCalls: [], unlinkCalls: [], forgetCalls: [], avisos: [] });
+  Object.assign(f, { saveFails: false, inferencesFail: false, inferencesNull: false, searchEmpty: false, decideFails: false, entryFails: false, entryDeferred: null, entryCalls: [], entriesByIdsFails: false, entriesByIdsDeferred: null, entriesByIdsCalls: [], entriesByIdsActive: 0, entriesByIdsMaxActive: 0, linkError: null, sessionsByProject: {}, decideCalls: [], unlinkCalls: [], forgetCalls: [], avisos: [] });
   db.entries = [];
   db.inferences = [];
   db.links = [];
@@ -678,6 +717,330 @@ await caso('mutación saneamiento: error genérico al crear arista sin tarjeta c
   assert.ok(f.avisos.some(m => m.includes('database is locked')), 'avisa del error genérico');
   assert.ok(app.w.canvas[A].edges.some(e => e.from === 'c1735500000002' && e.to === 'c10'), 'no limpia la arista en silencio');
   f.linkError = null;
+});
+
+// #378-1. Con más de 60 recuerdos, uno antiguo en omitted se encuentra y recoloca aunque no esté entre los 60 cargados.
+await caso('#378-1 más de 60 recuerdos: uno antiguo en omitted se encuentra y recoloca sin cargar todo Brain al abrir', async () => {
+  const { A } = await preparar(A => {
+    for (let id = 1; id <= 65; id++) {
+      db.entries.push(nuevo(id, A, id === 1 ? 'Decisión fundacional antigua' : 'Recuerdo ' + id));
+    }
+    db.canvas[A] = JSON.stringify({
+      cards: Array.from({ length: 60 }, (_, i) => ({ id: 'c' + (i + 6), noteId: String(i + 6), x: 10, y: 10, w: 260 })),
+      edges: [],
+      groups: [],
+      omitted: ['1'],
+    });
+  });
+  assert.equal(app.w.notes.length, 60, 'al abrir solo carga los 60 recuerdos del límite');
+  assert.equal(app.w.notes.some(n => n.id === '1'), false, 'el recuerdo 1 queda fuera de los 60 cargados');
+  assert.equal(f.entryCalls.length, 0, 'al abrir no consulta brain_entry');
+  assert.equal(f.entriesByIdsCalls.length, 0, 'al abrir sin tarjetas faltantes no consulta brain_entries_by_ids');
+
+  // Al abrir la paleta, solo consulta el id faltante de omitted en un único lote.
+  const faltantes = pure.omittedFaltantes(app.w.canvas[A].omitted, new Set(app.w.notes.map(n => n.id)));
+  assert.deepEqual(faltantes, ['1']);
+  const recuperables = await backend.loadOmittedNotes(A, faltantes);
+  assert.equal(recuperables.length, 1);
+  assert.equal(recuperables[0].id, '1');
+  assert.equal(recuperables[0].title, 'Decisión fundacional antigua');
+  assert.equal(f.entriesByIdsCalls.length, 1, '1 sola consulta por lote para omitted');
+
+  // Al elegirlo, se carga, se coloca en el lienzo y sale de omitted.
+  await app.abrirNotaEnBrain('1');
+  assert.ok(app.w.canvas[A].cards.some(c => c.id === 'c1' && c.noteId === '1'), 'la tarjeta c1 aparece en el lienzo');
+  assert.equal(app.w.canvas[A].omitted, undefined, 'sale de omitted al colocarse');
+  assert.equal(app.modes.card, 'c1', 'queda seleccionada');
+  assert.ok(app.w.notes.some(n => n.id === '1' && n.title === 'Decisión fundacional antigua'), 'la tarjeta tiene título y cuerpo');
+  await wait(100);
+  const disco = JSON.parse(db.canvas[A]);
+  assert.ok(disco.cards.some(c => c.id === 'c1'), 'persiste en disco');
+  assert.equal('omitted' in disco, false, 'omitted vacío no se guarda');
+});
+
+// #378-B1. A -> B -> A: una lectura pendiente de la primera visita no modifica ni guarda el lienzo de A al volver.
+await caso('#378-B1 A -> B -> A: lectura pendiente de A no modifica ni guarda el lienzo al volver', async () => {
+  const { A, B } = await preparar(A => {
+    for (let id = 1; id <= 65; id++) db.entries.push(nuevo(id, A, 'Recuerdo ' + id));
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'c65', noteId: '65', x: 10, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+      omitted: ['1', '2'],
+    });
+  });
+  let resolveEntry;
+  f.entryDeferred = { promise: new Promise(res => { resolveEntry = res; }) };
+  const p = app.abrirNotaEnBrain('1');
+  await wait(10);
+  await appActions.selectProject(B); await wait(90);
+  await appActions.selectProject(A); await wait(90);
+  assert.equal(app.lienzoListo(), true);
+  resolveEntry();
+  await p;
+  f.entryDeferred = null;
+  await wait(100);
+  assert.equal(app.w.canvas[A].cards.some(c => c.noteId === '1'), false, 'no coloca c1 en la nueva visita a A');
+  assert.deepEqual(app.w.canvas[A].omitted, ['1', '2'], 'omitted intacto en memoria tras A -> B -> A');
+  assert.deepEqual(JSON.parse(db.canvas[A]).omitted, ['1', '2'], 'omitted intacto en disco tras A -> B -> A');
+});
+
+// #378-B2. Sin caché obsoleta: no resucita un recuerdo borrado ni revierte ediciones al salir de los 60.
+await caso('#378-B2 no resucita un recuerdo borrado ni revierte ediciones al salir de los 60', async () => {
+  const { A } = await preparar(A => {
+    for (let id = 1; id <= 65; id++) db.entries.push(nuevo(id, A, id === 1 ? 'Título v1' : 'Recuerdo ' + id));
+    db.canvas[A] = JSON.stringify({
+      cards: Array.from({ length: 60 }, (_, i) => ({ id: 'c' + (i + 6), noteId: String(i + 6), x: 10, y: 10, w: 260 })),
+      edges: [],
+      groups: [],
+      omitted: ['1'],
+    });
+  });
+  // 2a: recuperar 1, quitarlo, borrarlo en el núcleo, refrescar y volver a intentar abrirlo -> falla y sigue en omitted.
+  await app.abrirNotaEnBrain('1');
+  assert.ok(app.w.canvas[A].cards.some(c => c.noteId === '1'));
+  await quitarEnUI(A, 'c1');
+  await wait(100);
+  db.entries = db.entries.filter(e => e.id !== 1);
+  await appActions.searchBrain('');
+  await wait(30);
+  const entryCallsAntes = f.entryCalls.length;
+  const toastsAntes = app.toasts.length;
+  await app.abrirNotaEnBrain('1');
+  assert.equal(f.entryCalls.length, entryCallsAntes + 1, 'consulta al núcleo al intentar recolocar recuerdo borrado');
+  assert.equal(app.w.canvas[A].cards.some(c => c.noteId === '1'), false, 'no resucita recuerdo borrado');
+  assert.deepEqual(app.w.canvas[A].omitted, ['1'], 'sigue en omitted tras fallar');
+  assert.ok(app.toasts.length > toastsAntes, 'avisa del fallo');
+
+  // 2b: recuperar 2 (v1), actualizarlo a v2 dentro de los 60 y desplazarlo de nuevo fuera de los 60 -> conserva v2.
+  db.entries.push(nuevo(1, A, 'Título v1'));
+  await app.abrirNotaEnBrain('1');
+  await wait(100);
+  assert.equal(app.w.notes.find(n => n.id === '1')?.title, 'Título v1');
+  const e1 = db.entries.find(e => e.id === 1);
+  e1.title = 'Título v2';
+  e1.version = 2;
+  e1.updated = 200;
+  await appActions.searchBrain('');
+  await wait(30);
+  assert.equal(app.w.notes.find(n => n.id === '1')?.title, 'Título v2', 'muestra v2 dentro de los 60');
+  // 60 recuerdos más recientes vuelven a desplazar el ID 1 fuera de los 60.
+  for (let id = 201; id <= 260; id++) db.entries.push(nuevo(id, A, 'Nuevo ' + id));
+  await appActions.searchBrain('');
+  await wait(40);
+  assert.equal(app.w.notes.find(n => n.id === '1')?.title, 'Título v2', 'conserva v2 al salir de los 60 y no revierte a v1');
+});
+
+// #378-B4. 120 IDs van en 1 lote; >500 IDs van en serie, se detienen si cambia el proyecto y compartir promesa no devuelve vacío.
+await caso('#378-B4 120 IDs en 1 lote, lotes >500 en serie, corte al cambiar de proyecto y promesa compartida íntegra', async () => {
+  const { A, B } = await preparar(A => {
+    for (let id = 1; id <= 130; id++) db.entries.push(nuevo(id, A, 'Recuerdo ' + id));
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'c130', noteId: '130', x: 10, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+      omitted: Array.from({ length: 120 }, (_, i) => String(i + 1)),
+    });
+  });
+  // 120 IDs en 1 sola consulta por lote.
+  const ids120 = Array.from({ length: 120 }, (_, i) => String(i + 1));
+  const res120 = await backend.loadOmittedNotes(A, ids120);
+  assert.equal(res120.length, 120);
+  assert.equal(f.entriesByIdsCalls.length, 1, '120 omitted se resuelven en 1 sola llamada');
+
+  // Dos aperturas solapadas comparten 1 sola llamada y ambas reciben la lista completa (sin cancelación compartida).
+  f.entriesByIdsCalls = [];
+  let releaseShared;
+  f.entriesByIdsDeferred = { promise: new Promise(res => { releaseShared = res; }) };
+  const p1 = backend.loadOmittedNotes(A, ids120);
+  const p2 = backend.loadOmittedNotes(A, ids120);
+  await wait(10);
+  assert.equal(f.entriesByIdsCalls.length, 1, 'aperturas solapadas con mismos IDs comparten 1 llamada');
+  releaseShared();
+  const [r1, r2] = await Promise.all([p1, p2]);
+  f.entriesByIdsDeferred = null;
+  assert.equal(r1.length, 120);
+  assert.equal(r2.length, 120);
+
+  // Con 1200 IDs (3 lotes de 500) en serie: cambiar de proyecto durante el 1er lote impide iniciar los lotes 2 y 3.
+  f.entriesByIdsCalls = [];
+  f.entriesByIdsMaxActive = 0;
+  let releaseChunk;
+  f.entriesByIdsDeferred = { promise: new Promise(res => { releaseChunk = res; }) };
+  const ids1200 = Array.from({ length: 1200 }, (_, i) => String(i + 1));
+  const pSeries = backend.loadOmittedNotes(A, ids1200);
+  await wait(10);
+  assert.equal(f.entriesByIdsCalls.length, 1, 'solo 1er lote iniciado (en serie)');
+  assert.equal(f.entriesByIdsMaxActive, 1, 'lotes de una carga corren en serie');
+  await appActions.selectProject(B);
+  await wait(90);
+  releaseChunk();
+  const resAfterSwitch = await pSeries;
+  f.entriesByIdsDeferred = null;
+  assert.deepEqual(resAfterSwitch, []);
+  assert.equal(f.entriesByIdsCalls.length, 1, 'al cambiar de proyecto no se inician los lotes 2 y 3');
+});
+
+// #378-B3-placed. Fallo al restaurar una tarjeta guardada fuera de los 60 avisa 1 vez, ofrece Reintentar y no borra ni guarda degradado.
+await caso('#378-B3-placed fallo al restaurar tarjeta guardada fuera de los 60 avisa una vez, conserva tarjeta y permite reintentar', async () => {
+  const { A } = await preparar(A => {
+    for (let id = 1; id <= 65; id++) {
+      db.entries.push(nuevo(id, A, id === 1 ? 'Tarjeta guardada fuera de 60' : 'Recuerdo ' + id));
+    }
+    f.entriesByIdsFails = true;
+    db.canvas[A] = JSON.stringify({
+      cards: [
+        { id: 'c1', noteId: '1', x: 10, y: 10, w: 260 },
+        ...Array.from({ length: 60 }, (_, i) => ({ id: 'c' + (i + 6), noteId: String(i + 6), x: 10, y: 10, w: 260 })),
+      ],
+      edges: [],
+      groups: [],
+    });
+  });
+  const diskBefore = db.canvas[A];
+  // Debe haber avisado al usuario con acción Reintentar, sin borrar c1 ni guardar el lienzo degradado.
+  const aviso = app.toasts.find(t => t.tone === 'bad' && t.action?.label === 'Reintentar');
+  assert.ok(aviso, 'emite aviso con acción Reintentar al fallar la restauración de c1');
+  assert.ok(app.w.canvas[A].cards.some(c => c.id === 'c1'), 'conserva la tarjeta c1 en el lienzo');
+  assert.equal(guardia.pendiente(), false, 'no marca edición pendiente ni guarda lienzo degradado');
+  assert.equal(db.canvas[A], diskBefore, 'no reescribe el lienzo en disco');
+
+  // Un refresco posterior mientras sigue fallando NO repite el aviso.
+  const toastsAntesRefresco = app.toasts.length;
+  await appActions.searchBrain('');
+  await wait(40);
+  assert.equal(app.toasts.length, toastsAntesRefresco, 'no repite el aviso en cada refresco');
+
+  // Al desaparecer el fallo y pulsar Reintentar, recupera título y cuerpo de c1.
+  f.entriesByIdsFails = false;
+  aviso.action.run();
+  await wait(40);
+  const recuperada = app.w.notes.find(n => n.id === '1');
+  assert.equal(recuperada?.title, 'Tarjeta guardada fuera de 60', 'Reintentar restaura título');
+  assert.equal(recuperada?.body, 'Cuerpo 1', 'Reintentar restaura cuerpo');
+});
+
+// #378-2. Si no se puede cargar, avisa y sigue en omitted; nunca se quita de omitted antes de tener la tarjeta.
+await caso('#378-2 fallo al cargar avisa y conserva omitted; nunca quita de omitted antes de tener la tarjeta', async () => {
+  const { A } = await preparar(A => {
+    for (let id = 1; id <= 65; id++) db.entries.push(nuevo(id, A, 'Recuerdo ' + id));
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'c65', noteId: '65', x: 10, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+      omitted: ['1'],
+    });
+  });
+  let rejectEntry;
+  f.entryDeferred = { promise: new Promise((_, rej) => { rejectEntry = rej; }) };
+  const toastsAntes = app.toasts.length;
+  const p = app.abrirNotaEnBrain('1');
+  await wait(10);
+  // Mientras la carga está en vuelo, sigue en omitted y no hay tarjeta.
+  assert.deepEqual(app.w.canvas[A].omitted, ['1'], 'sigue en omitted durante la carga');
+  assert.equal(app.w.canvas[A].cards.some(c => c.noteId === '1'), false, 'sin tarjeta antes de cargar');
+
+  rejectEntry(new Error('fallo de lectura'));
+  await p;
+  f.entryDeferred = null;
+  assert.deepEqual(app.w.canvas[A].omitted, ['1'], 'tras fallar sigue en omitted');
+  assert.equal(app.w.canvas[A].cards.some(c => c.noteId === '1'), false, 'tras fallar no crea tarjeta');
+  assert.ok(app.toasts.length > toastsAntes, 'emite aviso al usuario');
+  assert.ok(app.toasts.slice(toastsAntes).some(t => t.tone === 'bad'), 'aviso de error');
+});
+
+// #378-3. Un recuerdo archivado o borrado en omitted no se ofrece como recuperable y no provoca errores.
+await caso('#378-3 recuerdo archivado o borrado en omitted no se ofrece ni provoca errores', async () => {
+  const { A } = await preparar(A => {
+    for (let id = 1; id <= 65; id++) db.entries.push(nuevo(id, A, 'Recuerdo ' + id));
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'c65', noteId: '65', x: 10, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+      omitted: ['999', '1', 'no-numerico'],
+    });
+  });
+  const toastsAntes = app.toasts.length;
+  const faltantes = pure.omittedFaltantes(app.w.canvas[A].omitted, new Set(app.w.notes.map(n => n.id)));
+  assert.deepEqual(faltantes, ['999', '1'], 'filtra ids no numéricos sin fallar');
+  const recuperables = await backend.loadOmittedNotes(A, faltantes);
+  assert.deepEqual(recuperables.map(n => n.id), ['1'], 'el borrado (999) no se ofrece y el vivo (1) sí');
+  assert.equal(app.toasts.length, toastsAntes, 'sin toasts de error al inspeccionar omitted con borrados');
+  assert.equal(f.avisos.length, 0, 'sin avisos de error del backend');
+});
+
+// #378-5. Cambiar de proyecto durante la carga no mezcla recuerdos ni modifica omitted del proyecto anterior o nuevo.
+await caso('#378-5 cambiar de proyecto durante la carga no mezcla proyectos', async () => {
+  const { A, B } = await preparar(A => {
+    for (let id = 1; id <= 65; id++) db.entries.push(nuevo(id, A, 'Antiguo A ' + id));
+    db.canvas[A] = JSON.stringify({
+      cards: [{ id: 'c65', noteId: '65', x: 10, y: 10, w: 260 }],
+      edges: [],
+      groups: [],
+      omitted: ['1'],
+    });
+  });
+  let resolveEntry;
+  let resolveBatch;
+  f.entryDeferred = { promise: new Promise(res => { resolveEntry = res; }) };
+  f.entriesByIdsDeferred = { promise: new Promise(res => { resolveBatch = res; }) };
+  const toastsAntes = app.toasts.length;
+  const pOmitted = backend.loadOmittedNotes(A, ['1']);
+  const pOpen = app.abrirNotaEnBrain('1');
+  await wait(10);
+  // Cambia de proyecto A -> B mientras las lecturas de A están en vuelo.
+  await appActions.selectProject(B);
+  await wait(90);
+  resolveEntry();
+  resolveBatch();
+  const resOmitted = await pOmitted;
+  await pOpen;
+  f.entryDeferred = null;
+  f.entriesByIdsDeferred = null;
+
+  assert.deepEqual(resOmitted, [], 'loadOmittedNotes descarta resultados tras cambiar de proyecto');
+  assert.equal(app.projectId(), B);
+  assert.equal(app.w.canvas[B].cards.some(c => c.noteId === '1'), false, 'B no recibe tarjeta de A');
+  assert.equal(app.w.notes.some(n => n.id === '1'), false, 'B no recibe recuerdo de A');
+  assert.equal('omitted' in app.w.canvas[B], false, 'B no hereda omitted de A');
+  assert.deepEqual(JSON.parse(db.canvas[A]).omitted, ['1'], 'A conserva su omitted intacto');
+  assert.equal(app.toasts.length, toastsAntes, 'sin toasts tardíos al cambiar de proyecto');
+});
+
+// #378-B5. Tarjeta recuperada y guardada conserva título y cuerpo tras A -> B -> A y tras reinicio limpio.
+await caso('#378-B5 tarjeta recuperada conserva título y cuerpo tras guardar, A -> B -> A y reinicio limpio', async () => {
+  const { A, B } = await preparar(A => {
+    for (let id = 1; id <= 65; id++) {
+      db.entries.push(nuevo(id, A, id === 1 ? 'Decisión fundacional persistente' : 'Recuerdo ' + id));
+    }
+    db.canvas[A] = JSON.stringify({
+      cards: Array.from({ length: 60 }, (_, i) => ({ id: 'c' + (i + 6), noteId: String(i + 6), x: 10, y: 10, w: 260 })),
+      edges: [],
+      groups: [],
+      omitted: ['1'],
+    });
+  });
+  await app.abrirNotaEnBrain('1');
+  await wait(100);
+  assert.equal(guardia.pendiente(), false, 'guardado completado');
+  assert.ok(JSON.parse(db.canvas[A]).cards.some(c => c.id === 'c1'));
+
+  // A -> B -> A: el recuerdo 1 sigue fuera de los 60, pero se resuelve al cargar el lienzo.
+  await appActions.selectProject(B); await wait(90);
+  await appActions.selectProject(A); await wait(90);
+  const trasVolver = app.w.notes.find(n => n.id === '1');
+  assert.equal(trasVolver?.title, 'Decisión fundacional persistente', 'título conservado tras A -> B -> A');
+  assert.equal(trasVolver?.body, 'Cuerpo 1', 'cuerpo conservado tras A -> B -> A');
+
+  // Reinicio limpio (nuevo RealBackend + createApp leyendo el lienzo persistido en db.canvas[A]).
+  const backend2 = new RealBackend();
+  const app2 = createApp(backend2);
+  await app2.boot();
+  await appActions.selectProject(B); await wait(90);
+  await appActions.selectProject(A); await wait(90);
+  const trasReinicio = app2.w.notes.find(n => n.id === '1');
+  assert.equal(trasReinicio?.title, 'Decisión fundacional persistente', 'título conservado tras reinicio limpio');
+  assert.equal(trasReinicio?.body, 'Cuerpo 1', 'cuerpo conservado tras reinicio limpio');
 });
 
 assert.deepEqual(fallos, [], 'casos fallidos de #359');

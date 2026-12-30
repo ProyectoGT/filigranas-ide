@@ -2,8 +2,9 @@ import { For, Show, createEffect, createMemo, createSignal, onCleanup, onMount }
 import { installFocusTrap } from '../../ui/components/A11yFocusTrap';
 import { appState } from '../../app/store';
 import { controlActions, globallyPaused } from '../../app/control/controlStore';
+import { omittedFaltantes } from '../data/pure';
 import type { App } from '../store';
-import { THEMES, type ToolId } from '../types';
+import { THEMES, type Note, type ToolId } from '../types';
 import { Icon } from '../ui/Icon';
 import { combo } from '../ui/WindowChrome';
 
@@ -15,13 +16,69 @@ export function Palette(p: { app: App }) {
   const a = p.app;
   const [q, setQ] = createSignal('');
   const [sel, setSel] = createSignal(0);
+  const [omittedNotes, setOmittedNotes] = createSignal<Note[]>([]);
+  const [omittedRetry, setOmittedRetry] = createSignal(0);
   let input!: HTMLInputElement;
   let dialog!: HTMLDivElement;
   onMount(() => { const release = installFocusTrap(dialog, () => a.setPalette(false)); input.focus(); onCleanup(release); });
+
+  // Solo consulta al núcleo los IDs de `omitted` que quedaron fuera de los 60 cargados, al abrir la paleta
+  // (nunca al abrir la app ni al teclear). La clave primitiva evita reconsultas en cada tick e incluye la visita.
+  const missingOmittedKey = createMemo(() => {
+    const pid = a.projectId();
+    const visita = a.projectVisit();
+    const retry = omittedRetry();
+    const cv = a.w.canvas?.[pid];
+    if (!cv?.omitted?.length) return `${visita}\0${retry}\0${pid}\0`;
+    const loaded = new Set((a.w.notes ?? []).filter(n => n.projectId === pid).map(n => n.id));
+    const missing = omittedFaltantes(cv.omitted, loaded);
+    return `${visita}\0${retry}\0${pid}\0${missing.join(',')}`;
+  });
+  let omittedSeq = 0;
+  createEffect(() => {
+    const key = missingOmittedKey();
+    const [visitaRaw, , pid, raw] = key.split('\0');
+    const visita = Number(visitaRaw);
+    const missing = raw ? raw.split(',') : [];
+    const seq = ++omittedSeq;
+    setOmittedNotes([]);
+    if (!missing.length || !a.api.loadOmittedNotes) return;
+    let alive = true;
+    onCleanup(() => { alive = false; });
+    void a.api.loadOmittedNotes(pid, missing).then(
+      notes => {
+        if (!alive || seq !== omittedSeq || a.projectVisit() !== visita || a.projectId() !== pid) return;
+        setOmittedNotes(notes.filter(n => n.projectId === pid));
+      },
+      err => {
+        if (!alive || seq !== omittedSeq || a.projectVisit() !== visita || a.projectId() !== pid) return;
+        a.toast({
+          tone: 'bad',
+          title: 'No se pudieron cargar los recuerdos quitados',
+          detail: String(err instanceof Error ? err.message : err),
+          action: {
+            label: 'Reintentar',
+            run: () => {
+              if (alive) setOmittedRetry(n => n + 1);
+              else a.setPalette(true);
+            },
+          },
+        });
+      },
+    );
+  });
+
+  const brainNotes = createMemo(() => {
+    const pid = a.projectId();
+    const loaded = (a.w.notes ?? []).filter(n => n.projectId === pid);
+    const seen = new Set(loaded.map(n => n.id));
+    const extra = omittedNotes().filter(n => n.projectId === pid && !seen.has(n.id));
+    return [...loaded, ...extra];
+  });
   const all = createMemo<Cmd[]>(() => [
     ...a.w.sessions.filter(s => s.projectId === a.projectId() && !s.archived && s.group !== 'archivo').map(s => ({ group: 'Conversaciones', label: s.title, hint: a.w.projects.find(x => x.id === s.projectId)?.name, icon: 'chat', run: () => a.openSession(s.id, s.projectId) })),
     ...TOOLS.map(([id, l, i]) => ({ group: 'Herramientas', label: l, icon: i, run: () => a.openTool(id) })),
-    ...a.w.notes.filter(n => n.projectId === a.projectId()).map(n => ({ group: 'Brain', label: n.title, icon: 'graph', run: () => a.abrirNotaEnBrain(n.id) })),
+    ...brainNotes().map(n => ({ group: 'Brain', label: n.title, icon: 'graph', run: () => { void a.abrirNotaEnBrain(n.id); } })),
     { group: 'Ir', label: 'Inicio', icon: 'inicio', run: () => a.goHome() },
     ...a.w.projects.filter(pr => !a.real || !appState.projects.find(x => x.path === pr.id)?.archived).map(pr => ({ group: 'Proyectos', label: pr.name, hint: pr.branch, icon: 'workspace', run: () => a.setProject(pr.id) })),
     { group: 'Vista', label: a.focus() ? 'Salir de Focus' : 'Entrar en Focus', hint: combo('.'), icon: 'focus', run: () => a.setFocus(!a.focus()) },

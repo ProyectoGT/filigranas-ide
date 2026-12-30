@@ -374,6 +374,7 @@ pub fn run() {
             updates::update_install,
             brain::brain_search,
             brain::brain_entry,
+            brain::brain_entries_by_ids,
             brain_graph::brain_graph,
             brain::brain_preview,
             brain::brain_save,
