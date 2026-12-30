@@ -18,6 +18,7 @@ registerSwitchGuard(() => { const n = pendingFiles().length; return n ? `${n} ar
 import { chatPanes } from '../../chatPanels';
 import { unifiedDiff } from '../../unifiedDiff';
 import { insertInto, send as sendParts } from './composer';
+import { evidenciaRegistrada } from './resultadoTarea';
 import type { World, LiveEvent, FiligranasBackend, LarryStatus, LarryDiff, RevisionPush } from './backend';
 import { toThemeId, type Agent, type Busy, type Message, type Note, type NoteKind, type Part, type Project, type Session, type Task, type ThemeId } from '../types';
 
@@ -150,7 +151,7 @@ function buildWorld(): World {
     id: 'T-' + t.id, title: t.title, lane: t.sessions[0]?.engine ?? 'tú', start: Math.max(-160, toMin(t.createdAt || t0)),
     end: phase(t.phase) === 'done' ? Math.min(0, toMin(t.updatedAt)) : undefined, state: phase(t.phase),
     deps: (t.waitingFor ?? []).map(d => 'T-' + d), sessionId: t.sessions[0] ? String(t.sessions[0].id) : undefined,
-    model: t.sessions[0]?.engine ?? '', evidence: [], instructions: t.goal || '', tools: [], criteria: t.criteria || undefined, phase: t.phase, acceptBlock: motivoAceptar(t) ?? undefined, retryBlock: motivoReintentar(t) ?? undefined,
+    model: t.sessions[0]?.engine ?? '', evidence: evidenciaRegistrada(t), instructions: t.goal || '', tools: [], criteria: t.criteria || undefined, phase: t.phase, acceptBlock: motivoAceptar(t) ?? undefined, retryBlock: motivoReintentar(t) ?? undefined, updated: t.updatedAt,
   }));
   const jd = [...(appState.jevDecisions ?? [])].sort((x, y) => y.createdAt - x.createdAt)[0];
   const review = jd ? { verdict: jd.decisionKind.toUpperCase(), detail: `Jev · ${jd.reason}`, ok: !/rechaz|no_apto|deny|block/i.test(jd.decisionKind + jd.choiceJson) } : undefined;
@@ -568,6 +569,10 @@ export class RealBackend implements FiligranasBackend {
   async openFile(path: string) { await appActions.openFileInEditor(path); }
   async acceptTask(id: string) { const t = appState.tasks.find(x => 'T-' + x.id === id); if (t && appState.activeProject) await aceptarTarea(taskDeps(), appState.activeProject, t); }
   async retryTask(id: string) { const t = appState.tasks.find(x => 'T-' + x.id === id); if (t && appState.activeProject) await reintentarTarea(taskDeps(), appState.activeProject, t); }
+  async taskRuns(id: string) {
+    const project = appState.activeProject, t = appState.tasks.find(x => 'T-' + x.id === id);
+    return project && t ? ipcTasks.runs(project, t.id) : [];
+  }
   async larryPropose() { await appActions.proposeLarryCommits(); }
   async larryRefresh() { await this.refreshExternal(appState.activeProject ?? ''); }
   /** Si la sesión activa tiene worktree propio, Larry revisa ese árbol; si no, el checkout del proyecto. */

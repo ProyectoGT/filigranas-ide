@@ -2289,7 +2289,8 @@ function mockHealth(): HealthRun[] {
   ];
 }
 
-function mockRuns(task: number) {
+function mockRuns(task: number): Record<string, unknown>[] {
+  if (task === 1 || task === 7) return [{ ...mockRuns(2)[0]!, id: task * 10, outcome: 'completed', attempt: 1, durationMs: 412e3, startedMs: Date.now() - 4e6, result: task === 1 ? 'Tabla cola_reintentos creada con su migración reversible y sus índices.' : 'Sin hallazgos altos. Una nota: limitar el número de reintentos por cliente.' }];
   if (task !== 2) return [];
   return [{ error: null, waitingPermissions: 0, attempt: null, prompt: null, result: null, dispatchedMs: null, id: 11, sessionId: 1, provider: 'codex', model: 'gpt-6-sol', startedMs: Date.now() - 900e3, durationMs: null, outcome: 'running', retry: false, inputTokens: 18200, cachedInputTokens: 9000, outputTokens: 2100, costEstimateUsd: null, quotaShort: null, quotaLong: null, contextTokens: 41000, memory: [],
     routing: { source: 'jev', reason: 'Cambio acotado con pruebas existentes', effort: 'medio', recommendedEffort: 'medio', confidence: 0.82, model: 'gpt-6-sol', inputTokens: null, outputTokens: null, costEstimateUsd: null, durationMs: null, complexity: 'media', review: null, context: null } }];

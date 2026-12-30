@@ -85,6 +85,8 @@ export interface FiligranasBackend {
   /** Acepta (task_save → done) o reintenta (flow_enqueue) una tarea; informa del resultado real. */
   acceptTask?(id: string): Promise<void>;
   retryTask?(id: string): Promise<void>;
+  /** Intentos de una tarea con su desenlace, texto final y error. */
+  taskRuns?(id: string): Promise<import('../../ipc').TaskRun[]>;
   larryPropose?(): Promise<void>;
   larryApply?(): Promise<void>;
   /** Revisión previa a publicar los commits de la rama; `confirmar` publica justo lo revisado. */
