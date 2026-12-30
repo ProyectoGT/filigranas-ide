@@ -8,10 +8,11 @@ import {
   calcularVentana,
   filtrarEventosLog,
   formatearRegistro,
-  PREDICADO_LOG,
+  predicadoLog,
   recolectarInformes,
   resumirInformeCrashTexto,
   resumirInformeIps,
+  verificarBundlesChrome,
 } from '../scripts/ci/diagnostico-sigkill-macos.mjs';
 
 test('formatearRegistro rechaza texto hostil en CADA campo y lo sustituye por otro', () => {
@@ -109,6 +110,51 @@ test('filtrarEventosLog mantiene SIGKILL sin PID frente a 60 jetsam y aprende PI
   assert.equal(filtrarEventosLog([helper, sigkill].join('\n'), [], 40).lineas[0].includes('emisor=Google Chrome Helper (Renderer)[4123]'), true);
 });
 
+test('el ruido de launchd del job 163140203633 no desplaza la salida de Chromium ni su validación de firma', () => {
+  const chrome = '2026-12-29 20:32:37.100 I  launchd[1:10] Chromium[4123] exited';
+  const firma = '2026-12-29 20:32:37.110 E  amfid[99:30] proc 4123 code signature invalid /Users/fixture/PRIVATE_FIXTURE';
+  // El job llenó las 40 plazas con SIGKILL de launchd. Los mensajes aquí son sintéticos.
+  const ruido = Array.from({ length: 40 + 12_672 }, (_, i) =>
+    `2026-12-29 20:33:00.000 I  launchd[1:10] [pid ${5000 + i}] exited due to SIGKILL | sent by Indexer[54]`,
+  );
+  const { lineas, omitidas } = filtrarEventosLog([chrome, firma, ...ruido].join('\n'));
+
+  assert.equal(lineas.length, 40);
+  assert.equal(omitidas, ruido.length + 2 - lineas.length);
+  assert.match(lineas[0], /objetivoPid=4123.*EXITED,CHROME/);
+  assert.match(lineas[1], /emisor=amfid\[99\].*objetivoPid=4123.*CODESIGNING/);
+  assert.doesNotMatch(lineas.join('\n'), /\/Users|PRIVATE_FIXTURE|Indexer/);
+});
+
+test('el predicado de macOS filtra el ruido de launchd antes de la captura', { skip: process.platform !== 'darwin' }, () => {
+  const evaluar = `
+    ObjC.import('Foundation');
+    function run(argv) {
+      const eventos = JSON.parse(argv[0]);
+      return JSON.stringify(argv.slice(1).map(formato => {
+        const predicado = $.NSPredicate.predicateWithFormatArgumentArray(formato, $([]));
+        return eventos.map(evento => predicado.evaluateWithObject($(evento)));
+      }));
+    }
+  `;
+  const eventos = [
+    { process: 'launchd', eventMessage: '[pid 5000] exited due to SIGKILL | sent by Indexer[54]' },
+    { process: 'launchd', eventMessage: '[pid 41230] exited due to SIGKILL' },
+    { process: 'launchd', eventMessage: '[pid 4123] exited due to SIGKILL' },
+    { process: 'launchd', eventMessage: 'Chromium[7750] exited' },
+    { process: 'amfid', eventMessage: '<private> code signature invalid' },
+    { process: 'Google Chrome for Testing', eventMessage: 'exited' },
+    { process: 'runningboardd', eventMessage: 'acquired assertion for Google Chrome' },
+  ];
+  const salida = execFileSync('/usr/bin/osascript', [
+    '-l', 'JavaScript', '-e', evaluar, JSON.stringify(eventos), predicadoLog(), predicadoLog(['4123']),
+  ], { encoding: 'utf8', timeout: 5000 });
+  assert.deepEqual(JSON.parse(salida), [
+    [false, false, false, true, true, true, false],
+    [false, false, true, true, true, true, false],
+  ]);
+});
+
 test('filtrarEventosLog separa PID de víctima y causante y oculta nombres no permitidos', () => {
   const salida = [
     '2026-12-29 20:32:37.100 I  launchd[1:10] [pid 4123] exited due to SIGKILL | sent by Other Process[54]',
@@ -127,7 +173,40 @@ test('filtrarEventosLog separa PID de víctima y causante y oculta nombres no pe
   assert.equal(lineas.join('\n').includes('Other'), false);
   assert.match(lineas[3], /emisor=runningboardd\[120\].*objetivoPid=4123.*por=launchd.*TERMINATION/);
   assert.match(lineas[4], /emisor=amfid\[99\].*objetivoPid=4123.*CODESIGNING.*PRIVATE/);
-  assert.match(PREDICADO_LOG, /runningboardd/);
+});
+
+test('el log conserva el nombre cerrado de Chrome for Testing y sus helpers', () => {
+  const salida = [
+    '2026-12-29 20:32:37.100 I  Google Chrome for Testing[4123:10] exited',
+    '2026-12-29 20:32:37.110 I  Google Chrome for Testing Helper (Renderer)[4124:10] exited',
+  ].join('\n');
+  const { lineas } = filtrarEventosLog(salida);
+  assert.match(lineas[0], /emisor=Google Chrome for Testing\[4123\]/);
+  assert.match(lineas[1], /emisor=Google Chrome for Testing Helper \(Renderer\)\[4124\]/);
+});
+
+test('verifica los bundles instalados dentro del mismo presupuesto y solo publica sus nombres', () => {
+  const llamadas: Array<{ args: string[]; timeout: number; deadline: number }> = [];
+  const comando = (binario: string, args: string[], timeout: number, deadline: number) => {
+    llamadas.push({ args, timeout, deadline });
+    const esTesting = args.at(-1)?.includes('for Testing.app');
+    if (binario.endsWith('PlistBuddy')) return { ok: true, estado: 'exit=0', salida: esTesting ? '123.0.0' : '122.0.0' };
+    if (binario.endsWith('codesign') && esTesting) return { ok: false, estado: 'exit=1', salida: 'PRIVATE_FIXTURE' };
+    return { ok: true, estado: 'exit=0', salida: 'PRIVATE_FIXTURE' };
+  };
+  const deadline = 123_000;
+  assert.deepEqual(verificarBundlesChrome(deadline, () => true, comando), [
+    'bundle=Google Chrome | version=122.0.0 | codesign=valido (solo-bundle-principal) | quarantine=presente',
+    'bundle=Google Chrome for Testing | version=123.0.0 | codesign=exit=1 (solo-bundle-principal) | quarantine=presente',
+  ]);
+  assert.deepEqual(llamadas.map(({ timeout }) => timeout), [2000, 4000, 2000, 2000, 4000, 2000]);
+  assert.equal(llamadas.every((llamada) => llamada.deadline === deadline), true);
+
+  llamadas.length = 0;
+  const soloTesting = verificarBundlesChrome(deadline, (ruta: string) => ruta.endsWith('for Testing.app'), comando);
+  assert.equal(soloTesting[0], 'bundle=Google Chrome | app=ausente');
+  assert.deepEqual(llamadas.map(({ timeout }) => timeout), [4000, 8000, 4000]);
+  assert.equal(llamadas.every(({ args }) => args.at(-1)?.includes('for Testing.app')), true);
 });
 
 test('calcularVentana usa la misma ventana exacta para informes y log y rechaza valores corruptos', () => {

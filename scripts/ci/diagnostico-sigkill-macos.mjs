@@ -6,8 +6,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const APP_CHROME = '/Applications/Google Chrome.app';
-const INFO_PLIST_CHROME = `${APP_CHROME}/Contents/Info.plist`;
+const NOMBRES_CHROME = ['Google Chrome', 'Google Chrome for Testing'];
 const MAX_TAMANO_INFORME_BYTES = 2 * 1024 * 1024;
 const MAX_INFORMES = 5;
 const MAX_EVENTOS_LOG = 40;
@@ -17,8 +16,9 @@ const VENTANA_DEFECTO_MIN = 15;
 const VENTANA_MAX_MIN = 30;
 
 const PROCESOS_PERMITIDOS = new Map([
-  'Google Chrome', 'Google Chrome Helper', 'Google Chrome Helper (Renderer)',
-  'Google Chrome Helper (GPU)', 'Google Chrome Helper (Plugin)', 'Chromium', 'Microsoft Edge',
+  ...NOMBRES_CHROME.flatMap((nombre) => ['', ' Helper', ' Helper (Renderer)', ' Helper (GPU)', ' Helper (Plugin)']
+    .map((sufijo) => nombre + sufijo)),
+  'Chromium', 'Microsoft Edge',
   'kernel', 'kernel_task', 'launchd', 'runningboardd', 'amfid', 'syspolicyd',
   'taskgated', 'ReportCrash', 'osanalyticshelper', 'jetsam', 'memorystatus',
   'killall', 'kill', 'pkill', 'node', 'bash', 'zsh', 'sh', 'GoogleUpdater', 'ksagent', 'Keystone',
@@ -48,13 +48,31 @@ const RE_EXC = /\b(EXC_[A-Z_]{1,24})\b/;
 const RE_LOG_COMPACT = /^(\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{1,6}) +[A-Za-z]{1,3} +([^[\r\n]+?)\[(\d+):[^\]]+\] +(.*)$/;
 const RE_POR = /(?:sent|reported)\s+by\s+([^[\r\n|()]+?)(?:\[(\d{1,10})\])?(?=\s*(?:\||$|\(|,))/i;
 
-export const PREDICADO_LOG =
-  '(process IN {"kernel", "launchd", "runningboardd", "amfid", "syspolicyd", "taskgated", "ReportCrash", "osanalyticshelper"} AND (' +
-  'eventMessage CONTAINS[c] "SIGKILL" OR eventMessage CONTAINS[c] "kill" OR eventMessage CONTAINS[c] "termination" ' +
-  'OR eventMessage CONTAINS[c] "terminated" OR eventMessage CONTAINS[c] "exited" OR eventMessage CONTAINS[c] "code sign" ' +
-  'OR eventMessage CONTAINS[c] "AMFI" OR eventMessage CONTAINS[c] "jetsam" OR eventMessage CONTAINS[c] "memorystatus" ' +
-  'OR eventMessage CONTAINS[c] "Chrome")) OR (process CONTAINS[c] "Chrome" AND (' +
-  'eventMessage CONTAINS[c] "SIGKILL" OR eventMessage CONTAINS[c] "terminated" OR eventMessage CONTAINS[c] "exited"))';
+function contieneAlguno(campo, terminos) {
+  return `(${terminos.map((termino) => `${campo} CONTAINS[c] "${termino}"`).join(' OR ')})`;
+}
+
+export function predicadoLog(pidsInformes = []) {
+  const chrome = ['Chrome', 'Chromium'];
+  const procesos = `process IN {${[...EMISORES_SISTEMA].map((p) => `"${p}"`).join(', ')}}`;
+  const procesoChrome = contieneAlguno('process', chrome);
+  const fallosSistema = contieneAlguno('eventMessage', ['code sign', 'codesigning', 'cs_kill', 'invalid page', 'AMFI', 'jetsam', 'memorystatus']);
+  const fallos = contieneAlguno('eventMessage', ['kill', 'terminated', 'termination', 'exited']);
+  const objetivos = [contieneAlguno('eventMessage', chrome)];
+  const pids = [...new Set(pidsInformes.map(String))]
+    .filter((pid) => /^[1-9]\d{0,9}$/.test(pid) && pid !== '1')
+    .slice(0, MAX_EVENTOS_LOG);
+  if (pids.length) {
+    const pid = `(?:${pids.join('|')})`;
+    const patron = String.raw`.*(?:\b(?:pid|proc|process)[=:\s]+${pid}\b|\[${pid}\]|\(${pid}\)).*`;
+    objetivos.push(`eventMessage MATCHES[c] ${JSON.stringify(patron)}`);
+  }
+  // launchd registra SIGKILL rutinarios. Exige evidencia de Chrome antes de llenar el búfer.
+  const fallosDeOtrosEmisores = '(process != "launchd" AND eventMessage CONTAINS[c] "SIGKILL")';
+  const falloConObjetivo = `(${fallos} AND (${objetivos.join(' OR ')}))`;
+  return `(${procesos} AND (${fallosSistema} OR ${fallosDeOtrosEmisores} OR ${falloConObjetivo}))`
+    + ` OR (${procesoChrome} AND (${fallos} OR ${fallosSistema}))`;
+}
 
 const canonHora = (v) => {
   const s = String(v ?? '').trim();
@@ -205,11 +223,12 @@ export function filtrarEventosLog(salida, pidsIniciales = [], maxEventos = MAX_E
     const emisor = canonProceso(emisorRaw);
     const emisorPid = canonEntero(emisorPidRaw);
     const tags = etiquetarTexto(msg);
-    const esChrome = tags.includes('CHROME') || /chrome|chromium/i.test(emisorRaw);
+    const emisorChrome = /chrome|chromium/i.test(emisorRaw);
     const mPor = msg.match(RE_POR);
     const por = mPor ? mPor[1].trim() : undefined;
     const porPid = mPor?.[2] ? canonEntero(mPor[2]) : null;
     const msgVictima = mPor ? msg.replace(mPor[0], ' ') : msg;
+    const esChrome = emisorChrome || /chrome|chromium/i.test(msgVictima);
     const objPids = new Set();
     for (const re of [/\b(?:pid|proc|process)[=:\s]+(\d{1,10})\b/gi, /(?:\[|\()(\d{2,10})(?:\]|\))/g]) {
       for (const hit of msgVictima.matchAll(re)) {
@@ -217,7 +236,8 @@ export function filtrarEventosLog(salida, pidsIniciales = [], maxEventos = MAX_E
         if (p && p !== porPid) objPids.add(p);
       }
     }
-    if (esChrome) { if (emisorPid) pids.add(emisorPid); for (const p of objPids) pids.add(p); }
+    if (emisorChrome && emisorPid) pids.add(emisorPid);
+    if (esChrome) for (const p of objPids) pids.add(p);
     eventos.push({ idx: eventos.length, hora, emisor, emisorPid, objPids: [...objPids], por, porPid, tags, esChrome });
   }
   const candidatos = [];
@@ -225,9 +245,14 @@ export function filtrarEventosLog(salida, pidsIniciales = [], maxEventos = MAX_E
     const tieneTag = ev.tags.some((t) => ETIQUETAS_RELEVANTES.has(t));
     const esSigkill = ev.tags.includes('SIGKILL');
     const esCritico = ev.tags.some((t) => ETIQUETAS_CRITICAS.has(t));
-    const correlacionado = [ev.emisorPid, ...ev.objPids].some((p) => p && pids.has(p));
-    if ((!tieneTag && !ev.esChrome) || (!ev.esChrome && !correlacionado && !(EMISORES_SISTEMA.has(ev.emisor) && tieneTag))) { omitidas++; continue; }
-    const prioridad = (correlacionado && esSigkill) ? 5 : esSigkill ? 4 : (correlacionado && esCritico) ? 3 : (correlacionado || esCritico) ? 2 : ev.esChrome ? 1 : 0;
+    const esSistema = EMISORES_SISTEMA.has(ev.emisor);
+    const correlacionado = ev.objPids.some((p) => pids.has(p)) || (!esSistema && pids.has(ev.emisorPid));
+    const vinculado = ev.esChrome || correlacionado;
+    if ((!tieneTag && !ev.esChrome) || (!vinculado && !esSistema)) { omitidas++; continue; }
+    let prioridad = 0;
+    if (vinculado && tieneTag) prioridad = esSigkill ? 5 : esCritico ? 4 : 3;
+    else if (esSigkill) prioridad = 2;
+    else if (esCritico) prioridad = 1;
     candidatos.push({
       idx: ev.idx,
       prioridad,
@@ -248,6 +273,26 @@ function ejecutar(binario, args, timeoutMs, deadlineMs) {
   return { ok: res.status === 0, estado: res.signal ? `signal=${res.signal}` : `exit=${res.status}`, salida };
 }
 
+export function verificarBundlesChrome(deadlineMs, existe = existsSync, comando = ejecutar) {
+  const bundles = NOMBRES_CHROME.map((nombre) => {
+    const ruta = `/Applications/${nombre}.app`;
+    return { nombre, ruta, presente: existe(ruta) };
+  });
+  // Reparte los 16 s de este apartado entre los bundles instalados.
+  const divisor = bundles.filter(({ presente }) => presente).length || 1;
+  return bundles.map(({ nombre, ruta, presente }) => {
+    const bundle = `bundle=${nombre}`;
+    if (!presente) return `${bundle} | app=ausente`;
+    const plist = comando('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', `${ruta}/Contents/Info.plist`], 4_000 / divisor, deadlineMs);
+    const ver = plist.salida.trim().match(RE_VERSION)?.[0] ?? 'otro';
+    // Solo paquete principal (sin --deep) para respetar el presupuesto de tiempo.
+    const cs = comando('/usr/bin/codesign', ['--verify', '--strict', ruta], 8_000 / divisor, deadlineMs);
+    const xa = comando('/usr/bin/xattr', ['-p', 'com.apple.quarantine', ruta], 4_000 / divisor, deadlineMs);
+    const quarantine = xa.estado === 'ENOENT' ? 'no-disponible' : xa.ok ? 'presente' : 'ausente';
+    return `${bundle} | version=${ver} | codesign=${cs.ok ? 'valido' : cs.estado} (solo-bundle-principal) | quarantine=${quarantine}`;
+  });
+}
+
 export function ejecutarDiagnosticoMacOS() {
   if (process.platform !== 'darwin') { console.log('[diagnostico-sigkill] omitido: solo aplica a macOS'); return; }
   const deadlineMs = Date.now() + PRESUPUESTO_TOTAL_MS;
@@ -259,21 +304,13 @@ export function ejecutarDiagnosticoMacOS() {
   console.log(`resumen: mostrados=${informes.lineas.length} omitidos=${informes.omitidos}`);
 
   console.log(`\n=== [diagnostico-sigkill] 2. Registro unificado (últimos ${minutosLog}m) ===`);
-  const logRes = ejecutar('/usr/bin/log', ['show', '--style', 'compact', '--info', '--last', `${minutosLog}m`, '--predicate', PREDICADO_LOG], 18_000, deadlineMs);
+  const logRes = ejecutar('/usr/bin/log', ['show', '--style', 'compact', '--info', '--last', `${minutosLog}m`, '--predicate', predicadoLog(informes.pids)], 18_000, deadlineMs);
   const eventos = filtrarEventosLog(logRes.salida, informes.pids);
   for (const linea of eventos.lineas) console.log(`- ${linea}`);
   console.log(`resumen: estado=${logRes.estado} mostrados=${eventos.lineas.length} omitidas=${eventos.omitidas}`);
 
   console.log('\n=== [diagnostico-sigkill] 3. Binario y firma ===');
-  if (!existsSync(APP_CHROME)) { console.log('app=ausente'); } else {
-    const plist = ejecutar('/usr/libexec/PlistBuddy', ['-c', 'Print :CFBundleShortVersionString', INFO_PLIST_CHROME], 4_000, deadlineMs);
-    const ver = plist.salida.trim().match(RE_VERSION)?.[0] ?? 'otro';
-    // Solo paquete principal (sin --deep) para respetar el presupuesto de tiempo.
-    const cs = ejecutar('/usr/bin/codesign', ['--verify', '--strict', APP_CHROME], 8_000, deadlineMs);
-    const xa = ejecutar('/usr/bin/xattr', ['-p', 'com.apple.quarantine', APP_CHROME], 4_000, deadlineMs);
-    const quarantine = xa.estado === 'ENOENT' ? 'no-disponible' : xa.ok ? 'presente' : 'ausente';
-    console.log(`version=${ver} | codesign=${cs.ok ? 'valido' : cs.estado} (solo-bundle-principal) | quarantine=${quarantine}`);
-  }
+  for (const bundle of verificarBundlesChrome(deadlineMs)) console.log(bundle);
 
   console.log('\n=== [diagnostico-sigkill] 4. Presión de memoria ===');
   const mp = ejecutar('/usr/bin/memory_pressure', ['-Q'], 4_000, deadlineMs);
