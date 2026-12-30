@@ -69,7 +69,7 @@ export function LarryCommits(p: { app: App }) {
           <h4>Propuesta para {pl().branch}</h4>
           <Show when={pl().notes}><p class="quiet">{pl().notes}</p></Show>
           <For each={pl().commits} fallback={<p class="quiet">Larry no encontró cambios que agrupar.</p>}>{(c, i) => (
-            <div data-larry-commit>
+            <div class="set-row form" data-larry-commit>
               <input aria-label={`Mensaje del commit ${i() + 1}`} value={c.message} disabled={busy() === 'aplicar'} onInput={e => appActions.editLarryMessage(i(), e.currentTarget.value)} />
               <For each={c.files}>{f => <span class="quiet mono" style={{ display: 'block' }}>{f}</span>}</For>
             </div>
@@ -92,7 +92,8 @@ export function LarryCommits(p: { app: App }) {
         </div>}>{r => (
         <div class="callout perm" data-larry-push><Icon name="shield" size={16} />
           <div><strong>{locales() ? `Publicar ${locales()} commit${locales() === 1 ? '' : 's'} en ${rama()}` : `Publicar ${rama()}`}</strong><span>{r().message}</span>
-            <label class="quiet">Escribe <code>{r().code}</code> para confirmar <input aria-label="Código de confirmación" value={typed()} autocomplete="off" spellcheck={false} onInput={e => setTyped(e.currentTarget.value)} /></label></div>
+            <span>Escribe <code>{r().code}</code> para confirmar</span></div>
+          <div class="set-row form"><input aria-label="Código de confirmación" value={typed()} autocomplete="off" spellcheck={false} onInput={e => setTyped(e.currentTarget.value)} /></div>
           <div class="perm-actions"><button class="btn quiet" onClick={cancelar}>Cancelar</button><button class="btn solid" disabled={typed().trim() !== r().code} onClick={() => void publicar()}>Publicar</button></div>
         </div>)}</Show>
     </div>

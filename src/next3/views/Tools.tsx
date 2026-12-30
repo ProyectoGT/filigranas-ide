@@ -1182,7 +1182,7 @@ function JevOrquestacionProyecto(p: { app: App }) {
         <div class="set-row"><div><b>Detener</b><span>{appState.halt ? 'Sesiones paradas, automatizaciones en pausa y envíos bloqueados' : 'Para las sesiones, pausa las automatizaciones y bloquea envíos hasta que reanudes'}</span></div><span class="grow" />
           <button class={'btn ' + (appState.halt ? 'solid' : 'danger')} disabled={appState.haltBusy} onClick={() => void appActions.toggleHalt()}>{appState.halt ? 'Reanudar' : 'Detener todo'}</button></div>
         <div class="set-row"><div><b>Automatizaciones</b><span>{appState.halt ? 'En pausa porque Detener está activo.' : globallyPaused() ? 'Pausa global activa en todos los proyectos.' : 'Revisiones programadas y sincronización activas.'}</span></div><span class="grow" />
-          <button class="btn quiet" onClick={() => controlActions.togglePause(appState.activeProject)}>{globallyPaused() ? 'Reanudar' : 'Pausar'}</button></div>
+          <button class="btn quiet" disabled={appState.halt} title={appState.halt ? 'Se reanudan al reanudar Detener' : undefined} onClick={() => controlActions.togglePause(appState.activeProject)}>{appState.halt || globallyPaused() ? 'Reanudar' : 'Pausar'}</button></div>
         <div class="set-row"><div><b>Control H4</b><span>Aprobaciones, conexiones y parada de emergencia</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
       </div>
 

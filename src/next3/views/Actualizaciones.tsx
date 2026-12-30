@@ -60,21 +60,21 @@ export function Actualizaciones() {
           <Show when={info()?.version && info()?.notes}><span>{info()!.notes}</span></Show>
           <Show when={error()}><span class="bad" role="alert">{error()}</span></Show></div>
         <span class="grow" />
-        <button class="btn quiet" disabled={!!busy()} onClick={() => void comprobar()}>Comprobar</button>
+        <span class="row"><button class="btn quiet" disabled={!!busy()} onClick={() => void comprobar()}>Comprobar</button>
         <Show when={info()?.version}>
           <Show when={info()!.downloaded} fallback={<button class="btn solid" disabled={!!busy()} onClick={() => void descargar()}>Descargar</button>}>
             <button class="btn solid" disabled={!!busy() || confirmar()} onClick={() => void pedirInstalar()}>Instalar…</button>
           </Show>
-        </Show>
+        </Show></span>
       </div>
       <Show when={confirmar()}>
         <div class="set-row sub" data-update-confirm>
           <div><b>{bloqueos().length ? 'Ahora no se puede instalar' : 'Filigranas se cerrará y volverá a abrirse'}</b><span>{bloqueos().length ? bloqueos().join(' · ') : `Se instalará la versión ${info()?.version}.`}</span></div>
           <span class="grow" />
-          <button class="btn quiet" onClick={() => setConfirmar(false)}>Cancelar</button>
+          <span class="row"><button class="btn quiet" onClick={() => setConfirmar(false)}>Cancelar</button>
           <Show when={!bloqueos().length} fallback={<button class="btn quiet" onClick={() => void pedirInstalar()}>Volver a mirar</button>}>
             <button class="btn solid" onClick={() => void instalar()}>Instalar y reiniciar</button>
-          </Show>
+          </Show></span>
         </div>
       </Show>
     </>

@@ -269,12 +269,12 @@ export function RealConexiones(props?: { inviteTtlMs?: number; onLinksChange?: (
                     <Show when={i.lastError}><span class="bad">{redactarSecretos(i.lastError!)}</span></Show>
                   </div>
                   <span class="grow" />
-                  <em>{i.status}{i.coolifyVersion ? ' · ' + i.coolifyVersion : ''}</em>
+                  <span class="row"><em>{i.status}{i.coolifyVersion ? ' · ' + i.coolifyVersion : ''}</em>
                   <button class="btn quiet" disabled={!!testingIds()[i.instanceId]} onClick={() => void testInstance(i)}>Probar</button>
-                  <button class="btn quiet" disabled={!!discoveringIds()[i.instanceId]} onClick={() => void discoverServices(i)}>Descubrir</button>
+                  <button class="btn quiet" disabled={!!discoveringIds()[i.instanceId]} onClick={() => void discoverServices(i)}>Descubrir</button></span>
                 </div>
                 <For each={svc()[i.instanceId] ?? []}>{x => (
-                  <div class="set-row sub"><div><b>{x.projectName} · {x.serviceName}</b><span>{x.environmentName} · {x.serviceKind}{x.branch ? ' · ' + x.branch : ''}{x.domains.length ? ' · ' + x.domains.join(', ') : ''}</span></div><span class="grow" /><em>{x.status}{x.autoDeploy ? ' · auto' : ''}</em><EnlazarServicio enlaces={enlaces} instancia={i} servicio={x} /></div>
+                  <div class="set-row sub"><div><b>{x.projectName} · {x.serviceName}</b><span>{x.environmentName} · {x.serviceKind}{x.branch ? ' · ' + x.branch : ''}{x.domains.length ? ' · ' + x.domains.join(', ') : ''}</span></div><span class="grow" /><span class="row"><em>{x.status}{x.autoDeploy ? ' · auto' : ''}</em><EnlazarServicio enlaces={enlaces} instancia={i} servicio={x} /></span></div>
                 )}</For>
               </>
             )}</For>
@@ -319,16 +319,16 @@ export function RealConexiones(props?: { inviteTtlMs?: number; onLinksChange?: (
             </Switch>
           </div>
           <span class="grow" />
-          <button class="btn quiet" onClick={() => void refresh()}>{serverState().fase === 'error' ? 'Reintentar' : 'Actualizar'}</button>
+          <span class="row"><button class="btn quiet" onClick={() => void refresh()}>{serverState().fase === 'error' ? 'Reintentar' : 'Actualizar'}</button>
           <Show when={servidor()}>{s => <button class={'btn ' + (s().running ? 'quiet' : 'solid')} data-remote-switch={s().running ? 'on' : 'off'} disabled={switchingServer()} onClick={() => void switchServer()}>{switchingServer() ? (s().running ? 'Apagando…' : 'Encendiendo…') : s().running ? 'Apagar' : 'Encender'}</button>}</Show>
-          <button class={'btn ' + (servidor()?.running === false ? 'quiet' : 'solid')} disabled={creatingInvite() || switchingServer() || servidor()?.running === false} title={servidor()?.running === false ? 'Enciende el servidor para invitar' : undefined} onClick={() => void createInvite()}>Invitar equipo</button>
+          <button class={'btn ' + (servidor()?.running === false ? 'quiet' : 'solid')} disabled={creatingInvite() || switchingServer() || servidor()?.running === false} title={servidor()?.running === false ? 'Enciende el servidor para invitar' : undefined} onClick={() => void createInvite()}>Invitar equipo</button></span>
         </div>
         <Show when={invite()}>{link => (
           <div class="set-row">
             <div><b>Enlace de invitación</b><span>Caduca en 5 minutos y sirve una vez.</span><span class="mono">{link()}</span></div>
             <span class="grow" />
-            <button class="btn quiet" onClick={() => copyInvite(link())}>Copiar</button>
-            <button class="btn quiet" onClick={hideInvite}>Ocultar</button>
+            <span class="row"><button class="btn quiet" onClick={() => copyInvite(link())}>Copiar</button>
+            <button class="btn quiet" onClick={hideInvite}>Ocultar</button></span>
           </div>
         )}</Show>
         <Switch>
