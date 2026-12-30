@@ -114,3 +114,45 @@ test('waitUntil soporta condiciones asíncronas e ignoreErrors opcional', async 
     /fallo real/,
   );
 });
+
+test('waitUntil con minPolls tolera una pausa de 9 s y falla sin minPolls', async () => {
+  const runScenario = (minPolls?: number) => {
+    let clock = 0;
+    let polls = 0;
+    let firstSleep = true;
+    return waitUntil(
+      () => {
+        polls++;
+        // Se cumple un par de comprobaciones después de la pausa larga.
+        return polls >= 4;
+      },
+      'estado listo tras pausa de 9 s',
+      {
+        timeoutMs: 8000,
+        intervalMs: 100,
+        minPolls,
+        now: () => clock,
+        sleep: async (ms) => {
+          clock += firstSleep ? 9000 : ms;
+          firstSleep = false;
+        },
+      },
+    );
+  };
+
+  // Con minPolls garantiza sus comprobaciones aunque la pausa supere timeoutMs.
+  await runScenario(80);
+
+  // Sin minPolls agota el plazo tras la pausa (comprobación inicial + comprobación final).
+  await assert.rejects(
+    () => runScenario(),
+    (err: unknown) => {
+      assert.ok(err instanceof Error);
+      assert.match(err.message, /Timeout: estado listo tras pausa de 9 s/);
+      assert.match(err.message, /elapsed=9000ms/);
+      assert.match(err.message, /polls=2/);
+      assert.match(err.message, /maxTick=9000ms/);
+      return true;
+    },
+  );
+});

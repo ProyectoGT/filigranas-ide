@@ -28,7 +28,7 @@ const raiz = document.getElementById('root');
 raiz.className = 'set-body';
 const montar = () => render(() => <DatosAjustes />, raiz);
 const assert = (condicion, mensaje) => { if (!condicion) throw new Error(mensaje); };
-const esperar = (condicion) => waitUntil(condicion, 'El estado de Ajustes › Datos no cambió', { timeoutMs: 8000, intervalMs: 100 });
+const esperar = (condicion) => waitUntil(condicion, 'El estado de Ajustes › Datos no cambió', { timeoutMs: 8000, intervalMs: 100, minPolls: 80 });
 const restaurar = () => raiz.querySelector('[data-copia] .backup-actions button:nth-child(2)');
 
 const desmontar = montar();
@@ -115,7 +115,7 @@ window.__TAURI_INTERNALS__ = { invoke: async (cmd, p) => {
 const root = document.getElementById('app');
 const montar = () => render(() => <DatosAjustes />, root);
 const assert = (condicion, mensaje) => { if (!condicion) throw new Error(mensaje); };
-const esperar = (condicion) => waitUntil(condicion, 'El estado de Ajustes › Datos no cambió', { timeoutMs: 8000, intervalMs: 100 });
+const esperar = (condicion) => waitUntil(condicion, 'El estado de Ajustes › Datos no cambió', { timeoutMs: 8000, intervalMs: 100, minPolls: 80 });
 const abrir = (copia) => {
   const origen = root.querySelector('[data-copia="' + copia.file + '"] button:last-child, [data-copia-bruta="' + copia.file + '"] button');
   origen.focus();
@@ -205,7 +205,7 @@ window.__TAURI_INTERNALS__ = { invoke: async (cmd, p) => {
 const root = document.getElementById('app');
 render(() => <DatosAjustes />, root);
 const assert = (condicion, mensaje) => { if (!condicion) throw new Error(mensaje); };
-const esperar = createWaitUntil({ timeoutMs: 4000, intervalMs: 50 });
+const esperar = createWaitUntil({ timeoutMs: 4000, intervalMs: 50, minPolls: 80 });
 const dialogo = () => root.querySelector('dialog[open]');
 const aviso = () => root.querySelector('dialog[open] [data-ultima-copia]');
 const aceptar = () => dialogo().querySelector('button:last-child');

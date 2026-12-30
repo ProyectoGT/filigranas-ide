@@ -1,11 +1,14 @@
 export interface WaitUntilOptions {
   timeoutMs?: number;
   intervalMs?: number;
+  minPolls?: number;
   diag?: (() => string) | null;
   ignoreErrors?: boolean;
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
 }
+
+export type CreateWaitUntilDefaults = Omit<WaitUntilOptions, 'diag'>;
 
 const defaultSleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -21,7 +24,8 @@ export async function waitUntil(
       : { timeoutMs: timeoutOrOptions, diag: diagArg };
   const timeoutMs = opts.timeoutMs ?? 4000;
   const intervalMs = opts.intervalMs ?? 20;
-  const diag = opts.diag ?? diagArg ?? null;
+  const minPolls = opts.minPolls ?? 0;
+  const diag = opts.diag ?? null;
   const ignoreErrors = opts.ignoreErrors ?? false;
   const sleep = opts.sleep ?? defaultSleep;
   const now = opts.now ?? Date.now;
@@ -42,7 +46,7 @@ export async function waitUntil(
   const t0 = now();
   let polls = 0;
   let maxTickMs = 0;
-  while (now() - t0 < timeoutMs) {
+  while (now() - t0 < timeoutMs || polls + 1 < minPolls) {
     polls++;
     const res = evalCondition();
     if (isThenable(res) ? Boolean(await res) : Boolean(res)) return;
@@ -73,7 +77,7 @@ export async function waitUntil(
   );
 }
 
-export function createWaitUntil(defaults: WaitUntilOptions = {}) {
+export function createWaitUntil(defaults: CreateWaitUntilDefaults = {}) {
   return (
     fn: () => unknown | Promise<unknown>,
     msg: string,
@@ -82,6 +86,6 @@ export function createWaitUntil(defaults: WaitUntilOptions = {}) {
   ): Promise<void> => waitUntil(fn, msg, {
     ...defaults,
     timeoutMs: timeoutMs ?? defaults.timeoutMs,
-    diag: diag ?? defaults.diag,
+    diag,
   });
 }

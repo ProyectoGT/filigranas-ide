@@ -1025,7 +1025,7 @@ const detail = () => ({ ...pr(), repository: 'demo/x', localAhead: 2, localBehin
 };
 const ok = (v: unknown, m: string) => { if (!v) throw new Error(m); };
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-const until = createWaitUntil({ timeoutMs: 8000, intervalMs: 20 });
+const until = createWaitUntil({ timeoutMs: 8000, intervalMs: 20, minPolls: 400 });
 const id = (v: string) => document.querySelector('[data-testid="' + v + '"]') as HTMLElement;
 (async () => {
   try {
