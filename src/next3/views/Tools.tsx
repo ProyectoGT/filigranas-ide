@@ -19,6 +19,7 @@ import { buildConsoleEquipoZone } from '../../ui/jevContracts';
 import { safeText } from '../../ui/sanitize';
 import { EXECUTION_PROVIDERS } from '../../providers';
 import { Mark } from './Sidebar';
+import { LarryCommits } from './LarryCommits';
 import { PERMS, engineLabel } from '../data/sessionConfig';
 import { GithubCuenta, JevAjustes } from './Cuentas';
 import { DatosAjustes } from './DatosAjustes';
@@ -834,7 +835,6 @@ export function Larry(p: { app: App }) {
     }
   };
   const st = () => a.modes.entrega;
-  const [pushAsk, setPushAsk] = createSignal(false);
   // LAR-07: la referencia de la issue va al borrador de la conversación dueña del proyecto, nunca a otra.
   const adjuntarIssue = (ref: string) => {
     const t = destinoProyecto(a);
@@ -864,14 +864,7 @@ export function Larry(p: { app: App }) {
           <IssuesPanel project={a.projectId()} onAttachRef={adjuntarIssue} />
         </Show>
         <Show when={st() === 'commits'}>
-          <div class="commits">
-            <For each={a.w.commits} fallback={<p class="quiet">Sin commits.</p>}>{c => <div class="commit" classList={{ local: c.state === 'local' }}><code>{c.sha}</code><b>{c.msg}</b><Show when={a.real} fallback={<><span>{c.files} archivos</span><span class="diff"><b>+{c.add}</b> <i>−{c.del}</i></span></>}><span>{(c as any).author}</span></Show><em>{c.state === 'local' ? 'local' : 'publicado'}</em></div>}</For>
-            <Show when={!pushAsk()} fallback={
-              <div class="callout perm"><Icon name="shield" size={16} /><div><strong>Publicar {a.w.commits.filter(c => c.state === 'local').length} commits en {a.w.git?.branch}</strong><span>Publicar requiere tu autorización expresa.</span></div>
-                <div class="perm-actions"><button class="btn quiet" onClick={() => setPushAsk(false)}>Cancelar</button><button class="btn solid" onClick={() => { setPushAsk(false); a.toast({ tone: 'warn', title: 'Publica desde la terminal', detail: `git push · ${a.w.git?.branch}` }); }}>Entendido</button></div></div>}>
-              <div class="row"><button class="btn quiet" onClick={() => void a.api.larryPropose?.()}>Pedir a Larry que agrupe</button><Show when={a.real}><button class="btn quiet" onClick={() => void a.api.larryApply?.()}>Aplicar propuesta de Larry</button></Show><button class="btn solid" onClick={() => setPushAsk(true)}>Publicar…</button></div>
-            </Show>
-          </div>
+          <LarryCommits app={a} />
         </Show>
         <Show when={a.real && st() === 'checks'}>
           <CiStatusPanel project={a.projectId()} projectName={a.project()?.name} initialPrNumber={prPrincipal()?.n ?? null} onStatusToast={t => a.toast(t)} />

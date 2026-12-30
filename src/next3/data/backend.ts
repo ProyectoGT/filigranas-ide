@@ -48,6 +48,9 @@ export type LiveEvent =
   | { type: 'aristasHuerfanas'; projectId: string; pares: string[] }
   | { type: 'notice'; tone: 'info' | 'ok' | 'warn' | 'bad'; title: string; detail?: string; action?: { label: string; run: () => void } };
 
+/** Publicación de una rama ya revisada: exige el código que muestra `message`. */
+export type RevisionPush = { message: string; code: string; confirmar(typed: string): Promise<string>; cancelar(): Promise<void> };
+
 export interface FiligranasBackend {
   world(): Promise<World>;
   messages(sessionId: string): Promise<Message[]>;
@@ -84,6 +87,8 @@ export interface FiligranasBackend {
   retryTask?(id: string): Promise<void>;
   larryPropose?(): Promise<void>;
   larryApply?(): Promise<void>;
+  /** Revisión previa a publicar los commits de la rama; `confirmar` publica justo lo revisado. */
+  larryPublicar?(): Promise<RevisionPush>;
   /** Vuelve a leer el estado de Git/GitHub del proyecto activo (ramas, PR, checks). */
   larryRefresh?(): Promise<void>;
   /** Cambios pendientes del checkout que Larry debe revisar, con índice y árbol separados. */

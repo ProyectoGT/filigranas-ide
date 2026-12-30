@@ -1118,8 +1118,11 @@ export const appActions = {
   },
 
   async proposeLarryCommits() {
-    if (!appState.activeProject) return;
-    const res = await safeIpc(() => larry.propose(appState.activeProject!, null));
+    const project = appState.activeProject;
+    if (!project) return;
+    const res = await safeIpc(() => larry.propose(project, null));
+    // Una propuesta de otro proyecto no se muestra ni se puede aplicar aquí.
+    if (project !== appState.activeProject) return;
     if (res.ok) {
       setAppState('larryPlan', res.data);
       this.pushToast(`Larry propuso ${res.data.commits.length} commit(s)`, 'ok');
@@ -1128,13 +1131,30 @@ export const appActions = {
     }
   },
 
+  /** Corrige un mensaje de la propuesta: se aplica lo que se ve. */
+  editLarryMessage(index: number, message: string) {
+    if (appState.larryPlan?.commits[index]) setAppState('larryPlan', 'commits', index, 'message', message);
+  },
+
+  discardLarryPlan() {
+    setAppState('larryPlan', null);
+  },
+
   async applyLarryCommits() {
-    if (!appState.activeProject || !appState.larryPlan) return;
-    const res = await safeIpc(() => larry.commit(appState.activeProject!, null, appState.larryPlan!.commits, false));
+    const project = appState.activeProject;
+    const plan = appState.larryPlan;
+    if (!project || !plan) return;
+    const commits = plan.commits.map((c) => ({ message: c.message.trim(), files: [...c.files] }));
+    const res = await safeIpc(() => larry.commit(project, null, commits, false));
     if (res.ok) {
-      setAppState('larryPlan', null);
-      await this.selectProject(appState.activeProject);
-      this.pushToast(`Larry creó ${res.data.created.length} commit(s)`, 'ok');
+      const { created, stopped } = res.data;
+      // Aunque se pare a medias, los commits creados ya existen: la propuesta deja de valer.
+      if (project === appState.activeProject) {
+        setAppState('larryPlan', null);
+        await this.selectProject(project);
+      }
+      if (stopped) this.pushToast(`Larry creó ${created.length} de ${commits.length} commit(s) y se detuvo: ${stopped}`, 'error');
+      else this.pushToast(`Larry creó ${created.length} commit(s)`, 'ok');
     } else {
       this.pushToast(res.error.message, 'error');
     }
@@ -1226,6 +1246,7 @@ export const appActions = {
         setAppState('dockerContainers', []);
         setAppState('jevDecisions', []);
         setAppState('studioScreens', []);
+        setAppState('larryPlan', null);
       }
       setAppState('contextLoad', { project: projectPath, loading: true, failed: changed ? [] : appState.contextLoad.failed, inferencesTruncated: changed ? false : appState.contextLoad.inferencesTruncated });
     });
@@ -1305,7 +1326,6 @@ export const appActions = {
       if (studioRes.ok) setAppState('studioScreens', studioRes.data);
       if (engRes.ok) setAppState('engineeringSnapshot', engRes.data);
       if (inboxRes.ok) setAppState('inboxItems', inboxRes.data);
-      setAppState('larryPlan', null);
     });
   },
 
