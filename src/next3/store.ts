@@ -205,7 +205,11 @@ export function createApp(api: FiligranasBackend) {
     }
 
     function goHome() { vt(() => { setHome(true); setFocus(false); }); }
-    function setProject(id: string) { if (real && id !== projectId()) void api.selectProject!(id); vt(() => batch(() => { setProjectId(id); setHome(false); })); }
+    function setProject(id: string) {
+      if (id === projectId()) abrirActiva();
+      else if (real) void api.selectProject!(id);
+      vt(() => batch(() => { setProjectId(id); setHome(false); }));
+    }
     // `owner`: proyecto propietario cuando la sesión no está en el mundo local (aviso global de otro proyecto).
     async function openSession(sid: string, owner?: string) {
       const s = w.sessions.find(x => x.id === sid);
@@ -227,14 +231,15 @@ export function createApp(api: FiligranasBackend) {
     async function newSession(pid = projectId()) {
       if (creando) return;
       if (!pid) { toast({ tone: 'warn', title: 'Elige un proyecto', detail: 'Una sesión siempre pertenece a un proyecto.' }); return; }
-      const enfocar = () => setTimeout(() => (document.querySelector('section.ws .dock .ce, section.ws .dock textarea') as HTMLElement | null)?.focus(), 260);
-      const libre = w.sessions.find(s => s.projectId === pid && s.title === 'Sesión nueva' && s.state === 'idle' && !s.archived && !(msgs[s.id]?.length));
+      const enfocar = () => setTimeout(() => (globalThis.document?.querySelector('section.ws .dock .ce, section.ws .dock textarea') as HTMLElement | null)?.focus(), 260);
+      const libre = w.sessions.find(s => s.projectId === pid && s.title === 'Sesión nueva' && s.state === 'idle' && !s.archived && msgs[s.id]?.length === 0);
       creando = true;
       try {
         if (libre) await openSession(libre.id);
         else if (real) {
           const sid = await api.createSession!(pid, '');
           if (!sid) return;
+          setMsgs(sid, actual => actual ?? []);
           // La lista llega con el siguiente mundo: se espera a que exista para abrirla de una vez.
           for (let i = 0; i < 40 && !w.sessions.some(s => s.id === sid); i++) await new Promise(r => setTimeout(r, 25));
           await openSession(sid, pid);
@@ -242,6 +247,7 @@ export function createApp(api: FiligranasBackend) {
         else {
           const id = 's' + Date.now().toString(36);
           setW('sessions', l => [...l, { id, projectId: pid, title: 'Sesión nueva', agent: 'Pep', model: 'claude-sonnet-5-5', state: 'idle' as const, updatedAt: Date.now() }]);
+          setMsgs(id, []);
           await openSession(id);
         }
         enfocar();
@@ -253,7 +259,7 @@ export function createApp(api: FiligranasBackend) {
       if (api.renameSession) await api.renameSession(sid, t);
       else setW('sessions', s => s.id === sid, 'title', t);
     }
-    /** Al salir de Inicio por una herramienta, la conversación activa queda a la vista: se abre de verdad, con su historial. */
+    /** Al volver de Inicio al proyecto activo, abre su conversación con el historial. */
     const abrirActiva = () => {
       const s = w.sessions.find(x => x.id === sessionId());
       if (real && home() && s) void Promise.resolve(api.openSession?.(s.id)).catch(() => {});

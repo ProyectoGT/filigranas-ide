@@ -654,6 +654,10 @@ export class RealBackend implements FiligranasBackend {
     const s = appState.sessions[sid];
     if (!s) throw new Error(`La sesión ${sid} ya no existe.`);
     appActions.openSessionInWorkbench(sid);
+    // El historial ACP puede haber llegado antes de que Next se suscribiera.
+    if (appState.turnsBySession[sid]) {
+      this.emit({ type: 'messages', sessionId: sid, messages: buildMessages(sid), streaming: !!appState.streamingBySession[sid] });
+    }
   }
   async createSession(project: string, title: string) {
     if (project !== appState.activeProject) await this.selectProject(project);

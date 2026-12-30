@@ -272,6 +272,8 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
       if (busy()) return;
       const saved = parts();
       let sid = targetSession() ? targetSid()! : (p.sessionId ? p.sessionId : '');
+      const titular = !sid || (targetSession()?.title === 'Sesión nueva'
+        && a.msgs?.[sid]?.length === 0 && !appState.turnsBySession[sid]?.length);
       let ok = true;
       if (!sid) {
         // Primer mensaje sin conversación abierta: se crea con lo elegido en la barra.
@@ -294,8 +296,7 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
       }
       kept.delete(sid);
       // El título sale del primer mensaje: nadie tiene que inventarlo antes de empezar.
-      const enviada = a.w.sessions.find(s => s.id === sid);
-      if (!enviada || enviada.title === 'Sesión nueva') {
+      if (titular && !appState.sessions[sid]?.title) {
         const frase = saved.map(x => (x.kind === 'text' ? x.text : '')).join(' ').replace(/\s+/g, ' ').trim().split(/[.?!\n]/)[0];
         const titulo = frase.length > 48 ? frase.slice(0, 48).replace(/\s+\S*$/, '') + '…' : frase;
         if (titulo && !titulo.startsWith('/')) void appActions.renameSession(sid, titulo[0].toUpperCase() + titulo.slice(1), true);
@@ -373,7 +374,7 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
           <Index each={parts()}>{(part, i) => part().kind === 'file'
             ? <FileTile part={part() as any} onRemove={() => remove(i)} />
             : <textarea ref={el => (areas[i] = el)} rows={1} id={p.sessionId === undefined ? 'composer-' + i : undefined}
-                placeholder={i === 0 && parts().length === 1 ? (running() ? 'Añade algo mientras trabaja…' : targetSid() && (a.msgs[targetSid()!]?.length ?? 0) > 0 ? 'Continúa la conversación…' : 'Escribe un mensaje…') : ''}
+                placeholder={i === 0 && parts().length === 1 ? (running() ? 'Añade algo mientras trabaja…' : targetSid() && (a.msgs?.[targetSid()!]?.length ?? 0) > 0 ? 'Continúa la conversación…' : 'Escribe un mensaje…') : ''}
                 value={(part() as any).text}
                 onFocus={() => setActive(i)}
                 onInput={e => { setText(i, e.currentTarget.value); setSel(0); fit(e.currentTarget); syncDraft(); }}

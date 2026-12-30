@@ -162,4 +162,36 @@ test('entrar en una herramienta desde Inicio carga el historial de la conversaci
   app.openTool(null);
   app.openTool('entrega');
   assert.deepEqual(abiertas, ['s1'], 'ya fuera de Inicio no se vuelve a abrir');
+  app.goHome();
+  app.setProject('p1');
+  assert.equal(app.home(), false);
+  assert.deepEqual(abiertas, ['s1', 's1'], 'volver al proyecto activo también abre su historial');
+});
+
+test('Nueva sesión solo reutiliza una conversación cuyo historial se sabe vacío', async () => {
+  const { createApp } = await import('../src/next3/store.ts');
+  const antigua = { id: 's1', projectId: 'p1', title: 'Sesión nueva', agent: 'Claude', state: 'idle' as const, updatedAt: 1 };
+  const abiertas: string[] = [];
+  let creadas = 0;
+  const app = createApp({
+    activeProject: () => 'p1',
+    async world() {
+      return {
+        projects: [{ id: 'p1', name: 'prueba', path: '/tmp/prueba' }],
+        sessions: [antigua], agents: [], notes: [], canvas: {},
+      };
+    },
+    subscribe() { return () => {}; },
+    async createSession() {
+      creadas++;
+      app.setW('sessions', list => [...list, { ...antigua, id: 's2' }]);
+      return 's2';
+    },
+    async openSession(sid: string) { abiertas.push(sid); },
+  } as any);
+  await app.boot();
+  await app.newSession();
+  await app.newSession();
+  assert.equal(creadas, 1);
+  assert.deepEqual(abiertas, ['s2', 's2']);
 });
