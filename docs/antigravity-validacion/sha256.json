@@ -1,6 +1,6 @@
 {
   "docs/antigravity-f0/outer-sandbox.json": "e06709b3365597d14ab78a882ba317d446fcecc112b53cc6940e48b5d210150e",
-  "docs/antigravity-f0/source-state.json": "e991cded08cb960716ba1ab820073dcc0f5d13dfdd58a06346853876e9bcb864",
+  "docs/antigravity-f0/source-state.json": "f53454d3b5d2c6bc77a7d8c1d8b30f1ff161b6a67c818afaef9e29c5eea999b5",
   "docs/antigravity-f0/boundaries.json": "27db5c587c7a045bfe85313bb96c1660fae92127703b93a334f0ae8b7525eff2",
   "docs/antigravity-f0/isolated-root.py": "6f62f3f8c82866bb26353cf48fe8c080ebe72ea2d2a706cf549884325570ab4f",
   "docs/antigravity-f0/capabilities.json": "a34c75ffff733815ae3b6b2b455c3a785a17ce64249e032f84ce8840c2357413",
@@ -27,8 +27,24 @@
   "docs/antigravity-f0/profile.json": "e58b7b05d6e838d6bfcd9228384068e449d4b3dec5b70806f3e01d940e6bce1c",
   "docs/antigravity-validacion/consumo.png": "9408ca8917feb06b03f5671791e58b834572b319af06ad62f97a09968020c384",
   "docs/antigravity-validacion/barra-compositor.png": "112e8aceda12eb9376a2be5af8fd237d0b2647ec50e336c33e0bc9fbb9880495",
-  "docs/antigravity-validacion/native.json": "00029af10899cb37c10257a267b62177a0af2b72972df61cb8cc5f5500af6508",
+  "docs/antigravity-validacion/native.json": "fe728db9575ed3030dc9c449a4adc0fd88c441760379ab1a94464adf34a2729b",
   "docs/antigravity-validacion/checks.json": "15db94bd2a7bd54771b89088e7fd58fff2494158b78dcf8b576ce93082cef295",
   "docs/antigravity-validacion/resultado.md": "b9dbbf7dae1d4210a8ca82bddc59ef4fa83cc632faa621e4d67a4a9b89074276",
-  "docs/antigravity-validacion/ajustes.png": "310813ccfbf9cbeeca8bb2c8148080cfdc27f2a3a751d7dcf23288b17a187041"
+  "docs/antigravity-validacion/ajustes.png": "310813ccfbf9cbeeca8bb2c8148080cfdc27f2a3a751d7dcf23288b17a187041",
+  "notas": [
+    {
+      "archivo": "docs/antigravity-f0/source-state.json",
+      "huella_anterior": "e991cded08cb960716ba1ab820073dcc0f5d13dfdd58a06346853876e9bcb864",
+      "huella_nueva": "f53454d3b5d2c6bc77a7d8c1d8b30f1ff161b6a67c818afaef9e29c5eea999b5",
+      "fecha": "2026-12-29",
+      "motivo": "anonimización de rutas, sin cambio de contenido técnico"
+    },
+    {
+      "archivo": "docs/antigravity-validacion/native.json",
+      "huella_anterior": "00029af10899cb37c10257a267b62177a0af2b72972df61cb8cc5f5500af6508",
+      "huella_nueva": "fe728db9575ed3030dc9c449a4adc0fd88c441760379ab1a94464adf34a2729b",
+      "fecha": "2026-12-29",
+      "motivo": "anonimización de rutas, sin cambio de contenido técnico"
+    }
+  ]
 }

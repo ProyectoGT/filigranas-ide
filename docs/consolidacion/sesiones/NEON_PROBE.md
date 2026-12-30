@@ -5,7 +5,7 @@
 ## Identificación y alcance
 
 - **Agente activo:** Antigravity — Gemini 4 Carbon (Low), continuación autorizada expresamente por el usuario desde sesión inicial Neon.
-- **Worktree asignado:** `/Users/bilalwriach/repositorios/filigranas-ide-worktrees/v13-neon-probe`
+- **Worktree asignado:** `~/repositorios/filigranas-ide-worktrees/v13-neon-probe`
 - **Rama y base:** `sesion/v13-neon-probe` sobre `origin/main` (`f6abf6d`; la rama histórica `origin/fix/lote-correcciones` no existe y el coordinador seleccionó `origin/main` sin tocar el checkout principal).
 - **Encargo:** Fase 0 `VT-01` — corte diagnóstico reproducible local de capacidades CLI del host, sin efectos externos, sin instalaciones, sin consultas de credenciales/cuentas/tokens/repositorios/daemon Docker y sin certificar integraciones ni puertas `G0..GE5`.
 - **Estado de la especificación maestra:** leída íntegra (`docs/consolidacion/FILIGRANAS_ESPECIFICACION_MAESTRA_WORKSPACE_V1.3.md`, líneas 1–345). Se respeta que el detalle de `T00..T123` y secciones 22–23 no figura en el corte actual: no se inventan casos de prueba ni se certifican gates.
@@ -61,7 +61,7 @@ No se editaron más rutas, no se crearon commits/push/PR ni artefactos `.app`.
   - `pnpm install --frozen-lockfile`: ejecutado previamente por el coordinador en el worktree.
   - Revisión previa (`SHA c3e49d86...`): el coordinador ejecutó los **10 tests unitarios** existentes y pasaron (corrigiendo la mención errónea anterior de 9 tests).
 - **Pendiente de aplicación y ejecución por el coordinador (`N1_FIXES.patch`):**
-  Ejecutar desde `/Users/bilalwriach/repositorios/filigranas-ide-worktrees/v13-neon-probe`:
+  Ejecutar desde `~/repositorios/filigranas-ide-worktrees/v13-neon-probe`:
 
 ```sh
 git apply --check docs/consolidacion/sesiones/N1_FIXES.patch
