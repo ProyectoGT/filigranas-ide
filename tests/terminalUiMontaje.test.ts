@@ -24,6 +24,7 @@ const state = {
   writes: [] as { id: number; data: string }[],
   resizes: [] as { id: number; cols: number; rows: number }[],
   closes: [] as number[],
+  rejectSession: null as number | null,
   holdNextOpen: false,
   heldOpen: null as { resolve: (id: number) => void; rec: PtyRecord } | null,
 };
@@ -90,6 +91,7 @@ function emitPty(ptyId: number, ev: any) {
           seq: 0,
         };
         state.opens.push(rec);
+        if (rec.session !== null && rec.session === state.rejectSession) throw 'la sesión ya no existe';
         if (state.holdNextOpen) {
           state.holdNextOpen = false;
           return await new Promise<number>(resolve => {
@@ -107,8 +109,9 @@ function emitPty(ptyId: number, ev: any) {
       case 'pty_close':
         state.closes.push(args.id);
         return null;
+      // Un null con éxito no es una respuesta real e hizo fallar la carga de sesiones (#385).
       default:
-        return null;
+        throw new Error('comando sin simular: ' + cmd);
     }
   },
 };
@@ -167,11 +170,12 @@ function readTerminalFg(host: HTMLElement): string {
   try {
     reportPhase('entry_started');
 
-    const [{ installTerminals }, { appActions }] = await Promise.all([
+    const [{ installTerminals }, { appActions, appState }] = await Promise.all([
       import('/src/next3/ui/terminals.ts'),
       import('/src/app/store.ts'),
     ]);
     await appActions.loadWorkspace();
+    assert(appState.sessions['7']?.worktree === '/wt/alfa-7', 'loadWorkspace debe cargar la sesión 7 con su worktree; sesiones=' + JSON.stringify(Object.keys(appState.sessions)));
     document.documentElement.removeAttribute('data-theme');
     document.documentElement.setAttribute('data-fil', 'claro');
     installTerminals();
@@ -191,12 +195,15 @@ function readTerminalFg(host: HTMLElement): string {
     assert(stA.sixel === true, 'ImageAddon con Sixel/IIP debe quedar cargado');
     assert(!!T.search('/p/alfa', '7', '1a'), 'los controles de búsqueda deben quedar expuestos');
     const ptyA = state.opens[0];
-    assert(ptyA.project === '/p/alfa' && ptyA.session === 7, 'A debe abrir con session=7 (worktree)');
+    assert(ptyA.project === '/p/alfa' && ptyA.session === 7, 'A debe abrir con session=7 (worktree); project=' + ptyA.project + ' session=' + ptyA.session);
     assert(T.cwd('/p/alfa', '7') === '/wt/alfa-7', 'cwd de A debe ser su worktree');
 
     emitPty(ptyA.id, { kind: 'data', data: 'ALFA_WT_OK\\r\\n' });
     await waitUntil(() => readRowsText(hostA).includes('ALFA_WT_OK'), 'buffer de A debe renderizar ALFA_WT_OK');
 
+    await appActions.selectProject('/p/beta');
+    assert(appState.sessions['9']?.worktree === null, 'la sesión 9 debe estar cargada y sin worktree');
+    assert(appState.sessions['7']?.worktree === '/wt/alfa-7', 'cambiar de proyecto debe conservar la sesión 7');
     const hostB = T.host('/p/beta', '9', '1a') as HTMLDivElement;
     stage.replaceChildren(hostB);
     await waitUntil(() => state.opens.length === 2 && !!hostB.querySelector('.xterm-rows'), 'terminal B montado y PTY abierto');
@@ -289,6 +296,32 @@ function readTerminalFg(host: HTMLElement): string {
     await wait(60);
     assert(state.closes.length === closesBeforeExitRetain, 'retain tras exit no debe llamar pty_close de nuevo sobre PTY muerto');
     reportPhase('exit_ok');
+
+    // 6. Una sesión aún no cargada nunca abre en silencio la carpeta del proyecto (#385).
+    const openFor = async (session: string) => {
+      const before = state.opens.length;
+      const host = T.host('/p/alfa', session, 'u1') as HTMLDivElement;
+      stage.replaceChildren(host);
+      await waitUntil(() => state.opens.length > before || readRowsText(host).includes('No se pudo abrir'), 'terminal de la sesión «' + session + '» resuelto');
+      return { host, open: state.opens[before] };
+    };
+    assert(!('70' in appState.sessions), 'la sesión 70 no debe estar cargada');
+    const unknown = await openFor('70');
+    assert(unknown.open?.project === '/p/alfa' && unknown.open.session === 70, 'sesión no cargada: el núcleo debe recibir su id; session=' + unknown.open?.session);
+    assert(T.cwd('/p/alfa', '70') === '', 'sesión no cargada: el cwd no debe anunciar la carpeta del proyecto');
+
+    state.rejectSession = 71;
+    const gone = await openFor('71');
+    await waitUntil(() => readRowsText(gone.host).includes('la sesión ya no existe'), 'el rechazo del núcleo debe verse en el terminal');
+    assert(state.opens.filter(o => o.session === null && o.project === '/p/alfa').length === 0, 'el rechazo no debe reabrir en la carpeta del proyecto');
+
+    const invalid = await openFor('no-numerica');
+    assert(!invalid.open && readRowsText(invalid.host).includes('No se pudo abrir'), 'id no numérico y no cargado: no debe abrir ningún PTY');
+
+    const base = await openFor('');
+    assert(base.open?.session === null && T.cwd('/p/alfa', '') === '/p/alfa', 'sin sesión debe abrir el terminal del proyecto');
+    for (const s of ['70', '71', 'no-numerica', '']) T.retain('/p/alfa', s, []);
+    reportPhase('sesion_no_cargada_ok');
 
     // Limpieza final de A
     T.retain('/p/alfa', '7', []);

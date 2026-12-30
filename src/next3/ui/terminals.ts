@@ -35,7 +35,9 @@ const live = new Map<string, T & Ctx>();
 const key = (c: Ctx, pane: string) => `${c.project}\u0000${c.session}\u0000${pane}`;
 // Una sesión aislada abre en su worktree; sin worktree propio el terminal es el del proyecto.
 const worktreeOf = (c: Ctx) => (c.session ? appState.sessions[c.session]?.worktree ?? null : null);
-const cwdOf = (c: Ctx) => worktreeOf(c) ?? c.project;
+// «No cargada» no es «sin worktree»: tratarla igual abriría en silencio la carpeta del proyecto (#385).
+const unloaded = (c: Ctx) => !!c.session?.trim() && !appState.sessions[c.session];
+const cwdOf = (c: Ctx) => (unloaded(c) ? '' : worktreeOf(c) ?? c.project);
 
 function css(name: string, fb: string) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fb;
@@ -51,6 +53,12 @@ function readTheme() {
 }
 
 function parseSessionId(ctx: Ctx): number | null {
+  if (unloaded(ctx)) {
+    // El núcleo resuelve el worktree por id o rechaza la apertura; el error se muestra en el terminal.
+    const id = Number(ctx.session);
+    if (!Number.isSafeInteger(id)) throw new Error(`sesión no cargada: ${ctx.session}`);
+    return id;
+  }
   if (!worktreeOf(ctx) || !ctx.session || !ctx.session.trim()) return null;
   const n = Number(ctx.session);
   return Number.isFinite(n) ? n : null;
