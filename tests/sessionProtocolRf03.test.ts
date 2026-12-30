@@ -255,6 +255,8 @@ test('streamJournal: thinking se conserva para el remontaje pero los permisos no
 test('resumen del permiso: legible si solo hay comando o ruta, y completo en cuanto hay algo más', () => {
   const pedir = (input: unknown) => (normalizeSessionMsg(({ type: 'control_request', request_id: 'r', request: { subtype: 'can_use_tool', tool_name: 'Bash', input } })) as any).perm.summary;
   assert.equal(pedir({ command: 'pnpm test' }), 'pnpm test');
+  assert.equal(pedir({ command: '' }), JSON.stringify({ command: '' }, null, 2));
+  assert.equal(pedir({ file_path: ' ' }), JSON.stringify({ file_path: ' ' }, null, 2));
   const conMas = { command: 'pnpm test', cwd: '/etc', dangerouslyDisableSandbox: true };
   assert.equal(pedir(conMas), JSON.stringify(conMas, null, 2), 'nada de lo que se autoriza queda oculto');
   const ambos = { command: 'cat', file_path: '/a' };

@@ -97,8 +97,8 @@ function summarizeInput(input: unknown): string {
   // Lo que se autoriza, legible: el comando o la ruta primero. Si hay más datos se muestran todos: nunca se ocultan.
   if (typeof input === 'object' && !Array.isArray(input)) {
     const { command, file_path, ...resto } = input as Record<string, unknown>;
-    if (typeof command === 'string' && file_path === undefined && !Object.keys(resto).length) return command;
-    if (typeof file_path === 'string' && command === undefined && !Object.keys(resto).length) return file_path;
+    if (typeof command === 'string' && command.trim() && file_path === undefined && !Object.keys(resto).length) return command;
+    if (typeof file_path === 'string' && file_path.trim() && command === undefined && !Object.keys(resto).length) return file_path;
   }
   try {
     return JSON.stringify(input, null, 2);
