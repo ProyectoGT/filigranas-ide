@@ -11,20 +11,22 @@ const macDefaultCandidates = [
 ] as const;
 
 export function resolveMountCandidates(
-  configuredBrowser: string | undefined = mountBrowser,
-  platform: NodeJS.Platform = process.platform,
+  configuredBrowser: string | undefined,
+  platform: NodeJS.Platform,
 ): string[] | undefined {
   if (configuredBrowser) return [configuredBrowser];
   // macOS CI pre-installs Chrome for Testing alongside branded Chrome (#362).
-  // Branded Chrome self-updates in-place mid-suite (leaving codesign=exit=1 in #389/52713182657)
-  // and creates per-launch code_sign_clone bundles; Chrome for Testing has neither.
+  // At the end of #389/52713182657 (which did not fail with SIGKILL), branded Chrome
+  // reported a newer version than the runner image baseline and codesign=exit=1; neither
+  // the update time nor causality with historical SIGKILL runs was established.
+  // Direct runtime.mjs tests and production Browser QA remain outside this mount helper.
   return platform === 'darwin' ? [...macDefaultCandidates] : undefined;
 }
 
 export function buildMountRuntimeOptions(
-  configuredBrowser: string | undefined = mountBrowser,
-  platform: NodeJS.Platform = process.platform,
-  profileOptions: Record<string, unknown> = mountProfileOptions,
+  configuredBrowser: string | undefined,
+  platform: NodeJS.Platform,
+  profileOptions: Record<string, unknown>,
 ) {
   const resolvedCandidates = resolveMountCandidates(configuredBrowser, platform);
   // Cold Vite transforms can exceed the production proxy timeout on the Windows runner.
@@ -41,7 +43,7 @@ export function buildMountRuntimeOptions(
 
 export function shouldRetryStartup(
   error: unknown,
-  configuredBrowser: string | undefined = mountBrowser,
+  configuredBrowser: string | undefined,
 ): boolean {
   return Boolean(
     configuredBrowser &&
@@ -51,12 +53,12 @@ export function shouldRetryStartup(
 }
 
 // Local Windows mounts match CI: the product prefers Edge there, whose startup stalls under load.
-const candidates = resolveMountCandidates();
+const candidates = resolveMountCandidates(mountBrowser, process.platform);
 const suiteRoot = process.env.FILIGRANAS_CHROMIUM_SUITE_ROOT;
 export const mountProfileOptions = suiteRoot && mountBrowser
   ? { candidates: [mountBrowser], testProfile: { create: () => copyTemplate(suiteRoot, mountBrowser) } }
   : {};
-const runtimeOptions = buildMountRuntimeOptions();
+const runtimeOptions = buildMountRuntimeOptions(mountBrowser, process.platform, mountProfileOptions);
 
 // A configured executable must exist. Report configuration errors instead of skipping mounts.
 if (mountBrowser) probeRuntime([mountBrowser]);
@@ -65,7 +67,7 @@ export async function launch(config: Parameters<typeof launchRuntime>[0]) {
   try {
     return await launchRuntime(config, runtimeOptions);
   } catch (error) {
-    if (!shouldRetryStartup(error)) throw error;
+    if (!shouldRetryStartup(error, mountBrowser)) throw error;
 
     // At this point no app navigation or test action has run. The failed launch closed its proxy.
     console.warn(`[chromium] Reintentando el arranque tras ${(error as Error).message}`);
