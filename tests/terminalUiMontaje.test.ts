@@ -25,6 +25,7 @@ const state = {
   resizes: [] as { id: number; cols: number; rows: number }[],
   closes: [] as number[],
   rejectSession: null as number | null,
+  alfaExtra: [] as any[],
   holdNextOpen: false,
   heldOpen: null as { resolve: (id: number) => void; rec: PtyRecord } | null,
 };
@@ -68,7 +69,7 @@ function emitPty(ptyId: number, ev: any) {
             providerSession: 'p-7', effort: null, worktree: '/wt/alfa-7', branch: 'feat/wt',
             base: 'main', baseCommit: null, integrated: null, task: null, handoffFrom: null,
             paused: null, parentSession: null, status: null,
-          }];
+          }, ...state.alfaExtra];
         }
         if (args.project === '/p/beta') {
           return [{
@@ -91,7 +92,7 @@ function emitPty(ptyId: number, ev: any) {
           seq: 0,
         };
         state.opens.push(rec);
-        if (rec.session !== null && rec.session === state.rejectSession) throw 'la sesión ya no existe';
+        if (rec.session !== null && rec.session === state.rejectSession) throw 'la sesión no tiene worktree propio';
         if (state.holdNextOpen) {
           state.holdNextOpen = false;
           return await new Promise<number>(resolve => {
@@ -312,15 +313,31 @@ function readTerminalFg(host: HTMLElement): string {
 
     state.rejectSession = 71;
     const gone = await openFor('71');
-    await waitUntil(() => readRowsText(gone.host).includes('la sesión ya no existe'), 'el rechazo del núcleo debe verse en el terminal');
+    await waitUntil(() => readRowsText(gone.host).includes('la sesión no tiene worktree propio'), 'el rechazo del núcleo debe verse en el terminal');
     assert(state.opens.filter(o => o.session === null && o.project === '/p/alfa').length === 0, 'el rechazo no debe reabrir en la carpeta del proyecto');
 
-    const invalid = await openFor('no-numerica');
-    assert(!invalid.open && readRowsText(invalid.host).includes('No se pudo abrir'), 'id no numérico y no cargado: no debe abrir ningún PTY');
+    // «constructor» y «toString» se heredan de Object.prototype: no son sesiones cargadas.
+    for (const id of ['no-numerica', 'constructor', 'toString']) {
+      const invalid = await openFor(id);
+      assert(!invalid.open && readRowsText(invalid.host).includes('No se pudo abrir'), 'id no cargado «' + id + '»: no debe abrir ningún PTY; session=' + invalid.open?.session);
+      assert(T.cwd('/p/alfa', id) === '', 'id no cargado «' + id + '»: el cwd no debe anunciar la carpeta del proyecto');
+    }
+
+    // Si la sesión rechazada se carga después sin worktree, el panel no abre un shell por su cuenta: se reabre a mano.
+    state.alfaExtra = [{ id: 71, project: '/p/alfa', engine: 'codex', name: 'Alfa base', title: 'Alfa base', worktree: null, branch: null }];
+    await appActions.selectProject('/p/alfa');
+    assert(appState.sessions['71']?.worktree === null, 'la sesión 71 debe quedar cargada y sin worktree');
+    const opensBeforeReopen = state.opens.length;
+    assert(T.host('/p/alfa', '71', 'u1') === gone.host, 'el panel rechazado conserva su host');
+    await wait(60);
+    assert(state.opens.length === opensBeforeReopen && readRowsText(gone.host).includes('No se pudo abrir'), 'cargar la sesión no debe abrir un PTY en el panel rechazado');
+    T.host('/p/alfa', '71', 'u2');
+    await waitUntil(() => state.opens.length === opensBeforeReopen + 1, 'un panel nuevo debe abrir la sesión ya cargada');
+    assert(state.opens.at(-1)!.session === null && T.cwd('/p/alfa', '71') === '/p/alfa', 'sesión cargada sin worktree: abre el terminal del proyecto');
 
     const base = await openFor('');
     assert(base.open?.session === null && T.cwd('/p/alfa', '') === '/p/alfa', 'sin sesión debe abrir el terminal del proyecto');
-    for (const s of ['70', '71', 'no-numerica', '']) T.retain('/p/alfa', s, []);
+    for (const s of ['70', '71', 'no-numerica', 'constructor', 'toString', '']) T.retain('/p/alfa', s, []);
     reportPhase('sesion_no_cargada_ok');
 
     // Limpieza final de A
