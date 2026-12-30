@@ -1326,7 +1326,7 @@ export function Ajustes(p: { app: App }) {
             )}</For>
           </div>
           <div class="set-rows">
-            <div class="set-row"><div><b>Movimiento reducido</b><span>Desactiva transiciones</span></div><span class="grow" /><label class="toggle"><input type="checkbox" onChange={e => document.documentElement.classList.toggle('calm', e.currentTarget.checked)} /><i /></label></div>
+            <div class="set-row"><div><b>Movimiento reducido</b><span>Desactiva transiciones</span></div><span class="grow" /><label class="toggle"><input type="checkbox" checked={appState.reducedMotion} onChange={e => appActions.setReducedMotion(e.currentTarget.checked)} /><i /></label></div>
           </div>
           <Show when={a.real}><RealPreferencias /></Show>
         </Show>

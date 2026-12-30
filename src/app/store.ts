@@ -26,6 +26,7 @@ import {
   sessions,
   tasks,
   updateCheck,
+  type UpdateStatus,
   type BrainEntry,
   type BrainInference,
   type BrainLink,
@@ -156,6 +157,8 @@ export interface AppState {
   tempo: TempoMode;
   tempoPref: TempoPref;
   soundEnabled: boolean;
+  /** Movimiento reducido elegido en Preferencias; independiente de Calma. */
+  reducedMotion: boolean;
   focusMode: boolean;
   focusKey: FocusShortcut;
   heldToasts: string[];
@@ -243,7 +246,7 @@ export interface AppState {
   larryPlan: LarryPlan | null;
   /** Propietario y estado de las lecturas del proyecto activo (FE-04): `failed` lista las que no se pudieron leer. */
   contextLoad: { project: string; loading: boolean; failed: string[]; inferencesTruncated?: boolean };
-  updateInfo: Record<string, unknown> | null;
+  updateInfo: UpdateStatus | null;
 
   // Superficies H3 Jev en modo estricto solo-lectura (`observe_only`)
   jevMode: JevSurfaceMode;
@@ -287,6 +290,7 @@ function createInitialState(): AppState {
     tempo: 'organico',
     tempoPref: (storage?.getItem('e3.tempo') as TempoPref) || 'auto',
     soundEnabled: storage?.getItem('e3.sound') === '1',
+    reducedMotion: storage?.getItem('e3.motion') === 'reduced',
     focusMode: persisted?.focusMode ?? false,
     focusKey: (() => {
       try {
@@ -434,6 +438,11 @@ function persistPreferences(): void {
   }
 }
 
+/** Refleja «Movimiento reducido» en el documento, al arrancar y al cambiarlo. */
+export function applyMotionToDocument(): void {
+  if (typeof document !== 'undefined') document.documentElement.classList.toggle('calm', appState.reducedMotion);
+}
+
 export function applyThemeToDocument(): void {
   if (typeof document === 'undefined') return;
   const html = document.documentElement;
@@ -516,6 +525,12 @@ export const appActions = {
     setAppState('calma', calma);
     applyThemeToDocument();
     persistPreferences();
+  },
+
+  setReducedMotion(on: boolean) {
+    setAppState('reducedMotion', on);
+    safeStorage()?.setItem('e3.motion', on ? 'reduced' : 'full');
+    applyMotionToDocument();
   },
 
   setTempo(tempo: TempoMode) {
@@ -1200,14 +1215,16 @@ export const appActions = {
     }
   },
 
-  async checkUpdates() {
+  noteUpdate(info: UpdateStatus | null) {
+    setAppState('updateInfo', info);
+  },
+
+  /** Busca una versión nueva; devuelve el error para mostrarlo donde se pidió. */
+  async checkUpdates(): Promise<string | null> {
     const res = await safeIpc(() => updateCheck(null));
-    if (res.ok) {
-      setAppState('updateInfo', res.data);
-      this.pushToast('Comprobación de actualizaciones completada', 'info');
-    } else {
-      this.pushToast(res.error.message, 'error');
-    }
+    if (!res.ok) return res.error.message;
+    this.noteUpdate(res.data);
+    return null;
   },
 
   async loadProvidersAndJev() {

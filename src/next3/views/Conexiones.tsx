@@ -10,6 +10,7 @@ import {
 import { safeIpc } from '../../app/ipcTyped';
 import { appActions, appState, type TempoPref } from '../../app/store';
 import { controlActions } from '../../app/control/controlStore';
+import { Actualizaciones } from './Actualizaciones';
 import { EnlacesProyecto, EnlazarServicio, crearEnlaces } from './CoolifyEnlace';
 import {
   credencialesVista,
@@ -448,7 +449,7 @@ export function RealPreferencias() {
       <div class="set-row"><div><b>Tempo</b><span>Ritmo de las animaciones</span></div><span class="grow" />
         <div class="seg-mini"><For each={tempos}>{([k, l]) => <button classList={{ on: appState.tempoPref === k }} onClick={() => appActions.setTempoPref(k)}>{l}</button>}</For></div></div>
       <div class="set-row"><div><b>Composición adaptativa</b><span>Reparte el espacio según la tarea</span></div><span class="grow" /><label class="toggle"><input type="checkbox" checked={appState.autoComp} onChange={() => appActions.toggleAutoComp()} /><i /></label></div>
-      <div class="set-row"><div><b>Actualizaciones</b><span>Busca una versión nueva de Filigranas</span></div><span class="grow" /><button class="btn quiet" onClick={() => void appActions.checkUpdates()}>Comprobar</button></div>
+      <Actualizaciones />
     </div>
   );
 }

@@ -2608,9 +2608,11 @@ export const contextManifestsList = (project: string, limit?: number) =>
 
 export const setAppIcon = (dark: boolean) => invoke<void>('set_app_icon', { dark });
 
-export const updateStatus = () => invoke<Record<string, unknown>>('update_status');
-export const updateCheck = (selected?: string | null) => invoke<Record<string, unknown>>('update_check', { selected: selected ?? null });
-export const updateDownload = () => invoke<Record<string, unknown>>('update_download');
+/** `version` es null si no hay una más nueva que `current` (o si aún no se ha comprobado). */
+export type UpdateStatus = { current: string; channel: string; version: string | null; notes: string | null; downloaded: boolean };
+export const updateStatus = () => invoke<UpdateStatus>('update_status');
+export const updateCheck = (selected?: string | null) => invoke<UpdateStatus>('update_check', { selected: selected ?? null });
+export const updateDownload = () => invoke<UpdateStatus>('update_download');
 export const updateBlockers = () => invoke<string[]>('update_blockers');
 export const updateInstall = (confirmed: boolean) => invoke<void>('update_install', { confirmed });
 
