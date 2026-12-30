@@ -180,7 +180,7 @@ export function Brain(p: { app: App }) {
     const originPid = pid();
     const cv = a.w.canvas[originPid];
     if (cv) {
-      const next = quitarTarjeta(cv, cd.id, par => a.enBrain(originPid, par));
+      const next = quitarTarjeta(cv, cd.id);
       batch(() => {
         (a.setW as any)('canvas', originPid, 'cards', next.cards);
         a.setW('canvas', originPid, 'edges', next.edges);
