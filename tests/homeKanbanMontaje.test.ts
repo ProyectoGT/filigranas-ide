@@ -147,31 +147,31 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     assert(new Set([reason('2'), reason('1'), reason('12')]).size === 3, 'motivos distintos sin depender del color');
     reportPhase('attention_ok');
 
-    // 4. Filtros por proyecto, estado y búsqueda; las cuatro columnas se mantienen.
+    // 4. Filtros por proyecto y búsqueda (el estado ya son las columnas); las cuatro columnas se mantienen.
     const pick = (label: string, value: string) => {
       const el = root.querySelector('select[aria-label="' + label + '"]') as HTMLSelectElement;
       el.value = value; el.dispatchEvent(new Event('change', { bubbles: true }));
     };
     const search = (value: string) => {
-      const el = root.querySelector('input[aria-label="Buscar sesiones"]') as HTMLInputElement;
+      const el = root.querySelector('input[aria-label="Filtrar sesiones por texto"]') as HTMLInputElement;
       el.value = value; el.dispatchEvent(new Event('input', { bubbles: true }));
     };
     const width = board().getBoundingClientRect().width;
     pick('Filtrar proyecto', B);
     await waitUntil(() => visible().join() === '11,12,13', 'filtro proyecto B: ' + visible().join());
-    pick('Filtrar estado', 'attention');
-    await waitUntil(() => visible().join() === '12,13', 'B + atención: ' + visible().join());
+    search('beta');
+    await waitUntil(() => visible().join() === '11,12,13', 'B + búsqueda por su nombre: ' + visible().join());
+    search('');
     assert(puntos().some(p => p.n === '0'), 'con el filtro hay columnas vacías: ' + JSON.stringify(puntos()));
-    puntosVeraces('B + atención');
+    puntosVeraces('solo B');
     assert(columns().join() === 'Pendiente,En ejecución,Atención,Completado', 'las cuatro columnas siguen montadas');
     assert(Math.abs(board().getBoundingClientRect().width - width) < 1, 'el tablero no cambia de ancho al filtrar');
     pick('Filtrar proyecto', 'all');
     search('login');
-    await waitUntil(() => visible().join() === '2', 'búsqueda «login» + atención: ' + visible().join());
+    await waitUntil(() => visible().join() === '2', 'búsqueda «login»: ' + visible().join());
     search('beta');
-    await waitUntil(() => visible().join() === '12,13', 'búsqueda por proyecto: ' + visible().join());
+    await waitUntil(() => visible().join() === '11,12,13', 'búsqueda por proyecto: ' + visible().join());
     search('');
-    pick('Filtrar estado', 'all');
     await waitUntil(() => visible().length === 6, 'sin filtros vuelven las seis tarjetas');
     reportPhase('filters_ok');
 

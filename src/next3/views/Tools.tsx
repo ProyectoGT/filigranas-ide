@@ -1,8 +1,8 @@
 // Studio, Larry, Browser, Contenedores y Ajustes: herramientas de trabajo completas.
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
+import { THEMES } from '../types';
 import type { App } from '../store';
 import { appActions, appState } from '../../app/store';
-import { THEMES } from '../types';
 import { PROVIDERS, quota } from '../data/quota';
 import { insertInto } from '../data/composer';
 import { paginar, plegar } from '../data/diffVista';
@@ -848,10 +848,10 @@ export function Larry(p: { app: App }) {
   return (
     <div class="tool entrega">
       <ol class="pipeline" classList={{ wide: stages().length > 6 }}>
-        <For each={stages()}>{([id, l, s], i) => (
-          <li classList={{ on: st() === id }} class={s} onClick={() => a.setModes('entrega', id)}>
-            <span class="pip">{i() + 1}</span><b title={l}>{l}</b>
-            <span>{sub(id)}</span>
+        <For each={stages()}>{([id, l, s]) => (
+          <li classList={{ on: st() === id }} class={s} title={l + ' · ' + sub(id)} role="button" tabindex="0" aria-pressed={st() === id}
+            onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); a.setModes('entrega', id); } }} onClick={() => a.setModes('entrega', id)}>
+            <b>{l}</b><Show when={s === 'warn' || s === 'bad'}><i class="pip-dot" /></Show>
           </li>
         )}</For>
       </ol>
@@ -1333,7 +1333,6 @@ export function Ajustes(p: { app: App }) {
             )}</For>
           </div>
           <div class="set-rows">
-            <div class="set-row"><div><b>AmbientField</b><span>Luz ambiental tras el escritorio</span></div><span class="grow" /><label class="toggle"><input type="checkbox" checked onChange={e => document.documentElement.classList.toggle('no-ambient', !e.currentTarget.checked)} /><i /></label></div>
             <div class="set-row"><div><b>Movimiento reducido</b><span>Desactiva transiciones</span></div><span class="grow" /><label class="toggle"><input type="checkbox" onChange={e => document.documentElement.classList.toggle('calm', e.currentTarget.checked)} /><i /></label></div>
           </div>
           <Show when={a.real}><RealPreferencias /></Show>

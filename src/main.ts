@@ -18,6 +18,8 @@ import { RealBackend } from './next3/data/real';
 import { ControlSurface } from './app/control/ControlSurface';
 import { appActions, appState, applyThemeToDocument } from './app/store';
 import { iniciarDiarios, startEventHub } from './app/events';
+// La última: también por detrás de los estilos que importa cada componente.
+import './next3/pulido.css';
 
 const nativo = isTauri();
 appActions.setNativeRuntime(nativo);

@@ -8,8 +8,8 @@ import { CIcon, Icon } from '../ui/Icon';
 import { Mark } from './Sidebar';
 import { engineLabel } from '../data/sessionConfig';
 import {
-  KANBAN_COLUMNS, activeAgents, attentionText, buildKanban, filterKanban, kanbanCounts,
-  type KanbanCard, type KanbanColumn,
+  KANBAN_COLUMNS, attentionText, buildKanban, filterKanban, kanbanCounts,
+  type KanbanCard,
 } from '../data/homeKanban';
 import { clonarProyecto, elegirRaizProyectos } from '../data/projects';
 import { jev, type JevUsage } from '../../ipc';
@@ -25,7 +25,6 @@ export function Home(p: { app: App }) {
   const a = p.app;
   const [projectFilter, setProjectFilter] = createSignal('all');
   const [agentFilter, setAgentFilter] = createSignal('all');
-  const [columnFilter, setColumnFilter] = createSignal<KanbanColumn | 'all'>('all');
   const [query, setQuery] = createSignal('');
   const [menu, setMenu] = createSignal(false);
   const [creating, setCreating] = createSignal<null | 'new' | 'clone'>(null);
@@ -46,16 +45,15 @@ export function Home(p: { app: App }) {
     recents: appState.recentSessions,
     attention: a.attention().map(x => ({ id: x.id, sessionId: x.sessionId, projectId: x.projectId, kind: x.kind, title: x.title, detail: x.detail })),
   }));
-  const cards = createMemo(() => filterKanban(all(), { project: projectFilter(), agent: agentFilter(), column: columnFilter(), query: query() }));
+  const cards = createMemo(() => filterKanban(all(), { project: projectFilter(), agent: agentFilter(), column: 'all', query: query() }));
   const counts = createMemo(() => kanbanCounts(cards()));
   const agents = createMemo(() => [...new Set(all().map(x => x.agent).filter(Boolean))].sort());
-  const attentionCount = createMemo(() => all().filter(x => x.column === 'attention').length);
   const project = (id: string) => a.w.projects.find(x => x.id === id);
   const projectName = (id: string) => project(id)?.name ?? (id.split(/[\\/]/).filter(Boolean).pop() || id);
   const activeName = () => appState.activeProject ? projectName(appState.activeProject) : '';
   const glyph = (id: string) => { const pr = project(id); return { seed: pr?.seed ?? 7, hue: pr?.hue ?? 210 }; };
   const mark = (c: KanbanCard) => c.column === 'attention' ? (c.attentionKind === 'error' ? 'error' : c.attentionKind === 'pausa' ? 'blocked' : 'waiting') : c.column === 'done' ? 'done' : c.column === 'running' ? 'running' : 'idle';
-  const right = (c: KanbanCard) => c.column === 'attention' ? (attentionText(c) ?? 'Revisar') : c.column === 'running' ? 'Ahora' : c.column === 'done' ? ago(c.updatedAt) : 'En cola';
+  const right = (c: KanbanCard) => c.column === 'attention' ? (attentionText(c) ?? 'Revisar') : c.column === 'running' ? 'Ahora' : ago(c.updatedAt);
 
   const open = (c: KanbanCard) => {
     const raw = c.attentionId ? a.attention().find(x => x.id === c.attentionId) : undefined;
@@ -96,12 +94,11 @@ export function Home(p: { app: App }) {
     <div class="home hv">
       <header class="hv-head">
         <div>
-          <p class="hv-kicker">{date}</p>
           <h1 class="hv-title">Inicio</h1>
-          <p class="hv-lede">El trabajo de todos tus proyectos, en un solo lugar.</p>
+          <p class="hv-lede" aria-label="Resumen del espacio de trabajo"><span>{date}</span><span>{a.w.projects.length} {a.w.projects.length === 1 ? 'proyecto' : 'proyectos'}</span><span>{all().length} {all().length === 1 ? 'sesión' : 'sesiones'}</span><Show when={usage()?.tokens}><span title="Consumo acumulado registrado por Jev">{tokens(usage()!.tokens)} tokens de Jev</span></Show></p>
         </div>
         <div class="hv-actions">
-          <button class="btn solid" aria-haspopup="menu" aria-expanded={menu()} onClick={() => setMenu(!menu())}><Icon name="plus" size={14} />Nuevo proyecto</button>
+          <button class="btn solid" aria-haspopup={appState.nativeRuntime ? 'menu' : undefined} aria-expanded={appState.nativeRuntime ? menu() : undefined} onClick={() => (appState.nativeRuntime ? setMenu(!menu()) : start('new'))}><Icon name="plus" size={14} />Nuevo proyecto</button>
           <Show when={menu()}>
             <div class="hv-menu" role="menu" onMouseLeave={() => setMenu(false)}>
               <button role="menuitem" onClick={() => start('new')}>Nuevo proyecto</button>
@@ -124,18 +121,7 @@ export function Home(p: { app: App }) {
         </form>
       </Show>
 
-      <section class="hv-stats" aria-label="Resumen del espacio de trabajo">
-        <div class="hv-stat"><span class="hv-v">{a.w.projects.length}</span><span class="hv-k">Proyectos</span></div>
-        <div class="hv-stat"><span class="hv-v">{activeAgents(all())}</span><span class="hv-k">Agentes activos</span></div>
-        <div class="hv-stat"><span class="hv-v" classList={{ warn: attentionCount() > 0 }}>{attentionCount()}</span><span class="hv-k">Requieren atención</span></div>
-        <div class="hv-stat"><span class="hv-v">{all().length}</span><span class="hv-k">Sesiones</span></div>
-        <div class="hv-stat" title={usage() ? 'Consumo acumulado registrado por Jev' : 'El consumo de Jev no está disponible'}>
-          <span class="hv-v">{usage() ? tokens(usage()!.tokens) : '—'}</span><span class="hv-k">Jev · tokens</span>
-        </div>
-      </section>
-
       <div class="hv-filterbar">
-        <Icon name="filter" size={14} />
         <select aria-label="Filtrar proyecto" value={projectFilter()} onChange={e => setProjectFilter(e.currentTarget.value)}>
           <option value="all">Todos los proyectos</option>
           <For each={a.w.projects}>{pr => <option value={pr.id}>{pr.name}</option>}</For>
@@ -144,14 +130,9 @@ export function Home(p: { app: App }) {
           <option value="all">Todos los agentes</option>
           <For each={agents()}>{id => <option value={id}>{engineLabel(id)}</option>}</For>
         </select>
-        <select aria-label="Filtrar estado" value={columnFilter()} onChange={e => setColumnFilter(e.currentTarget.value as KanbanColumn | 'all')}>
-          <option value="all">Todos los estados</option>
-          <For each={KANBAN_COLUMNS}>{c => <option value={c.id}>{c.label}</option>}</For>
-        </select>
-        <input type="search" aria-label="Buscar sesiones" placeholder="Buscar…" value={query()} onInput={e => setQuery(e.currentTarget.value)}
-          style={{ border: '0', 'border-radius': '7px', padding: '5px 8px', background: 'var(--tint)', color: 'var(--ink2)', 'font-size': '12px', 'min-width': '0', width: '160px' }} />
+        <input type="search" id="home-q" aria-label="Filtrar sesiones por texto" placeholder="Filtrar por texto" value={query()} onInput={e => setQuery(e.currentTarget.value)} />
         <span class="grow" />
-        <span class="hv-quiet">{cards().length} {cards().length === 1 ? 'sesión' : 'sesiones'}</span>
+        <Show when={cards().length !== all().length}><button class="btn quiet" onClick={() => { setProjectFilter('all'); setAgentFilter('all'); setQuery(''); }}>Quitar filtros</button></Show>
       </div>
 
       <Show when={a.w.projects.length} fallback={
