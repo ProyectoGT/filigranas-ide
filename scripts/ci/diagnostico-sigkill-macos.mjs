@@ -29,7 +29,7 @@ const SENALES_PERMITIDAS = new Set(['SIGKILL', 'SIGTERM', 'SIGABRT', 'SIGSEGV', 
 const TIPOS_PERMITIDOS = new Set(['JetsamEvent']);
 
 const RECHAZOS_FIRMA = ['AppleMobileFileIntegrityError', 'GK process assessment failed'];
-const RUIDO_ESTADO = ['ignoring jetsam update', 'rbsstatecaptureset'];
+const RUIDO_ESTADO = ['ignoring jetsam update', 'is not runningboard jetsam managed', 'rbsstatecaptureset'];
 const RUIDO_CICLO = ['codesigninghelper', 'automatictermination'];
 const RE_TERMINACION = /\b(?:sigkill|kill(?:ed|ing)?|terminat(?:ion|ed)|exited)\b/i;
 const RE_FALLO_EXPLICITO = /\b(?:sigkill|killed|exited|terminated|termination (?:reported|reason)|invalid|denied|rejected|failed|cs_kill|AppleMobileFileIntegrityError)\b/i;
@@ -60,11 +60,11 @@ function contieneAlguno(campo, terminos) {
   return `(${terminos.map((termino) => `${campo} CONTAINS[c] "${termino}"`).join(' OR ')})`;
 }
 
-// El PID de RunningBoard va al final del descriptor. El número dentro de <...> es el UID.
+// En los descriptores con :PID], el UID puede ir dentro de <...> o justo después.
 const PATRONES_PID = [
   /\b(?:pid|proc|process)[=:\s]+#\b/,
   /\[pid\/#(?=[/\]])/,
-  /\[(?:app|osservice|anon|daemon|xpcservice)<[^\[\]\r\n]*>:#\]/,
+  /\[(?:app|osservice|anon|daemon|xpcservice)<[^\[\]\r\n]*>(?:\(\d{1,10}\))?:#\]/,
   /\[(?:app|osservice|anon|daemon|xpcservice)<[^\[\]\r\n]*>\(#\)\]/,
   /\b[\w.-]+\[#\]/,
   /(?:^|\s)\[#\](?!:\])/,
