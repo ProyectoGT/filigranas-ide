@@ -1186,8 +1186,8 @@ function JevOrquestacionProyecto(p: { app: App }) {
             if (!appState.activeProject) return;
             void run(async () => { const n = await jevMando.olvidarAprendizaje({ alcance: 'proyecto', project: appState.activeProject! }); a.toast({ tone: 'info', title: `Olvidados ${n} registros del proyecto` }); });
           }}>{armed() ? 'Confirmar olvido' : 'Olvidar'}</button></div>
-        <div class="set-row"><div><b>Detener</b><span>{appState.halt ? 'Nuevos efectos detenidos · lo que corría termina su paso' : 'Pausa todas las sesiones en marcha y bloquea nuevos efectos'}</span></div><span class="grow" />
-          <button class={'btn ' + (appState.halt ? 'solid' : 'danger')} onClick={() => appActions.toggleHalt()}>{appState.halt ? 'Reanudar' : 'Detener todo'}</button></div>
+        <div class="set-row"><div><b>Detener</b><span>{appState.halt ? 'Sesiones paradas, automatizaciones en pausa y envíos bloqueados' : 'Para las sesiones, pausa las automatizaciones y bloquea envíos hasta que reanudes'}</span></div><span class="grow" />
+          <button class={'btn ' + (appState.halt ? 'solid' : 'danger')} disabled={appState.haltBusy} onClick={() => void appActions.toggleHalt()}>{appState.halt ? 'Reanudar' : 'Detener todo'}</button></div>
         <div class="set-row"><div><b>Automatizaciones</b><span>{appState.halt ? 'En pausa porque Detener está activo.' : globallyPaused() ? 'Pausa global activa en todos los proyectos.' : 'Revisiones programadas y sincronización activas.'}</span></div><span class="grow" />
           <button class="btn quiet" onClick={() => controlActions.togglePause(appState.activeProject)}>{globallyPaused() ? 'Reanudar' : 'Pausar'}</button></div>
         <div class="set-row"><div><b>Control H4</b><span>Aprobaciones, conexiones y parada de emergencia</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>

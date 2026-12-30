@@ -98,6 +98,8 @@ export type AutomationRevocation = {
 };
 export type GlobalAutomationStatus = {
   globalPaused: boolean;
+  /** Detener activo: ni turnos nuevos, ni cola, ni automatizaciones. */
+  halted?: boolean;
   revocations: AutomationRevocation[];
   roots: AutomationRoot[];
 };
@@ -119,6 +121,8 @@ export const automation = {
   setGlobalPaused: (paused: boolean) => invoke<boolean>('automation_set_global_paused', { paused }),
   revoke: (scopeKind: 'provider' | 'target', scopeValue: string, reason: string | null = null) =>
     invoke<void>('automation_revoke', { scopeKind, scopeValue, reason }),
+  /** Detener o reanudar todo: sesiones, envíos y automatizaciones. Persiste entre reinicios. */
+  halt: (halted: boolean) => invoke<HaltReport>('work_halt', { halted }),
   cancelIncident: (project: string, incidentKey: string) =>
     invoke<boolean>('automation_cancel_incident', { project, incidentKey }),
   reconcile: (actionId: number, status: AutomationAction['status'], observed: string | null = null) =>
@@ -2801,6 +2805,13 @@ export type KillSwitchStopResult = {
   id: string;
   report: { stopped: number; uncertain: number } | null;
   error: string | null;
+};
+export type HaltReport = {
+  halted: boolean;
+  automationsPaused: boolean;
+  /** Turnos que estaban en marcha; `error` si el proveedor no confirmó la parada. */
+  runs: { run: number; sessionId: number | null; project: string; error: string | null }[];
+  results: KillSwitchStopResult[];
 };
 export type KillSwitchReport = {
   paused: boolean;

@@ -151,7 +151,7 @@ export function Pulso(p: { app: App }) {
 
   const statusText = createMemo(() => {
     const d = pulso();
-    if (d.halted) return 'Detenido · nuevos efectos bloqueados';
+    if (d.halted) return 'Detenido · envíos bloqueados';
     // Lo que espera por ti va delante de lo que está en marcha.
     if (d.pendingCount > 0) {
       const pend = d.pendingCount === 1 ? '1 pendiente' : `${d.pendingCount} pendientes`;
@@ -183,7 +183,7 @@ export function Pulso(p: { app: App }) {
   function stopAll() {
     if (appState.halt || armed()) {
       disarm();
-      appActions.toggleHalt();
+      void appActions.toggleHalt();
     } else {
       setArmed(true);
       armTimer = setTimeout(disarm, 3000);
@@ -260,8 +260,9 @@ export function Pulso(p: { app: App }) {
               classList={{ armed: armed(), on: appState.halt }}
               data-pulso-halt={appState.halt ? 'on' : 'off'}
               aria-pressed={appState.halt}
+              disabled={appState.haltBusy}
               aria-label={appState.halt ? 'Reanudar' : armed() ? 'Confirmar: detener todas las sesiones' : 'Detener todas las sesiones'}
-              title={appState.halt ? 'Reanudar en todos los proyectos' : 'Detener todas las sesiones en marcha'}
+              title={appState.halt ? 'Reanudar en todos los proyectos' : 'Parar las sesiones, pausar las automatizaciones y bloquear envíos'}
               onClick={stopAll}
             >
               <Show when={!appState.halt && !armed()} fallback={<span>{appState.halt ? 'Reanudar' : '¿Detener todo?'}</span>}>

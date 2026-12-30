@@ -666,7 +666,14 @@ export class RealBackend implements FiligranasBackend {
     return made?.sid ?? null;
   }
   async renameSession(sid: string, title: string) { await appActions.renameSession(sid, title, true); }
-  createThread(parentId: string, engine: string) { return appActions.createSubsession(parentId, engine); }
+  async createThread(parentId: string, engine: string) {
+    if (appState.halt) {
+      const error = 'Detener está activo: reanuda para delegar.';
+      appActions.pushToast(error, 'warn');
+      return { ok: false as const, error };
+    }
+    return appActions.createSubsession(parentId, engine);
+  }
   async createProject(name: string) { await appActions.createProject(name); }
   externalAttention() {
     const owner = attentionProject() ?? appState.activeProject ?? '';

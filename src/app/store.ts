@@ -7,6 +7,7 @@ import { batch } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import {
   api,
+  automation,
   brain,
   contextManifestsList,
   design,
@@ -35,6 +36,7 @@ import {
   type Entry,
   type GitStatus,
   type Group,
+  type HaltReport,
   type HomeActivityItem,
   type HomeSummary,
   type InboxItem,
@@ -161,6 +163,8 @@ export interface AppState {
   consoleDrawer: ConsoleDrawerId;
   pulsoOpen: boolean;
   halt: boolean;
+  /** Orden de Detener o reanudar en curso en el núcleo. */
+  haltBusy: boolean;
   autoComp: boolean;
   composition: CompositionId;
   objectivePolicy: ObjectivePolicy;
@@ -296,6 +300,7 @@ function createInitialState(): AppState {
     consoleDrawer: null,
     pulsoOpen: false,
     halt: false,
+    haltBusy: false,
     autoComp: storage?.getItem('e3.auto') !== '0',
     composition: 'conversacion',
     objectivePolicy: { autonomia: 1, rigor: 1, capacidad: 2, presupuesto: 1 },
@@ -833,7 +838,7 @@ export const appActions = {
     setAppState('streamingBySession', sid, false);
     applyThemeToDocument();
     const queued = appState.queuedBySession[sid];
-    if (dispatchQueue && wasStreaming && queued && queued.length > 0) {
+    if (dispatchQueue && !appState.halt && wasStreaming && queued && queued.length > 0) {
       const [next, ...rest] = queued;
       setAppState('queuedBySession', sid, rest);
       const num = Number(sid);
@@ -1004,6 +1009,7 @@ export const appActions = {
    *  (git, Docker, sondeos); la vista ya pintada se actualiza al llegar (#302). */
   async loadWorkspaceDetails({ paths, active }: { paths: string[]; active: string | null }) {
     await Promise.allSettled([
+      this.loadHalt(),
       this.loadHome(paths, active),
       this.loadProvidersAndJev(),
       active ? this.selectProject(active) : Promise.resolve(),
@@ -1525,21 +1531,50 @@ export const appActions = {
     setAppState('pulsoOpen', open);
   },
 
-  toggleHalt() {
-    const next = !appState.halt;
-    setAppState('halt', next);
-    if (next) {
+  /** Estado de Detener leído del núcleo. Una orden en curso manda sobre una lectura anterior. */
+  noteHalted(halted: boolean) {
+    if (appState.haltBusy || appState.halt === halted) return;
+    setAppState('halt', halted);
+    applyThemeToDocument();
+  },
+
+  async loadHalt() {
+    const res = await safeIpc(() => automation.status(null));
+    if (res.ok) this.noteHalted(res.data.halted === true);
+  },
+
+  /** Detener: el núcleo para las sesiones, pausa las automatizaciones y rechaza envíos hasta reanudar. */
+  async setHalt(next: boolean): Promise<{ ok: true; data: HaltReport } | { ok: false; error: string }> {
+    if (appState.haltBusy) return { ok: false, error: 'Detener ya está en curso' };
+    // Al detener, la interfaz deja de enviar ya; al reanudar, espera a que el núcleo lo confirme.
+    batch(() => { setAppState('haltBusy', true); if (next) setAppState('halt', true); });
+    applyThemeToDocument();
+    const res = await safeIpc(() => automation.halt(next));
+    setAppState('haltBusy', false);
+    if (!res.ok) {
+      await this.loadHalt();
+      this.pushToast(`${next ? 'No se pudo confirmar la parada' : 'No se pudo reanudar'}: ${res.error.message}`, 'error');
+      return { ok: false, error: res.error.message };
+    }
+    const report = res.data;
+    setAppState('halt', report.halted);
+    if (report.halted) {
+      const pending = new Set(report.runs.filter((r) => r.error).map((r) => String(r.sessionId)));
       for (const sid of Object.keys(appState.streamingBySession)) {
-        if (appState.streamingBySession[sid]) {
-          void safeIpc(() => sessions.pause(Number(sid)));
-          setAppState('streamingBySession', sid, false);
-        }
+        if (appState.streamingBySession[sid] && !pending.has(sid)) this.finishStream(sid, false);
       }
-      this.pushToast('Nuevos efectos detenidos · lo que corría termina su paso', 'warn');
+      const failed = report.runs.filter((r) => r.error).length + report.results.filter((r) => r.error).length;
+      this.pushToast(failed ? `Envíos bloqueados, pero ${failed} ${failed === 1 ? 'proceso no ha confirmado' : 'procesos no han confirmado'} la parada` : 'Todo detenido hasta que reanudes', 'warn');
     } else {
-      this.pushToast('Efectos reanudados', 'ok');
+      this.pushToast(report.automationsPaused ? 'Envíos reanudados. Las automatizaciones siguen en pausa: revísalas en Control' : 'Trabajo reanudado', report.automationsPaused ? 'warn' : 'ok');
     }
     applyThemeToDocument();
+    void this.refreshSessions();
+    return { ok: true, data: report };
+  },
+
+  toggleHalt() {
+    return this.setHalt(!appState.halt);
   },
 
   toggleAutoComp() {

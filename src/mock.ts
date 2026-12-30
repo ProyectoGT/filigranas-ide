@@ -365,10 +365,20 @@ mockIPC(
         return null;
       }
       case 'automation_status':
-        return { globalPaused: mockGlobalPaused, revocations: [], roots: [] };
+        return { globalPaused: mockGlobalPaused, halted: mockHalted, revocations: [], roots: [] };
       case 'automation_set_global_paused': {
-        mockGlobalPaused = Boolean((args as Record<string, unknown> | undefined)?.paused);
+        const paused = Boolean((args as Record<string, unknown> | undefined)?.paused);
+        if (!paused && mockHalted) throw new Error('work_halted: Detener está activo; reanuda desde Detener');
+        mockGlobalPaused = paused;
         return mockGlobalPaused;
+      }
+      case 'work_halt': {
+        const halted = Boolean((args as Record<string, unknown> | undefined)?.halted);
+        if (halted && !mockHalted) mockPausedBeforeHalt = mockGlobalPaused;
+        if (halted) mockGlobalPaused = true;
+        else if (mockHalted) mockGlobalPaused = mockPausedBeforeHalt;
+        mockHalted = halted;
+        return { halted, automationsPaused: mockGlobalPaused, runs: [], results: [] };
       }
       case 'automation_revoke':
         return null;
@@ -383,7 +393,8 @@ mockIPC(
       case 'h3_encargos_list':
         return [];
       case 'automation_kill_switch':
-        return { paused: Boolean((args as Record<string, unknown> | undefined)?.paused), results: [] };
+        mockGlobalPaused = Boolean((args as Record<string, unknown> | undefined)?.paused);
+        return { paused: mockGlobalPaused, results: [] };
       case 'integrations_set_jev':
       case 'integrations_review':
       case 'integrations_approve':
@@ -986,6 +997,7 @@ mockIPC(
       case 'claude_chat_options':
         return { models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }], pinnedModel: null };
       case 'session_send':
+        if (mockHalted) throw new Error('work_halted: Detener está activo; reanuda para volver a enviar');
         if (mockSessions.find((x) => x.id === a.id)?.engine === 'codex') void demoTurn(a.text, a.id);
         else void demoSession(a.id);
         return null;
@@ -2130,6 +2142,8 @@ async function demoTurn(text: string, session: number | null) {
 
 let mockComposer = { enabled: true, suggestions: true, ai: true, jev: false, resume: true, provider: 'auto', model: null, dailyLimit: 30 };
 let mockGlobalPaused = false;
+let mockHalted = false;
+let mockPausedBeforeHalt = false;
 const mockQuotaPolicies = new Map<string, string>();
 let mockInboxNextId = 1;
 let mockInboxTaskId = 500;

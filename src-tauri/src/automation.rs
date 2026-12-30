@@ -17,6 +17,9 @@ const MAX_PROVIDER: usize = 64;
 const MAX_TEXT: usize = 1024;
 const MAX_SHA: usize = 128;
 const GLOBAL_PAUSE_KEY: &str = "automation.global-paused";
+const HALT_KEY: &str = "work.halted";
+/// Pausa global que había antes de Detener: reanudar vuelve a ella.
+const HALT_PREVIOUS_PAUSE_KEY: &str = "work.halted.previous-pause";
 
 const KINDS: [&str; 3] = ["repair", "staging_deploy", "external_mutation"];
 const TERMINAL_OR_UNCERTAIN: [&str; 4] = ["succeeded", "failed", "cancelled", "uncertain"];
@@ -113,6 +116,7 @@ pub struct AutomationAction {
 #[serde(rename_all = "camelCase")]
 pub struct AutomationStatus {
     pub global_paused: bool,
+    pub halted: bool,
     pub revocations: Vec<AutomationRevocation>,
     pub roots: Vec<AutomationRoot>,
 }
@@ -182,7 +186,48 @@ pub fn is_global_paused(conn: &Connection) -> CmdResult<bool> {
 
 /// Persiste el kill-switch global en SQLite antes de acusar recibo (AU-05).
 pub fn set_global_paused(conn: &Connection, paused: bool) -> CmdResult<bool> {
+    if !paused && is_halted(conn)? {
+        return Err("work_halted: Detener está activo; reanuda desde Detener".into());
+    }
     db::set_setting(conn, GLOBAL_PAUSE_KEY, if paused { "1" } else { "0" }).map_err(err)?;
+    Ok(paused)
+}
+
+/// Detener: ni sesiones, ni cola, ni automatizaciones hasta reanudar. Persiste entre reinicios.
+pub fn is_halted(conn: &Connection) -> CmdResult<bool> {
+    Ok(db::get_setting(conn, HALT_KEY).map_err(err)?.as_deref() == Some("1"))
+}
+
+/// Puerta de todo turno nuevo: la aplican la reserva, el despacho y la dirección de turnos.
+pub fn ensure_not_halted(conn: &Connection) -> CmdResult<()> {
+    if is_halted(conn)? {
+        return Err("work_halted: Detener está activo; reanuda para volver a enviar".into());
+    }
+    Ok(())
+}
+
+/// Persiste Detener y la pausa de automatizaciones en una transacción. Devuelve si las
+/// automatizaciones quedan en pausa: al reanudar siguen así si ya lo estaban o si hay
+/// efectos externos inciertos, que exigen revisarse en Control.
+pub fn set_halted(conn: &mut Connection, halted: bool) -> CmdResult<bool> {
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
+    let was = is_halted(&tx)?;
+    let mut paused = is_global_paused(&tx)?;
+    if halted {
+        if !was {
+            db::set_setting(&tx, HALT_PREVIOUS_PAUSE_KEY, if paused { "1" } else { "0" }).map_err(err)?;
+        }
+        paused = true;
+    } else if was {
+        let previous = db::get_setting(&tx, HALT_PREVIOUS_PAUSE_KEY).map_err(err)?.as_deref() == Some("1");
+        let uncertain: bool = tx
+            .query_row("SELECT EXISTS(SELECT 1 FROM automation_actions WHERE status = 'uncertain')", [], |r| r.get(0))
+            .map_err(err)?;
+        paused = previous || uncertain;
+    }
+    db::set_setting(&tx, HALT_KEY, if halted { "1" } else { "0" }).map_err(err)?;
+    db::set_setting(&tx, GLOBAL_PAUSE_KEY, if paused { "1" } else { "0" }).map_err(err)?;
+    tx.commit().map_err(err)?;
     Ok(paused)
 }
 
@@ -554,7 +599,7 @@ pub fn status(conn: &Connection, project: Option<&str>) -> CmdResult<AutomationS
         .collect::<rusqlite::Result<Vec<_>>>()
         .map_err(err)?;
 
-    Ok(AutomationStatus { global_paused, revocations, roots })
+    Ok(AutomationStatus { global_paused, halted: is_halted(conn)?, revocations, roots })
 }
 
 #[tauri::command]
@@ -586,6 +631,37 @@ pub async fn automation_kill_switch(app: AppHandle, paused: bool) -> CmdResult<K
             Vec::new()
         };
         Ok(KillSwitchReport { paused, results })
+    })
+    .await
+    .map_err(err)?
+}
+
+#[derive(Serialize, Debug, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct HaltReport {
+    pub halted: bool,
+    pub automations_paused: bool,
+    pub runs: Vec<crate::runs::StoppedRun>,
+    pub results: Vec<crate::integrations::operations::StopResult>,
+}
+
+/// Detener y reanudar todo. Primero cierra la puerta a turnos nuevos y después interrumpe
+/// los que están en marcha en cualquier proyecto; lo que no confirme la parada va en el informe.
+#[tauri::command]
+pub async fn work_halt(app: AppHandle, halted: bool) -> CmdResult<HaltReport> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let automations_paused = set_halted(&mut *app.state::<AppState>().db.lock().map_err(err)?, halted)?;
+        let (runs, results) = if halted {
+            (
+                crate::runs::stop_live(&app)?,
+                crate::integrations::operations::stop_all(&app, None, "detener todo"),
+            )
+        } else {
+            crate::runs::wake_queue(&app);
+            (Vec::new(), Vec::new())
+        };
+        crate::tasks::changed(&app);
+        Ok(HaltReport { halted, automations_paused, runs, results })
     })
     .await
     .map_err(err)?
@@ -737,6 +813,34 @@ mod tests {
         r.provider = "coolify".into();
         let cancelled = reserve_action(&mut conn, r, "/repo/a").unwrap_err();
         assert!(cancelled.starts_with("automation_incident_cancelled:"), "{cancelled}");
+    }
+
+    #[test]
+    fn halt_pauses_automations_and_resume_restores_the_previous_pause() {
+        let mut conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        assert!(set_halted(&mut conn, true).unwrap());
+        assert!(is_halted(&conn).unwrap() && is_global_paused(&conn).unwrap());
+        assert!(status(&conn, None).unwrap().halted);
+        assert!(ensure_not_halted(&conn).unwrap_err().starts_with("work_halted:"));
+        let bypass = set_global_paused(&conn, false).unwrap_err();
+        assert!(bypass.starts_with("work_halted:"), "{bypass}");
+        // Repetir Detener no pisa el estado al que hay que volver.
+        assert!(set_halted(&mut conn, true).unwrap());
+        assert!(!set_halted(&mut conn, false).unwrap());
+        assert!(!is_halted(&conn).unwrap() && !is_global_paused(&conn).unwrap());
+
+        // Si ya estaban en pausa, reanudar el trabajo no las reanuda.
+        set_global_paused(&conn, true).unwrap();
+        set_halted(&mut conn, true).unwrap();
+        assert!(set_halted(&mut conn, false).unwrap());
+        set_global_paused(&conn, false).unwrap();
+
+        // Un efecto incierto exige revisión antes de volver a automatizar.
+        let action = reserve_action(&mut conn, req("inc-h", "external_mutation", "dns", "s"), "/repo/a").unwrap();
+        reconcile_action(&conn, action.id, "uncertain", Some("timeout")).unwrap();
+        set_halted(&mut conn, true).unwrap();
+        assert!(set_halted(&mut conn, false).unwrap());
+        assert!(!is_halted(&conn).unwrap());
     }
 }
 
