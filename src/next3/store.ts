@@ -4,14 +4,11 @@ import { createStore, produce, reconcile } from 'solid-js/store';
 import type { FiligranasBackend, World } from './data/backend';
 import { crearLienzo } from './data/lienzo.ts';
 import { conAceptada, conOmitted, parDeLienzo, parseOmitted, recolocarNota, sinNota } from './data/pure.ts';
-import type { Message, Note, Part, Session, ThemeId, Toast, ToolId } from './types';
+import { toThemeId, type Message, type Note, type Part, type Session, type ThemeId, type Toast, type ToolId } from './types.ts';
 
 const pref = <T,>(k: string, d: T): T => { try { const v = localStorage.getItem('fn3.' + k); return v ? JSON.parse(v) : d; } catch { return d; } };
-/** Tema guardado (actual o heredado: light/dark/amoled/codex) a Next; lo desconocido cae en Claro sin reescribirse. */
-const storedTheme = (): ThemeId => {
-  const v = pref<unknown>('theme', 'claro');
-  return v === 'noche' || v === 'dark' ? 'noche' : v === 'negro' || v === 'amoled' || v === 'codex' ? 'negro' : 'claro';
-};
+/** Tema guardado (actual o heredado) a Next; lo desconocido cae en Claro sin reescribirse. */
+const storedTheme = (): ThemeId => toThemeId(pref<unknown>('theme', 'claro'));
 const keep = (k: string, v: unknown) => { try { localStorage.setItem('fn3.' + k, JSON.stringify(v)); } catch {} };
 
 /** Transición de vista nativa cuando existe (WebKit 18+, Chromium); si no, cambio directo. */
@@ -225,7 +222,44 @@ export function createApp(api: FiligranasBackend) {
         setHome(false);
       }));
     }
+    /** Abre una sesión al instante, sin pedir nombre. Si ya hay una sin estrenar en el proyecto, vuelve a ella. */
+    let creando = false;
+    async function newSession(pid = projectId()) {
+      if (creando) return;
+      if (!pid) { toast({ tone: 'warn', title: 'Elige un proyecto', detail: 'Una sesión siempre pertenece a un proyecto.' }); return; }
+      const enfocar = () => setTimeout(() => (document.querySelector('section.ws .dock .ce, section.ws .dock textarea') as HTMLElement | null)?.focus(), 260);
+      const libre = w.sessions.find(s => s.projectId === pid && s.title === 'Sesión nueva' && s.state === 'idle' && !s.archived && !(msgs[s.id]?.length));
+      creando = true;
+      try {
+        if (libre) await openSession(libre.id);
+        else if (real) {
+          const sid = await api.createSession!(pid, '');
+          if (!sid) return;
+          // La lista llega con el siguiente mundo: se espera a que exista para abrirla de una vez.
+          for (let i = 0; i < 40 && !w.sessions.some(s => s.id === sid); i++) await new Promise(r => setTimeout(r, 25));
+          await openSession(sid, pid);
+        }
+        else {
+          const id = 's' + Date.now().toString(36);
+          setW('sessions', l => [...l, { id, projectId: pid, title: 'Sesión nueva', agent: 'Pep', model: 'claude-sonnet-5-5', state: 'idle' as const, updatedAt: Date.now() }]);
+          await openSession(id);
+        }
+        enfocar();
+      } finally { creando = false; }
+    }
+    async function renameSession(sid: string, title: string) {
+      const t = title.trim();
+      if (!t) return;
+      if (api.renameSession) await api.renameSession(sid, t);
+      else setW('sessions', s => s.id === sid, 'title', t);
+    }
+    /** Al salir de Inicio por una herramienta, la conversación activa queda a la vista: se abre de verdad, con su historial. */
+    const abrirActiva = () => {
+      const s = w.sessions.find(x => x.id === sessionId());
+      if (real && home() && s) void Promise.resolve(api.openSession?.(s.id)).catch(() => {});
+    };
     function openTool(t: ToolId | null) {
+      if (t) abrirActiva();
       vt(() => batch(() => {
         if (t && tool() === t && !home()) t = null;
         setUi(projectId(), 'tool', t);
@@ -234,7 +268,7 @@ export function createApp(api: FiligranasBackend) {
         setFocus(false);
       }));
     }
-    const conversation = () => vt(() => batch(() => { setExpanded(false); setHome(false); }));
+    const conversation = () => { abrirActiva(); vt(() => batch(() => { setExpanded(false); setHome(false); })); };
 
     /**
      * Delega en un hilo nuevo (modo real). Captura padre, agente y contenido al empezar y envía solo al id
@@ -378,7 +412,7 @@ export function createApp(api: FiligranasBackend) {
 
     return { w, setW, ready, msgs, streams, drafts, setDraft, ui, projectId, projectVisit, project, tool, sessionId, session, parent, children, messages, attention, now,
       home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
-      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, abrirNotaEnBrain, lienzoListo, enBrain: lienzo.enBrain, recuerdoDe: (pid: string, noteId: string) => resueltas.get(pid)?.get(noteId) ?? undefined, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
+      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, newSession, renameSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, abrirNotaEnBrain, lienzoListo, enBrain: lienzo.enBrain, recuerdoDe: (pid: string, noteId: string) => resueltas.get(pid)?.get(noteId) ?? undefined, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
   });
 }
 export type App = ReturnType<typeof createApp>;
