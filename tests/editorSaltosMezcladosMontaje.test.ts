@@ -106,13 +106,21 @@ function ok(cond: unknown, msg: string): asserts cond {
 }
 
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000) {
+async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?: () => string) {
   const t0 = Date.now();
+  let polls = 0;
+  let maxTickMs = 0;
   while (Date.now() - t0 < timeoutMs) {
+    polls++;
     if (fn()) return;
+    const tickStart = Date.now();
     await wait(20);
+    maxTickMs = Math.max(maxTickMs, Date.now() - tickStart);
   }
-  throw new Error('Timeout: ' + msg);
+  // Un solo tick retrasado puede agotar el plazo con la condición ya cumplida (#393).
+  if (fn()) return;
+  const extra = diag ? ' ' + diag() : '';
+  throw new Error('Timeout: ' + msg + ' (elapsed=' + (Date.now() - t0) + 'ms polls=' + polls + ' maxTick=' + maxTickMs + 'ms' + extra + ')');
 }
 
 (async () => {
@@ -534,7 +542,10 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000) {
       for (const d of state.writeDeferreds) d.reject(new Error('error de disco simulado'));
       state.writeDeferreds = [];
       state.writeMode = 'ok';
-      await waitUntil(() => !ed.dirty(p) && !hasTag(), '7c ' + v.id + ': limpio tras fallar la escritura con buffer igual al disco');
+      await waitUntil(() => !ed.dirty(p) && !hasTag(), '7c ' + v.id + ': limpio tras fallar la escritura con buffer igual al disco', 8000, () => JSON.stringify({
+        dirty: ed.dirty(p), tag: hasTag(), content: ed.content(p), base: ed.baseOf(p), disk: state.disk[p],
+        model: e.getModel()?.getValue(), pending: drafts.pendingFiles().length, draft: drafts.storedDraft(localStorage, p),
+      }));
       ok(state.disk[p] === v.text, '7c ' + v.id + ': disco intacto');
       ok(drafts.pendingFiles().length === 0, '7c ' + v.id + ': sin pendientes tras fallo');
       ok(drafts.storedDraft(localStorage, p) === null, '7c ' + v.id + ': sin borrador tras fallo');
