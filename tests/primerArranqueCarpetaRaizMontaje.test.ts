@@ -6,6 +6,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 // en Chromium con el núcleo Tauri simulado para verificar el primer arranque sin proyectos y la
 // elección de la carpeta raíz: estado inicial vacío, cancelación, error al elegir, error al guardar y éxito.
 const HARNESS_TSX = `
+import { waitUntil } from '/tests/waitUntil.ts';
 const RAIZ = '/proyectos/estudio';
 const PROYECTOS = [
   { projectId: 'alfa', name: 'Alfa', path: RAIZ + '/alfa', groupId: null, archived: false },
@@ -64,11 +65,6 @@ let cbId = 0;
 
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) throw new Error(msg); }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 4000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) { if (fn()) return; await wait(20); }
-  throw new Error('Timeout: ' + msg);
-}
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 
 (async () => {

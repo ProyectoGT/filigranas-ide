@@ -6,6 +6,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 // sobre un IPC Tauri controlado. Dos proyectos, cambios de estado por las mismas acciones que usan
 // los eventos del núcleo, filtros y apertura de la sesión dueña en su proyecto.
 const HARNESS_TSX = `
+import { waitUntil } from '/tests/waitUntil.ts';
 const A = '/p/alfa', B = '/p/beta';
 const session = (id: number, project: string, title: string, status: string | null, engine = 'claude') => ({
   id, project, engine, name: title, title, providerSession: 'prov-' + id, effort: null, worktree: null, branch: null,
@@ -61,11 +62,6 @@ let cbId = 0;
 
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) throw new Error(msg); }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 4000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) { if (fn()) return; await wait(20); }
-  throw new Error('Timeout: ' + msg);
-}
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 
 (async () => {

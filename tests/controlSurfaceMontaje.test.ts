@@ -5,6 +5,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 // Monta <ControlSurface /> real con controlActions, control.css y control-tokens.css
 // sobre un IPC Tauri controlado (RF-24, CA-08, RF-29, UX-43 · token H4).
 const HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 // Sin import estáticos: el grafo de módulos se carga dinámicamente dentro de la IIFE,
 // tras instalar el IPC controlado, para que Page.loadEventFired dispare enseguida.
 let render: any;
@@ -147,14 +148,7 @@ let cbId = 0;
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 const sendReport = (outcome: string) => (window as any).__brainReport?.(outcome);
-async function waitUntil(fn: () => boolean, label: string, timeoutMs = 4000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    if (fn()) return;
-    await wait(15);
-  }
-  throw new Error('Timeout esperando: ' + label);
-}
+const waitUntil = createWaitUntil({ timeoutMs: 4000, intervalMs: 15 });
 function assertOk(cond: unknown, msg: string) {
   if (!cond) throw new Error('ASSERT: ' + msg);
 }
