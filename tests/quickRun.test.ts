@@ -232,7 +232,19 @@ const actions = (p?: string) => calls.filter(c => c.cmd === 'service_action' && 
     await until(() => !!root.querySelector('.qr-form [role=alert]'), 'puerto inválido rechazado');
     ok(!calls.some(c => c.cmd === 'service_save') && actions().length === n, 'con puerto inválido no se guarda ni ejecuta');
     type(inputs[2], '5173');
-    btn(root, 'Guardar y arrancar')!.click();
+    const listGate = defer<void>();
+    ctl.holdList = { project: 'C', gate: listGate, all: true };
+    const guardar = btn(root, 'Guardar y arrancar')!;
+    try {
+      guardar.click();
+      guardar.click();
+      await until(() => actions('C').some(c => c.id === 'nuevo' && c.action === 'start'), 'arranca el ID guardado antes de releer la lista');
+      ok(estado() === 'ocupado' && run().disabled, 'la operación conserva el bloqueo hasta reconciliar el arranque');
+      ok(calls.filter(c => c.cmd === 'service_save').length === 1, 'el doble clic no crea otro servicio');
+    } finally {
+      ctl.holdList = null;
+      listGate.resolve();
+    }
     await until(() => estado() === 'enMarcha', 'servicio guardado y arrancado');
     const save = calls.find(c => c.cmd === 'service_save')!;
     ok(save.project === 'C' && save.form.command === 'pnpm dev' && save.form.port === 5173 && save.form.id === null, 'alta con los datos escritos en C');

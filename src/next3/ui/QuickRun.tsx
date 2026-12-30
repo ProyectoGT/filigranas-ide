@@ -130,12 +130,13 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
   const mios = () => propios[proyecto() ?? ''] ?? {};
   const r = createMemo(() => resumen({ carga: carga(), servicios: servicios(), propios: mios(), fallos: fallos().length, ocupado: ocupado() }));
 
-  async function ejecutar(ids: string[], action: ServiceAction) {
+  async function ejecutar(ids: string[], action: ServiceAction, servicioGuardado?: { name: string }) {
     const v = visita();
     const project = v.project;
-    if (!project || enVuelo[project] || !ids.length) return;
+    if (!project || !ids.length) return;
+    if (servicioGuardado ? enVuelo[project] !== 'save' : enVuelo[project]) return;
     const nombres = new Map(servicios().map(s => [s.id, s.name]));
-    const nombre = (id: string) => nombres.get(id) ?? id;
+    const nombre = (id: string) => servicioGuardado?.name ?? nombres.get(id) ?? id;
     // Parar y reiniciar (también desde Reintentar) exigen la ejecución propia leída y la envían
     // como expectedRun: el runtime la comprueba bajo bloqueo y rechaza si ya es otra.
     const controla = action === 'stop' || action === 'restart';
@@ -196,7 +197,7 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
     if (nuevos.length || avisos.length) setAbierto(true);
     else if (action === 'start' && lista) {
       const s = lista.find(x => ids.includes(x.id) && puertoEfectivo(x)) ?? lista.find(x => ids.includes(x.id));
-      if (s) p.app?.toast?.({ tone: 'ok', title: `${s.name} en marcha`, detail: url(s).replace(/^http:\/\/|\/$/g, '') || undefined, action: url(s) ? { label: 'Abrir', run: () => abrirPreview(s) } : undefined });
+      if (s) p.app?.toast?.({ tone: 'ok', title: `${s.name} en marcha`, detail: url(s).replace(/^http:\/\/|\/$/g, '') || undefined, action: url(s) ? { label: 'Abrir', run: () => { if (vigente(v)) abrirPreview(s); } } : undefined });
     } else if (action === 'stop') p.app?.toast?.({ tone: 'info', title: 'Proyecto detenido' });
     // Una sola relectura para ver un arranque que muere al instante; sin sondeo continuo.
     if (action !== 'stop' && action !== 'remove') { clearTimeout(recheck); recheck = setTimeout(() => { if (vigente(v)) void cargar(); }, 900); }
@@ -231,26 +232,26 @@ export function QuickRun(p: { app?: Pick<App, 'openTool' | 'session' | 'tool' | 
     const port = puerto(form.puerto);
     if (!form.nombre.trim() || !form.comando.trim()) { setForm('error', 'Escribe el nombre y el comando que ya usas para arrancarlo.'); return; }
     if (port === undefined) { setForm('error', 'El puerto debe ser un número entre 1 y 65535, o quedar vacío.'); return; }
+    const name = form.nombre.trim();
     setEnVuelo(project, 'save');
-    let guardado = false;
-    const nombre = form.nombre.trim();
+    let id: string;
     try {
-      // Guardar solo configura: no arranca nada.
-      await localServices.save(project, { id: null, name: form.nombre.trim(), command: form.comando.trim(), port });
-      guardado = true;
-      await appActions.refreshLocalServices(project).catch(() => false);
+      id = await localServices.save(project, { id: null, name, command: form.comando.trim(), port });
     } catch (err) {
-      if (vigente(v)) setForm('error', mensaje(err));
-    } finally {
       setEnVuelo(project, null);
+      if (vigente(v)) setForm('error', mensaje(err));
+      return;
     }
-    if (!guardado) return;
-    if (!vigente(v)) { if (vivo && project === proyecto()) void cargar(); return; }
+    if (!vigente(v)) {
+      await appActions.refreshLocalServices(project).catch(() => false);
+      setEnVuelo(project, null);
+      if (vivo && project === proyecto()) void cargar();
+      return;
+    }
     setForm({ nombre: '', comando: '', puerto: '', error: '' });
-    await cargar();
-    // El botón dice «Guardar y arrancar», con el comando a la vista: desde aquí ya basta un clic.
-    const nuevo = servicios().find(s => s.name === nombre && s.state !== 'running');
-    if (vigente(v) && nuevo) { setAbierto(false); void ejecutar([nuevo.id], 'start'); }
+    setAbierto(false);
+    // El arranque conserva el bloqueo del guardado y usa el ID que devolvió el núcleo.
+    await ejecutar([id], 'start', { name });
   }
 
   // Un solo botón: arranca o detiene. El detalle aparece solo si falta configurar o algo falla,
