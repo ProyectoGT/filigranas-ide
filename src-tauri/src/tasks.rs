@@ -564,9 +564,11 @@ pub async fn task_save(app: AppHandle, project: String, input: Edit) -> CmdResul
         let state = app.state::<AppState>();
         let mut conn = state.db.lock().map_err(err)?;
         let project = project_path(&conn, &project)?;
+        let hecha = input.status == "done";
         let id = save(&mut conn, &project, input)?;
         drop(conn);
         changed(&app);
+        if hecha { crate::registro_proyecto::al_terminar(&app, &project, format!("tarea:{id}")); }
         crate::runs::wake_queue(&app);
         Ok(id)
     }).await.map_err(err)?

@@ -220,7 +220,8 @@ fn existing_issues_can_be_linked_imported_refreshed_and_released() {
     assert!(enlazar(&conn, P, d, SLUG, &issue(10, "x", "OPEN", &[])).is_err());
     assert!(inbox::save(&conn, InboxInput { id: Some(otra.id), title: "Mía".into(), ..Default::default() }, Some("/repo/b".into())).is_err());
 
-    // Que GitHub cierre la issue no cambia la entrada.
+    // Con el cierre conjunto apagado, que GitHub cierre la issue no cambia la entrada.
+    db::set_setting(&conn, &clave_cierre(P), "0").unwrap();
     assert_eq!(refrescar(&conn, P, SLUG, r#"[{"number":9,"state":"CLOSED"},{"number":77,"state":"CLOSED"}]"#).unwrap(), 1);
     let e = entrada(&conn, &id(&otra));
     assert_eq!((e.status.as_str(), e.issue.unwrap().issue_state.as_deref()), ("open", Some("CLOSED")));
@@ -251,4 +252,67 @@ fn the_orchestrator_reads_only_its_project_and_can_filter() {
     assert!(para_agente(&conn, P, &json!({"id": "nota:3"})).is_err());
     assert!(para_agente(&conn, P, &json!({"tipo": "otro"})).is_err());
     assert!(!entera.to_string().contains(P), "sin rutas locales");
+}
+
+fn input(id: Option<&str>, tipo: &str, title: &str, status: &str) -> EntradaInput {
+    EntradaInput { id: id.map(Into::into), tipo: tipo.into(), title: title.into(), body: "Texto".into(), criteria: "Uno\nDos".into(), priority: "urgent".into(), status: status.into() }
+}
+
+#[test]
+fn an_entry_is_edited_in_one_place_with_or_without_a_flow_task() {
+    let mut conn = open();
+    let (id, _) = guardar(&conn, P, input(None, "idea", "Plantillas", "open")).unwrap();
+    let e = entrada(&conn, &id);
+    assert_eq!((e.tipo.as_str(), e.criteria.as_str(), e.priority.as_str()), ("idea", "Uno\nDos", "urgent"));
+    // Convertir una idea en bug es cambiarle el tipo.
+    guardar(&conn, P, input(Some(&id), "bug", "Plantillas", "open")).unwrap();
+    assert_eq!(entrada(&conn, &id).tipo, "bug");
+    let d = destino(&conn, P, &id).unwrap();
+    assert!(contenido(&conn, P, d).unwrap().0.body.ends_with("- [ ] Uno\n- [ ] Dos"));
+
+    // Al empezarla nace una sola tarea, lista y con sus condiciones; sigue siendo un bug.
+    let (task, _) = empezar(&mut conn, P, &id).unwrap();
+    assert_eq!(empezar(&mut conn, P, &id).unwrap().0, task);
+    let (status, criteria): (String, String) = conn.query_row("SELECT status,criteria FROM tasks WHERE id=?1", [task], |r| Ok((r.get(0)?, r.get(1)?))).unwrap();
+    assert_eq!((status.as_str(), criteria.as_str()), ("ready", "Uno\nDos"));
+    guardar(&conn, P, input(Some(&id), "bug", "Otro nombre", "open")).unwrap();
+    let titulo: String = conn.query_row("SELECT title FROM tasks WHERE id=?1", [task], |r| r.get(0)).unwrap();
+    assert_eq!((titulo.as_str(), entrada(&conn, &id).tipo.as_str()), ("Otro nombre", "bug"));
+    // Una tarea de Flow no se da por hecha sin pasar por su verificación.
+    assert!(guardar(&conn, P, input(Some(&id), "bug", "Otro nombre", "done")).is_err());
+    conn.execute("UPDATE tasks SET status='done' WHERE id=?1", [task]).unwrap();
+    assert_eq!(entrada(&conn, &id).status, "done");
+    guardar(&conn, P, input(Some(&id), "bug", "Retocada", "done")).unwrap();
+    assert_eq!(entrada(&conn, &id).status, "done");
+    assert!(guardar(&conn, "/repo/b", input(Some(&id), "bug", "x", "open")).is_err());
+    assert!(guardar(&conn, P, input(None, "otro", "x", "open")).is_err());
+}
+
+#[test]
+fn a_finished_entry_closes_with_its_issue_unless_the_project_turns_it_off() {
+    let conn = open();
+    let nueva = |titulo: &str, number: u64| {
+        let id = guardar(&conn, P, input(None, "tarea", titulo, "open")).unwrap().0;
+        enlazar(&conn, P, destino(&conn, P, &id).unwrap(), SLUG, &issue(number, titulo, "OPEN", &[])).unwrap();
+        id
+    };
+    let a = nueva("a", 1);
+    let pendiente = |id: &str| por_cerrar(&conn, P, destino(&conn, P, id).unwrap()).unwrap().map(|p| p.2);
+    assert_eq!(pendiente(&a), None, "abierta");
+    guardar(&conn, P, input(Some(&a), "tarea", "a", "done")).unwrap();
+    assert_eq!(pendiente(&a), Some(1));
+    db::set_setting(&conn, &clave_cierre(P), "0").unwrap();
+    assert_eq!(pendiente(&a), None, "apagado");
+    db::set_setting(&conn, &clave_cierre(P), "1").unwrap();
+
+    // Y al revés: cerrarla en GitHub da por hecha la entrada, pero no una tarea de Flow.
+    let (b, c) = (nueva("b", 2), nueva("c", 3));
+    let task: i64 = { conn.execute("INSERT INTO tasks(project,title,goal,criteria,priority,risk,status) VALUES(?1,'c','c','','normal','normal','ready')", [P]).unwrap(); conn.last_insert_rowid() };
+    conn.execute("UPDATE inbox_items SET task_id=?1 WHERE id=?2", params![task, c.trim_start_matches("nota:")]).unwrap();
+    refrescar(&conn, P, SLUG, r#"[{"number":2,"state":"CLOSED"},{"number":3,"state":"CLOSED"}]"#).unwrap();
+    assert_eq!((entrada(&conn, &b).status.as_str(), entrada(&conn, &c).status.as_str()), ("done", "open"));
+    // Reabrirla a mano no la vuelve a cerrar en la siguiente lectura.
+    guardar(&conn, P, input(Some(&b), "tarea", "b", "open")).unwrap();
+    refrescar(&conn, P, SLUG, r#"[{"number":2,"state":"CLOSED"}]"#).unwrap();
+    assert_eq!(entrada(&conn, &b).status, "open");
 }

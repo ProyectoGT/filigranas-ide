@@ -3,7 +3,7 @@
 // Tauri; los datos viven en memoria y se pierden al recargar.
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
-import type { BrainGraphData, BrainGraphFilter, BrainEntry, BrainInference, Entry, GithubLoginStatus, Group, HealthRun, InboxItem, LocalService, Project, RegistroEntrada, RegistroIssue, TaskPlan, WorkSession, Workspace } from './ipc';
+import type { BrainGraphData, BrainGraphFilter, BrainEntry, BrainInference, Entry, GithubLoginStatus, Group, HealthRun, InboxItem, LocalService, Project, RegistroEntrada, RegistroInput, RegistroIssue, TaskPlan, WorkSession, Workspace } from './ipc';
 
 const mockPlans: TaskPlan[] = [];
 
@@ -346,11 +346,42 @@ mockIPC(
       case 'registro_listar':
         return mockRegistro(a.project);
       case 'registro_ajustes':
-        return { issuesAuto: mockRegistroAuto.has(a.project), repository: 'demo/bitacola' };
+        return { issuesAuto: mockRegistroAuto.has(a.project), cierreJunto: !mockRegistroSuelto.has(a.project), publico: a.visibilidad ? true : null, repository: rel(a.project) === 'kaza' ? null : 'demo/bitacola' };
       case 'registro_ajustes_guardar':
         if (a.issuesAuto) mockRegistroAuto.add(a.project);
         else mockRegistroAuto.delete(a.project);
+        if (a.cierreJunto) mockRegistroSuelto.delete(a.project);
+        else mockRegistroSuelto.add(a.project);
         return null;
+      case 'registro_guardar': {
+        const i = a.input as RegistroInput, now = Math.floor(Date.now() / 1000);
+        const n = Number(String(i.id ?? '').replace('nota:', ''));
+        if (i.id?.startsWith('tarea:')) { mockRegistroEdit.set(i.id, { title: i.title, body: i.body, criteria: i.criteria, priority: i.priority }); void emit('tasks-changed'); return i.id; }
+        const kind = i.tipo === 'tarea' ? 'todo' as const : i.tipo === 'nota' ? 'note' as const : i.tipo;
+        const fila = mockInbox.find((x) => x.id === n);
+        const id = fila?.id ?? mockInboxNextId++;
+        if (fila) Object.assign(fila, { title: i.title, body: i.body, kind, status: i.status, updatedAt: now });
+        else mockInbox.unshift({ id, project: a.project, title: i.title, body: i.body, kind, status: i.status, taskId: null, taskStatus: null, createdAt: now, updatedAt: now });
+        const ref = `nota:${id}`;
+        mockRegistroEdit.set(ref, { criteria: i.criteria, priority: i.priority });
+        if (!fila && mockRegistroAuto.has(a.project) && ['todo', 'bug', 'doc'].includes(kind)) {
+          mockRegistroIssues.set(ref, { estado: 'programada', repository: null, number: null, url: null, issueState: null, error: null });
+          setTimeout(() => {
+            if (mockRegistroIssues.get(ref)?.estado !== 'programada') return;
+            mockRegistroIssues.set(ref, { estado: 'enlazada', repository: 'demo/bitacola', number: 40 + id, url: `https://github.com/demo/bitacola/issues/${40 + id}`, issueState: 'OPEN', error: null });
+            void emit('tasks-changed');
+          }, 10_000);
+        }
+        void emit('tasks-changed');
+        return ref;
+      }
+      case 'registro_empezar':
+        return Number(String(a.id).split(':')[1]);
+      case 'registro_issue_cerrar': {
+        const issue = mockRegistroIssues.get(a.id);
+        if (issue) mockRegistroIssues.set(a.id, { ...issue, issueState: 'CLOSED', error: null });
+        return null;
+      }
       case 'registro_issue_revisar': {
         const e = mockRegistro(a.project).find((x) => x.id === a.id) ?? fail('la entrada no pertenece a este proyecto');
         const labels = e.tipo === 'bug' ? ['bug'] : e.tipo === 'doc' ? ['documentation'] : [];
@@ -2235,6 +2266,8 @@ const mockInbox: {
 }[] = [];
 
 const mockRegistroAuto = new Set<string>();
+const mockRegistroSuelto = new Set<string>();
+const mockRegistroEdit = new Map<string, Partial<RegistroEntrada>>();
 const mockRegistroIssues = new Map<string, RegistroIssue>();
 function mockRegistro(project: string): RegistroEntrada[] {
   const notas = mockInbox.filter((it) => it.project === project).map((it): RegistroEntrada => ({
@@ -2247,7 +2280,7 @@ function mockRegistro(project: string): RegistroEntrada[] {
     status: t.phase === 'done' ? 'done' : t.phase === 'cancelled' ? 'archived' : 'open', phase: t.phase,
     issue: mockRegistroIssues.get(`tarea:${t.id}`) ?? null, updatedAt: Math.floor(t.updatedAt / 1000),
   }));
-  return [...notas, ...tareas].sort((x, y) => y.updatedAt - x.updatedAt);
+  return [...notas, ...tareas].map((e) => ({ ...e, ...mockRegistroEdit.get(e.id) })).sort((x, y) => y.updatedAt - x.updatedAt);
 }
 
 const mockStashes: { name: string; subject: string }[] = [{ name: 'stash@{0}', subject: 'On main: prueba de la cola' }];

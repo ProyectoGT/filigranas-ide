@@ -11,11 +11,12 @@
 //!   envió, y reintentar busca primero esa misma issue por su marcador;
 //! - un texto que parece contener una credencial no se publica.
 //!
-//! Que una issue se cierre no cambia la tarea, ni al revés: aquí solo se guarda su estado.
+//! Una entrada hecha y su issue se cierran juntas, salvo que el proyecto lo apague. Una tarea de Flow
+//! no se da por hecha porque se cierre su issue: eso lo decide su verificación.
 use std::time::Duration;
 
 use rusqlite::{params, Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{AppHandle, Manager};
 
@@ -33,7 +34,7 @@ const MAX_TITULO: usize = 240;
 const RESUMEN_AGENTE: usize = 600;
 
 pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
-    db::add_columns(conn, "inbox_items", &[("registro", "TEXT CHECK(registro IS NULL OR registro IN ('bug','doc'))")])?;
+    db::add_columns(conn, "inbox_items", &[("registro", "TEXT CHECK(registro IS NULL OR registro IN ('bug','doc'))"), ("criterios", "TEXT NOT NULL DEFAULT ''")])?;
     conn.execute_batch(
         "CREATE TABLE IF NOT EXISTS registro_issues (
            id         INTEGER PRIMARY KEY,
@@ -98,6 +99,10 @@ fn tipo(kind: &str, con_tarea: bool) -> &str {
     }
 }
 
+fn estado_de_fase(fase: &str) -> &'static str {
+    match fase { "done" => "done", "cancelled" => "archived", _ => "open" }
+}
+
 /// Lo que puede salir solo a GitHub. Una idea o una nota personal nunca.
 fn publicable(tipo: &str) -> bool {
     matches!(tipo, "tarea" | "bug" | "doc")
@@ -123,6 +128,7 @@ pub fn listar(conn: &Connection, project: &str) -> CmdResult<Vec<Entrada>> {
     let mut out = Vec::new();
     for item in inbox::list(conn, Some(project), false, None, None)? {
         let tarea = item.task_id.and_then(|id| tareas.remove(&id));
+        let criterios: String = conn.query_row("SELECT criterios FROM inbox_items WHERE id=?1", [item.id], |r| r.get(0)).map_err(err)?;
         out.push(Entrada {
             id: format!("nota:{}", item.id),
             item_id: Some(item.id),
@@ -130,9 +136,9 @@ pub fn listar(conn: &Connection, project: &str) -> CmdResult<Vec<Entrada>> {
             tipo: tipo(&item.kind, tarea.is_some()).into(),
             title: item.title,
             body: item.body,
-            criteria: tarea.as_ref().map(|t| t.criteria.clone()).unwrap_or_default(),
+            criteria: tarea.as_ref().map_or(criterios, |t| t.criteria.clone()),
             priority: tarea.as_ref().map(|t| t.priority.clone()).or(item.priority).unwrap_or_else(|| "normal".into()),
-            status: item.status,
+            status: match &tarea { Some(t) if item.status == "open" => estado_de_fase(&t.phase).into(), _ => item.status },
             updated_at: tarea.as_ref().map_or(item.updated_at, |t| t.updated_at.max(item.updated_at)),
             phase: tarea.map(|t| t.phase),
             issue: enlaces.remove(&(Some(item.id), None)),
@@ -148,7 +154,7 @@ pub fn listar(conn: &Connection, project: &str) -> CmdResult<Vec<Entrada>> {
             body: t.goal,
             criteria: t.criteria,
             priority: t.priority,
-            status: match t.phase.as_str() { "done" => "done", "cancelled" => "archived", _ => "open" }.into(),
+            status: estado_de_fase(&t.phase).into(),
             phase: Some(t.phase),
             issue: enlaces.remove(&(None, Some(id))),
             updated_at: t.updated_at,
@@ -205,12 +211,11 @@ fn fila(conn: &Connection, d: Destino) -> CmdResult<Option<Fila>> {
 fn contenido(conn: &Connection, project: &str, d: Destino) -> CmdResult<(IssueCreateInput, String)> {
     let (title, body, criteria, tipo) = if let Some(id) = d.item {
         let item = inbox::read_item(conn, id)?;
-        let criteria: Option<String> = match item.task_id {
-            Some(task) => conn.query_row("SELECT criteria FROM tasks WHERE id=?1", [task], |r| r.get(0)).optional().map_err(err)?,
-            None => None,
-        };
+        let criteria: String = conn.query_row(
+            "SELECT coalesce(t.criteria,i.criterios) FROM inbox_items i LEFT JOIN tasks t ON t.id=i.task_id WHERE i.id=?1", [id], |r| r.get(0),
+        ).map_err(err)?;
         let tipo = tipo(&item.kind, item.task_status.is_some()).to_string();
-        (item.title, item.body, criteria.unwrap_or_default(), tipo)
+        (item.title, item.body, criteria, tipo)
     } else {
         conn.query_row("SELECT title,goal,criteria FROM tasks WHERE id=?1 AND project=?2", params![d.task, project], |r| {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, "tarea".to_string()))
@@ -220,7 +225,10 @@ fn contenido(conn: &Connection, project: &str, d: Destino) -> CmdResult<(IssueCr
     if !criteria.trim().is_empty() {
         if !texto.is_empty() { texto.push_str("\n\n"); }
         texto.push_str("## Criterios de aceptación\n\n");
-        texto.push_str(criteria.trim());
+        // Cada condición es una casilla; lo que ya venga con formato se respeta.
+        let lineas: Vec<String> = criteria.lines().map(str::trim).filter(|l| !l.is_empty())
+            .map(|l| if l.starts_with(['-', '*', '#']) { l.to_string() } else { format!("- [ ] {l}") }).collect();
+        texto.push_str(&lineas.join("\n"));
     }
     Ok((IssueCreateInput { title, body: texto, labels: Vec::new() }, tipo))
 }
@@ -329,6 +337,148 @@ fn clave_auto(project: &str) -> String {
 
 fn automatico(conn: &Connection, project: &str) -> CmdResult<bool> {
     Ok(db::get_setting(conn, &clave_auto(project)).map_err(err)?.as_deref() == Some("1"))
+}
+
+fn clave_cierre(project: &str) -> String {
+    format!("registro.cierre-junto:{project}")
+}
+
+/// Cerrar juntas la entrada y su issue: encendido salvo que el proyecto lo apague.
+fn cierre_junto(conn: &Connection, project: &str) -> CmdResult<bool> {
+    Ok(db::get_setting(conn, &clave_cierre(project)).map_err(err)?.as_deref() != Some("0"))
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct EntradaInput {
+    /// Sin `id` se crea una entrada nueva.
+    pub id: Option<String>,
+    pub tipo: String,
+    pub title: String,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub criteria: String,
+    pub priority: String,
+    pub status: String,
+}
+
+/// Crea o edita una entrada. Devuelve su id y la issue que haya quedado programada.
+fn guardar(conn: &Connection, project: &str, input: EntradaInput) -> CmdResult<(String, Option<i64>)> {
+    let kind = match input.tipo.as_str() {
+        "tarea" => "todo",
+        "nota" => "note",
+        otro @ ("idea" | "bug" | "doc") => otro,
+        _ => return Err("tipo no válido (idea, tarea, bug, doc o nota)".into()),
+    };
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    let d = input.id.as_deref().map(|id| destino(&tx, project, id)).transpose()?;
+    let antes = d.and_then(|d| d.item).map(|id| inbox::read_item(&tx, id)).transpose()?;
+    let task = d.and_then(|d| d.task).or(antes.as_ref().and_then(|a| a.task_status.as_ref().and(a.task_id)));
+    let criterios = input.criteria.trim();
+    if let Some(task) = task {
+        let (title, goal, criteria, priority, status): (String, String, String, String, String) = tx.query_row(
+            "SELECT title,goal,criteria,priority,status FROM tasks WHERE id=?1", [task],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?)),
+        ).map_err(err)?;
+        if input.status == "done" && status != "done" {
+            return Err("esta tarea se da por hecha al aceptar su resultado".into());
+        }
+        if antes.is_none() && (kind != "todo" || (input.status == "archived" && status != "cancelled")) {
+            return Err("una tarea de Flow no cambia de tipo ni se archiva desde aquí".into());
+        }
+        let nuevo = input.title.trim();
+        if nuevo.is_empty() { return Err("falta el título".into()); }
+        if nuevo.len() > MAX_TITULO { return Err("el título es demasiado largo".into()); }
+        let meta = if input.body.trim().is_empty() { nuevo } else { input.body.trim() };
+        if (nuevo, meta, criterios, input.priority.as_str()) != (title.as_str(), goal.as_str(), criteria.as_str(), priority.as_str()) {
+            if !["low", "normal", "high", "urgent"].contains(&input.priority.as_str()) { return Err("prioridad no válida".into()); }
+            if crate::runs::task_active(&tx, task).map_err(err)? { return Err("espera a que termine el turno de la tarea".into()); }
+            tx.execute("UPDATE tasks SET title=?2,goal=?3,criteria=?4,priority=?5,updated_at=unixepoch() WHERE id=?1",
+                params![task, nuevo, meta, criterios, input.priority]).map_err(err)?;
+        }
+    }
+    let (id, programada) = if d.is_some_and(|d| d.item.is_none()) {
+        (format!("tarea:{}", task.ok_or("falta la tarea")?), None)
+    } else {
+        let item = inbox::save(&tx, InboxInput {
+            id: antes.as_ref().map(|a| a.id),
+            title: input.title,
+            body: Some(input.body),
+            kind: Some(kind.into()),
+            priority: Some(input.priority),
+            // Con tarea, «hecha» lo dice la tarea: la nota solo distingue abierta y archivada.
+            status: Some(if task.is_some() && input.status == "done" { "open".into() } else { input.status }),
+            origin_ref: antes.as_ref().and_then(|a| a.origin_ref.clone()),
+            work_id: antes.as_ref().and_then(|a| a.work_id),
+            ..Default::default()
+        }, Some(project.into()))?;
+        tx.execute("UPDATE inbox_items SET criterios=?2 WHERE id=?1", params![item.id, criterios]).map_err(err)?;
+        (format!("nota:{}", item.id), tras_guardar(&tx, antes.as_ref(), &item)?)
+    };
+    tx.commit().map_err(err)?;
+    Ok((id, programada))
+}
+
+/// Deja la entrada lista para que una sesión la trabaje y devuelve su tarea de Flow.
+fn empezar(conn: &mut Connection, project: &str, id: &str) -> CmdResult<(i64, Option<i64>)> {
+    let d = destino(conn, project, id)?;
+    let mut programada = None;
+    let task = match d.item {
+        Some(item) => {
+            let antes = inbox::read_item(conn, item)?;
+            let criterios: String = conn.query_row("SELECT criterios FROM inbox_items WHERE id=?1", [item], |r| r.get(0)).map_err(err)?;
+            let r = inbox::promote_to_task(conn, item, None, Some(&criterios), None)?;
+            if r.created { programada = tras_guardar(conn, Some(&antes), &r.item)?; }
+            r.task_id
+        }
+        None => d.task.ok_or("falta la tarea")?,
+    };
+    conn.execute("UPDATE tasks SET status='ready',updated_at=unixepoch() WHERE id=?1 AND status='backlog'", [task]).map_err(err)?;
+    Ok((task, programada))
+}
+
+/// Issue abierta que hay que cerrar porque su entrada ya está hecha: proyecto, número y fila.
+fn por_cerrar(conn: &Connection, project: &str, d: Destino) -> CmdResult<Option<(i64, String, u64)>> {
+    if !cierre_junto(conn, project)? { return Ok(None); }
+    conn.query_row(
+        "SELECT r.id,r.repository,r.number FROM registro_issues r
+         LEFT JOIN inbox_items i ON i.id=r.item_id
+         LEFT JOIN tasks t ON t.id=coalesce(r.task_id,i.task_id)
+         WHERE r.item_id IS ?1 AND r.task_id IS ?2 AND r.estado='enlazada' AND r.issue_state='OPEN'
+           AND (t.status='done' OR (t.id IS NULL AND i.status='done'))",
+        params![d.item, d.task], |r| Ok((r.get(0)?, r.get(1)?, r.get::<_, i64>(2)? as u64)),
+    ).optional().map_err(err)
+}
+
+/// Cierra en GitHub la issue de una entrada hecha. Si falla queda anotado y se puede repetir.
+fn cerrar_issue(app: &AppHandle, project: &str, id: &str) -> CmdResult<()> {
+    let state = app.state::<AppState>();
+    let pendiente = {
+        let conn = state.db.lock().map_err(err)?;
+        por_cerrar(&conn, project, destino(&conn, project, id)?)?
+    };
+    let Some((fila, enlazado, number)) = pendiente else { return Ok(()) };
+    let dir = std::path::Path::new(project);
+    let gh = |args: &[&str]| crate::delivery::api::gh_checked(dir, args);
+    let resultado = crate::github_pr::repo_slug(dir).and_then(|slug| {
+        if !slug.eq_ignore_ascii_case(&enlazado) { return Err(format!("la issue está en {enlazado}, que ya no es el repositorio del proyecto")); }
+        mutaciones::close_waiting(&gh, &slug, number)
+    });
+    let conn = state.db.lock().map_err(err)?;
+    match &resultado {
+        Ok(()) => conn.execute("UPDATE registro_issues SET issue_state='CLOSED',error=NULL,updated_at=unixepoch() WHERE id=?1", [fila]),
+        Err(e) => conn.execute("UPDATE registro_issues SET error=?2,updated_at=unixepoch() WHERE id=?1", params![fila, format!("No se ha cerrado la issue: {e}")]),
+    }.map_err(err)?;
+    drop(conn);
+    tasks::changed(app);
+    resultado
+}
+
+/// Lo mismo sin esperar: la entrada ya está hecha y GitHub no debe retener la interfaz.
+pub(crate) fn al_terminar(app: &AppHandle, project: &str, id: String) {
+    let (app, project) = (app.clone(), project.to_string());
+    std::thread::spawn(move || { let _ = cerrar_issue(&app, &project, &id); });
 }
 
 /// Tras guardar una nota: si el proyecto crea las issues solas y la entrada acaba de pasar a ser
@@ -530,6 +680,13 @@ fn refrescar(conn: &Connection, project: &str, slug: &str, listado: &str) -> Cmd
     let mut cambiadas = 0;
     for i in issues {
         let (Some(number), Some(estado @ ("OPEN" | "CLOSED"))) = (i["number"].as_u64(), i["state"].as_str()) else { continue };
+        if estado == "CLOSED" && cierre_junto(conn, project)? {
+            conn.execute(
+                "UPDATE inbox_items SET status='done',updated_at=unixepoch() WHERE status='open' AND task_id IS NULL AND id=(
+                   SELECT item_id FROM registro_issues WHERE project=?1 AND repository=?2 AND number=?3 AND estado='enlazada' AND issue_state='OPEN')",
+                params![project, slug, number as i64],
+            ).map_err(err)?;
+        }
         cambiadas += conn.execute(
             "UPDATE registro_issues SET issue_state=?4,updated_at=unixepoch()
              WHERE project=?1 AND repository=?2 AND number=?3 AND estado='enlazada' AND issue_state IS NOT ?4",
@@ -576,6 +733,10 @@ pub(crate) fn para_agente(conn: &Connection, project: &str, filtro: &Value) -> C
 #[serde(rename_all = "camelCase")]
 pub struct Ajustes {
     pub issues_auto: bool,
+    /// La entrada y su issue se cierran juntas.
+    pub cierre_junto: bool,
+    /// `true` si cualquiera puede leer el repositorio; `None` si no se pudo saber.
+    pub publico: Option<bool>,
     /// Repositorio de GitHub del proyecto; `None` si no tiene.
     pub repository: Option<String>,
 }
@@ -607,28 +768,82 @@ pub async fn registro_listar(app: AppHandle, project: String) -> CmdResult<Vec<E
     crate::background_db_read(app, move |conn| listar(conn, &project_path(conn, &project)?)).await
 }
 
+/// Crea o edita una entrada y devuelve su id.
 #[tauri::command]
-pub async fn registro_ajustes(app: AppHandle, project: String) -> CmdResult<Ajustes> {
+pub async fn registro_guardar(app: AppHandle, project: String, input: EntradaInput) -> CmdResult<String> {
     en_segundo_plano(move || {
-        let (dir, issues_auto) = {
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        let dir = project_path(&conn, &project)?;
+        let (id, programada) = guardar(&conn, &dir, input)?;
+        let cerrar = por_cerrar(&conn, &dir, destino(&conn, &dir, &id)?)?.is_some();
+        drop(conn);
+        if let Some(fila) = programada { esperar_y_enviar(&app, fila); }
+        if cerrar { al_terminar(&app, &dir, id.clone()); }
+        tasks::changed(&app);
+        Ok(id)
+    }).await
+}
+
+/// Convierte la entrada en tarea de Flow si aún no lo es y la deja lista. No abre ninguna sesión.
+#[tauri::command]
+pub async fn registro_empezar(app: AppHandle, project: String, id: String) -> CmdResult<i64> {
+    en_segundo_plano(move || {
+        let state = app.state::<AppState>();
+        let mut conn = state.db.lock().map_err(err)?;
+        let dir = project_path(&conn, &project)?;
+        let (task, programada) = empezar(&mut conn, &dir, &id)?;
+        drop(conn);
+        if let Some(fila) = programada { esperar_y_enviar(&app, fila); }
+        tasks::changed(&app);
+        Ok(task)
+    }).await
+}
+
+/// Repite el cierre de la issue de una entrada hecha.
+#[tauri::command]
+pub async fn registro_issue_cerrar(app: AppHandle, project: String, id: String) -> CmdResult<()> {
+    en_segundo_plano(move || {
+        let dir = project_path(&*app.state::<AppState>().db.lock().map_err(err)?, &project)?;
+        cerrar_issue(&app, &dir, &id)
+    }).await
+}
+
+fn es_publico(gh: &GhExec<'_>, slug: &str) -> Option<bool> {
+    let raw = gh(&["repo", "view", slug, "--json", "visibility"]).ok()?;
+    let v: Value = serde_json::from_str(&raw).ok()?;
+    v["visibility"].as_str().map(|v| v.eq_ignore_ascii_case("public"))
+}
+
+/// `visibilidad` pregunta además a GitHub si el repositorio es público.
+#[tauri::command]
+pub async fn registro_ajustes(app: AppHandle, project: String, visibilidad: bool) -> CmdResult<Ajustes> {
+    en_segundo_plano(move || {
+        let (dir, issues_auto, cierre_junto) = {
             let state = app.state::<AppState>();
             let conn = state.db.lock().map_err(err)?;
             let dir = project_path(&conn, &project)?;
-            let auto = automatico(&conn, &dir)?;
-            (dir, auto)
+            (dir.clone(), automatico(&conn, &dir)?, cierre_junto(&conn, &dir)?)
         };
-        Ok(Ajustes { issues_auto, repository: crate::github_pr::repo_slug(std::path::Path::new(&dir)).ok() })
+        let path = std::path::Path::new(&dir);
+        let repository = crate::github_pr::repo_slug(path).ok();
+        let gh = |args: &[&str]| crate::delivery::api::gh_checked(path, args);
+        let publico = repository.as_deref().filter(|_| visibilidad).and_then(|slug| es_publico(&gh, slug));
+        Ok(Ajustes { issues_auto, cierre_junto, publico, repository })
     }).await
 }
 
 #[tauri::command]
-pub async fn registro_ajustes_guardar(app: AppHandle, project: String, issues_auto: bool) -> CmdResult<()> {
+pub async fn registro_ajustes_guardar(app: AppHandle, project: String, issues_auto: bool, cierre_junto: bool) -> CmdResult<()> {
     en_segundo_plano(move || {
         let state = app.state::<AppState>();
         let dir = project_path(&*state.db.lock().map_err(err)?, &project)?;
         if issues_auto { crate::github_pr::repo_slug(std::path::Path::new(&dir))?; }
         let conn = state.db.lock().map_err(err)?;
-        db::set_setting(&conn, &clave_auto(&dir), if issues_auto { "1" } else { "0" }).map_err(err)
+        for (clave, valor) in [(clave_auto(&dir), issues_auto), (clave_cierre(&dir), cierre_junto)] {
+            db::set_setting(&conn, &clave, if valor { "1" } else { "0" }).map_err(err)?;
+        }
+        Ok(())
     }).await
 }
 
@@ -646,9 +861,7 @@ pub async fn registro_issue_revisar(app: AppHandle, project: String, id: String)
         if let Some(tipo) = tipo { input.labels = etiquetas(&gh, &slug, &tipo)?; }
         let plan = mutaciones::plan_create(&slug, &input)?;
         let review = mutaciones::review(&state, json!(["registro_issue", dir, id, plan]), mutaciones::describe_create(&plan))?;
-        let publico = gh(&["repo", "view", &slug, "--json", "visibility"]).ok()
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .and_then(|v| v["visibility"].as_str().map(|v| v.eq_ignore_ascii_case("public")));
+        let publico = es_publico(&gh, &slug);
         Ok(RevisionIssue { review, repository: slug, publico, contenido: input })
     }).await
 }

@@ -233,6 +233,16 @@ pub(crate) fn create_waiting(gh: &GhExec<'_>, plan: &CreatePlan) -> Result<Issue
     execute_create(gh, plan)
 }
 
+/// Cierra una issue como completada, esperando su turno. Si ya estaba cerrada no hace nada.
+pub(crate) fn close_waiting(gh: &GhExec<'_>, slug: &str, number: u64) -> Result<(), String> {
+    let _gate = MUTATION_GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let current = super::api::into_cmd(issues::fetch_issue_detail(gh, slug, number))?;
+    if current.state == "CLOSED" { return Ok(()); }
+    let input = IssueUpdateInput { number, state: Some("closed".into()), state_reason: Some("completed".into()), ..Default::default() };
+    let out = execute_update(gh, &plan_update(slug, &input, &current)?)?;
+    if out.confirmed { Ok(()) } else { Err(out.error.unwrap_or_else(|| "GitHub no ha confirmado el cierre".into())) }
+}
+
 /// Marcador de deduplicación presente en el cuerpo de una issue creada aquí.
 fn existing_marker(body: &str) -> Option<&str> {
     let start = body.find(MARKER_PREFIX)?;

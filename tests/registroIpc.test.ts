@@ -18,7 +18,7 @@ test('registro: los tipos y argumentos de src/ipc.ts coinciden con Rust', () => 
     assert.deepEqual([...t.matchAll(/(?:^|[;\n])\s*([a-zA-Z]+):/g)].map((m) => m[1]).sort(), campos, enTs);
   }
   const comandos = [...rust.matchAll(/#\[tauri::command\]\npub (?:async )?fn (\w+)\(([^)]*)\)/g)];
-  assert.equal(comandos.length, 10);
+  assert.equal(comandos.length, 13);
   for (const [, nombre, args] of comandos) {
     const esperados = args.split(',').map((x) => x.trim().split(':')[0]).filter((x) => x && x !== 'app').map(camel).sort();
     const enviados = ipc.match(new RegExp(`'${nombre}', \\{([^}]*)\\}`))?.[1] ?? '';

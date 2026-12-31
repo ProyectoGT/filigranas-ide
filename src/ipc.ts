@@ -101,20 +101,26 @@ export type RegistroEntrada = {
   issue: RegistroIssue | null;
   updatedAt: number;
 };
-export type RegistroAjustes = { issuesAuto: boolean; repository: string | null };
+export type RegistroAjustes = { issuesAuto: boolean; cierreJunto: boolean; publico: boolean | null; repository: string | null };
+export type RegistroInput = Pick<RegistroEntrada, 'tipo' | 'title' | 'body' | 'criteria' | 'priority' | 'status'> & { id: string | null };
 export type RegistroRevision = { review: Review; repository: string; publico: boolean | null; contenido: IssueCreateInput };
-/** Lista única del proyecto y su enlace con issues. Se guarda y edita con `inbox`. */
+/** Lista única del proyecto y su enlace con issues. */
 export const registro = {
   list: (project: string) => invoke<RegistroEntrada[]>('registro_listar', { project }),
-  settings: (project: string) => invoke<RegistroAjustes>('registro_ajustes', { project }),
-  saveSettings: (project: string, issuesAuto: boolean) => invoke<void>('registro_ajustes_guardar', { project, issuesAuto }),
+  save: (project: string, input: RegistroInput) => invoke<string>('registro_guardar', { project, input }),
+  /** Devuelve la tarea de Flow, lista para abrirle una sesión. */
+  start: (project: string, id: string) => invoke<number>('registro_empezar', { project, id }),
+  settings: (project: string, visibilidad: boolean) => invoke<RegistroAjustes>('registro_ajustes', { project, visibilidad }),
+  saveSettings: (project: string, issuesAuto: boolean, cierreJunto: boolean) => invoke<void>('registro_ajustes_guardar', { project, issuesAuto, cierreJunto }),
   reviewIssue: (project: string, id: string) => invoke<RegistroRevision>('registro_issue_revisar', { project, id }),
   createIssue: (project: string, id: string, contenido: IssueCreateInput, proof: Proof) =>
     invoke<RegistroEntrada[]>('registro_issue_crear', { project, id, contenido, proof }),
   cancelIssue: (project: string, id: string) => invoke<void>('registro_issue_cancelar', { project, id }),
   linkIssue: (project: string, id: string, number: number) => invoke<void>('registro_issue_enlazar', { project, id, number }),
   unlinkIssue: (project: string, id: string) => invoke<void>('registro_issue_desenlazar', { project, id }),
+  closeIssue: (project: string, id: string) => invoke<void>('registro_issue_cerrar', { project, id }),
   importIssue: (project: string, number: number) => invoke<string>('registro_issue_traer', { project, number }),
+  remove: (id: number) => inbox.remove(id),
   refreshIssues: (project: string) => invoke<number>('registro_issues_refrescar', { project }),
 };
 

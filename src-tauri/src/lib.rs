@@ -571,7 +571,7 @@ pub fn run() {
             inbox::inbox_save,
             inbox::inbox_delete,
             inbox::inbox_promote_to_task,
-            registro_proyecto::registro_listar,
+            registro_proyecto::registro_listar, registro_proyecto::registro_guardar, registro_proyecto::registro_empezar, registro_proyecto::registro_issue_cerrar,
             registro_proyecto::registro_ajustes,
             registro_proyecto::registro_ajustes_guardar,
             registro_proyecto::registro_issue_revisar,
