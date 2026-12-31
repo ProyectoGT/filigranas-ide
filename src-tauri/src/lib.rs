@@ -570,6 +570,7 @@ pub fn run() {
             inbox::inbox_promote_to_task,
             automation::automation_status,
             automation::automation_kill_switch,
+            automation::work_halt,
             automation::automation_set_global_paused,
             automation::automation_revoke,
             automation::automation_cancel_incident,

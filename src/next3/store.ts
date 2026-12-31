@@ -3,6 +3,7 @@ import { batch, createEffect, createMemo, createRoot, createSignal } from 'solid
 import { createStore, produce, reconcile } from 'solid-js/store';
 import type { FiligranasBackend, World } from './data/backend';
 import { crearLienzo } from './data/lienzo.ts';
+import { sinMovimiento } from './data/movimiento.ts';
 import { conAceptada, conOmitted, parDeLienzo, parseOmitted, recolocarNota, sinNota } from './data/pure.ts';
 import { toThemeId, type Message, type Note, type Part, type Session, type ThemeId, type Toast, type ToolId } from './types.ts';
 
@@ -14,7 +15,7 @@ const keep = (k: string, v: unknown) => { try { localStorage.setItem('fn3.' + k,
 /** Transición de vista nativa cuando existe (WebKit 18+, Chromium); si no, cambio directo. */
 export function vt(fn: () => void) {
   const d = typeof document !== 'undefined' ? (document as any) : null;
-  if (d?.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches && !d.documentElement.classList.contains('calm')) {
+  if (d?.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches && !sinMovimiento(d.documentElement)) {
     // Cambiar de tamaño o de tema durante la transición la cancela: no es un error.
     const t = d.startViewTransition(fn);
     for (const k of ['ready', 'finished', 'updateCallbackDone']) t[k]?.catch?.(() => {});

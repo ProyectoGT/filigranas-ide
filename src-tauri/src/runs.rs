@@ -48,6 +48,7 @@ pub(crate) fn now() -> i64 {
 /// Commit the literal input before provider/thread startup or runtime validation.
 #[allow(clippy::too_many_arguments)]
 pub fn prepare(conn: &Connection, project: &str, scope: &str, provider: &str, session: Option<i64>, task: Option<i64>, prompt: &str, coordinator: bool) -> CmdResult<i64> {
+    crate::automation::ensure_not_halted(conn)?;
     if let Some(session) = session {
         let s = crate::db::session(conn, session).map_err(err)?.filter(|s| s.project == project).ok_or("sesión fuera del proyecto")?;
         if s.engine != provider { return Err("proveedor de sesión incorrecto".into()); }
@@ -113,6 +114,8 @@ pub fn begin(tx: &rusqlite::Transaction<'_>, project: &str, scope: &str, provide
 
 #[allow(clippy::too_many_arguments)]
 pub fn begin_prepared(tx: &rusqlite::Transaction<'_>, project: &str, scope: &str, provider: &str, session: Option<i64>, task: Option<i64>, prepared: Option<i64>) -> CmdResult<i64> {
+    // De nuevo al despachar: Detener pudo llegar mientras el turno se preparaba.
+    crate::automation::ensure_not_halted(tx)?;
     if let Some(run)=prepared {
         let valid: bool=tx.query_row("SELECT EXISTS(SELECT 1 FROM task_runs WHERE id=?1 AND project=?2 AND provider=?3 AND session_id IS ?4 AND task_id IS ?5 AND outcome='preparing' AND ended_ms IS NULL)",params![run,project,provider,session,task],|r|r.get(0)).map_err(err)?;
         if !valid { return Err("intento inválido o ya despachado".into()); }
@@ -1023,6 +1026,8 @@ pub fn enqueue_session_with_blocks(
 pub type QueueClaim = (i64, i64, String, Option<String>);
 
 pub fn claim_queued(conn: &Connection) -> CmdResult<Option<QueueClaim>> {
+    // Con Detener activo la cola se conserva intacta hasta reanudar.
+    if crate::automation::is_halted(conn)? { return Ok(None); }
     ensure_queue_blocks_col(conn).map_err(err)?;
     let mut q=conn.prepare("SELECT r.id,r.session_id,r.prompt,r.queue_effort,r.project,r.task_id,r.provider FROM task_runs r JOIN tasks t ON t.id=r.task_id JOIN sessions s ON s.id=r.session_id
         WHERE r.outcome='queued' AND r.ended_ms IS NULL AND s.closed=0 AND t.status NOT IN ('blocked','done','cancelled','backlog')
@@ -1121,9 +1126,70 @@ pub fn flow_cancel_run(app: AppHandle, project: String, run: i64) -> CmdResult<(
         cancel_open_run(&conn,&project,run)?};
     let CancelTarget::Live{provider,scope,session}=target else {tasks::changed(&app);wake_queue(&app);return Ok(());};
     if provider=="codex" {crate::codex::interrupt(&app,&scope)} else {
-        let id=session.or_else(||scope.strip_prefix("session:").and_then(|s|s.parse().ok())).ok_or("falta identidad de sesión")?;
+        let id=run_session(&scope,session).ok_or("falta identidad de sesión")?;
         if provider=="claude" {state.claude.interrupt(id)} else {state.acp.interrupt(id)}
     }
+}
+
+fn run_session(scope: &str, session: Option<i64>) -> Option<i64> {
+    session.or_else(||scope.strip_prefix("session:").and_then(|s|s.parse().ok()))
+}
+
+fn interrupt_live(app: &AppHandle, provider: &str, scope: &str, session: Option<i64>) -> CmdResult<()> {
+    if provider=="codex" {return crate::codex::interrupt(app,scope);}
+    let state=app.state::<AppState>();
+    let id=run_session(scope,session).ok_or("falta identidad de sesión")?;
+    if provider=="claude" {state.claude.interrupt(id)} else {state.acp.interrupt_bounded(app,id)}
+}
+
+/// Turno interrumpido por Detener. `error` queda si el proveedor no confirmó la parada.
+#[derive(Serialize, Debug, Clone, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StoppedRun {
+    pub run: i64,
+    pub session_id: Option<i64>,
+    pub project: String,
+    pub error: Option<String>,
+}
+
+type LiveRun = (i64, String, String, Option<i64>, String);
+
+/// Turnos ya despachados y sin cerrar, de cualquier proyecto.
+fn live_runs(conn: &Connection) -> CmdResult<Vec<LiveRun>> {
+    let mut q=conn.prepare("SELECT id,provider,scope,session_id,project FROM task_runs
+        WHERE ended_ms IS NULL AND outcome NOT IN ('preparing','queued','paused') ORDER BY id").map_err(err)?;
+    let rows=q.query_map([],|r|Ok((r.get(0)?,r.get(1)?,r.get(2)?,r.get(3)?,r.get(4)?))).map_err(err)?;
+    rows.collect::<rusqlite::Result<_>>().map_err(err)
+}
+
+/// Interrumpe todos los turnos en marcha y espera su cierre. Un turno que aún arrancaba puede
+/// rechazar la primera orden: se repite hasta el plazo.
+pub fn stop_live(app: &AppHandle) -> CmdResult<Vec<StoppedRun>> {
+    let state=app.state::<AppState>();
+    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(8);
+    let mut seen=std::collections::BTreeMap::<i64,StoppedRun>::new();
+    loop {
+        let live=live_runs(&*state.db.lock().map_err(err)?)?;
+        for (run,provider,scope,session,project) in &live {
+            if seen.get(run).is_some_and(|s|s.error.is_none()) {continue;}
+            let error=interrupt_live(app,provider,scope,*session).err();
+            seen.insert(*run,StoppedRun{run:*run,session_id:run_session(scope,*session),project:project.clone(),error});
+        }
+        let expired=std::time::Instant::now()>=deadline;
+        if live.is_empty() || expired {
+            for (run,stopped) in &mut seen {
+                if live.iter().any(|l|l.0==*run) {
+                    stopped.error.get_or_insert_with(||"el proveedor aún no ha confirmado la parada".into());
+                } else {stopped.error=None;}
+            }
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(200));
+    }
+    for stopped in seen.values() {
+        if let Some(id)=stopped.session_id {crate::handoff::pause(app,id,"detener todo");}
+    }
+    Ok(seen.into_values().collect())
 }
 
 /// Elemento pendiente en la cola persistente (`queued` o `paused`) antes de despacho (Q-02).
@@ -1385,6 +1451,35 @@ pub fn flow_queue_pause(app: AppHandle, project: String, run: i64, paused: bool)
 #[cfg(test)]
 mod queue_control_tests {
     use super::*;
+
+    #[test]
+    fn halt_rejects_new_and_prepared_turns_and_keeps_the_queue_until_resume() {
+        let mut conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let s1 = crate::db::create_session(&conn, "/proj-a", "claude", "A", &["A"]).unwrap().id;
+        let s2 = crate::db::create_session(&conn, "/proj-a", "claude", "B", &["B"]).unwrap().id;
+        conn.execute_batch(
+            "INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES
+              (1,'/proj-a','T1','G1','C1','normal','low','ready'),
+              (2,'/proj-a','T2','G2','C2','normal','low','ready');",
+        ).unwrap();
+        let queued = prepare(&conn, "/proj-a", &session_scope(s1), "claude", Some(s1), Some(1), "en cola", false).unwrap();
+        conn.execute("UPDATE task_runs SET outcome='queued' WHERE id=?1", [queued]).unwrap();
+        let starting = prepare(&conn, "/proj-a", &session_scope(s2), "claude", Some(s2), Some(2), "arrancando", false).unwrap();
+        assert!(live_runs(&conn).unwrap().is_empty(), "lo que no se ha despachado no se interrumpe");
+
+        crate::automation::set_halted(&mut conn, true).unwrap();
+        assert!(prepare(&conn, "/proj-a", "otro", "claude", None, None, "nuevo", false).unwrap_err().starts_with("work_halted:"));
+        assert_eq!(claim_queued(&conn).unwrap(), None, "la cola espera");
+        let tx = conn.transaction().unwrap();
+        let late = begin_prepared(&tx, "/proj-a", &session_scope(s2), "claude", Some(s2), Some(2), Some(starting)).unwrap_err();
+        assert!(late.starts_with("work_halted:"), "{late}");
+        tx.commit().unwrap();
+
+        crate::automation::set_halted(&mut conn, false).unwrap();
+        assert_eq!(claim_queued(&conn).unwrap().map(|c| c.0), Some(queued), "al reanudar sale lo que esperaba");
+        conn.execute("UPDATE task_runs SET outcome='running' WHERE id=?1", [starting]).unwrap();
+        assert_eq!(live_runs(&conn).unwrap().iter().map(|r| r.0).collect::<Vec<_>>(), [starting]);
+    }
 
     /// B-06: un pendiente pausado no ocupa cupo ni deja de estar pendiente al reiniciar o
     /// cerrarse su proveedor; al reanudarlo vuelve a la misma cola sin arrancar solo.

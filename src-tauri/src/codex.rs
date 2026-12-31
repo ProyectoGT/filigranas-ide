@@ -1206,6 +1206,7 @@ fn steer_rpc(rpc: &Rpc, thread: &str, expected_turn: &str, text: &str) -> CmdRes
 
 pub fn steer(app: &AppHandle, thread: &str, text: &str) -> CmdResult<SteerReceipt> {
     let state = app.state::<AppState>();
+    crate::automation::ensure_not_halted(&*state.db.lock().map_err(err)?)?;
     let turn = state
         .codex
         .shared

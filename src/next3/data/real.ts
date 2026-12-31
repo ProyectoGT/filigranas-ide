@@ -18,7 +18,8 @@ registerSwitchGuard(() => { const n = pendingFiles().length; return n ? `${n} ar
 import { chatPanes } from '../../chatPanels';
 import { unifiedDiff } from '../../unifiedDiff';
 import { insertInto, send as sendParts } from './composer';
-import type { World, LiveEvent, FiligranasBackend, LarryStatus, LarryDiff } from './backend';
+import { evidenciaRegistrada } from './resultadoTarea';
+import type { World, LiveEvent, FiligranasBackend, LarryStatus, LarryDiff, RevisionPush } from './backend';
 import { toThemeId, type Agent, type Busy, type Message, type Note, type NoteKind, type Part, type Project, type Session, type Task, type ThemeId } from '../types';
 
 const hash = (s: string) => [...s].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7);
@@ -150,7 +151,7 @@ function buildWorld(): World {
     id: 'T-' + t.id, title: t.title, lane: t.sessions[0]?.engine ?? 'tú', start: Math.max(-160, toMin(t.createdAt || t0)),
     end: phase(t.phase) === 'done' ? Math.min(0, toMin(t.updatedAt)) : undefined, state: phase(t.phase),
     deps: (t.waitingFor ?? []).map(d => 'T-' + d), sessionId: t.sessions[0] ? String(t.sessions[0].id) : undefined,
-    model: t.sessions[0]?.engine ?? '', evidence: [], instructions: t.goal || '', tools: [], criteria: t.criteria || undefined, phase: t.phase, acceptBlock: motivoAceptar(t) ?? undefined, retryBlock: motivoReintentar(t) ?? undefined,
+    model: t.sessions[0]?.engine ?? '', evidence: evidenciaRegistrada(t), instructions: t.goal || '', tools: [], criteria: t.criteria || undefined, phase: t.phase, acceptBlock: motivoAceptar(t) ?? undefined, retryBlock: motivoReintentar(t) ?? undefined, updated: t.updatedAt,
   }));
   const jd = [...(appState.jevDecisions ?? [])].sort((x, y) => y.createdAt - x.createdAt)[0];
   const review = jd ? { verdict: jd.decisionKind.toUpperCase(), detail: `Jev · ${jd.reason}`, ok: !/rechaz|no_apto|deny|block/i.test(jd.decisionKind + jd.choiceJson) } : undefined;
@@ -568,6 +569,10 @@ export class RealBackend implements FiligranasBackend {
   async openFile(path: string) { await appActions.openFileInEditor(path); }
   async acceptTask(id: string) { const t = appState.tasks.find(x => 'T-' + x.id === id); if (t && appState.activeProject) await aceptarTarea(taskDeps(), appState.activeProject, t); }
   async retryTask(id: string) { const t = appState.tasks.find(x => 'T-' + x.id === id); if (t && appState.activeProject) await reintentarTarea(taskDeps(), appState.activeProject, t); }
+  async taskRuns(id: string) {
+    const project = appState.activeProject, t = appState.tasks.find(x => 'T-' + x.id === id);
+    return project && t ? ipcTasks.runs(project, t.id) : [];
+  }
   async larryPropose() { await appActions.proposeLarryCommits(); }
   async larryRefresh() { await this.refreshExternal(appState.activeProject ?? ''); }
   /** Si la sesión activa tiene worktree propio, Larry revisa ese árbol; si no, el checkout del proyecto. */
@@ -620,7 +625,24 @@ export class RealBackend implements FiligranasBackend {
       cancel: cancelReview,
     }, onChange);
   }
-  async larryApply() { await appActions.applyLarryCommits(); }
+  async larryApply() { await appActions.applyLarryCommits(); await this.larryRefresh(); }
+  async larryPublicar(): Promise<RevisionPush> {
+    const project = appState.activeProject;
+    if (!project) throw new Error('No hay un proyecto activo.');
+    // El proyecto y el destino quedan fijados al revisar: el código no autoriza otra publicación.
+    const upstream = !appState.gitStatus?.upstream;
+    const review = await ipcGitOps.reviewPush(project, upstream);
+    return {
+      message: review.message,
+      code: review.code,
+      confirmar: async typed => {
+        const done = await ipcGitOps.push(project, upstream, { id: review.id, typed });
+        if (project === appState.activeProject) { await appActions.selectProject(project); await this.refreshExternal(project); }
+        return done;
+      },
+      cancelar: async () => { await cancelReview(review.id).catch(() => {}); },
+    };
+  }
   async containerAction(id: string, action: string) {
     const project = appState.activeProject;
     // Sólo se actúa sobre un contenedor del contexto coherente: snapshot de este proyecto y leído sin error.
@@ -666,7 +688,14 @@ export class RealBackend implements FiligranasBackend {
     return made?.sid ?? null;
   }
   async renameSession(sid: string, title: string) { await appActions.renameSession(sid, title, true); }
-  createThread(parentId: string, engine: string) { return appActions.createSubsession(parentId, engine); }
+  async createThread(parentId: string, engine: string) {
+    if (appState.halt) {
+      const error = 'Detener está activo: reanuda para delegar.';
+      appActions.pushToast(error, 'warn');
+      return { ok: false as const, error };
+    }
+    return appActions.createSubsession(parentId, engine);
+  }
   async createProject(name: string) { await appActions.createProject(name); }
   externalAttention() {
     const owner = attentionProject() ?? appState.activeProject ?? '';
