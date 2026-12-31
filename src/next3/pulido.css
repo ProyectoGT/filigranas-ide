@@ -61,15 +61,15 @@ select { cursor: pointer; }
 .seg-thumb { display: none; }
 .seg button, .seg-mini button, .tabs-mini button { height: 28px; padding: 0 9px; border-radius: var(--r); font-size: 13px; color: var(--ink3); }
 .seg button:hover, .seg-mini button:hover, .tabs-mini button:hover { color: var(--ink); }
-.seg button.on, .seg-mini button.on, .tabs-mini button.on, .set-nav button.on, .lib-cats button.on, .art-list button.on, .cont-list button.on, .runs button.on, .ws-tab.on {
+.seg button.on, .seg-mini button.on, .tabs-mini button.on, .set-nav button.on, .lib-cats button.on, .art-list button.on, .runs button.on, .ws-tab.on {
   background: var(--tint); color: var(--ink); box-shadow: none;
 }
 
 /* Superficies que eran tarjetas con sombra: ahora se separan con aire y una línea. */
-.summary-card, .branch-card, .pr, .env, .lib-card, .diffview, .diffview-wrap, .viewport, .res > div, .commit.local, .timeline li, .acct, .hv-create, .hv-blank, .hr.here, .hcompose {
+.summary-card, .branch-card, .pr, .env, .lib-card, .diffview, .diffview-wrap, .commit.local, .timeline li, .acct, .hv-create, .hv-blank, .hr.here, .hcompose {
   background: none; box-shadow: none; border-radius: 0;
 }
-.diffview-wrap, .viewport { border: 1px solid var(--line); border-radius: var(--R); }
+.diffview-wrap { border: 1px solid var(--line); border-radius: var(--R); }
 .larry-state, .larry-state.ok, .larry-state.warn, .larry-state.bad, .callout, .callout.bad, .callout.perm, .callout.warn, .callout.settled, .larry-review, .prov, .td-box, .td-box.s-blocked, .td-box.s-waiting, .td-box.s-error {
   background: none; box-shadow: none; border: 0; border-radius: 0; padding-left: 0; padding-right: 0;
 }
@@ -122,8 +122,8 @@ html.term-bottom .desk main.center { padding-bottom: calc(36vh + 28px) !importan
 .card { box-shadow: 0 0 0 1px var(--line); border-radius: var(--R); } .card:hover, .card:active { transform: none; box-shadow: 0 0 0 1px var(--ink3); }
 .graph-zoom, .canvas-tools, .stage-tools, .node-palette, .agent-panel { background: var(--raise); border: 1px solid var(--line); box-shadow: none; border-radius: var(--R); }
 .fnode { box-shadow: 0 0 0 1px var(--line); border-radius: var(--R); }
-.search, .urlbar, .lib-new { background: none; border: 0; border-radius: 0; }
-.viewport-wrap, .compare, .artboard, .cmp-layer { background: var(--rail); border-radius: var(--R); }
+.search, .lib-new { background: none; border: 0; border-radius: 0; }
+.compare, .artboard, .cmp-layer { background: var(--rail); border-radius: var(--R); }
 .thumb { background: var(--tint); }
 
 /* Larry: una fila de pestañas legible en vez de nueve casillas numeradas y cortadas. */

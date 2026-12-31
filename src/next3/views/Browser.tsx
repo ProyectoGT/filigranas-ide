@@ -43,8 +43,9 @@ export function Browser(p: { app: App }) {
   const medir = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(() => setAncho(vista.clientWidth));
   onCleanup(() => medir?.disconnect());
   const qa = createQa(a, cur);
-  // Empezar una prueba lleva a sus pasos aunque se hubiera pasado a otra pestaña.
-  createEffect(on(() => qa.run()?.runId, id => { if (id) setTab('qa'); }, { defer: true }));
+  // Empezar una prueba lleva a sus pasos aunque se hubiera pasado a otra pestaña, pero leer consola o elementos no saca de ellas.
+  const runId = createMemo(() => qa.run()?.runId);
+  createEffect(on(runId, id => { if (id) setTab('qa'); }, { defer: true }));
   const PES = [['svc', 'Servicios'], ['qa', 'QA'], ['console', 'Consola'], ['dom', 'Elementos']] as const;
   const mover = (e: KeyboardEvent) => {
     const d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;

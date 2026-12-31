@@ -6,12 +6,8 @@
 .tt-pane.real{position:relative;min-height:0}
 .tt-pane.real .tt-x,.tt-pane.real .tt-xterm{position:absolute;inset:6px 8px}
 .tt-xterm .xterm,.tt-xterm .xterm-viewport{background:transparent!important}
-/* Archivos y Browser reales. */
-.files .code-wrap{flex:1;display:flex;flex-direction:column;min-width:0}
-.files .code-head{display:flex;align-items:center;gap:8px;height:34px;padding:0 12px;border-bottom:1px solid var(--line);font-size:12px;color:var(--ink3)}
-.files textarea.code{flex:1;border:0;outline:0;resize:none;background:transparent;color:var(--ink)}
-.browser .urlbar input{flex:1;border:0;background:none;outline:0;font:12.5px 'Geist Mono',monospace;color:var(--ink)}
-.browser-frame,.studio-frame{width:100%;height:100%;border:0;background:#fff;border-radius:6px}
+/* Studio real. */
+.studio-frame{width:100%;height:100%;border:0;background:#fff;border-radius:6px}
 
 /* Cola de mensajes mientras el agente responde (modo real). Tokens del Artifact. */
 .composer .queue { list-style: none; margin: 0 0 6px; padding: 4px; display: grid; gap: 2px; background: var(--raise); border-radius: 11px; box-shadow: var(--shadow); }
@@ -30,15 +26,6 @@
 .obs-real .hrow { margin-left: 0; }
 .obs-real select.btn { appearance: none; padding-right: 10px; }
 
-/* Editor Monaco en Archivos (modo real). */
-.files .editor-slot{flex:1;min-height:0;display:flex;position:relative}
-.files .editor-slot.gone{display:none}
-.files .editor-slot>.code,.files .editor-slot>.monaco-host{flex:1;min-width:0;min-height:0;width:100%;height:100%}
-.files .editor-slot>.code{border:0;resize:none;outline:0;background:transparent}
-.files .editor-callout{margin:8px 12px 0}
-.files .code-head .btn.on{background:var(--tint)}
-.files .monaco-editor,.files .monaco-editor .margin,.files .monaco-editor-background{background:transparent!important}
-
 /* Sugerencias con descripciones largas (comandos reales): el nombre nunca se pisa. */
 .composer .suggest li { grid-template-columns: 18px auto minmax(0, 1fr); }
 .composer .suggest li em { overflow: hidden; text-overflow: ellipsis; text-align: right; }
@@ -47,19 +34,6 @@
 .set-rows.quota .q-bar{width:120px} .set-rows.quota .set-row div span.bad{color:var(--bad)}
 .attn-list .attn-group{font-size:11px;letter-spacing:.04em;text-transform:uppercase;color:var(--ink3);padding:8px 10px 2px;cursor:default;background:none!important}
 
-/* Browser QA real: guante del runtime sobre la vista, órdenes y barra de sesión. */
-.browser .viewport { position: relative; }
-.qa-glove { position: absolute; z-index: 5; transition: left 140ms cubic-bezier(.22,1,.36,1), top 140ms cubic-bezier(.22,1,.36,1); filter: drop-shadow(0 1px 2px rgba(0,0,0,.25)); }
-.qa-glove:not(.anim) { transition: none; }
-.qa-glove.anim.clicking { animation: qa-press 180ms ease-out; }
-@keyframes qa-press { 50% { transform: translateY(2px) scale(.9) rotate(-4deg); } }
-.qa-real { display: grid; gap: 10px; }
-.qa-real .qa-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.qa-real .qa-cmd { display: flex; gap: 6px; flex-wrap: wrap; }
-.qa-real .qa-cmd select, .qa-real .qa-cmd input { height: 28px; padding: 0 8px; border-radius: 7px; background: var(--tint); border: 0; color: var(--ink); font: inherit; font-size: 12.5px; min-width: 0; flex: 1 1 90px; }
-.qa-real .qa-cmd select { flex: 0 0 auto; }
-.qa-real .qa-start { display: grid; gap: 8px; justify-items: start; }
-.qa-real .row { display: flex; gap: 6px; flex-wrap: wrap; }
 /* Ajustes reales: subtítulos y formularios de conexiones */
 .set-sub{font:600 12px/1.2 var(--sans);letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3,#8a8478);margin:22px 0 8px}
 .set-row.form{gap:8px;flex-wrap:wrap}
@@ -174,16 +148,13 @@ html.term-bottom .desk .top{padding-right:calc(var(--wctl) + 10px)}
 
 /* ── Herramientas en panel estrecho: una columna en vez de aplastar el contenido ── */
 @container (max-width:760px){
-  .studio-body,.browser-body{flex-direction:column;overflow:auto}
-  .studio-body>*,.browser-body>*{flex:none}
+  .studio-body{flex-direction:column;overflow:auto}
+  .studio-body>*{flex:none}
   .studio-body .art-list{width:auto;max-height:130px}
   .studio-body .insp{width:auto;border-left:0;border-top:1px solid var(--line);overflow:visible}
-  .browser-body .devtools{width:auto;overflow:visible}
-  .browser-body .viewport{min-height:min(420px,55vh)}
   .split{grid-template-columns:minmax(0,1fr)}
   .pipeline{grid-template-columns:repeat(3,minmax(0,1fr))}
   .set-row{gap:8px}
 }
 /* Sin ancho para dos columnas, la herramienta ocupa el centro y la conversación queda detrás. */
 @media(max-width:1100px){.desk.pair .sheet-slot{top:38px;width:calc(100vw - var(--sidew,0px));max-width:none}.desk.pair .top{padding-right:calc(var(--wctl) + 10px)}.desk.pair .sheet-head{padding-right:8px}.desk.pair{--tools:160px}.desk.pair .ws-head{right:calc(160px + var(--wctl))}}
-.files li.quiet{display:block}

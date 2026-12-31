@@ -119,7 +119,7 @@ export function createQa(a: App, target: () => string) {
       setLogs([]);
       setDom([]);
       setCapture(null); setComparacion(null);
-      setCursor({ x: 0, y: 0, state: 'idle' });
+      setCursor({ x: 0, y: 0, state: 'hidden' });
       await exec({ kind: 'navigate', url: t.url }, false, started.runId);
       if (!isActiveEpoch(opEpoch, project)) {
         if (run()?.runId === started.runId) {
@@ -175,7 +175,7 @@ export function createQa(a: App, target: () => string) {
       const next = await qaPolicy.control(sid, action);
       if (disposed || epoch !== opEpoch || session()?.id !== sid) return;
       setSession(next);
-      setCursor(c => ({ ...c, state: action === 'take_control' ? 'user_control' : 'idle' }));
+      setCursor(c => (c.state === 'hidden' ? c : { ...c, state: action === 'take_control' ? 'user_control' : 'idle' }));
     } catch (e) {
       if (!disposed && epoch === opEpoch) fail(e);
     }
@@ -387,7 +387,7 @@ export function QaPanel(p: { qa: Qa }) {
           <div class="pet ht-per" data-pending-run-id={pnd().runId}><div><strong>Autorizar: {nombre(pnd().cmd.kind).toLowerCase()}</strong><span class="path">{(pnd().cmd as any).selector ?? (pnd().cmd as any).key ?? 'la página'}{(pnd().cmd as any).value ? ' ← ' + (pnd().cmd as any).value : (pnd().cmd as any).to ? ' → ' + (pnd().cmd as any).to : ''}</span></div>
             <div class="perm-actions"><button class="ib ya" data-n="Autorizar" aria-label="Autorizar" onClick={() => autorizar(pnd())}><Icon name="check" size={16} /></button><button class="ib re" data-n="Cancelar" aria-label="Cancelar" onClick={() => setPending(null)}><Icon name="close" size={16} /></button></div></div>)}</Show>
         <form class="ht-cmd qa-cmd" onSubmit={e => { e.preventDefault(); void submit(); }}>
-          <span class="ht-sel"><select value={kind()} onChange={e => setKind(e.currentTarget.value as any)} aria-label="Acción">{KINDS.map(([k, l]) => <option value={k}>{l}</option>)}</select><Icon name="chevron" size={12} /></span>
+          <span class="ht-sel"><span class="ht-sel-tx" aria-hidden="true">{nombre(kind())}</span><Icon name="chevron" size={12} /><select value={kind()} onChange={e => setKind(e.currentTarget.value as any)} aria-label="Acción">{KINDS.map(([k, l]) => <option value={k}>{l}</option>)}</select></span>
           <Show when={shape() !== 'none' && shape() !== 'key'}><input value={sel()} onInput={e => setSel(e.currentTarget.value)} placeholder={shape() === 'url' ? 'Dirección' : shape() === 'xy' ? 'x' : 'Selector'} aria-label="Destino" spellcheck={false} autocapitalize="off" /></Show>
           <Show when={shape() === 'val' || shape() === 'key' || shape() === 'to' || shape() === 'xy'}><input value={val()} onInput={e => setVal(e.currentTarget.value)} placeholder={shape() === 'key' ? 'Enter' : shape() === 'to' ? 'Hasta' : shape() === 'xy' ? 'y' : 'Texto'} aria-label="Valor" spellcheck={false} /></Show>
           <Show when={shape() === 'none'}><span class="grow" /></Show>
