@@ -1721,7 +1721,7 @@ mod queue_control_tests {
         let r2 = prepare(&conn, "/proj-a", "thread-2", "codex", None, None, "dos", false).unwrap();
         conn.execute("UPDATE task_runs SET outcome='running' WHERE id IN (?1, ?2)", params![r1, r2]).unwrap();
 
-        // Simula un proveedor que retiene la escritura incluso después de vencer el plazo.
+        // Mantiene un intento en vuelo para comprobar que la parada no espera a su hilo.
         let (release_tx, release_rx) = mpsc::channel();
         let release_rx = Arc::new(Mutex::new(release_rx));
         let started = Instant::now();

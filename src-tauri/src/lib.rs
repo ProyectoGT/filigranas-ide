@@ -66,6 +66,7 @@ mod remote_pairing;
 mod remote_tests;
 mod remote_tls;
 mod runtime_daemon;
+mod provider_input;
 mod rpc;
 mod runs;
 mod sandbox;

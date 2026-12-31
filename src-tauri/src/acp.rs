@@ -398,12 +398,14 @@ impl Acp {
             crate::antigravity::configure(&mut cmd, agy_root.as_ref().ok_or("sin perfil de Antigravity")?, crate::antigravity::reader(session))?;
         }
         #[cfg(unix)] { use std::os::unix::process::CommandExt; cmd.process_group(0); }
-        cmd.current_dir(session.cwd()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let (input, stdin) = crate::provider_input::pipe().map_err(err)?;
+        cmd.current_dir(session.cwd()).stdin(input).stdout(Stdio::piped()).stderr(Stdio::null());
         if let Some(path) = login_path() {
             cmd.env("PATH", path);
         }
         let mut child = crate::cli::ChildProcess(cmd.spawn().map_err(|e| format!("no se pudo arrancar {engine} ({e}); comprueba que está instalado"))?);
-        let (stdout, stdin) = (child.stdout.take().ok_or("sin salida del agente")?, child.stdin.take().ok_or("sin entrada del agente")?);
+        drop(cmd);
+        let stdout = child.stdout.take().ok_or("sin salida del agente")?;
 
         let (id, handle, pending) = (session.id, app.clone(), self.pending.clone());
         let cwd = std::path::PathBuf::from(session.cwd());
@@ -427,7 +429,7 @@ impl Acp {
         };
         let tracker_handle = app.clone();
         let is_subsession = session.parent_session.is_some() || session.delegated_by_pm;
-        let rpc = Rpc::start_with(
+        let rpc = Rpc::start_provider(
             stdout,
             stdin,
             move |rpc, msg| match msg {
@@ -845,20 +847,57 @@ impl Acp {
         Ok(())
     }
 
-    /// Solo cancela el prompt del intento observado. No espera un arranque que aún retiene el slot.
-    pub fn interrupt_for_halt(&self, app: &AppHandle, id: i64, run: i64, deadline: std::time::Instant, first: bool) -> CmdResult<()> {
-        let state = app.state::<AppState>();
-        let slot = self.slot(id)?;
+    /// Solo cancela el prompt del intento observado. El slot impide que arranque otro
+    /// prompt entre la comprobación y el envío de la notificación de sesión.
+    fn cancel_live_prompt(
+        &self,
+        slot: &Mutex<Option<Proc>>,
+        db: &Mutex<rusqlite::Connection>,
+        id: i64,
+        run: i64,
+        deadline: std::time::Instant,
+    ) -> CmdResult<()> {
         let guard = slot.try_lock().map_err(|_| "la sesión aún no está disponible")?;
         let p = guard.as_ref().filter(|p| p.rpc.alive() && p.prompting.load(std::sync::atomic::Ordering::SeqCst))
             .ok_or("no hay ningún prompt en marcha")?;
-        if crate::runs::active(&*state.db.lock().map_err(err)?, &crate::runs::session_scope(id))? != Some(run)
-            || std::time::Instant::now() >= deadline {
+        if crate::runs::active(&*db.lock().map_err(err)?, &crate::runs::session_scope(id))? != Some(run) {
             return Err("el turno ya no admite la interrupción".into());
         }
-        self.interrupt_guard(id, p)?;
-        if first {
-            Self::spawn_close_fallback(app, id, Some(run));
+        let mut pending = self.pending.try_lock().map_err(|_| "hay una respuesta de permiso en curso")?;
+        let keys: Vec<String> = pending.iter().filter(|(_, (sid, _, _))| *sid == id).map(|(key, _)| key.clone()).collect();
+        for key in keys {
+            let rid = pending[&key].1.clone();
+            p.rpc.respond_before(rid, json!({ "outcome": { "outcome": "cancelled" } }), deadline)?;
+            pending.remove(&key);
+        }
+        drop(pending);
+        p.rpc.notify_before("session/cancel", json!({ "sessionId": p.session_id }), deadline)?;
+        p.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
+        Ok(())
+    }
+
+    pub fn interrupt_for_halt(&self, app: &AppHandle, id: i64, run: i64, deadline: std::time::Instant, first: bool) -> CmdResult<()> {
+        use std::time::Instant;
+        let state = app.state::<AppState>();
+        let slot = self.slot(id)?;
+        self.cancel_live_prompt(&slot, &state.db, id, run, deadline)?;
+        let wait = Duration::from_secs(5);
+        if first && deadline.saturating_duration_since(Instant::now()) > wait {
+            let handle = app.clone();
+            let slot = Arc::downgrade(&slot);
+            std::thread::spawn(move || {
+                let state = handle.state::<AppState>();
+                let _ = state.tracker.wait_idle(id, wait);
+                let Some(slot) = slot.upgrade() else { return };
+                let Ok(mut guard) = slot.try_lock() else { return };
+                let Some(p) = guard.as_mut().filter(|p| p.rpc.alive() && p.prompting.load(std::sync::atomic::Ordering::SeqCst)) else { return };
+                let Ok(conn) = state.db.try_lock() else { return };
+                let active = crate::runs::active(&conn, &crate::runs::session_scope(id));
+                if active.ok().flatten() == Some(run) && crate::provider_input::check_deadline(deadline).is_ok() {
+                    // Señala este proceso sin esperar su salida ni ejecutar el Drop de ACP.
+                    let _ = p._child.kill();
+                }
+            });
         }
         Ok(())
     }
@@ -1496,6 +1535,41 @@ mod tests {
         assert_eq!(res["stopReason"], json!("cancelled"));
         assert_eq!(*seen.lock().unwrap(), ["session/prompt", "session/cancel"]);
 
+    }
+
+    #[test]
+    fn halt_acp_preserves_permissions_on_expiry_and_only_cancels_the_matching_prompt() {
+        use std::{io::{pipe, BufRead, BufReader}, time::Instant};
+
+        let (reader, writer) = crate::provider_input::pipe().unwrap();
+        let (provider_rx, _provider_tx) = pipe().unwrap();
+        let rpc = Rpc::start_provider(provider_rx, writer, |_, _| {}, true);
+        let acp = Acp::default();
+        let slot = Mutex::new(Some(test_proc(rpc, "opencode", json!([]))));
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let id = db::create_session(&conn, "/proj-a", "opencode", "A", &["A"]).unwrap().id;
+        let scope = crate::runs::session_scope(id);
+        let first = crate::runs::prepare(&conn, "/proj-a", &scope, "opencode", Some(id), None, "uno", false).unwrap();
+        crate::runs::finish(&conn, first, "completed").unwrap();
+        let run = crate::runs::prepare(&conn, "/proj-a", &scope, "opencode", Some(id), None, "dos", false).unwrap();
+        conn.execute("UPDATE task_runs SET outcome='running' WHERE id=?1", [run]).unwrap();
+        let db = Mutex::new(conn);
+        let gate = crate::automation::DispatchGate::default();
+        let limit = || Instant::now() + Duration::from_secs(5);
+
+        let _prompt = dispatch_prompt(&slot, &db, &gate, gate.generation(), "dos").unwrap();
+        acp.pending.lock().unwrap().insert("permiso".into(), (id, json!(41), json!({})));
+        assert!(acp.cancel_live_prompt(&slot, &db, id, first, limit()).is_err());
+        assert!(acp.cancel_live_prompt(&slot, &db, id, run, Instant::now()).unwrap_err().contains("plazo"));
+        assert_eq!(acp.pending_for(id), 1);
+        assert!(!slot.lock().unwrap().as_ref().unwrap().cancelled.load(std::sync::atomic::Ordering::SeqCst));
+
+        acp.cancel_live_prompt(&slot, &db, id, run, limit()).unwrap();
+        assert_eq!(acp.pending_for(id), 0);
+        let mut lines = BufReader::new(reader).lines().map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
+        assert_eq!(lines.next().unwrap()["method"], "session/prompt");
+        assert_eq!(lines.next().unwrap()["result"]["outcome"]["outcome"], "cancelled");
+        assert_eq!(lines.next().unwrap()["method"], "session/cancel");
     }
 
     /// Contra OpenCode real: un turno trivial de solo lectura con

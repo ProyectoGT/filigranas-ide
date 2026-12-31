@@ -1,7 +1,8 @@
 use std::collections::HashMap;
+use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -32,7 +33,7 @@ const DECISIONS: [&str; 4] = ["accept", "acceptForSession", "decline", "cancel"]
 
 #[derive(Clone)]
 struct Input {
-    stdin: Arc<Mutex<ChildStdin>>,
+    stdin: Arc<Mutex<File>>,
     run: Arc<Mutex<Option<i64>>>,
 }
 
@@ -137,12 +138,12 @@ struct Event {
     msg: Value,
 }
 
-fn write_line(stdin: &Mutex<ChildStdin>, msg: &Value) -> CmdResult<()> {
+fn write_line<W: Write>(stdin: &Mutex<W>, msg: &Value) -> CmdResult<()> {
     let mut w = stdin.lock().map_err(err)?;
-    write_message(&mut w, msg)
+    write_message(&mut *w, msg)
 }
 
-fn write_message(w: &mut ChildStdin, msg: &Value) -> CmdResult<()> {
+fn write_message(w: &mut impl Write, msg: &Value) -> CmdResult<()> {
     let mut line = serde_json::to_string(msg).map_err(err)?;
     line.push('\n');
     w.write_all(line.as_bytes()).and_then(|_| w.flush()).map_err(|e| format!("la sesión de Claude no responde: {e}"))
@@ -205,7 +206,7 @@ pub(crate) fn notify_subsession(app: &AppHandle, id: i64) {
     }
 }
 
-fn send_mcp_response(input: &Mutex<ChildStdin>, request_id: &str, mcp_response: Value) {
+fn send_mcp_response(input: &Mutex<File>, request_id: &str, mcp_response: Value) {
     let _ = write_line(
         input,
         &json!({
@@ -224,7 +225,7 @@ fn handle_mcp_message(
     session_id: i64,
     request_id: String,
     request: &Value,
-    input: &Arc<Mutex<ChildStdin>>,
+    input: &Arc<Mutex<File>>,
     alive: &Arc<AtomicBool>,
 ) {
     if request["server_name"].as_str() != Some("filigranas") {
@@ -309,13 +310,17 @@ impl Claude {
             let procs = self.procs.lock().map_err(err)?;
             procs.get(&id).filter(|p| p.alive.load(Ordering::SeqCst)).ok_or("la sesión no está en marcha")?.input.clone()
         };
-        let mut stdin = input.stdin.lock().map_err(err)?;
+        let message = json!({ "type": "control_request", "request_id": uuid::Uuid::new_v4().to_string(), "request": { "subtype": "interrupt" } });
         if let Some((run, deadline)) = expected {
-            if *input.run.lock().map_err(err)? != Some(run) || std::time::Instant::now() >= deadline {
+            let frame = format!("{message}\n");
+            let mut stdin = input.stdin.try_lock().map_err(|_| "la entrada de Claude está ocupada")?;
+            let active = input.run.try_lock().map_err(|_| "el turno de Claude está cambiando")?;
+            if *active != Some(run) {
                 return Err("el turno ya no admite la interrupción".into());
             }
+            return crate::provider_input::write_before(&mut stdin, frame.as_bytes(), deadline);
         }
-        write_message(&mut stdin, &json!({ "type": "control_request", "request_id": uuid::Uuid::new_v4().to_string(), "request": { "subtype": "interrupt" } }))
+        write_line(&input.stdin, &message)
     }
 
     /// Termina el proceso de la sesión y olvida sus permisos pendientes.
@@ -486,7 +491,8 @@ impl Claude {
             }
             host_cmd
         };
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let (input, stdin) = crate::provider_input::pipe().map_err(err)?;
+        cmd.stdin(input).stdout(Stdio::piped()).stderr(Stdio::null());
         let mut child = cmd.spawn().map_err(|e| {
             if sandbox_rt.is_some() {
                 format!("no se pudo arrancar claude dentro del sandbox sbx ({e}); sin fallback al host")
@@ -494,8 +500,9 @@ impl Claude {
                 format!("no se pudo arrancar claude ({e}); comprueba que Claude Code está instalado")
             }
         })?;
+        drop(cmd);
         let stdout = child.stdout.take().ok_or("sin salida de claude")?;
-        let stdin = Arc::new(Mutex::new(child.stdin.take().ok_or("sin entrada de claude")?));
+        let stdin = Arc::new(Mutex::new(stdin));
         let alive = Arc::new(AtomicBool::new(true));
 
         let run = Arc::new(Mutex::new(None));

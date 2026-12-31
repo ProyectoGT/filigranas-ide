@@ -497,16 +497,18 @@ impl Codex {
             let _ = old.child.wait();
         }
         let mut cmd = crate::cli::command(codex);
-        cmd.arg("app-server").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let (input, stdin) = crate::provider_input::pipe().map_err(err)?;
+        cmd.arg("app-server").stdin(input).stdout(Stdio::piped()).stderr(Stdio::null());
         if let Some(path) = login_path() {
             cmd.env("PATH", path);
         }
         let mut child = cmd.spawn().map_err(|e| format!("no se pudo arrancar codex ({e}); comprueba que Codex CLI está instalado"))?;
-        let (stdout, stdin) = (child.stdout.take().ok_or("sin salida de codex")?, child.stdin.take().ok_or("sin entrada de codex")?);
+        drop(cmd);
+        let stdout = child.stdout.take().ok_or("sin salida de codex")?;
 
         let shared = self.shared.clone();
         let handle = app.clone();
-        let rpc = Rpc::start(stdout, stdin, move |rpc, msg| {
+        let rpc = Rpc::start_provider(stdout, stdin, move |rpc, msg| {
             let mut sh = shared.lock().unwrap_or_else(|p| p.into_inner());
             let event = match msg {
                 Incoming::Notification { method, params } => {
@@ -665,7 +667,7 @@ impl Codex {
                 runs::record(&handle, |conn| observation.store(conn));
             }
             let _ = handle.emit("coordinator", event);
-        });
+        }, false);
 
         let init = rpc.request(
             "initialize",
@@ -1160,27 +1162,42 @@ pub async fn coordinator_send(app: AppHandle, project: String, text: String, eff
 }
 
 pub fn interrupt_run(app: &AppHandle, thread: &str, run: i64, deadline: std::time::Instant) -> CmdResult<()> {
-    interrupt_turn(app, thread, Some(run), deadline)
-}
-
-fn interrupt_turn(app: &AppHandle, thread: &str, run: Option<i64>, deadline: std::time::Instant) -> CmdResult<()> {
     let state = app.state::<AppState>();
     let rpc = state.codex.current().ok_or("el proceso de Codex no está en marcha")?;
-    let turn = state.codex.shared.lock().map_err(err)?.turns.get(thread).cloned().ok_or("no hay ningún turno en marcha")?;
-    if let Some(run) = run {
-        if runs::active(&*state.db.lock().map_err(err)?, thread)? != Some(run) {
-            return Err("el turno ya no está en marcha".into());
-        }
-    }
-    if std::time::Instant::now() >= deadline {
-        return Err("se agotó el plazo para interrumpir Codex".into());
-    }
-    let pending = rpc.send_request("turn/interrupt", json!({ "threadId": thread, "turnId": turn }))?;
-    pending.wait(deadline.saturating_duration_since(std::time::Instant::now())).map(|_| ())
+    let turn = state.db_read.read_cmd(|conn| turn_for_interrupt(conn, thread, run))?;
+    rpc.request_before("turn/interrupt", json!({ "threadId": thread, "turnId": turn }), deadline).map(|_| ())
+}
+
+fn turn_for_interrupt(conn: &rusqlite::Connection, thread: &str, run: i64) -> CmdResult<String> {
+    use rusqlite::OptionalExtension;
+    conn.query_row(
+        "SELECT turn FROM task_runs WHERE id=?1 AND scope=?2 AND ended_ms IS NULL AND turn IS NOT NULL",
+        rusqlite::params![run, thread],
+        |row| row.get(0),
+    ).optional().map_err(err)?.ok_or_else(|| "el turno ya no está en marcha o aún no tiene identificador".into())
+}
+
+#[cfg(test)]
+#[test]
+fn halt_interrupt_uses_the_turn_of_the_exact_open_attempt() {
+    let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+    let first = runs::prepare(&conn, "/proj-a", "thread", "codex", None, None, "uno", false).unwrap();
+    assert!(turn_for_interrupt(&conn, "thread", first).is_err());
+    runs::bind_turn(&conn, "thread", "turn-1").unwrap();
+    assert_eq!(turn_for_interrupt(&conn, "thread", first).unwrap(), "turn-1");
+    assert!(turn_for_interrupt(&conn, "otro", first).is_err());
+    runs::finish(&conn, first, "completed").unwrap();
+    let next = runs::prepare(&conn, "/proj-a", "thread", "codex", None, None, "dos", false).unwrap();
+    runs::bind_turn(&conn, "thread", "turn-2").unwrap();
+    assert!(turn_for_interrupt(&conn, "thread", first).is_err());
+    assert_eq!(turn_for_interrupt(&conn, "thread", next).unwrap(), "turn-2");
 }
 
 pub fn interrupt(app: &AppHandle, thread: &str) -> CmdResult<()> {
-    interrupt_turn(app, thread, None, std::time::Instant::now() + SHORT)
+    let state = app.state::<AppState>();
+    let rpc = state.codex.current().ok_or("el proceso de Codex no está en marcha")?;
+    let turn = state.codex.shared.lock().map_err(err)?.turns.get(thread).cloned().ok_or("no hay ningún turno en marcha")?;
+    rpc.request("turn/interrupt", json!({ "threadId": thread, "turnId": turn }), SHORT).map(|_| ())
 }
 
 #[tauri::command]
