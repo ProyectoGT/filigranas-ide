@@ -93,7 +93,7 @@ function verificarSnapshot(projectId: string, sync: World['sync']): SnapshotChec
 }
 
 export function buildContextoDemoVista(input: Pick<ContextoInput, 'projectId' | 'session' | 'agents'>): ContextoVista {
-  const agents = (input.agents ?? []).filter(g => g.projectId === input.projectId || g.id === 'jev' || g.id === 'pep');
+  const agents = (input.agents ?? []).filter(g => g.projectId === input.projectId || g.id === 'jev' || g.id === 'orquestador');
   return {
     demo: true,
     session: input.session,

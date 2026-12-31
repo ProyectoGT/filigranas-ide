@@ -306,7 +306,7 @@ export function Workspace(p: { app: App; compact: boolean }) {
         }}>
           <CIcon name="thread" size={14} />
           <input name="tt" id="thread-title" placeholder="Qué debe hacer el hilo" autofocus />
-          <select name="ta" id="thread-agent"><For each={a.w.agents}>{g => <option selected={g.name === 'Rahul'}>{g.name}</option>}</For></select>
+          <select name="ta" id="thread-agent"><For each={a.w.agents}>{g => <option selected={g.name === 'Programador'}>{g.name}</option>}</For></select>
           <label class="chk-inline"><input type="checkbox" name="go" id="thread-go" />Entrar</label>
           <button class="btn solid sm" type="submit" disabled={threadBusy()}>Delegar</button>
           <button class="btn quiet sm" type="button" onClick={() => { setThreadErr(null); setNewThread(false); }}>Cancelar</button>

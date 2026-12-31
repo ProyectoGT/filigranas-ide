@@ -367,8 +367,8 @@ function snapshot(root: HTMLElement) {
     const demoBackend: any = {
       async world() {
         return makeWorld({
-          sessions: [{ id: 's1', projectId: 'fil', title: 'Demo', agent: 'Pep', model: 'demo', state: 'idle', updatedAt: 1 }],
-          agents: [{ id: 'pep', name: 'Pep', role: 'PM', model: 'demo', state: 'idle', projectId: 'fil' }],
+          sessions: [{ id: 's1', projectId: 'fil', title: 'Demo', agent: 'Orquestador', model: 'demo', state: 'idle', updatedAt: 1 }],
+          agents: [{ id: 'orquestador', name: 'Orquestador', role: 'Reparte el trabajo', model: 'demo', state: 'idle', projectId: 'fil' }],
         });
       },
       async messages() { return []; },

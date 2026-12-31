@@ -17,7 +17,7 @@ var sum=[];if(dec.length)sum.push('<b>'+dec.length+(dec.length>1?' te esperan':'
 function grp(n,arr){return arr.length?'<div class="hg"><div class="hg-h"><span>'+n+'</span><span>'+arr.length+'</span></div>'+arr.map(function(x){return row(x,c)}).join('')+'</div>':''}
 var t=c.t,s=c.s,agents=(t.w.agents||[]);
 var opts=agents.map(function(a){return'<option'+(a.id===(s.agentId||s.agent)?' selected':'')+'>'+esc(a.name)+'</option>'}).join('');
-var team=agents.filter(function(a){return a.projectId===t.projectId()||a.id==='jev'||a.id==='pep'});
+var team=agents.filter(function(a){return a.projectId===t.projectId()||a.id==='jev'||a.id==='orquestador'});
 var kv='<dl class="kv"><dt>Proveedor</dt><dd>'+esc(window.__mp.prov(s))+'</dd><dt>Modelo</dt><dd>'+esc(window.__mp.model(s))+'</dd><dt>Razonamiento</dt><dd>'+esc(window.__mp.effort(s))+'</dd><dt>Estado</dt><dd><span class="mark mark-'+(s.state==='done'?'idle':s.state)+'" style="display:inline-block;margin-right:6px"></span>'+esc(ST[s.state]||s.state)+'</dd>'+(s.context&&s.context.length?'<dt>Contexto</dt><dd class="mono" style="overflow-wrap:anywhere">'+s.context.map(esc).join(', ')+'</dd>':'')+'</dl>';
 col.innerHTML='<div class="hcol-head"><div class="t"><h2>Contexto</h2><div class="sum">'+esc(c.root.title)+(sum.length?' · '+sum.join(' · '):'')+'</div></div><button class="ghost sm" data-h="close" title="Cerrar"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"><path d="m4 4 8 8M12 4l-8 8"/></svg></button></div>'+
 '<div class="hcol-body">'+

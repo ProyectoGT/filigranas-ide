@@ -660,7 +660,7 @@ export const ControlSurface: Component = () => {
                       <div class="ctrl-empty">
                         <span class="ctrl-empty-title">Sin encargos registrados en este proyecto</span>
                         <span class="ctrl-empty-desc">
-                          Cuando Jev o el PM preparen un encargo con receta de entrega, aparecerán aquí sus pasos, reintentos y bloqueos.
+                          Cuando Jev o el Orquestador preparen un encargo con receta de entrega, aparecerán aquí sus pasos, reintentos y bloqueos.
                         </span>
                       </div>
                     }

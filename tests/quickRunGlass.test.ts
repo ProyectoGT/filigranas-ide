@@ -181,7 +181,7 @@ const until = createWaitUntil({ timeoutMs: 15000 });
           { id: 'bit', name: 'Bitacora', path: '~/proyectos/bitacora', branch: 'main', seed: 44, hue: 140, status: '', next: '', progress: 0 },
         ],
         sessions: [
-          { id: 's1', projectId: 'fil', title: 'Revisar estilos compilados', agent: 'Pep', model: 'sonnet', state: 'idle', updatedAt: Date.now() },
+          { id: 's1', projectId: 'fil', title: 'Revisar estilos compilados', agent: 'Orquestador', model: 'sonnet', state: 'idle', updatedAt: Date.now() },
         ],
       },
       sideW: () => 264,

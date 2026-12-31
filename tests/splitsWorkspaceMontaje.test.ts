@@ -43,7 +43,7 @@ const phase = (p: string, d = '') => (window as any).__brainPhase?.(p, d);
       subscribe(fn: (e: any) => void) { this.fire = fn; return super.subscribe(fn); }
       async send(sessionId: string, parts: any[]) {
         this.sends.push({ sid: sessionId, text: parts.map(p => p.text ?? '').join(' ') });
-        const run = { sessionId, id: 'run-' + this.sends.length, author: 'Rahul' };
+        const run = { sessionId, id: 'run-' + this.sends.length, author: 'Programador' };
         this.openBySession[sessionId] = run;
         this.fire({ type: 'stream', done: false, message: { ...run, role: 'agent', at: Date.now(), text: 'Trabajando en el split (' + sessionId + ')' } });
       }

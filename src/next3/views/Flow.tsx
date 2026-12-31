@@ -16,7 +16,7 @@ import {
 } from '../data/hilosFlow';
 import { requestSplitSession } from '../data/chatSplits';
 
-const LANES: [string, string][] = [['pep', 'Pep'], ['steve', 'Steve'], ['luisito', 'Luisito'], ['rahul', 'Rahul'], ['dani', 'Dani'], ['jev', 'Jev'], ['larry', 'Larry']];
+const LANES: [string, string][] = [['orquestador', 'Orquestador'], ['planificador', 'Planificador'], ['documentador', 'Documentador'], ['programador', 'Programador'], ['tester', 'Tester'], ['auditor', 'Auditor'], ['jev', 'Jev'], ['larry', 'Larry']];
 const T_MIN = -160, T_MAX = 40, LANE_H = 44, ROW_H = 34, LABEL_W = 150, TOP = 34;
 const ST: Record<Task['state'], string> = { done: 'cerrada', running: 'en marcha', waiting: 'te espera', blocked: 'bloqueada', error: 'error', idle: 'pendiente' };
 const SESSION_ST: Record<string, string> = { done: 'cerrada', running: 'en marcha', waiting: 'te espera', error: 'error', idle: 'en pausa' };
@@ -335,7 +335,7 @@ export function Flow(p: { app: App }) {
             fallback={
               <div class="empty-state center">
                 <p>Sin plan en {a.project()?.name}</p>
-                <span>Pide a Pep un plan desde la conversación; aparecerá aquí con cada agente en su carril.</span>
+                <span>Pide al Orquestador un plan desde la conversación; aparecerá aquí con cada agente en su carril.</span>
               </div>
             }
           >

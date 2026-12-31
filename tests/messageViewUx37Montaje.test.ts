@@ -67,7 +67,7 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
       id: 'm-plain',
       sessionId: 's1',
       role: 'agent' as const,
-      author: 'Pep',
+      author: 'Orquestador',
       at: Date.now(),
       text: 'Respuesta sin razonamiento ni reintento.',
     };
@@ -85,7 +85,7 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
       id: 'm-rich',
       sessionId: 's1',
       role: 'agent' as const,
-      author: 'Pep',
+      author: 'Orquestador',
       at: Date.now(),
       text: streamText(),
       tools: [
