@@ -6,7 +6,6 @@
 .desk:not(.pair) .ws-slot{overflow:visible}.desk:not(.pair) .ws-slot>.ws{position:relative}.desk:not(.pair) .ws-head{position:absolute;top:-38px;left:0;right:220px;height:38px;padding-left:18px;z-index:2}.desk:not(.pair) .ws-head~*{}.top{pointer-events:none}.top>*{pointer-events:auto}.top>.grow,.top>.lights{pointer-events:none}
 /* ── hilos-col ── */
 
-.thread-form{display:none!important}
 @keyframes hslide{0%{opacity:0;transform:translate(14px)}}.ws-head .ghost-txt{font-size:0;gap:0;width:26px;padding:0;justify-content:center}.ws-head .ghost-txt .ico{width:14px;height:14px}.hsec{display:flex;align-items:center;justify-content:space-between;margin:18px 8px 8px;font:400 19px/1 Instrument Serif,Georgia,serif}.hsec:first-child{margin-top:4px}
 .top>.ghost.sm:first-of-type{position:absolute;left:calc(max(var(--sidew,0px),78px) + 10px);top:6px;z-index:3}
 .desk:not(.pair) .ws-head{padding-left:max(18px,calc(84px - var(--sidew,0px)))}.desk:not(.pair) .ws-head .crumbs{padding-left:34px}

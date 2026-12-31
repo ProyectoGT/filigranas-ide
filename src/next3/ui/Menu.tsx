@@ -49,7 +49,8 @@ export function MenuFlotante() {
     const tecla = (e: KeyboardEvent) => {
       const l = [...(caja?.querySelectorAll<HTMLButtonElement>('button:not(:disabled)') ?? [])];
       const i = l.indexOf(document.activeElement as HTMLButtonElement);
-      if (e.key === 'Escape' || e.key === 'Tab') { e.preventDefault(); e.stopImmediatePropagation(); cerrarMenu(); m.de?.focus(); }
+      if (e.key === 'Escape') { e.preventDefault(); e.stopImmediatePropagation(); cerrarMenu(); m.de?.focus(); }
+      else if (e.key === 'Tab') { cerrarMenu(); m.de?.focus({ preventScroll: true }); }
       else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); e.stopImmediatePropagation(); l[(i + (e.key === 'ArrowDown' ? 1 : -1) + l.length) % l.length]?.focus(); }
     };
     addEventListener('pointerdown', fuera, true); addEventListener('keydown', tecla, true); addEventListener('resize', cerrarMenu); addEventListener('blur', cerrarMenu);
