@@ -94,6 +94,7 @@ const report = (b: string) => (window as any).__quickRunReport(b);
     const animado = document.createElement('i'); animado.style.transition = 'opacity 1s'; document.body.append(animado);
     const dura = () => getComputedStyle(animado).transitionDuration;
     if (appState.calma) appActions.setCalma(false);
+    ok(!matchMedia('(prefers-reduced-motion: reduce)').matches, 'el navegador emula prefers-reduced-motion: no-preference');
     ok(!sinMovimiento() && dura() === '1s', 'de partida hay movimiento');
     interruptor('Calma').click();
     ok(appState.calma && !appState.reducedMotion && sinMovimiento() && dura() === '0s', 'Calma quita el movimiento: ' + dura());
@@ -112,6 +113,12 @@ const report = (b: string) => (window as any).__quickRunReport(b);
 
 test('Preferencias: actualizaciones, sonido, movimiento reducido y calma tienen efecto real',
   { skip: !hasChromium(), timeout: 90_000 }, async () => {
-    const { report } = await runHarness({ pages: { '/t.html': page('/t.tsx') }, modules: { '/t.tsx': ENTRY }, start: '/t.html', timeoutMs: 60_000 });
+    const { report } = await runHarness({
+      pages: { '/t.html': page('/t.tsx') },
+      modules: { '/t.tsx': ENTRY },
+      start: '/t.html',
+      reducedMotion: 'no-preference',
+      timeoutMs: 60_000,
+    });
     assert.equal(report, 'PASS', report);
   });
