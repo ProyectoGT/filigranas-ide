@@ -75,6 +75,7 @@ test('Quick Run pinta un panel opaco en Chromium con el CSS compilado para Windo
   const winTarget = await loadViteBuildTarget('windows');
   const winCss = await compileStylesCss(winTarget);
   const entry = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 let cb = 0;
 (window as any).__TAURI_INTERNALS__ = {
   metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
@@ -99,11 +100,7 @@ function opacidad(el: HTMLElement): string[] {
   return malos;
 }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function until(fn: () => boolean, m: string, t = 15000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < t) { if (fn()) return; await wait(20); }
-  throw new Error('Timeout: ' + m);
-}
+const until = createWaitUntil({ timeoutMs: 15000 });
 (async () => {
   try {
     const [{ render }, { appActions }, { QuickRun }] = await Promise.all([
@@ -148,6 +145,7 @@ test('Sidebar .dropdown pinta un panel opaco en Chromium con el CSS compilado pa
   const winTarget = await loadViteBuildTarget('windows');
   const winCss = await compileStylesCss(winTarget);
   const entry = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 // Claro y oscuro: fondo sin canal alfa, sin desenfoque y sin opacidad en el propio panel.
 function opacidad(el: HTMLElement): string[] {
   const c = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
@@ -164,11 +162,7 @@ function opacidad(el: HTMLElement): string[] {
   return malos;
 }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function until(fn: () => boolean, m: string, t = 15000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < t) { if (fn()) return; await wait(20); }
-  throw new Error('Timeout: ' + m);
-}
+const until = createWaitUntil({ timeoutMs: 15000 });
 (async () => {
   try {
     const [{ render }, { Sidebar }] = await Promise.all([

@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './brainUiMontaje.harness.ts';
 
 const HARNESS_TSX = `
+import { waitUntil } from '/tests/waitUntil.ts';
 // Monta Palette.tsx + Brain.tsx + createApp + RealBackend + appActions en Chromium real (#378).
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 function defer<T>(): Deferred<T> {
@@ -116,14 +117,6 @@ function assert(cond: unknown, msg: string): asserts cond {
 }
 
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 4000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    if (fn()) return;
-    await wait(20);
-  }
-  throw new Error('Timeout: ' + msg);
-}
 
 const resultEl = document.getElementById('test-result')!;
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);

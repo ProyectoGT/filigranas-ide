@@ -60,6 +60,7 @@ test('dominio: región JSON plana hasta 4096 bytes UTF-8 y MIME/formato/tamaño 
 
 test('StudioComparador real: IPC, revisión, XSS, borradores y carreras A-B-A', { timeout: 90_000 }, async () => {
   const result = await runBrainMountHarness({ reportTimeoutMs: 65_000, entrySource: String.raw`
+    import { createWaitUntil } from '/tests/waitUntil.ts';
     window.__TAURI_INTERNALS__ = {
       metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main' } },
       invoke: async (cmd, args) => { window.__ipcCalls.push({cmd, args}); return cmd.endsWith('_list') ? [] : {}; },
@@ -71,9 +72,7 @@ test('StudioComparador real: IPC, revisión, XSS, borradores y carreras A-B-A', 
     const { default: StudioComparador } = await import('/src/next3/ui/StudioComparador.tsx');
     const { studioArtifacts } = await import('/src/ipc.ts');
     const check = (v, msg) => { if (!v) throw new Error(msg); };
-    const wait = async (condition, msg) => {
-      const start = Date.now(); while (!condition()) { if (Date.now() - start > 10000) throw new Error('Esperando: ' + msg); await new Promise(r => setTimeout(r, 10)); }
-    };
+    const wait = createWaitUntil({ timeoutMs: 10000, intervalMs: 10 });
     const tick = () => new Promise(r => setTimeout(r, 25));
     const text = () => document.querySelector('#root').textContent;
     const button = name => [...document.querySelectorAll('button')].find(e => e.textContent === name);

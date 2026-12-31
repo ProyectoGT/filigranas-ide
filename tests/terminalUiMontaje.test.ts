@@ -5,6 +5,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 // RF-16 / FE-02 / UX-34 / CA-10: monta @xterm/xterm 6.0.0 + @xterm/addon-fit reales
 // a través de src/next3/ui/terminals.ts sobre un IPC Tauri controlado con Channel<PtyEvent>.
 const HARNESS_TSX = `
+import { waitUntil } from '/tests/waitUntil.ts';
 const callbacks = new Map<number, (msg: any) => void>();
 let cbSeq = 0;
 let nextPtyId = 1;
@@ -121,22 +122,6 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
 }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 4000, diag?: () => string) {
-  const t0 = Date.now();
-  let polls = 0;
-  let maxTickMs = 0;
-  while (Date.now() - t0 < timeoutMs) {
-    polls++;
-    if (fn()) return;
-    const tickStart = Date.now();
-    await wait(20);
-    const tickMs = Date.now() - tickStart;
-    if (tickMs > maxTickMs) maxTickMs = tickMs;
-  }
-  if (fn()) return;
-  const extra = diag ? ' ' + diag() : '';
-  throw new Error('Timeout: ' + msg + ' (elapsed=' + (Date.now() - t0) + 'ms polls=' + polls + ' maxTick=' + maxTickMs + 'ms' + extra + ')');
-}
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 
 /* El montaje base mide el camino SIN GPU: WebGL neutralizado para forzar la
@@ -386,6 +371,7 @@ test(
    fragmentos m=1, APC partido y ajeno, borrado), Sixel con DA1 «;4;» y píxeles
    reales, XTSMGRAPHICS, 18t, Unicode 11 medido por CPR y SearchAddon. */
 const HARNESS_GPU_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 const callbacks = new Map<number, (msg: any) => void>();
 let cbSeq = 0;
 let nextPtyId = 1;
@@ -457,22 +443,7 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
 }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 5000, diag?: () => string) {
-  const t0 = Date.now();
-  let polls = 0;
-  let maxTickMs = 0;
-  while (Date.now() - t0 < timeoutMs) {
-    polls++;
-    if (fn()) return;
-    const tickStart = Date.now();
-    await wait(40);
-    const tickMs = Date.now() - tickStart;
-    if (tickMs > maxTickMs) maxTickMs = tickMs;
-  }
-  if (fn()) return;
-  const extra = diag ? ' ' + diag() : '';
-  throw new Error('Timeout: ' + msg + ' (elapsed=' + (Date.now() - t0) + 'ms polls=' + polls + ' maxTick=' + maxTickMs + 'ms' + extra + ')');
-}
+const waitUntil = createWaitUntil({ timeoutMs: 5000, intervalMs: 40 });
 function waitForEvent(
   listeners: Set<() => void>,
   fn: () => boolean,

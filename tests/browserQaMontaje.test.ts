@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './brainUiMontaje.harness.ts';
 
 const HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 // Monta createQa + QaPanel + QaGlove + QaConsole + QaDom reales con IPC Tauri controlado.
 // Instala el stub de Tauri antes de cargar el grafo de módulos.
 
@@ -221,14 +222,7 @@ let cbId = 0;
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 const sendReport = (outcome: string) => (window as any).__brainReport?.(outcome);
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, label: string, timeoutMs = 4000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    if (fn()) return;
-    await wait(15);
-  }
-  throw new Error('Timeout esperando: ' + label);
-}
+const waitUntil = createWaitUntil({ timeoutMs: 4000, intervalMs: 15 });
 function assertOk(cond: unknown, msg: string) {
   if (!cond) throw new Error('ASSERT: ' + msg);
 }

@@ -147,6 +147,7 @@ test('coautoria data: clasificación, resumen de vista previa, estados de verifi
 });
 
 const HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 // Instala window.__TAURI_INTERNALS__ ANTES de los import() dinámicos (patrón seguro en Windows CI).
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 function defer<T>(): Deferred<T> {
@@ -367,14 +368,7 @@ let cbId = 0;
 const reportPhase = (phase: string, detail?: string) => (window as any).__brainPhase?.(phase, detail);
 const sendReport = (outcome: string) => (window as any).__brainReport?.(outcome) ?? Promise.resolve();
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(pred: () => boolean, label: string, timeoutMs = 5000) {
-  const t0 = performance.now();
-  while (performance.now() - t0 < timeoutMs) {
-    if (pred()) return;
-    await wait(20);
-  }
-  throw new Error('Timeout esperando: ' + label);
-}
+const waitUntil = createWaitUntil({ timeoutMs: 5000 });
 function assertOk(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error('ASSERT: ' + msg);
 }
