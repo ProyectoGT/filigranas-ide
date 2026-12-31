@@ -418,7 +418,7 @@ export function createApp(api: FiligranasBackend) {
 
     return { w, setW, ready, msgs, streams, drafts, setDraft, ui, projectId, projectVisit, project, tool, sessionId, session, parent, children, messages, attention, now,
       home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
-      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, newSession, renameSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, abrirNotaEnBrain, lienzoListo, enBrain: lienzo.enBrain, recuerdoDe: (pid: string, noteId: string) => resueltas.get(pid)?.get(noteId) ?? undefined, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
+      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, newSession, renameSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, abrirNotaEnBrain, lienzoListo, recuerdoDe: (pid: string, noteId: string) => resueltas.get(pid)?.get(noteId) ?? undefined, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
   });
 }
 export type App = ReturnType<typeof createApp>;

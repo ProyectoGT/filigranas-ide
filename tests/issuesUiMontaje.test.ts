@@ -283,6 +283,7 @@ test('LAR-07: el detalle sirve como resumen para onLinkTask aunque falte la fila
 // El IPC Tauri se instala ANTES de cargar los módulos (patrón seguro en CI de Windows) y controla
 // `issues_list_repo` / `issues_detail` con promesas diferidas para reproducir carreras reales.
 const HARNESS_TSX = `
+import { waitUntil } from '/tests/waitUntil.ts';
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 function defer<T>(): Deferred<T> {
   let resolve!: (v: T) => void; let reject!: (e: unknown) => void;
@@ -324,11 +325,6 @@ let cbSeq = 0;
 
 function ok(cond: unknown, msg: string): asserts cond { if (!cond) throw new Error('ASSERTION FAILED: ' + msg); }
 const wait = (ms = 25) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 4000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) { if (fn()) return; await wait(20); }
-  throw new Error('Timeout: ' + msg);
-}
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 
 const ahora = Date.now();

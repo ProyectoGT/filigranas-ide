@@ -7,6 +7,7 @@ import { hasChromium, page, runHarness } from './quickRun.harness.ts';
 // sobre un IPC de Tauri controlado. Cubre A→B→A, referencia al borrador de la conversación dueña,
 // feedback con la sesión dueña, errores visibles y desmontaje con lecturas en vuelo.
 const ENTRY = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 const calls: { cmd: string; args: any }[] = [];
 const pend: Record<string, ((v: any) => void)[]> = {};
 const diferir = (k: string) => new Promise(r => (pend[k] ??= []).push(r));
@@ -51,7 +52,7 @@ let cb = 0;
 };
 const ok = (c: unknown, m: string) => { if (!c) throw new Error(m); };
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function until(fn: () => boolean, m: string, t = 8000) { const t0 = Date.now(); while (Date.now() - t0 < t) { if (fn()) return; await wait(15); } throw new Error('Timeout: ' + m); }
+const until = createWaitUntil({ timeoutMs: 8000, intervalMs: 15 });
 const phase = (p: string, d?: string) => (window as any).__quickRunPhase?.(p, d);
 const report = (b: string) => (window as any).__quickRunReport(b);
 const btn = (root: Element, texto: string) => [...root.querySelectorAll('button')].find(b => b.textContent?.trim() === texto) as HTMLButtonElement | undefined;

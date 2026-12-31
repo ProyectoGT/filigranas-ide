@@ -123,6 +123,7 @@ test('RF-11 lógica pura: compatibilidad por proveedor, aprobación ligada a dig
 
 // Montaje real en Chromium headless: ExtensionesPanel en Ajustes (RF-11, CA-04, CA-07) + Contenedores (RF-21) + PermRow.
 const HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 const state = {
   failListOnce: true,
   emptyCatalog: false,
@@ -296,15 +297,8 @@ let cbId = 1;
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
 }
-const wait = (ms: number) => origSetTimeout.call ? new Promise(r => origSetTimeout(r, ms)) : Promise.resolve();
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 6000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    if (fn()) return;
-    await wait(20);
-  }
-  throw new Error('Timeout: ' + msg);
-}
+const wait = (ms: number) => origSetTimeout.call ? new Promise<void>(r => origSetTimeout(r, ms)) : Promise.resolve();
+const waitUntil = createWaitUntil({ timeoutMs: 6000, sleep: wait });
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 const sendReport = async (outcome: string) => {
   if (typeof (window as any).__brainReport === 'function') {

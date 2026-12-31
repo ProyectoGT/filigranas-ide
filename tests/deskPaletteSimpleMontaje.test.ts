@@ -52,6 +52,7 @@ test('V41 motivos: evidencia, dependencias, fase y sesiones conservan las invari
 });
 
 const SETUP = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 const state = {
   projects: [
     { projectId: 'p-alfa', name: 'Alfa', path: '/repo/alfa', folder: 'alfa', groupId: null, archived: false },
@@ -206,14 +207,7 @@ async function retryImport(load: () => Promise<any>): Promise<any> {
   }
   throw last;
 }
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 6000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    if (fn()) return;
-    await wait(25);
-  }
-  throw new Error('Timeout: ' + msg);
-}
+const waitUntil = createWaitUntil({ timeoutMs: 6000, intervalMs: 25 });
 
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 const sendReport = async (outcome: string) => {

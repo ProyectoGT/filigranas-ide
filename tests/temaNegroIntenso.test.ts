@@ -8,6 +8,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 // encadenadas por sessionStorage: migración de `codex`, cambio entre los dos temas, persistencia,
 // fallback ante un valor desconocido sin perder otras preferencias y migración de `amoled` heredado (v0).
 const HARNESS_TSX = `
+import { waitUntil } from '/tests/waitUntil.ts';
 const KEY = 'filigranas.ui.v1';
 const STEP = 'tema-negro.step';
 const MEASURE = 'tema-negro.medidas';
@@ -37,11 +38,6 @@ let cbId = 0;
 
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) throw new Error(msg); }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 4000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) { if (fn()) return; await wait(20); }
-  throw new Error('Timeout: ' + msg);
-}
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 const stored = () => JSON.parse(localStorage.getItem(KEY) ?? 'null');
 
