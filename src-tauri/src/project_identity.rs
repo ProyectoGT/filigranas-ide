@@ -118,6 +118,7 @@ fn authorized_path(conn: &Connection, path: &str) -> CmdResult<()> {
     if backend != path {
         return Err("ruta de proyecto discordante".into());
     }
+    if workspace::is_outside_project(conn, path) { return Ok(()); }
     let root = workspace::root_of(conn)?;
     if !workspace::is_discovered_project(&root, std::path::Path::new(path)) {
         return Err("no es un repositorio principal descubierto en la raíz".into());

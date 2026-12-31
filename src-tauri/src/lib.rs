@@ -55,7 +55,9 @@ mod isolate;
 mod jev;
 mod p5_process;
 mod paths;
+mod conexion_agentes;
 mod project_identity;
+mod proyectos;
 mod pty;
 mod qa_policy;
 mod quota_policy;
@@ -465,7 +467,17 @@ pub fn run() {
             home::home_activity,
             workspace::default_root,
             workspace::set_root,
-            workspace::project_clone,
+            workspace::workspace_adopt,
+            proyectos::project_clone,
+            proyectos::project_clone_cancel,
+            proyectos::project_open_folder,
+            proyectos::project_remotes,
+            proyectos::projects_in,
+            proyectos::browse_folders,
+            proyectos::github_repos,
+            conexion_agentes::agent_connect,
+            conexion_agentes::agent_connect_status,
+            conexion_agentes::agent_connect_cancel,
             workspace::create_group,
             workspace::rename_group,
             workspace::delete_group,
@@ -853,6 +865,8 @@ pub fn run() {
                         *w = None;
                     }
                     state.github_login.shutdown();
+                    proyectos::shutdown();
+                    conexion_agentes::shutdown();
                     state.services.shutdown();
                     state.acp.shutdown();
                     state.ptys.shutdown();
