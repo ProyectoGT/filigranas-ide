@@ -15,7 +15,6 @@
 
 /* Árbol de paneles. El panel de Contexto e Hilos (capa de parches) reserva su columna igual que con un solo chat. */
 .cs-root { flex: 1; display: flex; min-width: 0; min-height: 0; padding: 4px; gap: 0; }
-.ws:has(.hcol) .ws-main > .cs-root { margin-right: 300px; }
 .cs-root > .cs-node { flex: 1 1 auto; }
 .cs-node { display: flex; min-width: 0; min-height: 0; }
 .cs-split { flex-direction: row; }

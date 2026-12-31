@@ -129,7 +129,8 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     assert(root.querySelectorAll('.hv-card').length === 0, 'no hay tarjetas inventadas');
     assert(filterOptions().join('|') === 'Todos los proyectos', 'el filtro solo ofrece la opción general: ' + filterOptions().join('|'));
     assert(sidebarProjectNames().length === 0, 'el lateral no inventa proyectos: ' + sidebarProjectNames().join(','));
-    assert(root.querySelector('aside.side .side-empty')?.textContent?.includes('Sin proyectos'), 'el lateral informa de que no hay proyectos');
+    assert(root.querySelector('aside.side .side-empty')?.textContent?.includes('Añade un proyecto'), 'el lateral dice cómo añadir el primer proyecto');
+    assert(!!root.querySelector('aside.side button[aria-label="Nuevo o importar proyecto"]'), 'el lateral permite añadir un proyecto');
     assert(appState.root === null && appState.projects.length === 0, 'el estado empieza sin raíz ni proyectos');
     assert(allToasts().length === 0, 'sin avisos al arrancar vacío');
     reportPhase('first_run_ok');
@@ -194,7 +195,7 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     assert(projectStat() === '2', 'Inicio cuenta los 2 proyectos cargados (es ' + projectStat() + ')');
     assert(filterOptions().join('|') === 'Todos los proyectos|Alfa|Beta', 'el filtro de Inicio lista los proyectos reales: ' + filterOptions().join('|'));
     assert(sidebarProjectNames().join('|') === 'Alfa|Beta', 'el lateral muestra los proyectos de la carpeta: ' + sidebarProjectNames().join('|'));
-    assert(!root.querySelector('aside.side .side-empty')?.textContent?.includes('Sin proyectos'), 'desaparece el aviso vacío del lateral');
+    assert(!root.querySelector('aside.side .side-empty')?.textContent?.includes('Añade un proyecto'), 'desaparece el aviso vacío del lateral');
     assert(alertToasts().length === 0 && allToasts().every(t => !t.bad), 'sin avisos de error tras elegir correctamente');
     reportPhase('success_ok');
 

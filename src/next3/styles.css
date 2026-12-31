@@ -243,9 +243,6 @@ kbd { font-size: 11px; color: var(--ink3); }
 .suggest li, .palette-list li { display: grid; grid-template-columns: 18px 1fr auto; align-items: center; gap: 10px; padding: 7px 9px; border-radius: 7px; cursor: pointer; font-size: 13.5px; }
 .suggest em, .palette-list em { font-style: normal; font-size: 12px; color: var(--ink3); white-space: nowrap; }
 .suggest li.on, .palette-list li.on { background: color-mix(in srgb, var(--ink) 7%, var(--bg)); }
-
-.ctx { width: 260px; flex: none; padding: 12px 18px; overflow: auto; animation: slideL var(--p) var(--ease); }
-.ctx h3 { font: 400 19px/1 'Instrument Serif', Georgia, serif; margin: 18px 0 8px; }
 .checks { list-style: none; margin: 0; padding: 0; font-size: 13px; }
 .checks li { padding: 4px 0 4px 20px; position: relative; color: var(--ink2); }
 .checks li::before { content: ''; position: absolute; left: 0; top: 9px; width: 10px; height: 10px; border-radius: 3px; box-shadow: inset 0 0 0 1.2px var(--ink3); }
