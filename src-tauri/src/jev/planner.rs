@@ -254,7 +254,7 @@ fn proveedor(i: &Intencion, e: &Entorno, rol: &str, excluir: Option<&str>) -> (O
     }
     if let Some(pedido) = i.peticiones.proveedor.as_deref() {
         if candidatos.iter().any(|p| p.id == pedido && disponible(p)) {
-            return (Some(pedido.into()), dec("D-PROV", "actuar", json!(pedido), alternativas, "petición del PM satisfecha".into(), vec![]));
+            return (Some(pedido.into()), dec("D-PROV", "actuar", json!(pedido), alternativas, "petición del Orquestador satisfecha".into(), vec![]));
         }
     }
     let actual = e.actual.as_deref().filter(|a| candidatos.iter().any(|p| p.id == *a && disponible(p)));

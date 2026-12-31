@@ -52,6 +52,7 @@ test('ciclo: estados diferenciados y confirmación por estado real', () => {
 
 // Monta el QuickRun.tsx real con appActions reales y el IPC de Tauri controlado: dos proyectos con web y API.
 const HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 type D<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 const defer = <T,>(): D<T> => { let resolve!: (v: T) => void; let reject!: (e: unknown) => void; const promise = new Promise<T>((a, b) => { resolve = a; reject = b; }); return { promise, resolve, reject }; };
 const mk = (id: string, port: number | null, state = 'stopped') => ({ id, name: id, command: 'pnpm dev:' + id, port, state, pid: state === 'running' ? 4242 : null, exitCode: null, logs: null as string | null, run: state === 'running' ? 'previo-' + id : null as string | null });
@@ -119,7 +120,7 @@ let cb = 0;
 };
 const ok = (c: unknown, m: string) => { if (!c) throw new Error(m); };
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function until(fn: () => boolean, m: string, t = 4000) { const t0 = Date.now(); while (Date.now() - t0 < t) { if (fn()) return; await wait(15); } throw new Error('Timeout: ' + m); }
+const until = createWaitUntil({ timeoutMs: 4000, intervalMs: 15 });
 const actions = (p?: string) => calls.filter(c => c.cmd === 'service_action' && (!p || c.project === p));
 (async () => {
   const out = document.getElementById('test-result')!;
@@ -666,6 +667,7 @@ test('QuickRun.tsx (#367): Escape cierra y devuelve el foco, clic fuera no cierr
 
 const DESK_COMPOSER_HTML = `<!doctype html><html lang="es"><head><meta charset="utf-8" /><link rel="icon" href="data:," /></head>
 <body><iframe id="app" width="1280" height="800" style="border:0"></iframe><script type="module">
+import { createWaitUntil } from '/tests/waitUntil.ts';
 const report = async body => {
   const text = String(body ?? '');
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -678,14 +680,7 @@ const report = async body => {
   try { return !!navigator.sendBeacon?.('${REPORT}', text); } catch { return false; }
 };
 const wait = ms => new Promise(r => setTimeout(r, ms));
-async function until(fn, m, t = 35000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < t) {
-    try { if (await fn()) return; } catch {}
-    await wait(30);
-  }
-  throw new Error('Timeout (' + t + 'ms): ' + m);
-}
+const until = createWaitUntil({ timeoutMs: 35000, intervalMs: 30, ignoreErrors: true });
 const ok = (c, m) => { if (!c) throw new Error(m); };
 const run = async () => {
   try {

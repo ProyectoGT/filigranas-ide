@@ -22,6 +22,11 @@ export interface PropsIssuesPanel {
   limit?: number;
   /** Referencia para el compositor, p. ej. `#123 · Título`. */
   onAttachRef?: (ref: string) => void;
+  /** Si la issue ya está en el registro del proyecto, y cómo traerla. */
+  enLista?: (number: number) => boolean;
+  onTraer?: (number: number) => Promise<unknown> | void;
+  /** Anotar algo nuevo, que luego puede salir como issue. */
+  onNueva?: () => void;
   /** Vincular la issue a la tarea/sesión actual. */
   onLinkTask?: (issue: IssueSummary) => void;
 }
@@ -34,6 +39,8 @@ export function IssuesPanel(p: PropsIssuesPanel): JSX.Element {
   const lector = crearLectorIssues(p.deps ?? depsReales, setS);
   onCleanup(() => lector.dispose());
   const [busca, setBusca] = createSignal('');
+  const [trayendo, setTrayendo] = createSignal<number | null>(null);
+  const traer = async (n: number) => { if (trayendo() !== null) return; setTrayendo(n); try { await p.onTraer!(n); } finally { setTrayendo(null); } };
   const l = () => s().lectura;
   const d = () => s().detalle;
   const visibles = createMemo(() => buscarIssues(l().issues, busca()));
@@ -85,6 +92,7 @@ export function IssuesPanel(p: PropsIssuesPanel): JSX.Element {
             placeholder="Buscar #n, título, etiqueta o asignado"
             value={busca()} onInput={e => setBusca(e.currentTarget.value)}
           />
+          <Show when={p.onNueva}><button type="button" class="ib" data-n="Nueva issue" aria-label="Nueva issue" onClick={() => p.onNueva!()}><Icon name="issue" size={15} /></button></Show>
         </div>
         <div class="iss-cuerpo">
           <div class="iss-lista-col">
@@ -134,6 +142,11 @@ export function IssuesPanel(p: PropsIssuesPanel): JSX.Element {
                           {et => <span class="iss-l2"><span class="iss-chip">{et}</span></span>}
                         </For>
                       </button>
+                      <Show when={p.onTraer}>
+                        <Show when={p.enLista?.(i.number)} fallback={<button type="button" class="ib" disabled={trayendo() !== null} data-n="Traer a la lista" aria-label={`Traer la #${i.number} a la lista`} onClick={() => void traer(i.number)}><Icon name="plus" size={15} /></button>}>
+                          <span class="ib esta" role="img" data-n="Está en tu lista" aria-label="Está en tu lista"><Icon name="link" size={15} /></span>
+                        </Show>
+                      </Show>
                     </li>
                   )}
                 </For>

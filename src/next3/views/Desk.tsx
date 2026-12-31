@@ -21,6 +21,8 @@ import { Terminal } from './Simple';
 import { Ajustes, Larry, Studio } from './Tools';
 import { Workspace } from './Workspace';
 import { foreignDialogOwnsKeys } from '../../shortcutScope';
+import { registroDe } from '../data/registro';
+import { AnotarRapido } from './Registro';
 import { CloseGuard, WindowControls, combo } from '../ui/WindowChrome';
 import { QuickRun } from '../ui/QuickRun';
 import { agruparAvisos, etiquetaContador } from '../../notificaciones';
@@ -83,11 +85,15 @@ type Aviso = { id: string; at: number; tone: string; title: string; detail?: str
 /** Todo lo informativo se dice aquí: una sola línea, centrada al pie. Los errores mandan sobre lo demás; sin avisos, dice quién te espera. */
 function Avisos(p: { app: App }) {
   const a = p.app;
+  const reg = registroDe(a);
+  // Una issue automática por salir: cuenta atrás y Deshacer mientras dura el margen.
+  const porSalir = (): Aviso[] => { const c = reg.cuenta(); return c && c.quedan > 0 ? [{ id: 'issue-' + c.id, at: Infinity, tone: 'info', title: 'Issue en', action: { label: 'Deshacer', run: () => void reg.deshacer(c.id) }, close: () => {} }] : []; };
   const todos = (): Aviso[] => [
     ...appState.toasts.map(x => ({ id: x.id, at: x.at, tone: x.kind === 'error' ? 'bad' : x.kind, title: x.message, close: () => appActions.dismissToast(x.id) })),
     ...a.toasts.map(x => ({ id: String(x.id), at: x.at, tone: x.tone, title: x.title, detail: x.detail, action: x.action, close: () => a.setToasts(l => l.filter(y => y.id !== x.id)) })),
   ].sort((a, b) => a.at - b.at);
-  const actual = () => { const l = todos(); return l.filter(x => x.tone === 'bad').at(-1) ?? l.at(-1); };
+  // Lo que se puede deshacer dura segundos: pasa por delante de un error anterior, que vuelve al acabar.
+  const actual = () => { const l = todos(), u = l.at(-1); return porSalir().at(0) ?? (u?.action ? u : null) ?? l.filter(x => x.tone === 'bad').at(-1) ?? l.at(-1); };
   onMount(() => onCleanup(escucharNombres()));
   // El nombre del icono señalado sustituye al aviso, salvo que el aviso sea un error.
   const nombre = () => (actual()?.tone === 'bad' ? null : dicho());
@@ -97,7 +103,7 @@ function Avisos(p: { app: App }) {
       <div class="aviso-vivo" aria-live="polite">
         <Show when={!nombre() && actual()?.id} keyed>{_id => { const x = actual()!; return (
           <p class={'aviso ' + x.tone} role={x.tone === 'bad' ? 'alert' : undefined} title={[x.title, x.detail].filter(Boolean).join(' · ')}>
-            <b>{x.title}</b><Show when={x.detail}><span>{x.detail}</span></Show>
+            <b>{x.title}<Show when={x.id.startsWith('issue-')}> {reg.cuenta()?.quedan} s</Show></b><Show when={x.detail}><span>{x.detail}</span></Show>
             <Show when={x.action}><button onClick={() => { x.action!.run(); x.close(); }}>{x.action!.label}</button></Show>
             <Show when={x.tone === 'bad'}><button aria-label="Cerrar aviso" onClick={x.close}>Cerrar</button></Show>
           </p>
@@ -179,6 +185,7 @@ export function Desk(p: { app: App }) {
       if (foreignDialogOwnsKeys(e.target, document.querySelector('.desk'))) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key === 'k') { e.preventDefault(); a.setPalette(!a.palette()); }
+      else if (mod && e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); if (a.project()) { a.setPalette(false); registroDe(a).setAnotando(true); } }
       else if (mod && !e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); void a.newSession(); }
       else if (mod && e.key === '.') { e.preventDefault(); a.setFocus(!a.focus()); }
       else if (mod && e.key === '\\') { e.preventDefault(); a.setSideOpen(!a.sideOpen()); }
@@ -243,6 +250,7 @@ export function Desk(p: { app: App }) {
       <Show when={appState.platform === 'win'}><WindowControls /></Show>
       <MenuFlotante />
       <CloseGuard lienzo={a.lienzoGuardia} />
+      <Show when={registroDe(a).anotando()}><AnotarRapido app={a} /></Show>
       <Show when={a.palette()}><Palette app={a} /></Show>
     </div>
   );

@@ -31,6 +31,7 @@ const HARNESS_HTML = `<!doctype html>
 </html>`;
 
 const HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 function defer<T>(): Deferred<T> {
   let resolve!: (v: T) => void;
@@ -106,22 +107,7 @@ function ok(cond: unknown, msg: string): asserts cond {
 }
 
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?: () => string) {
-  const t0 = Date.now();
-  let polls = 0;
-  let maxTickMs = 0;
-  while (Date.now() - t0 < timeoutMs) {
-    polls++;
-    if (fn()) return;
-    const tickStart = Date.now();
-    await wait(20);
-    maxTickMs = Math.max(maxTickMs, Date.now() - tickStart);
-  }
-  // Un solo tick retrasado puede agotar el plazo con la condición ya cumplida (#393).
-  if (fn()) return;
-  const extra = diag ? ' ' + diag() : '';
-  throw new Error('Timeout: ' + msg + ' (elapsed=' + (Date.now() - t0) + 'ms polls=' + polls + ' maxTick=' + maxTickMs + 'ms' + extra + ')');
-}
+const waitUntil = createWaitUntil({ timeoutMs: 8000 });
 
 (async () => {
   const resultEl = document.getElementById('test-result')!;

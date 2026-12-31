@@ -113,14 +113,10 @@ export function conOmitted<C extends object>(cv: C, omitted: readonly string[]):
 /**
  * Retira una tarjeta del lienzo sin archivar el recuerdo ni borrar relaciones de Brain.
  * Solo añade `noteId` a `omitted` si es un recuerdo numérico y no queda ninguna otra tarjeta suya.
- * Conserva una arista tocada solo si une dos recuerdos reales y consta ya en Brain (`enBrain`),
- * para no desvincular relaciones existentes ni arrastrar aristas pendientes o de notas propias `c<timestamp>`.
+ * Conserva una arista tocada solo si une dos recuerdos reales, conste ya en Brain o esté pendiente: el guardado del
+ * lienzo crea las que falten. Las de propuestas y notas propias `c<timestamp>` se retiran con la tarjeta.
  */
-export function quitarTarjeta<C extends Tarjetas>(
-  cv: C,
-  cardId: string,
-  enBrain: (par: string) => boolean = () => false,
-): C {
+export function quitarTarjeta<C extends Tarjetas>(cv: C, cardId: string): C {
   const target = cv.cards.find(c => c.id === cardId);
   if (!target) return cv;
   const targetIsMemory = esTarjetaRecuerdo(target);
@@ -128,9 +124,7 @@ export function quitarTarjeta<C extends Tarjetas>(
   const cards = cv.cards.filter(c => c.id !== cardId);
   const edges = cv.edges.filter(e => {
     if (e.from !== cardId && e.to !== cardId) return true;
-    if (!targetIsMemory) return false;
-    const par = parDeLienzo(e, byId);
-    return par !== null && enBrain(par);
+    return targetIsMemory && parDeLienzo(e, byId) !== null;
   });
   const omitted = parseOmitted(cv.omitted);
   if (targetIsMemory && target.noteId && !cards.some(c => c.noteId === target.noteId)) {

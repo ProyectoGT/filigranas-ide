@@ -3,7 +3,7 @@
 // Tauri; los datos viven en memoria y se pierden al recargar.
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
-import type { BrainGraphData, BrainGraphFilter, BrainEntry, BrainInference, Entry, GithubLoginStatus, Group, HealthRun, LocalService, Project, TaskPlan, WorkSession, Workspace } from './ipc';
+import type { BrainGraphData, BrainGraphFilter, BrainEntry, BrainInference, Entry, GithubLoginStatus, Group, HealthRun, InboxItem, LocalService, Project, RegistroEntrada, RegistroInput, RegistroIssue, TaskPlan, WorkSession, Workspace } from './ipc';
 
 const mockPlans: TaskPlan[] = [];
 
@@ -320,7 +320,7 @@ mockIPC(
               ...mockInbox[idx],
               title,
               body: typeof input.body === 'string' ? input.body : mockInbox[idx].body,
-              kind: (input.kind as 'idea' | 'todo' | 'note' | undefined) ?? mockInbox[idx].kind,
+              kind: (input.kind as InboxItem['kind'] | undefined) ?? mockInbox[idx].kind,
               status: (input.status as 'open' | 'done' | 'archived' | undefined) ?? mockInbox[idx].status,
               project: input.project === undefined ? mockInbox[idx].project : (input.project as string | null),
               updatedAt: now,
@@ -333,7 +333,7 @@ mockIPC(
           project: (input.project as string | null | undefined) ?? null,
           title,
           body: typeof input.body === 'string' ? input.body : '',
-          kind: (input.kind as 'idea' | 'todo' | 'note' | undefined) ?? 'idea',
+          kind: (input.kind as InboxItem['kind'] | undefined) ?? 'idea',
           status: (input.status as 'open' | 'done' | 'archived' | undefined) ?? 'open',
           taskId: null as number | null,
           taskStatus: null as string | null,
@@ -343,6 +343,78 @@ mockIPC(
         mockInbox.unshift(created);
         return created;
       }
+      case 'registro_listar':
+        return mockRegistro(a.project);
+      case 'registro_ajustes':
+        return { issuesAuto: mockRegistroAuto.has(a.project), cierreJunto: !mockRegistroSuelto.has(a.project), publico: a.visibilidad ? true : null, repository: rel(a.project) === 'kaza' ? null : 'demo/bitacola' };
+      case 'registro_ajustes_guardar':
+        if (a.issuesAuto) mockRegistroAuto.add(a.project);
+        else mockRegistroAuto.delete(a.project);
+        if (a.cierreJunto) mockRegistroSuelto.delete(a.project);
+        else mockRegistroSuelto.add(a.project);
+        return null;
+      case 'registro_guardar': {
+        const i = a.input as RegistroInput, now = Math.floor(Date.now() / 1000);
+        const n = Number(String(i.id ?? '').replace('nota:', ''));
+        if (i.id?.startsWith('tarea:')) { mockRegistroEdit.set(i.id, { title: i.title, body: i.body, criteria: i.criteria, priority: i.priority }); void emit('tasks-changed'); return i.id; }
+        const kind = i.tipo === 'tarea' ? 'todo' as const : i.tipo === 'nota' ? 'note' as const : i.tipo;
+        const fila = mockInbox.find((x) => x.id === n);
+        const id = fila?.id ?? mockInboxNextId++;
+        if (fila) Object.assign(fila, { title: i.title, body: i.body, kind, status: i.status, updatedAt: now });
+        else mockInbox.unshift({ id, project: a.project, title: i.title, body: i.body, kind, status: i.status, taskId: null, taskStatus: null, createdAt: now, updatedAt: now });
+        const ref = `nota:${id}`;
+        mockRegistroEdit.set(ref, { criteria: i.criteria, priority: i.priority });
+        if (!fila && mockRegistroAuto.has(a.project) && ['todo', 'bug', 'doc'].includes(kind)) {
+          mockRegistroIssues.set(ref, { estado: 'programada', repository: null, number: null, url: null, issueState: null, error: null });
+          setTimeout(() => {
+            if (mockRegistroIssues.get(ref)?.estado !== 'programada') return;
+            mockRegistroIssues.set(ref, { estado: 'enlazada', repository: 'demo/bitacola', number: 40 + id, url: `https://github.com/demo/bitacola/issues/${40 + id}`, issueState: 'OPEN', error: null });
+            void emit('tasks-changed');
+          }, 10_000);
+        }
+        void emit('tasks-changed');
+        return ref;
+      }
+      case 'registro_empezar':
+        return Number(String(a.id).split(':')[1]);
+      case 'registro_issue_cerrar': {
+        const issue = mockRegistroIssues.get(a.id);
+        if (issue) mockRegistroIssues.set(a.id, { ...issue, issueState: 'CLOSED', error: null });
+        return null;
+      }
+      case 'registro_issue_revisar': {
+        const e = mockRegistro(a.project).find((x) => x.id === a.id) ?? fail('la entrada no pertenece a este proyecto');
+        const labels = e.tipo === 'bug' ? ['bug'] : e.tipo === 'doc' ? ['documentation'] : [];
+        return {
+          review: { id: 'mock-registro-review', message: 'Revisión simulada de issue', code: '0123456789ab' },
+          repository: 'demo/bitacola', publico: true, contenido: { title: e.title, body: e.body, labels },
+        };
+      }
+      case 'registro_issue_crear':
+      case 'registro_issue_enlazar': {
+        if (mockRegistroIssues.get(a.id)?.estado === 'enlazada') fail('esta entrada ya tiene una issue');
+        const number = Number(a.number ?? 9 + mockRegistroIssues.size);
+        mockRegistroIssues.set(a.id, {
+          estado: 'enlazada', repository: 'demo/bitacola', number, url: `https://github.com/demo/bitacola/issues/${number}`, issueState: 'OPEN', error: null,
+        });
+        return cmd === 'registro_issue_crear' ? mockRegistro(a.project) : null;
+      }
+      case 'registro_issue_cancelar':
+      case 'registro_issue_desenlazar':
+        mockRegistroIssues.set(a.id, { estado: 'descartada', repository: null, number: null, url: null, issueState: null, error: null });
+        return null;
+      case 'registro_issue_traer': {
+        const url = `https://github.com/demo/bitacola/issues/${a.number}`;
+        const ya = [...mockRegistroIssues].find(([, issue]) => issue.number === a.number);
+        if (ya) return ya[0];
+        const now = Math.floor(Date.now() / 1000);
+        const id = mockInboxNextId++;
+        mockInbox.unshift({ id, project: a.project, title: 'Cola de reintentos', body: '', kind: 'todo', status: 'open', taskId: null, taskStatus: null, createdAt: now, updatedAt: now });
+        mockRegistroIssues.set(`nota:${id}`, { estado: 'enlazada', repository: 'demo/bitacola', number: a.number, url, issueState: 'OPEN', error: null });
+        return `nota:${id}`;
+      }
+      case 'registro_issues_refrescar':
+        return 0;
       case 'inbox_promote_to_task': {
         const id = Number((args as Record<string, unknown> | undefined)?.id);
         const target = mockInbox.find((x) => x.id === id);
@@ -365,10 +437,20 @@ mockIPC(
         return null;
       }
       case 'automation_status':
-        return { globalPaused: mockGlobalPaused, revocations: [], roots: [] };
+        return { globalPaused: mockGlobalPaused, halted: mockHalted, revocations: [], roots: [] };
       case 'automation_set_global_paused': {
-        mockGlobalPaused = Boolean((args as Record<string, unknown> | undefined)?.paused);
+        const paused = Boolean((args as Record<string, unknown> | undefined)?.paused);
+        if (!paused && mockHalted) throw new Error('work_halted: Detener está activo; reanuda desde Detener');
+        mockGlobalPaused = paused;
         return mockGlobalPaused;
+      }
+      case 'work_halt': {
+        const halted = Boolean((args as Record<string, unknown> | undefined)?.halted);
+        if (halted && !mockHalted) mockPausedBeforeHalt = mockGlobalPaused;
+        if (halted) mockGlobalPaused = true;
+        else if (mockHalted) mockGlobalPaused = mockPausedBeforeHalt;
+        mockHalted = halted;
+        return { halted, automationsPaused: mockGlobalPaused, runs: [], results: [] };
       }
       case 'automation_revoke':
         return null;
@@ -383,7 +465,8 @@ mockIPC(
       case 'h3_encargos_list':
         return [];
       case 'automation_kill_switch':
-        return { paused: Boolean((args as Record<string, unknown> | undefined)?.paused), results: [] };
+        mockGlobalPaused = Boolean((args as Record<string, unknown> | undefined)?.paused);
+        return { paused: mockGlobalPaused, results: [] };
       case 'integrations_set_jev':
       case 'integrations_review':
       case 'integrations_approve':
@@ -555,8 +638,14 @@ mockIPC(
           createdAt: Math.floor(Date.now() / 1000),
         };
       }
-      case 'remote_server_status':
+      case 'remote_server_start':
+        mockRemoteAddr = '192.168.1.20:47821';
+        return { running: true, addr: mockRemoteAddr, connected: [] };
+      case 'remote_server_stop':
+        mockRemoteAddr = null;
         return { running: false, addr: null, connected: [] };
+      case 'remote_server_status':
+        return { running: !!mockRemoteAddr, addr: mockRemoteAddr, connected: [] };
       case 'legacy_credentials_status':
         return { affected: [], pending: [] };
       case 'coolify_instances_list':
@@ -585,8 +674,6 @@ mockIPC(
             granularPermissionsKnown: false,
           },
         };
-      case 'remote_server_start':
-      case 'remote_server_stop':
       case 'remote_project_grant':
       case 'remote_project_revoke':
       case 'remote_device_revoke':
@@ -935,7 +1022,7 @@ mockIPC(
           mockManagers.delete(a.project);
           return null;
         }
-        const manager = { id: nextSession++, project: a.project, engine: 'claude', name: 'Project manager',
+        const manager = { id: nextSession++, project: a.project, engine: 'claude', name: 'Orquestador',
           providerSession: crypto.randomUUID(), worktree: null, effort: null };
         mockManagers.set(a.project, manager);
         return manager;
@@ -988,6 +1075,7 @@ mockIPC(
       case 'claude_chat_options':
         return { models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }], pinnedModel: null };
       case 'session_send':
+        if (mockHalted) throw new Error('work_halted: Detener está activo; reanuda para volver a enviar');
         if (mockSessions.find((x) => x.id === a.id)?.engine === 'codex') void demoTurn(a.text, a.id);
         else void demoSession(a.id);
         return null;
@@ -2134,6 +2222,9 @@ async function demoTurn(text: string, session: number | null) {
 
 let mockComposer = { enabled: true, suggestions: true, ai: true, jev: false, resume: true, provider: 'auto', model: null, dailyLimit: 30 };
 let mockGlobalPaused = false;
+let mockRemoteAddr: string | null = null;
+let mockHalted = false;
+let mockPausedBeforeHalt = false;
 const mockQuotaPolicies = new Map<string, string>();
 let mockInboxNextId = 1;
 let mockInboxTaskId = 500;
@@ -2189,13 +2280,31 @@ const mockInbox: {
   project: string | null;
   title: string;
   body: string;
-  kind: 'idea' | 'todo' | 'note';
+  kind: InboxItem['kind'];
   status: 'open' | 'done' | 'archived';
   taskId: number | null;
   taskStatus: string | null;
   createdAt: number;
   updatedAt: number;
 }[] = [];
+
+const mockRegistroAuto = new Set<string>();
+const mockRegistroSuelto = new Set<string>();
+const mockRegistroEdit = new Map<string, Partial<RegistroEntrada>>();
+const mockRegistroIssues = new Map<string, RegistroIssue>();
+function mockRegistro(project: string): RegistroEntrada[] {
+  const notas = mockInbox.filter((it) => it.project === project).map((it): RegistroEntrada => ({
+    id: `nota:${it.id}`, itemId: it.id, taskId: it.taskId, title: it.title, body: it.body, criteria: '', priority: 'normal',
+    tipo: it.kind === 'todo' || (it.kind === 'idea' && it.taskId != null) ? 'tarea' : it.kind === 'note' ? 'nota' : it.kind,
+    status: it.status, phase: it.taskStatus, issue: mockRegistroIssues.get(`nota:${it.id}`) ?? null, updatedAt: it.updatedAt,
+  }));
+  const tareas = rel(project) === 'kaza' ? [] : mockTasks().map((t): RegistroEntrada => ({
+    id: `tarea:${t.id}`, itemId: null, taskId: t.id, tipo: 'tarea', title: t.title, body: t.goal, criteria: t.criteria, priority: t.priority,
+    status: t.phase === 'done' ? 'done' : t.phase === 'cancelled' ? 'archived' : 'open', phase: t.phase,
+    issue: mockRegistroIssues.get(`tarea:${t.id}`) ?? null, updatedAt: Math.floor(t.updatedAt / 1000),
+  }));
+  return [...notas, ...tareas].map((e) => ({ ...e, ...mockRegistroEdit.get(e.id) })).sort((x, y) => y.updatedAt - x.updatedAt);
+}
 
 const mockStashes: { name: string; subject: string }[] = [{ name: 'stash@{0}', subject: 'On main: prueba de la cola' }];
 
@@ -2274,7 +2383,8 @@ function mockHealth(): HealthRun[] {
   ];
 }
 
-function mockRuns(task: number) {
+function mockRuns(task: number): Record<string, unknown>[] {
+  if (task === 1 || task === 7) return [{ ...mockRuns(2)[0]!, id: task * 10, outcome: 'completed', attempt: 1, durationMs: 412e3, startedMs: Date.now() - 4e6, result: task === 1 ? 'Tabla cola_reintentos creada con su migración reversible y sus índices.' : 'Sin hallazgos altos. Una nota: limitar el número de reintentos por cliente.' }];
   if (task !== 2) return [];
   return [{ error: null, waitingPermissions: 0, attempt: null, prompt: null, result: null, dispatchedMs: null, id: 11, sessionId: 1, provider: 'codex', model: 'gpt-6-sol', startedMs: Date.now() - 900e3, durationMs: null, outcome: 'running', retry: false, inputTokens: 18200, cachedInputTokens: 9000, outputTokens: 2100, costEstimateUsd: null, quotaShort: null, quotaLong: null, contextTokens: 41000, memory: [],
     routing: { source: 'jev', reason: 'Cambio acotado con pruebas existentes', effort: 'medio', recommendedEffort: 'medio', confidence: 0.82, model: 'gpt-6-sol', inputTokens: null, outputTokens: null, costEstimateUsd: null, durationMs: null, complexity: 'media', review: null, context: null } }];
@@ -2289,7 +2399,7 @@ const mockSkillCatalog = [
   { name: 'github-flow', description: 'Flujo de trabajo en GitHub.', roles: [] as string[] },
   { name: 'xcode', description: 'Guías de Apple para Swift, SwiftUI y Xcode.', roles: ['senior', 'junior', 'verifier', 'designer'] },
 ];
-const mockSkillRoles = ['pm', 'researcher', 'architect', 'designer', 'graphic', 'senior', 'junior', 'security', 'auditor', 'auditor2', 'verifier', 'data'];
+const mockSkillRoles = ['pm', 'researcher', 'architect', 'designer', 'graphic', 'senior', 'junior', 'security', 'auditor', 'auditor2', 'verifier', 'data', 'documenter'];
 // Extensiones del catálogo real en memoria: en el navegador no se descarga nada.
 type MockExt = (typeof extensionCatalog.extensions)[number];
 const mockExtState = new Map<string, { enabled: boolean; approved: string[] }>();

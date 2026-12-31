@@ -12,9 +12,10 @@ import { launch } from './mountChromium.ts';
 import { hasChromium, page, runHarness } from './quickRun.harness.ts';
 
 const COMUN = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 const ok = (c: unknown, m: string) => { if (!c) throw new Error(m); };
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function until(fn: () => unknown, m: string, t = 15000) { const t0 = Date.now(); while (Date.now() - t0 < t) { if (await fn()) return; await wait(15); } throw new Error('Timeout: ' + m); }
+const until = createWaitUntil({ timeoutMs: 15000, intervalMs: 15 });
 const report = (body: string) => (window as any).__quickRunReport(body);
 const phase = (p: string) => (window as any).__quickRunPhase?.(p);
 const servicios: Record<string, any[]> = { A: [], B: [] };

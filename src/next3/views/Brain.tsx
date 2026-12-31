@@ -106,12 +106,12 @@ export function Brain(p: { app: App }) {
       if (!brainCtx.isCurrent(snap)) return;
       const id = 'n' + Date.now(), cid = 'c' + Date.now();
       a.addNote({ id, projectId: snap.projectId, title: 'Mostrar el origen de cada permiso en Ajustes', kind: 'idea', status: 'proposal', tags: ['permisos', 'ui'], at: Date.now(), links: ['n1'],
-        body: 'Enlazar cada concesión con la conversación donde se concedió, usando la procedencia que ya guarda Brain.', source: { sessionId: 's1', messageId: 'm14', author: 'Steve' } });
+        body: 'Enlazar cada concesión con la conversación donde se concedió, usando la procedencia que ya guarda Brain.', source: { sessionId: 's1', messageId: 'm14', author: 'Planificador' } });
       const anchor = card('c3') ?? c().cards[0];
       (a.setW as any)('canvas', snap.projectId, 'cards', (l: CanvasCard[]) => [...l, { id: cid, noteId: id, x: (anchor?.x ?? 200) + 300, y: (anchor?.y ?? 200) + 20, w: 240, proposed: true }]);
       if (anchor) a.setW('canvas', snap.projectId, 'edges', l => [...l, { from: anchor.id, to: cid, label: 'responde', proposed: true }]);
       setSel(cid);
-      a.toast({ tone: 'info', title: 'Steve propone una tarjeta', detail: 'Acéptala o descártala en el lienzo' });
+      a.toast({ tone: 'info', title: 'El Planificador propone una tarjeta', detail: 'Acéptala o descártala en el lienzo' });
     }, 1400);
   }
   const inferencesLoaded = () => a.real && a.w.sync?.project === pid() && a.w.sync?.inferences === 'ok';
@@ -180,7 +180,7 @@ export function Brain(p: { app: App }) {
     const originPid = pid();
     const cv = a.w.canvas[originPid];
     if (cv) {
-      const next = quitarTarjeta(cv, cd.id, par => a.enBrain(originPid, par));
+      const next = quitarTarjeta(cv, cd.id);
       batch(() => {
         (a.setW as any)('canvas', originPid, 'cards', next.cards);
         a.setW('canvas', originPid, 'edges', next.edges);
@@ -367,7 +367,7 @@ export function Brain(p: { app: App }) {
           <button aria-disabled={bloqueado() || undefined} onClick={() => { if (!editable()) return; const r = stage.getBoundingClientRect(); const w = toWorld(r.left + 80, r.top + 80); a.setW('canvas', pid(), 'groups', l => [...l, { id: 'g' + Date.now(), label: 'Grupo', x: w.x, y: w.y, w: 420, h: 300 }]); }}>Grupo</button>
           <span class="sep" />
           <Show when={!a.real}>
-            <button onClick={ask} disabled={thinking()}><Icon name="sparkle" size={13} />{thinking() ? 'Steve piensa…' : 'Pedir a un agente'}</button>
+            <button onClick={ask} disabled={thinking()}><Icon name="sparkle" size={13} />{thinking() ? 'El Planificador piensa…' : 'Pedir a un agente'}</button>
             <span class="sep" />
           </Show>
           <button onClick={() => zoom(1 / 1.2)} aria-label="Alejar">−</button>

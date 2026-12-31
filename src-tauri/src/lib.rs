@@ -47,6 +47,7 @@ mod handoff_tx;
 mod contexto;
 mod huella;
 mod registro;
+mod registro_proyecto;
 mod home;
 mod inbox;
 mod integrations;
@@ -247,6 +248,7 @@ fn finish_startup(app: &tauri::AppHandle, data_dir: &std::path::Path, conn: rusq
     let db_read = db::DbReadPool::new(db_path, 4);
     db::host_id(&conn).map_err(err)?;
     runs::recovery(&conn).map_err(err)?;
+    let issues_programadas = registro_proyecto::recuperar(&conn).map_err(err)?;
     if let Err(e) = capabilities::snapshot_pending(&conn) { eprintln!("evidencia de capacidades: {e}"); }
     let root = db::get_setting(&conn, "root").map_err(err)?;
     let permissions = autoapprove::Modes::load(&conn);
@@ -272,6 +274,7 @@ fn finish_startup(app: &tauri::AppHandle, data_dir: &std::path::Path, conn: rusq
         _profile_lock: Some(app.state::<ProfileLock>().inner().clone()),
     });
     runs::wake_queue(app);
+    for id in issues_programadas { registro_proyecto::esperar_y_enviar(app, id); }
     runtime_daemon::setup(app);
     remote_app::resume(app);
     #[cfg(all(debug_assertions, feature = "cert-tool"))]
@@ -570,8 +573,19 @@ pub fn run() {
             inbox::inbox_save,
             inbox::inbox_delete,
             inbox::inbox_promote_to_task,
+            registro_proyecto::registro_listar, registro_proyecto::registro_guardar, registro_proyecto::registro_empezar, registro_proyecto::registro_issue_cerrar,
+            registro_proyecto::registro_ajustes,
+            registro_proyecto::registro_ajustes_guardar,
+            registro_proyecto::registro_issue_revisar,
+            registro_proyecto::registro_issue_crear,
+            registro_proyecto::registro_issue_cancelar,
+            registro_proyecto::registro_issue_enlazar,
+            registro_proyecto::registro_issue_desenlazar,
+            registro_proyecto::registro_issue_traer,
+            registro_proyecto::registro_issues_refrescar,
             automation::automation_status,
             automation::automation_kill_switch,
+            automation::work_halt,
             automation::automation_set_global_paused,
             automation::automation_revoke,
             automation::automation_cancel_incident,

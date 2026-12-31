@@ -48,7 +48,7 @@ const MARKER_PREFIX: &str = "<!-- filigranas-issue:";
 /// envío cree dos issues antes de que la primera sea visible.
 static MUTATION_GATE: Mutex<()> = Mutex::new(());
 
-#[derive(Deserialize, Clone, Debug, Default)]
+#[derive(Serialize, Deserialize, Clone, Debug, Default, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct IssueCreateInput {
     pub title: String,
@@ -219,6 +219,30 @@ pub(crate) fn plan_create(slug: &str, input: &IssueCreateInput) -> Result<Create
     Ok(CreatePlan { repository: slug.into(), title, body, labels, marker })
 }
 
+/// Descripción de una issue sin el marcador invisible de Filigranas.
+pub(crate) fn body_without_marker(body: &str) -> String {
+    match existing_marker(body) {
+        Some(marker) => normalize_body(&body.replace(marker, "")),
+        None => normalize_body(body),
+    }
+}
+
+/// Crea la issue esperando su turno si hay otra operación de issues en curso.
+pub(crate) fn create_waiting(gh: &GhExec<'_>, plan: &CreatePlan) -> Result<IssueMutationResult, String> {
+    let _gate = MUTATION_GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    execute_create(gh, plan)
+}
+
+/// Cierra una issue como completada, esperando su turno. Si ya estaba cerrada no hace nada.
+pub(crate) fn close_waiting(gh: &GhExec<'_>, slug: &str, number: u64) -> Result<(), String> {
+    let _gate = MUTATION_GATE.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let current = super::api::into_cmd(issues::fetch_issue_detail(gh, slug, number))?;
+    if current.state == "CLOSED" { return Ok(()); }
+    let input = IssueUpdateInput { number, state: Some("closed".into()), state_reason: Some("completed".into()), ..Default::default() };
+    let out = execute_update(gh, &plan_update(slug, &input, &current)?)?;
+    if out.confirmed { Ok(()) } else { Err(out.error.unwrap_or_else(|| "GitHub no ha confirmado el cierre".into())) }
+}
+
 /// Marcador de deduplicación presente en el cuerpo de una issue creada aquí.
 fn existing_marker(body: &str) -> Option<&str> {
     let start = body.find(MARKER_PREFIX)?;
@@ -299,7 +323,7 @@ pub(crate) fn plan_update(slug: &str, input: &IssueUpdateInput, current: &IssueD
     })
 }
 
-fn describe_create(plan: &CreatePlan) -> String {
+pub(crate) fn describe_create(plan: &CreatePlan) -> String {
     let labels = if plan.labels.is_empty() { "sin etiquetas".into() } else { plan.labels.join(", ") };
     format!("Crear issue en {}: «{}» · {labels}", plan.repository, plan.title)
 }
@@ -534,7 +558,7 @@ fn observe_and_plan_update(gh: &GhExec<'_>, slug: &str, input: &IssueUpdateInput
     plan_update(slug, input, &current)
 }
 
-fn review(state: &AppState, intent: Value, message: String) -> CmdResult<Review> {
+pub(crate) fn review(state: &AppState, intent: Value, message: String) -> CmdResult<Review> {
     let code = intent_code(&intent);
     state.approvals.prepare(intent, message, &code)
 }

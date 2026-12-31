@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer, request } from 'node:http';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -12,6 +12,36 @@ const { localTarget, networkGate, launch, probe } = await import('../src-tauri/s
 
 test('a missing Chromium dependency fails explicitly; Safari is not a fallback',()=>{
   assert.throws(()=>probe([join(tmpdir(),'filigranas-no-browser-installed')]),/qa_browser_unavailable:.*Safari\/WKWebView/);
+});
+
+test('en Windows prefiere Chrome y usa Edge como respaldo', { skip: process.platform !== 'win32' }, async () => {
+  const root = await mkdtemp(join(tmpdir(), 'filigranas-qa-win-'));
+  const prevPf = process.env.PROGRAMFILES;
+  const prevPfx = process.env['PROGRAMFILES(X86)'];
+  const pf = join(root, 'pf');
+  const pfx = join(root, 'pfx');
+  const chrome = join(pf, 'Google/Chrome/Application/chrome.exe');
+  const edge = join(pfx, 'Microsoft/Edge/Application/msedge.exe');
+  try {
+    await mkdir(join(pf, 'Google/Chrome/Application'), { recursive: true });
+    await mkdir(join(pfx, 'Microsoft/Edge/Application'), { recursive: true });
+    await writeFile(chrome, '');
+    await writeFile(edge, '');
+    process.env.PROGRAMFILES = pf;
+    process.env['PROGRAMFILES(X86)'] = pfx;
+
+    assert.equal(probe().browser, chrome);
+
+    await rm(chrome, { force: true });
+    assert.equal(probe().browser, edge);
+
+    await rm(edge, { force: true });
+    assert.throws(() => probe(), /qa_browser_unavailable/);
+  } finally {
+    if (prevPf === undefined) delete process.env.PROGRAMFILES; else process.env.PROGRAMFILES = prevPf;
+    if (prevPfx === undefined) delete process.env['PROGRAMFILES(X86)']; else process.env['PROGRAMFILES(X86)'] = prevPfx;
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('QA proxy rejects metadata, DNS aliases, private addresses and unapproved ports', async () => {

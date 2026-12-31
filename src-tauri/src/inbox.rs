@@ -5,7 +5,9 @@ use tauri::{AppHandle, Manager};
 
 use crate::{err, tasks, workspace, AppState, CmdResult};
 
-const KINDS: [&str; 3] = ["idea", "todo", "note"];
+/// `bug` y `doc` se guardan como `todo` más la columna aditiva `registro`: un perfil abierto por
+/// una versión anterior sigue siendo válido y los muestra como pendientes.
+const KINDS: [&str; 5] = ["idea", "todo", "note", "bug", "doc"];
 const STATUSES: [&str; 3] = ["open", "done", "archived"];
 const PRIORITIES: [&str; 4] = ["low", "normal", "high", "urgent"];
 
@@ -70,9 +72,9 @@ pub struct PromoteResult {
     pub created: bool,
 }
 
-fn read_item(conn: &Connection, id: i64) -> CmdResult<InboxItem> {
+pub(crate) fn read_item(conn: &Connection, id: i64) -> CmdResult<InboxItem> {
     conn.query_row(
-        "SELECT i.id, i.project, i.title, i.body, i.kind, i.priority, i.status,
+        "SELECT i.id, i.project, i.title, i.body, coalesce(i.registro, i.kind), i.priority, i.status,
                 i.origin_ref, i.work_id, i.task_id, t.status, i.created_at, i.updated_at
          FROM inbox_items i
          LEFT JOIN tasks t ON t.id = i.task_id
@@ -119,7 +121,7 @@ pub fn list(
         .map(|q| format!("%{}%", q.to_lowercase()));
     let mut stmt = conn
         .prepare(
-            "SELECT i.id, i.project, i.title, i.body, i.kind, i.priority, i.status,
+            "SELECT i.id, i.project, i.title, i.body, coalesce(i.registro, i.kind), i.priority, i.status,
                     i.origin_ref, i.work_id, i.task_id, t.status, i.created_at, i.updated_at
              FROM inbox_items i
              LEFT JOIN tasks t ON t.id = i.task_id
@@ -164,8 +166,12 @@ pub fn save(conn: &Connection, input: InboxInput, resolved_project: Option<Strin
     let body = input.body.unwrap_or_default();
     let kind = input.kind.as_deref().unwrap_or("idea");
     if !KINDS.contains(&kind) {
-        return Err("tipo de bandeja no válido (usa idea, todo o note)".into());
+        return Err("tipo de bandeja no válido (usa idea, todo, note, bug o doc)".into());
     }
+    let (base, registro) = match kind {
+        "bug" | "doc" => ("todo", Some(kind)),
+        _ => (kind, None),
+    };
     let priority = input.priority.as_deref().map(str::trim).filter(|s| !s.is_empty());
     if let Some(p) = priority {
         if !PRIORITIES.contains(&p) {
@@ -199,6 +205,7 @@ pub fn save(conn: &Connection, input: InboxInput, resolved_project: Option<Strin
         if task_project.is_some_and(|p| Some(p) != resolved_project) {
             return Err("la idea ya es una tarea de su proyecto; no puede cambiar de proyecto".into());
         }
+        crate::registro_proyecto::antes_de_mover(conn, id, resolved_project.as_deref())?;
     }
 
     let id = match input.id {
@@ -207,9 +214,9 @@ pub fn save(conn: &Connection, input: InboxInput, resolved_project: Option<Strin
                 .execute(
                     "UPDATE inbox_items
                      SET project = ?2, title = ?3, body = ?4, kind = ?5, priority = ?6,
-                         status = ?7, origin_ref = ?8, work_id = ?9, updated_at = unixepoch()
+                         status = ?7, origin_ref = ?8, work_id = ?9, registro = ?10, updated_at = unixepoch()
                      WHERE id = ?1",
-                    params![id, resolved_project, title, body, kind, priority, status, origin_ref, input.work_id],
+                    params![id, resolved_project, title, body, base, priority, status, origin_ref, input.work_id, registro],
                 )
                 .map_err(err)?;
             if updated != 1 {
@@ -219,9 +226,9 @@ pub fn save(conn: &Connection, input: InboxInput, resolved_project: Option<Strin
         }
         None => {
             conn.execute(
-                "INSERT INTO inbox_items(project, title, body, kind, priority, status, origin_ref, work_id)
-                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)",
-                params![resolved_project, title, body, kind, priority, status, origin_ref, input.work_id],
+                "INSERT INTO inbox_items(project, title, body, kind, priority, status, origin_ref, work_id, registro)
+                 VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
+                params![resolved_project, title, body, base, priority, status, origin_ref, input.work_id, registro],
             )
             .map_err(err)?;
             conn.last_insert_rowid()
@@ -231,11 +238,13 @@ pub fn save(conn: &Connection, input: InboxInput, resolved_project: Option<Strin
 }
 
 pub fn delete(conn: &Connection, id: i64) -> CmdResult<()> {
-    let deleted = conn.execute("DELETE FROM inbox_items WHERE id = ?1", [id]).map_err(err)?;
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    crate::registro_proyecto::antes_de_borrar(&tx, id)?;
+    let deleted = tx.execute("DELETE FROM inbox_items WHERE id = ?1", [id]).map_err(err)?;
     if deleted != 1 {
         return Err("elemento de bandeja no encontrado".into());
     }
-    Ok(())
+    tx.commit().map_err(err)
 }
 
 /// Promueve una idea/pendiente a tarea técnica de forma transaccional e idempotente (IN-02).
@@ -324,7 +333,14 @@ pub fn inbox_save(app: AppHandle, input: InboxInput) -> CmdResult<InboxItem> {
         Some(p) => Some(workspace::project_path(&conn, p)?),
         None => None,
     };
-    save(&conn, input, project)
+    let antes = input.id.map(|id| read_item(&conn, id)).transpose()?;
+    let item = save(&conn, input, project)?;
+    let programada = crate::registro_proyecto::tras_guardar(&conn, antes.as_ref(), &item)?;
+    drop(conn);
+    if let Some(id) = programada {
+        crate::registro_proyecto::esperar_y_enviar(&app, id);
+    }
+    Ok(item)
 }
 
 #[tauri::command]
@@ -343,14 +359,23 @@ pub fn inbox_promote_to_task(
     priority: Option<String>,
 ) -> CmdResult<PromoteResult> {
     let state = app.state::<AppState>();
+    let mut programada = None;
     let res = {
         let mut conn = state.db.lock().map_err(err)?;
         let project = match project.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
             Some(p) => Some(workspace::project_path(&conn, p)?),
             None => None,
         };
-        promote_to_task(&mut conn, id, project, criteria.as_deref(), priority.as_deref())?
+        let antes = read_item(&conn, id)?;
+        let res = promote_to_task(&mut conn, id, project, criteria.as_deref(), priority.as_deref())?;
+        if res.created {
+            programada = crate::registro_proyecto::tras_guardar(&conn, Some(&antes), &res.item)?;
+        }
+        res
     };
+    if let Some(id) = programada {
+        crate::registro_proyecto::esperar_y_enviar(&app, id);
+    }
     if res.created {
         tasks::changed(&app);
     }

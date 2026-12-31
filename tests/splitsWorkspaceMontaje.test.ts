@@ -6,6 +6,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 // backend de demostración controlado. Comprueba splits multichat sobre sesiones canónicas, un solo run por
 // sesión, cierre de panel sin detener al agente, restauración del layout y el divisor chat/herramienta.
 const HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 const tauriCalls: string[] = [];
 // Metadatos de ventana como en tests/pulsoBrowser.mjs: en Windows Desk monta WindowControls (getCurrentWindow).
 (window as any).__TAURI_INTERNALS__ = {
@@ -19,11 +20,7 @@ document.documentElement.classList.add('calm');
 
 function assert(cond: unknown, msg: string): asserts cond { if (!cond) throw new Error(msg); }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 5000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) { try { if (fn()) return; } catch {} await wait(20); }
-  throw new Error('Timeout: ' + msg);
-}
+const waitUntil = createWaitUntil({ timeoutMs: 5000, ignoreErrors: true });
 const phase = (p: string, d = '') => (window as any).__brainPhase?.(p, d);
 
 (async () => {
@@ -46,7 +43,7 @@ const phase = (p: string, d = '') => (window as any).__brainPhase?.(p, d);
       subscribe(fn: (e: any) => void) { this.fire = fn; return super.subscribe(fn); }
       async send(sessionId: string, parts: any[]) {
         this.sends.push({ sid: sessionId, text: parts.map(p => p.text ?? '').join(' ') });
-        const run = { sessionId, id: 'run-' + this.sends.length, author: 'Rahul' };
+        const run = { sessionId, id: 'run-' + this.sends.length, author: 'Programador' };
         this.openBySession[sessionId] = run;
         this.fire({ type: 'stream', done: false, message: { ...run, role: 'agent', at: Date.now(), text: 'Trabajando en el split (' + sessionId + ')' } });
       }

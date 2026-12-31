@@ -59,11 +59,12 @@ pub enum Role {
     Security,
     Verifier,
     Data,
+    Documenter,
 }
 
-pub const ROLES: [Role; 12] = [Role::Pm, Role::Researcher, Role::Designer, Role::Senior,
+pub const ROLES: [Role; 13] = [Role::Pm, Role::Researcher, Role::Designer, Role::Senior,
     Role::Junior, Role::Auditor, Role::Auditor2, Role::Architect, Role::Graphic,
-    Role::Security, Role::Verifier, Role::Data];
+    Role::Security, Role::Verifier, Role::Data, Role::Documenter];
 pub const MARKER: &str = "\n\n[Filigranas IDE: skills administradas del turno]\n";
 
 impl Role {
@@ -80,7 +81,7 @@ impl Role {
             Self::Pm => "pm", Self::Researcher => "researcher", Self::Designer => "designer",
             Self::Senior => "senior", Self::Junior => "junior", Self::Auditor => "auditor",
             Self::Auditor2 => "auditor2", Self::Architect => "architect", Self::Graphic => "graphic",
-            Self::Security => "security", Self::Verifier => "verifier", Self::Data => "data",
+            Self::Security => "security", Self::Verifier => "verifier", Self::Data => "data", Self::Documenter => "documenter",
         }
     }
 
@@ -100,6 +101,7 @@ impl Role {
             Self::Security => ("reviewer", Some("security"), None),
             Self::Verifier => ("verifier", None, None),
             Self::Data => ("researcher", Some("data"), None),
+            Self::Documenter => ("documenter", None, None),
         };
         let label = CATALOG.iter().find(|(k, _, _)| *k == key).map_or(key, |(_, label, _)| *label);
         Canonical { key, label, specialization, independence }
@@ -130,6 +132,7 @@ impl Role {
             Self::Security => include_str!("../resources/roles/security.md"),
             Self::Verifier => include_str!("../resources/roles/verifier.md"),
             Self::Data => include_str!("../resources/roles/data.md"),
+            Self::Documenter => include_str!("../resources/roles/documenter.md"),
         }
     }
 }
@@ -146,14 +149,15 @@ pub struct Canonical {
 
 /// Catálogo consolidado de roles (OA §8.4): clave interna estable en inglés,
 /// etiqueta mostrada y familia. `operator` se define en H3.
-pub const CATALOG: [(&str, &str, &str); 8] = [
-    ("pm", "Project manager", "direccion"),
+pub const CATALOG: [(&str, &str, &str); 9] = [
+    ("pm", "Orquestador", "direccion"),
     ("researcher", "Investigador", "investigacion"),
-    ("architect", "Arquitecto", "investigacion"),
+    ("architect", "Planificador", "investigacion"),
     ("designer", "Diseñador", "diseno"),
-    ("builder", "Constructor", "construccion"),
-    ("reviewer", "Revisor", "verificacion"),
-    ("verifier", "Verificador", "verificacion"),
+    ("builder", "Programador", "construccion"),
+    ("reviewer", "Auditor", "verificacion"),
+    ("verifier", "Tester", "verificacion"),
+    ("documenter", "Documentador", "documentacion"),
     ("operator", "Operador", "operaciones"),
 ];
 
@@ -345,7 +349,7 @@ pub fn skills_set_session_role(app: AppHandle, project: String, session: i64, ro
     db::session(&conn, session).map_err(err)?.filter(|s| s.project == project)
         .ok_or("la sesión no pertenece al proyecto")?;
     if crate::chat::is_pm(&conn, session).map_err(err)? {
-        return Err("el rol del PM viene del coordinador".into());
+        return Err("el papel del Orquestador no se asigna a mano".into());
     }
     assign_session(&conn, session, role)?;
     drop(conn);
@@ -440,7 +444,7 @@ mod tests {
             assert!(c.specialization.is_none_or(|s| SPECIALIZATIONS.contains(&s)));
             assert_eq!(Role::parse_any(role.key()), Some(role));
         }
-        assert_eq!(ROLES.len(), 12, "un rol nuevo debe añadirse a ROLES y a canonical()");
+        assert_eq!(ROLES.len(), 13, "un rol nuevo debe añadirse a ROLES y a canonical()");
         for (key, label, _) in CATALOG {
             assert!(!label.is_empty());
             assert!(key == "operator" || Role::parse_any(key).is_some_and(|r| r.canonical().key == key));
@@ -448,7 +452,7 @@ mod tests {
         // Las claves que el PM puede pedir en `delegar` son claves conocidas.
         let pm = include_str!("../resources/coordinadores/politica.md");
         for quoted in pm.split('"').skip(1).step_by(2).filter(|w| w.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit())) {
-            if ["researcher", "architect", "senior", "junior", "designer", "graphic", "security", "auditor", "auditor2", "verifier", "data"].contains(&quoted) {
+            if ["researcher", "architect", "senior", "junior", "designer", "graphic", "security", "auditor", "auditor2", "verifier", "data", "documenter"].contains(&quoted) {
                 assert!(Role::parse_any(quoted).is_some(), "{quoted}");
             }
         }

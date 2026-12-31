@@ -71,7 +71,7 @@ export const startPermissionJournal = startOnce(async () => {
   });
 });
 
-/** Aprobaciones pendientes del Project Manager con Codex, por hilo. */
+/** Aprobaciones pendientes del Orquestador con Codex, por hilo. */
 type ApprovalParams = Record<string, unknown> | null | undefined;
 type Approval = { requestId: unknown; method: string; params: ApprovalParams };
 const COORDINATOR_APPROVALS = ['item/commandExecution/requestApproval', 'item/fileChange/requestApproval'];

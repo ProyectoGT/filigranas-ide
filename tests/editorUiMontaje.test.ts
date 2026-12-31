@@ -34,6 +34,7 @@ const HARNESS_HTML = `<!doctype html>
 // el disco no es la base ni lo que se guarda; acepta reescribir lo mismo) y permite sostener
 // el guardado en vuelo para el caso asíncrono. Nada se replica ni se ancla a texto fuente.
 const HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 function defer<T>(): Deferred<T> {
   let resolve!: (v: T) => void;
@@ -110,14 +111,7 @@ function assert2(cond: unknown, msg: string): asserts cond {
 }
 
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 5000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    if (fn()) return;
-    await wait(20);
-  }
-  throw new Error('Timeout: ' + msg);
-}
+const waitUntil = createWaitUntil({ timeoutMs: 5000 });
 
 const resultEl = document.getElementById('test-result')!;
 

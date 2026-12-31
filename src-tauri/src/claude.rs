@@ -568,13 +568,13 @@ impl Claude {
                         runs::on_active(&handle, id, |conn, run| runs::phase(conn, run, "running"));
                         continue;
                     }
-                    // Garantía arquitectónica: el Project Manager NUNCA ejecuta
+                    // Garantía arquitectónica: el Orquestador NUNCA ejecuta
                     // herramientas directas (archivo, terminal, búsqueda, web).
                     if is_pm {
                         let _ = write_line(&input, &json!({ "type": "control_response", "response": { "subtype": "success",
                             "request_id": request_id, "response": {
                                 "behavior": "deny",
-                                "message": format!("El Project Manager no puede ejecutar herramientas directas ({tool_name}). Delega el trabajo técnico a un agente ejecutor usando mcp__filigranas__delegar.")
+                                "message": format!("El Orquestador no puede ejecutar herramientas directas ({tool_name}). Delega el trabajo técnico a un agente ejecutor usando mcp__filigranas__delegar.")
                             } } }));
                         continue;
                     }
@@ -747,7 +747,7 @@ pub async fn session_create_subsession(
     .map_err(err)?
 }
 
-/// Crea una subsesión delegada por el Project Manager (Codex o Claude) sin exigir
+/// Crea una subsesión delegada por el Orquestador (Codex o Claude) sin exigir
 /// una sesión de trabajo previa. Si `parent_id` es `Some`, hereda worktree/rama/permisos
 /// de la sesión padre; si es `None` (Codex PM), hereda los permisos del proyecto.
 pub fn create_pm_subsession(
@@ -1164,7 +1164,7 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
         let manager = crate::chat::is_pm(&tx, id).map_err(err)?;
         let task = if project_pm {
             if crate::chat::pm_id(&tx, &session.project).map_err(err)? != Some(id) {
-                return Err("el Project manager ha cambiado de proveedor".into());
+                return Err("el Orquestador ha cambiado de proveedor".into());
             }
             pm_task
         } else if manager {
@@ -1376,7 +1376,7 @@ pub async fn session_close(app: AppHandle, id: i64) -> CmdResult<()> {
         let _gate = state.chat_gate.lock().map_err(err)?;
         let session = open_session(&state, id)?;
         if crate::chat::is_project_pm(&*state.db.lock().map_err(err)?, id).map_err(err)? {
-            return Err("cierra el Project manager desde su pestaña".into());
+            return Err("cierra el Orquestador desde su pestaña".into());
         }
         if session.engine == "codex" && runs::session_active(&*state.db.lock().map_err(err)?, id).map_err(err)? {
             crate::codex::interrupt(&app, &session.provider_session)?;
@@ -1410,7 +1410,7 @@ mod tests {
         let prompt = system_prompt("Ana", false);
         // La exposición MCP y su manejador están reservados al PM (can_delegate = is_pm).
         assert!(!prompt.contains("`delegar`") && !prompt.contains("esperar_sesion"), "{prompt}");
-        assert!(prompt.contains("Project manager"));
+        assert!(prompt.contains("Orquestador"));
     }
 
     #[test]

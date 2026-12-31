@@ -135,7 +135,7 @@ pub async fn session_handoff(app: AppHandle, id: i64, engine: String) -> CmdResu
         let state = app.state::<AppState>();
         let gate = state.chat_gate.lock().map_err(err)?;
         if crate::chat::is_pm(&*state.db.lock().map_err(err)?, id).map_err(err)? {
-            return Err("cambia el proveedor desde la pestaña del Project manager".into());
+            return Err("cambia el proveedor desde la pestaña del Orquestador".into());
         }
         let from = open_session(&state, id)?;
         if engine != "claude" && engine != "codex" && !crate::acp::ENGINES.contains(&engine.as_str()) {

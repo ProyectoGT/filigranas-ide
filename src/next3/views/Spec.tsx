@@ -1,37 +1,41 @@
-// Especificación viva del PM (modo real): contrato de ingeniería del proyecto con sus
-// contadores, baseline, requisitos con criterios y decisiones (ADR). Lee el snapshot del núcleo.
+// Especificación viva del proyecto: requisitos con sus criterios y decisiones. Lee el snapshot del núcleo.
 import { For, Show } from 'solid-js';
 import { appState } from '../../app/store';
 import { DECISION_STATUS_LABELS, summarizeEngineeringSnapshot } from '../../engineeringView';
+import { Estado } from '../ui/Estado';
+import { Icon } from '../ui/Icon';
 
-const REQ: Record<string, string> = { draft: 'Borrador', approved: 'Aprobado', deprecated: 'Retirado' };
+const REQ: Record<string, string> = { draft: 'borrador', approved: 'aprobado', deprecated: 'retirado' };
 
-export function SpecView() {
+export function SpecView(p: { empezar?: () => void }) {
   const activeSnap = () => {
     const snap = appState.engineeringSnapshot;
-    if (!snap) return null;
-    if (!appState.activeProject || snap.workspace.project !== appState.activeProject) return null;
+    if (!snap || !appState.activeProject || snap.workspace.project !== appState.activeProject) return null;
     return snap;
   };
   return (
-    <Show when={activeSnap()} fallback={<div class="empty-state center"><p>Sin especificación viva</p><span>Cuando el proyecto tenga contrato de ingeniería, sus requisitos y decisiones aparecerán aquí.</span></div>}>{snap => {
+    <Show when={activeSnap()} fallback={<div class="vacia" data-sin-spec><button class="bt-l" data-n="Te pregunta y escribe los requisitos" onClick={() => p.empezar?.()}><Icon name="edit" size={15} />Empezar especificación</button></div>}>{snap => {
       const sum = () => summarizeEngineeringSnapshot(snap());
       return (
-        <div class="flow-list spec">
-          <div class="fh-counts spec-sum">
-            <span><b>{sum().modeLabel}</b></span>
-            <Show when={sum().showRiskBadge}><span class="warn">◆ <b>{sum().riskLabel}</b></span></Show>
-            <span>{sum().baselineLabel}</span>
-            <span>{sum().countsLine}</span>
+        <div class="spec">
+          <div class="fr">
+            <span class="su" data-n="Requisitos aprobados"><Estado state="done" />{snap().counters.approvedRequirements} de {snap().counters.totalRequirements}</span>
+            <Show when={sum().showRiskBadge}><span class="su" data-riesgo data-n="Riesgo del cambio"><Icon name="bandera" size={14} />Riesgo {sum().riskLabel.toLowerCase()}</span></Show>
+            <span class="esp" /><span class="su t3" data-n={[sum().modeLabel, sum().baselineLabel].join(' · ')}>{snap().activeRevision?.status === 'approved' ? 'Con contrato' : 'Sin contrato aprobado'}</span>
           </div>
-          <For each={snap().requirements} fallback={<p class="quiet">Sin requisitos.</p>}>{r => (
-            <div class="fl-row"><code>{r.reqKey}</code><span class="fl-t">{r.title}</span><span>{r.priority}</span><span class={'st st-' + (r.definitionStatus === 'approved' ? 'done' : 'idle')}>{REQ[r.definitionStatus] ?? r.definitionStatus}</span><span class="mono">{r.criteria.length} {r.criteria.length === 1 ? 'criterio' : 'criterios'}</span></div>
-          )}</For>
-          <Show when={snap().decisions.length}>
-            <For each={snap().decisions}>{d => (
-              <div class="fl-row"><code>{d.decisionKey}</code><span class="fl-t">{d.title}</span><span>ADR</span><span class={'st st-' + (d.status === 'accepted' ? 'done' : d.status === 'proposed' ? 'waiting' : 'idle')}>{DECISION_STATUS_LABELS[d.status] ?? d.status}</span><span class="mono">{d.decidedBy ?? '—'}</span></div>
+          <div class="arb">
+            <h3>Requisitos</h3>
+            <For each={snap().requirements} fallback={<p class="nada-h">Sin requisitos</p>}>{r => (
+              <div class="ar" tabindex="0" data-req={r.reqKey} data-n={[r.reqKey, REQ[r.definitionStatus] ?? r.definitionStatus, 'prioridad ' + r.priority, `${r.criteria.length} ${r.criteria.length === 1 ? 'criterio' : 'criterios'}`].join(' · ')}>
+                <Show when={r.definitionStatus === 'approved'} fallback={<Icon name={r.definitionStatus === 'deprecated' ? 'archive' : 'edit'} size={14} />}><Estado state="done" /></Show><span class="n">{r.title}</span><span class="qa2 num2">{r.criteria.length}</span></div>
             )}</For>
-          </Show>
+            <Show when={snap().decisions.length}><h3>Decisiones</h3>
+              <For each={snap().decisions}>{d => (
+                <div class="ar" tabindex="0" data-adr={d.decisionKey} data-n={[d.decisionKey, (DECISION_STATUS_LABELS[d.status] ?? d.status).toLowerCase(), d.decidedBy].filter(Boolean).join(' · ')}>
+                  <Show when={d.status === 'accepted' || d.status === 'proposed'} fallback={<Icon name="archive" size={14} />}><Estado state={d.status === 'accepted' ? 'done' : 'waiting'} /></Show><span class="n">{d.title}</span></div>
+              )}</For>
+            </Show>
+          </div>
         </div>
       );
     }}</Show>

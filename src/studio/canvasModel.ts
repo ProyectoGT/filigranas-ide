@@ -27,7 +27,7 @@ export function sidebarReference(workspace: Workspace, project: string, sessions
       const row: CanvasRow = { id: `p${index}`, kind: 'folder', label: item.name, indent: 0, active };
       if (!active) return [row];
       const children: CanvasRow[] = [];
-      if (manager) children.push({ id: 'manager', kind: 'session', label: 'Project manager', indent: 1, active: view === 'coach' });
+      if (manager) children.push({ id: 'manager', kind: 'session', label: 'Orquestador', indent: 1, active: view === 'coach' });
       children.push(...sessions.map((session): CanvasRow => ({
         id: `s${session.id}`, kind: 'session', label: session.name, indent: 1, active: session.id === view,
       })));

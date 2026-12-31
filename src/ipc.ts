@@ -36,7 +36,7 @@ export type InboxItem = {
   project: string | null;
   title: string;
   body: string;
-  kind: 'idea' | 'todo' | 'note';
+  kind: 'idea' | 'todo' | 'note' | 'bug' | 'doc';
   priority: 'low' | 'normal' | 'high' | 'urgent' | null;
   status: 'open' | 'done' | 'archived';
   originRef: string | null;
@@ -51,7 +51,7 @@ export type InboxInput = {
   project?: string | null;
   title: string;
   body?: string | null;
-  kind?: 'idea' | 'todo' | 'note' | null;
+  kind?: 'idea' | 'todo' | 'note' | 'bug' | 'doc' | null;
   priority?: 'low' | 'normal' | 'high' | 'urgent' | null;
   status?: 'open' | 'done' | 'archived' | null;
   originRef?: string | null;
@@ -77,6 +77,53 @@ export const inbox = {
     }),
 };
 
+/** Issue de una entrada del registro, o el punto en que quedó su creación. */
+export type RegistroIssue = {
+  estado: 'programada' | 'descartada' | 'enviando' | 'sin_confirmar' | 'fallida' | 'enlazada';
+  repository: string | null;
+  number: number | null;
+  url: string | null;
+  issueState: 'OPEN' | 'CLOSED' | null;
+  error: string | null;
+};
+export type RegistroEntrada = {
+  /** `nota:<id>` o `tarea:<id>`. */
+  id: string;
+  itemId: number | null;
+  taskId: number | null;
+  tipo: 'idea' | 'tarea' | 'bug' | 'doc' | 'nota';
+  title: string;
+  body: string;
+  criteria: string;
+  priority: string;
+  status: 'open' | 'done' | 'archived';
+  phase: string | null;
+  issue: RegistroIssue | null;
+  updatedAt: number;
+};
+export type RegistroAjustes = { issuesAuto: boolean; cierreJunto: boolean; publico: boolean | null; repository: string | null };
+export type RegistroInput = Pick<RegistroEntrada, 'tipo' | 'title' | 'body' | 'criteria' | 'priority' | 'status'> & { id: string | null };
+export type RegistroRevision = { review: Review; repository: string; publico: boolean | null; contenido: IssueCreateInput };
+/** Lista única del proyecto y su enlace con issues. */
+export const registro = {
+  list: (project: string) => invoke<RegistroEntrada[]>('registro_listar', { project }),
+  save: (project: string, input: RegistroInput) => invoke<string>('registro_guardar', { project, input }),
+  /** Devuelve la tarea de Flow, lista para abrirle una sesión. */
+  start: (project: string, id: string) => invoke<number>('registro_empezar', { project, id }),
+  settings: (project: string, visibilidad: boolean) => invoke<RegistroAjustes>('registro_ajustes', { project, visibilidad }),
+  saveSettings: (project: string, issuesAuto: boolean, cierreJunto: boolean) => invoke<void>('registro_ajustes_guardar', { project, issuesAuto, cierreJunto }),
+  reviewIssue: (project: string, id: string) => invoke<RegistroRevision>('registro_issue_revisar', { project, id }),
+  createIssue: (project: string, id: string, contenido: IssueCreateInput, proof: Proof) =>
+    invoke<RegistroEntrada[]>('registro_issue_crear', { project, id, contenido, proof }),
+  cancelIssue: (project: string, id: string) => invoke<void>('registro_issue_cancelar', { project, id }),
+  linkIssue: (project: string, id: string, number: number) => invoke<void>('registro_issue_enlazar', { project, id, number }),
+  unlinkIssue: (project: string, id: string) => invoke<void>('registro_issue_desenlazar', { project, id }),
+  closeIssue: (project: string, id: string) => invoke<void>('registro_issue_cerrar', { project, id }),
+  importIssue: (project: string, number: number) => invoke<string>('registro_issue_traer', { project, number }),
+  remove: (id: number) => inbox.remove(id),
+  refreshIssues: (project: string) => invoke<number>('registro_issues_refrescar', { project }),
+};
+
 export type AutomationRoot = {
   rootId: string;
   project: string;
@@ -98,6 +145,8 @@ export type AutomationRevocation = {
 };
 export type GlobalAutomationStatus = {
   globalPaused: boolean;
+  /** Detener activo: ni turnos nuevos, ni cola, ni automatizaciones. */
+  halted?: boolean;
   revocations: AutomationRevocation[];
   roots: AutomationRoot[];
 };
@@ -119,6 +168,8 @@ export const automation = {
   setGlobalPaused: (paused: boolean) => invoke<boolean>('automation_set_global_paused', { paused }),
   revoke: (scopeKind: 'provider' | 'target', scopeValue: string, reason: string | null = null) =>
     invoke<void>('automation_revoke', { scopeKind, scopeValue, reason }),
+  /** Detener o reanudar todo: sesiones, envíos y automatizaciones. Persiste entre reinicios. */
+  halt: (halted: boolean) => invoke<HaltReport>('work_halt', { halted }),
   cancelIncident: (project: string, incidentKey: string) =>
     invoke<boolean>('automation_cancel_incident', { project, incidentKey }),
   reconcile: (actionId: number, status: AutomationAction['status'], observed: string | null = null) =>
@@ -1925,7 +1976,7 @@ export const brain = {
 export type BrainLinkKind = 'depende' | 'refina' | 'sustituye' | 'contradice' | 'relacionado';
 export type BrainLink = { id: number | null; from: number; to: number; kind: BrainLinkKind; note: string; created?: number };
 export type SkillInfo = { name: string; description: string };
-export type SkillRole = 'pm' | 'researcher' | 'designer' | 'senior' | 'junior' | 'auditor' | 'auditor2' | 'architect' | 'graphic' | 'security' | 'verifier' | 'data';
+export type SkillRole = 'pm' | 'researcher' | 'designer' | 'senior' | 'junior' | 'auditor' | 'auditor2' | 'architect' | 'graphic' | 'security' | 'verifier' | 'data' | 'documenter';
 export type SkillAssignment = { skill: string; role: SkillRole; enabled: boolean; inherited: boolean };
 export type RuleStatus = { agentsFile: boolean; copiedTrafficRule: boolean; linksTrafficReference: boolean };
 export type InstructionSource = { id: string; title: string; category: string; scope: string; source: string; detail: string };
@@ -2617,9 +2668,11 @@ export const contextManifestsList = (project: string, limit?: number) =>
 
 export const setAppIcon = (dark: boolean) => invoke<void>('set_app_icon', { dark });
 
-export const updateStatus = () => invoke<Record<string, unknown>>('update_status');
-export const updateCheck = (selected?: string | null) => invoke<Record<string, unknown>>('update_check', { selected: selected ?? null });
-export const updateDownload = () => invoke<Record<string, unknown>>('update_download');
+/** `version` es null si no hay una más nueva que `current` (o si aún no se ha comprobado). */
+export type UpdateStatus = { current: string; channel: string; version: string | null; notes: string | null; downloaded: boolean };
+export const updateStatus = () => invoke<UpdateStatus>('update_status');
+export const updateCheck = (selected?: string | null) => invoke<UpdateStatus>('update_check', { selected: selected ?? null });
+export const updateDownload = () => invoke<UpdateStatus>('update_download');
 export const updateBlockers = () => invoke<string[]>('update_blockers');
 export const updateInstall = (confirmed: boolean) => invoke<void>('update_install', { confirmed });
 
@@ -2814,6 +2867,13 @@ export type KillSwitchStopResult = {
   id: string;
   report: { stopped: number; uncertain: number } | null;
   error: string | null;
+};
+export type HaltReport = {
+  halted: boolean;
+  automationsPaused: boolean;
+  /** Turnos que estaban en marcha; `error` si el proveedor no confirmó la parada. */
+  runs: { run: number; sessionId: number | null; project: string; error: string | null }[];
+  results: KillSwitchStopResult[];
 };
 export type KillSwitchReport = {
   paused: boolean;

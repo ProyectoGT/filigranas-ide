@@ -7,6 +7,7 @@ import { batch } from 'solid-js';
 import { createStore, produce, reconcile } from 'solid-js/store';
 import {
   api,
+  automation,
   brain,
   contextManifestsList,
   design,
@@ -25,6 +26,7 @@ import {
   sessions,
   tasks,
   updateCheck,
+  type UpdateStatus,
   type BrainEntry,
   type BrainInference,
   type BrainLink,
@@ -35,6 +37,7 @@ import {
   type Entry,
   type GitStatus,
   type Group,
+  type HaltReport,
   type HomeActivityItem,
   type HomeSummary,
   type InboxItem,
@@ -154,6 +157,8 @@ export interface AppState {
   tempo: TempoMode;
   tempoPref: TempoPref;
   soundEnabled: boolean;
+  /** Movimiento reducido elegido en Preferencias; independiente de Calma. */
+  reducedMotion: boolean;
   focusMode: boolean;
   focusKey: FocusShortcut;
   heldToasts: string[];
@@ -161,6 +166,8 @@ export interface AppState {
   consoleDrawer: ConsoleDrawerId;
   pulsoOpen: boolean;
   halt: boolean;
+  /** Orden de Detener o reanudar en curso en el núcleo. */
+  haltBusy: boolean;
   autoComp: boolean;
   composition: CompositionId;
   objectivePolicy: ObjectivePolicy;
@@ -239,7 +246,7 @@ export interface AppState {
   larryPlan: LarryPlan | null;
   /** Propietario y estado de las lecturas del proyecto activo (FE-04): `failed` lista las que no se pudieron leer. */
   contextLoad: { project: string; loading: boolean; failed: string[]; inferencesTruncated?: boolean };
-  updateInfo: Record<string, unknown> | null;
+  updateInfo: UpdateStatus | null;
 
   // Superficies H3 Jev en modo estricto solo-lectura (`observe_only`)
   jevMode: JevSurfaceMode;
@@ -283,6 +290,7 @@ function createInitialState(): AppState {
     tempo: 'organico',
     tempoPref: (storage?.getItem('e3.tempo') as TempoPref) || 'auto',
     soundEnabled: storage?.getItem('e3.sound') === '1',
+    reducedMotion: storage?.getItem('e3.motion') === 'reduced',
     focusMode: persisted?.focusMode ?? false,
     focusKey: (() => {
       try {
@@ -296,6 +304,7 @@ function createInitialState(): AppState {
     consoleDrawer: null,
     pulsoOpen: false,
     halt: false,
+    haltBusy: false,
     autoComp: storage?.getItem('e3.auto') !== '0',
     composition: 'conversacion',
     objectivePolicy: { autonomia: 1, rigor: 1, capacidad: 2, presupuesto: 1 },
@@ -429,6 +438,11 @@ function persistPreferences(): void {
   }
 }
 
+/** Refleja «Movimiento reducido» en el documento, al arrancar y al cambiarlo. */
+export function applyMotionToDocument(): void {
+  if (typeof document !== 'undefined') document.documentElement.classList.toggle('calm', appState.reducedMotion);
+}
+
 export function applyThemeToDocument(): void {
   if (typeof document === 'undefined') return;
   const html = document.documentElement;
@@ -511,6 +525,12 @@ export const appActions = {
     setAppState('calma', calma);
     applyThemeToDocument();
     persistPreferences();
+  },
+
+  setReducedMotion(on: boolean) {
+    setAppState('reducedMotion', on);
+    safeStorage()?.setItem('e3.motion', on ? 'reduced' : 'full');
+    applyMotionToDocument();
   },
 
   setTempo(tempo: TempoMode) {
@@ -833,7 +853,7 @@ export const appActions = {
     setAppState('streamingBySession', sid, false);
     applyThemeToDocument();
     const queued = appState.queuedBySession[sid];
-    if (dispatchQueue && wasStreaming && queued && queued.length > 0) {
+    if (dispatchQueue && !appState.halt && wasStreaming && queued && queued.length > 0) {
       const [next, ...rest] = queued;
       setAppState('queuedBySession', sid, rest);
       const num = Number(sid);
@@ -1004,6 +1024,7 @@ export const appActions = {
    *  (git, Docker, sondeos); la vista ya pintada se actualiza al llegar (#302). */
   async loadWorkspaceDetails({ paths, active }: { paths: string[]; active: string | null }) {
     await Promise.allSettled([
+      this.loadHalt(),
       this.loadHome(paths, active),
       this.loadProvidersAndJev(),
       active ? this.selectProject(active) : Promise.resolve(),
@@ -1112,8 +1133,11 @@ export const appActions = {
   },
 
   async proposeLarryCommits() {
-    if (!appState.activeProject) return;
-    const res = await safeIpc(() => larry.propose(appState.activeProject!, null));
+    const project = appState.activeProject;
+    if (!project) return;
+    const res = await safeIpc(() => larry.propose(project, null));
+    // Una propuesta de otro proyecto no se muestra ni se puede aplicar aquí.
+    if (project !== appState.activeProject) return;
     if (res.ok) {
       setAppState('larryPlan', res.data);
       this.pushToast(`Larry propuso ${res.data.commits.length} commit(s)`, 'ok');
@@ -1122,13 +1146,30 @@ export const appActions = {
     }
   },
 
+  /** Corrige un mensaje de la propuesta: se aplica lo que se ve. */
+  editLarryMessage(index: number, message: string) {
+    if (appState.larryPlan?.commits[index]) setAppState('larryPlan', 'commits', index, 'message', message);
+  },
+
+  discardLarryPlan() {
+    setAppState('larryPlan', null);
+  },
+
   async applyLarryCommits() {
-    if (!appState.activeProject || !appState.larryPlan) return;
-    const res = await safeIpc(() => larry.commit(appState.activeProject!, null, appState.larryPlan!.commits, false));
+    const project = appState.activeProject;
+    const plan = appState.larryPlan;
+    if (!project || !plan) return;
+    const commits = plan.commits.map((c) => ({ message: c.message.trim(), files: [...c.files] }));
+    const res = await safeIpc(() => larry.commit(project, null, commits, false));
     if (res.ok) {
-      setAppState('larryPlan', null);
-      await this.selectProject(appState.activeProject);
-      this.pushToast(`Larry creó ${res.data.created.length} commit(s)`, 'ok');
+      const { created, stopped } = res.data;
+      // Aunque se pare a medias, los commits creados ya existen: la propuesta deja de valer.
+      if (project === appState.activeProject) {
+        setAppState('larryPlan', null);
+        await this.selectProject(project);
+      }
+      if (stopped) this.pushToast(`Larry creó ${created.length} de ${commits.length} commit(s) y se detuvo: ${stopped}`, 'error');
+      else this.pushToast(`Larry creó ${created.length} commit(s)`, 'ok');
     } else {
       this.pushToast(res.error.message, 'error');
     }
@@ -1174,14 +1215,16 @@ export const appActions = {
     }
   },
 
-  async checkUpdates() {
+  noteUpdate(info: UpdateStatus | null) {
+    setAppState('updateInfo', info);
+  },
+
+  /** Busca una versión nueva; devuelve el error para mostrarlo donde se pidió. */
+  async checkUpdates(): Promise<string | null> {
     const res = await safeIpc(() => updateCheck(null));
-    if (res.ok) {
-      setAppState('updateInfo', res.data);
-      this.pushToast('Comprobación de actualizaciones completada', 'info');
-    } else {
-      this.pushToast(res.error.message, 'error');
-    }
+    if (!res.ok) return res.error.message;
+    this.noteUpdate(res.data);
+    return null;
   },
 
   async loadProvidersAndJev() {
@@ -1220,6 +1263,7 @@ export const appActions = {
         setAppState('dockerContainers', []);
         setAppState('jevDecisions', []);
         setAppState('studioScreens', []);
+        setAppState('larryPlan', null);
       }
       setAppState('contextLoad', { project: projectPath, loading: true, failed: changed ? [] : appState.contextLoad.failed, inferencesTruncated: changed ? false : appState.contextLoad.inferencesTruncated });
     });
@@ -1299,7 +1343,6 @@ export const appActions = {
       if (studioRes.ok) setAppState('studioScreens', studioRes.data);
       if (engRes.ok) setAppState('engineeringSnapshot', engRes.data);
       if (inboxRes.ok) setAppState('inboxItems', inboxRes.data);
-      setAppState('larryPlan', null);
     });
   },
 
@@ -1341,10 +1384,10 @@ export const appActions = {
     this.setTurns(sid, historyTurns(res.data ?? [], sid));
   },
 
-  async createSession(engine = 'claude') {
+  async createSession(engine = 'claude', task: number | null = null) {
     const project = appState.activeProject;
     if (!project) return null;
-    const res = await safeIpc(() => sessions.create(project, engine, null, null));
+    const res = await safeIpc(() => sessions.create(project, engine, task, null));
     if (!res.ok) {
       this.pushToast(`No se pudo crear sesión: ${res.error.message}`, 'error');
       return null;
@@ -1525,21 +1568,50 @@ export const appActions = {
     setAppState('pulsoOpen', open);
   },
 
-  toggleHalt() {
-    const next = !appState.halt;
-    setAppState('halt', next);
-    if (next) {
+  /** Estado de Detener leído del núcleo. Una orden en curso manda sobre una lectura anterior. */
+  noteHalted(halted: boolean) {
+    if (appState.haltBusy || appState.halt === halted) return;
+    setAppState('halt', halted);
+    applyThemeToDocument();
+  },
+
+  async loadHalt() {
+    const res = await safeIpc(() => automation.status(null));
+    if (res.ok) this.noteHalted(res.data.halted === true);
+  },
+
+  /** Detener: el núcleo para las sesiones, pausa las automatizaciones y rechaza envíos hasta reanudar. */
+  async setHalt(next: boolean): Promise<{ ok: true; data: HaltReport } | { ok: false; error: string }> {
+    if (appState.haltBusy) return { ok: false, error: 'Detener ya está en curso' };
+    // Al detener, la interfaz deja de enviar ya; al reanudar, espera a que el núcleo lo confirme.
+    batch(() => { setAppState('haltBusy', true); if (next) setAppState('halt', true); });
+    applyThemeToDocument();
+    const res = await safeIpc(() => automation.halt(next));
+    setAppState('haltBusy', false);
+    if (!res.ok) {
+      await this.loadHalt();
+      this.pushToast(`${next ? 'No se pudo confirmar la parada' : 'No se pudo reanudar'}: ${res.error.message}`, 'error');
+      return { ok: false, error: res.error.message };
+    }
+    const report = res.data;
+    setAppState('halt', report.halted);
+    if (report.halted) {
+      const pending = new Set(report.runs.filter((r) => r.error).map((r) => String(r.sessionId)));
       for (const sid of Object.keys(appState.streamingBySession)) {
-        if (appState.streamingBySession[sid]) {
-          void safeIpc(() => sessions.pause(Number(sid)));
-          setAppState('streamingBySession', sid, false);
-        }
+        if (appState.streamingBySession[sid] && !pending.has(sid)) this.finishStream(sid, false);
       }
-      this.pushToast('Nuevos efectos detenidos · lo que corría termina su paso', 'warn');
+      const failed = report.runs.filter((r) => r.error).length + report.results.filter((r) => r.error).length;
+      this.pushToast(failed ? `Envíos bloqueados, pero ${failed} ${failed === 1 ? 'proceso no ha confirmado' : 'procesos no han confirmado'} la parada` : 'Todo detenido hasta que reanudes', 'warn');
     } else {
-      this.pushToast('Efectos reanudados', 'ok');
+      this.pushToast(report.automationsPaused ? 'Envíos reanudados. Las automatizaciones siguen en pausa: revísalas en Control' : 'Trabajo reanudado', report.automationsPaused ? 'warn' : 'ok');
     }
     applyThemeToDocument();
+    void this.refreshSessions();
+    return { ok: true, data: report };
+  },
+
+  toggleHalt() {
+    return this.setHalt(!appState.halt);
   },
 
   toggleAutoComp() {
