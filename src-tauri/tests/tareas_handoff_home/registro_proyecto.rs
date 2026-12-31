@@ -148,7 +148,7 @@ fn issue_review_rejects_ideas_and_personal_notes() {
     for kind in ["idea", "note"] {
         let item = nota(&conn, P, "Privada", kind);
         let d = destino(&conn, P, &id(&item)).unwrap();
-        let error = borrador(&conn, P, SLUG, d).err().expect("la revisión debe rechazar este tipo");
+        let error = borrador(&conn, P, SLUG, d).expect_err("la revisión debe rechazar este tipo");
         assert!(error.contains("pueden publicarse"));
         assert!(fila(&conn, d).unwrap().is_none());
     }
