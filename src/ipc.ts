@@ -6,6 +6,14 @@ import { invoke, type Channel } from '@tauri-apps/api/core';
 export type Group = { id: number; name: string };
 export type Project = { projectId: string; name: string; path: string; folder?: string | null; groupId: number | null; archived: boolean };
 export type Workspace = { hostId: string; root: string | null; groups: Group[]; projects: Project[] };
+export type OpenedProject = Workspace & { path: string };
+export type GithubRepo = { owner: string; name: string; private: boolean; pushedAt: string | null };
+export type ProjectRemote = { path: string; owner: string; name: string };
+export type BrowseFolder = { name: string; path: string; repo: boolean };
+export type ProjectCandidate = { name: string; path: string; branch: string | null; usedAt: number | null };
+export type CloneProgress = { phase: 'connecting' | 'receiving' | 'preparing'; percent: number };
+export type AgentConnectPhase = 'checking' | 'installing' | 'browser' | 'terminal' | 'done' | 'cancelled' | 'error';
+export type AgentConnectStep = { id: string; phase: AgentConnectPhase; message: string | null };
 export type WorkspaceContext = { kind: 'general' } | { kind: 'work'; workId: string };
 export type WorkspaceContextIdentity = { status: 'available'; hostId: string; projectId: string; context: WorkspaceContext; projectPath: string } | { status: 'unavailable'; reason: string };
 export const workspaceContextIdentity = (expectedHostId: string, projectId: string, context: WorkspaceContext) =>
@@ -877,7 +885,8 @@ export const api = {
   homeActivity: (paths: string[], limit = 18) => invoke<HomeActivityItem[]>('home_activity', { paths, limit }),
   defaultRoot: () => invoke<string>('default_root'),
   setRoot: (path: string) => invoke<Workspace>('set_root', { path }),
-  createProject: (name: string) => invoke<Workspace>('create_project', { name }),
+  workspaceAdopt: (root: string, selected: string[]) => invoke<Workspace>('workspace_adopt', { root, selected }),
+  createProject: (name: string) => invoke<OpenedProject>('create_project', { name }),
   createGroup: (name: string) => invoke<Workspace>('create_group', { name }),
   renameGroup: (id: number, name: string) => invoke<Workspace>('rename_group', { id, name }),
   deleteGroup: (id: number) => invoke<Workspace>('delete_group', { id }),
@@ -2663,7 +2672,31 @@ export const updateDownload = () => invoke<UpdateStatus>('update_download');
 export const updateBlockers = () => invoke<string[]>('update_blockers');
 export const updateInstall = (confirmed: boolean) => invoke<void>('update_install', { confirmed });
 
-export const projectClone = (address: string) => invoke<Workspace>('project_clone', { address });
+export const projectClone = (address: string) => invoke<OpenedProject>('project_clone', { address });
+export const projectCloneCancel = () => invoke<void>('project_clone_cancel');
+export const projectOpenFolder = (path: string) => invoke<OpenedProject>('project_open_folder', { path });
+export const githubRepos = () => invoke<GithubRepo[]>('github_repos');
+export const projectRemotes = () => invoke<ProjectRemote[]>('project_remotes');
+export const browseFolders = (path: string) => invoke<BrowseFolder[]>('browse_folders', { path });
+export const projectsIn = (path: string) => invoke<ProjectCandidate[]>('projects_in', { path });
+
+/** Barra «Proyecto» y bienvenida (#405): repositorios de GitHub, clonado y carpetas. */
+export const proyectos = {
+  githubRepos,
+  projectRemotes,
+  browseFolders,
+  projectsIn,
+  openFolder: projectOpenFolder,
+  clone: projectClone,
+  cloneCancel: projectCloneCancel,
+};
+
+/** Instalar y conectar agentes (y GitHub CLI) desde la aplicación (#405). */
+export const agentConnect = {
+  start: (id: string) => invoke<AgentConnectStep>('agent_connect', { id }),
+  status: () => invoke<AgentConnectStep[]>('agent_connect_status'),
+  cancel: (id: string) => invoke<void>('agent_connect_cancel', { id }),
+};
 
 export const quotaWaitSchedule = (
   project: string,
