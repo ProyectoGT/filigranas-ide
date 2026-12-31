@@ -487,6 +487,7 @@ export class RealBackend implements FiligranasBackend {
     // Las del lienzo son siempre «relacionado»; otra relación del mismo par no es suya.
     const propias = (k: string) => de(k).flatMap(l => (l.kind === 'relacionado' && l.id !== null ? [l.id] : []));
     const huerfanas = new Set<string>();
+    const esRecuerdo = (id: number) => !!cv.omitted?.includes(String(id)) || cv.cards.some(c => c.noteId === String(id));
     for (const k of crear) {
       if (de(k).length) { relaciones.set(k, propias(k)); continue; }
       const [from, to] = k.split('>').map(Number), l: BrainLink = { id: null, from, to, kind: 'relacionado', note: '' };
@@ -499,8 +500,10 @@ export class RealBackend implements FiligranasBackend {
         if ((!cardsById.has('c' + from) || !cardsById.has('c' + to)) && msg.includes(RECUERDOS_NO_DISPONIBLES)) {
           relaciones.delete(k);
           huerfanas.add(k);
+          // Entre dos recuerdos la dibujó el usuario: se avisa, sin dejarla pendiente porque reintentar no serviría.
+          if (esRecuerdo(from) && esRecuerdo(to)) appActions.pushToast('No se pudo guardar la relación: uno de los dos recuerdos ya no está disponible en este proyecto.', 'error');
         } else {
-          fallo(msg);
+          fallo(`No se pudo guardar la relación entre dos recuerdos. Se reintentará con el próximo cambio del lienzo. Motivo: ${msg}`);
         }
       }
     }
