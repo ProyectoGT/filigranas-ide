@@ -492,6 +492,7 @@ pub fn run() {
             browser::qa_runtime::browser_qa_capabilities,
             qa_policy::qa_session_open,
             qa_policy::qa_mutation_grant,
+            qa_policy::qa_grant_revoke,
             qa_policy::qa_public_origin_grant,
             qa_policy::qa_session_control,
             qa_policy::qa_authorize_action,

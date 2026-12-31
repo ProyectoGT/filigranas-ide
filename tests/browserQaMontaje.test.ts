@@ -25,6 +25,8 @@ const ipcState = {
   stopCalls: [] as string[],
   finishCalls: [] as string[],
   grantCalls: [] as any[],
+  publicCalls: [] as any[],
+  revokeCalls: [] as any[],
   commandCalls: [] as any[],
   deferStart: false,
   startDeferred: null as Deferred<any> | null,
@@ -46,6 +48,10 @@ let cbId = 0;
     switch (cmd) {
       case 'qa_session_open': {
         ipcState.openCalls.push(args);
+        const previous = [...ipcState.sessions.values()].find(s =>
+          s.project === args.project && s.workspaceId === args.workspaceId && s.pageKey === args.pageKey &&
+          s.allowlist[0] === args.allowlist[0]);
+        if (previous) return { ...previous };
         const id = ++ipcState.nextSessionId;
         const s = {
           id,
@@ -79,7 +85,7 @@ let cbId = 0;
             : args.action === 'pause' ? 'paused'
               : args.action === 'take_control' ? 'user_control'
                 : 'running';
-        const next = { ...prev, status, leaseHolder: args.action === 'take_control' ? 'user' : args.action === 'stop' ? 'none' : 'agent' };
+        const next = { ...prev, status, leaseGeneration: prev.leaseGeneration + 1, leaseHolder: args.action === 'take_control' ? 'user' : args.action === 'stop' ? 'none' : 'agent' };
         ipcState.sessions.set(args.id, next);
         return { ...next };
       }
@@ -102,19 +108,27 @@ let cbId = 0;
         ipcState.finishCalls.push(args.runId);
         return { status: 'evidencia registrada', runId: args.runId };
       }
+      case 'qa_public_origin_grant':
+        ipcState.publicCalls.push(args);
+        return Math.floor(Date.now() / 1000) + 300;
+      case 'qa_grant_revoke':
+        ipcState.revokeCalls.push(args);
+        return true;
+      case 'automation_status':
+        return { globalPaused: false, halted: false, roots: [], revocations: [] };
       case 'qa_mutation_grant': {
         ipcState.grantCalls.push(args);
         const grant = {
           token: 'qamut-tok-' + ipcState.grantCalls.length,
           sessionId: args.sessionId,
-          leaseGeneration: 1,
+          leaseGeneration: ipcState.sessions.get(args.sessionId)?.leaseGeneration,
           origin: args.targetUrl,
           actorId: args.actorId,
           actionKind: args.actionKind,
           targetSelector: args.targetSelector,
           paramsHash: 'hash-' + ipcState.grantCalls.length,
           actionSummary: args.actionSummary,
-          expiresAt: Date.now() + 60_000,
+          expiresAt: Math.floor(Date.now() / 1000) + 120,
         };
         if (ipcState.deferGrant) {
           ipcState.deferGrant = false;
@@ -557,6 +571,46 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     assertOk(ipcState.stopCalls.includes('run-orphan-aba'), 'open() huérfano A->B->A detiene run-orphan-aba');
     assertOk(qaRef.run() === null, 'open() huérfano A->B->A no instala run obsoleto');
     reportPhase('case6_open_race_ok');
+
+    // === 7. El permiso de Control llega al Browser QA y se usa una sola vez ===
+    const { controlActions, liveQaGrants } = await import('/src/app/control/controlStore.ts');
+    const { qaMutationCommand } = await import('/src/app/control/controlLogic.ts');
+    await qaRef.open();
+    const local = qaRef.session();
+    assertOk(local?.project === PROJECT_A && qaRef.run(), 'sesión local disponible');
+    controlActions.open('qa', PROJECT_A);
+    const order = qaMutationCommand('fill', '#control-field', 'texto exacto')!;
+    assertOk(await controlActions.grantQaMutation(order, 'comprobar formulario'), 'Control emite el permiso');
+    const controlGrant = ipcState.grantCalls.at(-1);
+    const grantCount = ipcState.grantCalls.length;
+    const token = liveQaGrants(Date.now())[0]?.mutation?.token;
+    assertOk(controlGrant.sessionId === local.id, 'usa la sesión publicada, sin número manual');
+    assertOk(controlGrant.actorId === 'user:filigranas' && controlGrant.paramsJson === JSON.stringify(order), 'actor y orden exactos');
+    assertOk(await qaRef.exec({ ...order, value: 'otro valor' } as any) === false, 'el permiso no vale para otro valor');
+    assertOk(await qaRef.exec(order), 'la orden exacta usa el permiso');
+    assertOk(ipcState.commandCalls.at(-1).approvalToken === token && ipcState.grantCalls.length === grantCount, 'usa el token de Control sin emitir otro');
+    assertOk(await qaRef.exec(order) === false, 'el permiso consumido no se reutiliza');
+
+    await controlActions.grantQaMutation(order, 'retirar antes de ejecutar');
+    await controlActions.grantQaMutation({ kind: 'click', selector: '#another' }, 'conservar el otro permiso');
+    const remove = liveQaGrants(Date.now()).find(grant => grant.mutation?.actionKind === 'fill')!;
+    await controlActions.revokeQaGrant(remove);
+    assertOk(liveQaGrants(Date.now()).length === 1, 'se conserva el otro permiso vivo');
+    assertOk(ipcState.revokeCalls.at(-1).token === remove.mutation?.token, 'retirada individual ligada al token');
+    assertOk(await qaRef.exec(order) === false, 'el permiso retirado no llega al runtime');
+
+    // === 8. El contexto HTTPS se publica antes de arrancar Chromium y solo abre ese origen ===
+    await qaRef.control('stop');
+    setTargetUrl('https://example.com:443/demo');
+    const starts = ipcState.startCalls.length;
+    await qaRef.open();
+    const publicSession = qaRef.session();
+    assertOk(ipcState.startCalls.length === starts && publicSession?.allowlist[0] === 'https://example.com', 'espera autorización del origen HTTPS');
+    assertOk(await controlActions.grantQaPublicOrigin(), 'Control autoriza el origen de la sesión');
+    assertOk(ipcState.publicCalls.at(-1).sessionId === publicSession.id, 'autorización ligada al lease publicado');
+    await qaRef.open();
+    assertOk(ipcState.startCalls.length === starts + 1 && qaRef.run()?.url === 'https://example.com/demo', 'arranca con autorización vigente');
+    reportPhase('case8_control_qa_ok');
 
     await sendReport('PASS');
   } catch (err: any) {

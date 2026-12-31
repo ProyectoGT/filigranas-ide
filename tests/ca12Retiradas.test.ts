@@ -196,8 +196,11 @@ test('RF-10 / CA-12: pantalla Observar retirada sin consumidores y paridad real 
   assert.match(tools, /controlActions\.togglePause/, 'Ajustes > Jev debe conservar pausa global de automatizaciones');
 
   const pulso = read('src/next3/views/Pulso.tsx');
-  assert.match(pulso, /appActions\.toggleHalt/, 'Pulso.tsx debe exponer Detener todo real');
-  assert.match(pulso, /controlActions\.togglePause/, 'Pulso.tsx debe exponer pausa global real');
+  assert.match(pulso, /controlActions\.toggle\(appState\.activeProject\)/, 'Pulso abre Control');
+  assert.doesNotMatch(pulso, /appActions\.toggleHalt|controlActions\.togglePause/, 'la columna ofrece una sola entrada');
+  const control = read('src/app/control/ControlSurface.tsx');
+  assert.match(control, /controlActions\.stopEverything/, 'Control ofrece Detener todo');
+  assert.match(control, /controlActions\.setAutomationsEnabled/, 'Control ofrece pausa global de automatizaciones');
 
   const srcFiles = walk(join(ROOT, 'src'));
   const consumidores = srcFiles
