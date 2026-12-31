@@ -1,6 +1,6 @@
 # Relevo: papeles y opciones de reparto
 
-Issues #402 y #404. PR #412 sigue abierta desde `feat/402-papeles`. Este worktree integró `origin/main` (#411) localmente; las correcciones de revisión aún no se publican.
+Issues #402 y #404. PR #412 sigue abierta desde `feat/402-papeles`. La rama integra `origin/main` y la PR #411.
 
 ## Hecho
 
@@ -26,7 +26,7 @@ Ahora `delegar` admite `opciones`, de dos a cuatro. Cada una indica agentes y pa
 
 ## Falta
 
-- Review independiente del nuevo HEAD antes de actualizar la PR.
+- Revisión independiente del nuevo commit antes de integrar la PR.
 - Aprobación de los textos de `politica.md` y `roles/documenter.md`; no se modificaron. Si difieren del documento único de reglas, manda ese documento.
 - Probar la app nativa, una delegación real con `opciones` y una consulta real a TypeSafe; no se ejecutaron por el alcance de esta revisión.
 - Rehacer la rama de prueba conjunta `test/400-401-402-registro-conjunta`: no incluye las correcciones actuales de #404.
@@ -38,9 +38,8 @@ Ahora `delegar` admite `opciones`, de dos a cuatro. Cada una indica agentes y pa
 
 ## Validación local de la revisión #412 (31 de diciembre de 2026)
 
-- `origin/main` (#411, `0d94238c`) integrado con merge local `a7e6d1ef`; se conserva el formulario de hilo de #411 y el cambio no se ha publicado.
+- `origin/main` (#411, `0d94238c`) integrado con merge local `a7e6d1ef`; se conserva el formulario de hilo de #411.
 - Las opciones reutilizan el suelo de `routing.rs`, exigen rutas relativas normalizadas para paralelo y comparan solapamientos con la lógica conservadora de `work.rs` (incluye mayúsculas/minúsculas). Un modelo solo se ofrece a Jev si se confirma en el catálogo.
 - El consentimiento explica el indicador paralelo y la categoría de cantidad de archivos; no se envían rutas ni contenidos. `D-EQUIPO` registra `actuar`, `sombra` u `observar` según la fuente. No cambian claves persistidas ni medidas del semáforo macOS.
-- Verificado: instalación congelada; `tsc`; `pnpm build`; `pnpm test --test-concurrency=2` (695 correctas, 0 fallidas, 8 omitidas); `cargo test --manifest-path src-tauri/Cargo.toml --lib --locked --quiet` (1089 correctas, 0 fallidas, 35 ignoradas); `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings` sin avisos. Cargo usa `/Users/bilalwriach/repositorios/filigranas-ide-worktrees/.shared-cargo-target`.
-- Sin app nativa, proveedor real, consulta de TypeSafe, push ni revisión externa del nuevo HEAD.
-- Firma y hooks locales: no hay `commit.gpgsign`, clave ni `gpg`; el directorio de hooks contiene solo muestras. Se usó `git commit` normal como se indicó; `a7e6d1ef` y `72510c32` son commits sin firma. No se cambió la configuración.
+- Verificado: instalación congelada; `tsc`; `pnpm build`; `pnpm test --test-concurrency=2` (695 correctas, 0 fallidas, 8 omitidas); `cargo test --manifest-path src-tauri/Cargo.toml --lib --locked --quiet` (1089 correctas, 0 fallidas, 35 ignoradas); `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings` sin avisos.
+- Sin app nativa, proveedor real, consulta de TypeSafe ni revisión independiente del nuevo commit.
