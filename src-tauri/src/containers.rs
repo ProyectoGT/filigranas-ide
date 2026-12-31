@@ -798,8 +798,20 @@ mod tests {
     #[test]
     fn exec_rejects_empty_and_oversized_commands() {
         assert!(valid_command("  ").is_err());
+        assert!(valid_command("ls\0id").is_err());
         assert!(valid_command(&"a".repeat(MAX_EXEC_BYTES + 1)).is_err());
+        assert_eq!(valid_command(&"a".repeat(MAX_EXEC_BYTES)).unwrap().len(), MAX_EXEC_BYTES);
         assert_eq!(valid_command(" ls -la; id ").unwrap(), "ls -la; id");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exec_truncates_oversized_output_and_keeps_exit_code() {
+        let big = format!("{}\nfin\n", "x".repeat(MAX_LOG_BYTES + 4096));
+        let res = exec_result(&output(3, &big, "")).unwrap();
+        assert_eq!(res.code, Some(3));
+        assert!(res.output.starts_with("… (salida recortada"));
+        assert!(res.output.ends_with("fin\n"));
     }
 
     #[test]
