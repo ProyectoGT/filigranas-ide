@@ -1051,9 +1051,9 @@ async function main() {
       process.stderr.write('  · medir Workspace\n');
       run.app.workspace = await appMeasureWorkspace();
       await click(app, '.top button[aria-label="Contexto e hilos"]', 'Hilos', 'app');
-      await waitApp(`!!document.querySelector('.ws .hcol')`, 'contexto e hilos');
-      run.app.hilos = await evApp(`(() => { ${HELP} const col = __q('.ws .hcol'); return { rect: __r(col), visible: __vis(col), title: __txt(__q('.hcol h2')), rows: __qa('.hcol [data-open]').length }; })()`);
-      await click(app, '.ws .hcol [data-h="close"]', 'cerrar Hilos', 'app');
+      await waitApp(`!!document.querySelector('.ws .cx')`, 'contexto e hilos');
+      run.app.hilos = await evApp(`(() => { ${HELP} const col = __q('.ws .cx'); return { rect: __r(col), visible: __vis(col), title: __txt(__q('.cx-h b')), rows: __qa('.cx [data-open]').length }; })()`);
+      await click(app, '.ws .cx [data-h="close"]', 'cerrar Hilos', 'app');
       await sleep(250);
 
       const splitProbe = `(() => { ${HELP} return { panes: __qa('.cs-pane').map(el => ({ rect: __r(el), session: el.dataset.session })), separators: __qa('.cs-gutter').map(el => ({ rect: __r(el), value: el.getAttribute('aria-valuenow') })), empty: __qa('.cs-empty').length }; })()`;

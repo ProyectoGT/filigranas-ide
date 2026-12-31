@@ -28,6 +28,8 @@ export interface SplitSessionIntent {
   projectId: string;
   sessionId: string;
   direction?: SplitDirection;
+  /** Divide siempre, aunque la sesión ya se vea en otro panel. */
+  otraVista?: boolean;
   nonce: number;
 }
 
@@ -50,9 +52,10 @@ export function requestSplitSession(
   projectId: string,
   sessionId: string,
   direction?: SplitDirection,
+  otraVista?: boolean,
 ): SplitSessionIntent | null {
   if (!projectId || !sessionId) return null;
-  const next: SplitSessionIntent = { projectId, sessionId, direction, nonce: ++splitIntentSeq };
+  const next: SplitSessionIntent = { projectId, sessionId, direction, nonce: ++splitIntentSeq, ...(otraVista ? { otraVista } : {}) };
   setSplitSessionIntent(next);
   return next;
 }
