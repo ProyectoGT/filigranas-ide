@@ -222,21 +222,23 @@ const sync = (project: string, core = 'ok') => ({ project, core, docker: 'ok', p
 const wait = () => new Promise(r => setTimeout(r, 30));
 
 function snapshot(root: HTMLElement) {
-  const ctx = root.querySelector('aside.ctx') as HTMLElement;
+  const ctx = root.querySelector('aside.cx') as HTMLElement;
+  // Lo terminado va plegado en «n de m»; se despliega para comprobarlo.
+  const plegado = ctx.querySelector('button.cx-f[aria-expanded="false"]:not(:disabled)') as HTMLButtonElement | null;
+  plegado?.click();
   const h3s = [...ctx.querySelectorAll('h3')].map(e => e.textContent!.trim());
-  const checks = [...ctx.querySelectorAll('.checks li')].map(e => ({ text: e.textContent!.trim(), done: e.classList.contains('done') }));
-  const verdicts = [...ctx.querySelectorAll('.verdict')].map(e => ({ text: e.textContent!.trim(), ok: e.classList.contains('ok') }));
-  const team = [...ctx.querySelectorAll('.team li')].map(e => e.textContent!.trim());
-  return { text: ctx.innerText.trim(), h3s, checks, verdicts, team };
+  const checks = [...ctx.querySelectorAll('[data-tarea]')].map(e => ({ text: e.textContent!.trim(), detalle: e.getAttribute('data-n'), done: !!e.querySelector('.est-ok') }));
+  const verdicts = [...ctx.querySelectorAll('[data-jev]')].map(e => ({ text: e.textContent!.trim() + ' · ' + e.getAttribute('data-n'), ok: !!e.querySelector('.est-ok') }));
+  return { text: ctx.innerText.trim(), h3s, checks, verdicts };
 }
 
 (async () => {
   try {
     phase('imports_start');
-    const [{ render }, { createApp }, { Context }] = await Promise.all([
+    const [{ render }, { createApp }, { Contexto }] = await Promise.all([
       import('solid-js/web'),
       import('/src/next3/store.ts'),
-      import('/src/next3/views/Workspace.tsx'),
+      import('/src/next3/views/Contexto.tsx'),
     ]);
     phase('imports_done');
 
@@ -269,7 +271,7 @@ function snapshot(root: HTMLElement) {
     const app = createApp(fakeBackend);
     await app.boot();
     phase('boot_done');
-    const dispose = render(() => <Context app={app} />, root);
+    const dispose = render(() => <Contexto app={app} formulario={false} setFormulario={() => {}} cerrar={() => {}} />, root);
     await wait();
     report.vacio = snapshot(root);
 
@@ -378,7 +380,7 @@ function snapshot(root: HTMLElement) {
     };
     const demoApp = createApp(demoBackend);
     await demoApp.boot();
-    const disposeDemo = render(() => <Context app={demoApp} />, root);
+    const disposeDemo = render(() => <Contexto app={demoApp} formulario={false} setFormulario={() => {}} cerrar={() => {}} />, root);
     await wait();
     report.demo_dev = snapshot(root);
     disposeDemo();
@@ -411,16 +413,15 @@ function snapshot(root: HTMLElement) {
     }
     assert.equal(r.error, undefined, `Error en arnés: ${r.error}\n${formatMountDiagnostics(result)}`);
 
-    // 1. Vacío: sin datos explícito, sin mocks ni clase .ok
+    // 1. Vacío: ni plan ni revisión; no se rellena con datos de ejemplo
     assert.equal(r.vacio.checks.length, 0);
-    assert.match(r.vacio.text, /Sin tareas vinculadas/);
-    assert.match(r.vacio.text, /Sin decisión registrada/);
+    assert.deepEqual(r.vacio.h3s, ['Hilos']);
     assert.doesNotMatch(r.vacio.text, /APTO|permission_grants|Definir esquema/);
     assert.equal(r.vacio.verdicts.some((v: any) => v.ok), false);
 
     // 2. Proyecto A: tarea vinculada con criterio, otra sesión excluida, D-ROUTE (ok=true) neutral sin .ok ni certificación
     assert.deepEqual(r.proyectoA_registrada.checks, [
-      { text: 'Blindar contexto · TerminadaCriterios: Sin datos inventados', done: true },
+      { text: 'Blindar contexto', detalle: 'Terminada · Criterios: Sin datos inventados', done: true },
     ]);
     assert.doesNotMatch(r.proyectoA_registrada.text, /Tarea de otra sesión/);
     assert.ok(r.proyectoA_registrada.verdicts.some((v: any) => !v.ok && /D-ROUTE/.test(v.text) && /Última decisión registrada del proyecto · Jev · ruta en A/.test(v.text)));
@@ -430,14 +431,15 @@ function snapshot(root: HTMLElement) {
     // 3. Cambio A -> B con snapshot todavía de A: no verificable, nada de A visible
     assert.equal(r.cambio_A_a_B_stale.checks.length, 0);
     assert.match(r.cambio_A_a_B_stale.text, /No verificable/);
-    assert.match(r.cambio_A_a_B_stale.text, /otro proyecto/);
+    assert.ok(r.cambio_A_a_B_stale.verdicts.some((v: any) => /otro proyecto/.test(v.text)));
     assert.doesNotMatch(r.cambio_A_a_B_stale.text, /D-ROUTE|Blindar contexto/);
     assert.equal(r.cambio_A_a_B_stale.verdicts.some((v: any) => v.ok), false);
 
     // 4. Proyecto B: D-ROUTE con ok=false heurístico (revisar detalle, nunca "No aprobada") y ausencia de vínculo de tarea
-    assert.equal(r.proyectoB_atencion_sin_vinculo.checks.length, 0);
-    assert.match(r.proyectoB_atencion_sin_vinculo.text, /Sin tareas vinculadas/);
-    assert.doesNotMatch(r.proyectoB_atencion_sin_vinculo.text, /Tarea sin vínculo/);
+    // Una tarea sin sesión solo sale bajo «Plan del proyecto», nunca como plan de la conversación.
+    assert.ok(r.proyectoB_atencion_sin_vinculo.h3s.includes('Plan del proyecto'));
+    assert.equal(r.proyectoB_atencion_sin_vinculo.h3s.includes('Plan'), false);
+    assert.deepEqual(r.proyectoB_atencion_sin_vinculo.checks.map((c: any) => [c.text, c.done]), [['Tarea sin vínculo', false]]);
     assert.ok(r.proyectoB_atencion_sin_vinculo.verdicts.some((v: any) => !v.ok && /D-ROUTE · Revisar detalle/.test(v.text) && /Última decisión registrada del proyecto · Jev · opción block en B/.test(v.text)));
     assert.doesNotMatch(r.proyectoB_atencion_sin_vinculo.text, /APTO|aprobad|rechazad/i);
     assert.equal(r.proyectoB_atencion_sin_vinculo.verdicts.some((v: any) => v.ok), false);
@@ -458,11 +460,10 @@ function snapshot(root: HTMLElement) {
     // 7. Sin dato de propiedad (sync ausente): no verificable, no muestra datos ni .ok
     assert.equal(r.sin_propiedad.checks.length, 0);
     assert.match(r.sin_propiedad.text, /No verificable/);
-    assert.match(r.sin_propiedad.text, /propiedad del snapshot/);
+    assert.ok(r.sin_propiedad.verdicts.some((v: any) => /propiedad del snapshot/.test(v.text)));
     assert.doesNotMatch(r.sin_propiedad.text, /D-SUP|Blindar contexto/);
     assert.equal(r.sin_propiedad.verdicts.some((v: any) => v.ok), false);
 
     // 8. Modo demo explícito en DEV
-    assert.equal(r.demo_dev.checks.length, 4);
-    assert.match(r.demo_dev.text, /Modo demo/);
+    assert.deepEqual(r.demo_dev.h3s, ['Hilos', 'Revisión y equipo']);
   });

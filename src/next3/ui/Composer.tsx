@@ -8,16 +8,20 @@ import { swapKeptParts } from '../data/pure';
 import { insertText, kept, registerComposer } from '../data/inserts';
 import type { App } from '../store';
 import type { Part, ToolId } from '../types';
-import { CIcon, Icon } from './Icon';
+import { Icon, IconoDe } from './Icon';
+import { callar, decir } from './nombres';
 import { FileTile } from './MessageView';
 import { SessionBar } from './SessionBar';
-import { combo } from './WindowChrome';
-import { PERMS, createConfigured, permOf } from '../data/sessionConfig';
+import { createConfigured } from '../data/sessionConfig';
 
 const TOOLS: [ToolId, string, string][] = [
   ['flow', 'Flow', 'Plan y ejecución'], ['brain', 'Brain', 'Lienzo de conocimiento'], ['entrega', 'Larry', 'Git, PR, releases'], ['studio', 'Studio', 'Diseño y artifacts'],
   ['browser', 'Browser', 'Navegador y QA'], ['contenedores', 'Contenedores', 'Entornos'], ['terminal', 'Terminal', 'PTY del worktree'], ['archivos', 'Archivos', 'Árbol y editor'],
 ];
+/** Cada orden de «/» con su icono; las que no estén aquí llevan el del terminal. */
+const ICONO_ORDEN: Record<string, string> = {
+  modelo: 'sparkle', permisos: 'perm-ask', detener: 'stop', revisar: 'review', resumir: 'summary', focus: 'focus', consola: 'terminal',
+};
 const kb = (n: number) => (n > 1e6 ? (n / 1e6).toFixed(1) + ' MB' : Math.max(1, Math.round(n / 1e3)) + ' KB');
 
 /** `bar={false}`: la barra de modelo/esfuerzo/permisos vive en la cabecera del split (UX-35). */
@@ -98,7 +102,7 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
         ...appState.brainEntries.slice(0, 12).map(b => ({ label: b.title, hint: 'Brain', icon: 'brain', run: () => insertRef('@BRAIN-' + b.id) })),
         ...(appState.engineeringSnapshot?.requirements ?? []).map(r => ({ label: r.title, hint: 'Spec', icon: 'flow', run: () => insertRef('@REQ-' + r.id) })),
       ].filter(i => !q || i.label.toLowerCase().includes(q)) : [
-        ...real.slashItems(sid, q, hooks).filter(c => c.ok).map(c => ({ label: c.l.slice(1), hint: c.desc, icon: 'terminal', run: () => { strip(); const before = appState.drafts[sid]; c.fn(); if (appState.drafts[sid] !== before) queueMicrotask(() => adoptDraft()); } })),
+        ...real.slashItems(sid, q, hooks).filter(c => c.ok).map(c => ({ label: c.l.slice(1), hint: c.desc, icon: ICONO_ORDEN[c.l.slice(1)] ?? 'terminal', run: () => { strip(); const before = appState.drafts[sid]; c.fn(); if (appState.drafts[sid] !== before) queueMicrotask(() => adoptDraft()); } })),
         { label: 'hilo', hint: 'Delegar lo escrito en una subsesión', icon: 'thread', run: () => { strip(); delegate(); } },
         ...TOOLS.map(([id, label, hint]) => ({ label: label.toLowerCase(), hint, icon: id, run: () => { strip(); a.openTool(id); } })),
       ].filter(i => i.label.startsWith(q));
@@ -111,12 +115,15 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
     return l.filter(i => i.label.toLowerCase().startsWith(t.q)).slice(0, 7);
   });
   const selIdx = () => { const n = items().length; return n ? Math.max(0, Math.min(sel(), n - 1)) : 0; };
+  // Lo que hace la opción señalada se dice en la línea de abajo.
+  createEffect(() => { const it = items()[selIdx()]; if (!it) return; decir(it.hint || it.label); onCleanup(callar); });
   const empty = () => parts().every(x => x.kind === 'text' && !x.text.trim());
   const running = () => {
     const sid = targetSid();
     return (sid ? (!!a.streams[sid] || (a.real && !!appState.streamingBySession[sid])) : false) || targetSession()?.state === 'running';
   };
   const session = () => targetSession();
+  const rama = () => session()?.branch || a.project()?.branch;
   // El borrador se retira solo cuando el hilo existe: si la creación falla, texto y adjuntos siguen aquí.
   async function delegate() {
     const sid = targetSid(), snap = parts();
@@ -345,7 +352,7 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
         <ul class="suggest" role="listbox">
           <For each={items()}>{(it, i) => (
             <li role="option" aria-selected={i() === selIdx()} classList={{ on: i() === selIdx() }} onMouseEnter={() => setSel(i())} onMouseDown={e => { e.preventDefault(); it.run(); setSel(0); }}>
-              <CIcon name={it.icon === 'equipo' ? 'observar' : it.icon} size={15} /><span>{it.label}</span><em>{it.hint}</em>
+              <IconoDe name={it.icon} size={15} /><span>{it.label}</span><em class="mv-sr">{it.hint}</em>
             </li>)}</For>
         </ul>
       </Show>
@@ -359,38 +366,36 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
                   onKeyDown={e => { if (e.key === 'Enter') { appActions.editQueuedMessage(targetSid()!, q.id, e.currentTarget.value); setEditing(null); } else if (e.key === 'Escape') setEditing(null); }}
                   onBlur={e => { appActions.editQueuedMessage(targetSid()!, q.id, e.currentTarget.value); setEditing(null); }} />
               </Show>
-              <button class="ghost sm" title="Subir" disabled={i() === 0} onClick={() => appActions.reorderQueuedMessage(targetSid()!, q.id, -1)}>↑</button>
-              <button class="ghost sm" title="Bajar" disabled={i() === queue().length - 1} onClick={() => appActions.reorderQueuedMessage(targetSid()!, q.id, 1)}>↓</button>
-              <button class="ghost sm" title="Editar" onClick={() => setEditing(editing() === q.id ? null : q.id)}>✎</button>
-              <button class="ghost sm" title="Quitar de la cola" onClick={() => appActions.cancelQueuedMessage(targetSid()!, q.id)}><Icon name="close" size={12} /></button>
+              <button class="ib" title="Subir" data-n="Subir" aria-label="Subir" disabled={i() === 0} onClick={() => appActions.reorderQueuedMessage(targetSid()!, q.id, -1)}><Icon name="up" size={14} /></button>
+              <button class="ib" title="Bajar" data-n="Bajar" aria-label="Bajar" disabled={i() === queue().length - 1} onClick={() => appActions.reorderQueuedMessage(targetSid()!, q.id, 1)}><Icon name="down" size={14} /></button>
+              <button class="ib" title="Editar" data-n="Editar" aria-label="Editar" onClick={() => setEditing(editing() === q.id ? null : q.id)}><Icon name="edit" size={14} /></button>
+              <button class="ib" title="Quitar de la cola" data-n="Quitar de la cola" aria-label="Quitar de la cola" onClick={() => appActions.cancelQueuedMessage(targetSid()!, q.id)}><Icon name="close" size={14} /></button>
             </li>)}</For>
         </ol>
       </Show>
       <div class="composer-box">
-        <button class="clip" title="Adjuntar" onClick={() => fileInput.click()} aria-label="Adjuntar imágenes, documentos o archivos"><Icon name="clip" size={16} /></button>
+        <button class="ib clip" data-n="Adjuntar" onClick={() => fileInput.click()} aria-label="Adjuntar imágenes, documentos o archivos"><Icon name="clip" size={16} /></button>
         <input ref={fileInput} id={p.sessionId === undefined ? 'composer-files' : undefined} type="file" multiple hidden onChange={e => { insertFiles([...(e.currentTarget.files ?? [])]); e.currentTarget.value = ''; }} />
         <div class="flowtext">
           <Show when={agent()}><button class="chip" onClick={() => setAgent(undefined)}>@{agent()}</button></Show>
           <Index each={parts()}>{(part, i) => part().kind === 'file'
             ? <FileTile part={part() as any} onRemove={() => remove(i)} />
             : <textarea ref={el => (areas[i] = el)} rows={1} id={p.sessionId === undefined ? 'composer-' + i : undefined}
-                placeholder={i === 0 && parts().length === 1 ? (running() ? 'Añade algo mientras trabaja…' : targetSid() && (a.msgs?.[targetSid()!]?.length ?? 0) > 0 ? 'Continúa la conversación…' : 'Escribe un mensaje…') : ''}
+                placeholder={i === 0 && parts().length === 1 ? 'Escribe o suelta archivos' : ''}
                 value={(part() as any).text}
                 onFocus={() => setActive(i)}
                 onInput={e => { setText(i, e.currentTarget.value); setSel(0); fit(e.currentTarget); syncDraft(); }}
                 onPaste={e => { const f = [...(e.clipboardData?.files ?? [])]; if (f.length) { e.preventDefault(); insertFiles(f); } }}
                 onKeyDown={e => key(e, i)} />}</Index>
         </div>
-        <Show when={running() && empty()} fallback={<button class="send" disabled={empty() || busy()} onClick={submit} aria-label="Enviar"><svg class="ico" width="17" height="17" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 16V4M5 9l5-5 5 5" /></svg></button>}>
-          <button class="send stop" aria-label="Detener" onClick={() => { const sid = targetSid(); if (a.real) { if (sid) real.stop(sid); return; } a.toast({ tone: 'info', title: 'Detención solicitada', detail: (targetSession()?.agent ?? a.session()?.agent) + ' terminará el paso actual' }); }}><Icon name="stop" size={14} /></button>
+        <Show when={running() && empty()} fallback={<button class="ib send" disabled={empty() || busy()} onClick={submit} data-n="Enviar · salto de línea con ⇧↵" data-k="↵" aria-label="Enviar"><Icon name="send" size={16} /></button>}>
+          <button class="ib send stop" data-n="Detener" aria-label="Detener" onClick={() => { const sid = targetSid(); if (a.real) { if (sid) real.stop(sid); return; } a.toast({ tone: 'info', title: 'Detención solicitada', detail: (targetSession()?.agent ?? a.session()?.agent) + ' terminará el paso actual' }); }}><Icon name="stop" size={16} /></button>
         </Show>
       </div>
       <div class="composer-meta">
-        <Show when={a.real}><span classList={{ wide: permOf(targetSid()) === 'full' }}>{PERMS.find(x => x[0] === permOf(targetSid()))?.[1]}</span></Show>
-        <Show when={a.project()?.branch}><span class="mono" title={a.project()!.path}>{a.project()!.branch}</span></Show>
+        <Show when={rama()}><span class="cm-rama" data-n={'Rama · ' + a.project()!.path}><Icon name="branch" size={14} /><i>{rama()}</i></span></Show>
         <span class="grow" />
-        <button type="button" classList={{ on: a.tool() === 'terminal' }} title={'Terminal  ' + combo('7')} aria-label="Terminal" onClick={() => a.openTool('terminal')}>Terminal</button>
-        <Show when={!p.compact}><span class="cm-hint"><kbd>⇧ ↵</kbd> salto de línea</span></Show>
+        <button type="button" class="ib" classList={{ on: a.tool() === 'terminal' }} data-n="Terminal" data-k="⌃`" aria-label="Terminal" onClick={() => a.openTool('terminal')}><Icon name="terminal" size={15} /></button>
       </div>
       <Show when={a.real && p.bar !== false}><SessionBar app={a} compact={p.compact} sessionId={p.sessionId} /></Show>
     </div>

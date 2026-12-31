@@ -6,6 +6,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 const HARNESS_TSX = `
 import { createWaitUntil } from '/tests/waitUntil.ts';
 const state = {
+  halted: false,
   projects: [
     { projectId: 'p-alfa', name: 'Alfa', path: '/repo/alfa', folder: 'alfa', groupId: null, archived: false },
     { projectId: 'p-beta', name: 'Beta', path: '/repo/beta', folder: 'beta', groupId: null, archived: false },
@@ -101,7 +102,10 @@ const callbacks = new Map<number, Function>();
       case 'h3_supervision_snapshot':
         return { sandbox: { available: true, version: 'sbx 0.1' }, jevAutonomyMode: state.jevMode };
       case 'automation_status':
-        return { globalPaused: false, rules: [], activeRuns: [], roots: [] };
+        return { globalPaused: state.halted, halted: state.halted, rules: [], activeRuns: [], roots: [] };
+      case 'work_halt':
+        state.halted = Boolean(args.halted);
+        return { halted: state.halted, automationsPaused: state.halted, runs: [], results: [] };
       case 'automation_pause_global':
         return { globalPaused: Boolean(args.paused), rules: [], activeRuns: [], roots: [] };
       case 'integrations_status':
@@ -231,6 +235,8 @@ const sendReport = async (outcome: string) => {
     assert(appState.halt === false, 'el primer clic no detiene nada');
     haltBtn.click();
     await waitUntil(() => root.querySelector<HTMLButtonElement>('[data-pulso-halt]')?.dataset.pulsoHalt === 'on', 'Detener todo activado');
+    await waitUntil(() => appState.haltBusy === false, 'el núcleo confirma la parada');
+    assert(state.halted === true, 'Detener todo llega al núcleo, no es sólo una marca de la interfaz');
     assert(appState.halt === true, 'appState.halt activado');
     root.querySelector<HTMLButtonElement>('[data-pulso-halt]')!.click();
     await waitUntil(() => root.querySelector<HTMLButtonElement>('[data-pulso-halt]')?.dataset.pulsoHalt === 'off', 'Detener todo reanudado');
@@ -243,8 +249,10 @@ const sendReport = async (outcome: string) => {
 
     // === 2. RF-02 + CA-02 + CA-04: Archivar Beta, ocultación no destructiva, restaurar y A -> B -> A ===
     await waitUntil(() => !!root.querySelector('[data-project-id="/repo/alfa"]') && !!root.querySelector('[data-project-id="/repo/beta"]'), 'Alfa y Beta visibles en Sidebar');
-    const archiveBeta = root.querySelector<HTMLButtonElement>('[data-archive-project="/repo/beta"]');
-    assert(archiveBeta, 'Botón visible para archivar Beta');
+    root.querySelector<HTMLButtonElement>('[data-mas="proyecto-/repo/beta"]')!.click();
+    await waitUntil(() => !!document.querySelector('.menu-f [data-archive-project="/repo/beta"]'), 'menú de Beta abierto');
+    const archiveBeta = document.querySelector<HTMLButtonElement>('.menu-f [data-archive-project="/repo/beta"]');
+    assert(archiveBeta, 'Acción para archivar Beta');
     archiveBeta.click();
 
     await waitUntil(() => !root.querySelector('[data-project-id="/repo/beta"]') && !!root.querySelector('[data-archived-projects="true"]'), 'Beta ocultado y sección Proyectos archivados visible');
@@ -275,7 +283,7 @@ const sendReport = async (outcome: string) => {
     app.openTool('flow');
     await waitUntil(() => !!root.querySelector('.desk.pair') && !!root.querySelector('aside.side'), 'Estado previo a Focus: pair + sidebar');
 
-    const focusBtn = root.querySelector<HTMLButtonElement>('header.top button[title^="Focus"]');
+    const focusBtn = root.querySelector<HTMLButtonElement>('header.top button[aria-label="Focus"]');
     assert(focusBtn, 'Botón Focus en cabecera');
     focusBtn.click();
     await waitUntil(() => !!root.querySelector('.desk.focus') && !root.querySelector('aside.side'), 'Focus oculta sidebar');

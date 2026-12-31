@@ -9,6 +9,7 @@ import {
   type PulsoActivityItem,
   type PulsoRequestItem,
 } from '../data/pulso';
+import { Icon } from '../ui/Icon';
 import './Pulso.css';
 
 
@@ -151,7 +152,7 @@ export function Pulso(p: { app: App }) {
 
   const statusText = createMemo(() => {
     const d = pulso();
-    if (d.halted) return 'Detenido · nuevos efectos bloqueados';
+    if (d.halted) return 'Detenido · envíos bloqueados';
     // Lo que espera por ti va delante de lo que está en marcha.
     if (d.pendingCount > 0) {
       const pend = d.pendingCount === 1 ? '1 pendiente' : `${d.pendingCount} pendientes`;
@@ -183,7 +184,7 @@ export function Pulso(p: { app: App }) {
   function stopAll() {
     if (appState.halt || armed()) {
       disarm();
-      appActions.toggleHalt();
+      void appActions.toggleHalt();
     } else {
       setArmed(true);
       armTimer = setTimeout(disarm, 3000);
@@ -235,37 +236,38 @@ export function Pulso(p: { app: App }) {
       </Show>
 
       <div class="pulso-foot" aria-live="polite">
-        <button type="button" class="pulso-line" aria-expanded={expanded()} disabled={!total()} title={total() ? (expanded() ? 'Ocultar actividad' : 'Ver actividad') : undefined} onClick={() => setExpanded(v => !v)}>
-          <span class={`pulso-dot ${statusTone()}`} aria-hidden="true" />
-          <span class="pulso-foot-text">{statusText()}</span>
+        <button type="button" class="ib pulso-line" classList={{ on: expanded() }} aria-expanded={expanded()} aria-disabled={!total()} data-n={'Actividad · ' + statusText()} onClick={() => total() && setExpanded(v => !v)}>
+          <Icon name="review" size={16} /><Show when={statusTone()}><i class={`pto ${statusTone()}`} aria-hidden="true" /></Show>
+          <span class="pulso-foot-text mv-sr">{statusText()}</span>
         </button>
         <Show when={a.real}>
           <button
             type="button"
-            class="mini"
+            class="ib"
             classList={{ on: globallyPaused() }}
             data-pulso-pause={globallyPaused() ? 'on' : 'off'}
             aria-pressed={globallyPaused()}
             aria-label={globallyPaused() ? 'Reanudar automatizaciones' : 'Pausar automatizaciones'}
-            title={globallyPaused() ? 'Reanudar automatizaciones en todos los proyectos' : 'Pausar automatizaciones en todos los proyectos'}
+            data-n={globallyPaused() ? 'Reanudar automatizaciones' : 'Pausar automatizaciones'}
             onClick={() => controlActions.togglePause(appState.activeProject)}
           >
-            <svg class="ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={globallyPaused() ? 'M5.5 3.5v9l7-4.5z' : 'M6 4v8M10 4v8'} /></svg>
+            <Icon name={globallyPaused() ? 'play' : 'pause'} size={16} />
           </button>
           {/* Detener solo existe cuando hay algo que detener, y pide un segundo clic. */}
           <Show when={appState.halt || pulso().runningCount > 0}>
             <button
               type="button"
-              class="mini pulso-stop"
+              class="ib pulso-stop"
               classList={{ armed: armed(), on: appState.halt }}
               data-pulso-halt={appState.halt ? 'on' : 'off'}
               aria-pressed={appState.halt}
+              disabled={appState.haltBusy}
               aria-label={appState.halt ? 'Reanudar' : armed() ? 'Confirmar: detener todas las sesiones' : 'Detener todas las sesiones'}
-              title={appState.halt ? 'Reanudar en todos los proyectos' : 'Detener todas las sesiones en marcha'}
+              data-n={appState.halt ? 'Reanudar en todos los proyectos' : 'Parar las sesiones, pausar las automatizaciones y bloquear envíos'}
               onClick={stopAll}
             >
               <Show when={!appState.halt && !armed()} fallback={<span>{appState.halt ? 'Reanudar' : '¿Detener todo?'}</span>}>
-                <svg class="ico" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="4.5" width="7" height="7" rx="1.2" /></svg>
+                <Icon name="stop" size={16} />
               </Show>
             </button>
           </Show>

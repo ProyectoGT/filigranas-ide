@@ -65,6 +65,8 @@ const ipc = {
   cancelCalls: [] as string[],
   pauseCalls: [] as boolean[],
   killCalls: 0,
+  halted: false,
+  haltCalls: [] as boolean[],
   approveError: null as string | null,
   statusError: null as string | null,
   killMode: 'unconfirmed' as 'unconfirmed' | 'confirmed' | 'transport',
@@ -91,7 +93,7 @@ let cbId = 0;
     switch (cmd) {
       case 'automation_status':
         if (ipc.statusError) throw ipc.statusError;
-        return { globalPaused: ipc.paused, revocations: [], roots: [] };
+        return { globalPaused: ipc.paused, halted: ipc.halted, revocations: [], roots: [] };
       case 'integrations_status':
         return caps;
       case 'h3_runtime_supervision_snapshot':
@@ -120,6 +122,15 @@ let cbId = 0;
       case 'cancel_review':
         ipc.cancelCalls.push(args.id);
         return null;
+      case 'work_halt':
+        ipc.haltCalls.push(args.halted);
+        ipc.halted = args.halted;
+        ipc.paused = args.halted;
+        return {
+          halted: args.halted, automationsPaused: args.halted,
+          runs: args.halted ? [{ run: 9, sessionId: 4, project: '/repo/alfa', error: 'el proveedor aún no ha confirmado la parada' }] : [],
+          results: args.halted ? [{ id: 'coolify', report: null, error: 'timeout' }] : [],
+        };
       case 'automation_kill_switch': {
         ipc.killCalls += 1;
         if (ipc.killMode === 'transport') throw 'IPC disconnected: connection refused';
@@ -275,10 +286,12 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
     (testid('control-stop-btn') as HTMLButtonElement).click();
     await waitUntil(() => !!testid('control-killswitch-banner') && !controlState.killSwitchBusy, 'reporte de parada');
     let banner = testid('control-killswitch-banner')!;
-    assertOk(banner.dataset.tone === 'error', 'automation_stop_unconfirmed nunca es verde: ' + banner.dataset.tone);
+    assertOk(ipc.haltCalls.length === 1 && ipc.haltCalls[0] === true && ipc.killCalls === 0, '«Parar todo» es la misma orden que Detener');
+    assertOk(controlState.automationStatus?.halted === true, 'Detener confirmado por el núcleo');
+    assertOk(banner.dataset.tone === 'error', 'una parada sin confirmar nunca es verde: ' + banner.dataset.tone);
     assertOk(!banner.classList.contains('ok'), 'banner sin clase ok');
     assertOk(controlState.killSwitchReport?.confirmed === false, 'parada no confirmada');
-    assertOk(banner.textContent!.includes('automation_stop_unconfirmed'), 'error estructurado visible');
+    assertOk(banner.textContent!.includes('Sesiones sin confirmar la parada: 4'), 'sesión sin confirmar visible');
     assertOk(document.body.textContent!.includes('Falló parada'), 'coolify marcado como fallo');
     assertOk(testid('control-killband-dot')?.classList.contains('bad'), 'punto en rojo con pausa');
 
@@ -293,6 +306,7 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
     (testid('control-resume-confirm-btn') as HTMLButtonElement).click();
     await waitUntil(() => ipc.pauseCalls.length === 1 && controlState.automationStatus?.globalPaused === false, 'reanudado tras ack');
     assertOk(ipc.pauseCalls[0] === false, 'reanuda con paused=false');
+    assertOk(ipc.haltCalls.length === 2 && ipc.haltCalls[1] === false, 'reanudar en Control levanta también Detener');
     assertOk(controlState.resumeConfirmAck === false, 'ack se consume');
 
     ipc.killMode = 'confirmed';

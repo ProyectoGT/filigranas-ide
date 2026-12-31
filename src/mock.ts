@@ -406,10 +406,20 @@ mockIPC(
         return null;
       }
       case 'automation_status':
-        return { globalPaused: mockGlobalPaused, revocations: [], roots: [] };
+        return { globalPaused: mockGlobalPaused, halted: mockHalted, revocations: [], roots: [] };
       case 'automation_set_global_paused': {
-        mockGlobalPaused = Boolean((args as Record<string, unknown> | undefined)?.paused);
+        const paused = Boolean((args as Record<string, unknown> | undefined)?.paused);
+        if (!paused && mockHalted) throw new Error('work_halted: Detener está activo; reanuda desde Detener');
+        mockGlobalPaused = paused;
         return mockGlobalPaused;
+      }
+      case 'work_halt': {
+        const halted = Boolean((args as Record<string, unknown> | undefined)?.halted);
+        if (halted && !mockHalted) mockPausedBeforeHalt = mockGlobalPaused;
+        if (halted) mockGlobalPaused = true;
+        else if (mockHalted) mockGlobalPaused = mockPausedBeforeHalt;
+        mockHalted = halted;
+        return { halted, automationsPaused: mockGlobalPaused, runs: [], results: [] };
       }
       case 'automation_revoke':
         return null;
@@ -424,7 +434,8 @@ mockIPC(
       case 'h3_encargos_list':
         return [];
       case 'automation_kill_switch':
-        return { paused: Boolean((args as Record<string, unknown> | undefined)?.paused), results: [] };
+        mockGlobalPaused = Boolean((args as Record<string, unknown> | undefined)?.paused);
+        return { paused: mockGlobalPaused, results: [] };
       case 'integrations_set_jev':
       case 'integrations_review':
       case 'integrations_approve':
@@ -596,8 +607,14 @@ mockIPC(
           createdAt: Math.floor(Date.now() / 1000),
         };
       }
-      case 'remote_server_status':
+      case 'remote_server_start':
+        mockRemoteAddr = '192.168.1.20:47821';
+        return { running: true, addr: mockRemoteAddr, connected: [] };
+      case 'remote_server_stop':
+        mockRemoteAddr = null;
         return { running: false, addr: null, connected: [] };
+      case 'remote_server_status':
+        return { running: !!mockRemoteAddr, addr: mockRemoteAddr, connected: [] };
       case 'legacy_credentials_status':
         return { affected: [], pending: [] };
       case 'coolify_instances_list':
@@ -626,8 +643,6 @@ mockIPC(
             granularPermissionsKnown: false,
           },
         };
-      case 'remote_server_start':
-      case 'remote_server_stop':
       case 'remote_project_grant':
       case 'remote_project_revoke':
       case 'remote_device_revoke':
@@ -1027,6 +1042,7 @@ mockIPC(
       case 'claude_chat_options':
         return { models: [{ id: 'claude-opus-5-5', label: 'Opus 5.5' }, { id: 'claude-sonnet-5-5', label: 'Sonnet 5.5' }], pinnedModel: null };
       case 'session_send':
+        if (mockHalted) throw new Error('work_halted: Detener está activo; reanuda para volver a enviar');
         if (mockSessions.find((x) => x.id === a.id)?.engine === 'codex') void demoTurn(a.text, a.id);
         else void demoSession(a.id);
         return null;
@@ -2171,6 +2187,9 @@ async function demoTurn(text: string, session: number | null) {
 
 let mockComposer = { enabled: true, suggestions: true, ai: true, jev: false, resume: true, provider: 'auto', model: null, dailyLimit: 30 };
 let mockGlobalPaused = false;
+let mockRemoteAddr: string | null = null;
+let mockHalted = false;
+let mockPausedBeforeHalt = false;
 const mockQuotaPolicies = new Map<string, string>();
 let mockInboxNextId = 1;
 let mockInboxTaskId = 500;
@@ -2327,7 +2346,8 @@ function mockHealth(): HealthRun[] {
   ];
 }
 
-function mockRuns(task: number) {
+function mockRuns(task: number): Record<string, unknown>[] {
+  if (task === 1 || task === 7) return [{ ...mockRuns(2)[0]!, id: task * 10, outcome: 'completed', attempt: 1, durationMs: 412e3, startedMs: Date.now() - 4e6, result: task === 1 ? 'Tabla cola_reintentos creada con su migración reversible y sus índices.' : 'Sin hallazgos altos. Una nota: limitar el número de reintentos por cliente.' }];
   if (task !== 2) return [];
   return [{ error: null, waitingPermissions: 0, attempt: null, prompt: null, result: null, dispatchedMs: null, id: 11, sessionId: 1, provider: 'codex', model: 'gpt-6-sol', startedMs: Date.now() - 900e3, durationMs: null, outcome: 'running', retry: false, inputTokens: 18200, cachedInputTokens: 9000, outputTokens: 2100, costEstimateUsd: null, quotaShort: null, quotaLong: null, contextTokens: 41000, memory: [],
     routing: { source: 'jev', reason: 'Cambio acotado con pruebas existentes', effort: 'medio', recommendedEffort: 'medio', confidence: 0.82, model: 'gpt-6-sol', inputTokens: null, outputTokens: null, costEstimateUsd: null, durationMs: null, complexity: 'media', review: null, context: null } }];

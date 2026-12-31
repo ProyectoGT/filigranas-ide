@@ -16,18 +16,22 @@ import { Desk } from './next3/views/Desk';
 import { RecuperarPerfil } from './next3/views/RecuperarPerfil';
 import { RealBackend } from './next3/data/real';
 import { ControlSurface } from './app/control/ControlSurface';
-import { appActions, appState, applyThemeToDocument } from './app/store';
+import { appActions, appState, applyMotionToDocument, applyThemeToDocument } from './app/store';
+import { instalarSonido } from './next3/data/sonido';
 import { iniciarDiarios, startEventHub } from './app/events';
-// La última: también por detrás de los estilos que importa cada componente.
+// Las últimas: también por detrás de los estilos que importa cada componente.
 import './next3/pulido.css';
+import './next3/hilos.css';
 
 const nativo = isTauri();
 appActions.setNativeRuntime(nativo);
 applyThemeToDocument();
+applyMotionToDocument();
 
 let disposeApp: (() => void) | null = null;
 let disposeEvents: (() => void) | null = null;
 let disposePatches: (() => void) | null = null;
+let disposeSonido: (() => void) | null = null;
 
 export async function arrancar(): Promise<void> {
   const root = document.getElementById('app');
@@ -60,6 +64,13 @@ export async function arrancar(): Promise<void> {
   installTerminals();
   disposePatches?.();
   disposePatches = runPatches(next);
+  disposeSonido?.();
+  // El aviso más reciente de los dos orígenes que pinta Desk.
+  disposeSonido = instalarSonido(() => appState.soundEnabled, () => {
+    const nucleo = appState.toasts.at(-1), vista = next.toasts.at(-1);
+    if (vista && (!nucleo || vista.at >= nucleo.at)) return { id: 'v' + vista.id, error: vista.tone === 'bad' };
+    return nucleo ? { id: 'n' + nucleo.id, error: nucleo.kind === 'error' } : null;
+  });
   await detalles;
 }
 

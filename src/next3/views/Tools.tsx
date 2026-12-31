@@ -19,6 +19,7 @@ import { buildConsoleEquipoZone } from '../../ui/jevContracts';
 import { safeText } from '../../ui/sanitize';
 import { EXECUTION_PROVIDERS } from '../../providers';
 import { Mark } from './Sidebar';
+import { LarryCommits } from './LarryCommits';
 import { PERMS, engineLabel } from '../data/sessionConfig';
 import { GithubCuenta, JevAjustes } from './Cuentas';
 import { DatosAjustes } from './DatosAjustes';
@@ -834,7 +835,6 @@ export function Larry(p: { app: App }) {
     }
   };
   const st = () => a.modes.entrega;
-  const [pushAsk, setPushAsk] = createSignal(false);
   // LAR-07: la referencia de la issue va al borrador de la conversación dueña del proyecto, nunca a otra.
   const adjuntarIssue = (ref: string) => {
     const t = destinoProyecto(a);
@@ -864,14 +864,7 @@ export function Larry(p: { app: App }) {
           <IssuesPanel project={a.projectId()} onAttachRef={adjuntarIssue} />
         </Show>
         <Show when={st() === 'commits'}>
-          <div class="commits">
-            <For each={a.w.commits} fallback={<p class="quiet">Sin commits.</p>}>{c => <div class="commit" classList={{ local: c.state === 'local' }}><code>{c.sha}</code><b>{c.msg}</b><Show when={a.real} fallback={<><span>{c.files} archivos</span><span class="diff"><b>+{c.add}</b> <i>−{c.del}</i></span></>}><span>{(c as any).author}</span></Show><em>{c.state === 'local' ? 'local' : 'publicado'}</em></div>}</For>
-            <Show when={!pushAsk()} fallback={
-              <div class="callout perm"><Icon name="shield" size={16} /><div><strong>Publicar {a.w.commits.filter(c => c.state === 'local').length} commits en {a.w.git?.branch}</strong><span>Publicar requiere tu autorización expresa.</span></div>
-                <div class="perm-actions"><button class="btn quiet" onClick={() => setPushAsk(false)}>Cancelar</button><button class="btn solid" onClick={() => { setPushAsk(false); a.toast({ tone: 'warn', title: 'Publica desde la terminal', detail: `git push · ${a.w.git?.branch}` }); }}>Entendido</button></div></div>}>
-              <div class="row"><button class="btn quiet" onClick={() => void a.api.larryPropose?.()}>Pedir a Larry que agrupe</button><Show when={a.real}><button class="btn quiet" onClick={() => void a.api.larryApply?.()}>Aplicar propuesta de Larry</button></Show><button class="btn solid" onClick={() => setPushAsk(true)}>Publicar…</button></div>
-            </Show>
-          </div>
+          <LarryCommits app={a} />
         </Show>
         <Show when={a.real && st() === 'checks'}>
           <CiStatusPanel project={a.projectId()} projectName={a.project()?.name} initialPrNumber={prPrincipal()?.n ?? null} onStatusToast={t => a.toast(t)} />
@@ -903,7 +896,7 @@ export function Larry(p: { app: App }) {
                 <div class={'env ' + tone} title={d.url}><span class={'mark mark-' + (tone === 'ok' ? 'done' : tone === 'bad' ? 'error' : tone === 'warn' ? 'running' : 'idle')} /><b>{d.env === 'production' ? 'Producción' : 'Staging'}</b><code>{d.sha || d.status}</code></div>); }}</For>
             </div>
             <Show when={st() === 'deploy'}>
-              <For each={deploys()} fallback={<p class="quiet">Sin entornos de despliegue enlazados. Enlaza Coolify en Control H4.</p>}>{d => (
+              <For each={deploys()} fallback={<div class="set-row"><div><b>Sin entornos enlazados</b><span>Descubre los servicios de tu Coolify y enlázalos con este proyecto.</span></div><span class="grow" /><button class="btn quiet" onClick={() => { a.setModes('settings', 'integraciones'); a.openTool('ajustes'); }}>Enlazar Coolify</button></div>}>{d => (
                 <div class="set-row"><div><b>{d.env === 'production' ? 'Producción' : 'Staging'} · {d.app}</b><span>{d.status}{d.sha ? ' · ' + d.sha : ''}{d.at ? ' · ' + ago(d.at) : ''} · política {d.policy}</span><Show when={d.failure}><span class="bad">{d.failure}</span></Show></div><span class="grow" /><em class="mono">{d.url}</em></div>)}</For>
             </Show>
             <div class="row"><span class="quiet">Desplegar a producción exige la release firmada y tu aprobación.</span><span class="grow" /><button class="btn solid" onClick={() => controlActions.open('aprobaciones', appState.activeProject)}>Desplegar…</button></div>
@@ -1186,10 +1179,10 @@ function JevOrquestacionProyecto(p: { app: App }) {
             if (!appState.activeProject) return;
             void run(async () => { const n = await jevMando.olvidarAprendizaje({ alcance: 'proyecto', project: appState.activeProject! }); a.toast({ tone: 'info', title: `Olvidados ${n} registros del proyecto` }); });
           }}>{armed() ? 'Confirmar olvido' : 'Olvidar'}</button></div>
-        <div class="set-row"><div><b>Detener</b><span>{appState.halt ? 'Nuevos efectos detenidos · lo que corría termina su paso' : 'Pausa todas las sesiones en marcha y bloquea nuevos efectos'}</span></div><span class="grow" />
-          <button class={'btn ' + (appState.halt ? 'solid' : 'danger')} onClick={() => appActions.toggleHalt()}>{appState.halt ? 'Reanudar' : 'Detener todo'}</button></div>
+        <div class="set-row"><div><b>Detener</b><span>{appState.halt ? 'Sesiones paradas, automatizaciones en pausa y envíos bloqueados' : 'Para las sesiones, pausa las automatizaciones y bloquea envíos hasta que reanudes'}</span></div><span class="grow" />
+          <button class={'btn ' + (appState.halt ? 'solid' : 'danger')} disabled={appState.haltBusy} onClick={() => void appActions.toggleHalt()}>{appState.halt ? 'Reanudar' : 'Detener todo'}</button></div>
         <div class="set-row"><div><b>Automatizaciones</b><span>{appState.halt ? 'En pausa porque Detener está activo.' : globallyPaused() ? 'Pausa global activa en todos los proyectos.' : 'Revisiones programadas y sincronización activas.'}</span></div><span class="grow" />
-          <button class="btn quiet" onClick={() => controlActions.togglePause(appState.activeProject)}>{globallyPaused() ? 'Reanudar' : 'Pausar'}</button></div>
+          <button class="btn quiet" disabled={appState.halt} title={appState.halt ? 'Se reanudan al reanudar Detener' : undefined} onClick={() => controlActions.togglePause(appState.activeProject)}>{appState.halt || globallyPaused() ? 'Reanudar' : 'Pausar'}</button></div>
         <div class="set-row"><div><b>Control H4</b><span>Aprobaciones, conexiones y parada de emergencia</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
       </div>
 
@@ -1317,7 +1310,7 @@ export function Ajustes(p: { app: App }) {
               <div class="set-row"><div><b>Brain</b><span>{appState.brainEntries.length} recuerdos del proyecto</span></div></div>
               <div class="set-row"><div><b>Conexiones y despliegues</b><span>Coolify, Cloudflare y aprobaciones H4</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
             </div>
-            <RealConexiones />
+            <RealConexiones onLinksChange={() => void a.api.larryRefresh?.()} />
           </Show>
         </Show>
         <Show when={a.real && s() === 'datos'}><h2 class="serif">Datos</h2><DatosAjustes /></Show>
@@ -1333,7 +1326,7 @@ export function Ajustes(p: { app: App }) {
             )}</For>
           </div>
           <div class="set-rows">
-            <div class="set-row"><div><b>Movimiento reducido</b><span>Desactiva transiciones</span></div><span class="grow" /><label class="toggle"><input type="checkbox" onChange={e => document.documentElement.classList.toggle('calm', e.currentTarget.checked)} /><i /></label></div>
+            <div class="set-row"><div><b>Movimiento reducido</b><span>Desactiva transiciones</span></div><span class="grow" /><label class="toggle"><input type="checkbox" checked={appState.reducedMotion} onChange={e => appActions.setReducedMotion(e.currentTarget.checked)} /><i /></label></div>
           </div>
           <Show when={a.real}><RealPreferencias /></Show>
         </Show>
