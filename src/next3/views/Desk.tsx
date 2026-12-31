@@ -6,6 +6,9 @@ import { appActions, appState } from '../../app/store';
 import type { App } from '../store';
 import type { ToolId } from '../types';
 import { CIcon, Icon } from '../ui/Icon';
+import { Mas, MenuFlotante, type Accion } from '../ui/Menu';
+import { dicho, escucharNombres } from '../ui/nombres';
+import { accionesSesion, alternarContexto, contextoAbierto } from '../data/accionesSesion';
 import { Brain } from './Brain';
 import { Flow } from './Flow';
 import { Home } from './Home';
@@ -57,7 +60,7 @@ function Bell(p: { app: App }) {
   const groups = () => agruparAvisos(lista().map(x => ({ proj: a.w.projects.find(p => p.id === x.projectId)?.name ?? '', project: x.projectId, icon: ICON[x.kind], t: x.title, s: x.detail, id: x.sessionId, act: x.sessionId ? 'session' : '', x } as any)));
   return (
     <div ref={container} class="bell">
-      <button ref={trigger} class="attn-pill" classList={{ quiet: !n() }} onClick={() => setOpen(!open())} aria-expanded={open()} title={etiquetaContador(n())}><span class="attn-dot" />{n() ? n() + (n() === 1 ? ' te espera' : ' te esperan') : 'Nada te espera'}</button>
+      <button ref={trigger} class="attn-pill" classList={{ quiet: !n() }} onClick={() => setOpen(!open())} aria-expanded={open()} title={etiquetaContador(n())}><Icon name="bell" size={14} />{n() ? n() + (n() === 1 ? ' te espera' : ' te esperan') : 'Nada te espera'}</button>
       <Show when={open()}>
         <ul class="attn-list glass">
           <For each={groups()} fallback={<li class="quiet">Todo en orden.</li>}>{g => <>
@@ -82,11 +85,14 @@ function Avisos(p: { app: App }) {
     ...a.toasts.map(x => ({ id: String(x.id), at: x.at, tone: x.tone, title: x.title, detail: x.detail, action: x.action, close: () => a.setToasts(l => l.filter(y => y.id !== x.id)) })),
   ].sort((a, b) => a.at - b.at);
   const actual = () => { const l = todos(); return l.filter(x => x.tone === 'bad').at(-1) ?? l.at(-1); };
+  onMount(() => onCleanup(escucharNombres()));
+  // El nombre del icono señalado sustituye al aviso, salvo que el aviso sea un error.
+  const nombre = () => (actual()?.tone === 'bad' ? null : dicho());
   const espera = () => a.attention().some(x => a.home() || x.sessionId !== a.sessionId());
   return (
     <div class="avisos">
       <div class="aviso-vivo" aria-live="polite">
-        <Show when={actual()?.id} keyed>{_id => { const x = actual()!; return (
+        <Show when={!nombre() && actual()?.id} keyed>{_id => { const x = actual()!; return (
           <p class={'aviso ' + x.tone} role={x.tone === 'bad' ? 'alert' : undefined} title={[x.title, x.detail].filter(Boolean).join(' · ')}>
             <b>{x.title}</b><Show when={x.detail}><span>{x.detail}</span></Show>
             <Show when={x.action}><button onClick={() => { x.action!.run(); x.close(); }}>{x.action!.label}</button></Show>
@@ -94,7 +100,9 @@ function Avisos(p: { app: App }) {
           </p>
         ); }}</Show>
       </div>
-      <Show when={!actual() && espera()}><Bell app={a} /></Show>
+      <Show when={nombre()}>{x => <p class="aviso nombre" aria-hidden="true"><b>{x().n}</b><Show when={x().k}><kbd>{x().k}</kbd></Show></p>}</Show>
+      {/* Montada aunque se esté diciendo un nombre: si no, su lista se cerraría al pasar por encima de un icono. */}
+      <Show when={!actual() && espera()}><div class="avisos-espera" classList={{ callada: !!nombre() }}><Bell app={a} /></div></Show>
     </div>
   );
 }
@@ -151,8 +159,13 @@ export function Desk(p: { app: App }) {
   createEffect(() => { const x = t(); if (x && x !== 'terminal' && x !== 'ajustes') lastPanel = x; });
   const panelOpen = () => layout() === 'pair';
   const pending = () => a.w.tasks.some(x => x.state === 'blocked' || x.state === 'waiting');
-  // El panel de contexto vive en la capa de parches; su botón original sigue en la cabecera.
-  const toggleContext = () => (document.querySelector('section.ws .hcol [data-h=close]') ?? document.querySelector('section.ws .ws-head .ghost.sm[title="Contexto de la sesión"]') as HTMLElement | null as any)?.click();
+  const accionesCabecera = (): Accion[] => {
+    const s = a.session();
+    return [
+      ...(s && !a.home() ? accionesSesion(a, s, 'cabecera') : []),
+      ...(a.real ? [{ icono: 'play', nombre: 'Servicios del proyecto', datos: { servicios: 'true' }, hacer: () => { setTimeout(() => document.dispatchEvent(new Event('filigranas:servicios'))); } }] : []),
+    ];
+  };
 
   const narrow = () => innerWidth < 860;
   onMount(() => {
@@ -184,13 +197,14 @@ export function Desk(p: { app: App }) {
       <div class="drag-strip" data-tauri-drag-region />
       <header class="top">
         <span class="lights" aria-hidden="true" />
-        <button class="ghost sm" title={(a.sideOpen() ? 'Ocultar proyectos  ' : 'Mostrar proyectos  ') + combo('\\')} aria-label={a.sideOpen() ? 'Ocultar proyectos' : 'Mostrar proyectos'} onClick={() => a.setSideOpen(!a.sideOpen())}><CIcon name="side" size={15} /></button>
+        <button class="ghost sm" data-n={a.sideOpen() ? 'Ocultar proyectos' : 'Mostrar proyectos'} data-k={combo('\\')} aria-label={a.sideOpen() ? 'Ocultar proyectos' : 'Mostrar proyectos'} onClick={() => a.setSideOpen(!a.sideOpen())}><CIcon name="side" size={15} /></button>
         <span class="grow" data-tauri-drag-region />
         <Show when={a.real}><QuickRun app={a} /></Show>
-        <button class="mini-search" aria-label="Buscar" onClick={() => a.setPalette(true)}><CIcon name="search" size={13} /><span>Buscar</span><kbd>{combo('K')}</kbd></button>
-        <Show when={a.session() && (layout() === 'solo' || layout() === 'bottom')}><button class="ghost sm hilos-btn" title="Contexto e hilos" aria-label="Contexto e hilos" onClick={toggleContext}><CIcon name="thread" size={15} /></button></Show>
-        <button class="ghost sm" classList={{ active: panelOpen() }} title={'Herramientas  ' + combo('J')} aria-label="Herramientas" onClick={() => a.openTool(panelOpen() ? null : lastPanel)}><CIcon name="lens" size={15} /><Show when={pending()}><i class="rail-dot" /></Show></button>
-        <button class="ghost sm" classList={{ active: a.focus() }} title={(a.focus() ? 'Salir de Focus  ' : 'Focus  ') + combo('.')} aria-label="Focus" onClick={() => a.setFocus(!a.focus())}><Icon name="focus" size={15} /></button>
+        <button class="ghost sm mini-search" aria-label="Buscar" data-n="Buscar" data-k={combo('K')} onClick={() => a.setPalette(true)}><CIcon name="search" size={16} /></button>
+        <Show when={a.session() && (layout() === 'solo' || layout() === 'bottom')}><button class="ghost sm hilos-btn" classList={{ active: contextoAbierto() }} aria-pressed={contextoAbierto()} data-n="Contexto e hilos" aria-label="Contexto e hilos" onClick={alternarContexto}><CIcon name="thread" size={16} /></button></Show>
+        <button class="ghost sm" classList={{ active: panelOpen() }} data-n="Herramientas" data-k={combo('J')} aria-label="Herramientas" onClick={() => a.openTool(panelOpen() ? null : lastPanel)}><CIcon name="lens" size={16} /><Show when={pending()}><i class="rail-dot" /></Show></button>
+        <button class="ghost sm" classList={{ active: a.focus() }} data-n={a.focus() ? 'Salir de Focus' : 'Focus'} data-k={combo('.')} aria-label="Focus" onClick={() => a.setFocus(!a.focus())}><Icon name="focus" size={16} /></button>
+        <Show when={accionesCabecera().length}><Mas clave="cabecera" class="top-mas" acciones={accionesCabecera} /></Show>
       </header>
 
       <div class="zones">
@@ -224,6 +238,7 @@ export function Desk(p: { app: App }) {
       </div>
 
       <Show when={appState.platform === 'win'}><WindowControls /></Show>
+      <MenuFlotante />
       <CloseGuard lienzo={a.lienzoGuardia} />
       <Show when={a.palette()}><Palette app={a} /></Show>
     </div>

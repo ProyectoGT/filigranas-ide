@@ -80,9 +80,14 @@ const phase = (p: string, d = '') => (window as any).__brainPhase?.(p, d);
     phase('mounted');
 
     // 1. Mismo chat en dos paneles: una sola sesión canónica, mismo historial, 2 compositores atados a s1.
-    assert(panes().length === 0 && root.querySelector('.reading.cs-host .cs-tools'), 'panel único con controles discretos');
+    const accion = async (abre: Element | null, sel: string) => {
+      (abre as HTMLButtonElement).click();
+      await waitUntil(() => !!document.querySelector('.menu-f ' + sel), 'menú con ' + sel);
+      (document.querySelector('.menu-f ' + sel) as HTMLButtonElement).click();
+    };
+    assert(panes().length === 0 && root.querySelector('[data-mas=cabecera]'), 'panel único con las divisiones en el menú de la cabecera');
     assert(root.querySelectorAll('section.ws .column > .dock .composer').length === 1, 'modo panel único conserva el dock global');
-    (root.querySelector('.cs-tools [data-split=row]') as HTMLButtonElement).click();
+    await accion(root.querySelector('[data-mas=cabecera]'), '[data-split=row]');
     await waitUntil(() => panes().length === 2, 'dos paneles');
     assert(paneSessions().join() === 's1,s1', 'mismo chat en ambos paneles: ' + paneSessions());
     assert(root.querySelectorAll('section.ws .column > .dock').length === 0, 'en split no queda dock global duplicado');
@@ -106,7 +111,7 @@ const phase = (p: string, d = '') => (window as any).__brainPhase?.(p, d);
     phase('single_run_ok');
 
     // 3. Tres chats simultáneos: división vertical del panel activo y otra sesión (s2) en el panel nuevo.
-    (activePane()!.querySelector('[data-split=column]') as HTMLButtonElement).click();
+    await accion(activePane()!.querySelector('[data-mas=panel]'), '[data-split=column]');
     await waitUntil(() => panes().length === 3, 'tres paneles');
     const pick = root.querySelector('.cs-pane.active select.cs-pick') as HTMLSelectElement;
     pick.value = 's2'; pick.dispatchEvent(new Event('change', { bubbles: true }));
