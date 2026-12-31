@@ -18,6 +18,7 @@ import {
   type RuntimeSupervisionSnapshot,
 } from '../../ipc';
 import { normalizeAppError, safeIpc, type TypedAppError } from '../ipcTyped';
+import { appActions } from '../store';
 import {
   APPROVAL_TTL_MS,
   attentionActions,
@@ -110,6 +111,11 @@ let journeySeq = 0;
 /** Época de proyecto: sube en cada cambio de proyecto, así `A → B → A` invalida también las respuestas de la primera A. */
 let projectEpoch = 0;
 let backendListsActions = false;
+
+function noteStatus(status: GlobalAutomationStatus): void {
+  setControlState('automationStatus', status);
+  appActions.noteHalted(status.halted === true);
+}
 
 /** Captura proyecto y época antes de un `await`; la función devuelta dice si la respuesta sigue siendo del proyecto vigente. */
 function projectGuard(): () => boolean {
@@ -336,7 +342,7 @@ export const controlActions = {
       project ? safeIpc(() => integrations.actions(project)) : null,
     ]);
     if (seq !== refreshSeq || project !== controlState.project) return;
-    if (statusRes.ok) setControlState('automationStatus', statusRes.data);
+    if (statusRes.ok) noteStatus(statusRes.data);
     if (actRes?.ok) {
       setControlState('actions', actRes.data.map((a) => enrichActionItem(a as ControlActionItem, controlState.integrations)));
     }
@@ -372,7 +378,7 @@ export const controlActions = {
     }
 
     const autoStatus = statusRes.data;
-    setControlState('automationStatus', autoStatus);
+    noteStatus(autoStatus);
 
     if (!project) {
       setControlState({
@@ -449,7 +455,12 @@ export const controlActions = {
    * Kill-switch: parar con UNA acción.
    * Nunca oculta un error ni presenta un fallo como «detenido».
    */
-  async triggerEmergencyStop(projectOverride?: string | null): Promise<void> {
+  /** «Parar todo»: la misma orden que Detener, con el informe de cada integración. */
+  stopEverything(): Promise<void> {
+    return controlActions.triggerEmergencyStop(undefined, true);
+  },
+
+  async triggerEmergencyStop(projectOverride?: string | null, everything = false): Promise<void> {
     if (projectOverride !== undefined) switchProject(projectOverride);
     setControlState({
       open: true,
@@ -460,14 +471,22 @@ export const controlActions = {
       error: null,
     });
 
-    const ksRes = await safeIpc(() => integrations.killSwitch(true));
-
     let stopError: string | null = null;
     let structuredResults: StopResultPayload[] | null = null;
 
-    if (ksRes.ok) {
+    const halt = everything ? await appActions.setHalt(true) : null;
+    const ksRes = halt ? null : await safeIpc(() => integrations.killSwitch(true));
+    if (halt) {
+      if (halt.ok) {
+        structuredResults = halt.data.results;
+        const pending = halt.data.runs.filter((r) => r.error);
+        if (pending.length) stopError = `Sesiones sin confirmar la parada: ${pending.map((r) => `${r.sessionId ?? r.project} (${r.error})`).join('; ')}`;
+      } else {
+        stopError = halt.error;
+      }
+    } else if (ksRes?.ok) {
       structuredResults = ksRes.data.results;
-    } else {
+    } else if (ksRes) {
       stopError = ksRes.error.message;
     }
 
@@ -514,6 +533,14 @@ export const controlActions = {
   async confirmResume(): Promise<void> {
     if (!controlState.resumeConfirmOpen || !controlState.resumeConfirmAck || controlState.killSwitchBusy) return;
     setControlState({ killSwitchBusy: true, error: null });
+    // Con Detener activo se reanuda todo: el núcleo no deja reanudar solo las automatizaciones.
+    if (controlState.automationStatus?.halted) {
+      const halt = await appActions.setHalt(false);
+      if (!halt.ok) {
+        setControlState({ killSwitchBusy: false, error: normalizeAppError(halt.error) });
+        return;
+      }
+    }
     const res = await safeIpc(() => automation.setGlobalPaused(false));
     if (!res.ok) {
       setControlState({

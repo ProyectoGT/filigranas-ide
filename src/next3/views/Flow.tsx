@@ -16,8 +16,9 @@ import {
   type HiloTreeNode,
 } from '../data/hilosFlow';
 import { requestSplitSession } from '../data/chatSplits';
+import { EvidenciaTarea, TextoResultado, crearResultado } from './ResultadoTarea';
 
-const LANES: [string, string][] = [['pep', 'Pep'], ['steve', 'Steve'], ['luisito', 'Luisito'], ['rahul', 'Rahul'], ['dani', 'Dani'], ['jev', 'Jev'], ['larry', 'Larry']];
+const LANES: [string, string][] = [['orquestador', 'Orquestador'], ['planificador', 'Planificador'], ['documentador', 'Documentador'], ['programador', 'Programador'], ['tester', 'Tester'], ['auditor', 'Auditor'], ['jev', 'Jev'], ['larry', 'Larry']];
 const T_MIN = -160, T_MAX = 40, LANE_H = 44, ROW_H = 34, LABEL_W = 150, TOP = 34;
 const ST: Record<Task['state'], string> = { done: 'cerrada', running: 'en marcha', waiting: 'te espera', blocked: 'bloqueada', error: 'error', idle: 'pendiente' };
 const SESSION_ST: Record<string, string> = { done: 'cerrada', running: 'en marcha', waiting: 'te espera', error: 'error', idle: 'en pausa' };
@@ -81,6 +82,7 @@ export function Flow(p: { app: App }) {
   const gitY = () => TOP + LANE_H + lanesH(lanes().length) + 34;
 
   const sel = createMemo(() => tasks().find(t => t.id === a.modes.task) ?? tasks()[0]);
+  const resultado = crearResultado(a, sel);
   const selectedSession = createMemo(() => {
     const f = focus();
     if (f?.kind === 'session') return domain().sessionById.get(f.id);
@@ -319,7 +321,7 @@ export function Flow(p: { app: App }) {
             fallback={
               <div class="empty-state center">
                 <p>Sin plan en {a.project()?.name}</p>
-                <span>Pide a Pep un plan desde la conversación; aparecerá aquí con cada agente en su carril.</span>
+                <span>Pide al Orquestador un plan desde la conversación; aparecerá aquí con cada agente en su carril.</span>
               </div>
             }
           >
@@ -658,21 +660,21 @@ export function Flow(p: { app: App }) {
                         <div class="row"><Show when={a.real && t().phase === 'paused_quota'}><button class="btn solid" disabled={!!t().retryBlock} title={t().retryBlock} onClick={() => void a.api.retryTask?.(t().id)}>Reintentar</button></Show><Show when={s()}><button class="btn solid" onClick={() => openTaskSession(t())}>Responder en el hilo</button></Show></div>
                       </Show>
                       <Show when={t().state === 'error'}>
-                        <b>La ejecución terminó con error.</b><span>{t().evidence[0]?.detail}</span><Show when={a.real && t().retryBlock}><span>{t().retryBlock}</span></Show>
+                        <b>La ejecución terminó con error.</b><Show when={a.real} fallback={<span>{t().evidence[0]?.detail}</span>}><TextoResultado r={resultado} /></Show><Show when={a.real && t().retryBlock}><span>{t().retryBlock}</span></Show>
                         <div class="row"><Show when={a.real} fallback={<button class="btn solid" onClick={() => a.toast({ tone: 'info', title: 'Reintentando ' + t().id, detail: agent(t().lane)?.name })}>Reintentar</button>}><button class="btn solid" disabled={!!t().retryBlock} title={t().retryBlock} onClick={() => void a.api.retryTask?.(t().id)}>Reintentar</button></Show><Show when={s()}><button class="btn quiet" onClick={() => openTaskSession(t())}>Abrir conversación</button></Show></div>
                       </Show>
                       <Show when={t().state === 'running'}>
-                        <b>{agent(t().lane)?.name} está trabajando.</b><span>{t().evidence[0]?.detail}</span><Show when={a.real && t().phase === 'verifying' && t().acceptBlock}><span>{t().acceptBlock}</span></Show>
+                        <b>{a.real && t().phase === 'verifying' ? 'En verificación.' : `${agent(t().lane)?.name ?? 'Alguien'} está trabajando.`}</b><Show when={a.real} fallback={<span>{t().evidence[0]?.detail}</span>}><Show when={t().phase === 'verifying'}><TextoResultado r={resultado} /></Show></Show><Show when={a.real && t().phase === 'verifying' && t().acceptBlock}><span>{t().acceptBlock}</span></Show>
                         <div class="row"><Show when={a.real && t().phase === 'verifying'}><button class="btn solid" disabled={!!t().acceptBlock} title={t().acceptBlock} onClick={() => void a.api.acceptTask?.(t().id)}>Aceptar</button></Show><Show when={s()}><button class="btn quiet" onClick={() => openTaskSession(t())}>Seguir en directo</button></Show></div>
                       </Show>
                       <Show when={t().state === 'done'}>
-                        <b>Ejecución terminada.</b><span>{a.real ? 'Resultado de ejecución no consultado.' + (t().criteria ? ' Criterios: ' + t().criteria : '') : 'Resultado: ' + t().result}</span>
+                        <b>Ejecución terminada.</b><Show when={a.real} fallback={<span>Resultado: {t().result}</span>}><TextoResultado r={resultado} /><Show when={t().criteria}><span>Criterios: {t().criteria}</span></Show></Show>
                         <div class="row"><Show when={!a.real}><button class="btn solid" onClick={() => a.toast({ tone: 'ok', title: 'Revisión aceptada', detail: t().id })}>Aceptar</button></Show><button class="btn quiet" onClick={() => a.openTool('entrega')}>Revisar evidencia</button><Show when={s()}><button class="btn quiet" onClick={() => openTaskSession(t())}>Pedir corrección</button></Show></div>
                       </Show>
                       <Show when={t().state === 'idle'}><b>Pendiente.</b><span>Empieza cuando terminen {t().deps.join(' y ')}.</span></Show>
                     </div>
                     <h4>Evidencias</h4>
-                    <For each={t().evidence} fallback={<p class="quiet">{a.real ? 'Evidencia no consultada: esta vista aún no la carga del núcleo.' : 'Aún no hay evidencias.'}</p>}>{e => <div class="ev"><b class={e.state}>{e.state === 'ok' ? 'Verificada' : e.state === 'bad' ? 'Fallida' : 'Pendiente'}</b><span>{e.label}</span><em>{e.detail}</em></div>}</For>
+                    <Show when={!a.real} fallback={<EvidenciaTarea r={resultado} tarea={t()} />}><For each={t().evidence} fallback={<p class="quiet">Aún no hay evidencias.</p>}>{e => <div class="ev"><b class={e.state}>{e.state === 'ok' ? 'Verificada' : e.state === 'bad' ? 'Fallida' : 'Pendiente'}</b><span>{e.label}</span><em>{e.detail}</em></div>}</For></Show>
                     <h4>Instrucciones</h4><p class="td-p">{t().instructions}</p>
                     <h4>Herramientas</h4><div class="chips"><For each={t().tools}>{x => <code>{x}</code>}</For></div>
                     <Show when={t().deps.length}><h4>Depende de</h4><div class="chips"><For each={t().deps}>{d => <button class="chip-soft" onClick={() => selectExactTask(d)}>{d}</button>}</For></div></Show>

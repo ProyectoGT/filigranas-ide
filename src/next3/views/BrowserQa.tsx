@@ -2,6 +2,7 @@
 // Chromium (browserQa), consola y árbol de accesibilidad del runtime, y el guante propio
 // (qaCursor) sobre la vista en las coordenadas que observa el runtime.
 // Contratos H4 sin cambios: las mutaciones piden su concesión (qa_mutation_grant) antes de ejecutarse.
+import { sinMovimiento } from '../data/movimiento';
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
 import { browserQa, qaPolicy, type QaRuntimeCommand, type QaSession } from '../../ipc';
 import { appState } from '../../app/store';
@@ -264,7 +265,7 @@ export type Qa = ReturnType<typeof createQa>;
 
 /** Guante de QA sobre la vista, con el hotspot exacto en la punta del índice. */
 export function QaGlove(p: { qa: Qa; scale: () => number }) {
-  const calm = () => document.documentElement.classList.contains('calm');
+  const calm = () => sinMovimiento();
   const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
   const spec = () => resolveQaCursorSpec(p.qa.cursor().state, { calmMode: calm(), reducedMotion: reduced() });
   const pos = () => cursorPositionForTarget(p.qa.cursor().x * p.scale(), p.qa.cursor().y * p.scale());

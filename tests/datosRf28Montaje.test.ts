@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './brainUiMontaje.harness.ts';
 
 const entrada = `
+import { waitUntil } from '/tests/waitUntil.ts';
 import '/src/next3/styles.css';
 import '/src/next3/patches/after.css';
 import { render } from 'solid-js/web';
@@ -27,13 +28,7 @@ const raiz = document.getElementById('root');
 raiz.className = 'set-body';
 const montar = () => render(() => <DatosAjustes />, raiz);
 const assert = (condicion, mensaje) => { if (!condicion) throw new Error(mensaje); };
-const esperar = async (condicion) => {
-  for (let i = 0; i < 80; i++) {
-    if (condicion()) return;
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-  throw new Error('El estado de Ajustes › Datos no cambió');
-};
+const esperar = (condicion) => waitUntil(condicion, 'El estado de Ajustes › Datos no cambió', { timeoutMs: 8000, intervalMs: 100, minPolls: 80 });
 const restaurar = () => raiz.querySelector('[data-copia] .backup-actions button:nth-child(2)');
 
 const desmontar = montar();
@@ -91,6 +86,7 @@ test('Datos confirma una copia concreta y permite cancelar con Escape antes de b
     escapeWhen: { selector: 'dialog[open] h2', expected: '¿Borrar la copia?' },
     reportTimeoutMs: 25_000,
     entrySource: `
+import { waitUntil } from '/tests/waitUntil.ts';
 import '/src/styles/fonts.css';
 import '/src/next3/styles.css';
 import '/src/next3/patches/after.css';
@@ -119,13 +115,7 @@ window.__TAURI_INTERNALS__ = { invoke: async (cmd, p) => {
 const root = document.getElementById('app');
 const montar = () => render(() => <DatosAjustes />, root);
 const assert = (condicion, mensaje) => { if (!condicion) throw new Error(mensaje); };
-const esperar = async (condicion) => {
-  for (let i = 0; i < 80; i++) {
-    if (condicion()) return;
-    await new Promise(resolve => setTimeout(resolve, 100));
-  }
-  throw new Error('El estado de Ajustes › Datos no cambió');
-};
+const esperar = (condicion) => waitUntil(condicion, 'El estado de Ajustes › Datos no cambió', { timeoutMs: 8000, intervalMs: 100, minPolls: 80 });
 const abrir = (copia) => {
   const origen = root.querySelector('[data-copia="' + copia.file + '"] button:last-child, [data-copia-bruta="' + copia.file + '"] button');
   origen.focus();
@@ -193,6 +183,7 @@ test('Datos avisa antes de borrar la última copia recuperable y solo entonces',
     evidenceDir: process.env.FILIGRANAS_371_CAPTURE,
     reportTimeoutMs: 25_000,
     entrySource: `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 import '/src/styles/fonts.css';
 import '/src/next3/styles.css';
 import '/src/next3/patches/after.css';
@@ -214,13 +205,7 @@ window.__TAURI_INTERNALS__ = { invoke: async (cmd, p) => {
 const root = document.getElementById('app');
 render(() => <DatosAjustes />, root);
 const assert = (condicion, mensaje) => { if (!condicion) throw new Error(mensaje); };
-const esperar = async (condicion, mensaje) => {
-  for (let i = 0; i < 80; i++) {
-    if (condicion()) return;
-    await new Promise(resolve => setTimeout(resolve, 50));
-  }
-  throw new Error(mensaje);
-};
+const esperar = createWaitUntil({ timeoutMs: 4000, intervalMs: 50, minPolls: 80 });
 const dialogo = () => root.querySelector('dialog[open]');
 const aviso = () => root.querySelector('dialog[open] [data-ultima-copia]');
 const aceptar = () => dialogo().querySelector('button:last-child');

@@ -12,6 +12,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 //    revoca URLs blob:; A->B->A conserva borradores/adjuntos; carreras con readFiles() y send() en vuelo.
 // 5. Cola en streaming: texto encola (editar/reordenar/cancelar); adjuntos en streaming avisan y no se pierden.
 const HARNESS_TSX = `
+import { waitUntil } from '/tests/waitUntil.ts';
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 function defer<T>(): Deferred<T> {
   let resolve!: (v: T) => void;
@@ -128,14 +129,6 @@ function ok(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error('ASSERTION FAILED: ' + msg);
 }
 const wait = (ms = 25) => new Promise((r) => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 4000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    if (fn()) return;
-    await wait(20);
-  }
-  throw new Error('Timeout: ' + msg);
-}
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 
 // PNG 1x1 válido en bytes
@@ -345,6 +338,16 @@ function pickFiles(input: HTMLInputElement, files: File[]) {
     setTextarea(area(0)!, Array.from({ length: 30 }, (_, n) => 'línea ' + n).join('\\n'));
     const hMax = parseInt(area(0)!.style.height || '0', 10);
     ok(hMax === 200, 'crecimiento del textarea acotado a 200 px (fue ' + hMax + ')');
+    setTextarea(area(0)!, '');
+
+    // Con Detener activo no se envía nada y el borrador se conserva.
+    appActions.noteHalted(true);
+    setTextarea(area(0)!, 'no debe salir');
+    dispatchKey(area(0)!, 'Enter');
+    await wait(80);
+    ok(ipc.sends.length === sendsBeforeShift, 'con Detener activo no se envía nada');
+    ok(area(0)!.value === 'no debe salir', 'el borrador bloqueado se conserva');
+    appActions.noteHalted(false);
     setTextarea(area(0)!, '');
     reportPhase('case3_multiline_ok');
 

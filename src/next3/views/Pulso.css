@@ -261,6 +261,7 @@
   }
 }
 
-.calm .pulso-dot.running {
+.calm .pulso-dot.running,
+.calma .pulso-dot.running {
   animation: none;
 }

@@ -755,7 +755,7 @@ kbd { font-size: 11px; color: var(--ink3); }
   .dock-bar { gap: 0; padding: 4px; } .dock-bar button { width: 30px; }
 }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
-.calm *, .calm *::before, .calm *::after { animation: none !important; transition: none !important; }
+.calm *, .calm *::before, .calm *::after, .calma *, .calma *::before, .calma *::after { animation: none !important; transition: none !important; }
 
 /* ══ Iteración 3 · Contraluz en estructura ══════════════════ */
 .desk { flex-direction: column; }

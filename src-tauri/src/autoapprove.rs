@@ -5,7 +5,7 @@
 //! - `ask` (Con autorización): solicita confirmación explícita al usuario.
 //! - `auto` (Automático): aprueba lecturas, ediciones dentro del proyecto y comandos seguros de verificación/lectura dentro del alcance.
 //! - `full` (Control total, por defecto): acceso total sin interrupciones, equivalente a omitir los permisos
-//!   del proveedor. Solo conserva los guardrails superiores: bloqueo del Project Manager, operaciones
+//!   del proveedor. Solo conserva los guardrails superiores: bloqueo del Orquestador, operaciones
 //!   catastróficas y publicación remota (push, PR, merge), que exige la aprobación de Entrega.
 
 use std::collections::HashMap;

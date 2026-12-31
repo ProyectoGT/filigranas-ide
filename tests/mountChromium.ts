@@ -52,7 +52,7 @@ export function shouldRetryStartup(
   );
 }
 
-// Local Windows mounts match CI: the product prefers Edge there, whose startup stalls under load.
+// Local Windows mounts match the product default on each platform.
 const candidates = resolveMountCandidates(mountBrowser, process.platform);
 const suiteRoot = process.env.FILIGRANAS_CHROMIUM_SUITE_ROOT;
 export const mountProfileOptions = suiteRoot && mountBrowser

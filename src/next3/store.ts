@@ -3,6 +3,7 @@ import { batch, createEffect, createMemo, createRoot, createSignal } from 'solid
 import { createStore, produce, reconcile } from 'solid-js/store';
 import type { FiligranasBackend, World } from './data/backend';
 import { crearLienzo } from './data/lienzo.ts';
+import { sinMovimiento } from './data/movimiento.ts';
 import { conAceptada, conOmitted, parDeLienzo, parseOmitted, recolocarNota, sinNota } from './data/pure.ts';
 import { toThemeId, type Message, type Note, type Part, type Session, type ThemeId, type Toast, type ToolId } from './types.ts';
 
@@ -14,7 +15,7 @@ const keep = (k: string, v: unknown) => { try { localStorage.setItem('fn3.' + k,
 /** Transición de vista nativa cuando existe (WebKit 18+, Chromium); si no, cambio directo. */
 export function vt(fn: () => void) {
   const d = typeof document !== 'undefined' ? (document as any) : null;
-  if (d?.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches && !d.documentElement.classList.contains('calm')) {
+  if (d?.startViewTransition && !matchMedia('(prefers-reduced-motion: reduce)').matches && !sinMovimiento(d.documentElement)) {
     // Cambiar de tamaño o de tema durante la transición la cancela: no es un error.
     const t = d.startViewTransition(fn);
     for (const k of ['ready', 'finished', 'updateCallbackDone']) t[k]?.catch?.(() => {});
@@ -246,7 +247,7 @@ export function createApp(api: FiligranasBackend) {
         }
         else {
           const id = 's' + Date.now().toString(36);
-          setW('sessions', l => [...l, { id, projectId: pid, title: 'Sesión nueva', agent: 'Pep', model: 'claude-sonnet-5-5', state: 'idle' as const, updatedAt: Date.now() }]);
+          setW('sessions', l => [...l, { id, projectId: pid, title: 'Sesión nueva', agent: 'Orquestador', model: 'claude-sonnet-5-5', state: 'idle' as const, updatedAt: Date.now() }]);
           setMsgs(id, []);
           await openSession(id);
         }
@@ -306,7 +307,7 @@ export function createApp(api: FiligranasBackend) {
       batch(() => {
         setW('sessions', l => { const i = l.findIndex(s => s.id === root); const after = i + 1 + l.slice(i + 1).filter(s => s.parentId === root).length; return [...l.slice(0, after), th, ...l.slice(after)]; });
         setMsgs(id, parts ? [{ id: crypto.randomUUID(), sessionId: id, role: 'user', author: 'Bilal', at: Date.now(), text: parts.map(p => p.kind === 'text' ? p.text : '').join(' '), parts: parts.some(p => p.kind === 'file') ? parts : undefined }] : []);
-        setMsgs(root, l => [...(l ?? []), { id: crypto.randomUUID(), sessionId: root, role: 'agent', author: 'Pep', at: Date.now(), text: `Delego «${title}» en un hilo.`, thread: { id, title, agent } }]);
+        setMsgs(root, l => [...(l ?? []), { id: crypto.randomUUID(), sessionId: root, role: 'agent', author: 'Orquestador', at: Date.now(), text: `Delego «${title}» en un hilo.`, thread: { id, title, agent } }]);
       });
       api.send(id, parts ?? [{ kind: 'text', text: title }], agent);
       toast({ tone: 'info', title: 'Hilo creado', detail: `${title} · ${agent}`, action: { label: 'Abrir', run: () => openSession(id) } });
@@ -328,7 +329,7 @@ export function createApp(api: FiligranasBackend) {
       for (const sid of Object.keys(msgs)) setMsgs(sid, m => m.id === messageId, 'permission', 'status', allow ? 'allowed' : 'denied');
       if (allow) batch(() => {
         setW('sessions', s => s.id === 's1', 'state', 'running');
-        setW('agents', a => a.id === 'rahul', produce(a => { a.state = 'running'; a.task = 'Ejecuta migración 0042'; }));
+        setW('agents', a => a.id === 'programador', produce(a => { a.state = 'running'; a.task = 'Ejecuta migración 0042'; }));
         setW('tasks', t => t.id === 'T-15', 'state', 'running');
       });
       toast({ tone: allow ? 'ok' : 'warn', title: allow ? 'Permiso concedido' : 'Permiso denegado', detail: 'Ejecutar migración 0042 · sólo filigranas-ide',
@@ -418,7 +419,7 @@ export function createApp(api: FiligranasBackend) {
 
     return { w, setW, ready, msgs, streams, drafts, setDraft, ui, projectId, projectVisit, project, tool, sessionId, session, parent, children, messages, attention, now,
       home, goHome, expanded, setExpanded, focus, setFocus, theme, setTheme, sideW, setSideW, sideOpen, setSideOpen, palette, setPalette,
-      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, newSession, renameSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, abrirNotaEnBrain, lienzoListo, enBrain: lienzo.enBrain, recuerdoDe: (pid: string, noteId: string) => resueltas.get(pid)?.get(noteId) ?? undefined, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
+      toasts, setToasts, toast, api, real, modes, setModes, boot, setProject, openSession, newSession, renameSession, openTool, conversation, createThread, delegateThread, send, respond, setNote, addNote, abrirNotaEnBrain, lienzoListo, recuerdoDe: (pid: string, noteId: string) => resueltas.get(pid)?.get(noteId) ?? undefined, lienzoGuardia: { pendiente: lienzoPendiente, guardar: lienzo.guardarTodo, revision: lienzo.revision } };
   });
 }
 export type App = ReturnType<typeof createApp>;

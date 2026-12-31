@@ -386,6 +386,7 @@ test('ciEstado: etiquetas con glifo y texto, SHA corto, errores y hora', () => {
 });
 
 const HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 // Instala window.__TAURI_INTERNALS__ ANTES de los import() dinámicos (patrón seguro en Windows CI).
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 function defer<T>(): Deferred<T> {
@@ -591,22 +592,7 @@ console.error = (...args: unknown[]) => {
   consolaError(...args);
 };
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(pred: () => boolean, label: string, timeoutMs = 6000, diag?: () => string) {
-  const t0 = Date.now();
-  let polls = 0;
-  let maxTickMs = 0;
-  while (Date.now() - t0 < timeoutMs) {
-    polls++;
-    if (pred()) return;
-    const tickStart = Date.now();
-    await wait(20);
-    const tickMs = Date.now() - tickStart;
-    if (tickMs > maxTickMs) maxTickMs = tickMs;
-  }
-  if (pred()) return;
-  const extra = diag ? ' ' + diag() : '';
-  throw new Error('Timeout esperando: ' + label + ' (elapsed=' + (Date.now() - t0) + 'ms polls=' + polls + ' maxTick=' + maxTickMs + 'ms' + extra + ')');
-}
+const waitUntil = createWaitUntil({ timeoutMs: 6000 });
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error('ASSERT: ' + msg);
 }
@@ -1004,6 +990,7 @@ test(
 );
 
 const LARRY_ENTRY = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 const calls: { cmd: string; args: any }[] = [];
 let failDetail = false, holdDetail = false, resolveDetail: ((v: any) => void) | null = null;
 const sha = 'a'.repeat(40), nextSha = 'b'.repeat(40);
@@ -1038,7 +1025,7 @@ const detail = () => ({ ...pr(), repository: 'demo/x', localAhead: 2, localBehin
 };
 const ok = (v: unknown, m: string) => { if (!v) throw new Error(m); };
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-const until = async (fn: () => boolean, msg: string) => { for (let i=0; i<400; i++) { if (fn()) return; await wait(20); } throw new Error('Timeout ' + msg); };
+const until = createWaitUntil({ timeoutMs: 8000, intervalMs: 20, minPolls: 400 });
 const id = (v: string) => document.querySelector('[data-testid="' + v + '"]') as HTMLElement;
 (async () => {
   try {

@@ -170,7 +170,7 @@ fn inventory(
         ),
         embedded(
             "resources/coordinadores/politica.md",
-            "Project manager",
+            "Orquestador",
             "Roles",
             include_str!("../resources/coordinadores/politica.md"),
         ),
