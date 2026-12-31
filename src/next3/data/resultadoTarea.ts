@@ -3,6 +3,7 @@
 import type { Task as CoreTask, TaskRun } from '../../ipc.ts';
 
 export type Evidencia = { label: string; state: 'ok' | 'bad' | 'idle'; detail: string; mark: string };
+export type TurnoCoordinacion = Evidencia & { texto: string | null };
 
 const DESENLACE: Record<string, [string, Evidencia['state']]> = {
   completed: ['Terminado', 'ok'], failed: ['Falló', 'bad'], interrupted: ['Interrumpido', 'bad'], cancelled: ['Cancelado', 'bad'],
@@ -11,7 +12,10 @@ const DESENLACE: Record<string, [string, Evidencia['state']]> = {
 export const desenlace = (outcome: string): string => DESENLACE[outcome]?.[0] ?? outcome;
 
 /** Del más reciente al más antiguo. */
-export const ordenarIntentos = (runs: readonly TaskRun[]): TaskRun[] => [...runs].sort((a, b) => b.id - a.id);
+const ordenarIntentos = (runs: readonly TaskRun[]): TaskRun[] => [...runs].sort((a, b) => b.id - a.id);
+
+/** Intentos técnicos ejecutores (excluye los turnos del coordinador). */
+const intentosEjecutores = (runs: readonly TaskRun[]): TaskRun[] => ordenarIntentos(runs.filter(r => !r.coordinator));
 
 const duracion = (ms: number) => (ms < 60_000 ? `${Math.max(1, Math.round(ms / 1000))} s` : `${Math.round(ms / 60_000)} min`);
 
@@ -23,17 +27,26 @@ export function evidenciaRegistrada(t: Pick<CoreTask, 'tests' | 'verification'>)
   return [{ mark, label: 'Pruebas', state, detail: '' }, { mark: v ? 'Registrada' : 'Sin registrar', label: 'Verificación', state: 'idle', detail: v ?? '' }];
 }
 
-/** Un intento por fila. */
-export const evidenciaIntentos = (runs: readonly TaskRun[]): Evidencia[] => ordenarIntentos(runs).map((r, i, l) => ({
+/** Un intento ejecutor por fila. */
+export const evidenciaIntentos = (runs: readonly TaskRun[]): Evidencia[] => intentosEjecutores(runs).map((r, i, l) => ({
   label: `Intento ${r.attempt ?? l.length - i}`,
   state: DESENLACE[r.outcome]?.[1] ?? 'idle',
   mark: desenlace(r.outcome),
   detail: [r.model ?? r.provider, r.durationMs ? duracion(r.durationMs) : ''].filter(Boolean).join(' · '),
 }));
 
-/** Último intento con algo que contar: su texto final o su error. */
+/** Turnos del coordinador, mostrados por separado del resultado técnico. */
+export const evidenciaCoordinacion = (runs: readonly TaskRun[]): TurnoCoordinacion[] => ordenarIntentos(runs.filter(r => r.coordinator)).map((r, i, l) => ({
+  label: `Coordinación ${r.attempt ?? l.length - i}`,
+  state: DESENLACE[r.outcome]?.[1] ?? 'idle',
+  mark: desenlace(r.outcome),
+  detail: [r.model ?? r.provider, r.durationMs ? duracion(r.durationMs) : ''].filter(Boolean).join(' · '),
+  texto: r.error?.trim() || r.result?.trim() || null,
+}));
+
+/** Texto final o error del último intento ejecutor. */
 export function resultadoDe(runs: readonly TaskRun[]): { titulo: string; texto: string; error: boolean } | null {
-  const r = ordenarIntentos(runs)[0];
+  const r = intentosEjecutores(runs)[0];
   if (!r) return null;
   const error = r.error?.trim(), result = r.result?.trim();
   return { titulo: desenlace(r.outcome), texto: error || result || (r.outcome === 'running' ? 'Aún no hay un resultado.' : 'El intento no dejó un texto de resultado.'), error: !!error };

@@ -456,6 +456,7 @@ pub struct Run {
     duration_ms: Option<i64>,
     outcome: String,
     retry: bool,
+    coordinator: bool,
     input_tokens: Option<i64>,
     cached_input_tokens: Option<i64>,
     output_tokens: Option<i64>,
@@ -467,6 +468,10 @@ pub struct Run {
     memory: Vec<crate::brain::Reference>,
 }
 
+const COORDINATOR_RUN: &str = "(r.coordinator!=0 OR r.scope LIKE 'pm:%'
+     OR EXISTS(SELECT 1 FROM projects p WHERE p.path=r.project AND p.coordinator_thread=r.scope)
+     OR EXISTS(SELECT 1 FROM project_manager_claude p WHERE r.scope='session:'||p.session_id))";
+
 const RECENT_FIELDS: &str = "r.id,r.session_id,r.provider,r.model,r.started_ms,max(0,r.ended_ms-r.started_ms),
     r.outcome,r.retry,r.input_tokens,r.cached_input_tokens,r.output_tokens,r.cost_estimate_usd,
     r.quota_short_percent,r.quota_short_minutes,r.quota_long_percent,r.quota_long_minutes,
@@ -474,7 +479,7 @@ const RECENT_FIELDS: &str = "r.id,r.session_id,r.provider,r.model,r.started_ms,m
 
 fn run_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
     Ok(Run {
-        error: r.get(22)?, waiting_permissions: r.get(23)?,
+        error: r.get(22)?, waiting_permissions: r.get(23)?, coordinator: r.get(24)?,
         attempt: r.get(18)?, prompt: r.get(19)?, result: r.get(20)?, dispatched_ms: r.get(21)?,
         id: r.get(0)?, session_id: r.get(1)?, provider: r.get(2)?, model: r.get(3)?,
         started_ms: r.get(4)?, duration_ms: r.get(5)?, outcome: r.get(6)?, retry: r.get(7)?,
@@ -487,10 +492,16 @@ fn run_row(r: &rusqlite::Row<'_>) -> rusqlite::Result<Run> {
 }
 
 pub fn recent(conn: &Connection, task: i64) -> rusqlite::Result<Vec<Run>> {
+    // Conserva el último resultado técnico aunque la coordinación llene el historial reciente.
     let mut query = conn.prepare(&format!(
-        "SELECT {RECENT_FIELDS}
+        "WITH recent AS (
+            SELECT id FROM task_runs WHERE task_id=?1 ORDER BY id DESC LIMIT 30
+         ), latest_executor AS (
+            SELECT r.id FROM task_runs r WHERE r.task_id=?1 AND NOT {COORDINATOR_RUN} ORDER BY r.id DESC LIMIT 1
+         )
+         SELECT {RECENT_FIELDS},{COORDINATOR_RUN}
          FROM task_runs r LEFT JOIN jev_routes ON jev_routes.run_id=r.id
-         WHERE r.task_id=?1 ORDER BY r.id DESC LIMIT 30"
+         WHERE r.id IN (SELECT id FROM recent UNION SELECT id FROM latest_executor) ORDER BY r.id DESC"
     ))?;
     let rows = query.query_map([task], run_row)?;
     rows.map(|row| {
@@ -504,7 +515,7 @@ pub fn recent(conn: &Connection, task: i64) -> rusqlite::Result<Vec<Run>> {
 /// task history loads memory citations, which are unused in the graph.
 pub fn recent_for_project(conn: &Connection, project: &str) -> rusqlite::Result<HashMap<i64, Vec<Run>>> {
     let mut query = conn.prepare(&format!(
-        "SELECT {RECENT_FIELDS},t.id
+        "SELECT {RECENT_FIELDS},{COORDINATOR_RUN},t.id
          FROM tasks t JOIN task_runs r ON r.id IN (
             SELECT candidate.id FROM task_runs candidate WHERE candidate.task_id=t.id AND candidate.project=?1
             ORDER BY candidate.id DESC LIMIT 30
@@ -515,7 +526,7 @@ pub fn recent_for_project(conn: &Connection, project: &str) -> rusqlite::Result<
     let mut result: HashMap<i64, Vec<Run>> = HashMap::new();
     let mut rows = query.query([project])?;
     while let Some(row) = rows.next()? {
-        result.entry(row.get(24)?).or_default().push(run_row(row)?);
+        result.entry(row.get(25)?).or_default().push(run_row(row)?);
     }
     Ok(result)
 }
@@ -533,7 +544,8 @@ mod tests {
 
     fn start_prepared(conn: &mut Connection, run: i64, scope: &str, session: Option<i64>, task: Option<i64>) -> CmdResult<i64> {
         let tx=conn.transaction().unwrap();
-        let id=begin_prepared(&tx,"/a",scope,"claude",session,task,Some(run))?;
+        let provider: String = tx.query_row("SELECT provider FROM task_runs WHERE id=?1", [run], |r| r.get(0)).map_err(err)?;
+        let id=begin_prepared(&tx,"/a",scope,&provider,session,task,Some(run))?;
         tx.commit().unwrap();
         Ok(id)
     }
@@ -565,6 +577,55 @@ mod tests {
         assert_eq!(technical_active(&conn,"/a").unwrap(),2);
         finish(&conn,pm,"completed").unwrap();
         assert_eq!(technical_active(&conn,"/a").unwrap(),2);
+    }
+
+    #[test]
+    fn recent_runs_distinguish_executor_attempts_from_coordinator_turns() {
+        let mut conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO projects(path,coordinator_thread) VALUES('/a','codex-pm-thread');
+             INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status) VALUES(1,'/a','Task','g','c','normal','low','ready');",
+        )
+        .unwrap();
+        let exec_session = technical_session(&conn, "/a", "ejecutor");
+        let exec_run = prepare(&conn, "/a", &session_scope(exec_session), "claude", Some(exec_session), Some(1), "implementa", false).unwrap();
+        start_prepared(&mut conn, exec_run, &session_scope(exec_session), Some(exec_session), Some(1)).unwrap();
+        result(&conn, exec_run, Some("resultado técnico"), None).unwrap();
+        finish(&conn, exec_run, "completed").unwrap();
+
+        // Turno del coordinador posterior al del ejecutor (más reciente por id).
+        let pm_run = prepare(&conn, "/a", "pm:/a", "codex", None, Some(1), "resumen", true).unwrap();
+        start_prepared(&mut conn, pm_run, "codex-pm-thread", None, Some(1)).unwrap();
+        result(&conn, pm_run, Some("comentario del coordinador"), None).unwrap();
+        finish(&conn, pm_run, "completed").unwrap();
+
+        // Fila heredada con coordinator=0 pero scope del coordinador Codex.
+        conn.execute(
+            "INSERT INTO task_runs(project,scope,provider,task_id,started_ms,ended_ms,outcome,retry,coordinator,result)
+             VALUES('/a','codex-pm-thread','codex',1,10,20,'completed',0,0,'coordinación heredada')",
+            [],
+        )
+        .unwrap();
+
+        for runs in [recent(&conn, 1).unwrap(), recent_for_project(&conn, "/a").unwrap().remove(&1).unwrap()] {
+            assert_eq!(runs.len(), 3);
+            assert!(runs[0].coordinator, "fila heredada del coordinador debe marcarse coordinator=true");
+            assert!(runs[1].coordinator, "turno del coordinador debe marcarse coordinator=true");
+            assert!(!runs[2].coordinator, "intento ejecutor debe marcarse coordinator=false");
+            assert_eq!(runs[2].result.as_deref(), Some("resultado técnico"));
+        }
+
+        conn.execute(
+            "WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i+1 FROM n WHERE i<30)
+             INSERT INTO task_runs(project,scope,provider,task_id,started_ms,ended_ms,outcome,retry,coordinator)
+             SELECT '/a','codex-pm-thread','codex',1,10,20,'completed',0,1 FROM n",
+            [],
+        )
+        .unwrap();
+        let runs = recent(&conn, 1).unwrap();
+        assert_eq!(runs.len(), 31);
+        assert!(runs[..30].iter().all(|run| run.coordinator));
+        assert_eq!(runs[30].result.as_deref(), Some("resultado técnico"));
     }
 
     #[test]

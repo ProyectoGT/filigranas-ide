@@ -1300,6 +1300,7 @@ export type TaskRun = {
   durationMs: number | null;
   outcome: string;
   retry: boolean;
+  coordinator?: boolean;
   inputTokens: number | null;
   cachedInputTokens: number | null;
   outputTokens: number | null;

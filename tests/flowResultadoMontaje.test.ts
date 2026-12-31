@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { hasChromium, page, runHarness } from './quickRun.harness.ts';
-import { evidenciaIntentos, evidenciaRegistrada, resultadoDe } from '../src/next3/data/resultadoTarea.ts';
+import { evidenciaCoordinacion, evidenciaIntentos, evidenciaRegistrada, resultadoDe } from '../src/next3/data/resultadoTarea.ts';
 
-const run = (id: number, extra: object = {}) => ({ id, outcome: 'completed', provider: 'claude', model: 'opus', result: null, error: null, attempt: null, durationMs: null, ...extra }) as any;
+const run = (id: number, extra: object = {}) => ({ id, outcome: 'completed', provider: 'claude', model: 'opus', result: null, error: null, attempt: null, durationMs: null, coordinator: false, ...extra }) as any;
 
 test('Flow: la evidencia sólo da por buenas las pruebas registradas como tales', () => {
   assert.deepEqual(evidenciaRegistrada({ tests: null, verification: ' ' }).map(e => [e.mark, e.state]), [['Sin registrar', 'idle'], ['Sin registrar', 'idle']]);
@@ -12,17 +12,29 @@ test('Flow: la evidencia sólo da por buenas las pruebas registradas como tales'
   assert.equal(evidenciaRegistrada({ tests: 'not_applicable', verification: '' })[0]!.state, 'idle');
 });
 
-test('Flow: manda el último intento y su error va antes que su texto', () => {
+test('Flow: manda el último intento ejecutor, su error va antes que su texto y la coordinación va aparte', () => {
   assert.equal(resultadoDe([]), null);
   assert.deepEqual(resultadoDe([run(1, { result: 'viejo' }), run(2, { outcome: 'failed', result: 'a medias', error: 'se cortó' })]), { titulo: 'Falló', texto: 'se cortó', error: true });
   assert.match(resultadoDe([run(1)])!.texto, /no dejó un texto/);
   assert.deepEqual(evidenciaIntentos([run(1), run(2, { outcome: 'failed', durationMs: 125_000 })]).map(e => [e.label, e.mark, e.detail]), [['Intento 2', 'Falló', 'opus · 2 min'], ['Intento 1', 'Terminado', 'opus']]);
+
+  // Un turno del coordinador más reciente nunca sustituye al resultado técnico del ejecutor.
+  const mix = [
+    run(1, { attempt: 1, result: 'parche aplicado y pruebas en verde', coordinator: false }),
+    run(2, { attempt: 1, provider: 'codex', model: 'gpt-5', result: 'resumen del coordinador', coordinator: true }),
+  ];
+  assert.deepEqual(resultadoDe(mix), { titulo: 'Terminado', texto: 'parche aplicado y pruebas en verde', error: false });
+  assert.deepEqual(evidenciaIntentos(mix).map(e => e.label), ['Intento 1']);
+  assert.deepEqual(evidenciaCoordinacion(mix), [{ label: 'Coordinación 1', state: 'ok', mark: 'Terminado', detail: 'gpt-5', texto: 'resumen del coordinador' }]);
+
+  // Si solo intervino el coordinador, no hay resultado ejecutor.
+  assert.equal(resultadoDe([run(5, { result: 'solo coordinación', coordinator: true })]), null);
 });
 
 const ENTRY = `
 const runsPend: Record<number, { ok: (v: any) => void; mal: (e: any) => void }[]> = {};
 const tarea = (id: number, extra: any = {}) => ({ id, title: 'Tarea ' + id, goal: 'g', criteria: 'Criterio ' + id, priority: 'normal', risk: 'normal', status: 'done', phase: 'done', verification: 'cargo test', tests: 'passed', dependencies: [], waitingFor: [], sessions: [], parentId: null, planId: null, prompt: null, agent: null, role: null, createdAt: 1, updatedAt: 1, ...extra });
-const run = (id: number, extra: any = {}) => ({ id, outcome: 'completed', provider: 'claude', model: 'opus', result: 'resultado ' + id, error: null, attempt: 1, durationMs: 5000, sessionId: null, prompt: null, retry: false, memory: [], routing: null, ...extra });
+const run = (id: number, extra: any = {}) => ({ id, outcome: 'completed', provider: 'claude', model: 'opus', result: 'resultado ' + id, error: null, attempt: 1, durationMs: 5000, sessionId: null, prompt: null, retry: false, coordinator: false, memory: [], routing: null, ...extra });
 let cb = 0;
 (window as any).__TAURI_INTERNALS__ = {
   metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
@@ -79,13 +91,21 @@ const report = (b: string) => (window as any).__quickRunReport(b);
     await until(() => det().includes('No se pudo leer el resultado') && det().includes('base ocupada'), 'el fallo de lectura se dice');
     [...root.querySelectorAll('button')].find(b => b.textContent === 'Reintentar')!.click();
     await until(() => (runsPend[1]?.length ?? 0) > 0, 'reintento');
-    responder(1, [run(10)]);
-    await until(() => det().includes('resultado 10') && det().includes('Intento 1') && det().includes('Pasan') && det().includes('cargo test') && det().includes('Criterio 1'), 'resultado y evidencia de T-1');
+    responder(1, [
+      run(10, { result: 'resultado técnico 10', coordinator: false }),
+      run(11, { provider: 'codex', model: 'gpt-5', result: 'nota del coordinador 11', coordinator: true }),
+    ]);
+    await until(() => (root.querySelector('[data-task-result]')?.textContent ?? '').includes('resultado técnico 10'), 'resultado técnico de T-1');
+    const resTxt = root.querySelector('[data-task-result]')?.textContent ?? '';
+    ok(!resTxt.includes('nota del coordinador 11'), 'la coordinación no sustituye el resultado técnico');
+    const coordTxt = root.querySelector('[data-task-coordination]')?.textContent ?? '';
+    ok(coordTxt.includes('Coordinación 1') && coordTxt.includes('nota del coordinador 11'), 'turnos de coordinación visibles por separado');
+    ok(det().includes('Intento 1') && det().includes('Pasan') && det().includes('cargo test') && det().includes('Criterio 1'), 'evidencia y criterio de T-1');
 
     app.setModes('task', 'T-3');
     await until(() => (runsPend[3]?.length ?? 0) > 0, 'lectura de T-3');
-    responder(3, []);
-    await until(() => det().includes('Ningún agente ha ejecutado') && det().includes('Sin registrar'), 'sin intentos no inventa resultado');
+    responder(3, [run(30, { result: 'solo coordinación 30', coordinator: true })]);
+    await until(() => det().includes('Ningún agente ha ejecutado') && (root.querySelector('[data-task-coordination]')?.textContent ?? '').includes('solo coordinación 30'), 'solo coordinación no inventa resultado ejecutor');
     await report('PASS');
   } catch (e: any) {
     await report('FAIL: ' + (e?.stack || e?.message || String(e)));
