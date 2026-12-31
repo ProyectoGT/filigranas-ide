@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use super::*;
-use crate::larry::{commit_attributed, Commit, Outcome};
+use crate::larry::{commit_attributed, Commit, Outcome, PlanTarget};
 
 const CLAUDE: &str = "modelo-claude@example.com";
 const CODEX: &str = "modelo-codex@example.com";
@@ -73,7 +73,7 @@ fn c(message: &str, files: &[&str]) -> Commit {
 
 fn larry(db: &Mutex<Connection>, dir: &Path, commits: &[Commit], options: Option<CoauthorOptions>) -> Outcome {
     let a = LarryAttribution { db, project: "proyecto".into(), checkout: key(dir), options };
-    commit_attributed(dir, commits, true, Some(&a), |_, _| Ok(())).unwrap()
+    commit_attributed(dir, &PlanTarget::capture(dir).unwrap(), commits, true, Some(&a), |_, _| Ok(())).unwrap()
 }
 
 fn head(dir: &Path) -> String {

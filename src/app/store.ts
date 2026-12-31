@@ -44,6 +44,7 @@ import {
   type JevDecisionRecord,
   type JevStatus,
   type LarryPlan,
+  type LarryTarget,
   type LocalService,
   type Project,
   type ProviderHealth,
@@ -1160,7 +1161,8 @@ export const appActions = {
     const plan = appState.larryPlan;
     if (!project || !plan) return;
     const commits = plan.commits.map((c) => ({ message: c.message.trim(), files: [...c.files] }));
-    const res = await safeIpc(() => larry.commit(project, null, commits, false));
+    const expected: LarryTarget = { checkout: plan.checkout, branch: plan.branch, head: plan.head };
+    const res = await safeIpc(() => larry.commit(project, null, commits, expected));
     if (res.ok) {
       const { created, stopped } = res.data;
       // Aunque se pare a medias, los commits creados ya existen: la propuesta deja de valer.

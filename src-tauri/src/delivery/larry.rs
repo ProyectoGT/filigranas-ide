@@ -27,9 +27,37 @@ pub struct Commit {
     pub files: Vec<String>,
 }
 
+/// Instantánea del checkout, rama y HEAD para la que se revisó una propuesta de Larry.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanTarget {
+    pub checkout: String,
+    pub branch: String,
+    pub head: Option<String>,
+}
+
+impl PlanTarget {
+    pub(crate) fn capture(repo: &Path) -> CmdResult<Self> {
+        let root = crate::pr::value(repo, &["rev-parse", "--show-toplevel"])?;
+        let checkout = crate::paths::to_string(&crate::paths::canonical(Path::new(&root)).map_err(err)?);
+        let branch = crate::pr::value(repo, &["branch", "--show-current"])?;
+        let head = if branch.is_empty() {
+            Some(crate::pr::value(repo, &["rev-parse", "--verify", "HEAD"])?)
+        } else {
+            head_oid(repo)
+        };
+        Ok(Self {
+            checkout,
+            branch: if branch.is_empty() { "HEAD suelto".into() } else { branch },
+            head,
+        })
+    }
+}
+
 #[derive(Serialize, Debug)]
 pub struct Plan {
-    pub branch: String,
+    #[serde(flatten)]
+    pub target: PlanTarget,
     pub commits: Vec<Commit>,
     /// Aviso de Larry (p. ej. por qué separó algo o qué revisar).
     pub notes: Option<String>,
@@ -172,8 +200,39 @@ fn ensure_index_empty(repo: &Path) -> CmdResult<()> {
     Ok(())
 }
 
-fn branch(repo: &Path) -> String {
-    git(repo, &["branch", "--show-current"]).map(|b| String::from_utf8_lossy(&b).trim().to_string()).ok().filter(|b| !b.is_empty()).unwrap_or_else(|| "HEAD suelto".into())
+fn head_oid(repo: &Path) -> Option<String> {
+    git(repo, &["rev-parse", "--verify", "HEAD"])
+        .ok()
+        .map(|b| String::from_utf8_lossy(&b).trim().to_string())
+        .filter(|s| !s.is_empty())
+}
+
+fn short_head(head: Option<&str>) -> String {
+    match head {
+        Some(sha) => sha.chars().take(7).collect(),
+        None => "(sin commits)".into(),
+    }
+}
+
+fn verify_target(repo: &Path, expected: &PlanTarget) -> CmdResult<()> {
+    let actual = PlanTarget::capture(repo)?;
+    if expected.checkout != actual.checkout {
+        return Err("el checkout cambió: vuelve a pedirle a Larry".into());
+    }
+    if expected.branch != actual.branch {
+        return Err(format!(
+            "la rama cambió de «{}» a «{}»: vuelve a pedirle a Larry",
+            expected.branch, actual.branch
+        ));
+    }
+    if expected.head != actual.head {
+        return Err(format!(
+            "HEAD cambió de {} a {}: vuelve a pedirle a Larry",
+            short_head(expected.head.as_deref()),
+            short_head(actual.head.as_deref())
+        ));
+    }
+    Ok(())
 }
 
 /// Plazo para que Codex proponga; después se usan los grupos del script.
@@ -190,9 +249,11 @@ fn script_groups(repo: &Path) -> CmdResult<Vec<ScriptGroup>> {
 
 /// Plan sin modelo: los grupos del script, con mensajes por completar.
 pub fn script_plan(repo: &Path) -> CmdResult<Plan> {
+    let target = PlanTarget::capture(repo)?;
     let groups = script_groups(repo)?;
+    verify_target(repo, &target)?;
     Ok(Plan {
-        branch: branch(repo),
+        target,
         commits: fallback(&groups),
         notes: Some("Grupos del script de Filigranas: completa los mensajes.".into()),
         fallback: true,
@@ -202,6 +263,7 @@ pub fn script_plan(repo: &Path) -> CmdResult<Plan> {
 /// Propone los commits del árbol de trabajo del proyecto (opcionalmente
 /// acotado a un subconjunto de rutas o con una indicación de revisión).
 pub fn propose_with(app: &AppHandle, repo: &Path, filter_paths: Option<&[String]>, instruction: Option<&str>) -> CmdResult<Plan> {
+    let target = PlanTarget::capture(repo)?;
     let mut groups = if filter_paths.is_some() {
         parse_script(&run_script(repo)?)?
     } else {
@@ -248,11 +310,16 @@ Toda la información necesaria está en este mensaje: no leas archivos, no ejecu
         validate(&commits, &changed)?;
         Ok((commits, v["notes"].as_str().map(str::to_string)))
     });
-    let branch = branch(repo);
+    verify_target(repo, &target)?;
     Ok(match parsed {
-        Ok((commits, notes)) => Plan { branch, commits, notes, fallback: false },
+        Ok((commits, notes)) => Plan {
+            target,
+            commits,
+            notes,
+            fallback: false,
+        },
         Err(e) => Plan {
-            branch,
+            target,
             commits: fallback(&groups),
             notes: Some(format!("Larry no pudo redactar el plan ({e}). Estos son los grupos del script: completa los mensajes.")),
             fallback: true,
@@ -294,20 +361,25 @@ fn git_env(repo: &Path, args: &[&str]) -> Result<String, String> {
 /// repositorio en un estado visible: nunca deshace ni fuerza nada.
 #[cfg(test)]
 fn commit_recording(repo: &Path, commits: &[Commit], partial: bool, record: impl FnMut(&str, &str) -> CmdResult<()>) -> CmdResult<Outcome> {
-    commit_attributed(repo, commits, partial, None, record)
+    let target = PlanTarget::capture(repo)?;
+    commit_attributed(repo, &target, commits, partial, None, record)
 }
 
 /// Igual que `commit_recording`, con atribución de coautoría (LAR-CA-02..08):
-/// los trailers salen del conjunto preparado y el mensaje del objeto Git se
-/// verifica antes de declarar éxito.
+/// comprueba antes de tocar el índice que el checkout, la rama y `HEAD`
+/// coinciden exactamente con la propuesta revisada; los trailers salen del
+/// conjunto preparado y el mensaje del objeto Git se verifica antes de
+/// declarar éxito.
 pub(crate) fn commit_attributed(
     repo: &Path,
+    expected: &PlanTarget,
     commits: &[Commit],
     partial: bool,
     attribution: Option<&crate::delivery::coauthor::LarryAttribution>,
     mut record: impl FnMut(&str, &str) -> CmdResult<()>,
 ) -> CmdResult<Outcome> {
     use crate::delivery::coauthor;
+    verify_target(repo, expected)?;
     ensure_index_empty(repo)?;
     let changed = changed_files(&parse_script(&run_script(repo)?)?);
     if partial {
@@ -331,7 +403,11 @@ pub(crate) fn commit_attributed(
     macro_rules! stop {
         ($($arg:tt)*) => { return Ok(Outcome { created, stopped: Some(format!($($arg)*)), notes }) };
     }
+    let mut target = expected.clone();
     for c in commits {
+        if let Err(e) = verify_target(repo, &target) {
+            stop!("{e}");
+        }
         let subject = c.message.lines().next().unwrap_or("").trim().to_string();
         let mut add = vec!["add", "--"];
         add.extend(c.files.iter().map(String::as_str));
@@ -364,6 +440,9 @@ pub(crate) fn commit_attributed(
         let prepared_tree = git(repo, &["write-tree"])
             .map(|o| String::from_utf8_lossy(&o).trim().to_string())
             .unwrap_or_default();
+        if let Err(e) = verify_target(repo, &target) {
+            stop!("{e}");
+        }
         if let Err(e) = git_env(repo, &["commit", "-m", &message]) {
             stop!("el commit «{subject}» no se creó (¿un hook?): {e}");
         }
@@ -390,6 +469,7 @@ pub(crate) fn commit_attributed(
             Ok(oid) => oid,
             Err(e) => stop!("el commit quedó en Git, pero no se pudo registrar en el tablero: {e}"),
         };
+        target.head = Some(oid.clone());
         if let Err(e) = record(&oid, &subject) {
             stop!("el commit quedó en Git, pero no se pudo registrar en el tablero: {e}");
         }
@@ -460,6 +540,7 @@ pub async fn larry_commit(
     commits: Vec<Commit>,
     partial: Option<bool>,
     coauthorship: Option<crate::delivery::coauthor::CoauthorOptions>,
+    expected: PlanTarget,
 ) -> CmdResult<Outcome> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
@@ -473,7 +554,7 @@ pub async fn larry_commit(
             checkout: dir.to_string_lossy().into_owned(),
             options: coauthorship,
         };
-        let outcome = commit_attributed(&dir, &commits, partial.unwrap_or(false), Some(&attribution), |oid, subject| {
+        let outcome = commit_attributed(&dir, &expected, &commits, partial.unwrap_or(false), Some(&attribution), |oid, subject| {
             let branch = crate::pr::value(&dir, &["branch", "--show-current"])?;
             let conn = state.db.lock().map_err(err)?;
             crate::github::record_commit(&conn, &project, &branch, oid, subject)
@@ -597,6 +678,48 @@ echo formateado >> a.rs
         assert_eq!(git(&dir, &["diff", "--cached", "--name-only"]).unwrap(), b"a.rs\n");
         // Con algo ya preparado, Larry no empieza.
         assert!(commit(&dir, &[c("fix: corrige a", &["a.rs"])]).unwrap_err().contains("preparados"));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn rejects_plan_when_branch_head_or_checkout_changed_before_staging() {
+        let dir = repo("target-guard");
+        git(&dir, &["config", "commit.gpgsign", "false"]).unwrap();
+        std::fs::write(dir.join("a.rs"), "a\ncambio\n").unwrap();
+
+        let plan = script_plan(&dir).unwrap();
+        let reviewed = plan.target;
+        assert_eq!(reviewed.branch, "main");
+        assert!(reviewed.head.is_some());
+
+        // 1. Cambia la rama conservando exactamente la misma ruta modificada y el mismo HEAD.
+        git(&dir, &["checkout", "-qb", "otra"]).unwrap();
+        let branch_err = commit_attributed(&dir, &reviewed, &[c("fix: a", &["a.rs"])], false, None, |_, _| Ok(())).unwrap_err();
+        assert!(branch_err.contains("rama cambió"), "{branch_err}");
+        assert!(git(&dir, &["diff", "--cached", "--name-only"]).unwrap().is_empty(), "no prepara archivos si la rama cambió");
+        assert_eq!(git(&dir, &["log", "-1", "--format=%s"]).unwrap(), b"inicio\n");
+
+        // 2. Vuelve a main pero avanza HEAD antes de aplicar el plan.
+        git(&dir, &["checkout", "-q", "main"]).unwrap();
+        std::fs::write(dir.join("extra.txt"), "extra\n").unwrap();
+        git(&dir, &["add", "extra.txt"]).unwrap();
+        git(&dir, &["commit", "-qm", "otro commit"]).unwrap();
+        let head_err = commit_attributed(&dir, &reviewed, &[c("fix: a", &["a.rs"])], false, None, |_, _| Ok(())).unwrap_err();
+        assert!(head_err.contains("HEAD cambió"), "{head_err}");
+        assert!(git(&dir, &["diff", "--cached", "--name-only"]).unwrap().is_empty(), "no prepara archivos si HEAD cambió");
+
+        // 3. Checkout distinto del revisado.
+        let mut wrong_checkout = PlanTarget::capture(&dir).unwrap();
+        wrong_checkout.checkout = dir.join("otro-worktree").to_string_lossy().into_owned();
+        let checkout_err = commit_attributed(&dir, &wrong_checkout, &[c("fix: a", &["a.rs"])], false, None, |_, _| Ok(())).unwrap_err();
+        assert!(checkout_err.contains("checkout cambió"), "{checkout_err}");
+        assert!(git(&dir, &["diff", "--cached", "--name-only"]).unwrap().is_empty(), "no prepara archivos si el checkout cambió");
+
+        // 4. Con checkout, rama y HEAD vigentes sí aplica el plan.
+        let current = PlanTarget::capture(&dir).unwrap();
+        let out = commit_attributed(&dir, &current, &[c("fix: a", &["a.rs"])], false, None, |_, _| Ok(())).unwrap();
+        assert_eq!(out.stopped, None);
+        assert_eq!(out.created.len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
