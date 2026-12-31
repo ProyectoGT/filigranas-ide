@@ -540,7 +540,7 @@ const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 const waitUntil = createWaitUntil({ timeoutMs: 4500 });
 
 function findButton(scope: ParentNode, text: string): HTMLButtonElement {
-  const btn = [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+  const btn = [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text || b.getAttribute('aria-label') === text);
   assert(btn, 'Botón no encontrado: ' + text);
   return btn;
 }
@@ -555,6 +555,11 @@ const sendReport = async (outcome: string) => {
 (async () => {
   try {
     reportPhase('entry_started');
+    await retryImport(() => import('/src/next3/patches/before.css'));
+    await retryImport(() => import('/src/next3/styles.css'));
+    await retryImport(() => import('/src/next3/patches/after.css'));
+    await retryImport(() => import('/src/next3/pulido.css'));
+    await retryImport(() => import('/src/next3/hilos.css'));
     const [
       { render },
       { appActions },
@@ -643,9 +648,27 @@ const sendReport = async (outcome: string) => {
 
     // 4. Fallo de creación de subhilo en Workspace no envía al hijo anterior (102)
     state.failSubsession = true;
-    findButton(wsBox, 'Nuevo hilo').click();
+    // Con poco ancho la columna de contexto empieza cerrada: se pide desde el menú de la sesión.
+    const { accionesSesion } = await import('/src/next3/data/accionesSesion.ts');
+    accionesSesion(app, app.session()!, 'cabecera').find((x: any) => x.nombre === 'Nuevo hilo')!.hacer();
     await waitUntil(() => !!wsBox.querySelector('form.thread-form'), 'formulario Nuevo hilo abierto');
-    const input = wsBox.querySelector<HTMLInputElement>('form.thread-form input[name="tt"]')!;
+    const form = wsBox.querySelector<HTMLFormElement>('form.thread-form')!;
+    const formStyle = getComputedStyle(form);
+    const formRect = form.getBoundingClientRect();
+    assert(
+      formStyle.display !== 'none' && formStyle.visibility !== 'hidden',
+      'formulario Nuevo hilo debe ser visible por CSS (display=' + formStyle.display + ', visibility=' + formStyle.visibility + ')',
+    );
+    assert(
+      formRect.width > 0 && formRect.height > 0,
+      'formulario Nuevo hilo debe tener caja visible (' + formRect.width + 'x' + formRect.height + ')',
+    );
+    const input = form.querySelector<HTMLInputElement>('input[name="tt"]')!;
+    const inputRect = input.getBoundingClientRect();
+    assert(
+      inputRect.width > 0 && inputRect.height > 0,
+      'campo de título del formulario Nuevo hilo debe ser visible (' + inputRect.width + 'x' + inputRect.height + ')',
+    );
     input.value = 'Subhilo que debe fallar';
     findButton(wsBox, 'Delegar').click();
     await waitUntil(() => !!wsBox.querySelector('[data-thread-error="true"]'), 'error visible tras fallo de creación');
@@ -785,7 +808,7 @@ function assert(cond: unknown, msg: string): asserts cond {
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 const waitUntil = createWaitUntil({ timeoutMs: 5000, ignoreErrors: true });
 function findButton(scope: ParentNode, text: string): HTMLButtonElement {
-  const btn = [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+  const btn = [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text || b.getAttribute('aria-label') === text);
   assert(btn, 'Botón no encontrado: ' + text);
   return btn;
 }

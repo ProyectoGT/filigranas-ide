@@ -22,7 +22,7 @@ async function loadViteBuildTarget(platform: 'windows' | 'macos'): Promise<strin
   }
 }
 
-async function compileStylesCss(target: string | string[]): Promise<string> {
+async function compileStylesCss(target: string | string[], archivo = 'src/next3/styles.css'): Promise<string> {
   const out = await build({
     configFile: false,
     logLevel: 'silent',
@@ -31,7 +31,7 @@ async function compileStylesCss(target: string | string[]): Promise<string> {
       target,
       minify: true,
       rollupOptions: {
-        input: resolve(process.cwd(), 'src/next3/styles.css'),
+        input: resolve(process.cwd(), archivo),
       },
     },
   });
@@ -138,12 +138,12 @@ const until = createWaitUntil({ timeoutMs: 15000 });
   assert.ok(report === 'PASS', report);
 });
 
-test('Sidebar .dropdown pinta un panel opaco en Chromium con el CSS compilado para Windows', {
+test('el menú flotante de la barra lateral pinta un panel opaco en Chromium con el CSS compilado para Windows', {
   skip: !hasChromium(),
   timeout: 60_000,
 }, async () => {
   const winTarget = await loadViteBuildTarget('windows');
-  const winCss = await compileStylesCss(winTarget);
+  const winCss = await compileStylesCss(winTarget, 'src/next3/hilos.css') + await compileStylesCss(winTarget);
   const entry = `
 import { createWaitUntil } from '/tests/waitUntil.ts';
 // Claro y oscuro: fondo sin canal alfa, sin desenfoque y sin opacidad en el propio panel.
@@ -165,9 +165,10 @@ const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 const until = createWaitUntil({ timeoutMs: 15000 });
 (async () => {
   try {
-    const [{ render }, { Sidebar }] = await Promise.all([
+    const [{ render }, { Sidebar }, { MenuFlotante }] = await Promise.all([
       import('solid-js/web'),
       import('/src/next3/views/Sidebar.tsx'),
+      import('/src/next3/ui/Menu.tsx'),
     ]);
     for (const el of [...document.querySelectorAll('style[data-vite-dev-id], link[rel="stylesheet"]')]) el.remove();
     const st = document.createElement('style');
@@ -203,11 +204,11 @@ const until = createWaitUntil({ timeoutMs: 15000 });
       setW: () => {},
     };
     const root = document.getElementById('root')!;
-    render(() => <Sidebar app={app} />, root);
+    render(() => <><Sidebar app={app} /><MenuFlotante /></>, root);
     await until(() => !!root.querySelector('button[aria-label="Nuevo o importar proyecto"]'), 'Sidebar montado');
     (root.querySelector('button[aria-label="Nuevo o importar proyecto"]') as HTMLButtonElement).click();
-    await until(() => !!root.querySelector('.dropdown'), 'menú .dropdown abierto');
-    const dd = root.querySelector('.dropdown') as HTMLElement;
+    await until(() => !!document.querySelector('.menu-f'), 'menú abierto');
+    const dd = document.querySelector('.menu-f') as HTMLElement;
     const malos = opacidad(dd);
     await (window as any).__quickRunReport(malos.length ? 'FAIL ' + malos.join(' · ') : 'PASS');
   } catch (e: any) {

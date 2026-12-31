@@ -19,8 +19,9 @@ import { ControlSurface } from './app/control/ControlSurface';
 import { appActions, appState, applyMotionToDocument, applyThemeToDocument } from './app/store';
 import { instalarSonido } from './next3/data/sonido';
 import { iniciarDiarios, startEventHub } from './app/events';
-// La última: también por detrás de los estilos que importa cada componente.
+// Las últimas: también por detrás de los estilos que importa cada componente.
 import './next3/pulido.css';
+import './next3/hilos.css';
 
 const nativo = isTauri();
 appActions.setNativeRuntime(nativo);

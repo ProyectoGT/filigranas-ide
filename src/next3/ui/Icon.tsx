@@ -47,6 +47,22 @@ const P: Record<string, string> = {
   "filter": "M3 5h14M6 10h8M8.5 15h3",
   "theme": "M15.5 12.5A6.5 6.5 0 0 1 7.5 4.5a6.5 6.5 0 1 0 8 8z",
   "branch": "M6 3.5v9M6 12.5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM14 7.5a2 2 0 1 0 0-4 2 2 0 0 0 0 4zM14 7.5c0 4-8 3-8 5",
+  "copy": "M7.5 7.5h8.5v8.5H7.5zM4.5 12.5v-8h8",
+  "retry": "M15.5 10a5.5 5.5 0 1 1-1.7-4M14.5 3v3.2h-3.2",
+  "up": "M10 15.5v-11M5.5 9 10 4.5 14.5 9",
+  "down": "M10 4.5v11M5.5 11 10 15.5 14.5 11",
+  "split-row": "M3.5 4.5h13v11h-13zM10 4.5v11",
+  "split-column": "M3.5 4.5h13v11h-13zM3.5 10h13",
+  "check-all": "M2.5 10.5 6 14l7-8M9.5 13l1 1 7-8",
+  "perm-ask": "M10 3l5.5 2v4.6c0 3.4-2.3 5.7-5.5 7.2-3.2-1.5-5.5-3.8-5.5-7.2V5zM10 7v3.5M10 13v.1",
+  "perm-readonly": "M10 3l5.5 2v4.6c0 3.4-2.3 5.7-5.5 7.2-3.2-1.5-5.5-3.8-5.5-7.2V5zM7.3 9.5h5.4",
+  "perm-auto": "M10 3l5.5 2v4.6c0 3.4-2.3 5.7-5.5 7.2-3.2-1.5-5.5-3.8-5.5-7.2V5zM7.5 9.8l1.8 1.8 3.2-3.6",
+  "perm-full": "M10 3l5.5 2v4.6c0 3.4-2.3 5.7-5.5 7.2-3.2-1.5-5.5-3.8-5.5-7.2V5zM10.7 6.5 8.3 10h3.4l-2.4 3.5",
+  "review": "M4 5h12M4 9h6M4 13h4M11 13l2 2 3.5-4",
+  "summary": "M4 6h12M4 10h12M4 14h6",
+  "pause": "M7.5 5v10M12.5 5v10",
+  "archive": "M3.5 4.5h13V8h-13zM5 8v6.5A1.5 1.5 0 0 0 6.5 16h7a1.5 1.5 0 0 0 1.5-1.5V8M8.5 11h3",
+  "folder": "M3.5 6A1.5 1.5 0 0 1 5 4.5h3L10 6.5h5A1.5 1.5 0 0 1 16.5 8v6a1.5 1.5 0 0 1-1.5 1.5H5A1.5 1.5 0 0 1 3.5 14z",
 };
 
 // Iconos de herramientas heredados de Contraluz VI (rejilla de 16, trazo fino).
@@ -82,4 +98,9 @@ export function Icon(p: { name: string; size?: number; class?: string }) {
       <path d={P[p.name] ?? P.more} />
     </svg>
   );
+}
+
+/** Icono por nombre, venga de la rejilla de herramientas (16) o de la general (20). */
+export function IconoDe(p: { name: string; size?: number; class?: string }) {
+  return C[p.name] && !P[p.name] ? <CIcon {...p} /> : <Icon {...p} />;
 }

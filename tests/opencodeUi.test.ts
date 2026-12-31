@@ -303,9 +303,16 @@ const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
       await tick(60);
     }
 
+    // El razonamiento vive dentro del menú del modelo.
+    const abrirModelo = async () => {
+      if (!root.querySelector('.sb-menu.m-model')) (root.querySelector('.sb-model') as HTMLButtonElement).click();
+      await tick();
+    };
+    const esfuerzo = () => (root.querySelector('.sb-model span') as HTMLElement).textContent!.split(' · ').pop();
+    const variantes = () => [...root.querySelectorAll('.sb-effort [data-effort-option]')] as HTMLButtonElement[];
+
     // 1. Elegir OpenCode en SessionBar descubre catálogo y variantes reales sin consumir prompts.
-    (root.querySelector('.sb-model') as HTMLButtonElement).click();
-    await tick();
+    await abrirModelo();
     const ocBtn = [...root.querySelectorAll('.sb-engines button')].find((b) => b.textContent?.trim() === 'OpenCode') as HTMLButtonElement;
     ok(ocBtn, 'Botón OpenCode debe aparecer en el selector');
     ocBtn.click();
@@ -319,33 +326,28 @@ const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
     ok(root.textContent?.includes('no admite adjuntos de imagen'), 'Debe indicar limitación de imágenes en OpenCode');
 
     // Variantes reales de GLM 5.3 (low/high/max/default), nunca EFFORTS completo (sin Medio ni Muy alto).
-    (root.querySelector('.sb-effort') as HTMLButtonElement).click();
-    await tick();
-    const glmEfforts = [...root.querySelectorAll('.sb-list button')].map((b) => b.textContent?.trim() ?? '');
+    await abrirModelo();
+    const glmEfforts = variantes().map((b) => b.dataset.effortOption ?? '');
     ok(glmEfforts.includes('Bajo') && glmEfforts.includes('Alto') && glmEfforts.includes('Máximo') && glmEfforts.includes('default'), 'Debe mostrar variantes reales de GLM 5.3: ' + JSON.stringify(glmEfforts));
     ok(!glmEfforts.includes('Medio') && !glmEfforts.includes('Muy alto'), 'No debe usar EFFORTS completo como catálogo de OpenCode: ' + JSON.stringify(glmEfforts));
 
     // 2. Cambiar a otro modelo antes de crear sesión no asume las variantes de GLM 5.3.
-    (root.querySelector('.sb-model') as HTMLButtonElement).click();
-    await tick();
+    await abrirModelo();
     const hy4Btn = [...root.querySelectorAll('.sb-list button')].find((b) => b.textContent?.includes('HY4 Flash Free')) as HTMLButtonElement;
     hy4Btn.click();
     await tick();
-    ok((root.querySelector('.sb-effort span') as HTMLElement).textContent === 'Desconocido', 'Esfuerzo de modelo sin variantes descubiertas debe mostrarse como Desconocido');
-    (root.querySelector('.sb-effort') as HTMLButtonElement).click();
-    await tick();
-    ok(root.querySelectorAll('.sb-list button').length === 0, 'No debe inventar variantes para un modelo no consultado');
+    ok(esfuerzo() === 'Desconocido', 'Esfuerzo de modelo sin variantes descubiertas debe mostrarse como Desconocido');
+    await abrirModelo();
+    ok(variantes().length === 0, 'No debe inventar variantes para un modelo no consultado');
     ok(root.textContent?.includes('Variantes desconocidas'), 'Debe explicar que las variantes son desconocidas');
 
     // 3. Crear sesión con GLM 5.3 + Máximo y comprobar prevención de doble creación concurrente.
-    (root.querySelector('.sb-model') as HTMLButtonElement).click();
-    await tick();
+    await abrirModelo();
     const glmBtn = [...root.querySelectorAll('.sb-list button')].find((b) => b.textContent?.includes('GLM 5.3')) as HTMLButtonElement;
     glmBtn.click();
     await tick();
-    (root.querySelector('.sb-effort') as HTMLButtonElement).click();
-    await tick();
-    const maxBtn = [...root.querySelectorAll('.sb-list button')].find((b) => b.textContent?.trim() === 'Máximo') as HTMLButtonElement;
+    await abrirModelo();
+    const maxBtn = variantes().find((b) => b.dataset.effortOption === 'Máximo') as HTMLButtonElement;
     maxBtn.click();
     await tick();
 
@@ -386,8 +388,7 @@ const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
     await typeAndSend('mensaje con modelo retirado');
     ok((root.querySelector('#composer-0') as HTMLTextAreaElement).value === 'mensaje con modelo retirado', 'El borrador debe conservarse tras error por modelo retirado');
 
-    (root.querySelector('.sb-model') as HTMLButtonElement).click();
-    await tick();
+    await abrirModelo();
     ok(root.textContent?.includes('ya no está disponible'), 'El menú debe mostrar aviso explícito de modelo retirado');
     const fixBtn = [...root.querySelectorAll('.sb-list button')].find((b) => b.textContent?.includes('HY4 Flash Free')) as HTMLButtonElement;
     fixBtn.click();
@@ -396,7 +397,7 @@ const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
     ok(activeSid() === retiredSid, 'Corregir modelo retirado conserva la misma sesión');
     ok(appState.modelBySession[retiredSid] === 'opencode/hy4-flash-free', 'Modelo efectivo actualizado a HY4 Flash Free');
     ok(!cfg.isModelUnavailable(retiredSid, 'opencode'), 'El aviso de no disponible desaparece tras corregir');
-    ok((root.querySelector('.sb-effort span') as HTMLElement).textContent === 'default', 'Esfuerzo efectivo sincronizado a default tras cambiar de modelo');
+    ok(esfuerzo() === 'default', 'Esfuerzo efectivo sincronizado a default tras cambiar de modelo');
 
     // 5b. Envío real desde Composer y cola con default, Sin razonamiento (value=none) y Profundo (value=deep_think).
     await typeAndSend('turno con default');
@@ -413,9 +414,8 @@ const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
     await tick(20);
 
     // Elegir variante 'Sin razonamiento' (name != value 'none') y enviar normal + en cola.
-    (root.querySelector('.sb-effort') as HTMLButtonElement).click();
-    await tick();
-    const noneBtn = [...root.querySelectorAll('.sb-list button')].find((b) => b.textContent?.trim() === 'Sin razonamiento') as HTMLButtonElement;
+    await abrirModelo();
+    const noneBtn = variantes().find((b) => b.dataset.effortOption === 'Sin razonamiento') as HTMLButtonElement;
     ok(noneBtn, 'Variante Sin razonamiento debe aparecer');
     noneBtn.click();
     await tick(40);
@@ -431,9 +431,8 @@ const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
     await tick(20);
 
     // Elegir variante 'Profundo' (name != value 'deep_think') y enviar desde Composer.
-    (root.querySelector('.sb-effort') as HTMLButtonElement).click();
-    await tick();
-    const deepBtn = [...root.querySelectorAll('.sb-list button')].find((b) => b.textContent?.trim() === 'Profundo') as HTMLButtonElement;
+    await abrirModelo();
+    const deepBtn = variantes().find((b) => b.dataset.effortOption === 'Profundo') as HTMLButtonElement;
     ok(deepBtn, 'Variante Profundo debe aparecer');
     deepBtn.click();
     await tick(40);
@@ -509,7 +508,7 @@ const tick = (ms = 25) => new Promise((r) => setTimeout(r, ms));
     await cfg.loadModels(null, 'opencode', true);
     await tick(30);
     ok((root.querySelector('.sb-model span') as HTMLElement).textContent === 'Desconocido', 'Modelo no revelado debe mostrarse como Desconocido');
-    ok((root.querySelector('.sb-effort span') as HTMLElement).textContent === 'Desconocido', 'Esfuerzo no revelado debe mostrarse como Desconocido');
+    ok(esfuerzo() === 'Desconocido', 'Esfuerzo no revelado debe mostrarse como Desconocido');
 
     resultEl.textContent = 'PASS';
     await fetch('/__opencode_ui_report__', { method: 'POST', body: 'PASS' }).catch(() => {});

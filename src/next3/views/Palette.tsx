@@ -4,12 +4,20 @@ import { appState } from '../../app/store';
 import { controlActions, globallyPaused } from '../../app/control/controlStore';
 import { omittedFaltantes } from '../data/pure';
 import type { App } from '../store';
-import { THEMES, type Note, type ToolId } from '../types';
+import { THEMES, type Note, type Session, type ToolId } from '../types';
+import { engineLabel } from '../data/sessionConfig';
+import { Estado, nombreEstado } from '../ui/Estado';
 import { CIcon, Icon } from '../ui/Icon';
 import { combo } from '../ui/WindowChrome';
 
-type Cmd = { group: string; label: string; hint?: string; icon: string; run: () => void };
+type Cmd = { group: string; label: string; hint?: string; icon: string; run: () => void; sesion?: Session; texto?: string; pie?: string };
 const TOOLS: [Exclude<ToolId, 'observar'>, string, string][] = [['brain', 'Brain', 'brain'], ['flow', 'Flow', 'flow'], ['studio', 'Studio', 'studio'], ['entrega', 'Larry', 'entrega'], ['browser', 'Browser', 'browser'], ['contenedores', 'Contenedores', 'contenedores'], ['terminal', 'Terminal', 'terminal'], ['archivos', 'Archivos', 'archivos'], ['ajustes', 'Ajustes', 'ajustes']];
+
+const PARA: Record<string, string> = {
+  brain: 'Lienzo de conocimiento', flow: 'Plan y ejecución', studio: 'Diseño y artifacts', entrega: 'Git, PR y releases', browser: 'Navegador y QA',
+  contenedores: 'Entornos', terminal: 'Terminal de la sesión', archivos: 'Árbol y editor', ajustes: 'Preferencias, modelos y conexiones',
+};
+const hace = (t: number) => { const m = Math.round((Date.now() - t) / 6e4); return m < 1 ? 'ahora' : m < 60 ? m + ' min' : m < 1440 ? Math.round(m / 60) + ' h' : Math.round(m / 1440) + ' d'; };
 
 /** ⌘K: ir, buscar o ejecutar en todo el escritorio, incluido Brain. */
 export function Palette(p: { app: App }) {
@@ -75,14 +83,16 @@ export function Palette(p: { app: App }) {
     const extra = omittedNotes().filter(n => n.projectId === pid && !seen.has(n.id));
     return [...loaded, ...extra];
   });
+  /** Lo último que se dijo, si la conversación ya está cargada. */
+  const ultimo = (s: Session) => { const m = a.msgs[s.id]?.at(-1); return m?.permission?.status === 'pending' ? `${m.permission.action} · ${m.permission.target}` : m?.text || m?.error?.title || s.pending || ''; };
   const all = createMemo<Cmd[]>(() => [
     ...(a.real && a.projectId() ? [{ group: 'Ir', label: 'Servicios del proyecto', icon: 'run', run: () => { setTimeout(() => document.dispatchEvent(new Event('filigranas:servicios')), 0); } }] : []),
     { group: 'Crear', label: 'Nueva sesión', hint: combo('T'), icon: 'plus', run: () => void a.newSession() },
-    ...a.w.sessions.filter(s => s.projectId === a.projectId() && !s.archived && s.group !== 'archivo').map(s => ({ group: 'Conversaciones', label: s.title, hint: a.w.projects.find(x => x.id === s.projectId)?.name, icon: 'chat', run: () => a.openSession(s.id, s.projectId) })),
-    ...TOOLS.map(([id, l, i]) => ({ group: 'Herramientas', label: l, icon: i, run: () => a.openTool(id) })),
-    ...brainNotes().map(n => ({ group: 'Brain', label: n.title, icon: 'graph', run: () => { void a.abrirNotaEnBrain(n.id); } })),
+    ...a.w.sessions.filter(s => s.projectId === a.projectId() && !s.archived && s.group !== 'archivo').map(s => ({ group: 'Conversaciones', label: s.title, icon: 'chat', sesion: s, texto: ultimo(s), run: () => a.openSession(s.id, s.projectId) })),
+    ...TOOLS.map(([id, l, i]) => ({ group: 'Herramientas', label: l, icon: i, texto: PARA[id], run: () => a.openTool(id) })),
+    ...brainNotes().map(n => ({ group: 'Brain', label: n.title, icon: 'graph', texto: n.body, run: () => { void a.abrirNotaEnBrain(n.id); } })),
     { group: 'Ir', label: 'Inicio', icon: 'inicio', run: () => a.goHome() },
-    ...a.w.projects.filter(pr => !a.real || !appState.projects.find(x => x.path === pr.id)?.archived).map(pr => ({ group: 'Proyectos', label: pr.name, hint: pr.branch, icon: 'workspace', run: () => a.setProject(pr.id) })),
+    ...a.w.projects.filter(pr => !a.real || !appState.projects.find(x => x.path === pr.id)?.archived).map(pr => ({ group: 'Proyectos', label: pr.name, icon: 'workspace', texto: pr.path, pie: pr.branch, run: () => a.setProject(pr.id) })),
     { group: 'Vista', label: a.focus() ? 'Salir de Focus' : 'Entrar en Focus', hint: combo('.'), icon: 'focus', run: () => a.setFocus(!a.focus()) },
     ...THEMES.filter(([id]) => id !== a.theme()).map(([id, l]) => ({ group: 'Vista', label: 'Tema ' + l.toLowerCase(), icon: 'theme', run: () => a.setTheme(id) })),
     ...(a.real ? [
@@ -92,6 +102,7 @@ export function Palette(p: { app: App }) {
     ] as Cmd[] : []),
   ]);
   const list = createMemo(() => { const s = q().toLowerCase().trim(); return s ? all().filter(c => (c.label + ' ' + (c.hint ?? '')).toLowerCase().includes(s)) : all().filter(c => c.group !== 'Brain'); });
+  const aLaVista = () => document.querySelector('.palette-list li.on')?.scrollIntoView({ block: 'nearest' });
   createEffect(() => setSel(Math.min(sel(), Math.max(list().length - 1, 0))));
   const go = (c?: Cmd) => { if (!c) return; a.setPalette(false); c.run(); };
   return (
@@ -100,17 +111,23 @@ export function Palette(p: { app: App }) {
         <div class="palette-in"><Icon name="search" size={16} />
           <input ref={input} id="palette-q" placeholder="Ir, buscar o ejecutar" value={q()} onInput={e => { setQ(e.currentTarget.value); setSel(0); }}
             onKeyDown={e => {
-              if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.min(sel() + 1, Math.max(list().length - 1, 0))); }
-              if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(sel() - 1, 0)); }
+              if (e.key === 'ArrowDown') { e.preventDefault(); setSel(Math.min(sel() + 1, Math.max(list().length - 1, 0))); aLaVista(); }
+              if (e.key === 'ArrowUp') { e.preventDefault(); setSel(Math.max(sel() - 1, 0)); aLaVista(); }
               if (e.key === 'Enter') go(list()[sel()]);
             }} /></div>
         <ul class="palette-list">
           <For each={list()}>{(c, i) => (<>
             <Show when={i() === 0 || list()[i() - 1].group !== c.group}><li class="pgroup">{c.group}</li></Show>
-            <li classList={{ on: i() === sel() }} onMouseEnter={() => setSel(i())} onClick={() => go(c)}>{c.group === 'Herramientas' ? <CIcon name={c.icon} size={15} /> : <Icon name={c.icon} size={15} />}<span>{c.label}</span><em>{c.hint}</em></li>
+            <li classList={{ on: i() === sel() }} onMouseMove={() => setSel(i())} onClick={() => go(c)}>{c.sesion ? <Estado state={c.sesion.state} /> : c.group === 'Herramientas' ? <CIcon name={c.icon} size={15} /> : <Icon name={c.icon} size={15} />}<span>{c.label}</span><Show when={c.hint}><kbd>{c.hint}</kbd></Show></li>
           </>)}</For>
           <Show when={!list().length}><li class="empty">Nada coincide</li></Show>
         </ul>
+        <div class="palette-pv" aria-hidden="true"><Show when={list()[sel()]}>{c => (
+          <Show when={c().sesion || c().texto}>
+            <p class="pv-h"><Show when={c().sesion} fallback={c().group === 'Herramientas' ? <CIcon name={c().icon} size={15} /> : <Icon name={c().icon} size={15} />}>{s => <Estado state={s().state} />}</Show><b>{c().label}</b>
+              <span>{c().sesion ? `${engineLabel(c().sesion!.agent)} · ${hace(c().sesion!.updatedAt)}` : c().pie}</span></p>
+            <p class="pv-t">{c().texto || (c().sesion ? nombreEstado(c().sesion!.state).replace(/^./, x => x.toUpperCase()) : '')}</p>
+          </Show>)}</Show></div>
       </div>
     </div>
   );
