@@ -12,6 +12,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 //    revoca URLs blob:; A->B->A conserva borradores/adjuntos; carreras con readFiles() y send() en vuelo.
 // 5. Cola en streaming: texto encola (editar/reordenar/cancelar); adjuntos en streaming avisan y no se pierden.
 const HARNESS_TSX = `
+import { waitUntil } from '/tests/waitUntil.ts';
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 function defer<T>(): Deferred<T> {
   let resolve!: (v: T) => void;
@@ -128,14 +129,6 @@ function ok(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error('ASSERTION FAILED: ' + msg);
 }
 const wait = (ms = 25) => new Promise((r) => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 4000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    if (fn()) return;
-    await wait(20);
-  }
-  throw new Error('Timeout: ' + msg);
-}
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 
 // PNG 1x1 válido en bytes

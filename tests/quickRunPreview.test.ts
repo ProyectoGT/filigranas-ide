@@ -41,6 +41,7 @@ async function startStubServers(): Promise<{ ports: PreviewPorts; origins: strin
 
 /** IPC de Tauri controlado y del arnés de preview: dos proyectos con servicios sobre puertos efímeros propios. */
 const buildEntry = (ports: PreviewPorts) => `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 const PORTS = ${JSON.stringify(ports)};
 const urlOf = (port: number, path = '/') => 'http://127.0.0.1:' + port + path;
 const mk = (id: string, port: number | null, state = 'stopped') => ({ id, name: id, command: 'pnpm dev:' + id, port, state, pid: state === 'running' ? 4242 : null, exitCode: null, logs: null, run: state === 'running' ? 'previo-' + id : null });
@@ -72,7 +73,7 @@ let cb = 0;
 const ok = (c: unknown, m: string) => { if (!c) throw new Error(m); };
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
 const nextFrames = () => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
-async function until(fn: () => boolean, m: string, t = 10000) { const t0 = Date.now(); while (Date.now() - t0 < t) { if (fn()) return; await wait(15); } throw new Error('Timeout: ' + m); }
+const until = createWaitUntil({ timeoutMs: 10000, intervalMs: 15 });
 const phase = (p: string, detail?: string) => (window as any).__quickRunPhase?.(p, detail);
 const report = (body: string) => (window as any).__quickRunReport(body);
 

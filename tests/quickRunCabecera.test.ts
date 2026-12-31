@@ -19,6 +19,7 @@ const html = `<!doctype html><html lang="es"><head><meta charset="utf-8" /><link
 <style>body{margin:0;background:#888;font:11px sans-serif}.caso{position:relative;width:1100px;overflow:hidden;margin-bottom:6px}
 .caso iframe{border:0;transform-origin:0 0;position:absolute;left:0;top:0}.caso b{position:absolute;right:4px;bottom:2px;color:#fff;background:#000a;padding:0 4px;z-index:2}</style></head>
 <body><div id="casos"></div><script type="module">
+import { createWaitUntil } from '/tests/waitUntil.ts';
 const CASOS = ${JSON.stringify(CASOS)};
 const FRANJA = ${FRANJA};
 const t0All = performance.now();
@@ -38,15 +39,7 @@ const report = async body => {
   try { return !!navigator.sendBeacon?.('${REPORT}', text); } catch { return false; }
 };
 const wait = ms => new Promise(r => setTimeout(r, ms));
-async function until(fn, m, t = 15000, diag = null) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < t) {
-    try { if (await fn()) return; } catch {}
-    await wait(30);
-  }
-  const extra = diag ? ' [' + diag() + ']' : '';
-  throw new Error('Timeout (' + t + 'ms): ' + m + extra);
-}
+const until = createWaitUntil({ timeoutMs: 15000, intervalMs: 30, ignoreErrors: true });
 window.addEventListener('error', e => phase('parent_error', e.error?.stack || e.message || 'window error'));
 window.addEventListener('unhandledrejection', e => phase('parent_rejection', e.reason?.stack || String(e.reason)));
 const cortan = (a, b) => a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1;

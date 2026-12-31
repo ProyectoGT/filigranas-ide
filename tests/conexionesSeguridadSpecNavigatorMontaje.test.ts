@@ -4,6 +4,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 import { redactarSecretos } from '../src/next3/data/veracidad.ts';
 
 const CONEXIONES_HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 function defer<T>(): Deferred<T> {
   let resolve!: (v: T) => void;
@@ -138,14 +139,7 @@ let cbId = 0;
 const reportPhase = (phase: string, detail?: string) => (window as any).__brainPhase?.(phase, detail);
 const sendReport = (outcome: string) => (window as any).__brainReport?.(outcome) ?? Promise.resolve();
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(pred: () => boolean, label: string, timeoutMs = 6000) {
-  const t0 = performance.now();
-  while (performance.now() - t0 < timeoutMs) {
-    if (pred()) return;
-    await wait(20);
-  }
-  throw new Error('Timeout esperando: ' + label);
-}
+const waitUntil = createWaitUntil({ timeoutMs: 6000 });
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error('Assertion failed: ' + msg);
 }
@@ -372,6 +366,7 @@ function findButton(root: ParentNode, label: string): HTMLButtonElement {
 `;
 
 const SEGURIDAD_PREFS_HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 function defer<T>(): Deferred<T> {
   let resolve!: (v: T) => void;
@@ -416,14 +411,7 @@ let cbId = 0;
 const reportPhase = (phase: string, detail?: string) => (window as any).__brainPhase?.(phase, detail);
 const sendReport = (outcome: string) => (window as any).__brainReport?.(outcome) ?? Promise.resolve();
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(pred: () => boolean, label: string, timeoutMs = 6000) {
-  const t0 = performance.now();
-  while (performance.now() - t0 < timeoutMs) {
-    if (pred()) return;
-    await wait(20);
-  }
-  throw new Error('Timeout esperando: ' + label);
-}
+const waitUntil = createWaitUntil({ timeoutMs: 6000 });
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error('Assertion failed: ' + msg);
 }
@@ -534,6 +522,7 @@ function findButton(root: ParentNode, label: string): HTMLButtonElement {
 `;
 
 const NAVIGATOR_HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 let cbId = 0;
 (window as any).__TAURI_INTERNALS__ = {
   metadata: { currentWindow: { label: 'main' }, currentWebview: { label: 'main', windowLabel: 'main' } },
@@ -544,14 +533,7 @@ let cbId = 0;
 const reportPhase = (phase: string, detail?: string) => (window as any).__brainPhase?.(phase, detail);
 const sendReport = (outcome: string) => (window as any).__brainReport?.(outcome) ?? Promise.resolve();
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(pred: () => boolean, label: string, timeoutMs = 4000) {
-  const t0 = performance.now();
-  while (performance.now() - t0 < timeoutMs) {
-    if (pred()) return;
-    await wait(15);
-  }
-  throw new Error('Timeout esperando: ' + label);
-}
+const waitUntil = createWaitUntil({ timeoutMs: 4000, intervalMs: 15 });
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error('Assertion failed: ' + msg);
 }
@@ -640,6 +622,7 @@ function assert(cond: unknown, msg: string): asserts cond {
 `;
 
 const SPEC_HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 type Deferred<T> = { promise: Promise<T>; resolve: (v: T) => void; reject: (e: unknown) => void };
 function defer<T>(): Deferred<T> {
   let resolve!: (v: T) => void;
@@ -762,14 +745,7 @@ let cbId = 0;
 const reportPhase = (phase: string, detail?: string) => (window as any).__brainPhase?.(phase, detail);
 const sendReport = (outcome: string) => (window as any).__brainReport?.(outcome) ?? Promise.resolve();
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(pred: () => boolean, label: string, timeoutMs = 4000) {
-  const t0 = performance.now();
-  while (performance.now() - t0 < timeoutMs) {
-    if (pred()) return;
-    await wait(15);
-  }
-  throw new Error('Timeout esperando: ' + label);
-}
+const waitUntil = createWaitUntil({ timeoutMs: 4000, intervalMs: 15 });
 function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error('Assertion failed: ' + msg);
 }

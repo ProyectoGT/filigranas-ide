@@ -4,6 +4,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 
 // Montaje real en Chromium headless de Desk + Sidebar + Pulso + Palette + Ajustes (RF-10, CA-12, RF-02, CA-02, CA-04, UX-40).
 const HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 const state = {
   halted: false,
   projects: [
@@ -149,14 +150,7 @@ function assert(cond: unknown, msg: string): asserts cond {
 }
 
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 6000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    if (fn()) return;
-    await wait(25);
-  }
-  throw new Error('Timeout: ' + msg);
-}
+const waitUntil = createWaitUntil({ timeoutMs: 6000, intervalMs: 25 });
 
 const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase?.(phase, detail);
 const sendReport = async (outcome: string) => {
