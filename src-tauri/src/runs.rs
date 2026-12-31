@@ -93,7 +93,11 @@ pub fn fail_start(conn: &Connection, run: i64, error: &str) -> rusqlite::Result<
     conn.execute("UPDATE task_runs SET error=coalesce(error,?2) WHERE id=?1 AND outcome!='completed'",params![run,error])?;
     if ended { return Ok(()); }
     let preparing: bool=conn.query_row("SELECT outcome='preparing' FROM task_runs WHERE id=?1",[run],|r|r.get(0))?;
-    if preparing { finish(conn,run,"failed") } else { Ok(()) }
+    if preparing { finish(conn, run, start_error_outcome(error)) } else { Ok(()) }
+}
+
+pub(crate) fn start_error_outcome(error: &str) -> &'static str {
+    if error.starts_with("work_halted:") { "cancelled" } else { "failed" }
 }
 
 pub fn result(conn: &Connection, run: i64, text: Option<&str>, error: Option<&str>) -> rusqlite::Result<()> {
@@ -1110,6 +1114,11 @@ pub fn claim_queued(conn: &Connection) -> CmdResult<Option<QueueClaim>> {
     Ok(None)
 }
 
+// Detener cambia la generación bajo el mismo lock de SQLite que reclama la fila.
+fn claim_for_dispatch(conn: &Connection, gate: &crate::automation::DispatchGate) -> CmdResult<Option<(QueueClaim, u64)>> {
+    Ok(claim_queued(conn)?.map(|claim| (claim, gate.generation())))
+}
+
 pub fn wake_queue(app: &AppHandle) {
     let queued=app.state::<AppState>().db.lock().ok().and_then(|conn|conn.query_row("SELECT EXISTS(SELECT 1 FROM task_runs WHERE outcome='queued' AND ended_ms IS NULL)",[],|r|r.get::<_,bool>(0)).ok()).unwrap_or(false);
     if !queued {return;}
@@ -1118,9 +1127,10 @@ pub fn wake_queue(app: &AppHandle) {
         let state=app.state::<AppState>();
         let Ok(_worker)=state.flow_dispatch.lock() else {return};
         loop {
-            let next=state.db.lock().map_err(err).and_then(|conn|claim_queued(&conn));
-            let (run,id,prompt,effort)=match next {Ok(Some(next))=>next,Ok(None)=>break,Err(e)=>{eprintln!("cola Flow: {e}");break}};
+            let next=state.db.lock().map_err(err).and_then(|conn|claim_for_dispatch(&conn, &state.dispatch_gate));
+            let ((run,id,prompt,effort), generation)=match next {Ok(Some(next))=>next,Ok(None)=>break,Err(e)=>{eprintln!("cola Flow: {e}");break}};
             let result=(|| {
+                state.dispatch_gate.ensure_generation(&*state.db.lock().map_err(err)?, generation)?;
                 let session=crate::claude::open_session(&state,id)?;
                 let effort=crate::routing::prepare(&app,&session,run,effort)?;
                 let blocks_json: Option<String> = {
@@ -1134,8 +1144,8 @@ pub fn wake_queue(app: &AppHandle) {
                 let message = prepare_queued_message(std::path::Path::new(session.cwd()), &session.engine, prompt, blocks_json.as_deref())?;
                 if session.engine=="codex" {
                     let task=tasks::linked(&*state.db.lock().map_err(err)?,id).map_err(err)?;
-                    crate::codex::send_prepared(&app,&session.project,Some(&session),task,message,effort,run)
-                } else {crate::claude::send_prepared_content(&app,id,message,effort,Vec::new(),None,None,run)}
+                    crate::codex::send_prepared(&app,&session.project,Some(&session),task,message,effort,(run,generation))
+                } else {crate::claude::send_prepared_content(&app,id,message,effort,Vec::new(),None,Some(&session.engine),(run,generation))}
             })();
             if let Err(error)=result {record(&app,|conn|fail_start(conn,run,&error).map_err(err));}
             tasks::changed(&app);
@@ -1627,6 +1637,41 @@ mod queue_control_tests {
         crate::automation::set_halted(&mut conn, true).unwrap();
         assert_eq!(crate::db::session(&conn, s2).unwrap().unwrap().paused.as_deref(), Some("detener todo"));
         assert_eq!(crate::db::session(&conn, s1).unwrap().unwrap().paused, None);
+    }
+
+    #[test]
+    fn halt_cancels_the_claimed_flow_attempt_even_after_resume() {
+        use std::{sync::Mutex, time::{Duration, Instant}};
+
+        let db = Mutex::new(crate::db::open(std::path::Path::new(":memory:")).unwrap());
+        let gate = crate::automation::DispatchGate::default();
+        let (run, next, generation) = {
+            let conn = db.lock().unwrap();
+            let id = crate::db::create_session(&conn, "/proj-a", "opencode", "A", &["A"]).unwrap().id;
+            conn.execute("INSERT INTO tasks(id,project,title,goal,criteria,priority,risk,status)
+                VALUES (1,'/proj-a','T','G','C','normal','low','ready')", []).unwrap();
+            let run = enqueue_queued_row(&conn, "/proj-a", id, Some(1), "opencode", "primero", None, None).unwrap();
+            let next = enqueue_queued_row(&conn, "/proj-a", id, Some(1), "opencode", "segundo", None, None).unwrap();
+            let (claim, generation) = claim_for_dispatch(&conn, &gate).unwrap().unwrap();
+            assert_eq!(claim.0, run);
+            (run, next, generation)
+        };
+        let limit = || Instant::now() + Duration::from_secs(5);
+        gate.set_halted(&db, true, limit()).unwrap();
+        assert!(claim_for_dispatch(&db.lock().unwrap(), &gate).unwrap().is_none());
+        gate.set_halted(&db, false, limit()).unwrap();
+        let error = gate.enter(&db, generation).unwrap_err();
+        assert!(error.starts_with("work_halted:"), "{error}");
+
+        let conn = db.lock().unwrap();
+        fail_start(&conn, run, &error).unwrap();
+        let (outcome, reason, dispatched): (String, String, Option<i64>) =
+            conn.query_row("SELECT outcome,error,dispatched_ms FROM task_runs WHERE id=?1", [run],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
+        assert_eq!((outcome.as_str(), reason.as_str(), dispatched), ("cancelled", error.as_str(), None));
+        let (claim, generation) = claim_for_dispatch(&conn, &gate).unwrap().unwrap();
+        assert_eq!(claim.0, next);
+        gate.ensure_generation(&conn, generation).unwrap();
     }
 
     #[test]

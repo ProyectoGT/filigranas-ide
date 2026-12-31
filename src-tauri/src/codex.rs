@@ -961,16 +961,16 @@ pub(crate) fn send_turn(app: &AppHandle, path: &str, direct: Option<&db::Session
     message: crate::attachments::Message, effort: Option<String>,
 ) -> CmdResult<()> {
     let state=app.state::<AppState>();
-    let (run,task)={
+    let (run,task,generation)={
         let mut conn=state.db.lock().map_err(err)?;
         let manager=crate::chat::manager(&conn,path,direct.map(|s|s.id)).map_err(err)?;
         let task=if manager {task} else {match direct {Some(s)=>tasks::linked(&conn,s.id).map_err(err)?,None=>task}};
         let task=if task.is_none() && direct.is_some() && !manager {Some(tasks::delegation(&mut conn,path,None,&message.text.lines().find(|l|!l.trim().is_empty()).unwrap_or("Encargo").chars().take(110).collect::<String>(),&message.text,&message.text,"codex","senior")?)} else {task};
         if let (Some(s),Some(task))=(direct,task) { tasks::link(&conn,path,task,s.id)?; }
         let scope=direct.map(|s|runs::session_scope(s.id)).unwrap_or_else(||format!("pm:{path}"));
-        (runs::prepare(&conn,path,&scope,"codex",direct.map(|s|s.id),task,&message.text,manager)?,task)
+        (runs::prepare(&conn,path,&scope,"codex",direct.map(|s|s.id),task,&message.text,manager)?,task,state.dispatch_gate.generation())
     };
-    let result=send_prepared(app,path,direct,task,message,effort,run);
+    let result=send_prepared(app,path,direct,task,message,effort,(run,generation));
     if let Err(error)=&result { runs::record(app,|conn|runs::fail_start(conn,run,error).map_err(err)); }
     tasks::changed(app);
     result
@@ -978,11 +978,10 @@ pub(crate) fn send_turn(app: &AppHandle, path: &str, direct: Option<&db::Session
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn send_prepared(app: &AppHandle, path: &str, direct: Option<&db::Session>, task: Option<i64>,
-    mut message: crate::attachments::Message, effort: Option<String>, prepared: i64,
+    mut message: crate::attachments::Message, effort: Option<String>, (prepared, generation): (i64, u64),
 ) -> CmdResult<()> {
     let text = &message.text;
     let state = app.state::<AppState>();
-    let generation = state.dispatch_gate.generation();
     let gate = state.chat_gate.lock().map_err(err)?;
     let git_gate = state.publication.try_lock().map_err(|_| "hay una operación Git en curso; espera a que termine")?;
     let session_id = direct.map(|s| s.id);
@@ -1097,7 +1096,7 @@ pub(crate) fn send_prepared(app: &AppHandle, path: &str, direct: Option<&db::Ses
         let _wire = match state.dispatch_gate.enter(&state.db, generation) {
             Ok(wire) => wire,
             Err(error) => {
-                runs::record(app, |conn| runs::finish(conn, run, "cancelled").map_err(err));
+                runs::record(app, |conn| runs::finish(conn, run, runs::start_error_outcome(&error)).map_err(err));
                 return Err(error);
             }
         };
