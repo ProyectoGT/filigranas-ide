@@ -659,9 +659,9 @@ export class RealBackend implements FiligranasBackend {
       this.emit({ type: 'messages', sessionId: sid, messages: buildMessages(sid), streaming: !!appState.streamingBySession[sid] });
     }
   }
-  async createSession(project: string, title: string) {
+  async createSession(project: string, title: string, task?: number) {
     if (project !== appState.activeProject) await this.selectProject(project);
-    const made = await createConfigured();
+    const made = await createConfigured(task ?? null);
     if (made && title) await appActions.renameSession(made.sid, title);
     return made?.sid ?? null;
   }
