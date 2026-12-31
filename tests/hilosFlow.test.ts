@@ -449,6 +449,7 @@ async function retryImport(load: () => Promise<any>): Promise<any> {
 `;
 
 const HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 ${RETRY_IMPORT}
 // Monta Flow.tsx + Workspace.tsx reales con createApp + RealBackend + appActions e IPC Tauri controlado.
 const state = {
@@ -536,14 +537,7 @@ function assert(cond: unknown, msg: string): asserts cond {
 }
 
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 4500) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    if (fn()) return;
-    await wait(20);
-  }
-  throw new Error('Timeout: ' + msg);
-}
+const waitUntil = createWaitUntil({ timeoutMs: 4500 });
 
 function findButton(scope: ParentNode, text: string): HTMLButtonElement {
   const btn = [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text || b.getAttribute('aria-label') === text);
@@ -704,6 +698,7 @@ test('Flow.tsx + Workspace.tsx montados en Chromium real: paridad árbol/grafo, 
   });
 
 const SPLIT_HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 ${RETRY_IMPORT}
 // Monta Flow.tsx + Workspace.tsx reales en Chromium headless para verificar Abrir en split (RF-09/RF-08/CA-04).
 // Instala __TAURI_INTERNALS__ (con metadata de ventana para Windows CI) ANTES de los imports dinámicos.
@@ -790,14 +785,7 @@ function assert(cond: unknown, msg: string): asserts cond {
   if (!cond) throw new Error(msg);
 }
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 5000) {
-  const t0 = Date.now();
-  while (Date.now() - t0 < timeoutMs) {
-    try { if (fn()) return; } catch {}
-    await wait(20);
-  }
-  throw new Error('Timeout: ' + msg);
-}
+const waitUntil = createWaitUntil({ timeoutMs: 5000, ignoreErrors: true });
 function findButton(scope: ParentNode, text: string): HTMLButtonElement {
   const btn = [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text || b.getAttribute('aria-label') === text);
   assert(btn, 'Botón no encontrado: ' + text);

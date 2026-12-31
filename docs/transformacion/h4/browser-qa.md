@@ -124,10 +124,10 @@ Las fotos PNG y manifiestos finales se guardan fuera de Git en
 
 | Plataforma | Motor disponible | Verificación realizada | Pendiente |
 |---|---|---|---|
-| Windows | Edge/Chromium externo, perfil dedicado y pipe | Recorrido local real, PNG, aislamiento, red, assertions | Superficie Contraluz y certificación nativa WebView2 |
+| Windows | Chrome/Edge (Chromium) externo, perfil dedicado y pipe | Recorrido local real, PNG, aislamiento, red, assertions | Superficie Contraluz y certificación nativa WebView2 |
 | macOS | Chrome/Edge instalado; Safari no es adaptador CDP | Contrato y compilación en CI | Recorrido real macOS y captura/automatización nativa WKWebView |
 
-Sin Node o sin Chromium/Edge, `health_check` devuelve `Unavailable` y el motivo
+Sin Node o sin Chrome/Edge (Chromium), `health_check` devuelve `Unavailable` y el motivo
 concreto. Tener solo Safari no activa ningún fallback. Con dependencias presentes
 pero sin sesión, devuelve `NotConfigured`; `Ready` exige respuesta del navegador
 vivo por el pipe. Estas dependencias deben prepararse mediante instalación
