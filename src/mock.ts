@@ -3,7 +3,7 @@
 // Tauri; los datos viven en memoria y se pierden al recargar.
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
-import type { BrainGraphData, BrainGraphFilter, BrainEntry, BrainInference, Entry, GithubLoginStatus, Group, HealthRun, LocalService, Project, TaskPlan, WorkSession, Workspace } from './ipc';
+import type { BrainGraphData, BrainGraphFilter, BrainEntry, BrainInference, Entry, GithubLoginStatus, Group, HealthRun, InboxItem, LocalService, Project, RegistroEntrada, RegistroIssue, TaskPlan, WorkSession, Workspace } from './ipc';
 
 const mockPlans: TaskPlan[] = [];
 
@@ -320,7 +320,7 @@ mockIPC(
               ...mockInbox[idx],
               title,
               body: typeof input.body === 'string' ? input.body : mockInbox[idx].body,
-              kind: (input.kind as 'idea' | 'todo' | 'note' | undefined) ?? mockInbox[idx].kind,
+              kind: (input.kind as InboxItem['kind'] | undefined) ?? mockInbox[idx].kind,
               status: (input.status as 'open' | 'done' | 'archived' | undefined) ?? mockInbox[idx].status,
               project: input.project === undefined ? mockInbox[idx].project : (input.project as string | null),
               updatedAt: now,
@@ -333,7 +333,7 @@ mockIPC(
           project: (input.project as string | null | undefined) ?? null,
           title,
           body: typeof input.body === 'string' ? input.body : '',
-          kind: (input.kind as 'idea' | 'todo' | 'note' | undefined) ?? 'idea',
+          kind: (input.kind as InboxItem['kind'] | undefined) ?? 'idea',
           status: (input.status as 'open' | 'done' | 'archived' | undefined) ?? 'open',
           taskId: null as number | null,
           taskStatus: null as string | null,
@@ -343,6 +343,47 @@ mockIPC(
         mockInbox.unshift(created);
         return created;
       }
+      case 'registro_listar':
+        return mockRegistro(a.project);
+      case 'registro_ajustes':
+        return { issuesAuto: mockRegistroAuto.has(a.project), repository: 'demo/bitacola' };
+      case 'registro_ajustes_guardar':
+        if (a.issuesAuto) mockRegistroAuto.add(a.project);
+        else mockRegistroAuto.delete(a.project);
+        return null;
+      case 'registro_issue_revisar': {
+        const e = mockRegistro(a.project).find((x) => x.id === a.id) ?? fail('la entrada no pertenece a este proyecto');
+        const labels = e.tipo === 'bug' ? ['bug'] : e.tipo === 'doc' ? ['documentation'] : [];
+        return {
+          review: { id: 'mock-registro-review', message: 'Revisión simulada de issue', code: '0123456789ab' },
+          repository: 'demo/bitacola', publico: true, contenido: { title: e.title, body: e.body, labels },
+        };
+      }
+      case 'registro_issue_crear':
+      case 'registro_issue_enlazar': {
+        if (mockRegistroIssues.get(a.id)?.estado === 'enlazada') fail('esta entrada ya tiene una issue');
+        const number = Number(a.number ?? 9 + mockRegistroIssues.size);
+        mockRegistroIssues.set(a.id, {
+          estado: 'enlazada', repository: 'demo/bitacola', number, url: `https://github.com/demo/bitacola/issues/${number}`, issueState: 'OPEN', error: null,
+        });
+        return cmd === 'registro_issue_crear' ? mockRegistro(a.project) : null;
+      }
+      case 'registro_issue_cancelar':
+      case 'registro_issue_desenlazar':
+        mockRegistroIssues.set(a.id, { estado: 'descartada', repository: null, number: null, url: null, issueState: null, error: null });
+        return null;
+      case 'registro_issue_traer': {
+        const url = `https://github.com/demo/bitacola/issues/${a.number}`;
+        const ya = [...mockRegistroIssues].find(([, issue]) => issue.number === a.number);
+        if (ya) return ya[0];
+        const now = Math.floor(Date.now() / 1000);
+        const id = mockInboxNextId++;
+        mockInbox.unshift({ id, project: a.project, title: 'Cola de reintentos', body: '', kind: 'todo', status: 'open', taskId: null, taskStatus: null, createdAt: now, updatedAt: now });
+        mockRegistroIssues.set(`nota:${id}`, { estado: 'enlazada', repository: 'demo/bitacola', number: a.number, url, issueState: 'OPEN', error: null });
+        return `nota:${id}`;
+      }
+      case 'registro_issues_refrescar':
+        return 0;
       case 'inbox_promote_to_task': {
         const id = Number((args as Record<string, unknown> | undefined)?.id);
         const target = mockInbox.find((x) => x.id === id);
@@ -2185,13 +2226,29 @@ const mockInbox: {
   project: string | null;
   title: string;
   body: string;
-  kind: 'idea' | 'todo' | 'note';
+  kind: InboxItem['kind'];
   status: 'open' | 'done' | 'archived';
   taskId: number | null;
   taskStatus: string | null;
   createdAt: number;
   updatedAt: number;
 }[] = [];
+
+const mockRegistroAuto = new Set<string>();
+const mockRegistroIssues = new Map<string, RegistroIssue>();
+function mockRegistro(project: string): RegistroEntrada[] {
+  const notas = mockInbox.filter((it) => it.project === project).map((it): RegistroEntrada => ({
+    id: `nota:${it.id}`, itemId: it.id, taskId: it.taskId, title: it.title, body: it.body, criteria: '', priority: 'normal',
+    tipo: it.kind === 'todo' || (it.kind === 'idea' && it.taskId != null) ? 'tarea' : it.kind === 'note' ? 'nota' : it.kind,
+    status: it.status, phase: it.taskStatus, issue: mockRegistroIssues.get(`nota:${it.id}`) ?? null, updatedAt: it.updatedAt,
+  }));
+  const tareas = rel(project) === 'kaza' ? [] : mockTasks().map((t): RegistroEntrada => ({
+    id: `tarea:${t.id}`, itemId: null, taskId: t.id, tipo: 'tarea', title: t.title, body: t.goal, criteria: t.criteria, priority: t.priority,
+    status: t.phase === 'done' ? 'done' : t.phase === 'cancelled' ? 'archived' : 'open', phase: t.phase,
+    issue: mockRegistroIssues.get(`tarea:${t.id}`) ?? null, updatedAt: Math.floor(t.updatedAt / 1000),
+  }));
+  return [...notas, ...tareas].sort((x, y) => y.updatedAt - x.updatedAt);
+}
 
 const mockStashes: { name: string; subject: string }[] = [{ name: 'stash@{0}', subject: 'On main: prueba de la cola' }];
 
