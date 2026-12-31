@@ -579,7 +579,7 @@ const waitUntil = createWaitUntil({ timeoutMs: 8000 });
       state.closed = 0;
       for (const fn of state.eventos) fn({ event: 'close-guard', payload: null });
       const guardBtn = (label: string) =>
-        [...guardRoot.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === label) as HTMLButtonElement | undefined;
+        [...guardRoot.querySelectorAll('button')].find(b => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
       await waitUntil(() => !!guardBtn('Guardar y cerrar'), '7d CloseGuard abierto');
 
       state.writeMode = 'defer';

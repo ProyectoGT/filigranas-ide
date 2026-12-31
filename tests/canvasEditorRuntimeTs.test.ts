@@ -36,7 +36,9 @@ class FakeEditor {
   disposed = false;
   model: FakeModel | null = null;
   setModel(m: FakeModel) { if (this.disposed) throw new Error('editor desechado'); this.model = m; }
+  getModel() { return this.model; }
   addCommand() {}
+  onDidChangeCursorSelection() {}
   dispose() { this.disposed = true; }
 }
 (globalThis as Record<string, unknown>).__fakeMonaco = {

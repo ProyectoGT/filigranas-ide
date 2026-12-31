@@ -526,6 +526,7 @@ const sendReport = async (outcome: string) => {
     assert(restartBtn, 'Botón Reiniciar presente junto a Detener');
     restartBtn.click();
     await waitUntil(() => state.containerActions.some(a => a.id === 'c1' && a.action === 'restart'), 'Reiniciar invoca containerAction(c1, restart)');
+    await waitUntil(() => !restartBtn.disabled, 'Reiniciar libera bloqueo busy');
 
     // 8.3 Reset de confirm al cambiar de contenedor
     const detenerBtn = [...root.querySelectorAll('.cont-head button')].find(b => b.getAttribute('aria-label') === 'Detener') as HTMLButtonElement;

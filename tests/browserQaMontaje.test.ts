@@ -490,7 +490,7 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     const lateFinishExec = qaRef.exec({ kind: 'capture', includeCursor: true });
     await waitUntil(() => !!ipcState.commandDeferred, 'capture diferido antes de finish() en run-4');
     const finishCmdDef = ipcState.commandDeferred!;
-    findButton(root, 'Finalizar').click();
+    findButton(root, 'Finalizar y guardar evidencia').click();
     await waitUntil(() => qaRef.run() === null && ipcState.finishCalls.includes('run-4'), 'run-4 finalizado');
     finishCmdDef.resolve({
       runId: 'run-4',
