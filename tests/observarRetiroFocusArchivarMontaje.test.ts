@@ -249,8 +249,10 @@ const sendReport = async (outcome: string) => {
 
     // === 2. RF-02 + CA-02 + CA-04: Archivar Beta, ocultación no destructiva, restaurar y A -> B -> A ===
     await waitUntil(() => !!root.querySelector('[data-project-id="/repo/alfa"]') && !!root.querySelector('[data-project-id="/repo/beta"]'), 'Alfa y Beta visibles en Sidebar');
-    const archiveBeta = root.querySelector<HTMLButtonElement>('[data-archive-project="/repo/beta"]');
-    assert(archiveBeta, 'Botón visible para archivar Beta');
+    root.querySelector<HTMLButtonElement>('[data-mas="proyecto-/repo/beta"]')!.click();
+    await waitUntil(() => !!document.querySelector('.menu-f [data-archive-project="/repo/beta"]'), 'menú de Beta abierto');
+    const archiveBeta = document.querySelector<HTMLButtonElement>('.menu-f [data-archive-project="/repo/beta"]');
+    assert(archiveBeta, 'Acción para archivar Beta');
     archiveBeta.click();
 
     await waitUntil(() => !root.querySelector('[data-project-id="/repo/beta"]') && !!root.querySelector('[data-archived-projects="true"]'), 'Beta ocultado y sección Proyectos archivados visible');
@@ -281,7 +283,7 @@ const sendReport = async (outcome: string) => {
     app.openTool('flow');
     await waitUntil(() => !!root.querySelector('.desk.pair') && !!root.querySelector('aside.side'), 'Estado previo a Focus: pair + sidebar');
 
-    const focusBtn = root.querySelector<HTMLButtonElement>('header.top button[title^="Focus"]');
+    const focusBtn = root.querySelector<HTMLButtonElement>('header.top button[aria-label="Focus"]');
     assert(focusBtn, 'Botón Focus en cabecera');
     focusBtn.click();
     await waitUntil(() => !!root.querySelector('.desk.focus') && !root.querySelector('aside.side'), 'Focus oculta sidebar');

@@ -546,7 +546,7 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 4500) {
 }
 
 function findButton(scope: ParentNode, text: string): HTMLButtonElement {
-  const btn = [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+  const btn = [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text || b.getAttribute('aria-label') === text);
   assert(btn, 'Botón no encontrado: ' + text);
   return btn;
 }
@@ -649,7 +649,9 @@ const sendReport = async (outcome: string) => {
 
     // 4. Fallo de creación de subhilo en Workspace no envía al hijo anterior (102)
     state.failSubsession = true;
-    findButton(wsBox, 'Nuevo hilo').click();
+    // Con poco ancho la columna de contexto empieza cerrada: se pide desde el menú de la sesión.
+    const { accionesSesion } = await import('/src/next3/data/accionesSesion.ts');
+    accionesSesion(app, app.session()!, 'cabecera').find((x: any) => x.nombre === 'Nuevo hilo')!.hacer();
     await waitUntil(() => !!wsBox.querySelector('form.thread-form'), 'formulario Nuevo hilo abierto');
     const input = wsBox.querySelector<HTMLInputElement>('form.thread-form input[name="tt"]')!;
     input.value = 'Subhilo que debe fallar';
@@ -797,7 +799,7 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 5000) {
   throw new Error('Timeout: ' + msg);
 }
 function findButton(scope: ParentNode, text: string): HTMLButtonElement {
-  const btn = [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+  const btn = [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text || b.getAttribute('aria-label') === text);
   assert(btn, 'Botón no encontrado: ' + text);
   return btn;
 }

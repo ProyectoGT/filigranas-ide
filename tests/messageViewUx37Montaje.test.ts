@@ -191,16 +191,18 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     toolsBtn.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await waitUntil(() => toolsBtn.getAttribute('aria-expanded') === 'false', 'Escape cierra herramientas');
 
+    // El texto llega letra a letra: tras terminar el turno aún se está escribiendo.
+    await waitUntil(() => richEl.querySelector('a[data-externo]') !== null, 'el texto termina de escribirse');
     const extLink = richEl.querySelector('a[data-externo]') as HTMLAnchorElement;
     assert(extLink !== null && extLink.href === 'https://example.com/?a=1&b=2', 'enlace externo seguro preservado');
     extLink.click();
     await waitUntil(() => openedUrls.includes('https://example.com/?a=1&b=2'), 'clic en enlace externo invoca openExternal');
 
-    const sessionPermBtn = [...richEl.querySelectorAll('.perm-actions button')].find(b => b.textContent?.includes('Para la sesión')) as HTMLButtonElement;
-    assert(sessionPermBtn !== undefined, 'botón Para la sesión presente con sessionScope');
+    const sessionPermBtn = richEl.querySelector('.perm-actions [data-perm-act="session"]') as HTMLButtonElement;
+    assert(sessionPermBtn?.getAttribute('aria-label') === 'Permitir en esta sesión', 'botón Permitir en esta sesión presente con sessionScope');
     sessionPermBtn.click();
     await waitUntil(() => permCalls.length === 1 && permCalls[0].allow === true && permCalls[0].scope === 'session', 'onPermission recibe allow + scope session');
-    await waitUntil(() => richEl.querySelector('.callout.perm.settled .tag.ok')?.textContent === 'Permitido', 'permiso pasa a estado Permitido');
+    await waitUntil(() => !!richEl.querySelector('.pet-hecho[data-permiso-estado="allowed"]'), 'permiso pasa a estado Permitido');
     reportPhase('tools_links_perm_ok');
 
     // 5. Copiar mensaje y bloque de código: éxito con navigator.clipboard, fallback con execCommand, y fallo accesible sin excepción.
@@ -222,6 +224,7 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     assert(clipboardWrites[0] === fullMarkdown, 'copiar mensaje copia el texto completo');
     assert(copyMsgBtn.getAttribute('aria-label') === 'Mensaje copiado', 'aria-label accesible tras copiar mensaje');
 
+    await waitUntil(() => (richEl.querySelector('.mv-code-pre code')?.textContent ?? '').trimEnd().endsWith('">";'), 'el bloque de código termina de escribirse');
     const copyCodeBtn = richEl.querySelector('[data-action="copy-code"]') as HTMLButtonElement;
     assert(copyCodeBtn !== null, 'bloque de código tiene botón Copiar');
     clipboardMode = 'fail';
@@ -247,7 +250,7 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     const plainCopyBtn = plainEl.querySelector('[data-action="copy-message"]') as HTMLButtonElement;
     plainCopyBtn.click();
     await waitUntil(() => plainCopyBtn.getAttribute('data-copy-state') === 'error', 'fallo total muestra estado error accesible');
-    assert(/no se pudo copiar/i.test(plainCopyBtn.textContent ?? ''), 'texto semántico de error al copiar');
+    assert(/no se pudo copiar/i.test(plainCopyBtn.getAttribute('aria-label') ?? ''), 'texto semántico de error al copiar');
 
     // Reintentar discreto solo cuando se pasa onRetry.
     const retryBtn = richEl.querySelector('[data-action="retry"]') as HTMLButtonElement;
