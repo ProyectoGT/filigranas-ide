@@ -857,7 +857,7 @@ fn composer_request_body(model: &str, signals: &Value) -> Value {
                 "type": "choice",
                 "instructions": "Classify the most helpful next user intent in a multi-agent IDE based only on structured workflow signals. Choose none if there is no clear next step.",
                 "criteria": {
-                    "approve_plan": "The Project Manager just presented a plan waiting for user approval to begin delegation.",
+                    "approve_plan": "The orchestrator just presented a plan waiting for user approval to begin delegation.",
                     "fix_audit": "Code health or audit reported open findings or errors that need remediation and re-audit.",
                     "fix_ci": "An open Pull Request has failing CI checks that should be diagnosed and fixed.",
                     "resolve_blocker": "A task or session is blocked, failed, paused, or waiting on dependencies.",

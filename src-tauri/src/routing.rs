@@ -70,7 +70,7 @@ pub fn select(engine: &str, request: &Request, pinned: Option<&str>, effort: Opt
     };
     let (model, origin) = if let Some(id) = explicit {
         (models.iter().find(|m| m.id == id).ok_or_else(|| format!("el modelo {id} no está disponible en {engine}"))?,
-            if pinned.is_some() { "modelo fijado en la sesión" } else { "modelo solicitado por el PM" })
+            if pinned.is_some() { "modelo fijado en la sesión" } else { "modelo solicitado por el Orquestador" })
     } else if let Some(model) = preferred.iter().find_map(matched) {
         (model, "preferencia local por nivel; sin estimación de precio ni cuota")
     } else {
