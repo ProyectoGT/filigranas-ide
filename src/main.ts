@@ -23,6 +23,7 @@ import { iniciarDiarios, startEventHub } from './app/events';
 import './next3/pulido.css';
 import './next3/hilos.css';
 import './next3/registro.css';
+import './next3/flow.css';
 
 const nativo = isTauri();
 appActions.setNativeRuntime(nativo);

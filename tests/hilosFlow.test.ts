@@ -592,18 +592,22 @@ const sendReport = async (outcome: string) => {
     findButton(flowBox, 'Flujo').click();
 
     await waitUntil(
-      () => !!flowBox.querySelector('[data-hilo-graph-node="session"][data-session-id="103"]'),
-      'nieto 103 montado en grafo Flujo',
+      () => !!flowBox.querySelector('[data-hilo-graph-node="task"][data-task-id="T-30"]'),
+      'tareas montadas en Flujo',
     );
     reportPhase('mounted');
 
     // 1. Ausencia de T-11 y T-14 falsos en decisiones de modo real (solo T-30 bloqueada)
-    const decisionIds = [...flowBox.querySelectorAll<SVGGElement>('.dec[data-decision-id]')].map(el => el.dataset.decisionId);
+    const decisionIds = [...flowBox.querySelectorAll<HTMLElement>('[data-decision-id]')].map(el => el.dataset.decisionId);
     assert(JSON.stringify(decisionIds) === JSON.stringify(['T-30']), 'decisiones reales esperadas [T-30], obtenido: ' + JSON.stringify(decisionIds));
 
-    // 2. Paridad de dominio entre Flujo (grafo) y Árbol (raíz + hijo + nieto + delegaciones + artifact)
-    const graphSessionIds = [...flowBox.querySelectorAll<HTMLElement | SVGElement>('[data-hilo-graph-node="session"]')].map(el => el.dataset.sessionId);
+    // 2. Paridad de dominio entre Flujo, el mapa y Árbol (raíz + hijo + nieto + delegaciones + artifact)
     const graphTaskIds = [...flowBox.querySelectorAll<HTMLElement | SVGElement>('[data-hilo-graph-node="task"]')].map(el => el.dataset.taskId);
+    findButton(flowBox, 'Árbol').click();
+    await waitUntil(() => !!flowBox.querySelector('[data-hilos-view="arbol"]'), 'vista Árbol activa');
+    findButton(flowBox, 'Ver como mapa').click();
+    await waitUntil(() => !!flowBox.querySelector('[data-hilos-view="mapa"]'), 'mapa de hilos activo');
+    const graphSessionIds = [...flowBox.querySelectorAll<HTMLElement | SVGElement>('[data-hilo-graph-node="session"]')].map(el => el.dataset.sessionId);
     const graphArtIds = [...flowBox.querySelectorAll<HTMLElement | SVGElement>('[data-hilo-graph-node="artifact"]')].map(el => el.dataset.artifactId);
     assert(JSON.stringify(graphSessionIds) === JSON.stringify(['101', '102', '103']), 'sesiones en grafo: ' + JSON.stringify(graphSessionIds));
     assert(JSON.stringify(graphTaskIds) === JSON.stringify(['T-11', 'T-14', 'T-30']), 'tareas en grafo: ' + JSON.stringify(graphTaskIds));
@@ -611,7 +615,7 @@ const sendReport = async (outcome: string) => {
     const graphArtEdges = flowBox.querySelectorAll('[data-hilo-edge="artifact"]').length;
     assert(graphArtEdges === 0, 'en modo real no debe haber aristas artificiales de sesión a artifact, obtenido: ' + graphArtEdges);
 
-    findButton(flowBox, 'Árbol').click();
+    findButton(flowBox, 'Ver como lista').click();
     await waitUntil(() => !!flowBox.querySelector('[data-hilos-view="arbol"]'), 'vista Árbol activa');
     const treeSessionIds = [...flowBox.querySelectorAll<HTMLElement>('[data-hilo-tree-node="session"]')].map(el => el.dataset.sessionId);
     const treeTaskIds = [...flowBox.querySelectorAll<HTMLElement>('[data-hilo-tree-node="task"]')].map(el => el.dataset.taskId);
@@ -620,27 +624,30 @@ const sendReport = async (outcome: string) => {
     assert(JSON.stringify([...treeTaskIds].sort()) === JSON.stringify([...graphTaskIds].sort()), 'paridad tareas árbol vs grafo');
     assert(JSON.stringify(treeArtIds) === JSON.stringify(graphArtIds), 'paridad artifacts árbol vs grafo');
 
-    // 3. Navegación al ID exacto en Árbol (nieto 103) y en Flujo (hijo 102) + migas en Workspace
+    // 3. Navegación al ID exacto desde la ficha, en Árbol (nieto 103) y en el mapa (hijo 102) + migas en Workspace
+    const abrirFicha = async (sid: string) => { await waitUntil(() => !!flowBox.querySelector('[data-detail-kind="session"][data-detail-id="' + sid + '"]'), 'ficha de ' + sid); findButton(flowBox.querySelector('[data-detail-kind="session"]')!, 'Abrir conversación').click(); };
     const nietoBtn = flowBox.querySelector<HTMLButtonElement>('[data-hilo-tree-node="session"][data-session-id="103"]')!;
     nietoBtn.click();
+    await abrirFicha('103');
     await waitUntil(() => app.sessionId() === '103', 'navegación a nieto 103 desde Árbol');
     await waitUntil(
       () => !!wsBox.querySelector('[data-hilo-crumb="101"]') && !!wsBox.querySelector('[data-hilo-crumb="102"]'),
       'migas de Workspace muestran raíz 101 e hijo 102 para nieto 103',
     );
 
-    findButton(flowBox, 'Flujo').click();
-    await waitUntil(() => !!flowBox.querySelector('[data-hilos-view="flujo"]'), 'regreso a Flujo');
+    findButton(flowBox, 'Ver como mapa').click();
+    await waitUntil(() => !!flowBox.querySelector('[data-hilos-view="mapa"]'), 'regreso al mapa');
     const hijoNode = flowBox.querySelector<SVGGElement>('[data-hilo-graph-node="session"][data-session-id="102"]')!;
     hijoNode.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    await waitUntil(() => app.sessionId() === '102', 'navegación a hijo 102 desde grafo Flujo');
+    await abrirFicha('102');
+    await waitUntil(() => app.sessionId() === '102', 'navegación a hijo 102 desde el mapa');
 
     const artNode = flowBox.querySelector<SVGGElement>('[data-hilo-graph-node="artifact"][data-artifact-id="scr-a"]')!;
     artNode.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await waitUntil(() => !!flowBox.querySelector('[data-detail-kind="artifact"][data-detail-id="scr-a"]'), 'inspector muestra artifact scr-a');
     const artDetail = flowBox.querySelector('[data-detail-kind="artifact"][data-detail-id="scr-a"]')!;
-    assert(artDetail.querySelector('h4')?.textContent?.trim() === 'Revisión', 'en modo real Flow titula el bloque como Revisión');
-    const artChips = [...artDetail.querySelectorAll('.chips code')].map(el => el.textContent?.trim());
+    assert(artDetail.querySelector('h3')?.textContent?.trim() === 'Revisión', 'en modo real Flow titula el bloque como Revisión');
+    const artChips = [...artDetail.querySelectorAll('.ver code')].map(el => el.textContent?.trim());
     assert(JSON.stringify(artChips) === JSON.stringify(['r2']), 'en modo real Flow muestra solo la revisión actual [r2]: ' + JSON.stringify(artChips));
 
     // 4. Fallo de creación de subhilo en Workspace no envía al hijo anterior (102)
@@ -669,6 +676,7 @@ const sendReport = async (outcome: string) => {
 
     const hijoB = flowBox.querySelector<SVGGElement>('[data-hilo-graph-node="session"][data-session-id="202"]')!;
     hijoB.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await abrirFicha('202');
     await waitUntil(() => app.sessionId() === '202', 'navegación exacta a hijo 202 de B');
 
     await appActions.selectProject('A');
@@ -812,6 +820,7 @@ const sendReport = async (outcome: string) => {
       { Flow },
       { Workspace },
       { requestSplitSession },
+      { MenuFlotante },
     ] = await Promise.all([
       retryImport(() => import('solid-js/web')),
       retryImport(() => import('/src/app/store.ts')),
@@ -820,6 +829,7 @@ const sendReport = async (outcome: string) => {
       retryImport(() => import('/src/next3/views/Flow.tsx')),
       retryImport(() => import('/src/next3/views/Workspace.tsx')),
       retryImport(() => import('/src/next3/data/chatSplits.ts')),
+      retryImport(() => import('/src/next3/ui/Menu.tsx')),
     ]);
     reportPhase('split_imports_done');
 
@@ -834,7 +844,7 @@ const sendReport = async (outcome: string) => {
     render(() => (
       <div style={{ display: 'grid', 'grid-template-columns': '1fr 1fr', height: '100%' }}>
         <div id="ws-box"><Workspace app={app} compact={false} /></div>
-        <div id="flow-box"><Flow app={app} /></div>
+        <div id="flow-box"><Flow app={app} /></div><MenuFlotante />
       </div>
     ), root);
 
@@ -842,6 +852,13 @@ const sendReport = async (outcome: string) => {
     const wsBox = root.querySelector('#ws-box')!;
     // Flow abre por la Lista del registro; este recorrido empieza en Flujo.
     findButton(flowBox, 'Flujo').click();
+    // «Abrir al lado» está en el clic derecho de cada nodo.
+    const alLado = async (sel: string, datos: string) => {
+      const nodo = flowBox.querySelector<HTMLElement>(sel); assert(nodo, 'nodo ' + sel);
+      nodo.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 200 }));
+      await waitUntil(() => !!document.querySelector('.menu-f ' + datos), 'Abrir al lado en ' + sel);
+      document.querySelector<HTMLButtonElement>('.menu-f ' + datos)!.click();
+    };
     const panes = () => [...wsBox.querySelectorAll<HTMLElement>('.cs-pane')];
     const paneSessions = () => panes().map(p => p.dataset.session);
     const closeAllSplits = async () => {
@@ -854,7 +871,7 @@ const sendReport = async (outcome: string) => {
     };
 
     await waitUntil(
-      () => !!flowBox.querySelector('[data-hilo-graph-node="session"][data-session-id="107"]') && !!wsBox.querySelector('.composer'),
+      () => !!flowBox.querySelector('[data-hilo-graph-node="task"][data-task-id="T-30"]') && !!wsBox.querySelector('.composer'),
       'Flow y Workspace montados en proyecto A',
     );
     assert(panes().length === 0, 'arranca en panel único');
@@ -862,9 +879,7 @@ const sendReport = async (outcome: string) => {
     // 1. Abrir en split desde Árbol (sesión 103) -> 2 paneles con compositores independientes sobre sesiones canónicas.
     findButton(flowBox, 'Árbol').click();
     await waitUntil(() => !!flowBox.querySelector('[data-hilos-view="arbol"]'), 'vista Árbol activa');
-    const treeSplitBtn = flowBox.querySelector<HTMLButtonElement>('[data-open-split="session"][data-open-split-view="arbol"][data-session-id="103"]')!;
-    assert(treeSplitBtn, 'botón Abrir en split en Árbol para 103');
-    treeSplitBtn.click();
+    await alLado('[data-hilo-tree-node="session"][data-session-id="103"]', '[data-open-split="session"][data-open-split-view="arbol"][data-session-id="103"]');
     await waitUntil(() => panes().length === 2 && paneSessions().join(',') === '101,103' && app.sessionId() === '103', 'split desde Árbol abre 101 y 103: ' + paneSessions().join(','));
     assert(wsBox.querySelectorAll('.cs-pane .composer').length === 2, '2 compositores independientes montados desde Árbol');
     assert(app.w.sessions.filter(s => s.id === '103').length === 1, 'no se duplica la sesión canónica 103');
@@ -881,9 +896,7 @@ const sendReport = async (outcome: string) => {
     await waitUntil(() => app.sessionId() === '101', 'sesión activa 101 antes de Grafo');
     findButton(flowBox, 'Flujo').click();
     await waitUntil(() => !!flowBox.querySelector('[data-hilos-view="flujo"]'), 'vista Flujo activa');
-    const graphTaskSplit = flowBox.querySelector<SVGGElement>('[data-open-split="task"][data-open-split-view="flujo"][data-task-id="T-30"]')!;
-    assert(graphTaskSplit, 'acción Abrir en split en Grafo para tarea T-30');
-    graphTaskSplit.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await alLado('[data-hilo-graph-node="task"][data-task-id="T-30"]', '[data-open-split="task"][data-open-split-view="flujo"][data-task-id="T-30"]');
     await waitUntil(() => panes().length === 2 && paneSessions().join(',') === '101,102' && app.sessionId() === '102', 'split desde tarea en Grafo abre 101 y 102: ' + paneSessions().join(','));
     assert(wsBox.querySelectorAll('.cs-pane .composer').length === 2, '2 compositores independientes desde Grafo');
     reportPhase('split_graph_ok');
@@ -895,9 +908,10 @@ const sendReport = async (outcome: string) => {
     const taskNode14 = flowBox.querySelector<SVGGElement>('[data-hilo-graph-node="task"][data-task-id="T-14"]')!;
     taskNode14.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     await waitUntil(() => !!flowBox.querySelector('[data-detail-kind="task"][data-detail-id="T-14"]'), 'inspector muestra T-14');
-    const inspTaskSplit = flowBox.querySelector<HTMLButtonElement>('[data-open-split="task"][data-open-split-view="inspector"][data-task-id="T-14"]')!;
-    assert(inspTaskSplit, 'botón Abrir en split en Inspector de tarea T-14');
-    inspTaskSplit.click();
+    // De la ficha de la tarea a la de su hilo, y de ahí al lado.
+    flowBox.querySelector<HTMLButtonElement>('[data-detail-kind="task"] [data-hilo="103"]')!.click();
+    await waitUntil(() => !!flowBox.querySelector('[data-detail-kind="session"][data-detail-id="103"]'), 'ficha del hilo 103');
+    flowBox.querySelector<HTMLButtonElement>('[data-open-split="session"][data-open-split-view="inspector"][data-session-id="103"]')!.click();
     await waitUntil(() => panes().length === 2 && paneSessions().join(',') === '101,103' && app.sessionId() === '103', 'split desde Inspector abre 101 y 103: ' + paneSessions().join(','));
 
     // Marca run activo en 103 y cierra su panel: no debe detener ni alterar el run.
@@ -911,16 +925,17 @@ const sendReport = async (outcome: string) => {
     reportPhase('split_inspector_and_close_ok');
 
     // 4. Límite de 6 paneles con aviso explícito mediante toast y sin perder paneles previos.
+    findButton(flowBox, 'Árbol').click();
+    await waitUntil(() => !!flowBox.querySelector('[data-hilos-view="arbol"]'), 'Árbol para el mapa');
+    findButton(flowBox, 'Ver como mapa').click();
+    await waitUntil(() => !!flowBox.querySelector('[data-hilos-view="mapa"]'), 'mapa activo');
     for (const sid of ['102', '103', '104', '105', '106']) {
-      const btn = flowBox.querySelector<SVGGElement>('[data-open-split="session"][data-open-split-view="flujo"][data-session-id="' + sid + '"]')!;
-      assert(btn, 'acción Abrir en split en Grafo para ' + sid);
-      btn.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+      await alLado('[data-hilo-graph-node="session"][data-session-id="' + sid + '"]', '[data-open-split="session"][data-open-split-view="mapa"][data-session-id="' + sid + '"]');
       await waitUntil(() => paneSessions().includes(sid), 'panel abierto para ' + sid);
     }
     assert(panes().length === 6, '6 paneles abiertos antes del tope: ' + panes().length);
     const beforeLimit = paneSessions().join(',');
-    const btn107 = flowBox.querySelector<SVGGElement>('[data-open-split="session"][data-open-split-view="flujo"][data-session-id="107"]')!;
-    btn107.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    await alLado('[data-hilo-graph-node="session"][data-session-id="107"]', '[data-open-split="session"][data-session-id="107"]');
     await waitUntil(() => app.toasts.some(t => /6 paneles/i.test(t.title)), 'toast explícito al alcanzar el límite de 6 paneles');
     assert(panes().length === 6 && paneSessions().join(',') === beforeLimit, 'no pierde ni altera los 6 paneles previos');
     reportPhase('split_max_panes_ok');

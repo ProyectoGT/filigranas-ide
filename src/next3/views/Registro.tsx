@@ -74,6 +74,25 @@ function DeProyecto(p: { app: App; elegir?: boolean }) {
   );
 }
 
+const intro = (x: KeyboardEvent & { currentTarget: HTMLElement }) => { if (x.key === 'Enter' && !x.shiftKey) { x.preventDefault(); x.currentTarget.blur(); } else if (x.key === 'Escape') { x.preventDefault(); x.stopPropagation(); x.currentTarget.blur(); } };
+
+/** Cuándo está hecha. Se edita en su sitio; ya cumplida, solo se lee. */
+export function Condiciones(p: { lista: string[]; hecha?: boolean; cambiar?: (l: string[]) => void }) {
+  const [nueva, setNueva] = createSignal(false);
+  const fijar = (i: number, v: string) => { const l = [...p.lista], x = v.trim().replace(/\n+/g, ' '); if ((l[i] ?? '') === x) return; l[i] = x; p.cambiar?.(l.filter(Boolean)); };
+  return (
+    <>
+      <h3>Cuándo está hecha<Show when={p.cambiar}><button class="ib" data-n="Añadir condición" aria-label="Añadir condición" onClick={() => setNueva(true)}><Icon name="plus" size={15} /></button></Show></h3>
+      <For each={p.lista}>{(c, i) => (
+        <Show when={p.cambiar && !p.hecha} fallback={<div class="cond lista"><Show when={p.hecha} fallback={<i aria-hidden="true" />}><Estado state="done" /></Show><span>{c}</span></div>}>
+          <div class="cond"><i aria-hidden="true" /><textarea rows="1" aria-label={'Condición ' + (i() + 1)} value={c} onKeyDown={intro} onBlur={x => fijar(i(), x.currentTarget.value)} /></div>
+        </Show>
+      )}</For>
+      <Show when={nueva()}><div class="cond nueva"><i aria-hidden="true" /><textarea rows="1" aria-label="Condición nueva" ref={el => setTimeout(() => el.focus())} onKeyDown={intro} onBlur={x => { const v = x.currentTarget.value; setNueva(false); if (v.trim()) fijar(p.lista.length, v); }} /></div></Show>
+    </>
+  );
+}
+
 /** Inicio: la misma línea y lo último anotado. */
 export function AnotarInicio(p: { app: App }) {
   const a = p.app, r = registroDe(a);
@@ -130,6 +149,11 @@ export function Registro(p: { app: App; cuerpo: (taskId: string) => JSX.Element 
 
   onMount(() => { void r.cargar(); void r.cargarAjustes().then(() => r.refrescarIssues()); });
   createEffect(on(a.projectId, () => { setRev(null); setEnlace(null); setFiltro(''); setBuscar(null); }, { defer: true }));
+
+  // Una revisión, un enlace o un fallo a medias se ven aunque la ficha ocupe el panel.
+  createEffect(() => r.setDetras(!!rev() || !!enlace() || (!!fallida() && fallida()!.id === r.elegida())));
+  onCleanup(() => r.setDetras(false));
+  createEffect(() => { const e = r.entradas().find(x => x.id === r.pedida()); if (e) { r.setPedida(null); abrir(e.id); void pedir(e); } });
 
   const una = async (f: () => Promise<unknown>) => { if (ocupado()) return; setOcupado(true); try { await f(); } finally { setOcupado(false); } };
   const abrir = (id: string) => { r.setVerAjustes(false); r.elegir(id); };
@@ -207,7 +231,7 @@ export function Registro(p: { app: App; cuerpo: (taskId: string) => JSX.Element 
   );
 
   return (
-    <div class="reg" data-hilos-view="lista" ref={cuerpo}>
+    <div class="reg" classList={{ detras: r.detras() }} data-hilos-view="lista" ref={cuerpo}>
       <div class="reg-p">
         <div class="fr">
           <Show when={buscar() === null} fallback={
@@ -265,12 +289,9 @@ export function Registro(p: { app: App; cuerpo: (taskId: string) => JSX.Element 
 
   function Ficha(q: { e: RegistroEntrada }) {
     const e = () => elegida() ?? q.e;
-    const [nueva, setNueva] = createSignal(false);
     const lista = createMemo(() => condiciones(e().criteria));
     const hilos = createMemo(() => sesiones(e()));
     const t = () => tarea(e());
-    const fijar = (i: number, v: string) => { const l = [...lista()]; if (i < l.length && l[i] === v.trim()) return; l[i] = v.trim().replace(/\n+/g, ' '); void r.cambiar(e(), { criteria: l.filter(Boolean).join('\n') }); };
-    const intro = (x: KeyboardEvent & { currentTarget: HTMLElement }) => { if (x.key === 'Enter' && !x.shiftKey) { x.preventDefault(); x.currentTarget.blur(); } else if (x.key === 'Escape') { x.stopPropagation(); x.currentTarget.blur(); } };
     return (
       <aside class="fcx" aria-label="Ficha" data-ficha={e().id}>
         <header class="fcx-h">
@@ -282,9 +303,7 @@ export function Registro(p: { app: App; cuerpo: (taskId: string) => JSX.Element 
         <div class="fcx-b">
           <textarea class="tf" rows="1" aria-label="Título" maxLength={240} value={e().title} onKeyDown={intro} onBlur={x => { const v = x.currentTarget.value.trim().replace(/\n+/g, ' '); if (!v) x.currentTarget.value = e().title; else if (v !== e().title) void r.cambiar(e(), { title: v }); }} />
           <textarea rows="1" aria-label="Detalle" placeholder="Detalle" value={e().body === e().title ? '' : e().body} onKeyDown={x => { if (x.key === 'Escape') { x.stopPropagation(); x.currentTarget.blur(); } }} onBlur={x => { const v = x.currentTarget.value.trim(); if (v !== (e().body === e().title ? '' : e().body.trim())) void r.cambiar(e(), { body: v }); }} />
-          <h3>Cuándo está hecha<button class="ib" data-n="Añadir condición" aria-label="Añadir condición" onClick={() => { setNueva(true); enfocar('.cond.nueva textarea'); }}><Icon name="plus" size={15} /></button></h3>
-          <For each={lista()}>{(c, i) => <div class="cond"><i aria-hidden="true" /><textarea rows="1" aria-label={'Condición ' + (i() + 1)} value={c} onKeyDown={intro} onBlur={x => fijar(i(), x.currentTarget.value)} /></div>}</For>
-          <Show when={nueva()}><div class="cond nueva"><i aria-hidden="true" /><textarea rows="1" aria-label="Condición nueva" onKeyDown={intro} onBlur={x => { const v = x.currentTarget.value; setNueva(false); if (v.trim()) fijar(lista().length, v); }} /></div></Show>
+          <Condiciones lista={lista()} cambiar={l => void r.cambiar(e(), { criteria: l.join('\n') })} />
           <Show when={repo() && e().tipo !== 'idea'}>
             <h3>Issue</h3>
             <Show when={e().issue?.estado === 'enlazada'} fallback={<button class="cx-f" disabled={ocupado() || e().issue?.estado === 'programada' || e().issue?.estado === 'enviando'} onClick={() => void pedir(e())}><Icon name="issue" size={15} /><span class="n">{e().issue?.estado === 'programada' || e().issue?.estado === 'enviando' ? 'Creando issue' : 'Crear issue'}</span></button>}>
@@ -294,8 +313,6 @@ export function Registro(p: { app: App; cuerpo: (taskId: string) => JSX.Element 
           <h3>Hilos</h3>
           <For each={hilos()}>{s => <button class="cx-f" data-open={s.id} data-n={nombreEstado(s.state)} onClick={() => void a.openSession(s.id)}><Estado state={s.state} /><span class="n">{s.title}</span></button>}</For>
           <div class="fa">
-            <Show when={t()?.phase === 'verifying'}><button class="ib ya" disabled={!!t()?.acceptBlock} data-n="Aceptar" aria-label="Aceptar" onClick={() => void a.api.acceptTask?.(t()!.id)}><Icon name="check" size={16} /></button><Show when={t()?.acceptBlock}><span>{t()!.acceptBlock}</span></Show></Show>
-            <Show when={a.real && (t()?.state === 'error' || t()?.phase === 'paused_quota')}><button class="ib ya" disabled={!!t()?.retryBlock} data-n="Reintentar" aria-label="Reintentar la tarea" onClick={() => void a.api.retryTask?.(t()!.id)}><Icon name="retry" size={16} /></button><Show when={t()?.retryBlock}><span>{t()!.retryBlock}</span></Show></Show>
             <Show when={a.real && !hilos().length && e().status === 'open'}><button class="ib ya" data-n="Empezar una sesión con esta tarea" aria-label="Empezar una sesión con esta tarea" onClick={() => void r.empezar(e())}><Icon name="play" size={15} /></button></Show>
           </div>
           <Show when={t()?.id}>{id => p.cuerpo(id())}</Show>

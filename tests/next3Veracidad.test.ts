@@ -107,13 +107,13 @@ test('FE-07 Reintentar: error del núcleo como error; sin sesión, sin prompt o 
 });
 
 test('FE-07: Flow no emite toasts de éxito en modo real y la proyección no inventa resultado', () => {
-  const f = src('src/next3/views/Flow.tsx');
-  // el toast sólo sobrevive como demo del modo simulado: siempre dentro del fallback de `Show when={a.real}`
-  for (const t of ['Reintentando', 'Revisión aceptada']) {
-    assert.match(f, new RegExp(`<Show when=\\{(a\\.real\\} fallback=\\{|!a\\.real\\}>)<button[^>]*onClick=\\{\\(\\) => a\\.toast\\([^)]*title: '${t}`));
+  const f = src('src/next3/views/FlowFicha.tsx');
+  // el toast sólo existe en el modo simulado: siempre es la rama contraria a la llamada al núcleo
+  for (const [api, t] of [['retryTask', 'Reintentando'], ['acceptTask', 'Revisión aceptada']]) {
+    assert.match(f, new RegExp(`if \\(a\\.real\\) void a\\.api\\.${api}\\?\\.\\(t\\.id\\); else a\\.toast\\(\\{[^}]*title: '${t}`));
+    assert.equal(f.split(`title: '${t}`).length, 2);
   }
-  assert.match(f, /a\.api\.retryTask\?\.\(/);
-  assert.match(f, /a\.api\.acceptTask\?\.\(/);
+  assert.doesNotMatch(src('src/next3/views/Flow.tsx'), /title: '(Reintentando|Revisión aceptada)/);
   const r = src('src/next3/data/real.ts');
   assert.doesNotMatch(r, /result: t\.criteria/);
 });

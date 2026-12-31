@@ -39,6 +39,10 @@ function crear(a: App) {
   const [elegida, elegir] = createSignal<string | null>(null);
   const [anotando, setAnotando] = createSignal(false);
   const [ajustesDe, setAjustesDe] = createSignal<string | null>(null);
+  /** Entrada cuya issue se ha pedido desde otra vista: la Lista enseña su texto. */
+  const [pedida, setPedida] = createSignal<string | null>(null);
+  /** Con una revisión a la vista, en un panel estrecho la ficha no la tapa. */
+  const [detras, setDetras] = createSignal(false);
   const verAjustes = () => ajustesDe() === a.projectId();
   const setVerAjustes = (v: boolean) => setAjustesDe(v ? a.projectId() : null);
   let vez = 0, reloj: ReturnType<typeof setInterval> | undefined;
@@ -172,7 +176,9 @@ function crear(a: App) {
   }
   onCleanup(parar);
 
-  return { entradas, ajustes, fallo, cuenta, elegida, elegir, anotando, setAnotando, verAjustes, setVerAjustes, cargar, cargarAjustes, anotar, cambiar, borrar, revisar, publicar, deshacer, descartar, enlazar, desenlazar, cerrarIssue, traer, refrescarIssues, ajustar, abrirAjustes, empezar };
+  const abierta = () => !detras() && (verAjustes() || entradas().some(e => e.id === elegida()));
+
+  return { pedida, setPedida, detras, setDetras, abierta, entradas, ajustes, fallo, cuenta, elegida, elegir, anotando, setAnotando, verAjustes, setVerAjustes, cargar, cargarAjustes, anotar, cambiar, borrar, revisar, publicar, deshacer, descartar, enlazar, desenlazar, cerrarIssue, traer, refrescarIssues, ajustar, abrirAjustes, empezar };
 }
 export type Registro = ReturnType<typeof crear>;
 

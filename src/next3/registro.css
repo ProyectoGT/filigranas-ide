@@ -14,7 +14,7 @@
 .rt { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; min-height: 32px; padding: 0 0 0 10px; color: var(--ink); font-size: 13px; text-align: left; } .rt .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .rt .ico { flex: none; color: var(--ink3); }
 .nu { flex: none; min-width: 34px; font: 12px 'Geist Mono', ui-monospace, monospace; color: var(--ink3); text-align: right; text-decoration: none; } .nu > .ico { display: block; margin: 0 0 0 auto; } a.nu:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
 .nu2.ib { width: 28px; margin: 0 -7px 0 13px; } .nu2.bad { color: var(--bad); } .rf:hover .ib:hover, .rf.on .ib:hover { background: var(--line); }
-.qa { flex: none; width: 58px; font-size: 12px; color: var(--ink3); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.qa { flex: none; min-width: 86px; font-size: 12px; color: var(--ink3); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rh { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 0 10px; border-radius: var(--r); font-size: 13px; color: var(--ink3); } .rh:hover { background: var(--tint); } .rl .vacio { margin: 0; padding: 8px 10px; color: var(--ink3); }
 .ab3 { flex: none; padding: 10px 18px 6px; }
 .anot { display: flex; align-items: center; gap: 6px; min-height: 40px; margin: 0 0 0 -7px; } .anot input, .anot input:focus { flex: 1; min-width: 0; height: 36px; padding: 0 6px; border: 0; background: none; color: var(--ink); font: 14px 'Geist', sans-serif; outline: 0; } .anot input::placeholder { color: var(--ink3); opacity: 1; }
@@ -37,6 +37,7 @@
 .menu-f .peligro, .menu-f .peligro .ico { color: var(--bad); }
 /* Estrecho: la ficha ocupa el sitio de la lista. */
 @container reg (max-width: 640px) { .fcx { position: absolute; inset: 0; z-index: 3; width: auto; border: 0; background: var(--bg); } }
+@container reg (max-width: 640px) { .detras > .reg-p ~ .fcx, .detras .fcx { display: none; } }
 @container reg (max-width: 420px) { .fr-t { padding: 0 6px; gap: 4px; } .qa { display: none; } }
 
 /* Anotar desde cualquier sitio (⌘⇧N) y en Inicio. */

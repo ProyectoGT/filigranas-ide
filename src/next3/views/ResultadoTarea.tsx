@@ -3,6 +3,7 @@ import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, o
 import type { TaskRun } from '../../ipc';
 import type { App } from '../store';
 import type { Task } from '../types';
+import { FilaEvidencia } from './FlowFicha';
 import { evidenciaIntentos, resultadoDe } from '../data/resultadoTarea';
 
 type Lectura = { fase: 'cargando' } | { fase: 'error'; mensaje: string } | { fase: 'listo'; datos: TaskRun[] };
@@ -46,7 +47,7 @@ export function TextoResultado(p: { r: Resultado }): JSX.Element {
 export function EvidenciaTarea(p: { r: Resultado; tarea: Task }): JSX.Element {
   return (
     <div data-task-evidence>
-      <For each={[...p.tarea.evidence, ...evidenciaIntentos(listo(p.r) ?? [])]}>{e => <div class="ev"><b class={e.state}>{e.mark}</b><span>{e.label}</span><Show when={e.detail}><em>{e.detail}</em></Show></div>}</For>
+      <For each={[...p.tarea.evidence, ...evidenciaIntentos(listo(p.r) ?? [])]}>{e => <FilaEvidencia e={e} />}</For>
       <Show when={p.r.lectura().fase === 'cargando'}><p class="quiet">Leyendo los intentos…</p></Show>
       <Show when={p.r.lectura().fase === 'error'}><div class="row"><span class="quiet">No se pudieron leer los intentos.</span><button class="btn quiet" onClick={() => void p.r.leer()}>Reintentar</button></div></Show>
     </div>
