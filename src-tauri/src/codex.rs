@@ -42,7 +42,7 @@ fn retire_persona() -> Value {
 }
 
 /// Parámetros comunes de `thread/start` y `thread/resume`.
-/// El Project Manager (`direct == false`) opera SIEMPRE en sandbox `read-only`
+/// El Orquestador (`direct == false`) opera SIEMPRE en sandbox `read-only`
 /// y jamás puede ejecutar comandos ni modificar archivos: todo trabajo técnico
 /// debe delegarse mediante herramientas dinámicas.
 fn thread_params(cwd: &str, direct: bool) -> Value {
@@ -594,7 +594,7 @@ impl Codex {
                         let _ = rpc.respond_error(id, "Filigranas no admite esta petición todavía");
                         return;
                     }
-                    // Garantía arquitectónica: el Project Manager en Codex NUNCA ejecuta
+                    // Garantía arquitectónica: el Orquestador en Codex NUNCA ejecuta
                     // comandos ni modifica archivos; toda solicitud de ejecución/edición se rechaza.
                     let thread = params["threadId"].as_str().unwrap_or("").to_string();
                     let manager = approval_manager(&handle.state::<AppState>().db_read, &sh.sessions, &sh.projects, &thread);
@@ -931,7 +931,7 @@ fn direct_session(state: &AppState, project: &str, session: Option<i64>) -> CmdR
 
 fn ensure_pm_codex(state: &AppState, project: &str, session: Option<i64>) -> CmdResult<()> {
     if session.is_none() && crate::chat::pm_id(&*state.db.lock().map_err(err)?, project).map_err(err)?.is_some() {
-        return Err("el Project manager ha cambiado de proveedor".into());
+        return Err("el Orquestador ha cambiado de proveedor".into());
     }
     Ok(())
 }
@@ -1206,6 +1206,7 @@ fn steer_rpc(rpc: &Rpc, thread: &str, expected_turn: &str, text: &str) -> CmdRes
 
 pub fn steer(app: &AppHandle, thread: &str, text: &str) -> CmdResult<SteerReceipt> {
     let state = app.state::<AppState>();
+    crate::automation::ensure_not_halted(&*state.db.lock().map_err(err)?)?;
     let turn = state
         .codex
         .shared
@@ -1504,11 +1505,11 @@ mod tests {
         );
         let text = pm["developerInstructions"].as_str().unwrap();
         assert!(text.contains("Coordinación en Filigranas IDE"));
-        assert!(text.contains("Project manager"));
+        assert!(text.contains("Orquestador"));
         assert!(text.contains("NUNCA ejecutas trabajo técnico directamente"));
         let switch = retire_persona();
         assert_eq!((switch["role"].as_str(), switch["content"][0]["type"].as_str()), (Some("developer"), Some("input_text")));
-        assert!(switch["content"][0]["text"].as_str().unwrap().contains("Project manager"));
+        assert!(switch["content"][0]["text"].as_str().unwrap().contains("Orquestador"));
 
         let mut sessions = HashMap::new();
         sessions.insert("exec-t".into(), 1);

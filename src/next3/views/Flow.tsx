@@ -1,684 +1,277 @@
-// Flow + Hilos · proyección unificada árbol + grafo/carriles sobre las sesiones, delegaciones
-// y artifacts del proyecto activo (RF-09, FE-05/06/07). En modo real no inventa decisiones ni IDs demo.
-import { For, Show, createMemo, createSignal, onCleanup, onMount } from 'solid-js';
+// Flow: Lista (registro), Flujo (una fila por papel sobre las horas), Árbol (o mapa) y Especificación.
+// Todo sale del mismo dominio del proyecto activo. En modo real no inventa decisiones, ramas ni identificadores.
+import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
 import type { App } from '../store';
 import type { Task } from '../types';
-import { CIcon } from '../ui/Icon';
-import { Mark } from './Sidebar';
+import { requestSplitSession } from '../data/chatSplits';
+import { insertInto } from '../data/composer';
+import { buildHilosFlowDomain, resolveNodeNavigation, resolveSplitNavigation, type HiloArtifactNode, type HiloTreeNode } from '../data/hilosFlow';
+import { registroDe, urgente } from '../data/registro';
+import { Estado, nombreEstado } from '../ui/Estado';
+import { CIcon, Icon } from '../ui/Icon';
+import { menuEn, type Accion } from '../ui/Menu';
+import { CuerpoTarea, FichaArtifact, FichaHilo, FichaTarea, entradaDe, reintentar, type Foco, type Ir } from './FlowFicha';
 import { Registro } from './Registro';
 import { SpecView } from './Spec';
-import { faseTarea } from '../data/veracidad';
-import {
-  buildHilosFlowDomain,
-  resolveNodeNavigation,
-  resolveSplitNavigation,
-  type HiloNavTarget,
-  type HiloTreeNode,
-} from '../data/hilosFlow';
-import { requestSplitSession } from '../data/chatSplits';
 
-const LANES: [string, string][] = [['pep', 'Pep'], ['steve', 'Steve'], ['luisito', 'Luisito'], ['rahul', 'Rahul'], ['dani', 'Dani'], ['jev', 'Jev'], ['larry', 'Larry']];
-const T_MIN = -160, T_MAX = 40, LANE_H = 44, ROW_H = 34, LABEL_W = 150, TOP = 34;
-const ST: Record<Task['state'], string> = { done: 'cerrada', running: 'en marcha', waiting: 'te espera', blocked: 'bloqueada', error: 'error', idle: 'pendiente' };
-const SESSION_ST: Record<string, string> = { done: 'cerrada', running: 'en marcha', waiting: 'te espera', error: 'error', idle: 'en pausa' };
+const PAPELES: [string, string][] = [['orquestador', 'Orquestador'], ['planificador', 'Planificador'], ['programador', 'Programador'], ['tester', 'Tester'], ['documentador', 'Documentador'], ['auditor', 'Auditor'], ['jev', 'Jev'], ['larry', 'Larry']];
+const T_MIN = -160, T_MAX = 40, HORAS = 28, TU = 30, FILA = 30, BARRA_MIN = 26;
+const VISTAS = [['lista', 'Lista'], ['flujo', 'Flujo'], ['arbol', 'Árbol'], ['spec', 'Especificación']] as const;
 const hhmm = (min: number) => new Date(Date.now() + min * 6e4).toLocaleTimeString('es', { hour: '2-digit', minute: '2-digit' });
+const pct = (min: number) => (Math.max(T_MIN, Math.min(T_MAX, min)) - T_MIN) / (T_MAX - T_MIN) * 100;
+const tono = (s: Task['state']) => ({ done: 'hecha', running: 'marcha', waiting: 'espera', blocked: 'espera', error: 'error', idle: 'no' })[s];
 
-type InspectorFocus =
-  | { kind: 'task'; id: string }
-  | { kind: 'session'; id: string }
-  | { kind: 'artifact'; id: string };
+/** El título que no cabe se desplaza mientras se señala, sin salir de su recuadro. */
+function rodar(e: { currentTarget: HTMLElement }) {
+  const b = e.currentTarget, t = b.querySelector<HTMLElement>('.ct');
+  if (!t || b.classList.contains('corre') || t.scrollWidth <= t.parentElement!.clientWidth + 1) return;
+  b.classList.add('corre');
+  const d = t.offsetWidth + 28;
+  t.style.setProperty('--d', -d + 'px'); t.style.setProperty('--t', d / 45 + 's');
+}
+const parar = (e: { currentTarget: HTMLElement }) => { if (!e.currentTarget.matches(':hover, :focus-visible')) e.currentTarget.classList.remove('corre'); };
 
 export function Flow(p: { app: App }) {
-  const a = p.app;
-  const [scale, setScale] = createSignal<number | 'fit'>('fit');
-  const [W, setW] = createSignal(900);
-  const [treeMode, setTreeMode] = createSignal(false);
-  const [focus, setFocus] = createSignal<InspectorFocus | null>(null);
-  let box!: HTMLDivElement;
+  const a = p.app, reg = registroDe(a);
+  const [foco, setFoco] = createSignal<Foco | null>(null);
+  const [zoom, setZoom] = createSignal(1);
+  const [ancho, setAncho] = createSignal(900);
+  const [git, setGit] = createSignal(false);
+  let raiz!: HTMLDivElement, linea: HTMLDivElement | undefined;
 
-  const domain = createMemo(() =>
-    buildHilosFlowDomain({
-      projectId: a.projectId(),
-      activeSessionId: a.sessionId(),
-      sessions: a.w.sessions ?? [],
-      tasks: a.w.tasks ?? [],
-      artifacts: a.w.artifacts ?? [],
-      agents: a.w.agents ?? [],
-      real: a.real,
-      dev: import.meta.env.DEV,
-      sync: a.w.sync,
-    }),
-  );
-
+  const domain = createMemo(() => buildHilosFlowDomain({
+    projectId: a.projectId(), activeSessionId: a.sessionId(), sessions: a.w.sessions ?? [], tasks: a.w.tasks ?? [], artifacts: a.w.artifacts ?? [], agents: a.w.agents ?? [],
+    real: a.real, dev: import.meta.env.DEV, sync: a.w.sync,
+  }));
   const tasks = createMemo(() => domain().tasks);
-  const lanes = createMemo((): [string, string][] =>
-    a.real
-      ? [...new Set(tasks().map(t => t.lane))].map(l => [l, a.w.agents.find(g => g.id === l)?.name ?? 'Sin asignar'])
-      : LANES.filter(([id]) => tasks().some(t => t.lane === id)),
-  );
-  const ppm = () => (scale() === 'fit' ? Math.max(1.2, (W() - LABEL_W - 30) / (T_MAX - T_MIN)) : (scale() as number) * 5);
-  const x = (min: number) => LABEL_W + (min - T_MIN) * ppm();
+  const vista = () => a.modes.flowView;
+  const ver = (v: typeof a.modes.flowView) => { setFoco(null); a.setModes('flowView', v); };
+  const agente = (lane: string) => a.w.agents?.find(g => g.id === lane);
+  const papel = (lane: string) => (a.real ? agente(lane)?.name : PAPELES.find(x => x[0] === lane)?.[1] ?? agente(lane)?.name) ?? 'Sin asignar';
   const nowMin = () => a.now() * (2.5 / 60);
-  const end = (t: Task) => t.end ?? (t.state === 'running' || t.state === 'blocked' || t.state === 'waiting' ? nowMin() : t.start + 12);
+  // Lo pendiente aún no ha empezado: va siempre después de «ahora», aunque se anotara antes.
+  const ini = (t: Task) => (t.state === 'idle' ? Math.max(t.start, nowMin() + 4) : t.start);
+  const fin = (t: Task) => Math.max(ini(t), t.end ?? (t.state === 'running' || t.state === 'blocked' || t.state === 'waiting' ? nowMin() : t.state === 'idle' ? T_MAX - 2 : t.start + 12));
 
-  // Las tareas de un carril que coinciden en el tiempo se reparten en filas para que no se pisen.
-  const rows = createMemo(() => {
-    const row = new Map<string, number>(), count = new Map<string, number>();
-    for (const [lane] of lanes()) {
-      const until: number[] = [];
-      for (const t of tasks().filter(z => z.lane === lane).sort((m, n) => m.start - n.start)) {
-        let r = until.findIndex(u => u <= x(t.start)); if (r < 0) r = until.length;
-        until[r] = Math.max(x(end(t)), x(t.start) + (t.id.length + t.title.length) * 6.4) + 12;
-        row.set(t.id, r);
+  const enfocar = (f: Foco | null) => {
+    if (!f) { setFoco(null); return; }
+    const nav = resolveNodeNavigation(f, domain());
+    if (!nav) return;
+    if (nav.kind === 'task') a.setModes('task', nav.taskId);
+    setFoco(f);
+  };
+  // Otra pantalla puede pedir una tarea concreta.
+  createEffect(on(() => a.modes.task, id => { if (domain().taskById.has(id)) setFoco({ kind: 'task', id }); }, { defer: true }));
+  createEffect(on(a.projectId, () => setFoco(null), { defer: true }));
+
+  const abrir = (sid: string) => { const n = resolveNodeNavigation({ kind: 'session', id: sid }, domain()); if (n?.kind === 'session') void a.openSession(n.sessionId, n.projectId); };
+  const alLado = (f: Foco) => { const n = resolveSplitNavigation(f, domain()); if (!n) return; requestSplitSession(n.projectId, n.sessionId); if (a.home()) a.conversation(); };
+  const studio = (id: string) => { const n = resolveNodeNavigation({ kind: 'artifact', id }, domain()); if (n?.kind !== 'artifact') return; a.setModes('studio', n.artifactId); a.openTool(n.tool); };
+  const copiar = (id: string) => void navigator.clipboard.writeText(id).then(() => a.toast({ tone: 'ok', title: id + ' copiado' }), () => a.toast({ tone: 'bad', title: 'No se ha podido copiar' }));
+
+  const acciones = (f: Foco): Accion[] => {
+    if (f.kind === 'artifact') return [{ icono: 'studio', nombre: 'Abrir en Studio', hacer: () => studio(f.id) }];
+    const l: Accion[] = [], n = resolveSplitNavigation(f, domain());
+    if (n) l.push({ icono: 'chat', nombre: 'Abrir conversación', hacer: () => abrir(n.sessionId) },
+      { icono: 'split-row', nombre: 'Abrir al lado', datos: { 'open-split': f.kind, 'open-split-view': vista(), 'session-id': n.sessionId, ...(f.kind === 'task' ? { 'task-id': f.id } : {}) }, hacer: () => alLado(f) });
+    if (f.kind === 'session') return l;
+    const t = domain().taskById.get(f.id)!, e = entradaDe(a, f.id);
+    if (t.state === 'error' || t.phase === 'paused_quota') l.push({ icono: 'retry', nombre: 'Reintentar', desactivada: a.real && !!t.retryBlock, hacer: () => reintentar(a, t) });
+    if (e && reg.ajustes().repository && (!e.issue || e.issue.estado === 'descartada')) l.push({ icono: 'issue', nombre: 'Crear issue', hacer: () => { ver('lista'); reg.setPedida(e.id); } });
+    if (e) l.push({ icono: 'bandera', nombre: urgente(e) ? 'Quitar urgente' : 'Marcar urgente', hacer: () => void reg.cambiar(e, { priority: urgente(e) ? 'normal' : 'urgent' }) });
+    l.push({ icono: 'copy', nombre: 'Copiar número', hacer: () => copiar(f.id) });
+    return l;
+  };
+  const menu = (e: MouseEvent, f: Foco) => { enfocarSinTapar(f); menuEn(e, acciones(f)); };
+  // En un panel estrecho la ficha lo ocupa entero: el clic derecho solo señala.
+  const enfocarSinTapar = (f: Foco) => { if (!estrecho()) enfocar(f); };
+  const ir: Ir = { dominio: domain, papel, enfocar, abrir, alLado, acciones };
+
+  onMount(() => { const ro = new ResizeObserver(() => { if (raiz.clientWidth) setAncho(raiz.clientWidth); }); ro.observe(raiz); onCleanup(() => ro.disconnect()); });
+  const estrecho = () => ancho() <= 640;
+  const tapada = () => estrecho() && (vista() === 'lista' ? reg.abierta() : vista() !== 'spec' && !!foco());
+
+  // Filas: las tareas de un papel que coinciden en el tiempo se reparten para no pisarse.
+  const filas = createMemo(() => {
+    const ids = a.real ? [...new Set(tasks().map(t => t.lane))].map(l => [l, papel(l)] as [string, string]) : PAPELES.filter(([id]) => tasks().some(t => t.lane === id));
+    const minimo = BARRA_MIN / Math.max(1, (ancho() - 112) * zoom()) * (T_MAX - T_MIN), tareas = new Map<string, number>();
+    let y = HORAS + TU;
+    const carriles = ids.map(([id, nombre]) => {
+      const hasta: number[] = [], top = y;
+      for (const t of tasks().filter(z => z.lane === id).sort((m, n) => ini(m) - ini(n))) {
+        let r = hasta.findIndex(u => u <= ini(t)); if (r < 0) r = hasta.length;
+        hasta[r] = Math.max(fin(t), ini(t) + minimo) + .5;
+        tareas.set(t.id, top + r * FILA + 7);
       }
-      count.set(lane, Math.max(1, until.length));
-    }
-    return { row, count };
-  });
-  const lanesH = (n: number) => lanes().slice(0, n).reduce((h, [l]) => h + LANE_H + (rows().count.get(l)! - 1) * ROW_H, 0);
-  const laneY = (lane: string) => TOP + LANE_H + lanesH(lanes().findIndex(l => l[0] === lane)) + LANE_H / 2;
-  const taskY = (t: Task) => laneY(t.lane) + (rows().row.get(t.id) ?? 0) * ROW_H;
-  const gitY = () => TOP + LANE_H + lanesH(lanes().length) + 34;
-
-  const sel = createMemo(() => tasks().find(t => t.id === a.modes.task) ?? tasks()[0]);
-  const selectedSession = createMemo(() => {
-    const f = focus();
-    if (f?.kind === 'session') return domain().sessionById.get(f.id);
-    if (!tasks().length) return domain().sessionById.get(a.sessionId() ?? '') ?? domain().sessions[0];
-    return undefined;
-  });
-  const selectedArtifact = createMemo(() => {
-    const f = focus();
-    return f?.kind === 'artifact' ? domain().artifactById.get(f.id) : undefined;
-  });
-
-  const agent = (lane: string) => a.w.agents.find(g => g.id === lane);
-  const count = (s: Task['state'][]) => tasks().filter(t => s.includes(t.state)).length;
-  const decisions = () => domain().decisions;
-
-  const activeView = createMemo((): 'flujo' | 'arbol' | 'lista' | 'spec' => {
-    if (a.real && a.modes.flowView === 'spec') return 'spec';
-    if (a.modes.flowView === 'lista') return 'lista';
-    return treeMode() ? 'arbol' : 'flujo';
-  });
-
-  const openExactSession = (sid: string) => {
-    const nav = resolveNodeNavigation({ kind: 'session', id: sid }, domain());
-    if (!nav || nav.kind !== 'session') return;
-    setFocus({ kind: 'session', id: nav.sessionId });
-    void a.openSession(nav.sessionId, nav.projectId);
-  };
-
-  const selectExactTask = (tid: string) => {
-    const nav = resolveNodeNavigation({ kind: 'task', id: tid }, domain());
-    if (!nav || nav.kind !== 'task') return;
-    a.setModes('task', nav.taskId);
-    setFocus({ kind: 'task', id: nav.taskId });
-  };
-
-  const openTaskSession = (t: Task) => {
-    const nav = resolveNodeNavigation({ kind: 'task', id: t.id }, domain());
-    if (nav?.kind === 'task' && nav.sessionId) {
-      void a.openSession(nav.sessionId, nav.projectId);
-      return;
-    }
-    if (!a.real && import.meta.env.DEV && t.sessionId) {
-      void a.openSession(t.sessionId);
-    }
-  };
-
-  const selectExactArtifact = (artId: string) => {
-    const nav = resolveNodeNavigation({ kind: 'artifact', id: artId }, domain());
-    if (!nav || nav.kind !== 'artifact') return;
-    setFocus({ kind: 'artifact', id: nav.artifactId });
-  };
-
-  const openArtifactInStudio = (artId: string) => {
-    const nav = resolveNodeNavigation({ kind: 'artifact', id: artId }, domain());
-    if (!nav || nav.kind !== 'artifact') return;
-    a.setModes('studio', nav.artifactId);
-    a.openTool(nav.tool);
-  };
-
-  const openInSplitTarget = (target: HiloNavTarget) => {
-    const resolved = resolveSplitNavigation(target, domain());
-    if (!resolved) return;
-    if (resolved.sourceKind === 'session') {
-      setFocus({ kind: 'session', id: resolved.entityId });
-    } else {
-      a.setModes('task', resolved.entityId);
-      setFocus({ kind: 'task', id: resolved.entityId });
-    }
-    requestSplitSession(resolved.projectId, resolved.sessionId);
-    if (a.home()) a.conversation();
-  };
-
-  onMount(() => {
-    if (!box) return;
-    const ro = new ResizeObserver(() => setW(box.clientWidth));
-    ro.observe(box);
-    onCleanup(() => ro.disconnect());
-    // Ajustado cabe entero: desplazarlo solo escondería los nombres de los carriles.
-    setTimeout(() => { if (scale() !== 'fit') box?.scrollTo({ left: x(nowMin()) - box.clientWidth * .7 }); }, 60);
-  });
-  const nowScroll = () => box?.scrollTo({ left: x(nowMin()) - box.clientWidth / 2, behavior: 'smooth' });
-
-  const depPath = (d: Task, t: Task) => {
-    const x1 = x(end(d)), y1 = taskY(d), x2 = x(t.start), y2 = taskY(t), m = Math.max(x1 + 14, (x1 + x2) / 2);
-    return `M${x1} ${y1} C${m} ${y1} ${m} ${y2} ${x2} ${y2}`;
-  };
-
-  // Disposición determinista del grafo de hilos + delegaciones + artifacts (mismo dominio que Árbol).
-  const hierarchyLayout = createMemo(() => {
-    const d = domain();
-    const nodes: { node: HiloTreeNode; x: number; y: number }[] = [];
-    const posBySession = new Map<string, { x: number; y: number }>();
-    const NODE_W = 240, NODE_H = 44, STEP_X = 270, STEP_Y = 60;
-    d.flatTree.forEach((node, idx) => {
-      const nx = 16 + node.depth * STEP_X;
-      const ny = 16 + idx * STEP_Y;
-      nodes.push({ node, x: nx, y: ny });
-      posBySession.set(node.id, { x: nx, y: ny });
+      const alto = Math.max(1, hasta.length) * FILA + 8;
+      y += alto;
+      return { id, nombre, top, alto };
     });
-    const maxDepth = d.flatTree.reduce((m, n) => Math.max(m, n.depth), 0);
-    const artX = 16 + (d.flatTree.length ? (maxDepth + 1) * STEP_X : 0);
-    const artNodes = d.artifacts.map((art, idx) => ({
-      art,
-      x: artX,
-      y: 16 + idx * STEP_Y,
-    }));
-    const width = Math.max(520, artX + (artNodes.length ? NODE_W + 24 : 24));
-    const rowsCount = Math.max(nodes.length, artNodes.length, 1);
-    const height = Math.max(84, 16 + rowsCount * STEP_Y + 12);
-    return { nodes, posBySession, artNodes, width, height, NODE_W, NODE_H };
+    return { carriles, tareas, alto: y };
   });
+  const cadena = createMemo(() => {
+    const f = foco(), l: { de: Task; a: Task }[] = [];
+    if (f?.kind !== 'task') return l;
+    for (const t of tasks()) for (const d of t.deps) { const x = domain().taskById.get(d); if (x && (t.id === f.id || d === f.id)) l.push({ de: x, a: t }); }
+    return l;
+  });
+  const trazo = (c: { de: Task; a: Task }) => {
+    const x1 = pct(fin(c.de)), x2 = pct(ini(c.a)), m = x2 > x1 + 1 ? x2 - .8 : Math.min(x1, x2) - .8, y = (t: Task) => (filas().tareas.get(t.id) ?? 0) + 12;
+    return `M${x1} ${y(c.de)}H${Math.max(m, x1)}V${y(c.a)}H${x2}`;
+  };
+  const elegida = (kind: Foco['kind'], id: string) => foco()?.kind === kind && foco()?.id === id;
+  const irAhora = () => linea?.scrollTo({ left: linea.scrollWidth * pct(nowMin()) / 100 - linea.clientWidth / 2, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
 
-  const TreeBranch = (props: { node: HiloTreeNode }) => {
-    const n = () => props.node;
-    const isCurrent = () => a.sessionId() === n().id;
-    const isSelected = () => focus()?.kind === 'session' && focus()?.id === n().id;
-    return (
-      <div class="hilo-tree-branch" data-depth={n().depth}>
-        <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
-          <button
-            class="fl-row"
-            classList={{ on: isCurrent() || isSelected() }}
-            data-hilo-tree-node="session"
-            data-session-id={n().id}
-            data-depth={n().depth}
-            data-root-id={n().rootId}
-            style={{ flex: 1, 'padding-left': `${8 + n().depth * 20}px` }}
-            onClick={() => openExactSession(n().id)}
-          >
-            <code>{n().roleLabel}</code>
-            <span class="fl-t">
-              <Mark state={n().session.state} /> {n().session.title}
-            </span>
-            <span>{n().session.agent}</span>
-            <span class={'st st-' + n().session.state}>{SESSION_ST[n().session.state] ?? n().session.state}</span>
-            <span class="mono">{n().delegations.length ? `${n().delegations.length} del.` : n().id}</span>
-          </button>
-          <button
-            type="button"
-            class="btn quiet sm"
-            data-open-split="session"
-            data-open-split-view="arbol"
-            data-session-id={n().id}
-            title="Abrir conversación en split"
-            onClick={() => openInSplitTarget({ kind: 'session', id: n().id })}
-          >
-            Abrir en split
-          </button>
-        </div>
-        <For each={n().delegations}>{t => (
-          <div style={{ display: 'flex', 'align-items': 'center', gap: '6px' }}>
-            <button
-              class="fl-row"
-              classList={{ on: focus()?.kind === 'task' && sel()?.id === t.id }}
-              data-hilo-tree-node="task"
-              data-task-id={t.id}
-              data-session-id={t.sessionId ?? ''}
-              style={{ flex: 1, 'padding-left': `${28 + n().depth * 20}px` }}
-              onClick={() => selectExactTask(t.id)}
-            >
-              <code>{t.id}</code>
-              <span class="fl-t">{t.title}</span>
-              <span>{agent(t.lane)?.name ?? t.lane}</span>
-              <span class={'st st-' + t.state}>{ST[t.state]}</span>
-              <span class="mono">{t.deps.join(', ') || 'delegación'}</span>
-            </button>
-            <Show when={resolveSplitNavigation({ kind: 'task', id: t.id }, domain())}>{resolved => (
-              <button
-                type="button"
-                class="btn quiet sm"
-                data-open-split="task"
-                data-open-split-view="arbol"
-                data-task-id={t.id}
-                data-session-id={resolved().sessionId}
-                title="Abrir conversación dueña en split"
-                onClick={() => openInSplitTarget({ kind: 'task', id: t.id })}
-              >
-                Abrir en split
-              </button>
-            )}</Show>
-          </div>
-        )}</For>
-        <For each={n().children}>{child => <TreeBranch node={child} />}</For>
+  const Cuenta = () => <For each={[['waiting', 'Te esperan'], ['error', 'Con error'], ['running', 'En marcha'], ['done', 'Hechas']] as const}>{([s, n]) => (
+    <span class="su" data-n={n} data-cuenta={s}><Estado state={s} /><span class="num2">{tasks().filter(t => t.state === s || (s === 'waiting' && t.state === 'blocked')).length}</span></span>
+  )}</For>;
+  const Ib = (q: { icono: string; nombre: string; on?: boolean; hacer: () => void }) => <button class="ib" classList={{ on: q.on }} aria-pressed={q.on} data-n={q.nombre} aria-label={q.nombre} onClick={() => q.hacer()}><Icon name={q.icono} size={16} /></button>;
+
+  const Linea = () => (
+    <div class="ti" data-hilos-view="flujo">
+      <div class="ti-n" style={{ height: filas().alto + 'px' }}>
+        <div style={{ top: HORAS + 'px', height: TU + 'px' }}>Tú</div>
+        <For each={filas().carriles}>{c => <div style={{ top: c.top + 'px', height: c.alto + 'px' }} data-n={[c.nombre, agente(c.id)?.model].filter(Boolean).join(' · ')}><span>{c.nombre}</span></div>}</For>
       </div>
+      <div class="tv" ref={el => { linea = el; }} tabindex="0" role="group" aria-label="Línea de tiempo">
+        <div class="tw" style={{ width: zoom() * 100 + '%', height: filas().alto + 'px' }}>
+          <For each={[-150, -120, -90, -60, -30, 30]}>{m => <i class="ho" style={{ left: pct(m) + '%' }}><span>{hhmm(m)}</span></i>}</For>
+          <For each={filas().carriles}>{c => <i class="se2" style={{ top: c.top + 'px' }} />}</For>
+          <svg viewBox={`0 0 100 ${filas().alto}`} preserveAspectRatio="none" style={{ height: filas().alto + 'px' }} aria-hidden="true"><For each={cadena()}>{c => <path data-dep={c.de.id + '>' + c.a.id} d={trazo(c)} />}</For></svg>
+          <For each={domain().decisions}>{t => {
+            const falta = () => t.state === 'blocked' || t.state === 'waiting';
+            const nombre = () => (falta() ? (t.state === 'blocked' ? 'Un permiso' : 'Una decisión') : 'Aceptaste ' + t.title);
+            return <button class="de2" style={{ left: pct(fin(t)) + '%', top: HORAS + 4 + 'px' }} data-decision-id={t.id} data-n={`${nombre()} · ${hhmm(fin(t))}`} aria-label={`${nombre()}: ${t.title}`} onClick={() => enfocar({ kind: 'task', id: t.id })}><Estado state={falta() ? 'waiting' : 'done'} /></button>;
+          }}</For>
+          <For each={tasks()}>{t => (
+            <button class={'ba e-' + tono(t.state)} classList={{ on: elegida('task', t.id) }} data-hilo-graph-node="task" data-task-id={t.id} data-session-id={t.sessionId ?? ''}
+              style={{ left: pct(ini(t)) + '%', width: pct(fin(t)) - pct(ini(t)) + '%', top: filas().tareas.get(t.id) + 'px' }} data-n={`${t.title} · ${t.state === 'idle' ? 'pendiente' : nombreEstado(t.state)}`}
+              onMouseEnter={rodar} onFocus={rodar} onMouseLeave={parar} onBlur={e => e.currentTarget.classList.remove('corre')}
+              onClick={() => enfocar({ kind: 'task', id: t.id })} onContextMenu={e => menu(e, { kind: 'task', id: t.id })}>
+              <span class="ba-c"><Show when={t.state !== 'idle'}><Estado state={t.state} size={13} /></Show><span class="cw"><b class="ct" data-t={t.title}>{t.title}</b></span></span>
+            </button>
+          )}</For>
+          <i class="ahora" style={{ left: pct(nowMin()) + '%' }}><span>{hhmm(nowMin())}</span></i>
+        </div>
+      </div>
+    </div>
+  );
+
+  // Git con las mismas horas. En real sale del repositorio; sin él no se enseña.
+  type Rama = { nombre: string; de?: string; commits: { m: number; de: string }[]; pr?: { n: number | string; m: number; de: string } };
+  const ramas = createMemo((): { ramas: Rama[]; ci: [string, string][] } => {
+    if (!a.real) return {
+      ramas: [{ nombre: 'main', commits: [-150, -60, -40].map(m => ({ m, de: 'Commit' })) }, { nombre: 'sesion/permisos', commits: [-80, -52, -41].map(m => ({ m, de: 'Commit' })), pr: { n: 147, m: -34, de: 'PR 147, borrador' } }],
+      ci: [['linux', 'ok'], ['macos', 'ok'], ['lint', 'ok'], ['audit', 'bad']],
+    };
+    const g = a.w.git;
+    if (!g) return { ramas: [], ci: [] };
+    const cs = (a.w.commits ?? []).map(c => ({ m: Math.round((Date.parse((c as { date?: string }).date ?? '') - Date.now()) / 6e4), de: `${c.sha} ${c.msg}`, local: c.state === 'local' })).filter(c => c.m >= T_MIN && c.m <= T_MAX);
+    const pr = (a.w.prs ?? []).find(x => x.branch === g.branch && x.state !== 'merged' && x.state !== 'closed');
+    return {
+      ramas: [{ nombre: g.upstream || 'remoto', de: g.behind ? `${g.behind} por detrás` : 'al día', commits: cs.filter(c => !c.local) },
+        { nombre: g.branch || 'rama', de: `${g.ahead ?? 0} por delante`, commits: cs.filter(c => c.local), pr: pr && { n: pr.n, m: -20, de: 'PR ' + pr.n } }],
+      ci: (pr?.checks ?? []) as [string, string][],
+    };
+  });
+  const Git = () => (
+    <Show when={ramas().ramas.length}>
+      <button class="hg2" aria-expanded={git()} onClick={() => setGit(v => !v)}><Icon name="branch" size={14} />Git<Icon name="chevron" size={12} /></button>
+      <Show when={git()}><div class="gt">
+        <For each={ramas().ramas}>{r => <div class="gl"><span class="mono" data-n={[r.nombre, r.de].filter(Boolean).join(' · ')}>{r.nombre}</span><div class="gw">
+          <For each={r.commits}>{c => <i style={{ left: pct(c.m) + '%' }} data-n={`${c.de} · ${hhmm(c.m)}`} />}</For>
+          <Show when={r.pr}>{x => <button class="pr2" style={{ left: pct(x().m) + '%' }} data-n={x().de} onClick={() => a.openTool('entrega')}>#{x().n}</button>}</Show>
+        </div></div>}</For>
+        <Show when={ramas().ci.length}><div class="gl"><span class="mono">CI</span><div class="cis"><For each={ramas().ci}>{([n, s]) => <span><Estado state={s === 'ok' ? 'done' : s === 'bad' ? 'error' : 'running'} size={13} />{n}</span>}</For></div></div></Show>
+      </div></Show>
+    </Show>
+  );
+
+  const FilaTarea = (q: { t: Task; suelta?: boolean }) => (
+    <button class="ar" classList={{ on: elegida('task', q.t.id), suelta: q.suelta }} data-hilo-tree-node="task" data-task-id={q.t.id} data-session-id={q.t.sessionId ?? ''} data-n={`${q.suelta ? 'Tarea sin sesión' : 'Tarea'} · ${q.t.state === 'idle' ? 'pendiente' : nombreEstado(q.t.state)}`}
+      onClick={() => enfocar({ kind: 'task', id: q.t.id })} onContextMenu={e => menu(e, { kind: 'task', id: q.t.id })}><Icon name="tarea" size={14} /><span class="n">{q.t.title}</span><Show when={q.suelta}><span class="qa2">{papel(q.t.lane)}</span></Show><Estado state={q.t.state} size={13} /></button>
+  );
+  const FilaArtifact = (q: { x: HiloArtifactNode }) => (
+    <button class="ar" classList={{ on: elegida('artifact', q.x.id) }} data-hilo-tree-node="artifact" data-artifact-id={q.x.id} data-n={q.x.kind} onClick={() => enfocar({ kind: 'artifact', id: q.x.id })}><CIcon name="studio" size={14} /><span class="n">{q.x.name}</span><span class="qa2 mono">{q.x.versions.at(-1)}</span></button>
+  );
+  const Rama = (q: { n: HiloTreeNode }) => {
+    const suyos = () => domain().artifacts.filter(x => x.ownerSessionId === q.n.id);
+    return <>
+      <button class="ar h" classList={{ on: elegida('session', q.n.id) }} data-hilo-tree-node="session" data-session-id={q.n.id} data-depth={q.n.depth} data-root-id={q.n.rootId} data-n={`${q.n.session.agent} · ${nombreEstado(q.n.session.state)}`}
+        onClick={() => enfocar({ kind: 'session', id: q.n.id })} onContextMenu={e => menu(e, { kind: 'session', id: q.n.id })}><Estado state={q.n.session.state} /><span class="n">{q.n.session.title}</span><span class="qa2">{q.n.session.agent}</span></button>
+      <Show when={q.n.delegations.length || suyos().length || q.n.children.length}><div class="ram">
+        <For each={q.n.delegations}>{t => <FilaTarea t={t} />}</For><For each={suyos()}>{x => <FilaArtifact x={x} />}</For><For each={q.n.children}>{x => <Rama n={x} />}</For>
+      </div></Show>
+    </>;
+  };
+  const Arbol = () => (
+    <div class="arb" data-hilos-view="arbol">
+      <For each={domain().roots}>{n => <Rama n={n} />}</For>
+      <For each={domain().artifacts.filter(x => !x.ownerSessionId)}>{x => <FilaArtifact x={x} />}</For>
+      <For each={domain().unlinkedTasks}>{t => <FilaTarea t={t} suelta />}</For>
+    </div>
+  );
+
+  const Mapa = () => {
+    const W = 190, H = 34, X = 226, Y = 46;
+    const m = createMemo(() => {
+      const d = domain(), pos = new Map(d.flatTree.map((n, i) => [n.id, { x: n.depth * X, y: i * Y }])), hondo = Math.max(-1, ...d.flatTree.map(n => n.depth));
+      const arts = d.artifacts.map((x, i) => ({ x, px: (hondo + 1) * X, py: i * Y }));
+      const une = (o: { x: number; y: number } | undefined, x: number, y: number) => (o ? `M${o.x + W} ${o.y + H / 2}H${x - 18}V${y + H / 2}H${x}` : '');
+      return { d, pos, arts, une, w: (hondo + (arts.length ? 1 : 0)) * X + W, h: Math.max(d.flatTree.length, arts.length) * Y };
+    });
+    return (
+      <div class="mp" data-hilos-view="mapa" tabindex="0" role="group" aria-label="Mapa de hilos"><div style={{ width: m().w + 'px', height: m().h + 'px' }}>
+        <svg width={m().w} height={m().h} aria-hidden="true">
+          <For each={m().d.flatTree.filter(n => n.parentId)}>{n => <path data-hilo-edge="hierarchy" data-from={n.parentId!} data-to={n.id} d={m().une(m().pos.get(n.parentId!), m().pos.get(n.id)!.x, m().pos.get(n.id)!.y)} />}</For>
+          <For each={m().arts.filter(x => x.x.ownerSessionId)}>{x => <path data-hilo-edge="artifact" data-from={x.x.ownerSessionId!} data-to={x.x.id} d={m().une(m().pos.get(x.x.ownerSessionId!), x.px, x.py)} />}</For>
+        </svg>
+        <For each={m().d.flatTree}>{n => <button class="nodo" classList={{ on: elegida('session', n.id) }} style={{ left: m().pos.get(n.id)!.x + 'px', top: m().pos.get(n.id)!.y + 'px' }} data-hilo-graph-node="session" data-session-id={n.id} data-depth={n.depth} data-n={`${n.session.agent} · ${nombreEstado(n.session.state)}`}
+          onClick={() => enfocar({ kind: 'session', id: n.id })} onContextMenu={e => menu(e, { kind: 'session', id: n.id })}><Estado state={n.session.state} /><span class="n">{n.session.title}</span></button>}</For>
+        <For each={m().arts}>{x => <button class="nodo" classList={{ on: elegida('artifact', x.x.id) }} style={{ left: x.px + 'px', top: x.py + 'px' }} data-hilo-graph-node="artifact" data-artifact-id={x.x.id} data-n={[x.x.kind, x.x.versions.at(-1)].filter(Boolean).join(' · ')} onClick={() => enfocar({ kind: 'artifact', id: x.x.id })}><CIcon name="studio" size={14} /><span class="n">{x.x.name}</span></button>}</For>
+      </div></div>
     );
   };
 
-  // Lo que Flow sabe de una tarea y la ficha enseña debajo de lo suyo.
-  const CuerpoTarea = (id: string) => (
-    <Show when={tasks().find(t => t.id === id)}>{t => (
-      <>
-        <Show when={t().deps.length}><h3>Depende de</h3><div class="chips"><For each={t().deps}>{d => <button class="chip-soft" data-n={tasks().find(z => z.id === d)?.title} onClick={() => { selectExactTask(d); a.setModes('flowView', 'flujo'); }}>{d}</button>}</For></div></Show>
-        <h3>{t().id} · {a.real && t().phase ? faseTarea(t().phase!) : ST[t().state]}</h3>
-        <For each={t().evidence}>{e => <div class="ev"><b class={e.state}>{e.state === 'ok' ? 'Verificada' : e.state === 'bad' ? 'Fallida' : 'Pendiente'}</b><span>{e.label}</span><em>{e.detail}</em></div>}</For>
-        <Show when={t().state === 'done'}><button class="cx-f" onClick={() => a.openTool('entrega')}><CIcon name="entrega" size={15} /><span class="n">Revisar evidencia</span></button></Show>
-        <Show when={t().tools.length}><div class="chips"><For each={t().tools}>{x => <code>{x}</code>}</For></div></Show>
-      </>
-    )}</Show>
-  );
-
-  const hasContent = createMemo(() =>
-    domain().flatTree.length > 0 || tasks().length > 0 || domain().artifacts.length > 0,
-  );
+  // La conversación donde se prepara el plan todavía no es un plan: sin tareas, Flujo sigue ofreciendo «Planificar».
+  const hay = () => tasks().length > 0 || (vista() !== 'flujo' && (domain().flatTree.length > 0 || domain().artifacts.length > 0));
+  /** Abre una conversación con el encargo escrito; no envía nada. */
+  let preparando = false;
+  const preparar = async (titulo: string, texto: string) => {
+    if (preparando || !a.api.createSession) return;
+    preparando = true;
+    try {
+      const pid = a.projectId(), sid = await a.api.createSession(pid, titulo);
+      if (!sid) return;
+      insertInto(sid, texto);
+      for (let i = 0; i < 40 && !a.w.sessions.some(s => s.id === sid); i++) await new Promise(r => setTimeout(r, 25));
+      if (a.projectId() === pid) await a.openSession(sid, pid);
+    } finally { preparando = false; }
+  };
+  const senal = (v: string) => { const d = domain(); return v === 'flujo' ? `${tasks().length} tareas · ${filas().carriles.length} papeles` : v === 'arbol' ? `${d.flatTree.length} hilos · ${d.artifacts.length} artifacts` : undefined; };
 
   return (
-    <div class="tool flow" data-project-id={domain().projectId}>
+    <div class="tool flow" data-project-id={domain().projectId} data-tapa={tapada() ? '' : undefined} ref={raiz}>
       <nav class="fl-pes" aria-label="Vistas de Flow">
-        <button classList={{ on: activeView() === 'lista' }} aria-pressed={activeView() === 'lista'} onClick={() => { setTreeMode(false); a.setModes('flowView', 'lista'); }}>Lista</button>
-        <button classList={{ on: activeView() === 'flujo' }} aria-pressed={activeView() === 'flujo'} onClick={() => { setTreeMode(false); a.setModes('flowView', 'flujo'); }}>Flujo</button>
-        <button classList={{ on: activeView() === 'arbol' }} aria-pressed={activeView() === 'arbol'} onClick={() => { setTreeMode(true); a.setModes('flowView', 'flujo'); }}>Árbol</button>
-        <Show when={a.real}><button classList={{ on: activeView() === 'spec' }} aria-pressed={activeView() === 'spec'} onClick={() => { setTreeMode(false); a.setModes('flowView', 'spec'); }}>Especificación</button></Show>
-        <Show when={activeView() === 'flujo' || activeView() === 'arbol'}>
-          <div class="fh-counts">
-            <Show when={count(['blocked', 'waiting'])}><span class="warn"><b>{count(['blocked', 'waiting'])}</b> te {count(['blocked', 'waiting']) === 1 ? 'espera' : 'esperan'}</span></Show>
-            <span><b>{count(['running'])}</b> en marcha</span>
-            <Show when={count(['error'])}><span class="bad"><b>{count(['error'])}</b> con error</span></Show>
-            <span><b>{count(['done'])}</b> {count(['done']) === 1 ? 'cerrada' : 'cerradas'}</span>
-          </div>
-        </Show>
+        <For each={VISTAS}>{([v, n]) => { const on = () => vista() === v || (v === 'arbol' && vista() === 'mapa'); return <button classList={{ on: on() }} aria-pressed={on()} data-n={senal(v)} onClick={() => ver(v)}>{n}</button>; }}</For>
       </nav>
-
-      <Show when={activeView() === 'spec'}><SpecView /></Show>
-      <Show when={activeView() === 'lista'}><Registro app={a} cuerpo={CuerpoTarea} /></Show>
-      <Show when={activeView() !== 'spec' && activeView() !== 'lista'}>
-        <Show
-          when={!domain().stale}
-          fallback={
-            <div class="empty-state center" data-flow-stale="true">
-              <p>Sincronizando {a.project()?.name ?? 'proyecto'}…</p>
-              <span>El snapshot cargado pertenece a otro proyecto; se esperan los datos propios.</span>
-            </div>
-          }
-        >
-          <Show
-            when={hasContent()}
-            fallback={
-              <div class="empty-state center">
-                <p>Sin plan en {a.project()?.name}</p>
-                <span>Pide a Pep un plan desde la conversación; aparecerá aquí con cada agente en su carril.</span>
-              </div>
-            }
-          >
-            <div class="flow-body">
-              <div class="flow-main">
-                <Show when={activeView() === 'arbol'}>
-                  <div class="flow-list" data-hilos-view="arbol">
-                    <For each={domain().roots}>{root => <TreeBranch node={root} />}</For>
-                    <Show when={domain().unlinkedTasks.length}>
-                      <div class="hsec">Delegaciones sin sesión vinculada</div>
-                      <For each={domain().unlinkedTasks}>{t => (
-                        <button
-                          class="fl-row"
-                          classList={{ on: sel()?.id === t.id }}
-                          data-hilo-tree-node="task"
-                          data-task-id={t.id}
-                          onClick={() => selectExactTask(t.id)}
-                        >
-                          <code>{t.id}</code>
-                          <span class="fl-t">{t.title}</span>
-                          <span>{agent(t.lane)?.name ?? t.lane}</span>
-                          <span class={'st st-' + t.state}>{ST[t.state]}</span>
-                          <span class="mono">{t.deps.join(', ') || '—'}</span>
-                        </button>
-                      )}</For>
-                    </Show>
-                    <Show when={domain().artifacts.length}>
-                      <div class="hsec">Artifacts</div>
-                      <For each={domain().artifacts}>{art => (
-                        <button
-                          class="fl-row"
-                          classList={{ on: selectedArtifact()?.id === art.id }}
-                          data-hilo-tree-node="artifact"
-                          data-artifact-id={art.id}
-                          onClick={() => selectExactArtifact(art.id)}
-                        >
-                          <code>ART</code>
-                          <span class="fl-t">{art.name}</span>
-                          <span>{art.kind}</span>
-                          <span class="mono">{art.versions.length ? art.versions.join(', ') : 'sin rev.'}</span>
-                          <span class="mono">{art.id}</span>
-                        </button>
-                      )}</For>
-                    </Show>
-                  </div>
-                </Show>
-
-                <Show when={activeView() === 'flujo'}>
-                  <div class="tl" ref={box} data-hilos-view="flujo">
-                    <Show when={domain().flatTree.length || domain().artifacts.length}>
-                      <svg
-                        class="tl-svg"
-                        data-hilos-graph="true"
-                        width={hierarchyLayout().width}
-                        height={hierarchyLayout().height}
-                        style={{ 'border-bottom': tasks().length ? '1px solid var(--line)' : 'none' }}
-                      >
-                        <For each={hierarchyLayout().nodes}>{item => {
-                          const parentPos = () => (item.node.parentId ? hierarchyLayout().posBySession.get(item.node.parentId) : undefined);
-                          return (
-                            <Show when={parentPos()}>{pp => {
-                              const x1 = pp().x + hierarchyLayout().NODE_W;
-                              const y1 = pp().y + hierarchyLayout().NODE_H / 2;
-                              const x2 = item.x;
-                              const y2 = item.y + hierarchyLayout().NODE_H / 2;
-                              const m = (x1 + x2) / 2;
-                              return (
-                                <path
-                                  class="dep"
-                                  data-hilo-edge="hierarchy"
-                                  data-from={item.node.parentId!}
-                                  data-to={item.node.id}
-                                  d={`M${x1} ${y1} C${m} ${y1} ${m} ${y2} ${x2} ${y2}`}
-                                />
-                              );
-                            }}</Show>
-                          );
-                        }}</For>
-                        <For each={hierarchyLayout().artNodes}>{item => {
-                          const ownerPos = () => (item.art.ownerSessionId ? hierarchyLayout().posBySession.get(item.art.ownerSessionId) : undefined);
-                          return (
-                            <Show when={ownerPos()}>{op => {
-                              const x1 = op().x + hierarchyLayout().NODE_W;
-                              const y1 = op().y + hierarchyLayout().NODE_H / 2;
-                              const x2 = item.x;
-                              const y2 = item.y + hierarchyLayout().NODE_H / 2;
-                              const m = (x1 + x2) / 2;
-                              return (
-                                <path
-                                  class="dep"
-                                  data-hilo-edge="artifact"
-                                  data-from={item.art.ownerSessionId!}
-                                  data-to={item.art.id}
-                                  d={`M${x1} ${y1} C${m} ${y1} ${m} ${y2} ${x2} ${y2}`}
-                                />
-                              );
-                            }}</Show>
-                          );
-                        }}</For>
-                        <For each={hierarchyLayout().nodes}>{item => (
-                          <g
-                            class={'task hilo s-' + item.node.session.state}
-                            classList={{ sel: a.sessionId() === item.node.id || (focus()?.kind === 'session' && focus()?.id === item.node.id) }}
-                            data-hilo-graph-node="session"
-                            data-session-id={item.node.id}
-                            data-depth={item.node.depth}
-                            data-root-id={item.node.rootId}
-                            style={{ cursor: 'pointer' }}
-                            onClick={() => openExactSession(item.node.id)}
-                          >
-                            <rect x={item.x} y={item.y} width={hierarchyLayout().NODE_W} height={hierarchyLayout().NODE_H} rx="6" />
-                            <text class="task-l" x={item.x + 10} y={item.y + 16}>
-                              <tspan class="tid">{item.node.roleLabel}</tspan> {item.node.session.title}
-                            </text>
-                            <text class="lane-s" x={item.x + 10} y={item.y + 33}>
-                              {item.node.session.agent} · {SESSION_ST[item.node.session.state] ?? item.node.session.state}
-                            </text>
-                            <g
-                              class="hilo-split-act"
-                              role="button"
-                              tabindex="0"
-                              aria-label={`Abrir ${item.node.session.title} en split`}
-                              data-open-split="session"
-                              data-open-split-view="flujo"
-                              data-session-id={item.node.id}
-                              style={{ cursor: 'pointer' }}
-                              onClick={e => { e.stopPropagation(); openInSplitTarget({ kind: 'session', id: item.node.id }); }}
-                              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openInSplitTarget({ kind: 'session', id: item.node.id }); } }}
-                            >
-                              <rect x={item.x + hierarchyLayout().NODE_W - 82} y={item.y + 21} width="74" height="18" rx="4" />
-                              <text class="lane-s" x={item.x + hierarchyLayout().NODE_W - 45} y={item.y + 33} text-anchor="middle">Abrir en split</text>
-                            </g>
-                          </g>
-                        )}</For>
-                        <For each={hierarchyLayout().artNodes}>{item => (
-                          <g
-                            class="task s-idle"
-                            classList={{ sel: selectedArtifact()?.id === item.art.id }}
-                            data-hilo-graph-node="artifact"
-                            data-artifact-id={item.art.id}
-                            style={{ cursor: 'pointer' }}
-                            onClick={() => selectExactArtifact(item.art.id)}
-                          >
-                            <rect x={item.x} y={item.y} width={hierarchyLayout().NODE_W} height={hierarchyLayout().NODE_H} rx="6" />
-                            <text class="task-l" x={item.x + 10} y={item.y + 16}>
-                              <tspan class="tid">ART</tspan> {item.art.name}
-                            </text>
-                            <text class="lane-s" x={item.x + 10} y={item.y + 30}>
-                              {item.art.kind}
-                            </text>
-                          </g>
-                        )}</For>
-                      </svg>
-                    </Show>
-
-                    <Show when={tasks().length}>
-                      <svg class="tl-svg" width={x(T_MAX) + 30} height={gitY() + 120}>
-                        <For each={Array.from({ length: Math.floor((T_MAX - T_MIN) / 30) + 1 }, (_, i) => T_MIN + 10 + i * 30)}>{m => <>
-                          <line class="tick" x1={x(m)} x2={x(m)} y1={TOP - 8} y2={gitY() + 100} />
-                          <text class="tick-l" x={x(m)} y={TOP - 14}>{hhmm(m)}</text>
-                        </>}</For>
-                        {/* carril «Tú»: decisiones */}
-                        <text class="lane-l" x="14" y={TOP + LANE_H / 2 + 4}>Tú</text><text class="lane-s" x="14" y={TOP + LANE_H / 2 + 16}>Decisiones</text>
-                        <line class="lane-line" x1={LABEL_W} x2={x(T_MAX)} y1={TOP + LANE_H / 2} y2={TOP + LANE_H / 2} />
-                        <For each={decisions()}>{(t, di) => {
-                          const at = () => (t.state === 'blocked' || t.state === 'waiting' ? end(t) : (t.end ?? t.start));
-                          const pending = () => t.state === 'blocked' || t.state === 'waiting';
-                          return <g class="dec" classList={{ pending: pending() }} data-decision-id={t.id} onClick={() => selectExactTask(t.id)}>
-                            <path d={`M${x(at())} ${TOP + LANE_H / 2 - 5} l5 5 -5 5 -5 -5z`} />
-                            <text x={x(at()) + 9} y={TOP + LANE_H / 2 + (di() % 2 ? 17 : -7)}>{pending() ? (t.state === 'blocked' ? 'Permiso ' : 'Decide ') + t.id : 'Aceptaste ' + t.id}</text>
-                          </g>;
-                        }}</For>
-                        <For each={lanes()}>{([id, name]) => <>
-                          <text class="lane-l" x="14" y={laneY(id) + 0}>{name}{a.real ? '' : ' · ' + agent(id)?.model.replace('claude-', '').replace(/-(\d)-(\d)/, ' $1.$2')}</text>
-                          <text class="lane-s" x="14" y={laneY(id) + 12}>{agent(id)?.role}</text>
-                          <line class="lane-line" x1={LABEL_W} x2={x(T_MAX)} y1={laneY(id)} y2={laneY(id)} />
-                        </>}</For>
-                        <For each={tasks()}>{t => <For each={t.deps}>{d => { const dt = tasks().find(z => z.id === d); return <Show when={dt}><path class="dep" classList={{ hot: sel()?.id === t.id || sel()?.id === d }} d={depPath(dt!, t)} /></Show>; }}</For>}</For>
-                        <For each={tasks()}>{t => (
-                          <g
-                            class={'task s-' + t.state}
-                            classList={{ sel: sel()?.id === t.id }}
-                            data-hilo-graph-node="task"
-                            data-task-id={t.id}
-                            data-session-id={t.sessionId ?? ''}
-                            onClick={() => selectExactTask(t.id)}
-                          >
-                            <rect x={x(t.start)} y={taskY(t) - 5} width={Math.max(6, x(end(t)) - x(t.start))} height="10" rx="2" />
-                            <text class="task-l" x={x(t.start)} y={taskY(t) - 10}><tspan class="tid">{t.id}</tspan> {t.title}</text>
-                            <Show when={resolveSplitNavigation({ kind: 'task', id: t.id }, domain())}>{resolved => {
-                              const actX = () => Math.max(x(end(t)), x(t.start) + 6) + 6;
-                              return (
-                                <g
-                                  class="hilo-split-act"
-                                  role="button"
-                                  tabindex="0"
-                                  aria-label={`Abrir ${t.id} en split`}
-                                  data-open-split="task"
-                                  data-open-split-view="flujo"
-                                  data-task-id={t.id}
-                                  data-session-id={resolved().sessionId}
-                                  style={{ cursor: 'pointer' }}
-                                  onClick={e => { e.stopPropagation(); openInSplitTarget({ kind: 'task', id: t.id }); }}
-                                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); e.stopPropagation(); openInSplitTarget({ kind: 'task', id: t.id }); } }}
-                                >
-                                  <rect x={actX()} y={taskY(t) - 9} width="74" height="18" rx="4" />
-                                  <text class="lane-s" x={actX() + 37} y={taskY(t) + 3} text-anchor="middle">Abrir en split</text>
-                                </g>
-                              );
-                            }}</Show>
-                          </g>
-                        )}</For>
-                        {/* Larry · Git */}
-                        <text class="sec-l" x="14" y={gitY() - 20}>Larry</text>
-                        <Show when={a.real} fallback={<>
-                          <For each={[['main', 'b8c2e01 → a41c9e2', 0], ['sesion/permisos', 'PR #147 · borrador', 1], ['CI', '4 comprobaciones', 2]] as const}>{([n, s, i]) => <>
-                            <text class="lane-l" x="14" y={gitY() + i * 34 + 4}>{n}</text><text class="lane-s" x="14" y={gitY() + i * 34 + 15}>{s}</text>
-                            <line class="git-line" classList={{ main: i === 0 }} x1={LABEL_W} x2={x(T_MAX)} y1={gitY() + i * 34} y2={gitY() + i * 34} />
-                          </>}</For>
-                          <For each={[-150, -60, -40]}>{m => <circle class="commit" cx={x(m)} cy={gitY()} r="4" />}</For>
-                          <path class="git-line br" d={`M${x(-104)} ${gitY()} C${x(-96)} ${gitY()} ${x(-96)} ${gitY() + 34} ${x(-88)} ${gitY() + 34}`} />
-                          <For each={[-80, -52, -41]}>{m => <circle class="commit" cx={x(m)} cy={gitY() + 34} r="4" />}</For>
-                          <g class="pr-pill"><rect x={x(-38)} y={gitY() + 26} width="78" height="16" rx="8" /><text x={x(-38) + 39} y={gitY() + 38}>PR #147</text></g>
-                          <For each={[['linux', 'ok', -36], ['macos', 'ok', -34], ['lint', 'ok', -32], ['audit', 'bad', -30]] as const}>{([n, s, m], i) => <>
-                            <circle class={'ci ' + s} cx={x(m) + i() * 26} cy={gitY() + 68} r="4" /><text class="ci-l" x={x(m) + i() * 26} y={gitY() + 84}>{n}</text>
-                          </>}</For>
-                        </>}>
-                          {(() => {
-                            const g = () => a.w.git;
-                            const toMin = (d: string) => { const t = Date.parse(d); return Number.isFinite(t) ? Math.round((t - Date.now()) / 6e4) : NaN; };
-                            const commits = () => a.w.commits.map(c => ({ ...c, m: toMin((c as any).date) })).filter(c => c.m >= T_MIN && c.m <= T_MAX);
-                            const pr = () => a.w.prs.find(p => p.branch === g()?.branch && p.state !== 'merged' && p.state !== 'closed');
-                            const gitLanes = () => [[g()?.upstream || 'remoto', g()?.behind ? `${g()!.behind} por detrás` : 'al día', 0], [g()?.branch || 'rama', `${g()?.ahead ?? 0} por delante${pr() ? ` · PR #${pr()!.n}` : ''}`, 1], ['CI', pr() ? 'comprobaciones de la PR' : 'sin PR abierta', 2]] as const;
-                            return <>
-                              <For each={gitLanes()}>{([n, sub, i]) => <>
-                                <text class="lane-l" x="14" y={gitY() + i * 34 + 4}>{n}</text><text class="lane-s" x="14" y={gitY() + i * 34 + 15}>{sub}</text>
-                                <line class="git-line" classList={{ main: i === 0 }} x1={LABEL_W} x2={x(T_MAX)} y1={gitY() + i * 34} y2={gitY() + i * 34} />
-                              </>}</For>
-                              <For each={commits()}>{c => <circle class="commit" cx={x(c.m)} cy={gitY() + (c.state === 'local' ? 34 : 0)} r="4"><title>{c.sha} {c.msg}</title></circle>}</For>
-                              <Show when={pr()}>{p => <g class="pr-pill"><rect x={x(-20)} y={gitY() + 26} width="78" height="16" rx="8" /><text x={x(-20) + 39} y={gitY() + 38}>PR #{p().n}</text></g>}</Show>
-                              <Show when={pr()}>{p => <For each={p().checks}>{([n, st], i) => <>
-                                <circle class={'ci ' + st} cx={x(-100) + i() * 76} cy={gitY() + 68} r="4" /><text class="ci-l" x={x(-100) + i() * 76} y={gitY() + 84}>{n}</text>
-                              </>}</For>}</Show>
-                            </>;
-                          })()}
-                        </Show>
-                        <line class="now" x1={x(nowMin())} x2={x(nowMin())} y1={TOP - 4} y2={gitY() + 100} />
-                        <g class="now-pill"><rect x={x(nowMin()) - 22} y={TOP - 26} width="44" height="16" rx="8" /><text x={x(nowMin())} y={TOP - 14}>{hhmm(nowMin())}</text></g>
-                      </svg>
-                    </Show>
-                  </div>
-                  <Show when={tasks().length}>
-                    <footer class="tl-foot">
-                      <div class="seg-mini"><button classList={{ on: scale() === 'fit' }} onClick={() => setScale('fit')}>Ajustar</button><button classList={{ on: scale() === 1 }} onClick={() => setScale(1)}>100 %</button><button classList={{ on: scale() === 1.5 }} onClick={() => setScale(1.5)}>150 %</button></div>
-                      <button class="ghost-txt" onClick={nowScroll}>Ir a ahora</button>
-                      <span class="grow" />
-                      <span class="lg"><i class="lg-run" />En marcha</span><span class="lg"><i class="lg-wait" />Te espera</span><span class="lg"><i class="lg-err" />Error</span><span class="lg"><i class="lg-done" />Cerrada</span>
-                    </footer>
+      <Show when={vista() === 'lista'}><Registro app={a} cuerpo={id => <Show when={tasks().find(t => t.id === id)}>{t => <CuerpoTarea app={a} t={t()} ir={{ ...ir, enfocar: f => { a.setModes('flowView', f?.kind === 'session' ? 'arbol' : 'flujo'); enfocar(f); } }} />}</Show>} /></Show>
+      <Show when={vista() === 'spec'}><SpecView empezar={() => void preparar('Especificación', 'Quiero escribir la especificación de este proyecto. Antes de escribir nada, pregúntame lo que necesites saber. Después propón los requisitos con sus criterios y espera mi visto bueno.')} /></Show>
+      <Show when={vista() !== 'lista' && vista() !== 'spec'}>
+        <Show when={!domain().stale} fallback={<div class="vacia" data-flow-stale="true"><span>Sincronizando {a.project()?.name ?? 'proyecto'}…</span></div>}>
+          <Show when={hay()} fallback={<div class="vacia"><button class="bt-l ya" data-n="Te pregunta antes de repartir nada" onClick={() => void preparar('Plan', 'Quiero planificar este proyecto. Antes de repartir nada, pregúntame lo que necesites saber y dame opciones. Después propón un plan con sus tareas y espera mi visto bueno.')}><CIcon name="flow" size={15} />Planificar</button></div>}>
+            <div class="reg">
+              <div class="reg-p">
+                <div class="fr"><Cuenta /><span class="esp" />
+                  <Show when={vista() === 'flujo'} fallback={<><Ib icono="lista2" nombre="Ver como lista" on={vista() === 'arbol'} hacer={() => ver('arbol')} /><Ib icono="mapa" nombre="Ver como mapa" on={vista() === 'mapa'} hacer={() => ver('mapa')} /></>}>
+                    <Ib icono="menos" nombre="Alejar" hacer={() => setZoom(z => Math.max(1, z - .5))} /><Ib icono="mas2" nombre="Acercar" hacer={() => setZoom(z => Math.min(3, z + .5))} /><Ib icono="ajusta" nombre="Ajustar al ancho" on={zoom() === 1} hacer={() => setZoom(1)} /><Ib icono="ahora" nombre="Ir a ahora" hacer={irAhora} />
                   </Show>
-                </Show>
+                </div>
+                <div class="fl-c"><Show when={vista() === 'flujo'} fallback={<Show when={vista() === 'mapa'} fallback={<Arbol />}><Mapa /></Show>}><Linea /><Git /></Show></div>
               </div>
-
-              <Show when={selectedArtifact()}>{art => (
-                <aside class="task-detail" data-detail-kind="artifact" data-detail-id={art().id}>
-                  <h2><code>ART</code> {art().name}</h2>
-                  <p class="td-meta">{art().kind} · <span class="mono">{art().id}</span></p>
-                  <Show when={art().versions.length}>
-                    <h4>{a.real ? 'Revisión' : 'Versiones'}</h4>
-                    <div class="chips"><For each={art().versions}>{v => <code>{v}</code>}</For></div>
-                  </Show>
-                  <div class="td-box">
-                    <b>Artifact del proyecto</b>
-                    <span>{art().url ? art().url : 'Sin URL registrada.'}</span>
-                    <div class="row">
-                      <button class="btn solid" onClick={() => openArtifactInStudio(art().id)}>Abrir en Studio</button>
-                    </div>
-                  </div>
-                </aside>
-              )}</Show>
-
-              <Show when={!selectedArtifact() && selectedSession()}>{s => (
-                <aside class="task-detail" data-detail-kind="session" data-detail-id={s().id}>
-                  <h2><code>{s().parentId ? 'HILO' : 'RAÍZ'}</code> {s().title}</h2>
-                  <p class="td-state"><span class={'st st-' + s().state}>◆ {SESSION_ST[s().state] ?? s().state}</span></p>
-                  <p class="td-meta">{s().agent} · <span class="mono">{s().model ?? s().agent}</span> · <span class="mono">{s().id}</span></p>
-                  <div class="td-box">
-                    <b>Sesión en el dominio de {a.project()?.name}</b>
-                    <span>{s().parentId ? `Subhilo de ${domain().sessionById.get(s().parentId!)?.title ?? s().parentId}` : 'Sesión raíz'}</span>
-                    <div class="row">
-                      <button class="btn solid" onClick={() => openExactSession(s().id)}>Abrir conversación</button>
-                      <button
-                        type="button"
-                        class="btn quiet"
-                        data-open-split="session"
-                        data-open-split-view="inspector"
-                        data-session-id={s().id}
-                        onClick={() => openInSplitTarget({ kind: 'session', id: s().id })}
-                      >
-                        Abrir en split
-                      </button>
-                    </div>
-                  </div>
-                </aside>
-              )}</Show>
-
-              <Show when={!selectedArtifact() && !selectedSession() && sel()}>{t => {
-                const s = () => (t().sessionId ? domain().sessionById.get(t().sessionId!) : undefined);
-                return (
-                  <aside class="task-detail" data-detail-kind="task" data-detail-id={t().id}>
-                    <h2><code>{t().id}</code> {t().title}</h2>
-                    <p class="td-state"><span class={'st st-' + t().state}>◆ {ST[t().state]}</span></p>
-                    <p class="td-meta">{agent(t().lane)?.name} · {agent(t().lane)?.role} · <span class="mono">{t().model}</span></p>
-                    <Show when={s()}>{owner => (
-                      <div class="row">
-                        <button class="prov" onClick={() => openExactSession(owner().id)}><CIcon name="thread" size={12} />{owner().parentId ? 'Hilo' : 'Sesión'} «{owner().title}»</button>
-                        <button
-                          type="button"
-                          class="btn quiet sm"
-                          data-open-split="task"
-                          data-open-split-view="inspector"
-                          data-task-id={t().id}
-                          data-session-id={owner().id}
-                          onClick={() => openInSplitTarget({ kind: 'task', id: t().id })}
-                        >
-                          Abrir en split
-                        </button>
-                      </div>
-                    )}</Show>
-                    <div class={'td-box s-' + t().state}>
-                      <Show when={t().state === 'blocked'}>
-                        <b>Necesita tu permiso para seguir.</b><Show when={!a.real} fallback={<span>Revísalo en su conversación.</span>}><span>Ejecutar migración 0042 en ~/.filigranas/permisos.db · sólo este proyecto.</span></Show>
-                        <div class="row"><Show when={a.real} fallback={<><button class="btn solid" onClick={() => a.respond('m16', true)}>Permitir</button><button class="btn quiet" onClick={() => a.respond('m16', false)}>Denegar</button></>}><Show when={s()}><button class="btn solid" onClick={() => openTaskSession(t())}>Abrir conversación</button></Show></Show></div>
-                      </Show>
-                      <Show when={t().state === 'waiting'}>
-                        <b>{a.real ? faseTarea(t().phase ?? 'blocked') + '.' : 'Espera una decisión tuya.'}</b><span>{a.real ? t().instructions : '¿Proxy completo de Cloudflare o sólo DNS?'}</span>
-                        <div class="row"><Show when={a.real && t().phase === 'paused_quota'}><button class="btn solid" disabled={!!t().retryBlock} title={t().retryBlock} onClick={() => void a.api.retryTask?.(t().id)}>Reintentar</button></Show><Show when={s()}><button class="btn solid" onClick={() => openTaskSession(t())}>Responder en el hilo</button></Show></div>
-                      </Show>
-                      <Show when={t().state === 'error'}>
-                        <b>La ejecución terminó con error.</b><span>{t().evidence[0]?.detail}</span><Show when={a.real && t().retryBlock}><span>{t().retryBlock}</span></Show>
-                        <div class="row"><Show when={a.real} fallback={<button class="btn solid" onClick={() => a.toast({ tone: 'info', title: 'Reintentando ' + t().id, detail: agent(t().lane)?.name })}>Reintentar</button>}><button class="btn solid" disabled={!!t().retryBlock} title={t().retryBlock} onClick={() => void a.api.retryTask?.(t().id)}>Reintentar</button></Show><Show when={s()}><button class="btn quiet" onClick={() => openTaskSession(t())}>Abrir conversación</button></Show></div>
-                      </Show>
-                      <Show when={t().state === 'running'}>
-                        <b>{agent(t().lane)?.name} está trabajando.</b><span>{t().evidence[0]?.detail}</span><Show when={a.real && t().phase === 'verifying' && t().acceptBlock}><span>{t().acceptBlock}</span></Show>
-                        <div class="row"><Show when={a.real && t().phase === 'verifying'}><button class="btn solid" disabled={!!t().acceptBlock} title={t().acceptBlock} onClick={() => void a.api.acceptTask?.(t().id)}>Aceptar</button></Show><Show when={s()}><button class="btn quiet" onClick={() => openTaskSession(t())}>Seguir en directo</button></Show></div>
-                      </Show>
-                      <Show when={t().state === 'done'}>
-                        <b>Ejecución terminada.</b><span>{a.real ? 'Resultado de ejecución no consultado.' + (t().criteria ? ' Criterios: ' + t().criteria : '') : 'Resultado: ' + t().result}</span>
-                        <div class="row"><Show when={!a.real}><button class="btn solid" onClick={() => a.toast({ tone: 'ok', title: 'Revisión aceptada', detail: t().id })}>Aceptar</button></Show><button class="btn quiet" onClick={() => a.openTool('entrega')}>Revisar evidencia</button><Show when={s()}><button class="btn quiet" onClick={() => openTaskSession(t())}>Pedir corrección</button></Show></div>
-                      </Show>
-                      <Show when={t().state === 'idle'}><b>Pendiente.</b><span>Empieza cuando terminen {t().deps.join(' y ')}.</span></Show>
-                    </div>
-                    <h4>Evidencias</h4>
-                    <For each={t().evidence} fallback={<p class="quiet">{a.real ? 'Evidencia no consultada: esta vista aún no la carga del núcleo.' : 'Aún no hay evidencias.'}</p>}>{e => <div class="ev"><b class={e.state}>{e.state === 'ok' ? 'Verificada' : e.state === 'bad' ? 'Fallida' : 'Pendiente'}</b><span>{e.label}</span><em>{e.detail}</em></div>}</For>
-                    <h4>Instrucciones</h4><p class="td-p">{t().instructions}</p>
-                    <h4>Herramientas</h4><div class="chips"><For each={t().tools}>{x => <code>{x}</code>}</For></div>
-                    <Show when={t().deps.length}><h4>Depende de</h4><div class="chips"><For each={t().deps}>{d => <button class="chip-soft" onClick={() => selectExactTask(d)}>{d}</button>}</For></div></Show>
-                  </aside>
-                );
-              }}</Show>
+              <Show when={foco()?.kind === 'task' && tasks().find(t => t.id === foco()!.id)}>{t => <FichaTarea app={a} t={t() as Task} ir={ir} />}</Show>
+              <Show when={foco()?.kind === 'session' && foco()!.id}>{id => <FichaHilo sid={id() as string} ir={ir} />}</Show>
+              <Show when={foco()?.kind === 'artifact' && domain().artifactById.get(foco()!.id)}>{x => <FichaArtifact app={a} art={x() as HiloArtifactNode} ir={ir} studio={studio} />}</Show>
             </div>
           </Show>
         </Show>

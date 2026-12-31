@@ -61,6 +61,8 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
 
   const cur = () => { const x = parts()[active()]; return x?.kind === 'text' ? x.text : ''; };
   const setText = (i: number, text: string) => setParts(ps => ps.map((x, j) => (j === i ? { kind: 'text', text } : x)));
+  // El editor visible (patches) copia el texto cuando cambia desde fuera.
+  createEffect(() => { parts().forEach(x => x.kind === 'text' && x.text); queueMicrotask(() => root?.querySelector('.flowtext')?.dispatchEvent(new Event('ce-sync'))); });
   const canonicalDraft = () => {
     const sid = targetSid();
     if (!sid) return '';
@@ -110,7 +112,7 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
     }
     const l = t.ch === '@'
       ? a.w.agents.map(g => ({ label: g.name, hint: g.role, icon: 'equipo', run: () => { setAgent(g.name); strip(); } }))
-      : [{ label: 'Hilo', hint: 'Delegar lo escrito en una subsesión', icon: 'thread', run: () => { strip(); const sid = targetSid() ?? undefined; const text = parts().map(x => x.kind === 'text' ? x.text : '').join(' ').trim() || 'Nuevo hilo'; a.createThread(text.slice(0, 48), agent() ?? 'Rahul', parts().filter(x => x.kind === 'file' || x.text.trim()), sid); if (sid) a.setDraft?.(sid, ''); setParts([{ kind: 'text', text: '' }]); } },
+      : [{ label: 'Hilo', hint: 'Delegar lo escrito en una subsesión', icon: 'thread', run: () => { strip(); const sid = targetSid() ?? undefined; const text = parts().map(x => x.kind === 'text' ? x.text : '').join(' ').trim() || 'Nuevo hilo'; a.createThread(text.slice(0, 48), agent() ?? 'Programador', parts().filter(x => x.kind === 'file' || x.text.trim()), sid); if (sid) a.setDraft?.(sid, ''); setParts([{ kind: 'text', text: '' }]); } },
          ...TOOLS.map(([id, label, hint]) => ({ label, hint, icon: id, run: () => { strip(); a.openTool(id); } }))];
     return l.filter(i => i.label.toLowerCase().startsWith(t.q)).slice(0, 7);
   });

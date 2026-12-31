@@ -119,6 +119,7 @@ const stubs = new Map([
     export const remotePairing = { serverStatus: async () => null };
     export const larry = { propose: async () => ({ commits: [] }), commit: async () => ({ created: [] }) };
     export const updateCheck = async () => null;
+    export const automation = { status: async () => ({ globalPaused: false, halted: false }), halt: async halted => ({ halted, automationsPaused: halted, runs: [], results: [] }) };
     export const githubPr = { listRepo: async () => ({ authenticated: true, error: null, pulls: [] }) };
     export const pr = {};
     export const cancelReview = async () => {};

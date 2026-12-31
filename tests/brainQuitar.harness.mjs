@@ -33,6 +33,8 @@ const f = (globalThis.fixture = {
   entriesByIdsActive: 0,
   entriesByIdsMaxActive: 0,
   linkError: null,
+  linkDeferred: null,
+  linkCalls: [],
   sessionsByProject: {},
   decideCalls: [],
   unlinkCalls: [],
@@ -103,6 +105,8 @@ f.brain = {
   links: async p => structuredClone(db.links.filter(l => l.project === p)),
   memoryLinks: async () => [],
   link: async (p, l) => {
+    f.linkCalls.push({ project: p, par: `${l.from}>${l.to}` });
+    if (f.linkDeferred) await f.linkDeferred.promise;
     if (f.linkError) throw new Error(f.linkError);
     // Misma validación que `src-tauri/src/brain_links.rs` (`save`): rechaza IDs inexistentes.
     if (![l.from, l.to].every(id => db.entries.some(e => e.project === p && e.id === id))) {
@@ -159,6 +163,7 @@ export const providers = {};
 export const remotePairing = {};
 export const sandboxes = {};
 export const updateCheck = async () => null;
+export const automation = { status: async () => ({ globalPaused: false, halted: false }), halt: async halted => ({ halted, automationsPaused: halted, runs: [], results: [] }) };
 `],
 ]);
 
@@ -215,7 +220,7 @@ async function quitarEnUI(pid, cardId) {
     app.setW('canvas', pid, 'edges', l => l.filter(e => e.from !== cd.id && e.to !== cd.id));
     return true;
   }
-  const next = quitarTarjeta(cv, cd.id, par => app.enBrain?.(pid, par) ?? false);
+  const next = quitarTarjeta(cv, cd.id);
   app.setW('canvas', pid, 'cards', next.cards);
   app.setW('canvas', pid, 'edges', next.edges);
   app.setW('canvas', pid, 'omitted', next.omitted?.length ? next.omitted : undefined);
@@ -241,7 +246,7 @@ let casos = 0;
 async function preparar(init) {
   const A = 'Q' + ++casos;
   const B = 'QB' + casos;
-  Object.assign(f, { saveFails: false, inferencesFail: false, inferencesNull: false, searchEmpty: false, decideFails: false, entryFails: false, entryDeferred: null, entryCalls: [], entriesByIdsFails: false, entriesByIdsDeferred: null, entriesByIdsCalls: [], entriesByIdsActive: 0, entriesByIdsMaxActive: 0, linkError: null, sessionsByProject: {}, decideCalls: [], unlinkCalls: [], forgetCalls: [], avisos: [] });
+  Object.assign(f, { saveFails: false, inferencesFail: false, inferencesNull: false, searchEmpty: false, decideFails: false, entryFails: false, entryDeferred: null, entryCalls: [], entriesByIdsFails: false, entriesByIdsDeferred: null, entriesByIdsCalls: [], entriesByIdsActive: 0, entriesByIdsMaxActive: 0, linkError: null, linkDeferred: null, linkCalls: [], sessionsByProject: {}, decideCalls: [], unlinkCalls: [], forgetCalls: [], avisos: [] });
   db.entries = [];
   db.inferences = [];
   db.links = [];
@@ -681,22 +686,208 @@ await caso('selectProject con brain.inferences devolviendo null carga igualmente
   assert.equal(appState.contextLoad.inferencesTruncated, false, 'inferencesTruncated queda en false');
 });
 
-// Mutación 1 (review #380): quitar un recuerdo con una relación aún no creada en Brain retira esa arista y no la crea.
-await caso('mutación enBrain: quitar un recuerdo con relación pendiente (aún no en Brain) retira la arista y no la crea', async () => {
-  const { A } = await preparar(A => {
-    db.entries = [nuevo(10, A, 'Diez'), nuevo(20, A, 'Veinte')];
-    db.links = [];
-    db.canvas[A] = JSON.stringify({
-      cards: [{ id: 'c10', noteId: '10', x: 10, y: 10, w: 260 }, { id: 'c20', noteId: '20', x: 300, y: 10, w: 260 }],
-      edges: [],
-      groups: [],
-    });
+// #396. Una relación entre dos recuerdos dibujada y aún sin guardar no se pierde al pulsar «Quitar».
+const dosRecuerdos = (A, links = []) => {
+  db.entries = [nuevo(10, A, 'Diez'), nuevo(20, A, 'Veinte')];
+  db.links = links.map(l => ({ kind: 'relacionado', note: '', project: A, ...l }));
+  db.canvas[A] = JSON.stringify({
+    cards: [{ id: 'c10', noteId: '10', x: 10, y: 10, w: 260 }, { id: 'c20', noteId: '20', x: 300, y: 10, w: 260 }],
+    edges: [],
+    groups: [],
   });
-  app.setW('canvas', A, 'edges', l => [...l, { from: 'c10', to: 'c20' }]);
+};
+const conectar = (pid, from, to) => app.setW('canvas', pid, 'edges', l => [...l, { from, to }]);
+const relaciones = pid => db.links.filter(l => l.project === pid).map(l => `${l.from}>${l.to}`);
+const dibujada = pid => app.w.canvas[pid].edges.filter(e => e.from === 'c10' && e.to === 'c20').length;
+const tarjetas = pid => app.w.canvas[pid].cards.map(c => c.id);
+const enDisco = pid => JSON.parse(db.canvas[pid]);
+const diferido = () => { let abrir; const promise = new Promise(res => { abrir = res; }); return { promise, abrir }; };
+
+for (const quitado of ['c10', 'c20']) {
+  await caso(`#396 pendiente sin enviar: quitar ${quitado} guarda la relación y reaparece al reañadirlo`, async () => {
+    const { A, B } = await preparar(A => dosRecuerdos(A));
+    conectar(A, 'c10', 'c20');
+    await quitarEnUI(A, quitado);
+    assert.equal(tarjetas(A).includes(quitado), false, 'la tarjeta se quita al momento');
+    assert.equal(f.linkCalls.length, 0, 'sin esperar al núcleo');
+    await wait(100);
+    assert.deepEqual(relaciones(A), ['10>20'], 'la relación queda en Brain');
+    assert.deepEqual(enDisco(A).omitted, [quitado.slice(1)]);
+    assert.equal(guardia.pendiente(), false);
+    assert.deepEqual(f.avisos, []);
+
+    await appActions.selectProject(B); await wait(90);
+    await appActions.selectProject(A); await wait(90);
+    assert.equal(tarjetas(A).includes(quitado), false, 'al recargar sigue quitada');
+    await app.abrirNotaEnBrain(quitado.slice(1));
+    await wait(100);
+    assert.equal(dibujada(A), 1, 'reaparece una sola vez');
+    assert.deepEqual(relaciones(A), ['10>20'], 'sin duplicados en Brain');
+    assert.equal(f.unlinkCalls.length, 0);
+  });
+}
+
+await caso('#396 quitar los dos extremos antes de guardar conserva la relación', async () => {
+  const { A } = await preparar(A => dosRecuerdos(A));
+  conectar(A, 'c10', 'c20');
   await quitarEnUI(A, 'c10');
-  assert.equal(app.w.canvas[A].edges.some(e => e.from === 'c10' && e.to === 'c20'), false, 'la arista no creada se retira al quitar la tarjeta');
+  await quitarEnUI(A, 'c20');
+  assert.deepEqual(tarjetas(A), []);
   assert.equal(await guardia.guardar(), true);
-  assert.equal(db.links.length, 0, 'no se crea en Brain una relación pendiente de una tarjeta quitada');
+  assert.deepEqual(relaciones(A), ['10>20']);
+  await app.abrirNotaEnBrain('10');
+  await app.abrirNotaEnBrain('20');
+  assert.equal(await guardia.guardar(), true);
+  assert.equal(dibujada(A), 1);
+  assert.equal(f.linkCalls.length, 1, 'se crea una sola vez');
+});
+
+await caso('#396 quitar con el guardado de la relación en curso no la borra ni la duplica', async () => {
+  const { A } = await preparar(A => dosRecuerdos(A));
+  conectar(A, 'c10', 'c20');
+  f.linkDeferred = diferido();
+  const primero = guardia.guardar();
+  await wait(20);
+  assert.equal(f.linkCalls.length, 1, 'relación enviándose');
+  await quitarEnUI(A, 'c10');
+  assert.deepEqual(tarjetas(A), ['c20'], 'quitar no espera al guardado en curso');
+  f.linkDeferred.abrir();
+  await primero;
+  assert.equal(await guardia.guardar(), true);
+  assert.deepEqual(relaciones(A), ['10>20']);
+  assert.equal(f.linkCalls.length, 1, 'no se envía dos veces');
+  assert.equal(f.unlinkCalls.length, 0, 'no se borra lo recién guardado');
+  assert.deepEqual(enDisco(A).omitted, ['10']);
+});
+
+await caso('#396 cambiar de proyecto durante el guardado crea la relación solo en el suyo y una vez', async () => {
+  const { A, B } = await preparar(A => dosRecuerdos(A));
+  conectar(A, 'c10', 'c20');
+  f.linkDeferred = diferido();
+  await quitarEnUI(A, 'c10');
+  await appActions.selectProject(B); await wait(90);
+  assert.deepEqual(f.linkCalls, [{ project: A, par: '10>20' }]);
+  f.linkDeferred.abrir();
+  await wait(90);
+  await appActions.selectProject(A); await wait(90);
+  assert.deepEqual(relaciones(A), ['10>20']);
+  assert.deepEqual(relaciones(B), []);
+  assert.equal(f.linkCalls.length, 1);
+  assert.deepEqual(tarjetas(A), ['c20']);
+  assert.equal(enDisco(B).edges.length, 0, 'B no recibe la relación');
+});
+
+await caso('#396 si falla el guardado de la relación: tarjeta quitada, aviso, pendiente y se guarda al reintentar', async () => {
+  const { A, B } = await preparar(A => dosRecuerdos(A));
+  conectar(A, 'c10', 'c20');
+  f.linkError = 'database is locked';
+  await quitarEnUI(A, 'c10');
+  await wait(100);
+  assert.deepEqual(tarjetas(A), ['c20'], 'se quita aunque falle');
+  assert.deepEqual(enDisco(A).omitted, ['10'], 'también en disco');
+  assert.deepEqual(relaciones(A), []);
+  assert.equal(guardia.pendiente(), true, 'no se da por guardada');
+  assert.ok(f.avisos.some(m => m.includes('No se pudo guardar la relación entre dos recuerdos')), 'aviso comprensible: ' + f.avisos.join(' | '));
+  // Otro cambio de datos y volver al proyecto no reponen la tarjeta; al volver se reintenta.
+  await backend.larryRefresh();
+  assert.deepEqual(tarjetas(A), ['c20']);
+  await appActions.selectProject(B); await wait(90);
+  f.linkError = null;
+  await appActions.selectProject(A); await wait(90);
+  assert.deepEqual(tarjetas(A), ['c20'], 'no reaparece por sorpresa');
+  assert.deepEqual(relaciones(A), ['10>20'], 'guardada al reintentar');
+  assert.equal(guardia.pendiente(), false);
+});
+
+await caso('#396 si falla el disco: tarjeta quitada, aviso y al reintentar se guardan la tarjeta y la relación', async () => {
+  const { A } = await preparar(A => dosRecuerdos(A));
+  conectar(A, 'c10', 'c20');
+  f.saveFails = true;
+  await quitarEnUI(A, 'c10');
+  assert.equal(await guardia.guardar(), false);
+  assert.deepEqual(tarjetas(A), ['c20']);
+  assert.ok(f.avisos.some(m => m.includes('No se pudo guardar el lienzo')));
+  assert.deepEqual(relaciones(A), []);
+  f.saveFails = false;
+  assert.equal(await guardia.guardar(), true);
+  assert.deepEqual(relaciones(A), ['10>20']);
+  assert.deepEqual(enDisco(A).omitted, ['10']);
+});
+
+await caso('#396 si el otro recuerdo ya no existe: se quita, avisa y no deja el lienzo atascado', async () => {
+  const { A } = await preparar(A => dosRecuerdos(A));
+  conectar(A, 'c10', 'c20');
+  db.entries = db.entries.filter(e => e.id !== 20); // Borrado desde otro sitio.
+  await quitarEnUI(A, 'c10');
+  assert.equal(await guardia.guardar(), true, 'reintentar no serviría: no queda pendiente');
+  assert.equal(guardia.pendiente(), false);
+  assert.deepEqual(tarjetas(A), ['c20']);
+  assert.equal(dibujada(A), 0);
+  assert.equal(f.avisos.filter(m => m.includes('ya no está disponible')).length, 1, 'avisa una vez: ' + f.avisos.join(' | '));
+});
+
+await caso('#396 una relación borrada a propósito no vuelve al quitar ni al reañadir', async () => {
+  // Pendiente y retirada antes de guardar.
+  let { A } = await preparar(A => dosRecuerdos(A));
+  conectar(A, 'c10', 'c20');
+  app.setW('canvas', A, 'edges', []);
+  await quitarEnUI(A, 'c10');
+  assert.equal(await guardia.guardar(), true);
+  assert.deepEqual(f.linkCalls, []);
+
+  // Retirada mientras se estaba guardando.
+  ({ A } = await preparar(A => dosRecuerdos(A)));
+  conectar(A, 'c10', 'c20');
+  f.linkDeferred = diferido();
+  const primero = guardia.guardar();
+  await wait(20);
+  app.setW('canvas', A, 'edges', []);
+  await quitarEnUI(A, 'c10');
+  f.linkDeferred.abrir();
+  await primero;
+  assert.equal(await guardia.guardar(), true);
+  assert.deepEqual(relaciones(A), []);
+
+  // Ya guardada y borrada en Brain desde otro sitio: el lienzo no la vuelve a crear.
+  ({ A } = await preparar(A => dosRecuerdos(A, [{ id: 900, from: 10, to: 20 }])));
+  assert.equal(dibujada(A), 1);
+  db.links = [];
+  await quitarEnUI(A, 'c10');
+  assert.equal(await guardia.guardar(), true);
+  await app.abrirNotaEnBrain('10');
+  assert.equal(await guardia.guardar(), true);
+  assert.deepEqual(relaciones(A), []);
+  assert.deepEqual(f.linkCalls, []);
+});
+
+await caso('#396 archivar el otro recuerdo tras quitar descarta la relación pendiente sin error', async () => {
+  // ID propio: la app no vuelve a mostrar un ID archivado en la sesión y otros casos usan el 20.
+  const { A } = await preparar(A => {
+    dosRecuerdos(A);
+    db.entries.push(nuevo(920, A, 'Se archiva'));
+  });
+  conectar(A, 'c10', 'c920');
+  await quitarEnUI(A, 'c10');
+  await backend.archiveNote('920');
+  assert.equal(app.w.canvas[A].edges.length, 0);
+  assert.equal(await guardia.guardar(), true);
+  assert.deepEqual(f.linkCalls, []);
+  assert.deepEqual(f.avisos, []);
+});
+
+await caso('#396 con una propuesta o una nota propia sin guardar no hay relación que guardar', async () => {
+  const { A } = await preparar(A => {
+    dosRecuerdos(A);
+    db.inferences = [{ id: 9, project: A, draft: { kind: 'decision', title: 'Propuesta', body: '' } }];
+  });
+  app.setW('canvas', A, 'cards', l => [...l, { id: 'c1735500000003', title: 'Propia', x: 600, y: 10, w: 220 }]);
+  conectar(A, 'c10', 'c1735500000003');
+  conectar(A, 'c10', 'cinf-9');
+  await quitarEnUI(A, 'c10');
+  assert.equal(app.w.canvas[A].edges.length, 0, 'no quedan aristas sueltas');
+  assert.equal(await guardia.guardar(), true);
+  assert.deepEqual(f.linkCalls, []);
+  assert.deepEqual(f.avisos, []);
 });
 
 // Mutación 2 (review #380): una arista sin extremo ante un error distinto del esperado NO se limpia en silencio.

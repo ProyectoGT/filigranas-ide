@@ -46,6 +46,7 @@ function host(opciones: { base?: { paths: string[]; active: string | null } | nu
     appActions,
     installTerminals: () => { orden.push('terminales'); },
     runPatches: () => { orden.push('parches'); return () => {}; },
+    instalarSonido: () => () => {},
     console: { error: (...a: unknown[]) => { errores.push(a); } },
   };
   const arrancar = new Function(...Object.keys(deps), code)(...Object.values(deps)) as () => Promise<void>;

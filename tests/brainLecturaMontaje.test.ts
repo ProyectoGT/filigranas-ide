@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './brainUiMontaje.harness.ts';
 
 const HARNESS_TSX = `
+import { createWaitUntil } from '/tests/waitUntil.ts';
 // Brain.tsx + createApp + RealBackend reales; el IPC de Tauri decide cuándo y cómo responde cada lectura del lienzo.
 const doc = (p: string) => JSON.stringify({ cards: [{ id: 'libre-' + p, title: 'Libre ' + p, text: '', tone: 'text', x: 60, y: 60, w: 220 }], edges: [], groups: [] });
 const disk: Record<string, string> = { A: doc('A'), B: doc('B') };
@@ -30,7 +31,7 @@ let cbId = 0;
   },
 };
 const wait = (ms: number) => new Promise(r => setTimeout(r, ms));
-async function hasta(fn: () => unknown, msg: string, ms = 3000) { const t0 = Date.now(); while (Date.now() - t0 < ms) { if (fn()) return; await wait(20); } throw new Error('Tiempo agotado: ' + msg); }
+const hasta = createWaitUntil({ timeoutMs: 3000 });
 const fallos: string[] = [];
 const ok = (cond: unknown, msg: string) => { if (!cond) fallos.push(msg); };
 

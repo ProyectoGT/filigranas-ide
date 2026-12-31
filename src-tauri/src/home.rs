@@ -174,7 +174,7 @@ fn read_recent_sessions(conn: &Connection, paths: &[String], limit: usize) -> Cm
         });
     }
 
-    // 2. Una identidad lógica de Project manager por proyecto. Sus turnos se
+    // 2. Una identidad lógica de Orquestador por proyecto. Sus turnos se
     //    registran con session_id NULL (Codex y Claude, este con scope
     //    session:<pm>); el proveedor mostrado es el activo: Claude si su fila de
     //    project_manager_claude está activa, Codex en otro caso.
@@ -210,7 +210,7 @@ fn read_recent_sessions(conn: &Connection, paths: &[String], limit: usize) -> Cm
             project: row.get(0).map_err(err)?,
             session_id: if claude { pm_id } else { None },
             is_pm: true,
-            name: "Project manager".into(),
+            name: "Orquestador".into(),
             engine: if claude { "claude" } else { "codex" }.into(),
             branch: if claude { row.get(3).map_err(err)? } else { None },
             task: if claude { row.get(4).map_err(err)? } else { None },
@@ -299,7 +299,7 @@ fn read_home_activity(conn: &Connection, paths: &[String], limit: usize) -> CmdR
             continue;
         }
         let actor = if session_id.is_none() || is_pm {
-            "Project manager".to_string()
+            "Orquestador".to_string()
         } else {
             sname.unwrap_or_else(|| provider.clone())
         };
