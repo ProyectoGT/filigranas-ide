@@ -381,6 +381,7 @@ function findButton(root: ParentNode, label: string): HTMLButtonElement {
     await waitUntil(() => !!root.querySelector('[data-jev-consent="required"]'), 'consentimiento requerido al pasar a Activo');
     assert(findButton(root, 'Guardar cambios').disabled, 'Guardar cambios debe permanecer deshabilitado sin consentimiento');
     const consentText = root.querySelector('label.consent')?.textContent ?? '';
+    assert(consentText.includes('tramo de tamaño aproximado del contexto acumulado de cada sesión reutilizada'), 'el consentimiento enumera el tramo de contexto de las sesiones reutilizadas');
     assert(consentText.includes('si se ejecuta en paralelo') && consentText.includes('categoría de cantidad de archivos asignados'), 'el consentimiento enumera paralelismo y la categoría de cantidad de archivos');
     assert(consentText.includes('No se envían rutas') && consentText.includes('contenidos de archivos'), 'el consentimiento aclara que no envía rutas ni contenidos');
     const consentBox = root.querySelector('label.consent input[type="checkbox"]') as HTMLInputElement;

@@ -60,6 +60,8 @@ pub struct Entorno<'a> {
     pub fijaciones: &'a Fijaciones,
     /// Catálogo confirmado; `None` significa que no se pudo consultar.
     pub modelos: &'a dyn Fn(&str) -> Option<Vec<String>>,
+    /// Catálogo de texto de Codex, con sus esfuerzos compatibles.
+    pub modelos_codex: &'a dyn Fn() -> Option<Vec<crate::routing::Model>>,
 }
 
 fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> { v[k].as_str().map(str::trim).filter(|s| !s.is_empty()) }
@@ -155,8 +157,13 @@ fn agente(e: &Entorno, args: &Value, a: &Value, varios: bool) -> CmdResult<Agent
     if let Some(modelo) = &pedida.modelo {
         if sesion.is_some() { return Err("no se puede cambiar el modelo de una sesión abierta".into()); }
         if minimo >= Level::Fuerte && modelo_ligero(modelo) { return Err("usa un modelo ligero en un trabajo que pide más".into()); }
-        let catalogo = (e.modelos)(&engine).ok_or("no se pudo confirmar el modelo en el catálogo")?;
-        if !catalogo.contains(modelo) { return Err("ese modelo no está en el catálogo".into()); }
+        if engine == "codex" {
+            let catalogo = (e.modelos_codex)().ok_or("no se pudo confirmar el modelo en el catálogo de Codex")?;
+            crate::routing::select("codex", &pedida, None, texto(&m, "esfuerzo"), &catalogo)?;
+        } else {
+            let catalogo = (e.modelos)(&engine).ok_or("no se pudo confirmar el modelo en el catálogo")?;
+            if !catalogo.contains(modelo) { return Err("ese modelo no está en el catálogo".into()); }
+        }
     }
     // En Codex el nivel máximo ya trabaja con esfuerzo bajo; en el resto, no.
     if minimo >= Level::Fuerte && texto(&m, "esfuerzo") == Some("low") && !(engine == "codex" && nivel == Level::Maximo) {
@@ -185,11 +192,12 @@ fn agente(e: &Entorno, args: &Value, a: &Value, varios: bool) -> CmdResult<Agent
     })
 }
 
-fn rutas_paralelas(a: &Agente) -> CmdResult<Vec<String>> {
+fn rutas_paralelas(project: &str, a: &Agente) -> CmdResult<Vec<String>> {
     let rutas = a.args["archivos"].as_array().ok_or("el trabajo en paralelo necesita rutas relativas fiables por agente")?
         .iter().map(|p| p.as_str().map(str::to_owned).ok_or_else(|| "ruta de archivo no válida".to_string()))
         .collect::<CmdResult<Vec<_>>>()?;
-    crate::work::normalize_paths(rutas).map_err(|_| "el trabajo en paralelo necesita rutas relativas fiables por agente".into())
+    crate::work::effective_paths(project, &rutas)
+        .map_err(|_| "el trabajo en paralelo necesita rutas relativas fiables y comprobables en el checkout".into())
 }
 
 fn opcion(e: &Entorno, args: &Value, numero: usize, v: &Value) -> CmdResult<Opcion> {
@@ -204,7 +212,7 @@ fn opcion(e: &Entorno, args: &Value, numero: usize, v: &Value) -> CmdResult<Opci
     if abiertas.windows(2).any(|w| w[0] == w[1]) { return Err("usa dos veces la misma sesión".into()); }
     let en_paralelo = v["en_paralelo"].as_bool().unwrap_or(false) && agentes.len() > 1;
     if en_paralelo {
-        let rutas = agentes.iter().map(rutas_paralelas).collect::<CmdResult<Vec<_>>>()?;
+        let rutas = agentes.iter().map(|a| rutas_paralelas(e.project, a)).collect::<CmdResult<Vec<_>>>()?;
         if rutas.iter().enumerate().any(|(i, a)| rutas[i + 1..].iter().any(|b|
             a.iter().any(|p| b.iter().any(|q| crate::work::overlap(p, q))))) {
             return Err("pone a dos agentes a la vez en los mismos archivos".into());

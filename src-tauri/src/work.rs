@@ -502,6 +502,37 @@ pub(crate) fn overlap(a: &str, b: &str) -> bool {
     a == "." || b == "." || Path::new(&a).starts_with(&b) || Path::new(&b).starts_with(&a)
 }
 
+/// Resuelve el destino efectivo de cada ruta dentro del checkout compartido.
+/// Los padres deben existir; se permite una hoja nueva para poder asignar archivos
+/// que todavía no se han creado. Los enlaces se canonizan y los destinos externos
+/// o no comprobables se rechazan incluso si no hay una sesión Git activa.
+pub(crate) fn effective_paths(project: &str, paths: &[String]) -> CmdResult<Vec<String>> {
+    let paths = normalize_paths(paths.to_vec()).map_err(|_| "ruta no comprobable")?;
+    let root = dunce::canonicalize(project).map_err(|_| "checkout no comprobable")?;
+    paths.into_iter().map(|relative| {
+        let target = if relative == "." {
+            root.clone()
+        } else {
+            let path = root.join(&relative);
+            match std::fs::symlink_metadata(&path) {
+                Ok(_) => dunce::canonicalize(&path).map_err(|_| "destino no comprobable")?,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                    let parent = path.parent().ok_or("destino no comprobable")?;
+                    dunce::canonicalize(parent).map_err(|_| "destino no comprobable")?
+                        .join(path.file_name().ok_or("destino no comprobable")?)
+                }
+                Err(_) => return Err("destino no comprobable".into()),
+            }
+        };
+        let root_lower = root.to_string_lossy().to_lowercase();
+        let target_lower = target.to_string_lossy().to_lowercase();
+        if !Path::new(&target_lower).starts_with(&root_lower) {
+            return Err("destino fuera del checkout".into());
+        }
+        Ok(target.to_string_lossy().into_owned())
+    }).collect()
+}
+
 /// Comprueba una asignación de rutas antes de crear la sesión que la recibirá (F27).
 pub fn validate_paths(conn: &Connection, project: &str, paths: &[String]) -> CmdResult<()> {
     if let Some(work) = current(conn, project)?.filter(|w| w.state != "finished") {

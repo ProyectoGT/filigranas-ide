@@ -1294,7 +1294,8 @@ mod tests {
         let providers = ["claude".to_string(), "codex".to_string()];
         let pins = fijaciones::Fijaciones::default();
         let list = |options: Value| opciones::preparar(&opciones::Entorno { conn: &conn, project: "/a", parent: None, riesgo: "normal",
-            proveedores: &providers, fijaciones: &pins, modelos: &|_| Some(vec![]) }, &json!({"tarea": "x", "opciones": options})).unwrap();
+            proveedores: &providers, fijaciones: &pins, modelos: &|_| Some(vec![]), modelos_codex: &|| Some(vec![]) },
+            &json!({"tarea": "x", "opciones": options})).unwrap();
         let three = list(json!([{"agentes":[{"nivel":"fuerte"}]},{"agentes":[{"nivel":"barato"}]},{"agentes":[{"agente":"agy"}]}]));
         let active = Settings { mode: Mode::Active, model: Some("jev-latest".into()), ..Default::default() };
         let answer = |choice: &str, confidence: f64| Ok(json!({"model":"jev-latest","usage":{"input_tokens":9,"output_tokens":1},"answers":{"option":{"type":"choice","choice":choice,"confidence":confidence}}}));

@@ -273,9 +273,7 @@ impl Codex {
         let catalog = self.rpc(app)?.request("model/list", json!({}), SHORT)?;
         let models = parse_models(Some(&catalog));
         self.shared.lock().map_err(err)?.model_efforts = models.iter().map(|m| (m.id.clone(),m.efforts.clone())).collect();
-        Ok(models.into_iter().filter(|m| m.accepts_text).map(|m| crate::routing::Model {
-            id: m.id, efforts: m.efforts, current: m.is_default,
-        }).collect())
+        Ok(text_delegation_models(&models))
     }
 
     pub fn cached_models(&self) -> CmdResult<Value> {
@@ -919,6 +917,12 @@ fn parse_models(catalog: Option<&Value>) -> Vec<ModelOption> {
     }).collect()
 }
 
+fn text_delegation_models(models: &[ModelOption]) -> Vec<crate::routing::Model> {
+    models.iter().filter(|m| m.accepts_text).map(|m| crate::routing::Model {
+        id: m.id.clone(), efforts: m.efforts.clone(), current: m.is_default,
+    }).collect()
+}
+
 fn direct_session(state: &AppState, project: &str, session: Option<i64>) -> CmdResult<Option<db::Session>> {
     session.map(|id| {
         let session = crate::claude::open_session(state, id)?;
@@ -1421,6 +1425,20 @@ mod tests {
 
     use super::*;
     use crate::rpc::tests::{fake, write};
+
+    #[test]
+    fn delegation_catalog_filters_non_text_models_and_keeps_effort_support() {
+        let catalog = json!({"data": [
+            {"model":"gpt-text","inputModalities":["text"],"supportedReasoningEfforts":["medium","high"]},
+            {"model":"gpt-image","inputModalities":["image"],"supportedReasoningEfforts":["low","high"]}
+        ]});
+        let models = text_delegation_models(&parse_models(Some(&catalog)));
+        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["gpt-text"]);
+        let request = crate::routing::Request { nivel: crate::routing::Level::Medio, modelo: Some("gpt-text".into()) };
+        assert!(crate::routing::select("codex", &request, None, Some("low"), &models).unwrap_err().contains("esfuerzo low"));
+        let non_text = crate::routing::Request { modelo: Some("gpt-image".into()), ..request };
+        assert!(crate::routing::select("codex", &non_text, None, None, &models).unwrap_err().contains("no está disponible"));
+    }
 
     #[test]
     fn flow_codex_final_output_and_permission_resolution_are_persistent() {
