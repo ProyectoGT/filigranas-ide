@@ -322,12 +322,14 @@ const sendReport = async (outcome: string) => {
       { render },
       { createSignal },
       { createStore },
-      { Ajustes, Contenedores },
+      { Ajustes },
+      { Contenedores },
     ] = await Promise.all([
       import('solid-js/web'),
       import('solid-js'),
       import('solid-js/store'),
       import('/src/next3/views/Tools.tsx'),
+      import('/src/next3/views/Contenedores.tsx'),
     ]);
     reportPhase('imports_done');
 
@@ -363,6 +365,8 @@ const sendReport = async (outcome: string) => {
       projectId,
       project: () => w.projects.find((p: any) => p.id === projectId()),
       tool: () => 'ajustes',
+      home: () => false,
+      focus: () => false,
       openTool: () => {},
       openSession: () => {},
       toast: (t: any) => state.toasts.push(t),
@@ -524,31 +528,31 @@ const sendReport = async (outcome: string) => {
     assert(pts.length > 0 && !pts.includes('NaN'), 'spark(1 punto) sin NaN: ' + pts);
 
     // 8.2 Botón Reiniciar junto a Detener en estado running
-    const restartBtn = [...root.querySelectorAll('.cont-head button')].find(b => b.textContent?.trim() === 'Reiniciar') as HTMLButtonElement | undefined;
+    const restartBtn = [...root.querySelectorAll('.cont-head button')].find(b => b.getAttribute('aria-label') === 'Reiniciar') as HTMLButtonElement | undefined;
     assert(restartBtn, 'Botón Reiniciar presente junto a Detener');
     restartBtn.click();
     await waitUntil(() => state.containerActions.some(a => a.id === 'c1' && a.action === 'restart'), 'Reiniciar invoca containerAction(c1, restart)');
 
     // 8.3 Reset de confirm al cambiar de contenedor
-    const detenerBtn = [...root.querySelectorAll('.cont-head button')].find(b => b.textContent?.trim() === 'Detener') as HTMLButtonElement;
+    const detenerBtn = [...root.querySelectorAll('.cont-head button')].find(b => b.getAttribute('aria-label') === 'Detener') as HTMLButtonElement;
     detenerBtn.click();
-    await waitUntil(() => !!root.querySelector('.confirm'), 'Confirmación de Detener abierta');
-    const c2Btn = [...root.querySelectorAll('.cont-list button')].find(b => b.textContent?.includes('db-alfa')) as HTMLButtonElement;
+    await waitUntil(() => !!root.querySelector('.cont-head .pel'), 'Confirmación de Detener abierta');
+    const c2Btn = [...root.querySelectorAll('.ht-lista button')].find(b => b.textContent?.includes('db-alfa')) as HTMLButtonElement;
     c2Btn.click();
-    await waitUntil(() => !root.querySelector('.confirm'), 'confirm se reinicia al cambiar de contenedor');
+    await waitUntil(() => !root.querySelector('.cont-head .pel'), 'confirm se reinicia al cambiar de contenedor');
 
     // 8.4 Reset de confirm al cambiar de proyecto A -> B
-    const detenerC2 = [...root.querySelectorAll('.cont-head button')].find(b => b.textContent?.trim() === 'Detener') as HTMLButtonElement;
+    const detenerC2 = [...root.querySelectorAll('.cont-head button')].find(b => b.getAttribute('aria-label') === 'Detener') as HTMLButtonElement;
     detenerC2.click();
-    await waitUntil(() => !!root.querySelector('.confirm'), 'Confirmación abierta en Alfa');
+    await waitUntil(() => !!root.querySelector('.cont-head .pel'), 'Confirmación abierta en Alfa');
     setProjectId('/repo/beta');
     setW('sync', 'project', '/repo/beta');
-    await waitUntil(() => !root.querySelector('.confirm'), 'confirm se reinicia al cambiar de proyecto A -> B');
+    await waitUntil(() => !root.querySelector('.cont-head .pel'), 'confirm se reinicia al cambiar de proyecto A -> B');
 
     // 8.5 Bloqueo busy anti doble clic + guarda alive tras unmount
     state.holdContainerAction = true;
     const beforeCalls = state.containerActions.length;
-    const arrancarBtn = [...root.querySelectorAll('.cont-head button')].find(b => b.textContent?.trim() === 'Arrancar') as HTMLButtonElement;
+    const arrancarBtn = [...root.querySelectorAll('.cont-head button')].find(b => b.getAttribute('aria-label') === 'Arrancar') as HTMLButtonElement;
     assert(arrancarBtn, 'Botón Arrancar en Beta');
     arrancarBtn.click();
     arrancarBtn.click();

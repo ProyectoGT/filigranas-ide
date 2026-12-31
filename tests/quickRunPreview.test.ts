@@ -96,7 +96,7 @@ const report = (body: string) => (window as any).__quickRunReport(body);
       import('/src/next3/data/real.ts'),
       import('/src/next3/store.ts'),
       import('/src/next3/ui/QuickRun.tsx'),
-      import('/src/next3/views/Tools.tsx'),
+      import('/src/next3/views/Browser.tsx'),
       import('/src/next3/ui/previewIntent.ts'),
     ]);
     phase('imports_done');
@@ -130,7 +130,7 @@ const report = (body: string) => (window as any).__quickRunReport(body);
       if (app.tool() !== 'browser') app.openTool('browser');
       await until(() => app.tool() === 'browser' && !app.home(), 'Browser a la vista en ' + app.project()?.name);
     };
-    const nota = () => root.querySelector('.browser [data-preview]')?.textContent ?? '';
+    const nota = () => root.querySelector('.browser [data-preview]')?.getAttribute('data-n') ?? '';
 
     // 1. Petición en vuelo con el Browser aún sin montar y cambio de proyecto: no se aplica en B ni al volver a A.
     // Incluye doble clic concurrente en Abrir preview antes de que la transición de vista asíncrona termine: no debe alternar y cerrar el Browser.

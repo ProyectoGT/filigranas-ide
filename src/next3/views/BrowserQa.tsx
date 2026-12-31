@@ -3,11 +3,14 @@
 // (qaCursor) sobre la vista en las coordenadas que observa el runtime.
 // Contratos H4 sin cambios: las mutaciones piden su concesión (qa_mutation_grant) antes de ejecutarse.
 import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
-import { browserQa, qaPolicy, type QaRuntimeCommand, type QaSession } from '../../ipc';
+import { browserQa, qaPolicy, type QaComparison, type QaRuntimeCommand, type QaSession } from '../../ipc';
 import { appState } from '../../app/store';
 import { QA_MUTATING, qaTarget } from '../data/pure';
 import { cursorPositionForTarget, resolveQaCursorSpec, type QaCursorState } from '../../qaCursor';
 import type { App } from '../store';
+import { Glyph } from '../ui/Glyph';
+import { Icon } from '../ui/Icon';
+import { Estado } from '../ui/Estado';
 
 /** Viewport del runtime de Chromium (qa_runtime): las coordenadas observadas vienen en este espacio. */
 export const QA_VIEWPORT = { w: 1100, h: 760 };
@@ -19,14 +22,20 @@ const KINDS: [QaRuntimeCommand['kind'], string, 'sel' | 'val' | 'url' | 'none' |
 ];
 const MUTATING = QA_MUTATING;
 
-export type QaCapture = { runId: string; sha: string; bytes: number; seq: number };
-export type QaStep = { seq: number; kind: string; label: string; status: 'ok' | 'running' | 'failed'; detail: string };
+export type QaCapture = { runId: string; sha: string; bytes: number; seq: number; path: string };
+/** `distinta`: la captura no coincide con la referencia guardada. Es un aviso, no un fallo de la prueba. */
+export type QaStep = { seq: number; kind: string; label: string; status: 'ok' | 'running' | 'failed'; detail: string; distinta?: boolean };
+
+const rutaDe = (u: string | undefined) => { try { return new URL(u ?? '').pathname; } catch { return '/'; } };
+/** Nunca «0 %» si hay algo distinto. */
+export const pct = (n: number) => (n > 0 && n < .1 ? 'menos del 0,1 %' : n.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %');
 
 /** `target` es la URL completa que se prueba; el origen de ese destino es lo único que entra en la allowlist. */
 export function createQa(a: App, target: () => string) {
   const [session, setSession] = createSignal<QaSession | null>(null);
   const [run, setRun] = createSignal<{ runId: string; headSha: string; sequence: number; project: string; url: string } | null>(null);
   const [capture, setCapture] = createSignal<QaCapture | null>(null);
+  const [comparacion, setComparacion] = createSignal<(QaComparison & { seq: number }) | null>(null);
   const [steps, setSteps] = createSignal<QaStep[]>([]);
   const [logs, setLogs] = createSignal<{ kind: string; level?: string; cancelled?: boolean; type?: string }[]>([]);
   const [dom, setDom] = createSignal<{ role?: string; name?: string }[]>([]);
@@ -76,7 +85,7 @@ export function createQa(a: App, target: () => string) {
     setBusy(true);
     if (prevRun) {
       setRun(null);
-      setCapture(null);
+      setCapture(null); setComparacion(null);
       void browserQa.stop(prevRun.runId).catch(() => {});
     }
     let openedSession: QaSession | null = null;
@@ -108,13 +117,13 @@ export function createQa(a: App, target: () => string) {
       setSteps([]);
       setLogs([]);
       setDom([]);
-      setCapture(null);
+      setCapture(null); setComparacion(null);
       setCursor({ x: 0, y: 0, state: 'idle' });
       await exec({ kind: 'navigate', url: t.url }, false, started.runId);
       if (!isActiveEpoch(opEpoch, project)) {
         if (run()?.runId === started.runId) {
           setRun(null);
-          setCapture(null);
+          setCapture(null); setComparacion(null);
           setSteps([]);
           setLogs([]);
           setDom([]);
@@ -144,7 +153,7 @@ export function createQa(a: App, target: () => string) {
       clearClickTimer();
       const r = run();
       setRun(null);
-      setCapture(null);
+      setCapture(null); setComparacion(null);
       setCursor({ x: 0, y: 0, state: 'hidden' });
       setBusy(false);
       try {
@@ -176,7 +185,7 @@ export function createQa(a: App, target: () => string) {
     const opEpoch = ++epoch;
     clearClickTimer();
     setRun(null);
-    setCapture(null);
+    setCapture(null); setComparacion(null);
     setCursor({ x: 0, y: 0, state: 'hidden' });
     try {
       const out = await browserQa.finish(r.runId, ACTOR);
@@ -239,8 +248,12 @@ export function createQa(a: App, target: () => string) {
       }
       if (Array.isArray(obs.logs)) setLogs(l => [...l, ...obs.logs].slice(-200));
       if (Array.isArray(obs.nodes)) setDom(obs.nodes);
-      if (obs.artifact) setCapture({ runId, sha: String(obs.sha256), bytes: Number(obs.bytes), seq });
-      const detail = obs.artifact ? `captura ${String(obs.sha256).slice(0, 12)} · ${Math.round(obs.bytes / 1024)} KB` : obs.matched ? 'coincide' : obs.url ?? (out.result as any)?.status ?? 'observado';
+      if (obs.artifact) {
+        const c = { runId, sha: String(obs.sha256), bytes: Number(obs.bytes), seq, path: String(obs.path ?? rutaDe(run()?.url)) };
+        setCapture(c);
+        void comparar(c, opEpoch, project);
+      }
+      const detail = obs.artifact ? String(obs.path ?? '') : obs.matched ? 'coincide' : obs.url ?? (out.result as any)?.status ?? 'observado';
       setSteps(l => l.map(x => (x.seq === seq ? { ...x, status: 'ok', detail } : x)));
       return true;
     } catch (e) {
@@ -250,6 +263,19 @@ export function createQa(a: App, target: () => string) {
       return false;
     }
   }
+  /** La comparación va aparte: si falla, la captura y la prueba siguen valiendo. */
+  async function comparar(c: QaCapture, opEpoch: number, project: string, guardar = false) {
+    try {
+      const r = await (guardar ? browserQa.setReference : browserQa.compareReference)(c.runId, c.sha, c.path);
+      if (!r || !isActiveRun(opEpoch, c.runId, project) || capture()?.seq !== c.seq) return;
+      setComparacion({ ...r, seq: c.seq });
+      setSteps(l => l.map(x => (x.seq === c.seq ? { ...x, distinta: !!r.percent, detail: r.percent === null ? 'sin referencia' : r.percent ? `${pct(r.percent)} distinta` : 'igual que la referencia' } : x)));
+      if (guardar) a.toast({ tone: 'ok', title: 'Referencia guardada', detail: c.path });
+    } catch (e) {
+      if (isActiveRun(opEpoch, c.runId, project)) a.toast({ tone: 'warn', title: guardar ? 'No se pudo guardar la referencia' : 'No se pudo comparar la captura', detail: String(e) });
+    }
+  }
+  const usarReferencia = () => { const c = capture(), r = run(); if (c && r && r.runId === c.runId) return comparar(c, epoch, r.project, true); };
   onCleanup(() => {
     disposed = true;
     epoch += 1;
@@ -258,7 +284,7 @@ export function createQa(a: App, target: () => string) {
     const r = run();
     if (r) void browserQa.stop(r.runId).catch(() => {});
   });
-  return { session, run, capture, steps, logs, dom, cursor, busy, open, control, finish, exec };
+  return { proyecto: () => a.project?.(), session, run, capture, comparacion, usarReferencia, steps, logs, dom, cursor, busy, open, control, finish, exec };
 }
 export type Qa = ReturnType<typeof createQa>;
 
@@ -307,7 +333,7 @@ export function QaPanel(p: { qa: Qa }) {
       case 'to': return s && v ? { kind: 'drag', selector: s, to: v } : null;
       case 'key': return v ? { kind: 'key', key: v } : null;
       case 'xy': return { kind: 'scroll', x: Number(s) || 0, y: Number(v) || 0 };
-      default: return k === 'capture' ? { kind: 'capture', includeCursor: true } : ({ kind: k } as QaRuntimeCommand);
+      default: return k === 'capture' ? { kind: 'capture' } : ({ kind: k } as QaRuntimeCommand);
     }
   };
   const submit = async () => {
@@ -323,41 +349,63 @@ export function QaPanel(p: { qa: Qa }) {
     }
     await q.exec(c, false, r.runId);
   };
+  const estado = () => q.session()?.status;
+  const nombre = (k: QaRuntimeCommand['kind']) => KINDS.find(x => x[0] === k)?.[1] ?? k;
+  const autorizar = (x: { runId: string; cmd: QaRuntimeCommand }) => {
+    setPending(null);
+    const cur = q.run();
+    if (!cur || cur.runId !== x.runId || cur.project !== appState.activeProject) return;
+    void q.exec(x.cmd, true, x.runId);
+  };
+  const cmp = () => { const c = q.comparacion(); return c && runCapture()?.seq === c.seq ? c : null; };
   return (
-    <div class="qa-real" data-run-id={q.run()?.runId ?? ''}>
+    <div class="ht-qa" data-run-id={q.run()?.runId ?? ''}>
       <Show when={q.run()} fallback={
-        <div class="qa-start"><p class="quiet">QA ejecuta en un Chromium aislado sobre el origen local autorizado, con el árbol de trabajo confirmado (sin cambios sin commit).</p>
-          <button class="btn solid" disabled={q.busy()} onClick={() => void q.open()}>{q.busy() ? 'Preparando…' : 'Iniciar QA'}</button>
-          <Show when={q.session()}><button class="btn quiet" onClick={() => void q.control('stop')}>Cerrar sesión QA</button></Show></div>}>
-        <div class="qa-bar">
-          <span class="qa-badge"><span class={'mark mark-' + (q.session()?.status === 'running' ? 'running' : q.session()?.status === 'user_control' ? 'waiting' : 'idle')} />{q.session()?.status === 'user_control' ? 'Tienes el control' : q.session()?.status === 'paused' ? 'En pausa' : 'QA en marcha'} · {q.run()!.headSha.slice(0, 7)}</span>
+        <div class="ht-vacio"><button class="ht-bt ya" disabled={q.busy()} data-n="En un navegador aparte. Necesita los cambios confirmados en un commit" onClick={() => void q.open()}><Show when={q.busy()} fallback={<Icon name="play" size={15} />}><Teje qa={q} /></Show>Probar</button>
+          <Show when={q.session() && estado() !== 'stopped' && !q.busy()}><button class="ib" data-n="Cerrar la sesión de pruebas" aria-label="Cerrar la sesión de pruebas" onClick={() => void q.control('stop')}><Icon name="close" size={15} /></button></Show></div>}>
+        <div class="ht-fr">
+          <span class="ht-su qa-evidence" tabindex="0" data-run-id={q.run()!.runId} data-n={`Commit ${q.run()!.headSha.slice(0, 7)} · ${q.run()!.url} · navegador aparte${runCapture() ? ` · captura ${runCapture()!.sha.slice(0, 12)}, ${Math.round(runCapture()!.bytes / 1024)} KB, paso ${runCapture()!.seq}` : ''}`}>
+            <Show when={estado() === 'user_control'} fallback={<Show when={estado() === 'paused'} fallback={<Teje qa={q} />}><Icon name="pause" size={14} /></Show>}><span class="est est-warn"><Icon name="bell" size={14} /></span></Show>
+            {estado() === 'user_control' ? 'Tienes el control' : estado() === 'paused' ? 'En pausa' : `Paso ${q.steps().length}`}</span>
           <span class="grow" />
-          <Show when={q.session()?.status === 'running'} fallback={<button class="btn quiet sm" onClick={() => void q.control('resume')}>Reanudar</button>}>
-            <button class="btn quiet sm" onClick={() => void q.control('take_control')}>Tomar el control</button><button class="btn quiet sm" onClick={() => void q.control('pause')}>Pausar</button>
-          </Show>
-          <button class="btn quiet sm" onClick={() => void q.finish()}>Finalizar</button><button class="btn danger sm" onClick={() => void q.control('stop')}>Detener</button>
+          <button class="ib" data-n="Captura" aria-label="Captura" onClick={() => void q.exec({ kind: 'capture' })}><Icon name="camara" size={16} /></button>
+          <button class="ib" classList={{ on: estado() === 'user_control' }} aria-pressed={estado() === 'user_control'} data-n={estado() === 'user_control' ? 'Devolver el control' : 'Tomar el control'} aria-label={estado() === 'user_control' ? 'Devolver el control' : 'Tomar el control'} onClick={() => void q.control(estado() === 'user_control' ? 'resume' : 'take_control')}><Icon name="mano" size={16} /></button>
+          <Show when={estado() !== 'user_control'}><button class="ib" data-n={estado() === 'running' ? 'Pausar' : 'Reanudar'} aria-label={estado() === 'running' ? 'Pausar' : 'Reanudar'} onClick={() => void q.control(estado() === 'running' ? 'pause' : 'resume')}><Icon name={estado() === 'running' ? 'pause' : 'play'} size={16} /></button></Show>
+          <button class="ib" data-n="Finalizar y guardar evidencia" aria-label="Finalizar y guardar evidencia" onClick={() => void q.finish()}><Icon name="check" size={16} /></button>
+          <button class="ib" data-n="Detener" aria-label="Detener" onClick={() => void q.control('stop')}><Icon name="stop" size={16} /></button>
         </div>
-        <p class="quiet qa-evidence" data-run-id={q.run()!.runId}>Prueba en Chromium aislado (proyecto {q.run()!.project.split(/[\\/]/).pop()}, run <code>{q.run()!.runId}</code>): <code>{q.run()!.url}</code>. {runCapture() ? `Última captura del runtime: ${runCapture()!.sha.slice(0, 12)} · ${Math.round(runCapture()!.bytes / 1024)} KB (paso ${runCapture()!.seq}).` : 'Aún sin captura del runtime.'} La vista de la izquierda es una vista previa independiente, no la página probada.</p>
-        <form class="qa-cmd" onSubmit={e => { e.preventDefault(); void submit(); }}>
-          <select value={kind()} onChange={e => setKind(e.currentTarget.value as any)} aria-label="Acción">{KINDS.map(([k, l]) => <option value={k}>{l}</option>)}</select>
-          <Show when={shape() !== 'none' && shape() !== 'key'}><input value={sel()} onInput={e => setSel(e.currentTarget.value)} placeholder={shape() === 'url' ? 'http://127.0.0.1:1420/…' : shape() === 'xy' ? 'x' : 'selector CSS'} aria-label="Destino" /></Show>
-          <Show when={shape() === 'val' || shape() === 'key' || shape() === 'to' || shape() === 'xy'}><input value={val()} onInput={e => setVal(e.currentTarget.value)} placeholder={shape() === 'key' ? 'Enter' : shape() === 'to' ? 'selector destino' : shape() === 'xy' ? 'y' : kind().startsWith('assert') || kind() === 'waitText' ? 'texto esperado' : 'valor'} aria-label="Valor" /></Show>
-          <button class="btn solid sm" type="submit">Ejecutar</button>
-        </form>
-        <Show when={activePending()}>{pnd => (
-          <div class="callout perm" data-pending-run-id={pnd().runId}><span /><div><strong>Autorizar {KINDS.find(k => k[0] === pnd().cmd.kind)?.[1].toLowerCase()} en {(pnd().cmd as any).selector ?? 'la página'}</strong><span>Las acciones que cambian la página necesitan tu aprobación expresa (H4).</span></div>
-            <div class="perm-actions"><button class="btn quiet" onClick={() => setPending(null)}>Cancelar</button><button class="btn solid" onClick={() => { const x = pnd(); setPending(null); const cur = q.run(); if (!cur || cur.runId !== x.runId || cur.project !== appState.activeProject) return; void q.exec(x.cmd, true, x.runId); }}>Autorizar y ejecutar</button></div></div>)}</Show>
-        <div class="row"><button class="btn quiet sm" onClick={() => void q.exec({ kind: 'logs' })}>Leer consola</button><button class="btn quiet sm" onClick={() => void q.exec({ kind: 'dom' })}>Leer elementos</button><button class="btn quiet sm" onClick={() => void q.exec({ kind: 'capture', includeCursor: true })}>Captura</button></div>
       </Show>
-      <ol class="qa"><For each={q.steps()} fallback={<li class="quiet">Sin pasos todavía.</li>}>{s => <li class={s.status === 'ok' ? 'ok' : s.status === 'failed' ? 'bad' : 'run'}><span class="qa-dot" /><div><b>{s.seq}. {s.label}</b><span>{s.detail}</span></div></li>}</For></ol>
+      <ol class="ht-pasos"><For each={q.steps()}>{s => <li class="ht-f quieta" data-estado={s.status} data-n={`Paso ${s.seq}`}><Estado state={s.status === 'failed' ? 'error' : s.status === 'running' ? 'running' : s.distinta ? 'waiting' : 'done'} /><span class="n">{s.label}</span><span class="d mono" data-n={s.detail || undefined}>{s.detail}</span></li>}</For></ol>
+      <Show when={q.run()}>
+        <Show when={cmp()}>{c => (
+          <div class="ht-cmp">
+            <Show when={c().reference}>{src => <figure><img src={src()} alt="Referencia" /><figcaption>Referencia</figcaption></figure>}</Show>
+            <figure><img src={c().current} alt="Captura actual" /><figcaption>Ahora<Show when={c().percent !== 0}><button class="ib" data-n="Usar como referencia" aria-label="Usar como referencia" onClick={() => void q.usarReferencia()}><Icon name="check" size={14} /></button></Show></figcaption></figure>
+          </div>)}</Show>
+        <Show when={activePending()}>{pnd => (
+          <div class="pet ht-per" data-pending-run-id={pnd().runId}><div><strong>Autorizar: {nombre(pnd().cmd.kind).toLowerCase()}</strong><span class="path">{(pnd().cmd as any).selector ?? (pnd().cmd as any).key ?? 'la página'}{(pnd().cmd as any).value ? ' ← ' + (pnd().cmd as any).value : (pnd().cmd as any).to ? ' → ' + (pnd().cmd as any).to : ''}</span></div>
+            <div class="perm-actions"><button class="ib ya" data-n="Autorizar" aria-label="Autorizar" onClick={() => autorizar(pnd())}><Icon name="check" size={16} /></button><button class="ib re" data-n="Cancelar" aria-label="Cancelar" onClick={() => setPending(null)}><Icon name="close" size={16} /></button></div></div>)}</Show>
+        <form class="ht-cmd qa-cmd" onSubmit={e => { e.preventDefault(); void submit(); }}>
+          <span class="ht-sel"><select value={kind()} onChange={e => setKind(e.currentTarget.value as any)} aria-label="Acción">{KINDS.map(([k, l]) => <option value={k}>{l}</option>)}</select><Icon name="chevron" size={12} /></span>
+          <Show when={shape() !== 'none' && shape() !== 'key'}><input value={sel()} onInput={e => setSel(e.currentTarget.value)} placeholder={shape() === 'url' ? 'Dirección' : shape() === 'xy' ? 'x' : 'Selector'} aria-label="Destino" spellcheck={false} autocapitalize="off" /></Show>
+          <Show when={shape() === 'val' || shape() === 'key' || shape() === 'to' || shape() === 'xy'}><input value={val()} onInput={e => setVal(e.currentTarget.value)} placeholder={shape() === 'key' ? 'Enter' : shape() === 'to' ? 'Hasta' : shape() === 'xy' ? 'y' : 'Texto'} aria-label="Valor" spellcheck={false} /></Show>
+          <Show when={shape() === 'none'}><span class="grow" /></Show>
+          <button class="ib" type="submit" data-n="Ejecutar" data-k="↵" aria-label="Ejecutar"><Icon name="send" size={16} /></button>
+        </form>
+      </Show>
     </div>
   );
 }
+const Teje = (p: { qa: Qa }) => <Glyph seed={p.qa.proyecto()?.seed ?? 7} hue={p.qa.proyecto()?.hue ?? 255} rings={6} class="mini-g" teje />;
 
-export function QaConsole(p: { qa: Qa }) {
-  return <pre class="console"><For each={p.qa.logs()} fallback={<span class="quiet">Sin mensajes. Pulsa «Leer consola» en QA para traer los del runtime.</span>}>{l => <span class={l.kind === 'exception' || l.level === 'error' || l.kind === 'network-failed' ? 'bad' : l.level === 'warning' ? 'warn' : ''}>{l.kind === 'console' ? `console.${l.level}` : l.kind === 'network-failed' ? `red: fallo${l.cancelled ? ' (cancelada)' : ''}` : l.kind === 'dialog' ? `diálogo ${l.type} rechazado` : l.kind}{'\n'}</span>}</For></pre>;
+export const grave = (l: { kind: string; level?: string }) => l.kind === 'exception' || l.level === 'error' || l.kind === 'network-failed';
+/** Pie de una lectura del navegador de pruebas. Sin prueba en marcha no hay nada que leer. */
+function Leer(p: { qa: Qa; que: 'logs' | 'dom'; nombre: string }) {
+  return <div class="ht-fr fin"><button class="ib" data-n={p.qa.run() ? p.nombre : 'Empieza antes una prueba en QA'} aria-label={p.nombre} disabled={!p.qa.run()} onClick={() => void p.qa.exec({ kind: p.que })}><Icon name="retry" size={16} /></button></div>;
 }
-
+export function QaConsole(p: { qa: Qa }) {
+  return <><ul class="ht-lista"><For each={p.qa.logs()}>{l => <li class="ht-f quieta alta"><Estado state={grave(l) ? 'error' : l.level === 'warning' ? 'waiting' : ''} /><span class="mono">{l.kind === 'console' ? `console.${l.level}` : l.kind === 'network-failed' ? `Falló una petición${l.cancelled ? ' (cancelada)' : ''}` : l.kind === 'dialog' ? `Diálogo ${l.type} rechazado` : l.kind}</span></li>}</For></ul><Leer qa={p.qa} que="logs" nombre="Leer la consola" /></>;
+}
 export function QaDom(p: { qa: Qa }) {
-  return <pre class="console"><For each={p.qa.dom()} fallback={<span class="quiet">Pulsa «Leer elementos» en QA para traer el árbol de accesibilidad.</span>}>{n => <span>{n.role ?? '—'}{n.name ? ` «${n.name}»` : ''}{'\n'}</span>}</For></pre>;
+  return <><ul class="ht-lista"><For each={p.qa.dom()}>{n => <li class="ht-f quieta"><span class="mono t3">{n.role ?? '—'}</span><span class="n">{n.name ?? ''}</span></li>}</For></ul><Leer qa={p.qa} que="dom" nombre="Leer los elementos" /></>;
 }

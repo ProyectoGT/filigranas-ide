@@ -14,8 +14,11 @@ import { Flow } from './Flow';
 import { Home } from './Home';
 import { Palette } from './Palette';
 import { Sidebar } from './Sidebar';
-import { Archivos, Terminal } from './Simple';
-import { Ajustes, Browser, Contenedores, Larry, Studio } from './Tools';
+import { Archivos } from './Archivos';
+import { Browser } from './Browser';
+import { Contenedores } from './Contenedores';
+import { Terminal } from './Simple';
+import { Ajustes, Larry, Studio } from './Tools';
 import { Workspace } from './Workspace';
 import { foreignDialogOwnsKeys } from '../../shortcutScope';
 import { CloseGuard, WindowControls, combo } from '../ui/WindowChrome';
@@ -223,7 +226,7 @@ export function Desk(p: { app: App }) {
                   <header class="sheet-head" data-tauri-drag-region>
                     <Show when={tool.id !== 'ajustes' && tool.id !== 'terminal'} fallback={<h1>{tool.label}</h1>}>
                       <div class="tool-tabs" role="tablist"><For each={TOOLS}>{(x, i) => (
-                        <Show when={x.id !== 'terminal'}><button role="tab" aria-selected={t() === x.id} classList={{ on: t() === x.id }} title={x.label + '  ' + combo(String(i() + 1))} aria-label={x.label} onClick={() => { if (t() !== x.id) a.openTool(x.id); }}><CIcon name={x.id} size={16} /><Show when={t() === x.id}><span>{x.label}</span></Show><Show when={x.id === 'flow' && pending()}><i class="rail-dot" /></Show></button></Show>)}</For></div>
+                        <Show when={x.id !== 'terminal'}><button role="tab" aria-selected={t() === x.id} classList={{ on: t() === x.id }} data-n={x.label} data-k={combo(String(i() + 1))} aria-label={x.label} onClick={() => { if (t() !== x.id) a.openTool(x.id); }}><CIcon name={x.id} size={16} /><Show when={x.id === 'flow' && pending()}><i class="rail-dot" /></Show></button></Show>)}</For></div>
                     </Show>
                     <span class="grow" data-tauri-drag-region />
                     <button class="ghost sm" title="Cerrar  Esc" onClick={() => a.openTool(null)}><Icon name="close" size={14} /></button>

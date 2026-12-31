@@ -233,7 +233,7 @@ function assertOk(cond: unknown, msg: string) {
   if (!cond) throw new Error('ASSERT: ' + msg);
 }
 function findButton(scope: ParentNode, text: string): HTMLButtonElement {
-  const btn = [...scope.querySelectorAll('button')].find(b => b.textContent?.trim() === text);
+  const btn = [...scope.querySelectorAll('button')].find(b => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === text);
   if (!btn) throw new Error('No se encontró botón: ' + text);
   return btn as HTMLButtonElement;
 }
@@ -281,7 +281,7 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     reportPhase('mounted');
 
     // === 1. URL completa con ruta y query preservada ===
-    findButton(root, 'Iniciar QA').click();
+    findButton(root, 'Probar').click();
     await waitUntil(() => qaRef.run()?.runId === 'run-1' && qaRef.steps().some(s => s.kind === 'navigate' && s.status === 'ok'), 'inicio run-1 y navigate completo');
 
     assertOk(ipcState.openCalls.length === 1, 'qa_session_open llamado una vez');
@@ -291,10 +291,10 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     assertOk(qaRef.run()!.url === FULL_URL, 'run.url conserva URL completa');
 
     const evidenceEl = root.querySelector('.qa-evidence')!;
-    const evidenceText = evidenceEl.textContent ?? '';
+    const evidenceText = evidenceEl.getAttribute('data-n') ?? '';
     assertOk(evidenceText.includes(FULL_URL), 'panel QA muestra URL completa');
-    assertOk(evidenceText.includes('run-1'), 'panel QA muestra el runId');
-    assertOk(evidenceText.includes('vista previa independiente'), 'panel QA conserva distinción vista previa vs runtime');
+    assertOk(evidenceEl.getAttribute('data-run-id') === 'run-1', 'panel QA muestra el runId');
+    assertOk(evidenceText.includes('navegador aparte'), 'panel QA conserva distinción vista previa vs runtime');
     reportPhase('case1_full_url_ok');
 
     // === 2. Inspección, consola, DOM, captura y evidencia vinculadas al mismo runId ===
@@ -307,11 +307,11 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     await waitUntil(() => qaRef.steps().some(s => s.kind === 'inspect' && s.status === 'ok'), 'inspect completado');
     assertOk(!!root.querySelector('.qa-glove'), 'QaGlove visible tras inspect con coordenadas');
 
-    findButton(root, 'Leer consola').click();
+    findButton(root, 'Leer la consola').click();
     await waitUntil(() => (document.getElementById('qa-console-wrap')?.textContent ?? '').includes('console.warning'), 'QaConsole muestra logs del runtime');
 
-    findButton(root, 'Leer elementos').click();
-    await waitUntil(() => (document.getElementById('qa-dom-wrap')?.textContent ?? '').includes('button «Reservar»'), 'QaDom muestra nodos del runtime');
+    findButton(root, 'Leer los elementos').click();
+    await waitUntil(() => (document.getElementById('qa-dom-wrap')?.textContent ?? '').includes('buttonReservar'), 'QaDom muestra nodos del runtime');
 
     findButton(root, 'Captura').click();
     await waitUntil(() => qaRef.capture()?.runId === 'run-1', 'captura registrada en run-1');
@@ -320,7 +320,7 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     assertOk(cap.sha === ipcState.nextCapturePayload.sha256, 'capture.sha exacto');
     assertOk(cap.bytes === 24576, 'capture.bytes exacto');
     assertOk(cap.seq === 5, 'capture.seq exacto (5)');
-    const evidenceAfterCap = root.querySelector('.qa-evidence')!.textContent ?? '';
+    const evidenceAfterCap = root.querySelector('.qa-evidence')!.getAttribute('data-n') ?? '';
     assertOk(evidenceAfterCap.includes('abc123def456') && evidenceAfterCap.includes('24 KB') && evidenceAfterCap.includes('paso 5'), 'evidencia en DOM refleja SHA, KB y seq exactos');
     reportPhase('case2_evidence_ok');
 
@@ -334,20 +334,20 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     const clickInput = root.querySelector('.qa-cmd input[aria-label="Destino"]') as HTMLInputElement;
     setInputValue(clickInput, '#btn-pagar');
     findButton(root, 'Ejecutar').click();
-    await waitUntil(() => !!root.querySelector('.callout.perm'), 'confirmación H4 visible');
-    assertOk(root.querySelector('.callout.perm')?.getAttribute('data-pending-run-id') === 'run-1', 'pending vinculado a run-1');
+    await waitUntil(() => !!root.querySelector('.ht-per'), 'confirmación H4 visible');
+    assertOk(root.querySelector('.ht-per')?.getAttribute('data-pending-run-id') === 'run-1', 'pending vinculado a run-1');
     assertOk(ipcState.grantCalls.length === 0, 'antes de aprobar no se emite qa_mutation_grant');
 
     // Cancelar sin efecto
-    findButton(root.querySelector('.callout.perm')!, 'Cancelar').click();
-    await waitUntil(() => !root.querySelector('.callout.perm'), 'confirmación cancelada');
+    findButton(root.querySelector('.ht-per')!, 'Cancelar').click();
+    await waitUntil(() => !root.querySelector('.ht-per'), 'confirmación cancelada');
     assertOk(ipcState.grantCalls.length === 0, 'cancelar no llama qa_mutation_grant');
     assertOk(!ipcState.commandCalls.some(c => c.action?.kind === 'click'), 'cancelar no ejecuta click');
 
     // Aprobar expresamente
     findButton(root, 'Ejecutar').click();
-    await waitUntil(() => !!root.querySelector('.callout.perm'), 'confirmación H4 visible de nuevo');
-    findButton(root.querySelector('.callout.perm')!, 'Autorizar y ejecutar').click();
+    await waitUntil(() => !!root.querySelector('.ht-per'), 'confirmación H4 visible de nuevo');
+    findButton(root.querySelector('.ht-per')!, 'Autorizar').click();
     await waitUntil(() => ipcState.commandCalls.some(c => c.action?.kind === 'click' && c.approvalToken === 'qamut-tok-1'), 'click ejecutado con approvalToken');
     assertOk(ipcState.grantCalls.length === 1, 'qa_mutation_grant emitido una vez');
     assertOk(ipcState.grantCalls[0].targetUrl === 'http://127.0.0.1:4173', 'grantMutation preserva targetUrl de allowlist (H4)');
@@ -357,15 +357,15 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     // === 4. Confirmación pendiente invalidada al detener run o cambiar proyecto ===
     setInputValue(clickInput, '#btn-pendiente-stop');
     findButton(root, 'Ejecutar').click();
-    await waitUntil(() => !!root.querySelector('.callout.perm'), 'pending visible antes de stop');
+    await waitUntil(() => !!root.querySelector('.ht-per'), 'pending visible antes de stop');
     findButton(root, 'Detener').click();
-    await waitUntil(() => qaRef.run() === null && !root.querySelector('.callout.perm'), 'stop limpia run y pending');
+    await waitUntil(() => qaRef.run() === null && !root.querySelector('.ht-per'), 'stop limpia run y pending');
     assertOk(ipcState.stopCalls.includes('run-1'), 'stop detiene run-1');
 
     // Nuevo run-2 no hereda confirmación pendiente de run-1
-    findButton(root, 'Iniciar QA').click();
+    findButton(root, 'Probar').click();
     await waitUntil(() => qaRef.run()?.runId === 'run-2' && qaRef.steps().some(s => s.kind === 'navigate' && s.status === 'ok'), 'run-2 iniciado');
-    assertOk(!root.querySelector('.callout.perm'), 'run-2 no hereda confirmación pendiente de run-1');
+    assertOk(!root.querySelector('.ht-per'), 'run-2 no hereda confirmación pendiente de run-1');
     assertOk(qaRef.capture() === null, 'run-2 inicia sin captura heredada de run-1');
 
     // Confirmación pendiente en run-2 invalidada al cambiar proyecto A -> B
@@ -375,12 +375,12 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     const clickInput2 = root.querySelector('.qa-cmd input[aria-label="Destino"]') as HTMLInputElement;
     setInputValue(clickInput2, '#btn-pendiente-proj');
     findButton(root, 'Ejecutar').click();
-    await waitUntil(() => !!root.querySelector('.callout.perm'), 'pending visible en run-2');
+    await waitUntil(() => !!root.querySelector('.ht-per'), 'pending visible en run-2');
     await appActions.selectProject(PROJECT_B);
-    await waitUntil(() => !root.querySelector('.callout.perm'), 'cambio de proyecto invalida pending');
+    await waitUntil(() => !root.querySelector('.ht-per'), 'cambio de proyecto invalida pending');
     await appActions.selectProject(PROJECT_A);
     await wait(30);
-    assertOk(!root.querySelector('.callout.perm'), 'pending invalidado no reaparece al volver a A');
+    assertOk(!root.querySelector('.ht-per'), 'pending invalidado no reaparece al volver a A');
     reportPhase('case4_pending_invalidated_ok');
 
     // === 5a. Carrera tardía de exec() tras stop(): no resucita run ni mezcla capturas/logs/pasos ===
@@ -424,7 +424,7 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     reportPhase('case5a_late_exec_after_stop_ok');
 
     // === 5b. Carrera tardía de grantMutation y browser_qa_command tras cambio de proyecto A -> B ===
-    findButton(root, 'Iniciar QA').click();
+    findButton(root, 'Probar').click();
     await waitUntil(() => qaRef.run()?.runId === 'run-3' && qaRef.steps().some(s => s.kind === 'navigate' && s.status === 'ok'), 'run-3 iniciado en A');
 
     // 5b-i: grantMutation diferido + cambio A -> B

@@ -915,6 +915,8 @@ export type QaRuntimeCommand =
   | { kind: 'capture'; includeCursor?: boolean }
   | { kind: 'assertVisual'; expectedSha256: string }
   | { kind: 'dom' | 'logs' | 'back' | 'forward' };
+/** Imágenes como data URL; sin referencia, `reference` y `percent` son `null`. */
+export type QaComparison = { current: string; reference: string | null; percent: number | null };
 export const browserQa = {
   grantPublicOrigin: (sessionId: number, actorId: string) => invoke<void>('qa_public_origin_grant', { sessionId, actorId }),
   start: (sessionId: number, actorId: string, incidentKey: string) =>
@@ -923,6 +925,9 @@ export const browserQa = {
     invoke<{ runId: string; headSha: string; sequence: number; result: Record<string, unknown> }>('browser_qa_command', { runId, actorId, sequence, action, approvalToken }),
   finish: (runId: string, actorId: string) => invoke<Record<string, unknown>>('browser_qa_finish', { runId, actorId }),
   stop: (runId: string) => invoke<void>('browser_qa_stop', { runId }),
+  /** Compara una captura de la ejecución con la referencia guardada de esa página. Orientativo: no cuenta como comprobación. */
+  compareReference: (runId: string, sha256: string, page: string) => invoke<QaComparison>('qa_reference_compare', { runId, sha256, page }),
+  setReference: (runId: string, sha256: string, page: string) => invoke<QaComparison>('qa_reference_set', { runId, sha256, page }),
   capabilities: () => invoke<{ engine: string; protocol: string; nativeWebviewAutomation: boolean; supportedTargets: string[]; limitations: string[] }>('browser_qa_capabilities'),
 };
 
@@ -2027,7 +2032,12 @@ export type DockerContainer = {
   health: string | null;
   ports: string[];
   service: string | null;
+  /** Código con el que terminó; `null` si está en marcha o no llegó a arrancar. */
+  exitCode?: number | null;
+  oomKilled?: boolean;
+  startedAt?: string | null;
 };
+export type ContainerExecResult = { code: number | null; output: string };
 export type DockerImage = {
   id: string;
   repository: string;
@@ -2053,11 +2063,14 @@ export type DockerView = {
 };
 export type ContainerAction = 'start' | 'stop' | 'restart';
 export const dockerContainers = {
-  list: (project: string) => invoke<DockerView>('containers_list', { project }),
+  /** `light`: solo estados y consumo, sin motor ni imágenes. */
+  list: (project: string, light = false) => invoke<DockerView>('containers_list', { project, light }),
   link: (project: string, id: string, name: string) => invoke<void>('container_link', { project, id, name }),
   unlink: (id: string) => invoke<void>('container_unlink', { id }),
   action: (project: string, id: string, action: ContainerAction) => invoke<void>('container_action', { project, id, action }),
   logs: (project: string, id: string, tail?: number) => invoke<string>('container_logs', { project, id, tail: tail ?? null }),
+  /** Ejecuta `command` con `sh -c` dentro de un contenedor del proyecto. */
+  exec: (project: string, id: string, command: string) => invoke<ContainerExecResult>('container_exec', { project, id, command }),
 };
 
 // Sesiones de trabajo compartidas, independientes de los chats de proveedor.

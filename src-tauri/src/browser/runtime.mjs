@@ -601,7 +601,9 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
         const hash = createHash('sha256').update(bytes).digest('hex');
         await mkdir(config.evidenceDir, { recursive: true });
         await writeFile(join(config.evidenceDir, hash + '.png'), bytes, { flag: 'wx' }).catch(e => { if (e.code !== 'EEXIST') throw e; });
-        observation = { artifact: hash + '.png', sha256: hash, bytes: bytes.length };
+        // La ruta identifica con qué referencia se compara; sin query, que puede llevar datos.
+        const path = String(await evaluate('location.pathname')).slice(0, 1024);
+        observation = { artifact: hash + '.png', sha256: hash, bytes: bytes.length, path };
         if (a.kind === 'assertVisual' && hash !== a.expectedSha256) {
           const error=Error('qa_visual_assertion_failed'); error.observation=observation; throw error;
         }

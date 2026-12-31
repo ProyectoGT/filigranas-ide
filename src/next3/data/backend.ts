@@ -15,7 +15,7 @@ export type World = {
   projects: typeof demo.projects; sessions: typeof demo.sessions; agents: typeof demo.agents;
   notes: typeof demo.notes; canvas: Record<string, { groups: import('../types').CanvasGroup[]; edges: import('../types').CanvasEdge[]; cards: import('../types').CanvasCard[]; omitted?: string[] }>; tasks: typeof demo.tasks; flows: typeof demo.flows; runs: typeof demo.runs;
   commits: typeof demo.commits; changes: typeof demo.changes; prs: typeof demo.prs; releases: typeof demo.releases;
-  artifacts: typeof demo.artifacts; containers: typeof demo.containers; logs: string[]; qa: typeof demo.qaSteps;
+  artifacts: typeof demo.artifacts; containers: import('./contenedores').FilaContenedor[]; logs: string[]; qa: typeof demo.qaSteps;
   diff: string; away: typeof demo.away;
   /** Sólo con el backend real. */
   git?: { branch: string; head: string; upstream: string; ahead: number; behind: number; staged?: number; unstaged?: number; conflicts?: number };
@@ -98,6 +98,13 @@ export interface FiligranasBackend {
   /** Recorrido de publicación de PR (revisión → confirmación → publicación) con los contratos `pr` de ipc.ts. */
   publicacion?(onChange: (s: import('./entrega').EstadoPublicacion) => void): import('./entrega').Publicacion;
   containerAction?(id: string, action: string): Promise<void>;
+  /** Lectura ligera de estados y consumo, para refrescar mientras la pantalla está a la vista. */
+  containersLive?(): Promise<import('./contenedores').LecturaContenedores | null>;
+  containerLogs?(id: string): Promise<string>;
+  /** `code` es el código de salida del comando dentro del contenedor. */
+  containerExec?(id: string, command: string): Promise<{ code: number | null; output: string }>;
+  containerLink?(id: string, name: string, link: boolean): Promise<void>;
+  createSandbox?(): Promise<void>;
   /** Relaciones leídas junto a la disposición guardada; undefined si aún no se ha leído y no se puede escribir. */
   canvasLeido?(projectId: string): import('./pure').Relaciones | undefined;
   /** Vuelve a leer la disposición guardada si no se pudo leer. */

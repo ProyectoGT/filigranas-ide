@@ -18,6 +18,8 @@ use crate::{db, err, workspace::project_path, AppState, CmdResult};
 
 const MAX_IMAGES: usize = 40;
 const MAX_LOG_BYTES: usize = 64 * 1024;
+const MAX_EXEC_BYTES: usize = 4096;
+const EXEC_TIMEOUT: Duration = Duration::from_secs(120);
 const PROCESS_OUTPUT_LIMIT: usize = 2 * 1024 * 1024;
 
 /// A process tree is a lifetime resource, including when its future is cancelled.
@@ -181,6 +183,20 @@ pub struct Container {
     pub ports: Vec<String>,
     /// Servicio de Compose, si lo es.
     pub service: Option<String>,
+    /// Código con el que terminó; solo si no está en marcha y llegó a arrancar.
+    pub exit_code: Option<i64>,
+    /// El sistema lo cerró por falta de memoria.
+    pub oom_killed: bool,
+    /// Desde cuándo está en marcha (RFC 3339 de Docker).
+    pub started_at: Option<String>,
+}
+
+/// Resultado de un comando ejecutado dentro de un contenedor.
+#[derive(Serialize, Clone, Debug, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ExecResult {
+    pub code: Option<i32>,
+    pub output: String,
 }
 
 #[derive(Serialize, Clone, Debug, PartialEq)]
@@ -324,6 +340,8 @@ fn ports(c: &Value) -> Vec<String> {
 
 fn container(c: &Value) -> Container {
     let labels = &c["Config"]["Labels"];
+    let state = &c["State"];
+    let ended = matches!(state["Status"].as_str(), Some("exited" | "dead"));
     Container {
         id: short_id(c["Id"].as_str().unwrap_or("")),
         name: c["Name"].as_str().unwrap_or("").trim_start_matches('/').to_string(),
@@ -332,6 +350,9 @@ fn container(c: &Value) -> Container {
         health: c["State"]["Health"]["Status"].as_str().map(str::to_string),
         ports: ports(c),
         service: labels["com.docker.compose.service"].as_str().map(str::to_string),
+        exit_code: state["ExitCode"].as_i64().filter(|_| ended),
+        started_at: state["StartedAt"].as_str().filter(|_| state["Status"] == "running").map(str::to_string),
+        oom_killed: ended && state["OOMKilled"].as_bool().unwrap_or(false),
     }
 }
 
@@ -487,12 +508,16 @@ fn command_failure(message: String) -> (String, String) {
 }
 
 async fn run_docker_raw(args: &[&str]) -> Result<std::process::Output, (String, String)> {
+    run_docker_for(args, Duration::from_secs(30)).await
+}
+
+async fn run_docker_for(args: &[&str], timeout: Duration) -> Result<std::process::Output, (String, String)> {
     let mut cmd = crate::cli::command(program("docker"));
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(path) = login_path() {
         cmd.env("PATH", path);
     }
-    run_command(cmd, Duration::from_secs(30)).await.map_err(command_failure)
+    run_command(cmd, timeout).await.map_err(command_failure)
 }
 
 async fn docker(args: &[&str]) -> Result<Vec<u8>, (String, String)> {
@@ -522,8 +547,9 @@ async fn detect_engine(cli: &impl DockerCli) -> Option<String> {
 
 /// Proyecta el DTO con una CLI inyectable: un fallo de lectura nunca se degrada
 /// a un listado vacío con estado `ok`; solo un catálogo consultado con éxito
-/// puede ser válidamente vacío.
-async fn list_with(project: &Path, links: &HashMap<String, String>, cli: &impl DockerCli) -> View {
+/// puede ser válidamente vacío. Sin `catalog` se omiten el motor y las imágenes:
+/// es la lectura ligera que refresca estados y consumo mientras se mira la lista.
+async fn list_with(project: &Path, links: &HashMap<String, String>, cli: &impl DockerCli, catalog: bool) -> View {
     let compose_files = detect_compose_files(project);
     let fail = |(status, message): (String, String)| View {
         status,
@@ -551,10 +577,11 @@ async fn list_with(project: &Path, links: &HashMap<String, String>, cli: &impl D
         }
     };
 
-    view.engine = detect_engine(cli).await;
-
-    if let Ok(out) = cli.call(&cmd_args(&["images", "--format", "{{json .}}"])).await {
-        view.images = parse_images(&out);
+    if catalog {
+        view.engine = detect_engine(cli).await;
+        if let Ok(out) = cli.call(&cmd_args(&["images", "--format", "{{json .}}"])).await {
+            view.images = parse_images(&out);
+        }
     }
 
     let running_ids: Vec<String> = view
@@ -575,8 +602,43 @@ async fn list_with(project: &Path, links: &HashMap<String, String>, cli: &impl D
     view
 }
 
-async fn list(project: &Path, links: &HashMap<String, String>) -> View {
-    list_with(project, links, &SystemDocker).await
+/// stdout y stderr en un solo texto, recortado por el principio.
+fn merged_output(out: &std::process::Output) -> String {
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    if !out.stderr.is_empty() {
+        if !text.is_empty() && !text.ends_with('\n') {
+            text.push('\n');
+        }
+        text.push_str(&String::from_utf8_lossy(&out.stderr));
+    }
+    truncate_tail_utf8(&text, MAX_LOG_BYTES)
+}
+
+/// Un fallo del propio Docker (contenedor parado, daemon caído) no es la salida
+/// del comando: se devuelve como error en vez de como código de salida.
+fn exec_result(out: &std::process::Output) -> CmdResult<ExecResult> {
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    let lower = stderr.trim_start().to_lowercase();
+    if !out.status.success() && out.stdout.is_empty() {
+        if lower.contains("is not running") && lower.starts_with("error response from daemon") {
+            return Err("El contenedor no está en marcha. Arráncalo para ejecutar comandos.".into());
+        }
+        if lower.starts_with("error response from daemon") || lower.starts_with("cannot connect to the docker daemon") {
+            return Err(failure(&stderr).1);
+        }
+    }
+    Ok(ExecResult { code: out.status.code(), output: merged_output(out) })
+}
+
+fn valid_command(command: &str) -> CmdResult<&str> {
+    let command = command.trim();
+    if command.is_empty() {
+        return Err("Escribe un comando.".into());
+    }
+    if command.len() > MAX_EXEC_BYTES || command.contains('\0') {
+        return Err("El comando es demasiado largo o no es válido.".into());
+    }
+    Ok(command)
 }
 
 /// Comprueba que el contenedor pertenece al proyecto (Compose o vinculado manualmente).
@@ -597,14 +659,21 @@ async fn ensure_project_owns(id: &str, project: &Path, links: &HashMap<String, S
 
 // ── comandos ────────────────────────────────────────────────────────────
 
-#[tauri::command]
-pub async fn containers_list(app: AppHandle, project: String) -> CmdResult<View> {
-    let (path, links) = tauri::async_runtime::spawn_blocking(move || {
+/// Carpeta canónica del proyecto y asociaciones manuales, sin bloquear el runtime.
+async fn project_context(app: AppHandle, project: String) -> CmdResult<(PathBuf, HashMap<String, String>)> {
+    tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let conn = state.db.lock().map_err(err)?;
-        Ok::<_, String>((project_path(&conn, &project)?, db::container_links(&conn).map_err(err)?))
-    }).await.map_err(err)??;
-    Ok(list(&canonical(Path::new(&path)), &links).await)
+        let path = project_path(&conn, &project)?;
+        Ok((canonical(Path::new(&path)), db::container_links(&conn).map_err(err)?))
+    }).await.map_err(err)?
+}
+
+/// `light`: solo estados y consumo, para refrescar la lista mientras está a la vista.
+#[tauri::command]
+pub async fn containers_list(app: AppHandle, project: String, light: Option<bool>) -> CmdResult<View> {
+    let (path, links) = project_context(app, project).await?;
+    Ok(list_with(&path, &links, &SystemDocker, !light.unwrap_or(false)).await)
 }
 
 /// Asocia un contenedor suelto al proyecto (decisión explícita del usuario).
@@ -638,12 +707,7 @@ pub async fn container_action(app: AppHandle, project: String, id: String, actio
         "restart" => "restart",
         _ => return Err("acción de contenedor no permitida".into()),
     };
-    let (path, links) = tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        Ok::<_, String>((project_path(&conn, &project)?, db::container_links(&conn).map_err(err)?))
-    }).await.map_err(err)??;
-    let project_canon = canonical(Path::new(&path));
+    let (project_canon, links) = project_context(app, project).await?;
     ensure_project_owns(&id, &project_canon, &links).await?;
     docker(&[verb, &id]).await.map_err(|(_, msg)| msg)?;
     Ok(())
@@ -656,31 +720,34 @@ pub async fn container_logs(app: AppHandle, project: String, id: String, tail: O
         return Err("id de contenedor no válido".into());
     }
     let lines = tail.unwrap_or(150).clamp(1, 400).to_string();
-    let (path, links) = tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        let conn = state.db.lock().map_err(err)?;
-        Ok::<_, String>((project_path(&conn, &project)?, db::container_links(&conn).map_err(err)?))
-    }).await.map_err(err)??;
-    let project_canon = canonical(Path::new(&path));
+    let (project_canon, links) = project_context(app, project).await?;
     ensure_project_owns(&id, &project_canon, &links).await?;
     let out = run_docker_raw(&["logs", "--tail", &lines, "--timestamps", &id]).await.map_err(|(_, msg)| msg)?;
     if !out.status.success() {
         let (_, msg) = failure(&String::from_utf8_lossy(&out.stderr));
         return Err(msg);
     }
-    let mut combined = String::new();
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    if !stdout.is_empty() {
-        combined.push_str(&stdout);
+    Ok(merged_output(&out))
+}
+
+/// Ejecuta un comando que ha escrito el usuario dentro de un contenedor del
+/// proyecto. Va como un único argumento a `sh -c` del contenedor: nunca pasa por
+/// un shell del equipo.
+#[tauri::command]
+pub async fn container_exec(app: AppHandle, project: String, id: String, command: String) -> CmdResult<ExecResult> {
+    if !valid_id(&id) {
+        return Err("id de contenedor no válido".into());
     }
-    if !stderr.is_empty() {
-        if !combined.is_empty() && !combined.ends_with('\n') {
-            combined.push('\n');
-        }
-        combined.push_str(&stderr);
+    let command = valid_command(&command)?;
+    let (project_canon, links) = project_context(app, project).await?;
+    ensure_project_owns(&id, &project_canon, &links).await?;
+    match run_docker_for(&["exec", &id, "sh", "-c", command], EXEC_TIMEOUT).await {
+        Ok(out) => exec_result(&out),
+        // Cerrar la CLI no termina el proceso de dentro: hay que decirlo.
+        Err((status, _)) if status == "timeout" => Err(format!(
+            "Sin respuesta en {} s. El comando puede seguir en marcha dentro del contenedor.", EXEC_TIMEOUT.as_secs())),
+        Err((_, msg)) => Err(msg),
     }
-    Ok(truncate_tail_utf8(&combined, MAX_LOG_BYTES))
 }
 
 #[cfg(test)]
@@ -707,6 +774,42 @@ mod tests {
             json!({ "Id": "dddddddddddd4444", "Name": "/vantia-local", "Config": { "Image": "postgis", "Labels": {} }, "State": { "Status": "exited" }, "NetworkSettings": { "Ports": {} } }),
             json!({ "Id": "eeeeeeeeeeee5555", "Name": "/suelto", "Config": { "Image": "nginx", "Labels": null }, "State": { "Status": "running" }, "NetworkSettings": { "Ports": {} } }),
         ]
+    }
+
+    #[cfg(unix)]
+    fn output(code: i32, stdout: &str, stderr: &str) -> std::process::Output {
+        use std::os::unix::process::ExitStatusExt;
+        std::process::Output { status: std::process::ExitStatus::from_raw(code << 8), stdout: stdout.into(), stderr: stderr.into() }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn exec_separates_command_exit_from_docker_failure() {
+        assert_eq!(exec_result(&output(0, "hola\n", "")).unwrap(), ExecResult { code: Some(0), output: "hola\n".into() });
+        let missing = exec_result(&output(127, "", "sh: psq: not found\n")).unwrap();
+        assert_eq!((missing.code, missing.output.as_str()), (Some(127), "sh: psq: not found\n"));
+        let both = exec_result(&output(2, "a", "b")).unwrap();
+        assert_eq!((both.code, both.output.as_str()), (Some(2), "a\nb"));
+        let stopped = exec_result(&output(1, "", "Error response from daemon: container aaa is not running\n")).unwrap_err();
+        assert!(stopped.contains("no está en marcha"));
+        assert!(exec_result(&output(1, "", "Cannot connect to the Docker daemon at unix:///x\n")).is_err());
+    }
+
+    #[test]
+    fn exec_rejects_empty_and_oversized_commands() {
+        assert!(valid_command("  ").is_err());
+        assert!(valid_command(&"a".repeat(MAX_EXEC_BYTES + 1)).is_err());
+        assert_eq!(valid_command(" ls -la; id ").unwrap(), "ls -la; id");
+    }
+
+    #[test]
+    fn reports_why_a_container_ended() {
+        let c = |state: Value| container(&json!({ "Id": "aaaaaaaaaaaa1111", "Name": "/x", "Config": {}, "State": state, "NetworkSettings": {} }));
+        let oom = c(json!({ "Status": "exited", "ExitCode": 137, "OOMKilled": true }));
+        assert_eq!((oom.exit_code, oom.oom_killed), (Some(137), true));
+        // En marcha Docker informa ExitCode 0: no es un final.
+        let live = c(json!({ "Status": "running", "ExitCode": 0, "OOMKilled": false }));
+        assert_eq!((live.exit_code, live.oom_killed), (None, false));
     }
 
     #[test]
@@ -1031,7 +1134,7 @@ invalid json line
     #[ignore]
     fn real_containers() {
         let project = canonical(Path::new(&format!("{}/repositorios/Bitacola", std::env::var("HOME").unwrap())));
-        let view = tauri::async_runtime::block_on(list(&project, &HashMap::new()));
+        let view = tauri::async_runtime::block_on(list_with(&project, &HashMap::new(), &SystemDocker, true));
         println!("{} · compose {:?} · sueltos sin asociar {}", view.status, view.compose.iter().map(|c| format!("{} {} {:?} {:?}", c.name, c.state, c.health, c.ports)).collect::<Vec<_>>(), view.unlinked.len());
         assert_eq!(view.status, "ok");
     }

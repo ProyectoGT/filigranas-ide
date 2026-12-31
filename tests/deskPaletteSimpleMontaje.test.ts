@@ -356,7 +356,8 @@ const cases: Record<string, string> = {
     window.__TAURI_INTERNALS__.invoke = original;
   `,
   'Simple: Terminal veraz y Archivos con carga, error y A→B→A': `
-    const { Terminal, Archivos } = await retryImport(() => import('/src/next3/views/Simple.tsx'));
+    const { Terminal } = await retryImport(() => import('/src/next3/views/Simple.tsx'));
+    const { Archivos } = await retryImport(() => import('/src/next3/views/Archivos.tsx'));
     let stop = render(() => <Terminal app={app} />, root);
     assert(!root.textContent.includes('42 pruebas') && !root.textContent.includes('ahead 3') && !root.querySelector('form'), 'Terminal real no fabrica resultados ni acepta comandos demo');
     assert(root.textContent.includes('Alfa'), 'Terminal identifica Alfa');
@@ -371,17 +372,17 @@ const cases: Record<string, string> = {
     };
     await appActions.selectProject('/repo/alfa');
     stop = render(() => <Archivos app={app} />, root);
-    root.querySelector('li').click(); await wait(20);
+    root.querySelector('li button').click(); await wait(20);
     assert(root.textContent.includes('Cargando'), 'Carga de carpeta visible');
     await appActions.selectProject('/repo/beta'); await appActions.selectProject('/repo/alfa');
     release([{ path: '/repo/alfa/dir/stale', name: 'stale', dir: false }]); await wait(20);
     assert(!root.textContent.includes('stale'), 'Respuesta de A anterior no contamina vuelta a A');
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => { if (cmd === 'list_dir' && args.path === '/repo/alfa/dir') throw new Error('sin acceso'); return original(cmd, args); };
-    root.querySelector('li').click(); await wait(30);
-    assert(root.textContent.includes('sin acceso'), 'Error de carpeta visible y no convertido en vacío');
+    root.querySelector('li button').click(); await wait(30);
+    assert(root.querySelector('li[role="alert"] [data-n]')?.dataset.n.includes('sin acceso'), 'Error de carpeta visible y no convertido en vacío');
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => { if (cmd === 'list_dir' && args.path === '/repo/alfa/dir') return [{ path: '/repo/alfa/dir/fresh', name: 'fresh', dir: false }]; return original(cmd, args); };
     root.querySelector('li[role="alert"] button').click(); await wait(30);
-    assert(root.textContent.includes('fresh') && !root.textContent.includes('sin acceso'), 'Reintento de carpeta recupera contenido real');
+    assert(root.textContent.includes('fresh') && !root.querySelector('li[role="alert"]'), 'Reintento de carpeta recupera contenido real');
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => { if (cmd === 'list_dir' && args.path === '/repo/beta') throw new Error('raíz sin acceso'); return original(cmd, args); };
     await appActions.selectProject('/repo/beta');
     assert(root.textContent.includes('No se pudieron cargar los archivos') && !root.textContent.includes('fresh'), 'Error de raíz de Beta visible y sin archivos de Alfa');

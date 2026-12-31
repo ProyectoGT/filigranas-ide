@@ -128,7 +128,7 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
   try {
     const { render } = await import('solid-js/web');
     const { appActions, appState } = await import('/src/app/store.ts');
-    const { Archivos } = await import('/src/next3/views/Simple.tsx');
+    const { Archivos } = await import('/src/next3/views/Archivos.tsx');
     const { CloseGuard } = await import('/src/next3/ui/WindowChrome.tsx');
     const ed = await import('/src/next3/ui/editor.ts');
     const drafts = await import('/src/drafts.ts');
@@ -163,13 +163,13 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
     void appActions.selectProject(P);
     const root = document.getElementById('root')!;
     const guardRoot = document.getElementById('guard-root')!;
-    const fakeApp = { real: true, theme: () => 'claro' as const, toast: () => {}, project: () => ({ name: 'repo', path: P }) } as any;
+    const fakeApp = { projectId: () => null, sessionId: () => null, w: { sessions: [] }, api: {}, real: true, theme: () => 'claro' as const, toast: () => {}, project: () => ({ name: 'repo', path: P }) } as any;
     render(() => <Archivos app={fakeApp} />, root);
     render(() => <CloseGuard />, guardRoot);
 
     const findBtn = (label: string) =>
-      [...root.querySelectorAll('button')].find(b => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
-    const hasTag = () => root.querySelector('.code-head .tag')?.textContent?.trim() === 'sin guardar';
+      [...root.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === label) as HTMLButtonElement | undefined;
+    const hasTag = () => !!findBtn('Guardar');
     const editorOf = (monaco: any) => monaco.editor.getEditors()[0];
 
     // Abrir el primer archivo para cargar Monaco real.
@@ -196,9 +196,9 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
       ok(drafts.pendingFiles().length === 0, c.id + ': sin pendientes tras volver');
 
       // Alternar diff y volver a editar tampoco debe marcar sucio.
-      findBtn('Cambios')!.click();
+      findBtn('Ver cambios')!.click();
       await waitUntil(() => !!root.querySelector('.monaco-diff-editor'), c.id + ': entra en diff');
-      findBtn('Editar')!.click();
+      findBtn('Volver a editar')!.click();
       await waitUntil(() => !root.querySelector('.monaco-diff-editor') && monaco.editor.getEditors().length > 0, c.id + ': sale de diff');
       ok(!ed.dirty(c.path) && !hasTag(), c.id + ': limpio tras diff');
 
@@ -235,8 +235,8 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
 
       // Editar y pulsar Descartar tampoco deja el archivo sucio.
       e.executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'Z' }]);
-      await waitUntil(() => ed.dirty(c.path) && !!findBtn('Descartar'), id + ': sucio antes de descartar');
-      findBtn('Descartar')!.click();
+      await waitUntil(() => ed.dirty(c.path) && !!findBtn('Descartar cambios'), id + ': sucio antes de descartar');
+      findBtn('Descartar cambios')!.click();
       await waitUntil(() => !ed.dirty(c.path) && !hasTag(), id + ': limpio tras pulsar Descartar');
       ok(drafts.pendingFiles().length === 0, id + ': sin pendientes tras Descartar');
     }
@@ -256,7 +256,7 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
       // Tras guardar, deshacer debe volver a marcar sucio (el disco ya tiene el contenido guardado).
       e.trigger('test', 'undo', null);
       await waitUntil(() => ed.dirty(c.path) && hasTag(), '3a: deshacer tras guardar vuelve a marcar sucio');
-      findBtn('Descartar')!.click();
+      findBtn('Descartar cambios')!.click();
       await waitUntil(() => !ed.dirty(c.path), '3a: descartar tras undo post-guardado');
     }
 
@@ -309,7 +309,7 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
 
       await appActions.openFileInEditor(pReal);
       await waitUntil(() => ed.dirty(pReal) && hasTag(), '5a: borrador real recuperado y sucio');
-      ok(root.textContent!.includes('Borrador recuperado'), '5a: aviso de borrador recuperado');
+      ok(root.textContent!.includes('Tenías cambios sin guardar'), '5a: aviso de borrador recuperado');
       // M1: teclear y deshacer sobre un borrador recuperado NO puede darlo por limpio ni borrar el borrador.
       {
         const e = editorOf(monaco);
@@ -332,7 +332,7 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
       // Borrador que solo difiere en saltos: nunca se descarta silenciosamente.
       await appActions.openFileInEditor(pEol);
       await waitUntil(() => ed.dirty(pEol) && hasTag(), '5b: borrador solo-saltos recuperado y conservado');
-      ok(root.textContent!.includes('Borrador recuperado'), '5b: aviso visible para borrador solo-saltos');
+      ok(root.textContent!.includes('Tenías cambios sin guardar'), '5b: aviso visible para borrador solo-saltos');
       {
         const e = editorOf(monaco);
         e.executeEdits('test', [{ range: new monaco.Range(1, 1, 1, 1), text: 'Q' }]);
@@ -347,7 +347,7 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
       await appActions.openFileInEditor(pEol);
       await waitUntil(() => appState.openFile?.path === pEol, '5b: vuelto al borrador solo-saltos');
       ok(ed.dirty(pEol) && ed.content(pEol) === 'uno\\ndos\\ntres\\n', '5b: borrador solo-saltos no se pierde');
-      findBtn('Descartar')!.click();
+      findBtn('Descartar cambios')!.click();
       await waitUntil(() => !ed.dirty(pEol), '5b: descartado explícitamente');
 
       // M1 (modelo ya existente): repetir borrador solo-saltos sobre un archivo ya abierto antes.
@@ -371,7 +371,7 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
         ed.persistDrafts();
         ok(drafts.storedDraft(localStorage, pEolYaAbierto)?.content === 'uno\\ndos\\ntres\\n', '5c-M1: borrador conservado');
       }
-      findBtn('Descartar')!.click();
+      findBtn('Descartar cambios')!.click();
       await waitUntil(() => !ed.dirty(pEolYaAbierto), '5c: descartado');
     }
 
@@ -400,7 +400,7 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
       await waitUntil(() => appState.openFile?.path === pExt, '6b: reabierto con conflicto');
       ok(ed.dirty(pExt) && root.textContent!.includes('El archivo cambió en disco'), '6b: conflicto detectado');
       ok(ed.baseOf(pExt) === 'v2\\nexterno\\r\\nfin\\n', '6b: conserva base original exacta');
-      findBtn('Descartar')!.click();
+      findBtn('Descartar cambios')!.click();
       await waitUntil(() => !ed.dirty(pExt), '6b: descartar adopta v3 y queda limpio');
       ok(ed.baseOf(pExt) === 'v3\\nremoto\\r\\nfin\\n', '6b: base actualizada a v3');
     }
@@ -486,7 +486,7 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
       ed.persistDrafts();
       ok(drafts.storedDraft(localStorage, p)?.content === v.text, '7b ' + v.id + ': borrador conservado al volver');
 
-      findBtn('Descartar')!.click();
+      findBtn('Descartar cambios')!.click();
       await waitUntil(() => !ed.dirty(p), '7b ' + v.id + ': descartado');
 
       // 7b-B2: teclear X, guardar, seguir tecleando Y y cambiar de archivo antes de la respuesta;
@@ -583,7 +583,7 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
       // muestra aviso y conserva pendiente y borrador (falla si se quita beginSave de WindowChrome.tsx).
       const pAll = P + '/b1-saveall.txt';
       state.disk[pAll] = orig;
-      findBtn('Descartar')!.click();
+      findBtn('Descartar cambios')!.click();
       await waitUntil(() => !ed.dirty(p), '7d descartar p');
       await appActions.openFileInEditor(pAll);
       await waitUntil(() => appState.openFile?.path === pAll && !ed.dirty(pAll), '7d abrir pAll');
@@ -593,7 +593,7 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
       state.closed = 0;
       for (const fn of state.eventos) fn({ event: 'close-guard', payload: null });
       const guardBtn = (label: string) =>
-        [...guardRoot.querySelectorAll('button')].find(b => b.textContent?.trim() === label) as HTMLButtonElement | undefined;
+        [...guardRoot.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === label) as HTMLButtonElement | undefined;
       await waitUntil(() => !!guardBtn('Guardar y cerrar'), '7d CloseGuard abierto');
 
       state.writeMode = 'defer';
@@ -646,7 +646,7 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
       state.writeMode = 'ok';
       await wait(40);
 
-      findBtn('Descartar')!.click();
+      findBtn('Descartar cambios')!.click();
       await waitUntil(() => !ed.dirty(p) && !hasTag(), '8a limpio tras Descartar');
       ok(ed.content(p) === 'externo\\nb\\n', '8a Descartar muestra el disco externo, no Xa: ' + JSON.stringify(ed.content(p)));
       ok(editorOf(monaco).getModel().getValue() === 'externo\\nb\\n', '8a modelo coincide con disco externo');
@@ -677,7 +677,7 @@ async function waitUntil(fn: () => boolean, msg: string, timeoutMs = 8000, diag?
       await waitUntil(() => state.disk[p] === 'Xa\\nb\\n', '8b escritura llega al disco');
       await wait(40);
 
-      findBtn('Descartar')!.click();
+      findBtn('Descartar cambios')!.click();
       await waitUntil(() => !ed.dirty(p) && !hasTag(), '8b limpio tras Descartar');
       ok(ed.content(p) === 'Xa\\nb\\n', '8b Descartar muestra Xa (disco actual), no el texto antiguo: ' + JSON.stringify(ed.content(p)));
       ok(editorOf(monaco).getModel().getValue() === 'Xa\\nb\\n', '8b modelo coincide con disco Xa');
