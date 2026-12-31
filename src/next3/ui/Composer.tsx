@@ -61,6 +61,8 @@ export function Composer(p: { app: App; compact?: boolean; sessionId?: string | 
 
   const cur = () => { const x = parts()[active()]; return x?.kind === 'text' ? x.text : ''; };
   const setText = (i: number, text: string) => setParts(ps => ps.map((x, j) => (j === i ? { kind: 'text', text } : x)));
+  // El editor visible (patches) copia el texto cuando cambia desde fuera.
+  createEffect(() => { parts().forEach(x => x.kind === 'text' && x.text); queueMicrotask(() => root?.querySelector('.flowtext')?.dispatchEvent(new Event('ce-sync'))); });
   const canonicalDraft = () => {
     const sid = targetSid();
     if (!sid) return '';
