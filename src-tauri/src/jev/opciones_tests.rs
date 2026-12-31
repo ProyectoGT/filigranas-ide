@@ -15,7 +15,7 @@ fn turno(c: &Connection, sesion: i64, engine: &str, tokens: i64) {
 fn con(c: &Connection, padre: i64, riesgo: &str, f: &Fijaciones, args: &Value) -> CmdResult<Lista> {
     let proveedores = ["claude".to_string(), "codex".to_string()];
     preparar(&Entorno { conn: c, project: "/a", parent: Some(padre), riesgo, proveedores: &proveedores, fijaciones: f,
-        modelos: &|e| if e == "codex" { vec!["gpt-6-luna".into(), "gpt-6.2-sol".into()] } else { vec![] } }, args)
+        modelos: &|e| Some(if e == "codex" { vec!["gpt-6-luna".into(), "gpt-6.2-sol".into()] } else { vec![] }) }, args)
 }
 fn encargo(opciones: Value) -> Value { json!({"tarea": "Corrige SECRETO en /privado/x.rs", "titulo": "T", "opciones": opciones}) }
 fn motivo(l: &Lista, n: usize) -> &str { &l.descartadas.iter().find(|(i, _)| *i == n).unwrap().1 }
@@ -53,6 +53,49 @@ fn descarta_lo_que_no_se_puede_y_nunca_rebaja_el_minimo() {
 }
 
 #[test]
+fn conserva_los_suelos_altos_de_routing_para_roles_y_tipos() {
+    let c = base();
+    let padre = db::create_session(&c, "/a", "claude", "pm", &["PM"]).unwrap().id;
+    let nada = Fijaciones::default();
+    for (tipo, rol) in [
+        ("arquitectura", "senior"),
+        ("threat_model", "senior"),
+        ("planificacion", "senior"),
+        ("estadistica", "senior"),
+        ("implementacion", "security"),
+        ("implementacion", "data"),
+        ("implementacion", "architect"),
+    ] {
+        let args = json!({"tarea":"x", "tipo":tipo, "opciones":[
+            {"agentes":[{"nivel":"maximo"}]},
+            {"agentes":[{"rol":rol,"nivel":"fuerte"}]},
+        ]});
+        let lista = con(&c, padre, "normal", &nada, &args).unwrap();
+        assert_eq!(lista.validas.iter().map(|o| o.numero).collect::<Vec<_>>(), [1], "{tipo}/{rol}");
+        assert!(motivo(&lista, 2).contains("nivel mínimo"), "{tipo}/{rol}: {}", motivo(&lista, 2));
+    }
+}
+
+#[test]
+fn descarta_el_modelo_si_el_catalogo_no_se_pudo_confirmar() {
+    let c = base();
+    let padre = db::create_session(&c, "/a", "claude", "pm", &["PM"]).unwrap().id;
+    let proveedores = ["claude".to_string(), "codex".to_string()];
+    let args = encargo(json!([
+        {"agentes":[{"agente":"codex","modelo":"gpt-6.2-sol"}]},
+        {"agentes":[{"agente":"claude"}]},
+    ]));
+    let lista = preparar(&Entorno {
+        conn: &c, project: "/a", parent: Some(padre), riesgo: "normal", proveedores: &proveedores,
+        fijaciones: &Fijaciones::default(), modelos: &|_| None,
+    }, &args).unwrap();
+    assert_eq!(lista.validas.iter().map(|o| o.numero).collect::<Vec<_>>(), [2]);
+    assert!(motivo(&lista, 1).contains("no se pudo confirmar"));
+    let enviado = json!(pregunta(&lista, json!({}))).to_string();
+    assert!(!enviado.contains("gpt-6.2-sol"), "un modelo no confirmado no llega a Jev");
+}
+
+#[test]
 fn lo_fijado_por_el_usuario_prevalece() {
     let c = base();
     let padre = db::create_session(&c, "/a", "claude", "pm", &["PM"]).unwrap().id;
@@ -82,6 +125,26 @@ fn sesiones_abiertas_solo_si_son_suyas_estan_libres_y_no_revisan_lo_propio() {
     c.execute("INSERT INTO task_runs(scope,project,provider,session_id,started_ms,retry,outcome) VALUES('s','/a','claude',?1,0,0,'running')", [libre]).unwrap();
     let l = con(&c, padre, "normal", &nada, &encargo(json!([{"agentes": [{"sesion": libre.to_string()}]}, {"agentes": [{}]}]))).unwrap();
     assert!(motivo(&l, 1).contains("sigue trabajando"));
+}
+
+#[test]
+fn paralelismo_necesita_rutas_validas_y_sin_solapamiento() {
+    let c = base();
+    let padre = db::create_session(&c, "/a", "claude", "pm", &["PM"]).unwrap().id;
+    let nada = Fijaciones::default();
+    let par = |a: Value, b: Value| json!({"en_paralelo":true,"agentes":[
+        {"parte":"uno","archivos":a}, {"parte":"dos","archivos":b},
+    ]});
+    let lista = con(&c, padre, "normal", &nada, &encargo(json!([
+        {"en_paralelo":true,"agentes":[{"parte":"uno"},{"parte":"dos"}]},
+        par(json!(["../privado"]), json!(["src/b"])),
+        par(json!(["Src/Config"]), json!(["src/config/settings.rs"])),
+        par(json!(["src/a"]), json!(["src/ab"])),
+    ]))).unwrap();
+    assert_eq!(lista.validas.iter().map(|o| o.numero).collect::<Vec<_>>(), [4]);
+    assert!(motivo(&lista, 1).contains("rutas relativas fiables"));
+    assert!(motivo(&lista, 2).contains("rutas relativas fiables"));
+    assert!(motivo(&lista, 3).contains("mismos archivos"));
 }
 
 #[test]
@@ -128,8 +191,13 @@ fn jev_recibe_solo_categorias() {
     let s = hija(&c, padre, "claude", Role::Senior);
     let l = con(&c, padre, "normal", &Fijaciones::default(), &encargo(json!([
         {"agentes": [{"sesion": s.to_string(), "contexto": "SECRETO largo"}]},
-        {"agentes": [{"agente": "codex", "modelo": "gpt-6.2-sol", "archivos": ["privado/x.rs"], "parte": "SECRETO"}]}]))).unwrap();
+        {"en_paralelo": true, "agentes": [
+            {"agente": "codex", "modelo": "gpt-6.2-sol", "archivos": ["privado/x.rs"], "parte": "SECRETO"},
+            {"agente": "codex", "archivos": ["privado/y.rs"], "parte": "CONTENIDO PRIVADO"},
+        ]}]))).unwrap();
     let enviado = json!(pregunta(&l, json!({"risk": "normal"}))).to_string();
-    for no in ["SECRETO", "privado", "x.rs", "Hija", "\"T\"", "6.2"] { assert!(!enviado.contains(no), "{no}: {enviado}"); }
-    assert!(enviado.contains("option_1") && enviado.contains("existing") && enviado.contains("few"));
+    for no in ["SECRETO", "CONTENIDO PRIVADO", "privado", "x.rs", "y.rs", "Hija", "\"T\"", "6.2"] { assert!(!enviado.contains(no), "{no}: {enviado}"); }
+    assert!(enviado.contains("option_1") && enviado.contains("existing") && enviado.contains("few") && enviado.contains("parallel"));
+    assert!(l.validas[1].senales()["parallel"].as_bool().unwrap());
+    assert_eq!(l.validas[1].senales()["agents"][0]["files"], "few");
 }

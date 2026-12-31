@@ -58,19 +58,22 @@ pub struct Entorno<'a> {
     /// Proveedores disponibles, del preferido al último.
     pub proveedores: &'a [String],
     pub fijaciones: &'a Fijaciones,
-    /// Catálogo de modelos ya leído; vacío = no se conoce todavía.
-    pub modelos: &'a dyn Fn(&str) -> Vec<String>,
+    /// Catálogo confirmado; `None` significa que no se pudo consultar.
+    pub modelos: &'a dyn Fn(&str) -> Option<Vec<String>>,
 }
 
 fn texto<'a>(v: &'a Value, k: &str) -> Option<&'a str> { v[k].as_str().map(str::trim).filter(|s| !s.is_empty()) }
 
 /// Nivel mínimo por riesgo y clase de trabajo. Ahorrar nunca lo rebaja.
-fn suelo(rol: Role, tipo: Option<&str>, riesgo: &str) -> Level {
-    let por_trabajo = match (rol.canonical().key, tipo) {
-        (_, Some("arquitectura" | "threat_model" | "planificacion" | "revision" | "revision_independiente")) | ("architect" | "reviewer", _) => Level::Fuerte,
+fn suelo(rol: Role, tipo: Option<&str>, riesgo: &str) -> CmdResult<Level> {
+    // Reutiliza la clasificación común: las opciones pueden abaratar el trabajo
+    // genérico, pero no los papeles ni tipos que routing eleva a fuerte o máximo.
+    let por_trabajo = match Request::from_args(&json!({"rol": rol.key(), "tipo": tipo}))?.nivel {
+        Level::Maximo => Level::Maximo,
+        Level::Fuerte => Level::Fuerte,
         _ => Level::Barato,
     };
-    por_trabajo.max(match riesgo { "critical" => Level::Maximo, "high" => Level::Fuerte, _ => Level::Barato })
+    Ok(por_trabajo.max(match riesgo { "critical" => Level::Maximo, "high" => Level::Fuerte, _ => Level::Barato }))
 }
 
 fn modelo_ligero(modelo: &str) -> bool {
@@ -147,13 +150,13 @@ fn agente(e: &Entorno, args: &Value, a: &Value, varios: bool) -> CmdResult<Agent
         m["esfuerzo"] = json!(esfuerzo);
     }
     let pedida = Request::from_args(&m)?;
-    let (nivel, minimo) = (pedida.nivel, suelo(rol, tipo.as_deref(), e.riesgo));
+    let (nivel, minimo) = (pedida.nivel, suelo(rol, tipo.as_deref(), e.riesgo)?);
     if nivel < minimo { return Err(format!("baja del nivel mínimo para este trabajo ({minimo:?})").to_lowercase()); }
     if let Some(modelo) = &pedida.modelo {
         if sesion.is_some() { return Err("no se puede cambiar el modelo de una sesión abierta".into()); }
         if minimo >= Level::Fuerte && modelo_ligero(modelo) { return Err("usa un modelo ligero en un trabajo que pide más".into()); }
-        let catalogo = (e.modelos)(&engine);
-        if !catalogo.is_empty() && !catalogo.contains(modelo) { return Err("ese modelo no está en el catálogo".into()); }
+        let catalogo = (e.modelos)(&engine).ok_or("no se pudo confirmar el modelo en el catálogo")?;
+        if !catalogo.contains(modelo) { return Err("ese modelo no está en el catálogo".into()); }
     }
     // En Codex el nivel máximo ya trabaja con esfuerzo bajo; en el resto, no.
     if minimo >= Level::Fuerte && texto(&m, "esfuerzo") == Some("low") && !(engine == "codex" && nivel == Level::Maximo) {
@@ -182,11 +185,11 @@ fn agente(e: &Entorno, args: &Value, a: &Value, varios: bool) -> CmdResult<Agent
     })
 }
 
-fn se_pisan(a: &Agente, b: &Agente) -> bool {
-    let rutas = |x: &Agente| x.args["archivos"].as_array().into_iter().flatten().filter_map(Value::as_str)
-        .map(|p| p.trim_start_matches("./").trim_end_matches('/').to_owned()).collect::<Vec<_>>();
-    let dentro = |p: &str, q: &str| p == q || p.strip_prefix(q).is_some_and(|r| r.starts_with('/')) || q == "." || q.is_empty();
-    rutas(a).iter().any(|p| rutas(b).iter().any(|q| dentro(p, q) || dentro(q, p)))
+fn rutas_paralelas(a: &Agente) -> CmdResult<Vec<String>> {
+    let rutas = a.args["archivos"].as_array().ok_or("el trabajo en paralelo necesita rutas relativas fiables por agente")?
+        .iter().map(|p| p.as_str().map(str::to_owned).ok_or_else(|| "ruta de archivo no válida".to_string()))
+        .collect::<CmdResult<Vec<_>>>()?;
+    crate::work::normalize_paths(rutas).map_err(|_| "el trabajo en paralelo necesita rutas relativas fiables por agente".into())
 }
 
 fn opcion(e: &Entorno, args: &Value, numero: usize, v: &Value) -> CmdResult<Opcion> {
@@ -200,8 +203,12 @@ fn opcion(e: &Entorno, args: &Value, numero: usize, v: &Value) -> CmdResult<Opci
     abiertas.sort_unstable();
     if abiertas.windows(2).any(|w| w[0] == w[1]) { return Err("usa dos veces la misma sesión".into()); }
     let en_paralelo = v["en_paralelo"].as_bool().unwrap_or(false) && agentes.len() > 1;
-    if en_paralelo && agentes.iter().enumerate().any(|(i, a)| agentes[i + 1..].iter().any(|b| se_pisan(a, b))) {
-        return Err("pone a dos agentes a la vez en los mismos archivos".into());
+    if en_paralelo {
+        let rutas = agentes.iter().map(rutas_paralelas).collect::<CmdResult<Vec<_>>>()?;
+        if rutas.iter().enumerate().any(|(i, a)| rutas[i + 1..].iter().any(|b|
+            a.iter().any(|p| b.iter().any(|q| crate::work::overlap(p, q))))) {
+            return Err("pone a dos agentes a la vez en los mismos archivos".into());
+        }
     }
     Ok(Opcion { numero, en_paralelo, agentes })
 }

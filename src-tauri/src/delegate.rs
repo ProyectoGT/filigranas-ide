@@ -432,9 +432,9 @@ fn dispatch_delegation(app: &AppHandle, project: &str, parent: Option<i64>, pare
     let state=app.state::<AppState>();
     check_bounds(args)?;
     let proveedores=crate::jev::available_providers(&state)?;
-    let modelos=|engine:&str|->Vec<String> {
-        let catalogo=match engine {"claude"=>state.claude.cached_models(),"codex"=>state.codex.cached_models(),_=>return Vec::new()};
-        catalogo.ok().and_then(|v|v.as_array().map(|a|a.iter().filter_map(|m|m["id"].as_str().map(str::to_owned)).collect())).unwrap_or_default()
+    let modelos=|engine:&str|->Option<Vec<String>> {
+        let catalogo=match engine {"claude"=>state.claude.cached_models(),"codex"=>state.codex.cached_models(),_=>return None};
+        catalogo.ok().and_then(|v|v.as_array().map(|a|a.iter().filter_map(|m|m["id"].as_str().map(str::to_owned)).collect()))
     };
     let (lista,riesgo)={
         let conn=state.db.lock().map_err(err)?;

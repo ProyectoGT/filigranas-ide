@@ -847,8 +847,9 @@ pub fn choose_option(state: &AppState, project: &str, lista: &opciones::Lista, e
 
 fn option_decision<'a>(project: &'a str, lista: &opciones::Lista, c: &OptionChoice, cost_ms: i64) -> diario::Decision<'a> {
     let elegida = lista.validas.iter().find(|o| o.numero == c.numero);
+    let mode = match c.trace.source.as_str() { "jev" => "actuar", "shadow" => "sombra", _ => "observar" };
     diario::Decision {
-        kind: "D-EQUIPO", tier: diario::tier_of(&c.trace.source), mode: "observar", project, run: None,
+        kind: "D-EQUIPO", tier: diario::tier_of(&c.trace.source), mode, project, run: None,
         choice: json!({"opcion": c.numero, "detalle": elegida.map(opciones::Opcion::senales)}),
         alternatives: json!({
             "validas": lista.validas.iter().filter(|o| o.numero != c.numero).map(|o| json!({"opcion": o.numero, "detalle": o.senales(), "tokens_medidos": o.medido()})).collect::<Vec<_>>(),
@@ -1293,7 +1294,7 @@ mod tests {
         let providers = ["claude".to_string(), "codex".to_string()];
         let pins = fijaciones::Fijaciones::default();
         let list = |options: Value| opciones::preparar(&opciones::Entorno { conn: &conn, project: "/a", parent: None, riesgo: "normal",
-            proveedores: &providers, fijaciones: &pins, modelos: &|_| vec![] }, &json!({"tarea": "x", "opciones": options})).unwrap();
+            proveedores: &providers, fijaciones: &pins, modelos: &|_| Some(vec![]) }, &json!({"tarea": "x", "opciones": options})).unwrap();
         let three = list(json!([{"agentes":[{"nivel":"fuerte"}]},{"agentes":[{"nivel":"barato"}]},{"agentes":[{"agente":"agy"}]}]));
         let active = Settings { mode: Mode::Active, model: Some("jev-latest".into()), ..Default::default() };
         let answer = |choice: &str, confidence: f64| Ok(json!({"model":"jev-latest","usage":{"input_tokens":9,"output_tokens":1},"answers":{"option":{"type":"choice","choice":choice,"confidence":confidence}}}));
@@ -1307,6 +1308,11 @@ mod tests {
         }
         let shadow = run(&Settings { mode: Mode::Shadow, model: active.model.clone(), ..Default::default() }, true, answer("option_1", 0.9));
         assert_eq!((shadow.0, shadow.1.as_str()), (2, "shadow"));
+        let shadow_settings = Settings { mode: Mode::Shadow, model: active.model.clone(), ..Default::default() };
+        let shadow_choice = decide_option(&shadow_settings, true, &three, json!({}), |_| answer("option_1", 0.9));
+        assert_eq!(option_decision("/a", &three, &shadow_choice, 5).mode, "sombra");
+        let local_choice = decide_option(&Settings::default(), true, &three, json!({}), |_| panic!("no debe consultar"));
+        assert_eq!(option_decision("/a", &three, &local_choice, 5).mode, "observar");
         // Sin la autorización nueva, en local o con una sola opción no se consulta.
         let never = |s: &Settings, ok, l: &opciones::Lista| decide_option(s, ok, l, json!({}), |_| panic!("no debe consultar")).numero;
         assert_eq!(never(&active, false, &three), 2);
@@ -1315,8 +1321,8 @@ mod tests {
         assert!(!options_authorized(&conn));
         let choice = decide_option(&active, true, &three, json!({}), |_| answer("option_1", 0.9));
         diario::registrar(&conn, &option_decision("/a", &three, &choice, 5)).unwrap();
-        let (kind, tier, alternatives): (String, String, String) = conn.query_row("SELECT decision_kind,tier,alternatives FROM jev_decisions", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?))).unwrap();
-        assert_eq!((kind.as_str(), tier.as_str()), ("D-EQUIPO", "T2"));
+        let (kind, tier, mode, alternatives): (String, String, String, String) = conn.query_row("SELECT decision_kind,tier,mode,alternatives FROM jev_decisions", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+        assert_eq!((kind.as_str(), tier.as_str(), mode.as_str()), ("D-EQUIPO", "T2", "actuar"));
         assert!(alternatives.contains("no está disponible"));
     }
 

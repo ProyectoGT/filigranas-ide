@@ -482,7 +482,7 @@ fn start(conn: &mut Connection, project: &str, objective: &str, kind: &str, desc
     by_id(conn, id)?.ok_or_else(|| "no se guardó la sesión".into())
 }
 
-fn normalize_paths(paths: Vec<String>) -> CmdResult<Vec<String>> {
+pub(crate) fn normalize_paths(paths: Vec<String>) -> CmdResult<Vec<String>> {
     if paths.is_empty() { return Err("asigna al menos un archivo o carpeta; usa . para todo el proyecto".into()); }
     let mut result = Vec::new();
     for path in paths {
@@ -496,7 +496,7 @@ fn normalize_paths(paths: Vec<String>) -> CmdResult<Vec<String>> {
     Ok(result)
 }
 
-fn overlap(a: &str, b: &str) -> bool {
+pub(crate) fn overlap(a: &str, b: &str) -> bool {
     // Conservador también para volúmenes insensibles a mayúsculas.
     let (a, b) = (a.to_lowercase(), b.to_lowercase());
     a == "." || b == "." || Path::new(&a).starts_with(&b) || Path::new(&b).starts_with(&a)

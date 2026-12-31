@@ -1,6 +1,6 @@
 # Relevo: papeles y opciones de reparto
 
-Issues #402 y #404. Todo está en `feat/402-papeles`, sin PR ni fusión.
+Issues #402 y #404. PR #412 sigue abierta desde `feat/402-papeles`. Este worktree integró `origin/main` (#411) localmente; las correcciones de revisión aún no se publican.
 
 ## Hecho
 
@@ -26,12 +26,20 @@ Ahora `delegar` admite `opciones`, de dos a cuatro. Cada una indica agentes y pa
 
 ## Falta
 
-- Aprobación del usuario: `politica.md`, `roles/documenter.md` y la frase nueva del consentimiento en `Cuentas.tsx`. Los textos de los agentes se aprueban en el documento único de reglas; si difieren, manda ese documento.
-- `cargo clippy` y revisión independiente de los cambios de #404.
-- Probar la app nativa, una delegación real con `opciones` y una consulta real a TypeSafe.
-- Rehacer la rama de prueba conjunta `test/400-401-402-registro-conjunta`: no incluye #404.
+- Review independiente del nuevo HEAD antes de actualizar la PR.
+- Aprobación de los textos de `politica.md` y `roles/documenter.md`; no se modificaron. Si difieren del documento único de reglas, manda ese documento.
+- Probar la app nativa, una delegación real con `opciones` y una consulta real a TypeSafe; no se ejecutaron por el alcance de esta revisión.
+- Rehacer la rama de prueba conjunta `test/400-401-402-registro-conjunta`: no incluye las correcciones actuales de #404.
 
-## Comprobado
+## Comprobado en el relevo previo a #411
 
 - Núcleo: 1084 pruebas pasan y falla una, `migracion_v8_tests::v7_to_v8_aborts_cleanly…`, que exige no ejecutar como root.
 - `tsc` sin errores. En las pruebas de interfaz solo fallan la de Monaco y las de espera de cookies, que ya fallaban en Linux con `main`.
+
+## Validación local de la revisión #412 (31 de diciembre de 2026)
+
+- `origin/main` (#411, `0d94238c`) integrado con merge local `a7e6d1ef`; se conserva el formulario de hilo de #411 y el cambio no se ha publicado.
+- Las opciones reutilizan el suelo de `routing.rs`, exigen rutas relativas normalizadas para paralelo y comparan solapamientos con la lógica conservadora de `work.rs` (incluye mayúsculas/minúsculas). Un modelo solo se ofrece a Jev si se confirma en el catálogo.
+- El consentimiento explica el indicador paralelo y la categoría de cantidad de archivos; no se envían rutas ni contenidos. `D-EQUIPO` registra `actuar`, `sombra` u `observar` según la fuente. No cambian claves persistidas ni medidas del semáforo macOS.
+- Verificado: instalación congelada; `tsc`; `pnpm build`; `pnpm test --test-concurrency=2` (695 correctas, 0 fallidas, 8 omitidas); `cargo test --manifest-path src-tauri/Cargo.toml --lib --locked --quiet` (1089 correctas, 0 fallidas, 35 ignoradas); `cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets --locked -- -D warnings` sin avisos. Cargo usa `/Users/bilalwriach/repositorios/filigranas-ide-worktrees/.shared-cargo-target`.
+- Sin app nativa, proveedor real, consulta de TypeSafe, push ni revisión externa del nuevo HEAD.
