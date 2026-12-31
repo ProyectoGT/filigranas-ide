@@ -4,7 +4,7 @@ import { Portal } from 'solid-js/web';
 import { callar } from './nombres';
 import { Icon, IconoDe } from './Icon';
 
-export type Accion = { icono: string; nombre: string; atajo?: string; datos?: Record<string, string>; desactivada?: boolean; hacer: () => void };
+export type Accion = { icono: string; nombre: string; atajo?: string; datos?: Record<string, string>; desactivada?: boolean; peligro?: boolean; hacer: () => void };
 type Abierto = { x: number; y: number; acciones: Accion[]; de: HTMLElement | null };
 const [abierto, setAbierto] = createSignal<Abierto | null>(null);
 
@@ -62,7 +62,7 @@ export function MenuFlotante() {
       <Portal>
         <div ref={caja} class="menu-f" role="menu">
           <For each={m().acciones}>{x => (
-            <button type="button" role="menuitem" disabled={x.desactivada} {...Object.fromEntries(Object.entries(x.datos ?? {}).map(([k, v]) => ['data-' + k, v]))}
+            <button type="button" role="menuitem" classList={{ peligro: x.peligro }} disabled={x.desactivada} {...Object.fromEntries(Object.entries(x.datos ?? {}).map(([k, v]) => ['data-' + k, v]))}
               onClick={() => { cerrarMenu(); callar(); x.hacer(); }}><IconoDe name={x.icono} size={15} /><span>{x.nombre}</span><Show when={x.atajo}><kbd>{x.atajo}</kbd></Show></button>
           )}</For>
         </div>

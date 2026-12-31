@@ -25,6 +25,7 @@ import { DatosAjustes } from './DatosAjustes';
 import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
 import { ExtensionesPanel } from '../ui/ExtensionesPanel';
 import { IssuesPanel } from '../ui/IssuesPanel';
+import { registroDe } from '../data/registro';
 import { CiStatusPanel } from '../ui/CiStatusPanel';
 import StudioComparador from '../ui/StudioComparador';
 import { sessionNumber } from '../data/pure';
@@ -860,8 +861,8 @@ export function Larry(p: { app: App }) {
         <Show when={st() === 'ramas'}><PanelRamas app={a} /></Show>
         <Show when={st() === 'cambios'}><PanelCambios app={a} /></Show>
         <Show when={a.real && st() === 'issues'}>
-          <p class="quiet" role="note">Puedes consultar issues y adjuntarlas a la conversación activa. Crear, editar y vincular issues a tareas estará disponible más adelante.</p>
-          <IssuesPanel project={a.projectId()} onAttachRef={adjuntarIssue} />
+          <IssuesPanel project={a.projectId()} onAttachRef={adjuntarIssue} onNueva={() => registroDe(a).setAnotando(true)}
+            enLista={n => registroDe(a).entradas().some(e => e.issue?.estado === 'enlazada' && e.issue.number === n)} onTraer={n => registroDe(a).traer(n)} />
         </Show>
         <Show when={st() === 'commits'}>
           <div class="commits">

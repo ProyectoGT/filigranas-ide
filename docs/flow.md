@@ -120,6 +120,14 @@ espera, fallos por dependencias y mensaje final Codex. `git diff --check`: códi
   `flow_review` y `flow_block` están en los catálogos de Codex y Claude, con una
   prueba que exige que ambos coincidan. El PM solo edita meta, criterios,
   dependencias, prioridad y título.
+  `flow_registro` lee las ideas, tareas, bugs y documentación del proyecto, solo lectura.
+- **Registro del proyecto.** `registro_proyecto.rs` reúne en una lista la bandeja y
+  las tareas, y enlaza cada entrada con su issue. Cada proyecto elige si la issue se
+  crea con un clic (de serie) o sola, con un margen para deshacer. Las ideas y notas
+  nunca salen solas. La entrada se reclama antes de llamar a GitHub; si el resultado
+  no se puede acreditar queda `sin_confirmar` y se repite el mismo texto. Una entrada
+  hecha y su issue se cierran juntas, salvo que el proyecto lo apague; una tarea de
+  Flow solo se da por hecha al aceptar su resultado. Es la vista Lista de Flow.
 - **Pendiente.** La interfaz de Flow no llama todavía a `flow.enqueue` ni a
   `flow.cancelRun`: solo etiqueta las fases. No se han ejecutado turnos reales de
   proveedores contra la cola.

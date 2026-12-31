@@ -1,0 +1,50 @@
+/* Registro del proyecto: lista, ficha, anotar, crear issue y ajuste. Reutiliza las piezas de hilos.css. */
+.fl-pes { display: flex; flex: none; align-items: center; gap: 4px; padding: 0 10px; border-bottom: 1px solid var(--line); overflow: auto hidden; scrollbar-width: none; }
+.fl-pes button { flex: none; height: 32px; padding: 0 8px; font-size: 13px; color: var(--ink3); white-space: nowrap; } .fl-pes button:hover { color: var(--ink); } .fl-pes button.on { color: var(--ink); box-shadow: inset 0 -1.5px 0 var(--ink); }
+.fl-pes .fh-counts { margin-left: auto; padding-left: 12px; white-space: nowrap; font-size: 12px; }
+
+.reg { flex: 1; min-height: 0; display: flex; container: reg / inline-size; background: var(--bg); position: relative; }
+.reg-p { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.reg .num2 { font-size: 12px; color: var(--ink3); }
+.fr { display: flex; flex: none; align-items: center; gap: 2px; padding: 8px 8px 4px 10px; } .fr .esp { flex: 1; }
+.fr-t { display: flex; flex: none; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: var(--r); font-size: 13px; color: var(--ink3); white-space: nowrap; } .fr-t:hover, .fr-t.on { background: var(--tint); color: var(--ink); }
+.fr input { flex: 1; min-width: 60px; height: 28px; padding: 0 9px; border: 0; border-radius: var(--r); background: var(--tint); color: var(--ink); font: 13px 'Geist', sans-serif; outline-offset: -1px; }
+.rl { flex: 1; min-height: 0; overflow: auto; scrollbar-width: thin; padding: 0 8px; font-size: 13px; }
+.rf { display: flex; align-items: center; gap: 8px; min-height: 32px; padding-right: 10px; border-radius: var(--r); } .rf:hover, .rf.on { background: var(--tint); }
+.rt { flex: 1; min-width: 0; display: flex; align-items: center; gap: 9px; min-height: 32px; padding: 0 0 0 10px; color: var(--ink); font-size: 13px; text-align: left; } .rt .n { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .rt .ico { flex: none; color: var(--ink3); }
+.nu { flex: none; min-width: 34px; font: 12px 'Geist Mono', ui-monospace, monospace; color: var(--ink3); text-align: right; text-decoration: none; } .nu > .ico { display: block; margin: 0 0 0 auto; } a.nu:hover { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; }
+.nu2.ib { width: 28px; margin: 0 -7px 0 13px; } .nu2.bad { color: var(--bad); } .rf:hover .ib:hover, .rf.on .ib:hover { background: var(--line); }
+.qa { flex: none; width: 58px; font-size: 12px; color: var(--ink3); text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rh { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 32px; padding: 0 10px; border-radius: var(--r); font-size: 13px; color: var(--ink3); } .rh:hover { background: var(--tint); } .rl .vacio { margin: 0; padding: 8px 10px; color: var(--ink3); }
+.ab3 { flex: none; padding: 10px 18px 6px; }
+.anot { display: flex; align-items: center; gap: 6px; min-height: 40px; margin: 0 0 0 -7px; } .anot input, .anot input:focus { flex: 1; min-width: 0; height: 36px; padding: 0 6px; border: 0; background: none; color: var(--ink); font: 14px 'Geist', sans-serif; outline: 0; } .anot input::placeholder { color: var(--ink3); opacity: 1; }
+.anot:focus-within .ib.va { color: var(--ink); } .tps { display: flex; flex: none; }
+.pb { align-items: start; } .pb strong.t { color: var(--ink); } .pb strong.bad { color: var(--bad); } .pb .perm-actions { display: flex; gap: 6px; }
+.pb-t { grid-column: 1 / -1; max-height: 34vh; overflow: auto; padding: 10px 12px; margin-bottom: 6px; border: 1px solid var(--line); border-radius: var(--R); font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; } .pb-t b { font-weight: 550; } .pb-t p { margin: 2px 0 0; white-space: pre-wrap; } .pb-t .et { color: var(--ink3); }
+.pb-n { display: flex; align-items: center; gap: 6px; grid-column: 1 / -1; } .pb-n input { width: 110px; height: 30px; padding: 0 9px; border: 0; border-radius: var(--r); background: var(--tint); color: var(--ink); font: 13px 'Geist', sans-serif; }
+
+.fcx { flex: none; width: 290px; display: flex; flex-direction: column; min-height: 0; border-left: 1px solid var(--line); font-size: 13px; }
+.fcx-h { display: flex; flex: none; align-items: center; height: 44px; padding: 0 8px 0 7px; } .fcx-h .esp { flex: 1; } .fcx-h b { padding-left: 7px; font-weight: 500; }
+.fcx-b { flex: 1; min-height: 0; overflow: auto; padding: 0 14px 14px; scrollbar-width: thin; }
+.fcx textarea { display: block; width: calc(100% + 12px); margin: 0 -6px; padding: 4px 6px; border: 0; border-radius: var(--r); background: none; color: var(--ink2); font: 13px/1.5 'Geist', sans-serif; resize: none; field-sizing: content; min-height: 28px; max-height: 40vh; } .fcx textarea.tf { font-size: 14px; font-weight: 550; color: var(--ink); } .fcx textarea:hover { background: var(--tint); } .fcx textarea:focus { background: var(--tint); outline: 0; }
+.fcx h3 { display: flex; align-items: center; justify-content: space-between; min-height: 28px; margin: 14px -7px 2px 0; font: 500 12px/1.4 'Geist', sans-serif; color: var(--ink3); letter-spacing: 0; text-transform: none; }
+.cond { display: flex; align-items: flex-start; gap: 8px; } .cond i { flex: none; width: 12px; height: 12px; margin: 8px 1px 0; border: 1px solid var(--ink3); border-radius: 3px; } .cond textarea { flex: 1; width: auto; margin: 0 -6px 0 0; }
+.fcx .cx-f { text-decoration: none; color: var(--ink); } .fcx .cx-f .ico { flex: none; color: var(--ink3); } .fcx .est .ico { color: inherit; }
+.fa { display: flex; align-items: center; gap: 8px; padding-top: 6px; font-size: 12px; color: var(--ink3); } .fcx .td-box { padding: 0; } .fcx h4 { margin: 14px 0 4px; }
+.aj-f { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 40px; padding: 0 12px; font-size: 13px; color: var(--ink); text-align: left; } .aj-f + .aj-f { border-top: 1px solid var(--line); } .aj-f .ico { flex: none; color: var(--ink3); } .aj-f .d { margin-left: auto; font-size: 12px; color: var(--ink3); text-align: right; overflow-wrap: anywhere; } .aj { border: 1px solid var(--line); border-radius: var(--R); }
+.sw { position: relative; flex: none; width: 26px; height: 16px; margin-left: auto; border-radius: var(--R); background: var(--line); } .sw::after { content: ''; position: absolute; left: 2px; top: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ink3); transition: left .14s; } [aria-checked=true] > .sw { background: var(--acc); } [aria-checked=true] > .sw::after { left: 12px; background: var(--bg); }
+.menu-f .peligro { position: relative; margin-top: 9px; } .menu-f .peligro::before { content: ''; position: absolute; left: 0; right: 0; top: -5px; border-top: 1px solid var(--line); }
+.menu-f .peligro, .menu-f .peligro .ico { color: var(--bad); }
+/* Estrecho: la ficha ocupa el sitio de la lista. */
+@container reg (max-width: 640px) { .fcx { position: absolute; inset: 0; z-index: 3; width: auto; border: 0; background: var(--bg); } }
+@container reg (max-width: 420px) { .fr-t { padding: 0 6px; gap: 4px; } .qa { display: none; } }
+
+/* Anotar desde cualquier sitio (⌘⇧N) y en Inicio. */
+.anr { position: fixed; inset: 0; z-index: 80; display: grid; justify-items: center; align-items: start; padding-top: 18vh; } .anr-c { width: min(560px, calc(100vw - 32px)); box-sizing: border-box; padding: 12px 18px 8px; background: var(--raise); border: 1px solid var(--ink3); border-radius: var(--R); animation: avisoIn .14s var(--ease) both; }
+.reg-pr { display: flex; align-items: center; gap: 8px; min-height: 28px; font-size: 13px; color: var(--ink); } .reg-pr .ico { color: var(--ink3); } .reg-pr .mini-g { width: 17px; height: 17px; }
+.hv-reg .anot { margin-top: 6px; border-bottom: 1px solid var(--line); padding-bottom: 2px; } .hv-reg .rl { overflow: visible; padding: 0; margin-top: 8px; } .hv-reg .rf, .hv-reg .rt { padding-left: 0; } .hv-reg .rt { padding-left: 7px; } .hv-reg .rf { padding-right: 2px; }
+
+/* Issues de Larry: a la derecha, si está en tu lista o el botón para traerla. */
+.iss-lista > li { display: flex; align-items: center; gap: 6px; } .iss-lista .iss-row { flex: 1; min-width: 0; } .iss-lista .ib.esta { color: var(--ink); cursor: default; } .iss-lista .ib.esta:hover { background: none; }
+
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

@@ -33,7 +33,7 @@ const MAX_LIMIT: u32 = 100;
 /// Transporte `gh` inyectable: en producción cierra sobre
 /// `api::gh_checked` (timeout y límites de `pr::run`, cooldown de rate-limit);
 /// en pruebas sustituye el proceso por respuestas controladas.
-pub(super) type GhExec<'a> = dyn Fn(&[&str]) -> Result<String, ApiError> + 'a;
+pub(crate) type GhExec<'a> = dyn Fn(&[&str]) -> Result<String, ApiError> + 'a;
 
 const LIST_FIELDS: &str = "id,number,title,state,stateReason,url,author,labels,createdAt,updatedAt,closedAt,comments";
 const DETAIL_FIELDS: &str = "id,number,title,state,stateReason,body,url,author,labels,milestone,createdAt,updatedAt,closedAt,comments";
@@ -369,7 +369,7 @@ fn fetch_issue_summaries(
 
 /// LEER una issue concreta en una sola llamada a `gh issue view`, verificando
 /// que el número devuelto es el consultado y que no es una PR disfrazada.
-pub(super) fn fetch_issue_detail(gh: &GhExec<'_>, slug: &str, number: u64) -> Result<IssueDetail, ApiError> {
+pub(crate) fn fetch_issue_detail(gh: &GhExec<'_>, slug: &str, number: u64) -> Result<IssueDetail, ApiError> {
     let num = number.to_string();
     let raw = gh(&["issue", "view", &num, "--repo", slug, "--json", DETAIL_FIELDS])?;
     let v: Value = serde_json::from_str(&raw)

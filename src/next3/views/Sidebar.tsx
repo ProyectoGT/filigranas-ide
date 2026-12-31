@@ -9,6 +9,7 @@ import { Glyph } from '../ui/Glyph';
 import { CIcon, Icon } from '../ui/Icon';
 import { Estado, nombreEstado, urgencia } from '../ui/Estado';
 import { Mas, menuEn, menuDe, type Accion } from '../ui/Menu';
+import { registroDe } from '../data/registro';
 import { accionesSesion, renombrando, setRenombrando } from '../data/accionesSesion';
 import { engineLabel } from '../data/sessionConfig';
 import { restaurarSesion } from '../data/triage';
@@ -101,6 +102,7 @@ export function Sidebar(p: { app: App }) {
 
   const accionesProyecto = (pr: { id: string; name: string }): Accion[] => [
     { icono: 'plus', nombre: 'Nueva sesión', datos: { 'new-session': pr.id }, hacer: () => { setOpenP(o => ({ ...o, [pr.id]: true })); void a.newSession(pr.id); } },
+    { icono: 'ajustes', nombre: 'Ajustes del proyecto', desactivada: !a.real, hacer: () => void registroDe(a).abrirAjustes(pr.id) },
     // Archivar no borra archivos del disco: el proyecto queda plegado al final de la lista.
     { icono: 'archive', nombre: 'Archivar proyecto', datos: { 'archive-project': pr.id }, desactivada: busyProj() === pr.id, hacer: () => void setProjectArchived(pr.id, pr.name, true) },
   ];
