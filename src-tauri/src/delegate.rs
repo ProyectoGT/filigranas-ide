@@ -13,7 +13,7 @@ use crate::{claude, db, err, AppState, CmdResult};
 
 /// Sube al cambiar las herramientas: los hilos creados con otra versión se
 /// sustituyen, porque Codex solo las acepta al crear el hilo.
-pub const TOOLS_VERSION: i64 = 10;
+pub const TOOLS_VERSION: i64 = 11;
 
 const ENGINES: [(&str, &str); 3] = [
     ("claude", "claude code"),
@@ -104,6 +104,28 @@ fn flow_tool(app: &AppHandle, project: &str, tool: &str, args: &Value) -> CmdRes
     serde_json::to_string(&output).map_err(err)
 }
 
+/// Lista cerrada para que Jev elija (#404). Lo común va en el encargo; cada opción
+/// solo escribe lo que cambia, para que presentarla no gaste lo que ahorra.
+fn opciones_schema() -> Value {
+    json!({
+        "type": "array", "minItems": crate::jev::opciones::MIN, "maxItems": crate::jev::opciones::MAX,
+        "description": "Formas completas de cumplir el encargo gastando pocos tokens. Varía lo que de verdad ahorre: seguir una sesión con contexto útil, menos agentes, menos contexto o archivos, otro proveedor, modelo, nivel o esfuerzo. Escribe solo lo que cambia. No quites pruebas ni revisiones necesarias. Lo que fijes fuera de esta lista no lo puede cambiar una opción.",
+        "items": { "type": "object", "additionalProperties": false, "required": ["agentes"], "properties": {
+            "en_paralelo": { "type": "boolean", "description": "Varios agentes a la vez, sin archivos comunes. Si se omite, van en orden." },
+            "agentes": { "type": "array", "minItems": 1, "maxItems": crate::jev::opciones::MAX_AGENTES, "items": {
+                "type": "object", "additionalProperties": false, "properties": {
+                    "rol": { "type": "string" }, "tipo": { "type": "string" }, "agente": { "type": "string", "enum": ["claude", "codex", "agy"] },
+                    "modelo": { "type": "string" }, "nivel": { "type": "string", "enum": ["barato", "medio", "fuerte", "maximo"] },
+                    "esfuerzo": { "type": "string", "enum": EFFORTS },
+                    "sesion": { "type": "string", "description": "Número de una sesión abierta e inactiva que se continúa. Sin él, sesión nueva." },
+                    "archivos": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+                    "contexto": { "type": "string", "description": "Contexto que recibe este agente además de la tarea." },
+                    "parte": { "type": "string", "description": "Obligatoria con varios agentes: qué parte de la tarea hace." }
+                } } }
+        } }
+    })
+}
+
 fn legacy_specs() -> Value {
     json!([
         {
@@ -111,6 +133,7 @@ fn legacy_specs() -> Value {
             "name": "delegar",
             "description": "Crea una subsesión visible de un agente ejecutor en este proyecto y le envía una tarea. Devuelve el nombre de la subsesión. \
 Usa siempre esta herramienta para cualquier investigación, edición, ejecución de comandos, pruebas o auditoría: el Orquestador nunca ejecuta trabajo técnico directamente. \
+Presenta en `opciones` de dos a cuatro formas de hacerlo que gasten pocos tokens y Jev elige una. \
 La tarea debe ser autocontenida: objetivo, contexto, archivos relevantes, restricciones y cómo verificar que está hecha.",
             "inputSchema": {
                 "type": "object",
@@ -125,6 +148,7 @@ La tarea debe ser autocontenida: objetivo, contexto, archivos relevantes, restri
                     "archivos": { "type": "array", "items": { "type": "string" }, "minItems": 1, "description": "Opcional. Rutas relativas asignadas si existe una sesión de trabajo compartida activa." },
                     "objetivo": { "type": "string", "description": "Objetivo separado del prompt literal." },
                     "tarea": { "type": "string", "description": "Encargo completo para el agente ejecutor." },
+                    "opciones": opciones_schema(),
                     "esfuerzo": { "type": "string", "enum": ["low", "medium", "high", "xhigh", "max"], "description": "Nivel de esfuerzo; Antigravity valida el valor contra su catálogo real y usa el nivel actual si se omite." },
                     "sesion": { "type": "string", "description": "Opcional. Solo para retomar una delegación que falló después de crear su tarea y su sesión: indica esa sesión (la que nombró el error) y se reutilizan en lugar de crear otras." }
                 },
@@ -402,8 +426,68 @@ fn validate_side_effects(conn: &rusqlite::Connection, project: &str, kind: Optio
     Ok((paths, preflight_header))
 }
 
-/// Both PM providers use this path: independent task, plan and linked session.
+/// Con `opciones`, Jev elige una de la lista y se envía completa; sin ella, el encargo va directo.
 fn dispatch_delegation(app: &AppHandle, project: &str, parent: Option<i64>, parent_task: Option<i64>, args: &Value) -> CmdResult<String> {
+    if args["opciones"].is_null() { return dispatch_one(app,project,parent,parent_task,args,None); }
+    let state=app.state::<AppState>();
+    check_bounds(args)?;
+    let proveedores=crate::jev::available_providers(&state)?;
+    let modelos=|engine:&str|->Vec<String> {
+        let catalogo=match engine {"claude"=>state.claude.cached_models(),"codex"=>state.codex.cached_models(),_=>return Vec::new()};
+        catalogo.ok().and_then(|v|v.as_array().map(|a|a.iter().filter_map(|m|m["id"].as_str().map(str::to_owned)).collect())).unwrap_or_default()
+    };
+    let (lista,riesgo)={
+        let conn=state.db.lock().map_err(err)?;
+        let riesgo:String=parent_task.map(|t|conn.query_row("SELECT risk FROM tasks WHERE id=?1",[t],|r|r.get(0)).optional()).transpose().map_err(err)?.flatten().unwrap_or_else(||"normal".into());
+        let fijaciones=crate::jev::fijaciones::cargar(&conn,project,None,None).map_err(err)?;
+        let entorno=crate::jev::opciones::Entorno{conn:&conn,project,parent,riesgo:&riesgo,proveedores:&proveedores,fijaciones:&fijaciones,modelos:&modelos};
+        let mut lista=crate::jev::opciones::preparar(&entorno,args)?;
+        // Cada encargo pasa las mismas comprobaciones que uno directo antes de que Jev lo vea.
+        let (validas,malas):(Vec<_>,Vec<_>)=std::mem::take(&mut lista.validas).into_iter()
+            .map(|o|{let r=o.agentes.iter().try_for_each(|a|{let (kind,caps)=capability_args(&a.args)?;validate_side_effects(&conn,project,kind.as_deref(),&caps,&a.args).map(|_|())});(o,r)})
+            .partition(|(_,r)|r.is_ok());
+        lista.validas=validas.into_iter().map(|(o,_)|o).collect();
+        lista.descartadas.extend(malas.into_iter().filter_map(|(o,r)|r.err().map(|e|(o.numero,e))));
+        if lista.validas.is_empty() { return Err(format!("ninguna opción se puede usar. {}",lista.descartes())); }
+        (lista,riesgo)
+    };
+    let estado=json!({"risk":riesgo,"workType":args["tipo"].as_str().unwrap_or("unspecified")});
+    let eleccion=crate::jev::choose_option(&state,project,&lista,estado)?;
+    let opcion=lista.validas.iter().find(|o|o.numero==eleccion.numero).ok_or("Jev eligió fuera de la lista")?;
+    let mut salida=vec![format!("Opción {}: {}. {}",opcion.numero,opcion.resumen(),eleccion.motivo)];
+    if !lista.descartadas.is_empty() { salida.push(format!("Descartadas. {}",lista.descartes())); }
+    // En orden, el siguiente depende del resultado del anterior: lo envía el Orquestador cuando termine.
+    let ahora=if opcion.en_paralelo {opcion.agentes.len()} else {1};
+    for (i,agente) in opcion.agentes.iter().take(ahora).enumerate() {
+        let enviado=match agente.sesion {
+            Some(id)=>reassign_paths(&state,project,id,&agente.args).and_then(|()|claude::send_message(app,id,agente.args["tarea"].as_str().unwrap_or_default().to_owned(),agente.args["esfuerzo"].as_str().map(str::to_owned)))
+                .map(|()|format!("Encargo enviado a la sesión #{id}. Usa esperar_sesion {{\"sesion\":\"{id}\"}}.")),
+            None=>dispatch_one(app,project,parent,parent_task,&agente.args,Some(format!("Proveedor de la opción de reparto {}. {}",opcion.numero,eleccion.motivo))),
+        };
+        match enviado {
+            Ok(texto)=>salida.push(texto),
+            // Si ya hay agentes en marcha, se informa de cuáles; repetir la lista los duplicaría.
+            Err(e) if i>0=>{salida.push(format!("El agente {} no se pudo enviar: {e}. Los anteriores siguen en marcha: delega solo lo que falta.",i+1));break;}
+            Err(e)=>return Err(format!("{}\n{e}",salida.join("\n"))),
+        }
+    }
+    if ahora<opcion.agentes.len() {
+        let quedan=opcion.agentes[ahora..].iter().enumerate().map(|(i,a)|format!("agente {}: {}",ahora+i+1,a.resumen())).collect::<Vec<_>>().join("; ");
+        salida.push(format!("Van en orden. Cuando este termine, delega el siguiente sin opciones, con su parte y el resultado anterior ({quedan})."));
+    }
+    Ok(salida.join("\n"))
+}
+
+/// Área de una sesión que se continúa, si hay trabajo compartido activo.
+fn reassign_paths(state: &AppState, project: &str, session: i64, args: &Value) -> CmdResult<()> {
+    let Some(paths)=args["archivos"].as_array() else { return Ok(()) };
+    let conn=state.db.lock().map_err(err)?;
+    if !crate::work::current(&conn,project)?.is_some_and(|w|w.state!="finished") { return Ok(()); }
+    crate::work::assign(&conn,project,session,paths.iter().filter_map(Value::as_str).map(str::to_owned).collect()).map(|_|())
+}
+
+/// Both PM providers use this path: independent task, plan and linked session.
+fn dispatch_one(app: &AppHandle, project: &str, parent: Option<i64>, parent_task: Option<i64>, args: &Value, reason: Option<String>) -> CmdResult<String> {
     let state=app.state::<AppState>();
     let requested=args["agente"].as_str().unwrap_or("auto");
     if requested!="auto" && !ENGINES.iter().any(|(id,_)|*id==requested) { return Err("agente desconocido".into()); }
@@ -438,7 +522,7 @@ fn dispatch_delegation(app: &AppHandle, project: &str, parent: Option<i64>, pare
             let task={let mut conn=state.db.lock().map_err(err)?;crate::tasks::delegation(&mut conn,project,parent_task,&title,goal,prompt,&chosen,role)?};
             let session=claude::create_pm_subsession(app,project,parent,&chosen,Some(&title),Some(crate::skills::Role::from_key(Some(role))),Some(task))
                 .map_err(|e|{crate::tasks::changed(app);format!("Tarea #{task} creada, pero no se pudo abrir su sesión: {e}. La tarea queda en Flow para retomarla.")})?;
-            (session,task,chosen,route)
+            (session,task,chosen,route.explained(reason))
         }
     };
     let engine=engine.as_str();
