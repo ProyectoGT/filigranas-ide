@@ -40,6 +40,13 @@ Pruebas propias de esta pantalla: `flowPantallaMontaje`, `hilosFlow`, `flowResul
 
 En Linux ya fallaban en `main` la de Monaco (`cargasDiferidasMontaje`) y las de `cookieStoreReadiness`.
 
+## Resultado de las pruebas (2026-12-31, Linux)
+
+- `tsc`, `pnpm build` y `cargo check --tests` pasan. Las pruebas de Rust no se han pasado sobre esta junta.
+- `pnpm test`: 713 pruebas, 698 pasan, 9 se saltan y 6 de `cookieStoreReadiness` se cancelan, igual que en `main`.
+- Comparada con el dibujo en claro. En oscuro se han visto Lista, Flujo, la ficha, «Crear issue» y «Planificar».
+- Sin ver en pantalla: una especificación con contenido; solo la cubre su prueba.
+
 ## Reglas al seguir
 
 - Cada decisión de diseño pasa por el usuario antes de programarla.
