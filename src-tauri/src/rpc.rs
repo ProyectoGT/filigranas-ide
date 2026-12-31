@@ -1,7 +1,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::mpsc::{channel, Sender};
+use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -62,6 +62,32 @@ fn read_bounded_line(reader: &mut impl BufRead, line: &mut Vec<u8>, max: usize) 
         reader.consume(used);
         if done {
             return Ok(Some(!overflow));
+        }
+    }
+}
+
+/// Petición JSON-RPC ya escrita en el transporte del proveedor, pendiente de respuesta.
+pub struct PendingRequest {
+    rpc: Arc<Rpc>,
+    id: u64,
+    method: String,
+    rx: Receiver<Result<Value, String>>,
+    settled: bool,
+}
+
+impl PendingRequest {
+    pub fn wait(mut self, timeout: Duration) -> CmdResult<Value> {
+        self.settled = true;
+        self.rpc.wait_response(self.id, &self.rx, &self.method, timeout)
+    }
+}
+
+impl Drop for PendingRequest {
+    fn drop(&mut self) {
+        if !self.settled {
+            if let Ok(mut p) = self.rpc.pending.lock() {
+                p.remove(&self.id);
+            }
         }
     }
 }
@@ -160,26 +186,47 @@ impl Rpc {
         w.write_all(line.as_bytes()).and_then(|_| w.flush()).map_err(|e| format!("{CLOSED}: {e}"))
     }
 
-    pub fn request(&self, method: &str, params: Value, timeout: Duration) -> CmdResult<Value> {
+    /// Escribe la petición ahora y permite esperar su respuesta más tarde.
+    pub fn send_request(self: &Arc<Self>, method: &str, params: Value) -> CmdResult<PendingRequest> {
+        let (id, rx) = self.start_request(method, params)?;
+        Ok(PendingRequest {
+            rpc: Arc::clone(self),
+            id,
+            method: method.to_string(),
+            rx,
+            settled: false,
+        })
+    }
+
+    fn start_request(&self, method: &str, params: Value) -> CmdResult<(u64, Receiver<CmdResult<Value>>)> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = channel();
         self.pending.lock().map_err(err)?.insert(id, tx);
-        // Comprobar después de registrar: si el lector ya terminó, nadie
-        // contestaría y solo quedaría esperar al timeout.
-        if !self.alive() {
-            self.pending.lock().map_err(err)?.remove(&id);
-            return Err(CLOSED.into());
-        }
-        if let Err(e) = self.send(&json!({ "id": id, "method": method, "params": params })) {
+        // Comprobar después de registrar: si el lector ya terminó, nadie contestaría.
+        let sent = if self.alive() {
+            self.send(&json!({ "id": id, "method": method, "params": params }))
+        } else {
+            Err(CLOSED.into())
+        };
+        if let Err(e) = sent {
             self.pending.lock().map_err(err)?.remove(&id);
             return Err(e);
         }
+        Ok((id, rx))
+    }
+
+    fn wait_response(&self, id: u64, rx: &Receiver<CmdResult<Value>>, method: &str, timeout: Duration) -> CmdResult<Value> {
         rx.recv_timeout(timeout).unwrap_or_else(|_| {
             if let Ok(mut p) = self.pending.lock() {
                 p.remove(&id);
             }
             Err(format!("el proveedor no respondió a {method}"))
         })
+    }
+
+    pub fn request(&self, method: &str, params: Value, timeout: Duration) -> CmdResult<Value> {
+        let (id, rx) = self.start_request(method, params)?;
+        self.wait_response(id, &rx, method, timeout)
     }
 
     pub fn notify(&self, method: &str) -> CmdResult<()> {

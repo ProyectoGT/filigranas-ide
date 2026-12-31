@@ -138,9 +138,13 @@ struct Event {
 }
 
 fn write_line(stdin: &Mutex<ChildStdin>, msg: &Value) -> CmdResult<()> {
+    let mut w = stdin.lock().map_err(err)?;
+    write_message(&mut w, msg)
+}
+
+fn write_message(w: &mut ChildStdin, msg: &Value) -> CmdResult<()> {
     let mut line = serde_json::to_string(msg).map_err(err)?;
     line.push('\n');
-    let mut w = stdin.lock().map_err(err)?;
     w.write_all(line.as_bytes()).and_then(|_| w.flush()).map_err(|e| format!("la sesión de Claude no responde: {e}"))
 }
 
@@ -293,9 +297,25 @@ fn handle_mcp_message(
 impl Claude {
     /// Pide a Claude Code que corte el turno en curso.
     pub fn interrupt(&self, id: i64) -> CmdResult<()> {
-        let procs = self.procs.lock().map_err(err)?;
-        let p = procs.get(&id).filter(|p| p.alive.load(Ordering::SeqCst)).ok_or("la sesión no está en marcha")?;
-        write_line(&p.input.stdin, &json!({ "type": "control_request", "request_id": uuid::Uuid::new_v4().to_string(), "request": { "subtype": "interrupt" } }))
+        self.interrupt_input(id, None)
+    }
+
+    pub(crate) fn interrupt_run(&self, id: i64, run: i64, deadline: std::time::Instant) -> CmdResult<()> {
+        self.interrupt_input(id, Some((run, deadline)))
+    }
+
+    fn interrupt_input(&self, id: i64, expected: Option<(i64, std::time::Instant)>) -> CmdResult<()> {
+        let input = {
+            let procs = self.procs.lock().map_err(err)?;
+            procs.get(&id).filter(|p| p.alive.load(Ordering::SeqCst)).ok_or("la sesión no está en marcha")?.input.clone()
+        };
+        let mut stdin = input.stdin.lock().map_err(err)?;
+        if let Some((run, deadline)) = expected {
+            if *input.run.lock().map_err(err)? != Some(run) || std::time::Instant::now() >= deadline {
+                return Err("el turno ya no admite la interrupción".into());
+            }
+        }
+        write_message(&mut stdin, &json!({ "type": "control_request", "request_id": uuid::Uuid::new_v4().to_string(), "request": { "subtype": "interrupt" } }))
     }
 
     /// Termina el proceso de la sesión y olvida sus permisos pendientes.
@@ -1130,6 +1150,7 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
     mut images: Vec<Value>, pm_task: Option<i64>, expected_engine: Option<&str>, prepared: i64,
 ) -> CmdResult<()> {
     let state = app.state::<AppState>();
+    let generation = state.dispatch_gate.generation();
     let gate = state.chat_gate.lock().map_err(err)?;
     let git_gate = state.publication.try_lock().map_err(|_| "hay una operación Git en curso; espera a que termine")?;
     let session = open_session(&state, id)?;
@@ -1159,6 +1180,7 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
     let text = &message.text;
     let (run, input_text) = {
         let mut conn = state.db.lock().map_err(err)?;
+        state.dispatch_gate.ensure_generation(&conn, generation)?;
         let tx = conn.transaction().map_err(err)?;
         let project_pm = crate::chat::is_project_pm(&tx, id).map_err(err)?;
         let manager = crate::chat::is_pm(&tx, id).map_err(err)?;
@@ -1192,17 +1214,12 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
     let result = (|| {
         if session.engine != "claude" {
             message.retain_files();
-            return state.acp.send(app, &state, &session, input_text, run, effort.as_deref());
+            return state.acp.send(app, &state, &session, input_text, (run, generation), effort.as_deref());
         }
         if let Some(e) = &effort {
             db::set_session_effort(&*state.db.lock().map_err(err)?, id, e).map_err(err)?;
         }
         let input = state.claude.proc(app, &session, effort.as_deref())?;
-        *input.run.lock().map_err(err)? = Some(run);
-        state.tracker.started(id);
-        if session.parent_session.is_some() {
-            notify_subsession(app, id);
-        }
         let content = if message.is_ordered() {
             let (prefix, suffix) = message.context_envelope(&input_text);
             message.claude_ordered_payload(prefix, suffix, images)?
@@ -1212,19 +1229,28 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
             images.insert(0, json!({ "type": "text", "text": input_text }));
             json!(images)
         };
-        message.retain_files();
-        let sent = write_line(&input.stdin, &json!({ "type": "user", "message": { "role": "user", "content": content }, "parent_tool_use_id": null, "session_id": "" }));
+        let payload = json!({ "type": "user", "message": { "role": "user", "content": content }, "parent_tool_use_id": null, "session_id": "" });
+        let sent = {
+            let mut active = input.run.lock().map_err(err)?;
+            let _wire = state.dispatch_gate.enter(&state.db, generation)?;
+            *active = Some(run);
+            drop(active);
+            state.tracker.started(id);
+            message.retain_files();
+            write_line(&input.stdin, &payload)
+        };
         if sent.is_err() {
             *input.run.lock().map_err(err)? = None;
             state.tracker.exited(id);
-            if session.parent_session.is_some() {
-                notify_subsession(app, id);
-            }
+        }
+        if session.parent_session.is_some() {
+            notify_subsession(app, id);
         }
         sent
     })();
-    if result.is_err() {
-        runs::record(app, |conn| runs::finish(conn, run, "failed").map_err(err));
+    if let Err(error) = &result {
+        let outcome = if error.starts_with("work_halted:") { "cancelled" } else { "failed" };
+        runs::record(app, |conn| runs::finish(conn, run, outcome).map_err(err));
     }
     result
 }

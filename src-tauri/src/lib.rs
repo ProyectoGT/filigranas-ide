@@ -121,6 +121,8 @@ pub(crate) struct AppState {
     pub jev_gate: Mutex<()>,
     pub flow_dispatch: Mutex<()>,
     pub chat_gate: Mutex<()>,
+    /// Sincroniza Detener (`write`) con el envío efectivo de turnos al proveedor (`read`).
+    pub dispatch_gate: automation::DispatchGate,
     // Este clon dura hasta después de cerrar SQLite y los demás recursos.
     _profile_lock: Option<ProfileLock>,
 }
@@ -269,6 +271,7 @@ fn finish_startup(app: &tauri::AppHandle, data_dir: &std::path::Path, conn: rusq
         jev_gate: Default::default(),
         flow_dispatch: Default::default(),
         chat_gate: Default::default(),
+        dispatch_gate: Default::default(),
         _profile_lock: Some(app.state::<ProfileLock>().inner().clone()),
     });
     runs::wake_queue(app);

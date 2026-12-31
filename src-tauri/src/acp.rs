@@ -8,7 +8,7 @@ use serde_json::{json, Value};
 use tauri::{AppHandle, Emitter, Manager};
 
 use crate::cli::{login_path, program};
-use crate::rpc::{Incoming, Rpc};
+use crate::rpc::{Incoming, PendingRequest, Rpc};
 use crate::{db, err, AppState, CmdResult};
 use crate::acp_projection::{Budget, Cursor, Handle as ProjectionHandle, Read as ProjectionRead, Scope};
 
@@ -163,11 +163,12 @@ fn persist_effective(conn: &rusqlite::Connection, id: i64, config: &Value) -> Cm
 
 /// Cambia una opción del agente y la guarda. En OpenCode guarda lo efectivo
 /// y falla si el agente no aplicó el valor pedido.
-fn set_config(p: &mut Proc, conn: &rusqlite::Connection, id: i64, key: &str, value: &str) -> CmdResult<()> {
+fn set_config(p: &mut Proc, db: &Mutex<rusqlite::Connection>, id: i64, key: &str, value: &str) -> CmdResult<()> {
     let r = p.rpc.request("session/set_config_option", json!({ "sessionId": p.session_id, "configId": key, "value": value }), INIT)?;
     if r["configOptions"].is_array() { p.config = r["configOptions"].clone(); }
-    if p.engine != "opencode" { return db::set_session_option(conn, id, key, value).map_err(err); }
-    persist_effective(conn, id, &p.config)?;
+    let conn = db.lock().map_err(err)?;
+    if p.engine != "opencode" { return db::set_session_option(&conn, id, key, value).map_err(err); }
+    persist_effective(&conn, id, &p.config)?;
     match current_value(&p.config, key) {
         Some(current) if current == value => Ok(()),
         current => Err(format!("OpenCode no aplicó {key}={value} (efectivo: {})", current.unwrap_or("desconocido"))),
@@ -177,7 +178,7 @@ fn set_config(p: &mut Proc, conn: &rusqlite::Connection, id: i64, key: &str, val
 /// Recupera una sesión OpenCode cuyo modelo guardado fue retirado: valida y
 /// aplica el nuevo modelo sin persistir ningún valor provisional si falla o no
 /// se confirma como efectivo.
-fn recover_model_option(p: &mut Proc, conn: &rusqlite::Connection, id: i64, key: &str, value: &str) -> CmdResult<Value> {
+fn recover_model_option(p: &mut Proc, db: &Mutex<rusqlite::Connection>, id: i64, key: &str, value: &str) -> CmdResult<Value> {
     if !allowed(&p.config, key, value) {
         return Err("esa opción no está disponible en este agente".into());
     }
@@ -187,7 +188,7 @@ fn recover_model_option(p: &mut Proc, conn: &rusqlite::Connection, id: i64, key:
     }
     match current_value(&p.config, key) {
         Some(current) if current == value => {
-            persist_effective(conn, id, &p.config)?;
+            persist_effective(&*db.lock().map_err(err)?, id, &p.config)?;
             Ok(editable(&p.config))
         }
         current => Err(format!("OpenCode no aplicó {key}={value} (efectivo: {})", current.unwrap_or("desconocido"))),
@@ -196,10 +197,10 @@ fn recover_model_option(p: &mut Proc, conn: &rusqlite::Connection, id: i64, key:
 
 /// Razonamiento delegado explícito (Antigravity y OpenCode): si el modelo no
 /// lo ofrece, falla antes del prompt.
-fn apply_effort(p: &mut Proc, conn: &rusqlite::Connection, id: i64, value: &str) -> CmdResult<()> {
+fn apply_effort(p: &mut Proc, db: &Mutex<rusqlite::Connection>, id: i64, value: &str) -> CmdResult<()> {
     let key = p.config.as_array().and_then(|options| options.iter().find(|o| o["category"] == "thought_level")).and_then(|o| o["id"].as_str()).ok_or("este modelo no ofrece selección de razonamiento")?.to_string();
     if !allowed(&p.config, &key, value) { return Err("el nivel de razonamiento delegado no está disponible para este modelo".into()); }
-    set_config(p, conn, id, &key, value)
+    set_config(p, db, id, &key, value)
 }
 
 impl Drop for Proc {
@@ -317,7 +318,7 @@ impl Acp {
         let mut guard = slot.lock().map_err(err)?;
         let p = guard.as_mut().ok_or("la sesión no está en marcha")?;
         if !allowed(&p.config, key, value) { return Err("el modelo delegado ya no está disponible".into()); }
-        let applied = set_config(p, &*state.db.lock().map_err(err)?, session.id, key, value);
+        let applied = set_config(p, &state.db, session.id, key, value);
         store_history(state, session.id, &p.history, &p.config)?;
         applied
     }
@@ -565,7 +566,7 @@ impl Acp {
                 prompting,
                 projection,
             };
-            let opts = recover_model_option(&mut proc, &*state.db.lock().map_err(err)?, session.id, key, value)?;
+            let opts = recover_model_option(&mut proc, &state.db, session.id, key, value)?;
             let old = crate::providers::health(&*state.db.lock().map_err(err)?, engine);
             crate::providers::observe(app, crate::providers::Health {
                 id: engine.into(),
@@ -647,10 +648,76 @@ impl Acp {
             Ok(())
         } else { self.ensure(app, state, session).map(|_| ()) }
     }
+}
 
+struct DispatchedPrompt {
+    rpc: Arc<Rpc>,
+    pending: PendingRequest,
+    history: Arc<Mutex<Vec<Value>>>,
+    config: Value,
+    cancelled: Arc<std::sync::atomic::AtomicBool>,
+    prompting: Arc<std::sync::atomic::AtomicBool>,
+    projection: ProjectionHandle,
+    model: Option<String>,
+}
+
+/// Mantiene juntos la comprobación de Detener y el envío de `session/prompt`.
+fn dispatch_prompt(
+    slot: &Mutex<Option<Proc>>,
+    db: &Mutex<rusqlite::Connection>,
+    gate: &crate::automation::DispatchGate,
+    generation: u64,
+    text: &str,
+) -> CmdResult<DispatchedPrompt> {
+    let guard = slot.lock().map_err(err)?;
+    let proc = guard.as_ref().filter(|p| p.rpc.alive()).ok_or("la sesión no está en marcha")?;
+    let _wire = gate.enter(db, generation)?;
+    let model = proc
+        .config
+        .as_array()
+        .and_then(|opts| opts.iter().find(|o| o["category"] == "model"))
+        .and_then(|o| o["currentValue"].as_str())
+        .map(str::to_owned);
+    proc.cancelled.store(false, std::sync::atomic::Ordering::SeqCst);
+    proc.projection.observe(&json!({"type":"projection_prompt_started"}));
+    proc.prompting.store(true, std::sync::atomic::Ordering::SeqCst);
+    let pushed = if let Ok(mut h) = proc.history.lock() {
+        h.push(json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":text}}));
+        true
+    } else {
+        false
+    };
+    let pending = match proc.rpc.send_request(
+        "session/prompt",
+        json!({ "sessionId": proc.session_id, "prompt": [{ "type": "text", "text": text }] }),
+    ) {
+        Ok(pending) => pending,
+        Err(e) => {
+            proc.prompting.store(false, std::sync::atomic::Ordering::SeqCst);
+            if pushed {
+                if let Ok(mut h) = proc.history.lock() {
+                    h.pop();
+                }
+            }
+            return Err(e);
+        }
+    };
+    Ok(DispatchedPrompt {
+        rpc: proc.rpc.clone(),
+        pending,
+        history: proc.history.clone(),
+        config: proc.config.clone(),
+        cancelled: proc.cancelled.clone(),
+        prompting: proc.prompting.clone(),
+        projection: proc.projection.clone(),
+        model,
+    })
+}
+
+impl Acp {
     /// Envía el mensaje. El turno termina cuando responde `session/prompt`.
-    pub fn send(&self, app: &AppHandle, state: &AppState, session: &db::Session, text: String, run: i64, effort: Option<&str>) -> CmdResult<()> {
-        let (rpc, sid) = self.ensure(app, state, session)?;
+    pub fn send(&self, app: &AppHandle, state: &AppState, session: &db::Session, text: String, (run, generation): (i64, u64), effort: Option<&str>) -> CmdResult<()> {
+        let (_rpc, sid) = self.ensure(app, state, session)?;
         // Antigravity no tiene system prompt: una sesión de proveedor nueva
         // recibe las políticas aunque el turno se preparase con la anterior.
         let text = if sid != session.provider_session {
@@ -658,30 +725,23 @@ impl Acp {
         } else { text };
         let (id, handle, engine) = (session.id, app.clone(), session.engine.clone());
         let slot = self.slot(id)?;
-        let (history, config, cancelled, prompting, projection) = {
-            let mut guard = slot.lock().map_err(err)?;
-            let proc = guard.as_mut().ok_or("la sesión no está en marcha")?;
-            if engine == "agy" || engine == "opencode" {
-                if let Some(value) = effort.filter(|value| *value != "auto") {
-                    apply_effort(proc, &*state.db.lock().map_err(err)?, id, value)?;
-                }
+        if engine == "agy" || engine == "opencode" {
+            if let Some(value) = effort.filter(|value| *value != "auto") {
+                let mut guard = slot.lock().map_err(err)?;
+                let proc = guard.as_mut().ok_or("la sesión no está en marcha")?;
+                apply_effort(proc, &state.db, id, value)?;
             }
-            (proc.history.clone(), proc.config.clone(), proc.cancelled.clone(), proc.prompting.clone(), proc.projection.clone())
-        };
-        if let Ok(mut h) = history.lock() { h.push(json!({"sessionUpdate":"user_message_chunk","content":{"type":"text","text":text}})); }
-        store_history(state, id, &history, &config)?;
-        let model = slot.lock().map_err(err)?.as_ref().and_then(|p| {
-            p.config.as_array()?.iter().find(|o| o["category"] == "model")?["currentValue"].as_str().map(str::to_owned)
-        });
+        }
+        let DispatchedPrompt { rpc, pending, history, config, cancelled, prompting, projection, model } =
+            dispatch_prompt(&slot, &state.db, &state.dispatch_gate, generation, &text)?;
+        // El turno ya se envió. Si falla esta escritura, se vuelve a guardar al cerrarlo.
+        let _ = store_history(state, id, &history, &config);
         crate::runs::record(app, |conn| crate::runs::usage(conn, run, crate::runs::Usage { model, ..Default::default() }).map_err(err));
-        cancelled.store(false,std::sync::atomic::Ordering::SeqCst);
         state.tracker.started(id);
         crate::claude::notify_subsession(app, id);
         std::thread::spawn(move || {
             let tracker = &handle.state::<AppState>().tracker;
-            projection.observe(&json!({"type":"projection_prompt_started"}));
-            prompting.store(true, std::sync::atomic::Ordering::SeqCst);
-            let result = rpc.request("session/prompt", json!({ "sessionId": sid, "prompt": [{ "type": "text", "text": text }] }), TURN);
+            let result = pending.wait(TURN);
             prompting.store(false, std::sync::atomic::Ordering::SeqCst);
             let stored = store_history(&handle.state::<AppState>(), id, &history, &config);
             let result = stored.and(result);
@@ -745,13 +805,8 @@ impl Acp {
         Ok(())
     }
 
-    /// Cancela el turno y da por canceladas las peticiones de permiso
-    /// pendientes, como pide el protocolo.
-    pub fn interrupt(&self, id: i64) -> CmdResult<()> {
-        let slot = self.slot(id)?;
-        let guard = slot.lock().map_err(err)?;
-        let p = guard.as_ref().filter(|p| p.rpc.alive()).ok_or("la sesión no está en marcha")?;
-        p.cancelled.store(true,std::sync::atomic::Ordering::SeqCst);
+    fn interrupt_guard(&self, id: i64, p: &Proc) -> CmdResult<()> {
+        p.cancelled.store(true, std::sync::atomic::Ordering::SeqCst);
         let waiting: Vec<Value> = {
             let mut pending = self.pending.lock().map_err(err)?;
             let keys: Vec<String> = pending.iter().filter(|(_, (sid, _, _))| *sid == id).map(|(k, _)| k.clone()).collect();
@@ -763,17 +818,48 @@ impl Acp {
         p.rpc.notify_with("session/cancel", json!({ "sessionId": p.session_id }))
     }
 
-    pub fn interrupt_bounded(&self, app: &AppHandle, id: i64) -> CmdResult<()> {
-        let expected = crate::runs::active(&*app.state::<AppState>().db.lock().map_err(err)?,&crate::runs::session_scope(id))?;
-        self.interrupt(id)?;
+    /// Cancela el turno y da por canceladas las peticiones de permiso
+    /// pendientes, como pide el protocolo.
+    pub fn interrupt(&self, id: i64) -> CmdResult<()> {
+        let slot = self.slot(id)?;
+        let guard = slot.lock().map_err(err)?;
+        let p = guard.as_ref().filter(|p| p.rpc.alive()).ok_or("la sesión no está en marcha")?;
+        self.interrupt_guard(id, p)
+    }
+
+    fn spawn_close_fallback(app: &AppHandle, id: i64, expected: Option<i64>) {
         let handle = app.clone();
         std::thread::spawn(move || {
             let state = handle.state::<AppState>();
-            let _ = state.tracker.wait_idle(id,Duration::from_secs(5));
+            let _ = state.tracker.wait_idle(id, Duration::from_secs(5));
             let Ok(_admission) = state.chat_gate.lock() else { return; };
-            let active = state.db.lock().ok().and_then(|conn| crate::runs::active(&conn,&crate::runs::session_scope(id)).ok().flatten());
+            let active = state.db.lock().ok().and_then(|conn| crate::runs::active(&conn, &crate::runs::session_scope(id)).ok().flatten());
             if expected.is_some() && active == expected { let _ = state.acp.close(id); }
         });
+    }
+
+    pub fn interrupt_bounded(&self, app: &AppHandle, id: i64) -> CmdResult<()> {
+        let expected = crate::runs::active(&*app.state::<AppState>().db.lock().map_err(err)?, &crate::runs::session_scope(id))?;
+        self.interrupt(id)?;
+        Self::spawn_close_fallback(app, id, expected);
+        Ok(())
+    }
+
+    /// Solo cancela el prompt del intento observado. No espera un arranque que aún retiene el slot.
+    pub fn interrupt_for_halt(&self, app: &AppHandle, id: i64, run: i64, deadline: std::time::Instant, first: bool) -> CmdResult<()> {
+        let state = app.state::<AppState>();
+        let slot = self.slot(id)?;
+        let guard = slot.try_lock().map_err(|_| "la sesión aún no está disponible")?;
+        let p = guard.as_ref().filter(|p| p.rpc.alive() && p.prompting.load(std::sync::atomic::Ordering::SeqCst))
+            .ok_or("no hay ningún prompt en marcha")?;
+        if crate::runs::active(&*state.db.lock().map_err(err)?, &crate::runs::session_scope(id))? != Some(run)
+            || std::time::Instant::now() >= deadline {
+            return Err("el turno ya no admite la interrupción".into());
+        }
+        self.interrupt_guard(id, p)?;
+        if first {
+            Self::spawn_close_fallback(app, id, Some(run));
+        }
         Ok(())
     }
 
@@ -814,7 +900,7 @@ impl Acp {
         if !allowed(&p.config, key, value) {
             return Err("esa opción no está disponible en este agente".into());
         }
-        let applied = set_config(p, &*state.db.lock().map_err(err)?, session.id, key, value);
+        let applied = set_config(p, &state.db, session.id, key, value);
         store_history(state, session.id, &p.history, &p.config)?;
         applied.map(|_| editable(&p.config))
     }
@@ -1112,14 +1198,14 @@ mod tests {
             projection: ProjectionHandle::Unavailable("test") }
     }
 
-    fn stored(conn: &rusqlite::Connection, id: i64) -> Value {
-        Value::Object(db::session_options(conn, id).unwrap())
+    fn stored(conn: &Mutex<rusqlite::Connection>, id: i64) -> Value {
+        Value::Object(db::session_options(&conn.lock().unwrap(), id).unwrap())
     }
 
     #[test]
     fn opencode_persists_the_effective_variant_so_reopening_does_not_revive_an_old_one() {
-        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
-        let s = db::create_session(&conn, "/synthetic", "opencode", "ses_1", &["test"]).unwrap();
+        let conn = Mutex::new(db::open(std::path::Path::new(":memory:")).unwrap());
+        let s = db::create_session(&conn.lock().unwrap(), "/synthetic", "opencode", "ses_1", &["test"]).unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let rpc = opencode_fake(seen.clone(), ("opencode/deepseek-v4.1-flash-free", "default"));
         let mut p = test_proc(rpc, "opencode", opencode_config("opencode/deepseek-v4.1-flash-free", "default"));
@@ -1132,15 +1218,15 @@ mod tests {
         // Vuelta a deepseek (que sí ofrece `max`): al reabrir no reaparece la variante vieja.
         set_config(&mut p, &conn, s.id, "model", "opencode/deepseek-v4.1-flash-free").unwrap();
         let reopened = opencode_fake(Arc::default(), ("opencode/hy4-flash-free", "default"));
-        let config = reapply(&reopened, "ses_1", opencode_config("opencode/hy4-flash-free", "default"), db::session_options(&conn, s.id).unwrap(), "opencode").unwrap();
+        let config = reapply(&reopened, "ses_1", opencode_config("opencode/hy4-flash-free", "default"), db::session_options(&conn.lock().unwrap(), s.id).unwrap(), "opencode").unwrap();
         assert_eq!(current_value(&config, "model"), Some("opencode/deepseek-v4.1-flash-free"));
         assert_eq!(current_value(&config, "effort"), Some("default"));
     }
 
     #[test]
     fn opencode_delegated_variant_is_applied_or_fails_explicitly_before_the_prompt() {
-        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
-        let s = db::create_session(&conn, "/synthetic", "opencode", "ses_1", &["test"]).unwrap();
+        let conn = Mutex::new(db::open(std::path::Path::new(":memory:")).unwrap());
+        let s = db::create_session(&conn.lock().unwrap(), "/synthetic", "opencode", "ses_1", &["test"]).unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let rpc = opencode_fake(seen.clone(), ("opencode/deepseek-v4.1-flash-free", "default"));
         let mut p = test_proc(rpc, "opencode", opencode_config("opencode/deepseek-v4.1-flash-free", "default"));
@@ -1173,14 +1259,14 @@ mod tests {
 
     #[test]
     fn opencode_recover_model_option_replaces_retired_model_without_losing_session() {
-        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
-        let s = db::create_session(&conn, "/synthetic", "opencode", "ses_keep", &["test"]).unwrap();
-        db::set_session_option(&conn, s.id, "model", "opencode/retirado-free").unwrap();
-        db::set_session_option(&conn, s.id, "effort", "max").unwrap();
+        let conn = Mutex::new(db::open(std::path::Path::new(":memory:")).unwrap());
+        let s = db::create_session(&conn.lock().unwrap(), "/synthetic", "opencode", "ses_keep", &["test"]).unwrap();
+        db::set_session_option(&conn.lock().unwrap(), s.id, "model", "opencode/retirado-free").unwrap();
+        db::set_session_option(&conn.lock().unwrap(), s.id, "effort", "max").unwrap();
 
         // Antes de corregir, el arranque estricto (`reapply`) sigue bloqueado.
         let strict_rpc = opencode_fake(Arc::default(), ("opencode/deepseek-v4.1-flash-free", "default"));
-        assert!(reapply(&strict_rpc, "ses_keep", opencode_config("opencode/deepseek-v4.1-flash-free", "default"), db::session_options(&conn, s.id).unwrap(), "opencode").is_err());
+        assert!(reapply(&strict_rpc, "ses_keep", opencode_config("opencode/deepseek-v4.1-flash-free", "default"), db::session_options(&conn.lock().unwrap(), s.id).unwrap(), "opencode").is_err());
 
         // Recuperación explícita con reemplazo válido: aplica y persiste modelo y variante efectivos.
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -1191,20 +1277,20 @@ mod tests {
         assert_eq!(current_value(&opts, "model"), Some("opencode/hy4-flash-free"));
         assert_eq!(current_value(&opts, "effort"), Some("default"));
         assert_eq!(stored(&conn, s.id), json!({ "model": "opencode/hy4-flash-free", "effort": "default" }));
-        assert_eq!(db::session(&conn, s.id).unwrap().unwrap().provider_session, "ses_keep");
+        assert_eq!(db::session(&conn.lock().unwrap(), s.id).unwrap().unwrap().provider_session, "ses_keep");
         // No se envía ningún prompt ni `mode`.
         assert!(seen.lock().unwrap().iter().all(|m| m["method"] == "session/set_config_option" && m["params"]["configId"] == "model"));
         // Tras resolverlo, `reapply` estricto vuelve a pasar para `send`/`attach`.
         let reopened = opencode_fake(Arc::default(), ("opencode/deepseek-v4.1-flash-free", "default"));
-        let config = reapply(&reopened, "ses_keep", opencode_config("opencode/deepseek-v4.1-flash-free", "default"), db::session_options(&conn, s.id).unwrap(), "opencode").unwrap();
+        let config = reapply(&reopened, "ses_keep", opencode_config("opencode/deepseek-v4.1-flash-free", "default"), db::session_options(&conn.lock().unwrap(), s.id).unwrap(), "opencode").unwrap();
         assert_eq!(current_value(&config, "model"), Some("opencode/hy4-flash-free"));
     }
 
     #[test]
     fn opencode_recover_model_option_failed_attempts_preserve_retired_state_and_keep_strict_block() {
-        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
-        let s = db::create_session(&conn, "/synthetic", "opencode", "ses_keep", &["test"]).unwrap();
-        db::set_session_option(&conn, s.id, "model", "opencode/retirado-free").unwrap();
+        let conn = Mutex::new(db::open(std::path::Path::new(":memory:")).unwrap());
+        let s = db::create_session(&conn.lock().unwrap(), "/synthetic", "opencode", "ses_keep", &["test"]).unwrap();
+        db::set_session_option(&conn.lock().unwrap(), s.id, "model", "opencode/retirado-free").unwrap();
 
         // 1. Reemplazo inválido (fuera de catálogo): se rechaza antes de enviar RPC.
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -1238,13 +1324,13 @@ mod tests {
 
         // Tras los tres fallos, `send`/`attach` (vía `reapply`) siguen bloqueados.
         let check_rpc = opencode_fake(Arc::default(), ("opencode/deepseek-v4.1-flash-free", "default"));
-        assert!(reapply(&check_rpc, "ses_keep", opencode_config("opencode/deepseek-v4.1-flash-free", "default"), db::session_options(&conn, s.id).unwrap(), "opencode").is_err());
+        assert!(reapply(&check_rpc, "ses_keep", opencode_config("opencode/deepseek-v4.1-flash-free", "default"), db::session_options(&conn.lock().unwrap(), s.id).unwrap(), "opencode").is_err());
     }
 
     #[test]
     fn antigravity_keeps_storing_the_requested_value() {
-        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
-        let s = db::create_session(&conn, "/synthetic", "agy", "ses_1", &["test"]).unwrap();
+        let conn = Mutex::new(db::open(std::path::Path::new(":memory:")).unwrap());
+        let s = db::create_session(&conn.lock().unwrap(), "/synthetic", "agy", "ses_1", &["test"]).unwrap();
         let rpc = opencode_fake(Arc::default(), ("opencode/deepseek-v4.1-flash-free", "default"));
         let mut p = test_proc(rpc, "agy", opencode_config("opencode/deepseek-v4.1-flash-free", "default"));
         set_config(&mut p, &conn, s.id, "effort", "low").unwrap();
@@ -1321,6 +1407,95 @@ mod tests {
         assert_eq!(acp.pending_for(7), 0);
         assert_eq!(acp.pending_for(8), 1, "otra sesión conserva su permiso");
         assert!(acp.slot(7).unwrap().lock().unwrap().as_ref().unwrap().cancelled.load(std::sync::atomic::Ordering::SeqCst));
+    }
+
+    #[test]
+    fn halt_synchronized_with_acp_dispatch_blocks_late_prompt_and_orders_cancel_after_prompt() {
+        let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+        let pending_prompt = Arc::new(Mutex::new(Option::<Value>::None));
+        let (prompt_tx, prompt_rx) = std::sync::mpsc::channel();
+        let (seen_s, pending_s) = (seen.clone(), pending_prompt.clone());
+        let (reader, writer) = crate::rpc::tests::fake(move |msg, w| {
+            let method = msg["method"].as_str().unwrap_or("").to_string();
+            seen_s.lock().unwrap().push(method.clone());
+            match method.as_str() {
+                "session/prompt" => {
+                    *pending_s.lock().unwrap() = Some(msg["id"].clone());
+                    let _ = prompt_tx.send(());
+                }
+                "session/cancel" => {
+                    // Un agente ACP real solo cancela un prompt ya recibido; si cancel llega antes, se ignora.
+                    if let Some(id) = pending_s.lock().unwrap().take() {
+                        crate::rpc::tests::write(w, json!({
+                            "jsonrpc": "2.0",
+                            "id": id,
+                            "result": { "stopReason": "cancelled" },
+                        }));
+                    }
+                }
+                _ => {}
+            }
+        });
+        struct PausedWrite {
+            pipe: std::io::PipeWriter,
+            barrier: Option<(std::sync::mpsc::Sender<()>, std::sync::mpsc::Receiver<()>)>,
+        }
+        impl std::io::Write for PausedWrite {
+            fn write(&mut self, data: &[u8]) -> std::io::Result<usize> {
+                if let Some((entered, release)) = self.barrier.take() {
+                    entered.send(()).unwrap();
+                    release.recv_timeout(Duration::from_secs(5)).unwrap();
+                }
+                self.pipe.write(data)
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                self.pipe.flush()
+            }
+        }
+
+        let (entered_tx, entered_rx) = std::sync::mpsc::channel();
+        let (release_tx, release_rx) = std::sync::mpsc::channel();
+        let writer = PausedWrite { pipe: writer, barrier: Some((entered_tx, release_rx)) };
+        let rpc = Rpc::start_with(reader, writer, |_, _| {}, true);
+        let acp = Acp::default();
+        let proc = test_proc(rpc, "opencode", json!([]));
+        acp.procs.lock().unwrap().insert(7, Arc::new(Mutex::new(Some(proc))));
+        let slot = acp.slot(7).unwrap();
+        let db = Mutex::new(db::open(std::path::Path::new(":memory:")).unwrap());
+        let gate = crate::automation::DispatchGate::default();
+        let limit = || std::time::Instant::now() + Duration::from_secs(5);
+
+        let generation = gate.generation();
+        gate.set_halted(&db, true, limit()).unwrap();
+        let blocked = dispatch_prompt(&slot, &db, &gate, generation, "no debe salir")
+            .err()
+            .expect("Detener debe impedir el envío al proveedor");
+        assert!(blocked.starts_with("work_halted:"), "{blocked}");
+        assert!(seen.lock().unwrap().is_empty());
+        assert!(slot.lock().unwrap().as_ref().unwrap().history.lock().unwrap().is_empty());
+
+        gate.set_halted(&db, false, limit()).unwrap();
+        assert!(dispatch_prompt(&slot, &db, &gate, generation, "reserva anterior").is_err());
+
+        let res = std::thread::scope(|s| {
+            let dispatch = s.spawn(|| dispatch_prompt(&slot, &db, &gate, gate.generation(), "turno en carrera").unwrap());
+            entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            let short = std::time::Instant::now() + Duration::from_millis(30);
+            assert!(gate.set_halted(&db, true, short).unwrap_err().contains("envío bloqueado"));
+
+            let halt = s.spawn(|| {
+                gate.set_halted(&db, true, limit()).unwrap();
+                acp.interrupt(7).unwrap();
+            });
+            release_tx.send(()).unwrap();
+            halt.join().unwrap();
+            dispatch.join().unwrap().pending.wait(Duration::from_secs(5)).unwrap()
+        });
+        prompt_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(res["stopReason"], json!("cancelled"));
+        assert_eq!(*seen.lock().unwrap(), ["session/prompt", "session/cancel"]);
+
     }
 
     /// Contra OpenCode real: un turno trivial de solo lectura con

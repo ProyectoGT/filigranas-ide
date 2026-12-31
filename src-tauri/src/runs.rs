@@ -1135,11 +1135,25 @@ fn run_session(scope: &str, session: Option<i64>) -> Option<i64> {
     session.or_else(||scope.strip_prefix("session:").and_then(|s|s.parse().ok()))
 }
 
-fn interrupt_live(app: &AppHandle, provider: &str, scope: &str, session: Option<i64>) -> CmdResult<()> {
-    if provider=="codex" {return crate::codex::interrupt(app,scope);}
-    let state=app.state::<AppState>();
-    let id=run_session(scope,session).ok_or("falta identidad de sesión")?;
-    if provider=="claude" {state.claude.interrupt(id)} else {state.acp.interrupt_bounded(app,id)}
+const STOP_POLL_INTERVAL: std::time::Duration = std::time::Duration::from_millis(200);
+const STOP_RETRY_INTERVAL: std::time::Duration = std::time::Duration::from_secs(1);
+
+fn interrupt_live(
+    app: &AppHandle,
+    (run, provider, scope, session, _): &LiveRun,
+    deadline: std::time::Instant,
+    first: bool,
+) -> CmdResult<()> {
+    if provider == "codex" {
+        return crate::codex::interrupt_run(app, scope, *run, deadline);
+    }
+    let state = app.state::<AppState>();
+    let id = run_session(scope, *session).ok_or("falta identidad de sesión")?;
+    if provider == "claude" {
+        state.claude.interrupt_run(id, *run, deadline)
+    } else {
+        state.acp.interrupt_for_halt(app, id, *run, deadline, first)
+    }
 }
 
 /// Turno interrumpido por Detener. `error` queda si el proveedor no confirmó la parada.
@@ -1162,34 +1176,104 @@ fn live_runs(conn: &Connection) -> CmdResult<Vec<LiveRun>> {
     rows.collect::<rusqlite::Result<_>>().map_err(err)
 }
 
-/// Interrumpe todos los turnos en marcha y espera su cierre. Un turno que aún arrancaba puede
-/// rechazar la primera orden: se repite hasta el plazo.
-pub fn stop_live(app: &AppHandle) -> CmdResult<Vec<StoppedRun>> {
-    let state=app.state::<AppState>();
-    let deadline=std::time::Instant::now()+std::time::Duration::from_secs(8);
-    let mut seen=std::collections::BTreeMap::<i64,StoppedRun>::new();
+/// Persiste las pausas de las sesiones activas en la misma transacción de Detener.
+pub(crate) fn pause_live(conn: &Connection) -> CmdResult<()> {
+    for (_, _, scope, session, _) in live_runs(conn)? {
+        if let Some(id) = run_session(&scope, session) {
+            crate::db::set_session_paused(conn, id, Some("detener todo")).map_err(err)?;
+        }
+    }
+    Ok(())
+}
+
+struct StopAttempt {
+    report: StoppedRun,
+    next_retry: std::time::Instant,
+    in_flight: bool,
+    sent: bool,
+}
+
+/// El plazo incluye las respuestas y las escrituras bloqueadas al proveedor.
+/// Cada intento en vuelo se liga al ID del turno y no se espera al hilo al vencer el plazo.
+fn stop_live_with(
+    deadline: std::time::Instant,
+    poll_interval: std::time::Duration,
+    retry_interval: std::time::Duration,
+    mut read_live: impl FnMut() -> CmdResult<Vec<LiveRun>>,
+    interrupt: impl Fn(&LiveRun, std::time::Instant, bool) -> CmdResult<()> + Send + Sync + 'static,
+) -> CmdResult<Vec<StoppedRun>> {
+    use std::{collections::BTreeMap, sync::{Arc, mpsc}, time::Instant};
+
+    let interrupt = Arc::new(interrupt);
+    let (tx, rx) = mpsc::channel::<(i64, CmdResult<()>)>();
+    let mut attempts = BTreeMap::<i64, StopAttempt>::new();
+
+    let mut received: Option<(i64, CmdResult<()>)> = None;
     loop {
-        let live=live_runs(&*state.db.lock().map_err(err)?)?;
-        for (run,provider,scope,session,project) in &live {
-            if seen.get(run).is_some_and(|s|s.error.is_none()) {continue;}
-            let error=interrupt_live(app,provider,scope,*session).err();
-            seen.insert(*run,StoppedRun{run:*run,session_id:run_session(scope,*session),project:project.clone(),error});
-        }
-        let expired=std::time::Instant::now()>=deadline;
-        if live.is_empty() || expired {
-            for (run,stopped) in &mut seen {
-                if live.iter().any(|l|l.0==*run) {
-                    stopped.error.get_or_insert_with(||"el proveedor aún no ha confirmado la parada".into());
-                } else {stopped.error=None;}
+        for (run, result) in received.take().into_iter().chain(rx.try_iter()) {
+            if let Some(attempt) = attempts.get_mut(&run) {
+                attempt.in_flight = false;
+                attempt.sent |= result.is_ok();
+                attempt.report.error = result.err();
+                attempt.next_retry = Instant::now() + if attempt.sent { retry_interval } else { poll_interval };
             }
-            break;
         }
-        std::thread::sleep(std::time::Duration::from_millis(200));
+
+        let live = read_live()?;
+        let now = Instant::now();
+        for row in &live {
+            let (run, _, scope, session, project) = row;
+            let attempt = attempts.entry(*run).or_insert_with(|| StopAttempt {
+                report: StoppedRun { run: *run, session_id: run_session(scope, *session), project: project.clone(), error: None },
+                next_retry: now,
+                in_flight: false,
+                sent: false,
+            });
+            if now >= deadline || attempt.in_flight || now < attempt.next_retry {
+                continue;
+            }
+
+            let (tx, interrupt, row, first) = (tx.clone(), Arc::clone(&interrupt), row.clone(), !attempt.sent);
+            attempt.in_flight = true;
+            std::thread::spawn(move || {
+                if Instant::now() < deadline {
+                    let result = interrupt(&row, deadline, first);
+                    let _ = tx.send((row.0, result));
+                }
+            });
+        }
+
+        if live.is_empty() || Instant::now() >= deadline {
+            return Ok(attempts.into_values().map(|mut attempt| {
+                if live.iter().any(|r| r.0 == attempt.report.run) {
+                    attempt.report.error.get_or_insert_with(|| "el proveedor aún no ha confirmado la parada".into());
+                } else {
+                    attempt.report.error = None;
+                }
+                attempt.report
+            }).collect());
+        }
+        let left = deadline.saturating_duration_since(Instant::now());
+        received = rx.recv_timeout(poll_interval.min(left)).ok();
     }
-    for stopped in seen.values() {
-        if let Some(id)=stopped.session_id {crate::handoff::pause(app,id,"detener todo");}
+}
+
+pub fn stop_live(app: &AppHandle, deadline: std::time::Instant) -> CmdResult<Vec<StoppedRun>> {
+    let state = app.state::<AppState>();
+    let handle = app.clone();
+    let stopped = stop_live_with(
+        deadline,
+        STOP_POLL_INTERVAL,
+        STOP_RETRY_INTERVAL,
+        || state.db_read.read_cmd(live_runs),
+        move |row, deadline, first| interrupt_live(&handle, row, deadline, first),
+    )?;
+    for run in &stopped {
+        if let Some(id) = run.session_id {
+            crate::handoff::notify_paused(app, id, "detener todo");
+        }
     }
-    Ok(seen.into_values().collect())
+    Ok(stopped)
 }
 
 /// Elemento pendiente en la cola persistente (`queued` o `paused`) antes de despacho (Q-02).
@@ -1479,6 +1563,87 @@ mod queue_control_tests {
         assert_eq!(claim_queued(&conn).unwrap().map(|c| c.0), Some(queued), "al reanudar sale lo que esperaba");
         conn.execute("UPDATE task_runs SET outcome='running' WHERE id=?1", [starting]).unwrap();
         assert_eq!(live_runs(&conn).unwrap().iter().map(|r| r.0).collect::<Vec<_>>(), [starting]);
+        crate::automation::set_halted(&mut conn, true).unwrap();
+        assert_eq!(crate::db::session(&conn, s2).unwrap().unwrap().paused.as_deref(), Some("detener todo"));
+        assert_eq!(crate::db::session(&conn, s1).unwrap().unwrap().paused, None);
+    }
+
+    #[test]
+    fn stop_live_retries_after_ok_interrupt_until_run_closes() {
+        use std::{sync::{Arc, Mutex}, time::{Duration, Instant}};
+
+        let conn = Arc::new(Mutex::new(crate::db::open(std::path::Path::new(":memory:")).unwrap()));
+        let (session, run) = {
+            let db = conn.lock().unwrap();
+            let session = crate::db::create_session(&db, "/proj-a", "opencode", "A", &["A"]).unwrap().id;
+            let run = prepare(&db, "/proj-a", &session_scope(session), "opencode", Some(session), None, "hola", false).unwrap();
+            db.execute("UPDATE task_runs SET outcome='running' WHERE id=?1", [run]).unwrap();
+            (session, run)
+        };
+        let flags = Arc::new(Mutex::new(Vec::new()));
+        let (worker_db, worker_flags) = (conn.clone(), flags.clone());
+        let stopped = stop_live_with(
+            Instant::now() + Duration::from_secs(2),
+            Duration::from_millis(15),
+            Duration::from_millis(50),
+            || live_runs(&conn.lock().unwrap()),
+            move |live, _deadline, first| {
+                worker_flags.lock().unwrap().push(first);
+                if !first {
+                    finish(&worker_db.lock().unwrap(), live.0, "cancelled").unwrap();
+                }
+                Ok(())
+            },
+        )
+        .unwrap();
+        assert_eq!(*flags.lock().unwrap(), [true, false]);
+        assert_eq!(stopped, [StoppedRun { run, session_id: Some(session), project: "/proj-a".into(), error: None }]);
+    }
+
+    #[test]
+    fn stop_live_bounds_total_budget_even_with_stalled_codex_rpc() {
+        use std::{sync::{mpsc, Arc, Mutex}, time::{Duration, Instant}};
+
+        let (seen_tx, seen_rx) = mpsc::channel();
+        let (reader, writer) = crate::rpc::tests::fake(move |msg, _w| {
+            assert_eq!(msg["method"], "turn/interrupt");
+            let _ = seen_tx.send(msg["params"]["threadId"].as_str().unwrap().to_string());
+        });
+        let rpc = crate::rpc::Rpc::start(reader, writer, |_, _| {});
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let r1 = prepare(&conn, "/proj-a", "thread-1", "codex", None, None, "uno", false).unwrap();
+        let r2 = prepare(&conn, "/proj-a", "thread-2", "codex", None, None, "dos", false).unwrap();
+        conn.execute("UPDATE task_runs SET outcome='running' WHERE id IN (?1, ?2)", params![r1, r2]).unwrap();
+
+        // Simula un proveedor que retiene la escritura incluso después de vencer el plazo.
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let started = Instant::now();
+        let stopped = stop_live_with(
+            started + Duration::from_millis(250),
+            Duration::from_millis(20),
+            Duration::from_millis(120),
+            || live_runs(&conn),
+            move |live, deadline, _first| {
+                let pending = rpc.send_request(
+                    "turn/interrupt",
+                    serde_json::json!({ "threadId": live.2, "turnId": "turn-1" }),
+                )?;
+                if live.0 == r1 {
+                    let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
+                }
+                pending.wait(deadline.saturating_duration_since(Instant::now())).map(|_| ())
+            },
+        )
+        .unwrap();
+        let elapsed = started.elapsed();
+        assert!(elapsed < Duration::from_secs(2), "el plazo total tardó {elapsed:?}");
+        assert_eq!(stopped.iter().map(|s| s.run).collect::<Vec<_>>(), [r1, r2]);
+        assert!(stopped.iter().all(|s| s.error.is_some()), "sin confirmación: {stopped:?}");
+        let mut received: Vec<String> = (0..2).map(|_| seen_rx.recv_timeout(Duration::from_secs(1)).unwrap()).collect();
+        received.sort_unstable();
+        assert_eq!(received, ["thread-1", "thread-2"]);
+        release_tx.send(()).unwrap();
     }
 
     /// B-06: un pendiente pausado no ocupa cupo ni deja de estar pendiente al reiniciar o

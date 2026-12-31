@@ -55,7 +55,7 @@ export interface ControlState {
   killSwitchReport: KillSwitchReport | null;
   killSwitchBusy: boolean;
   resumeConfirmOpen: boolean;
-  resumeConfirmAck: boolean;
+  resumeConfirmAck: 'halt' | 'automations' | null;
   approvalReview: ApprovalReviewSession | null;
   approvalCodeInput: string;
   approvalBusy: boolean;
@@ -87,7 +87,7 @@ const initialState: ControlState = {
   killSwitchReport: null,
   killSwitchBusy: false,
   resumeConfirmOpen: false,
-  resumeConfirmAck: false,
+  resumeConfirmAck: null,
   approvalReview: null,
   approvalCodeInput: '',
   approvalBusy: false,
@@ -113,8 +113,12 @@ let projectEpoch = 0;
 let backendListsActions = false;
 
 function noteStatus(status: GlobalAutomationStatus): void {
+  const halted = status.halted === true;
+  if (halted !== (controlState.automationStatus?.halted === true)) {
+    setControlState('resumeConfirmAck', null);
+  }
   setControlState('automationStatus', status);
-  appActions.noteHalted(status.halted === true);
+  appActions.noteHalted(halted);
 }
 
 /** Captura proyecto y época antes de un `await`; la función devuelta dice si la respuesta sigue siendo del proyecto vigente. */
@@ -285,6 +289,8 @@ async function loadJourneyForEncargo(project: string, encargoId: number): Promis
   }
 }
 
+const resumeScope = () => controlState.automationStatus?.halted ? 'halt' : 'automations';
+
 export const controlActions = {
   open(tab?: ControlTabId, project?: string | null) {
     if (project !== undefined) switchProject(project);
@@ -302,7 +308,7 @@ export const controlActions = {
     setControlState({
       open: false,
       resumeConfirmOpen: false,
-      resumeConfirmAck: false,
+      resumeConfirmAck: null,
       approvalReview: null,
       approvalCodeInput: '',
       approvalError: null,
@@ -467,7 +473,7 @@ export const controlActions = {
       activeTab: 'killswitch',
       killSwitchBusy: true,
       resumeConfirmOpen: false,
-      resumeConfirmAck: false,
+      resumeConfirmAck: null,
       error: null,
     });
 
@@ -516,42 +522,55 @@ export const controlActions = {
   },
 
   openResumeConfirm() {
-    setControlState({ resumeConfirmOpen: true, resumeConfirmAck: false });
+    setControlState({ resumeConfirmOpen: true, resumeConfirmAck: null });
   },
 
   cancelResumeConfirm() {
-    setControlState({ resumeConfirmOpen: false, resumeConfirmAck: false });
+    setControlState({ resumeConfirmOpen: false, resumeConfirmAck: null });
   },
 
   setResumeConfirmAck(ack: boolean) {
-    setControlState('resumeConfirmAck', ack);
+    setControlState('resumeConfirmAck', ack ? resumeScope() : null);
+  },
+
+  resumeAcknowledged(): boolean {
+    return controlState.resumeConfirmAck === resumeScope();
   },
 
   /**
    * Reanudar requiere confirmación explícita del usuario.
    */
   async confirmResume(): Promise<void> {
-    if (!controlState.resumeConfirmOpen || !controlState.resumeConfirmAck || controlState.killSwitchBusy) return;
+    if (!controlState.resumeConfirmOpen || !controlActions.resumeAcknowledged() || controlState.killSwitchBusy) return;
     setControlState({ killSwitchBusy: true, error: null });
-    // Con Detener activo se reanuda todo: el núcleo no deja reanudar solo las automatizaciones.
     if (controlState.automationStatus?.halted) {
+      // Con Detener activo, `work_halt(false)` decide el estado real de las automatizaciones:
+      // respeta si siguen en pausa por una pausa previa o por efectos inciertos pendientes.
       const halt = await appActions.setHalt(false);
       if (!halt.ok) {
         setControlState({ killSwitchBusy: false, error: normalizeAppError(halt.error) });
         return;
       }
-    }
-    const res = await safeIpc(() => automation.setGlobalPaused(false));
-    if (!res.ok) {
-      setControlState({
-        killSwitchBusy: false,
-        error: res.error,
-      });
-      return;
+      if (controlState.automationStatus) {
+        noteStatus({
+          ...controlState.automationStatus,
+          halted: halt.data.halted,
+          globalPaused: halt.data.automationsPaused,
+        });
+      }
+    } else {
+      const res = await safeIpc(() => automation.setGlobalPaused(false));
+      if (!res.ok) {
+        setControlState({
+          killSwitchBusy: false,
+          error: res.error,
+        });
+        return;
+      }
     }
     setControlState({
       resumeConfirmOpen: false,
-      resumeConfirmAck: false,
+      resumeConfirmAck: null,
       killSwitchBusy: false,
       killSwitchReport: null,
     });

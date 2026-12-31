@@ -88,6 +88,7 @@ export const ControlSurface: Component = () => {
   });
 
   const isPaused = () => controlState.automationStatus?.globalPaused === true;
+  const isHalted = () => controlState.automationStatus?.halted === true;
   const pendingApprovals = () =>
     controlState.actions.filter((a) => a.status === 'reserved' && a.needsApproval);
   const uncertainActions = () =>
@@ -220,9 +221,11 @@ export const ControlSurface: Component = () => {
                 </Switch>
               </span>
               <span class="ctrl-killband-desc">
-                {isPaused()
-                  ? 'Bloquea toda nueva reserva o ejecución externa hasta confirmación explícita.'
-                  : 'Parada inmediata con una acción. Reanudar exige confirmación.'}
+                {isHalted()
+                  ? 'Bloquea nuevos envíos, la cola y las automatizaciones hasta confirmación explícita.'
+                  : isPaused()
+                    ? 'Bloquea toda nueva reserva o ejecución externa hasta confirmación explícita.'
+                    : 'Parada inmediata con una acción. Reanudar exige confirmación.'}
               </span>
             </div>
 
@@ -260,18 +263,20 @@ export const ControlSurface: Component = () => {
               <label class="ctrl-check-label">
                 <input
                   type="checkbox"
-                  checked={controlState.resumeConfirmAck}
+                  checked={controlActions.resumeAcknowledged()}
                   onChange={(e) => controlActions.setResumeConfirmAck(e.currentTarget.checked)}
                 />
                 <span>
-                  Confirmo que he revisado integraciones detenidas y efectos inciertos antes de reanudar las automatizaciones.
+                  {isHalted()
+                    ? 'Confirmo que he revisado integraciones detenidas y efectos inciertos antes de reanudar los envíos, la cola y las automatizaciones (si ya estaban en pausa o hay efectos inciertos, las automatizaciones seguirán pausadas).'
+                    : 'Confirmo que he revisado integraciones detenidas y efectos inciertos antes de reanudar las automatizaciones.'}
                 </span>
               </label>
               <div class="ctrl-inline-actions">
                 <button
                   type="button"
                   class="ctrl-btn primary"
-                  disabled={!controlState.resumeConfirmAck || controlState.killSwitchBusy}
+                  disabled={!controlActions.resumeAcknowledged() || controlState.killSwitchBusy}
                   data-testid="control-resume-confirm-btn"
                   onClick={() => void controlActions.confirmResume()}
                 >

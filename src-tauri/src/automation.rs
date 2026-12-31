@@ -1,4 +1,8 @@
 //! Control global de automatizaciones, presupuestos atómicos y kill-switch (AU-04..05).
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, RwLock, RwLockReadGuard, TryLockError, TryLockResult};
+use std::time::{Duration, Instant};
+
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -206,6 +210,63 @@ pub fn ensure_not_halted(conn: &Connection) -> CmdResult<()> {
     Ok(())
 }
 
+const HALT_BUDGET: Duration = Duration::from_secs(8);
+
+/// Ordena el envío al proveedor y la activación de Detener. La generación invalida
+/// las reservas anteriores incluso si se reanuda antes de que llegue su despacho.
+#[derive(Default)]
+pub(crate) struct DispatchGate {
+    wire: RwLock<()>,
+    generation: AtomicU64,
+    transition: Mutex<()>,
+}
+
+impl DispatchGate {
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+
+    pub fn enter(&self, db: &Mutex<Connection>, generation: u64) -> CmdResult<RwLockReadGuard<'_, ()>> {
+        let wire = self.wire.read().map_err(err)?;
+        self.ensure_generation(&*db.lock().map_err(err)?, generation)?;
+        Ok(wire)
+    }
+
+    pub fn ensure_generation(&self, conn: &Connection, generation: u64) -> CmdResult<()> {
+        ensure_not_halted(conn)?;
+        if self.generation() != generation {
+            return Err("work_halted: Detener canceló este envío; vuelve a enviarlo si procede".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_halted(&self, db: &Mutex<Connection>, halted: bool, deadline: Instant) -> CmdResult<bool> {
+        let _wire = lock_until(deadline, || self.wire.try_write(), "hay un envío bloqueado")?;
+        let mut conn = lock_until(deadline, || db.try_lock(), "la base de datos está ocupada")?;
+        let paused = set_halted(&mut conn, halted)?;
+        if halted {
+            self.generation.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(paused)
+    }
+}
+
+fn lock_until<T>(deadline: Instant, try_lock: impl Fn() -> TryLockResult<T>, detail: &str) -> CmdResult<T> {
+    loop {
+        match try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::Poisoned(e)) => return Err(err(e)),
+            Err(TryLockError::WouldBlock) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(format!("no se pudo cambiar Detener en el plazo: {detail}"));
+                }
+                std::thread::sleep(left.min(Duration::from_millis(5)));
+            }
+        }
+    }
+}
+
 /// Persiste Detener y la pausa de automatizaciones en una transacción. Devuelve si las
 /// automatizaciones quedan en pausa: al reanudar siguen así si ya lo estaban o si hay
 /// efectos externos inciertos, que exigen revisarse en Control.
@@ -218,6 +279,7 @@ pub fn set_halted(conn: &mut Connection, halted: bool) -> CmdResult<bool> {
             db::set_setting(&tx, HALT_PREVIOUS_PAUSE_KEY, if paused { "1" } else { "0" }).map_err(err)?;
         }
         paused = true;
+        crate::runs::pause_live(&tx)?;
     } else if was {
         let previous = db::get_setting(&tx, HALT_PREVIOUS_PAUSE_KEY).map_err(err)?.as_deref() == Some("1");
         let uncertain: bool = tx
@@ -645,17 +707,24 @@ pub struct HaltReport {
     pub results: Vec<crate::integrations::operations::StopResult>,
 }
 
-/// Detener y reanudar todo. Primero cierra la puerta a turnos nuevos y después interrumpe
-/// los que están en marcha en cualquier proyecto; lo que no confirme la parada va en el informe.
+/// Persiste el bloqueo de envíos antes de parar sesiones e integraciones en paralelo.
 #[tauri::command]
 pub async fn work_halt(app: AppHandle, halted: bool) -> CmdResult<HaltReport> {
     tauri::async_runtime::spawn_blocking(move || {
-        let automations_paused = set_halted(&mut *app.state::<AppState>().db.lock().map_err(err)?, halted)?;
+        let state = app.state::<AppState>();
+        let gate = &state.dispatch_gate;
+        let _transition = gate.transition.try_lock().map_err(|_| "Detener o Reanudar ya está en curso")?;
+        let deadline = Instant::now() + HALT_BUDGET;
+        let automations_paused = gate.set_halted(&state.db, halted, deadline)?;
         let (runs, results) = if halted {
-            (
-                crate::runs::stop_live(&app)?,
-                crate::integrations::operations::stop_all(&app, None, "detener todo"),
-            )
+            std::thread::scope(|s| {
+                let integrations = s.spawn(|| {
+                    crate::integrations::operations::stop_all_until(&app, None, "detener todo", deadline)
+                });
+                let runs = crate::runs::stop_live(&app, deadline)?;
+                let results = integrations.join().map_err(|_| "fallo interno al detener integraciones".to_string())?;
+                Ok::<_, String>((runs, results))
+            })?
         } else {
             crate::runs::wake_queue(&app);
             (Vec::new(), Vec::new())

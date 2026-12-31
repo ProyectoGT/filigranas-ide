@@ -352,7 +352,7 @@ fn kill_switch_stops_every_capability_even_if_one_fails_panics_or_hangs() {
     };
     let fakes: Vec<&'static Fake> = ["sandbox", "remote", "browser_qa", "github", "coolify", "cloudflare"].into_iter().map(fake).collect();
     let started = Instant::now();
-    let results = stop(fakes.iter().map(|f| *f as &'static dyn ExternalCapability).collect(), Duration::from_millis(700), |cap| {
+    let results = stop_until(fakes.iter().map(|f| *f as &'static dyn ExternalCapability).collect(), started + Duration::from_millis(700), |cap| {
         let db = Mutex::new(Connection::open_in_memory().unwrap());
         cap.revoke_and_stop(&Context::new(&db, None), "kill-switch")
     });

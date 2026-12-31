@@ -66,6 +66,7 @@ const ipc = {
   pauseCalls: [] as boolean[],
   killCalls: 0,
   halted: false,
+  keepPausedOnResume: false,
   haltCalls: [] as boolean[],
   approveError: null as string | null,
   statusError: null as string | null,
@@ -125,9 +126,9 @@ let cbId = 0;
       case 'work_halt':
         ipc.haltCalls.push(args.halted);
         ipc.halted = args.halted;
-        ipc.paused = args.halted;
+        ipc.paused = args.halted ? true : ipc.keepPausedOnResume;
         return {
-          halted: args.halted, automationsPaused: args.halted,
+          halted: args.halted, automationsPaused: ipc.paused,
           runs: args.halted ? [{ run: 9, sessionId: 4, project: '/repo/alfa', error: 'el proveedor aún no ha confirmado la parada' }] : [],
           results: args.halted ? [{ id: 'coolify', report: null, error: 'timeout' }] : [],
         };
@@ -295,19 +296,47 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
     assertOk(document.body.textContent!.includes('Falló parada'), 'coolify marcado como fallo');
     assertOk(testid('control-killband-dot')?.classList.contains('bad'), 'punto en rojo con pausa');
 
-    // Reanudar exige resumeConfirmAck.
+    // Reanudar exige resumeConfirmAck, explica claramente envíos + cola + automatizaciones
+    // y respeta cuando el núcleo conserva la pausa global (pausa previa o efectos inciertos).
+    ipc.keepPausedOnResume = true;
     (testid('control-resume-open-btn') as HTMLButtonElement).click();
     await waitUntil(() => !!testid('control-resume-confirm-btn'), 'caja de confirmación');
+    const confirmTextHalt = $('.ctrl-confirm-box')?.textContent ?? '';
+    assertOk(
+      confirmTextHalt.includes('envíos') && confirmTextHalt.includes('cola') && confirmTextHalt.includes('automatizaciones'),
+      'la confirmación con Detener activo indica envíos, cola y automatizaciones: ' + confirmTextHalt,
+    );
     assertOk((testid('control-resume-confirm-btn') as HTMLButtonElement).disabled, 'confirmar deshabilitado sin ack');
     await controlActions.confirmResume();
-    assertOk(ipc.pauseCalls.length === 0, 'sin ack no se reanuda');
+    assertOk(ipc.haltCalls.length === 1 && ipc.pauseCalls.length === 0, 'sin ack no se reanuda');
     setCheckbox($('.ctrl-confirm-box input[type="checkbox"]') as HTMLInputElement, true);
-    await waitUntil(() => controlState.resumeConfirmAck, 'ack marcado');
+    await waitUntil(() => controlActions.resumeAcknowledged(), 'ack marcado');
     (testid('control-resume-confirm-btn') as HTMLButtonElement).click();
-    await waitUntil(() => ipc.pauseCalls.length === 1 && controlState.automationStatus?.globalPaused === false, 'reanudado tras ack');
+    await waitUntil(() => ipc.haltCalls.length === 2 && !controlState.killSwitchBusy && controlState.automationStatus?.halted === false, 'reanudado Detener tras ack');
+    assertOk(ipc.haltCalls[1] === false, 'reanudar en Control llama a work_halt(false)');
+    assertOk(ipc.pauseCalls.length === 0, 'no pisa la pausa global que work_halt(false) decidió conservar');
+    assertOk(controlState.automationStatus?.globalPaused === true, 'respeta automationsPaused=true devuelto por el núcleo');
+    assertOk(controlState.resumeConfirmAck === null, 'ack se consume');
+
+    // Con solo la pausa global activa, la segunda confirmación levanta las automatizaciones.
+    ipc.keepPausedOnResume = false;
+    (testid('control-resume-open-btn') as HTMLButtonElement).click();
+    await waitUntil(() => !!testid('control-resume-confirm-btn'), 'caja de confirmación solo automatizaciones');
+    const confirmTextPaused = $('.ctrl-confirm-box')?.textContent ?? '';
+    assertOk(confirmTextPaused.includes('automatizaciones') && !confirmTextPaused.includes('cola'), 'con solo pausa global menciona solo automatizaciones: ' + confirmTextPaused);
+    setCheckbox($('.ctrl-confirm-box input[type="checkbox"]') as HTMLInputElement, true);
+    ipc.halted = true;
+    await controlActions.refresh();
+    assertOk((testid('control-resume-confirm-btn') as HTMLButtonElement).disabled, 'un cambio en lo que se reanuda invalida el ack previo');
+    await controlActions.confirmResume();
+    assertOk(ipc.haltCalls.length === 2, 'el ack para automatizaciones no levanta Detener');
+    ipc.halted = false;
+    await controlActions.refresh();
+    setCheckbox($('.ctrl-confirm-box input[type="checkbox"]') as HTMLInputElement, true);
+    (testid('control-resume-confirm-btn') as HTMLButtonElement).click();
+    await waitUntil(() => ipc.pauseCalls.length === 1 && controlState.automationStatus?.globalPaused === false, 'automatizaciones reanudadas');
     assertOk(ipc.pauseCalls[0] === false, 'reanuda con paused=false');
-    assertOk(ipc.haltCalls.length === 2 && ipc.haltCalls[1] === false, 'reanudar en Control levanta también Detener');
-    assertOk(controlState.resumeConfirmAck === false, 'ack se consume');
+    assertOk(controlState.resumeConfirmAck === null, 'ack se consume');
 
     ipc.killMode = 'confirmed';
     await controlActions.triggerEmergencyStop();

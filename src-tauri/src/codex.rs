@@ -951,7 +951,7 @@ fn pinned(state: &AppState, project: &str, session: Option<i64>) -> CmdResult<Op
 fn failed_start_outcome(error: &str, provider_alive: bool) -> Option<&'static str> {
     match (error, provider_alive) {
         (_, false) => Some("interrupted"),
-        ("codex no respondió a turn/start", true) => None,
+        ("el proveedor no respondió a turn/start", true) => None,
         _ => Some("failed"),
     }
 }
@@ -982,6 +982,7 @@ pub(crate) fn send_prepared(app: &AppHandle, path: &str, direct: Option<&db::Ses
 ) -> CmdResult<()> {
     let text = &message.text;
     let state = app.state::<AppState>();
+    let generation = state.dispatch_gate.generation();
     let gate = state.chat_gate.lock().map_err(err)?;
     let git_gate = state.publication.try_lock().map_err(|_| "hay una operación Git en curso; espera a que termine")?;
     let session_id = direct.map(|s| s.id);
@@ -1024,6 +1025,7 @@ pub(crate) fn send_prepared(app: &AppHandle, path: &str, direct: Option<&db::Ses
     let automatic = direct.is_none() && task.is_some() && effort.as_deref() == Some("auto");
     let (run, input) = {
         let mut conn = state.db.lock().map_err(err)?;
+        state.dispatch_gate.ensure_generation(&conn, generation)?;
         let tx = conn.transaction().map_err(err)?;
         let task = if manager { task } else if let Some(session) = direct { tasks::linked(&tx, session.id).map_err(err)? } else { task };
         let previous = runs::last_task(&tx, &thread_id).map_err(err)?;
@@ -1091,15 +1093,25 @@ pub(crate) fn send_prepared(app: &AppHandle, path: &str, direct: Option<&db::Ses
     if let Some(model) = model_override {
         params["model"] = json!(model);
     }
-    // El servidor puede haber aceptado el turno aunque no llegue su respuesta.
-    if let Some(s) = direct {
-        state.tracker.started(s.id);
-        if s.parent_session.is_some() {
-            crate::claude::notify_subsession(app, s.id);
+    let pending = {
+        let _wire = match state.dispatch_gate.enter(&state.db, generation) {
+            Ok(wire) => wire,
+            Err(error) => {
+                runs::record(app, |conn| runs::finish(conn, run, "cancelled").map_err(err));
+                return Err(error);
+            }
+        };
+        // El servidor puede haber aceptado el turno aunque no llegue su respuesta.
+        if let Some(s) = direct {
+            state.tracker.started(s.id);
         }
+        message.retain_files();
+        rpc.send_request("turn/start", params)
+    };
+    if let Some(s) = direct.filter(|s| s.parent_session.is_some()) {
+        crate::claude::notify_subsession(app, s.id);
     }
-    message.retain_files();
-    rpc.request("turn/start", params, LONG).map(|_| ()).map_err(|error| {
+    pending.and_then(|req| req.wait(LONG)).map(|_| ()).map_err(|error| {
         match failed_start_outcome(&error, rpc.alive()) {
             Some(outcome) => {
                 if let Some(s) = direct {
@@ -1148,10 +1160,28 @@ pub async fn coordinator_send(app: AppHandle, project: String, text: String, eff
     .map_err(err)?
 }
 
-pub fn interrupt(app: &AppHandle, thread: &str) -> CmdResult<()> {
+pub fn interrupt_run(app: &AppHandle, thread: &str, run: i64, deadline: std::time::Instant) -> CmdResult<()> {
+    interrupt_turn(app, thread, Some(run), deadline)
+}
+
+fn interrupt_turn(app: &AppHandle, thread: &str, run: Option<i64>, deadline: std::time::Instant) -> CmdResult<()> {
     let state = app.state::<AppState>();
+    let rpc = state.codex.current().ok_or("el proceso de Codex no está en marcha")?;
     let turn = state.codex.shared.lock().map_err(err)?.turns.get(thread).cloned().ok_or("no hay ningún turno en marcha")?;
-    state.codex.rpc(app)?.request("turn/interrupt", json!({ "threadId": thread, "turnId": turn }), SHORT).map(|_| ())
+    if let Some(run) = run {
+        if runs::active(&*state.db.lock().map_err(err)?, thread)? != Some(run) {
+            return Err("el turno ya no está en marcha".into());
+        }
+    }
+    if std::time::Instant::now() >= deadline {
+        return Err("se agotó el plazo para interrumpir Codex".into());
+    }
+    let pending = rpc.send_request("turn/interrupt", json!({ "threadId": thread, "turnId": turn }))?;
+    pending.wait(deadline.saturating_duration_since(std::time::Instant::now())).map(|_| ())
+}
+
+pub fn interrupt(app: &AppHandle, thread: &str) -> CmdResult<()> {
+    interrupt_turn(app, thread, None, std::time::Instant::now() + SHORT)
 }
 
 #[tauri::command]
@@ -1183,19 +1213,19 @@ pub struct PinModelResult {
     pub applied: &'static str,
 }
 
-fn steer_rpc(rpc: &Rpc, thread: &str, expected_turn: &str, text: &str) -> CmdResult<SteerReceipt> {
+fn send_steer(rpc: &Arc<Rpc>, thread: &str, turn: &str, text: &str) -> CmdResult<crate::rpc::PendingRequest> {
     if text.trim().is_empty() {
         return Err("mensaje de dirección vacío".into());
     }
-    let res = rpc.request(
-        "turn/steer",
-        json!({
-            "threadId": thread,
-            "expectedTurnId": expected_turn,
-            "input": [{ "type": "text", "text": text, "text_elements": [] }],
-        }),
-        SHORT,
-    )?;
+    rpc.send_request("turn/steer", json!({
+        "threadId": thread,
+        "expectedTurnId": turn,
+        "input": [{ "type": "text", "text": text, "text_elements": [] }],
+    }))
+}
+
+fn steer_receipt(pending: crate::rpc::PendingRequest, expected_turn: &str) -> CmdResult<SteerReceipt> {
+    let res = pending.wait(SHORT)?;
     let turn_id = res["turnId"]
         .as_str()
         .filter(|s| !s.is_empty())
@@ -1206,18 +1236,17 @@ fn steer_rpc(rpc: &Rpc, thread: &str, expected_turn: &str, text: &str) -> CmdRes
 
 pub fn steer(app: &AppHandle, thread: &str, text: &str) -> CmdResult<SteerReceipt> {
     let state = app.state::<AppState>();
+    let generation = state.dispatch_gate.generation();
     crate::automation::ensure_not_halted(&*state.db.lock().map_err(err)?)?;
-    let turn = state
-        .codex
-        .shared
-        .lock()
-        .map_err(err)?
-        .turns
-        .get(thread)
-        .cloned()
-        .ok_or("no hay ningún turno en marcha para dirigir")?;
     let rpc = state.codex.rpc(app)?;
-    steer_rpc(&rpc, thread, &turn, text)
+    let (turn, pending) = {
+        let _wire = state.dispatch_gate.enter(&state.db, generation)?;
+        let turn = state.codex.shared.lock().map_err(err)?.turns.get(thread).cloned()
+            .ok_or("no hay ningún turno en marcha para dirigir")?;
+        let pending = send_steer(&rpc, thread, &turn, text)?;
+        (turn, pending)
+    };
+    steer_receipt(pending, &turn)
 }
 
 /// Dirige un turno activo de Codex mediante `turn/steer` (Q-01).
@@ -1448,7 +1477,7 @@ mod tests {
         let run = runs::begin(&tx, "/repo", "thread", "codex", None, None).unwrap();
         tx.commit().unwrap();
 
-        let timeout = "codex no respondió a turn/start";
+        let timeout = "el proveedor no respondió a turn/start";
         assert_eq!(failed_start_outcome(timeout, true), None);
         assert_eq!(failed_start_outcome(timeout, false), Some("interrupted"));
         assert_eq!(failed_start_outcome("modelo no disponible", true), Some("failed"));
@@ -1577,8 +1606,9 @@ mod tests {
             write(w, json!({ "id": msg["id"], "result": { "turnId": "turn-9" } }));
         });
         let rpc = Rpc::start(rx, tx, |_, _| {});
-        assert!(steer_rpc(&rpc, "thread-1", "turn-9", "   ").is_err());
-        let receipt = steer_rpc(&rpc, "thread-1", "turn-9", "prioriza las pruebas").unwrap();
+        assert!(send_steer(&rpc, "thread-1", "turn-9", "   ").is_err());
+        let pending = send_steer(&rpc, "thread-1", "turn-9", "prioriza las pruebas").unwrap();
+        let receipt = steer_receipt(pending, "turn-9").unwrap();
         assert_eq!(receipt, SteerReceipt { turn_id: "turn-9".into(), status: "delivered_to_provider" });
     }
 

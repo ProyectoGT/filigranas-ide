@@ -34,6 +34,10 @@ pub fn pause(app: &AppHandle, id: i64, reason: &str) {
     if let Ok(conn) = state.db.lock() {
         let _ = db::set_session_paused(&conn, id, Some(reason));
     }
+    notify_paused(app, id, reason);
+}
+
+pub(crate) fn notify_paused(app: &AppHandle, id: i64, reason: &str) {
     let _ = app.emit("session", json!({ "id": id, "msg": { "type": "paused", "reason": reason } }));
 }
 
