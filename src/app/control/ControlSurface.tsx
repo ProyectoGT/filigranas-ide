@@ -198,7 +198,7 @@ function Now(p: { approvals: ControlActionItem[]; showApproval: (action: Control
               <b>{thread(id).title}</b><span>{ROLES[thread(id).agent] ?? 'Agente'}</span>
             </button>
             <span class="ctrl-wave"><ThreadWave project={thread(id).projectId} index={index()} running={threadRunning(thread(id))} /></span>
-            <Show when={!allStopped() && source()?.real && !pendingResume().some(run => String(run.sessionId) === id)
+            <Show when={!allStopped() && source()?.real && !controlState.haltDetails.stopped.some(run => String(run.sessionId) === id)
               && (thread(id).paused || threadRunning(thread(id)))}>
               <IconButton icon={thread(id).paused ? 'play' : 'pause'}
                 label={`${thread(id).paused ? 'Reanudar' : 'Pausar'} ${thread(id).title}`}
