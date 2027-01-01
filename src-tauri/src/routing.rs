@@ -34,6 +34,7 @@ impl Request {
     }
 }
 
+#[derive(Clone)]
 pub struct Model {
     pub id: String,
     pub efforts: Vec<String>,
