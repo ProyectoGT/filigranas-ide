@@ -297,7 +297,15 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     await wait(10);
     const destInput = root.querySelector('.qa-cmd input[aria-label="Destino"]') as HTMLInputElement;
     setInputValue(destInput, '#cta-reservar');
+    ipcState.deferCommand = true;
     findButton(root, 'Ejecutar').click();
+    await waitUntil(() => !!ipcState.commandDeferred, 'inspect en curso sin coordenadas');
+    assertOk(!root.querySelector('.qa-glove'), 'el guante sigue oculto antes de observar coordenadas');
+    const inspect = ipcState.commandCalls.at(-1);
+    ipcState.commandDeferred!.resolve({
+      runId: inspect.runId, headSha: qaRef.run()!.headSha, sequence: inspect.sequence,
+      result: { status: 'ok', observation: { x: 220, y: 140, selector: inspect.action.selector } },
+    });
     await waitUntil(() => qaRef.steps().some(s => s.kind === 'inspect' && s.status === 'ok'), 'inspect completado');
     assertOk(!!root.querySelector('.qa-glove'), 'QaGlove visible tras inspect con coordenadas');
 

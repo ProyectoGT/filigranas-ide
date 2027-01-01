@@ -232,13 +232,12 @@ export function createQa(a: App, target: () => string) {
     const seq = currentRun.sequence + 1;
     const label = KINDS.find(k => k[0] === cmd.kind)?.[1] ?? cmd.kind;
     setSteps(l => [...l, { seq, kind: cmd.kind, label, status: 'running', detail: (cmd as any).selector ?? (cmd as any).url ?? '' }]);
-    if ('selector' in cmd) setCursor(c => ({ ...c, state: 'moving' }));
     try {
       const out = await browserQa.command(runId, ACTOR, seq, cmd, token);
       if (!isActiveRun(opEpoch, runId, project)) return false;
       setRun(cur => (cur && cur.runId === runId ? { ...cur, sequence: out.sequence, headSha: out.headSha, url: cmd.kind === 'navigate' ? cmd.url : cur.url } : cur));
       const obs = ((out.result as any)?.observation ?? {}) as any;
-      if (typeof obs.x === 'number' && typeof obs.y === 'number') {
+      if (typeof obs.x === 'number' && Number.isFinite(obs.x) && typeof obs.y === 'number' && Number.isFinite(obs.y)) {
         clearClickTimer();
         setCursor({ x: obs.x, y: obs.y, state: MUTATING.has(cmd.kind) ? 'clicking' : 'idle' });
         clickTimer = setTimeout(() => {

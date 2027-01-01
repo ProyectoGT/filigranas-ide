@@ -131,7 +131,7 @@ const resultEl = document.getElementById('test-result')!;
     appState.workspaceFiles = [];
     const appToasts: { tone?: string; title?: string; detail?: string }[] = [];
     const fakeApp: any = {
-      projectId: () => null, sessionId: () => null, w: { sessions: [] }, api: {}, 
+      projectId: () => null, sessionId: () => null, w: { sessions: [] }, api: {},
       real: true,
       theme: () => 'noche',
       toast: (t: any) => { appToasts.push(t); },
