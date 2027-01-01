@@ -40,6 +40,7 @@ fn app_state(dir: &Path) -> crate::AppState {
         jev_gate: Default::default(),
         flow_dispatch: Default::default(),
         chat_gate: Default::default(),
+        dispatch_gate: Default::default(),
         _profile_lock: None,
     }
 }

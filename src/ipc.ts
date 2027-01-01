@@ -1365,6 +1365,7 @@ export type TaskRun = {
   durationMs: number | null;
   outcome: string;
   retry: boolean;
+  coordinator?: boolean;
   inputTokens: number | null;
   cachedInputTokens: number | null;
   outputTokens: number | null;
@@ -1468,7 +1469,8 @@ export type HomeSummary = {
 
 // Larry: propuesta y creación de commits locales.
 export type LarryCommit = { message: string; files: string[] };
-export type LarryPlan = { branch: string; commits: LarryCommit[]; notes: string | null; fallback: boolean };
+export type LarryTarget = { checkout: string; branch: string; head: string | null };
+export type LarryPlan = LarryTarget & { commits: LarryCommit[]; notes: string | null; fallback: boolean };
 export type LarryOutcome = { created: string[]; stopped: string | null; notes?: string[] };
 /** LAR-CA-05/09: opciones de coautoría del lote; null conserva el comportamiento anterior. */
 export type CoauthorOptions = { manualNoAi: boolean; humanConfirmed: boolean };
@@ -1478,8 +1480,14 @@ export const larry = {
   proposeSelected: (project: string, session: number | null, paths: string[] | null, instruction: string | null = null) =>
     invoke<LarryPlan>('larry_propose_selected', { project, session, paths, instruction }),
   groups: (project: string, session: number | null) => invoke<LarryPlan>('larry_groups', { project, session }),
-  commit: (project: string, session: number | null, commits: LarryCommit[], partial = false, coauthorship: CoauthorOptions | null = null) =>
-    invoke<LarryOutcome>('larry_commit', { project, session, commits, partial, coauthorship }),
+  commit: (
+    project: string,
+    session: number | null,
+    commits: LarryCommit[],
+    expected: LarryTarget,
+    partial = false,
+    coauthorship: CoauthorOptions | null = null,
+  ) => invoke<LarryOutcome>('larry_commit', { project, session, commits, partial, coauthorship, expected }),
 };
 
 // Coautoría de modelos y procedencia verificable (RF-18, LAR-CA-01..10).

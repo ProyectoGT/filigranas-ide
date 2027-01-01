@@ -67,6 +67,7 @@ const ipc = {
   pauseCalls: [] as boolean[],
   killCalls: 0,
   halted: false,
+  keepPausedOnResume: false,
   sessionResumes: [] as number[],
   resumeRejectId: null as number | null,
   budgetCalls: [] as any[],
@@ -155,9 +156,9 @@ let cbId = 0;
         if (ipc.killMode === 'transport') throw 'IPC disconnected: connection refused';
         const confirmed = ipc.killMode === 'confirmed';
         ipc.halted = args.halted;
-        ipc.paused = args.halted;
+        ipc.paused = args.halted ? true : ipc.keepPausedOnResume;
         return {
-          halted: args.halted, automationsPaused: args.halted,
+          halted: args.halted, automationsPaused: ipc.paused,
           runs: args.halted ? [
             { run: 9, sessionId: 4, project: PROJECT_A, error: confirmed ? null : 'el proveedor aún no ha confirmado la parada' },
             ...(confirmed ? [{ run: 10, sessionId: 5, project: PROJECT_B, error: null }] : []),
@@ -336,6 +337,7 @@ const heading = () => $('.ctrl-title')?.textContent?.trim();
     await controlActions.confirmResume();
     assertOk(ipc.haltCalls.length === 2 && !controlState.resumeConfirmAck, 'el primer clic no confirma ni llama al núcleo');
     ipc.resumeRejectId = 4;
+    ipc.keepPausedOnResume = true;
     stop().click();
     await waitUntil(() => !controlState.killSwitchBusy && heading() === 'En calma', 'reanudado tras el segundo clic');
     assertOk(ipc.haltCalls.join(',') === 'true,true,false', 'un único IPC de reanudación');
@@ -350,7 +352,8 @@ const heading = () => $('.ctrl-title')?.textContent?.trim();
     retry().click();
     await waitUntil(() => !controlState.killSwitchBusy && !controlState.haltDetails.stopped.length, 'reintento confirmado');
     assertOk(ipc.sessionResumes.join(',') === '4,5,4' && ipc.haltCalls.length === 3 && ipc.pauseCalls.length === 0, 'el reintento solo toca la sesión pendiente');
-    assertOk(controlState.resumeConfirmAck === false, 'ack se consume');
+    assertOk(controlState.resumeConfirmAck === null, 'ack se consume');
+    assertOk(controlState.automationStatus?.globalPaused === true, 'respeta la pausa previa que devuelve el núcleo');
 
     // La pausa de automatizaciones tiene su propio interruptor.
     await controlActions.triggerEmergencyStop();

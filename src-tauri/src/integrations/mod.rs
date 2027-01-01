@@ -12,7 +12,8 @@ pub mod migrations;
 pub mod operations;
 pub mod secrets;
 
-use std::sync::Mutex;
+use std::sync::{Mutex, RwLockReadGuard};
+use std::time::{Duration, Instant};
 
 use rusqlite::Connection;
 use serde::Serialize;
@@ -24,17 +25,65 @@ use crate::{err, CmdResult};
 /// Git ni subprocesos dentro (ADR-T06).
 pub struct Context<'a> {
     db: &'a Mutex<Connection>,
+    stop: Option<StopFence<'a>>,
     /// `None` en pruebas y sin ventana.
     pub app: Option<&'a tauri::AppHandle>,
 }
 
+struct StopFence<'a> {
+    deadline: Instant,
+    halt: Option<(&'a crate::automation::DispatchGate, u64)>,
+}
+
 impl<'a> Context<'a> {
     pub fn new(db: &'a Mutex<Connection>, app: Option<&'a tauri::AppHandle>) -> Self {
-        Self { db, app }
+        Self { db, app, stop: None }
+    }
+
+    pub(crate) fn stopping(
+        mut self, deadline: Instant, halt: Option<(&'a crate::automation::DispatchGate, u64)>,
+    ) -> Self {
+        self.stop = Some(StopFence { deadline, halt });
+        self
+    }
+
+    fn stop_wire(&self) -> CmdResult<Option<RwLockReadGuard<'_, ()>>> {
+        let Some(stop) = &self.stop else { return Ok(None); };
+        self.stop_time_left()?;
+        stop.halt.map(|(gate, generation)| gate.enter_stop_effect(generation, stop.deadline)).transpose()
+    }
+
+    fn ensure_stop(&self, conn: &Connection) -> CmdResult<()> {
+        self.stop_time_left()?;
+        if self.stop.as_ref().is_some_and(|stop| stop.halt.is_some()) && !crate::automation::is_halted(conn)? {
+            return Err("la integración ya puede reanudarse".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn stop_time_left(&self) -> CmdResult<Option<Duration>> {
+        let Some(stop) = &self.stop else { return Ok(None); };
+        let left = stop.deadline.saturating_duration_since(Instant::now());
+        if left.is_zero() { return Err("ha vencido la orden de detener la integración".into()); }
+        Ok(Some(left))
+    }
+
+    pub(crate) fn stop_effect<T>(&self, effect: impl FnOnce() -> CmdResult<T>) -> CmdResult<T> {
+        let _wire = self.stop_wire()?;
+        if let Some(stop) = &self.stop {
+            let conn = crate::automation::lock_until(stop.deadline, || self.db.try_lock(), "la base de datos está ocupada")?;
+            self.ensure_stop(&conn)?;
+        }
+        effect()
     }
 
     pub fn db<T>(&self, f: impl FnOnce(&mut Connection) -> CmdResult<T>) -> CmdResult<T> {
-        let mut conn = self.db.lock().map_err(err)?;
+        let _wire = self.stop_wire()?;
+        let mut conn = match &self.stop {
+            Some(stop) => crate::automation::lock_until(stop.deadline, || self.db.try_lock(), "la base de datos está ocupada")?,
+            None => self.db.lock().map_err(err)?,
+        };
+        self.ensure_stop(&conn)?;
         f(&mut conn)
     }
 }

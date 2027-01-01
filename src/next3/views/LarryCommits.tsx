@@ -66,7 +66,7 @@ export function LarryCommits(p: { app: App }) {
       <For each={a.w.commits} fallback={<p class="quiet">Sin commits.</p>}>{c => <div class="commit" classList={{ local: c.state === 'local' }}><code>{c.sha}</code><b>{c.msg}</b><Show when={a.real} fallback={<><span>{c.files} archivos</span><span class="diff"><b>+{c.add}</b> <i>−{c.del}</i></span></>}><span>{(c as any).author}</span></Show><em>{c.state === 'local' ? 'local' : 'publicado'}</em></div>}</For>
       <Show when={plan()}>{pl => (
         <section class="pr-publish" data-larry-plan aria-label="Propuesta de commits">
-          <h4>Propuesta para {pl().branch}</h4>
+          <h4>Propuesta para {pl().branch}{pl().head && ` · ${pl().head?.slice(0, 7)}`}</h4>
           <Show when={pl().notes}><p class="quiet">{pl().notes}</p></Show>
           <For each={pl().commits} fallback={<p class="quiet">Larry no encontró cambios que agrupar.</p>}>{(c, i) => (
             <div class="set-row form" data-larry-commit>

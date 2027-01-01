@@ -244,6 +244,9 @@ function Now(p: { approvals: ControlActionItem[]; showApproval: (action: Control
         onClick={() => void controlActions.setAutomationsEnabled(globallyPaused())}>
         <span>Automatizaciones</span><Toggle checked={!!controlState.automationStatus && !globallyPaused()} />
       </button>
+      <Show when={allStopped() && controlState.resumeConfirmOpen}>
+        <p class="quiet">Reanuda los envíos y la cola. Las automatizaciones siguen el estado que confirme el núcleo.</p>
+      </Show>
       <ActionButton wide icon={allStopped() ? 'play' : 'stop'} disabled={controlState.killSwitchBusy || appState.haltBusy}
         kind={allStopped() && controlState.resumeConfirmOpen ? 'main' : !allStopped() && (running() > 0 || stopUnconfirmed()) ? 'stop' : undefined}
         onClick={() => allStopped() ? void controlActions.resumeWithConfirmation() : void controlActions.stopEverything()}>

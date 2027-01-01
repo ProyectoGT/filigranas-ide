@@ -4,7 +4,7 @@ import type { TaskRun } from '../../ipc';
 import type { App } from '../store';
 import type { Task } from '../types';
 import { FilaEvidencia } from './FlowFicha';
-import { evidenciaIntentos, resultadoDe } from '../data/resultadoTarea';
+import { evidenciaCoordinacion, evidenciaIntentos, resultadoDe } from '../data/resultadoTarea';
 
 type Lectura = { fase: 'cargando' } | { fase: 'error'; mensaje: string } | { fase: 'listo'; datos: TaskRun[] };
 
@@ -45,9 +45,25 @@ export function TextoResultado(p: { r: Resultado }): JSX.Element {
 }
 
 export function EvidenciaTarea(p: { r: Resultado; tarea: Task }): JSX.Element {
+  const coordinacion = createMemo(() => evidenciaCoordinacion(listo(p.r) ?? []));
   return (
     <div data-task-evidence>
       <For each={[...p.tarea.evidence, ...evidenciaIntentos(listo(p.r) ?? [])]}>{e => <FilaEvidencia e={e} />}</For>
+      <Show when={coordinacion().length}>
+        <div data-task-coordination>
+          <h4>Coordinación</h4>
+          <For each={coordinacion()}>{c => (
+            <div>
+              <div class="ev">
+                <b class={c.state}>{c.mark}</b>
+                <span>{c.label}</span>
+                <Show when={c.detail}><em>{c.detail}</em></Show>
+              </div>
+              <Show when={c.texto}><p class="quiet">{c.texto}</p></Show>
+            </div>
+          )}</For>
+        </div>
+      </Show>
       <Show when={p.r.lectura().fase === 'cargando'}><p class="quiet">Leyendo los intentos…</p></Show>
       <Show when={p.r.lectura().fase === 'error'}><div class="row"><span class="quiet">No se pudieron leer los intentos.</span><button class="btn quiet" onClick={() => void p.r.leer()}>Reintentar</button></div></Show>
     </div>

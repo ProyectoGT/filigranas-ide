@@ -1,4 +1,8 @@
 //! Control global de automatizaciones, presupuestos atómicos y kill-switch (AU-04..05).
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, RwLock, RwLockReadGuard, TryLockError, TryLockResult};
+use std::time::{Duration, Instant};
+
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager};
@@ -206,18 +210,85 @@ pub fn ensure_not_halted(conn: &Connection) -> CmdResult<()> {
     Ok(())
 }
 
+const HALT_BUDGET: Duration = Duration::from_secs(8);
+
+/// Ordena el envío al proveedor y la activación de Detener. La generación invalida
+/// las reservas anteriores incluso si se reanuda antes de que llegue su despacho.
+#[derive(Default)]
+pub(crate) struct DispatchGate {
+    wire: RwLock<()>,
+    generation: AtomicU64,
+    transition: Mutex<()>,
+}
+
+impl DispatchGate {
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Relaxed)
+    }
+
+    pub fn enter(&self, db: &Mutex<Connection>, generation: u64) -> CmdResult<RwLockReadGuard<'_, ()>> {
+        let wire = self.wire.read().map_err(err)?;
+        self.ensure_generation(&*db.lock().map_err(err)?, generation)?;
+        Ok(wire)
+    }
+
+    pub(crate) fn enter_stop_effect(&self, generation: u64, deadline: Instant) -> CmdResult<RwLockReadGuard<'_, ()>> {
+        let wire = lock_until(deadline, || self.wire.try_read(), "la generación de Detener está cambiando")?;
+        if self.generation() != generation || Instant::now() >= deadline {
+            return Err("ha vencido la orden de detener la integración".into());
+        }
+        Ok(wire)
+    }
+
+    pub fn ensure_generation(&self, conn: &Connection, generation: u64) -> CmdResult<()> {
+        ensure_not_halted(conn)?;
+        if self.generation() != generation {
+            return Err("work_halted: Detener canceló este envío; vuelve a enviarlo si procede".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn set_halted(&self, db: &Mutex<Connection>, halted: bool, deadline: Instant) -> CmdResult<(bool, Vec<crate::runs::LiveRun>)> {
+        let _wire = lock_until(deadline, || self.wire.try_write(), "hay un envío bloqueado")?;
+        let mut conn = lock_until(deadline, || db.try_lock(), "la base de datos está ocupada")?;
+        let transition = set_halted(&mut conn, halted)?;
+        if halted {
+            self.generation.fetch_add(1, Ordering::Relaxed);
+        }
+        Ok(transition)
+    }
+}
+
+pub(crate) fn lock_until<T>(deadline: Instant, try_lock: impl Fn() -> TryLockResult<T>, detail: &str) -> CmdResult<T> {
+    loop {
+        match try_lock() {
+            Ok(guard) => return Ok(guard),
+            Err(TryLockError::Poisoned(e)) => return Err(err(e)),
+            Err(TryLockError::WouldBlock) => {
+                let left = deadline.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    return Err(format!("no se pudo cambiar Detener en el plazo: {detail}"));
+                }
+                std::thread::sleep(left.min(Duration::from_millis(5)));
+            }
+        }
+    }
+}
+
 /// Persiste Detener y la pausa de automatizaciones en una transacción. Devuelve si las
 /// automatizaciones quedan en pausa: al reanudar siguen así si ya lo estaban o si hay
 /// efectos externos inciertos, que exigen revisarse en Control.
-pub fn set_halted(conn: &mut Connection, halted: bool) -> CmdResult<bool> {
+pub(crate) fn set_halted(conn: &mut Connection, halted: bool) -> CmdResult<(bool, Vec<crate::runs::LiveRun>)> {
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate).map_err(err)?;
     let was = is_halted(&tx)?;
     let mut paused = is_global_paused(&tx)?;
+    let mut initial_runs = Vec::new();
     if halted {
         if !was {
             db::set_setting(&tx, HALT_PREVIOUS_PAUSE_KEY, if paused { "1" } else { "0" }).map_err(err)?;
         }
         paused = true;
+        initial_runs = crate::runs::pause_live(&tx)?;
     } else if was {
         let previous = db::get_setting(&tx, HALT_PREVIOUS_PAUSE_KEY).map_err(err)?.as_deref() == Some("1");
         let uncertain: bool = tx
@@ -228,7 +299,7 @@ pub fn set_halted(conn: &mut Connection, halted: bool) -> CmdResult<bool> {
     db::set_setting(&tx, HALT_KEY, if halted { "1" } else { "0" }).map_err(err)?;
     db::set_setting(&tx, GLOBAL_PAUSE_KEY, if paused { "1" } else { "0" }).map_err(err)?;
     tx.commit().map_err(err)?;
-    Ok(paused)
+    Ok((paused, initial_runs))
 }
 
 pub fn revoke_scope(conn: &Connection, scope_kind: &str, scope_value: &str, reason: &str) -> CmdResult<()> {
@@ -645,17 +716,33 @@ pub struct HaltReport {
     pub results: Vec<crate::integrations::operations::StopResult>,
 }
 
-/// Detener y reanudar todo. Primero cierra la puerta a turnos nuevos y después interrumpe
-/// los que están en marcha en cualquier proyecto; lo que no confirme la parada va en el informe.
+/// Persiste el bloqueo de envíos antes de parar sesiones e integraciones en paralelo.
 #[tauri::command]
 pub async fn work_halt(app: AppHandle, halted: bool) -> CmdResult<HaltReport> {
     tauri::async_runtime::spawn_blocking(move || {
-        let automations_paused = set_halted(&mut *app.state::<AppState>().db.lock().map_err(err)?, halted)?;
+        let state = app.state::<AppState>();
+        let gate = &state.dispatch_gate;
+        let _transition = gate.transition.try_lock().map_err(|_| "Detener o Reanudar ya está en curso")?;
+        let deadline = Instant::now() + HALT_BUDGET;
+        let (automations_paused, initial_runs) = gate.set_halted(&state.db, halted, deadline)?;
         let (runs, results) = if halted {
-            (
-                crate::runs::stop_live(&app)?,
-                crate::integrations::operations::stop_all(&app, None, "detener todo"),
-            )
+            std::thread::scope(|s| {
+                let integrations = s.spawn(|| {
+                    crate::integrations::operations::stop_all_until(&app, None, "detener todo", deadline, Some(gate.generation()))
+                });
+                let ephemeral = s.spawn(|| state.codex.stop_ephemeral(deadline));
+                let runs = crate::runs::stop_live(&app, deadline, initial_runs)?;
+                let mut results = integrations.join().map_err(|_| "fallo interno al detener integraciones".to_string())?;
+                match ephemeral.join().map_err(|_| "fallo interno al detener Codex".to_string())? {
+                    Ok(report) if report != crate::integrations::StopReport::default() => {
+                        let error = (report.uncertain != 0).then(|| "Codex no confirmó la parada de todos los turnos internos".into());
+                        results.push(crate::integrations::operations::StopResult { id: "codex", report: Some(report), error });
+                    }
+                    Ok(_) => {}
+                    Err(error) => results.push(crate::integrations::operations::StopResult { id: "codex", report: None, error: Some(error) }),
+                }
+                Ok::<_, String>((runs, results))
+            })?
         } else {
             crate::runs::wake_queue(&app);
             (Vec::new(), Vec::new())
@@ -818,28 +905,28 @@ mod tests {
     #[test]
     fn halt_pauses_automations_and_resume_restores_the_previous_pause() {
         let mut conn = db::open(std::path::Path::new(":memory:")).unwrap();
-        assert!(set_halted(&mut conn, true).unwrap());
+        assert!(set_halted(&mut conn, true).unwrap().0);
         assert!(is_halted(&conn).unwrap() && is_global_paused(&conn).unwrap());
         assert!(status(&conn, None).unwrap().halted);
         assert!(ensure_not_halted(&conn).unwrap_err().starts_with("work_halted:"));
         let bypass = set_global_paused(&conn, false).unwrap_err();
         assert!(bypass.starts_with("work_halted:"), "{bypass}");
         // Repetir Detener no pisa el estado al que hay que volver.
-        assert!(set_halted(&mut conn, true).unwrap());
-        assert!(!set_halted(&mut conn, false).unwrap());
+        assert!(set_halted(&mut conn, true).unwrap().0);
+        assert!(!set_halted(&mut conn, false).unwrap().0);
         assert!(!is_halted(&conn).unwrap() && !is_global_paused(&conn).unwrap());
 
         // Si ya estaban en pausa, reanudar el trabajo no las reanuda.
         set_global_paused(&conn, true).unwrap();
         set_halted(&mut conn, true).unwrap();
-        assert!(set_halted(&mut conn, false).unwrap());
+        assert!(set_halted(&mut conn, false).unwrap().0);
         set_global_paused(&conn, false).unwrap();
 
         // Un efecto incierto exige revisión antes de volver a automatizar.
         let action = reserve_action(&mut conn, req("inc-h", "external_mutation", "dns", "s"), "/repo/a").unwrap();
         reconcile_action(&conn, action.id, "uncertain", Some("timeout")).unwrap();
         set_halted(&mut conn, true).unwrap();
-        assert!(set_halted(&mut conn, false).unwrap());
+        assert!(set_halted(&mut conn, false).unwrap().0);
         assert!(!is_halted(&conn).unwrap());
     }
 }

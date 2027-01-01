@@ -352,7 +352,7 @@ fn kill_switch_stops_every_capability_even_if_one_fails_panics_or_hangs() {
     };
     let fakes: Vec<&'static Fake> = ["sandbox", "remote", "browser_qa", "github", "coolify", "cloudflare"].into_iter().map(fake).collect();
     let started = Instant::now();
-    let results = stop(fakes.iter().map(|f| *f as &'static dyn ExternalCapability).collect(), Duration::from_millis(700), |cap| {
+    let results = stop_until(fakes.iter().map(|f| *f as &'static dyn ExternalCapability).collect(), started + Duration::from_millis(700), |cap| {
         let db = Mutex::new(Connection::open_in_memory().unwrap());
         cap.revoke_and_stop(&Context::new(&db, None), "kill-switch")
     });
@@ -454,4 +454,21 @@ fn missing_zero_or_unknown_budget_blocks_automatic_ops_but_allows_cancel_and_rec
     w2.fakes["sandbox"].reconcile.lock().unwrap().push_back(Outcome::Succeeded(json!({ "ok": true })));
     assert_eq!(w2.resume(unc.id).unwrap().status, "succeeded");
     cancel(&w2.ctx(), P, w2.encargo).unwrap();
+}
+
+#[test]
+fn halt_integration_rejects_an_expired_or_replaced_stop_before_any_effect() {
+    let db = std::sync::Mutex::new(crate::db::open(std::path::Path::new(":memory:")).unwrap());
+    let gate = crate::automation::DispatchGate::default();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    gate.set_halted(&db, true, deadline).unwrap();
+    let generation = gate.generation();
+    let expired = Context::new(&db, None).stopping(Instant::now(), Some((&gate, generation)));
+    assert!(expired.db::<()>(|_| panic!("una parada vencida no puede escribir")).is_err());
+    let pending = Context::new(&db, None).stopping(deadline, Some((&gate, generation)));
+    assert_eq!(pending.stop_effect(|| Ok(42)).unwrap(), 42);
+    gate.set_halted(&db, false, deadline).unwrap();
+    assert!(pending.stop_effect::<()>(|| panic!("no puede parar tras reanudar")).is_err());
+    gate.set_halted(&db, true, deadline).unwrap();
+    assert!(pending.db::<()>(|_| panic!("no puede parar con una generación antigua")).is_err());
 }

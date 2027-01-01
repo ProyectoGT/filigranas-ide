@@ -8,8 +8,8 @@ const ENTRY = `
 const calls: { cmd: string; args: any }[] = [];
 const de = (c: string) => calls.filter(x => x.cmd === c);
 let soltarPropuesta: ((v: any) => void) | null = null;
-let diferir = false, parar: string | null = null, fallaPush = false;
-const plan = () => ({ branch: 'main', commits: [{ message: 'fix(a): uno', files: ['src/a.ts', 'src/b.ts'] }, { message: 'docs: dos', files: ['LEEME.md'] }], notes: 'Nota de Larry', fallback: false });
+let diferir = false, parar: string | null = null, fallaPush = false, ramaActual = 'main', headActual = 'a'.repeat(40);
+const plan = () => ({ checkout: 'A', branch: 'main', head: 'a'.repeat(40), commits: [{ message: 'fix(a): uno', files: ['src/a.ts', 'src/b.ts'] }, { message: 'docs: dos', files: ['LEEME.md'] }], notes: 'Nota de Larry', fallback: false });
 const fila = (hash: string, subject: string) => ({ hash: hash.repeat(8), subject, author: 'Ana', date: '2026-12-01T10:00:00Z', refs: '', parents: [] });
 let cb = 0;
 (window as any).__TAURI_INTERNALS__ = {
@@ -19,8 +19,14 @@ let cb = 0;
     calls.push({ cmd, args: JSON.parse(JSON.stringify(args ?? {})) });
     switch (cmd) {
       case 'larry_propose': return diferir ? new Promise(r => { soltarPropuesta = r; }) : plan();
-      case 'larry_commit': return { created: ['abc1234 ' + args.commits[0].message], stopped: parar };
-      case 'git_status': return { branch: 'main', head: 'aaaaaaa', headSha: 'a'.repeat(40), upstream: 'origin/main', ahead: 1, behind: 0, changes: [] };
+      case 'larry_commit': {
+        const exp = args.expected;
+        if (!exp || exp.checkout !== 'A') throw new Error('el checkout cambió');
+        if (exp.branch !== ramaActual) throw new Error('la rama cambió de «' + exp.branch + '» a «' + ramaActual + '»: vuelve a pedirle a Larry');
+        if (exp.head !== headActual) throw new Error('HEAD cambió: vuelve a pedirle a Larry');
+        return { created: ['abc1234 ' + args.commits[0].message], stopped: parar };
+      }
+      case 'git_status': return { branch: ramaActual, head: headActual.slice(0, 7), headSha: headActual, upstream: 'origin/' + ramaActual, ahead: 1, behind: 0, changes: [] };
       case 'git_log': return [fila('aaaaa', 'Commit local'), fila('bbbbb', 'Commit publicado')];
       case 'git_review_push': return { id: 'rev-1', message: 'Publicar main → origin/main', code: 'a1b2c3' };
       case 'git_push': if (fallaPush) throw new Error('rechazado por el remoto'); return 'rama publicada en origin/main';
@@ -74,17 +80,27 @@ const report = (b: string) => (window as any).__quickRunReport(b);
     await until(() => !root.querySelector('[data-larry-plan]'), 'propuesta descartada');
     ok(de('larry_commit').length === 0, 'descartar no crea commits');
 
-    // 3. Se aplica exactamente lo que se ve, con el mensaje corregido, y una parada a medias se cuenta.
+    // 3. Si cambia la rama en el núcleo antes de aplicar, se envía checkout+rama+HEAD revisados y se rechaza.
     btn(/^Pedir a Larry/)!.click();
     await until(() => root.querySelectorAll('[data-larry-commit] input').length === 2, 'segunda propuesta');
     const m = root.querySelector<HTMLInputElement>('[data-larry-commit] input')!;
     escribir(m, '  ');
     ok(btn(/^Crear/)!.disabled, 'un mensaje vacío no se puede aplicar');
     escribir(m, 'fix(a): corregido');
+    ramaActual = 'otra';
+    btn(/^Crear 2 commits/)!.click();
+    await until(() => de('larry_commit').length === 1, 'intento con rama cambiada enviado');
+    ok(JSON.stringify(de('larry_commit')[0].args.expected) === JSON.stringify({ checkout: 'A', branch: 'main', head: 'a'.repeat(40) }), 'envía checkout, rama y HEAD revisados');
+    await until(() => appState.toasts.some(t => t.message.includes('la rama cambió de «main» a «otra»')), 'rechazo por cambio de rama visible');
+    ok(!!root.querySelector('[data-larry-plan]'), 'si el núcleo rechaza, la propuesta no se da por aplicada');
+
+    // 3b. En la rama y HEAD revisados sí aplica exactamente lo que se ve, y una parada a medias se cuenta.
+    ramaActual = 'main';
     parar = 'un hook lo impidió';
     btn(/^Crear 2 commits/)!.click();
-    await until(() => de('larry_commit').length === 1, 'commit enviado');
-    ok(JSON.stringify(de('larry_commit')[0].args.commits) === JSON.stringify([{ message: 'fix(a): corregido', files: ['src/a.ts', 'src/b.ts'] }, { message: 'docs: dos', files: ['LEEME.md'] }]), 'se aplica lo que se ve');
+    await until(() => de('larry_commit').length === 2, 'commit enviado');
+    ok(JSON.stringify(de('larry_commit')[1].args.commits) === JSON.stringify([{ message: 'fix(a): corregido', files: ['src/a.ts', 'src/b.ts'] }, { message: 'docs: dos', files: ['LEEME.md'] }]), 'se aplica lo que se ve');
+    ok(JSON.stringify(de('larry_commit')[1].args.expected) === JSON.stringify({ checkout: 'A', branch: 'main', head: 'a'.repeat(40) }), 'expected acompaña siempre a larry_commit');
     await until(() => appState.toasts.some(t => t.message.includes('1 de 2') && t.message.includes('un hook lo impidió')), 'la parada a medias se explica');
     await until(() => !root.querySelector('[data-larry-plan]'), 'la propuesta aplicada desaparece');
     phase('aplicar');

@@ -1369,13 +1369,15 @@ mockIPC(
         return { primary: { usedPercent: 22, windowDurationMins: 300, resetsAt: Date.now() / 1000 + 9000 }, secondary: { usedPercent: 47, windowDurationMins: 10080, resetsAt: null }, rateLimitReachedType: null };
       case 'larry_propose':
         return {
+          checkout: String(a.project ?? '/mock'),
           branch: 'main',
+          head: '9af2c5b000000000000000000000000000000000',
           commits: [{ message: 'fix(lib): valida la política antes de encolar', files: ['src/lib/autonomy.ts'] }],
           notes: null,
           fallback: false,
         };
       case 'larry_groups':
-        return { branch: 'main', commits: [{ message: 'fix(lib): describe el cambio', files: ['src/lib/autonomy.ts'] }], notes: 'Grupos del script de Filigranas: completa los mensajes.', fallback: true };
+        return { checkout: String(a.project ?? '/mock'), branch: 'main', head: '9af2c5b000000000000000000000000000000000', commits: [{ message: 'fix(lib): describe el cambio', files: ['src/lib/autonomy.ts'] }], notes: 'Grupos del script de Filigranas: completa los mensajes.', fallback: true };
       case 'larry_commit':
         return { created: ['9af2c5b fix(lib): valida la política antes de encolar'], stopped: null };
       case 'delivery_record_provenance':

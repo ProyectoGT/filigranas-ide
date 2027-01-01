@@ -1687,7 +1687,13 @@ impl crate::integrations::ExternalCapability for SandboxCapability {
             let Ok(identity) = identity else { report.uncertain += 1; continue; };
             if verify_external_identity(&rid, &identity).is_err() { report.uncertain += 1; continue; }
             // Stop only owned microVMs. No rm, volume/network prune, secret removal or host Docker.
-            let stopped = run_sbx("sbx", &["--no-input".into(), "stop".into(), rid.clone()]);
+            let stopped = ctx.stop_effect(|| {
+                let args = ["--no-input".into(), "stop".into(), rid.clone()];
+                match ctx.stop_time_left()? {
+                    Some(left) => run_sbx_with_timeout("sbx", &args, left),
+                    None => run_sbx("sbx", &args),
+                }
+            });
             if matches!(stopped, Ok((0, _, _))) { report.stopped += 1; } else { report.uncertain += 1; }
             ctx.db(|conn| {
                 conn.execute("UPDATE sandbox_ownership SET uncertain=1 WHERE runtime_id=?1", [&rid]).map_err(err)?;

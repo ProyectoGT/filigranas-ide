@@ -113,7 +113,7 @@ if(await getIdentifier()==='com.filigranas.ide.antigravity-acceptance') {
     const plan=await larry.proposeSelected(project,codex.session.id,[codex.file],'Confirma únicamente el marcador de la prueba nativa. Conserva los hooks, no añadas coautoría, no publiques.');
     if(plan.commits.some(c=>c.files.some(f=>f!==codex.file)))throw Error('Larry proposed a file outside the authorized fixture marker');
     prior.larryPlan=plan;
-    prior.larry=await larry.commit(project,codex.session.id,plan.commits);
+    prior.larry=await larry.commit(project,codex.session.id,plan.commits,{checkout:plan.checkout,branch:plan.branch,head:plan.head});
    }
    await emit('sessions-changed',{project,focus:agy.session.id});
    await pause(1000);

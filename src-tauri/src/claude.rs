@@ -1,7 +1,8 @@
 use std::collections::HashMap;
+use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdin, Stdio};
+use std::process::{Child, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
@@ -32,7 +33,7 @@ const DECISIONS: [&str; 4] = ["accept", "acceptForSession", "decline", "cancel"]
 
 #[derive(Clone)]
 struct Input {
-    stdin: Arc<Mutex<ChildStdin>>,
+    stdin: Arc<Mutex<Option<File>>>,
     run: Arc<Mutex<Option<i64>>>,
 }
 
@@ -137,10 +138,27 @@ struct Event {
     msg: Value,
 }
 
-fn write_line(stdin: &Mutex<ChildStdin>, msg: &Value) -> CmdResult<()> {
+fn write_line<W: Write>(stdin: &Mutex<Option<W>>, msg: &Value) -> CmdResult<()> {
+    let mut w = stdin.lock().map_err(err)?;
+    write_message(w.as_mut().ok_or("la sesión de Claude se ha cerrado")?, msg)
+}
+
+fn dispatch_line(stdin: &Mutex<Option<File>>, msg: &Value) -> CmdResult<()> {
+    use crate::provider_input::{DISPATCH_WRITE_LIMIT, write_dispatch};
+    let deadline = std::time::Instant::now() + DISPATCH_WRITE_LIMIT;
+    let frame = format!("{msg}\n");
+    let mut input = stdin.try_lock().map_err(|_| "la entrada de Claude está ocupada")?;
+    let result = write_dispatch(input.as_mut().ok_or("la sesión de Claude se ha cerrado")?, frame.as_bytes(), deadline);
+    if let Err((error, close)) = result {
+        if close { input.take(); }
+        return Err(error);
+    }
+    Ok(())
+}
+
+fn write_message(w: &mut impl Write, msg: &Value) -> CmdResult<()> {
     let mut line = serde_json::to_string(msg).map_err(err)?;
     line.push('\n');
-    let mut w = stdin.lock().map_err(err)?;
     w.write_all(line.as_bytes()).and_then(|_| w.flush()).map_err(|e| format!("la sesión de Claude no responde: {e}"))
 }
 
@@ -201,7 +219,7 @@ pub(crate) fn notify_subsession(app: &AppHandle, id: i64) {
     }
 }
 
-fn send_mcp_response(input: &Mutex<ChildStdin>, request_id: &str, mcp_response: Value) {
+fn send_mcp_response(input: &Mutex<Option<File>>, request_id: &str, mcp_response: Value) {
     let _ = write_line(
         input,
         &json!({
@@ -220,7 +238,7 @@ fn handle_mcp_message(
     session_id: i64,
     request_id: String,
     request: &Value,
-    input: &Arc<Mutex<ChildStdin>>,
+    input: &Arc<Mutex<Option<File>>>,
     alive: &Arc<AtomicBool>,
 ) {
     if request["server_name"].as_str() != Some("filigranas") {
@@ -293,9 +311,29 @@ fn handle_mcp_message(
 impl Claude {
     /// Pide a Claude Code que corte el turno en curso.
     pub fn interrupt(&self, id: i64) -> CmdResult<()> {
-        let procs = self.procs.lock().map_err(err)?;
-        let p = procs.get(&id).filter(|p| p.alive.load(Ordering::SeqCst)).ok_or("la sesión no está en marcha")?;
-        write_line(&p.input.stdin, &json!({ "type": "control_request", "request_id": uuid::Uuid::new_v4().to_string(), "request": { "subtype": "interrupt" } }))
+        self.interrupt_input(id, None)
+    }
+
+    pub(crate) fn interrupt_run(&self, id: i64, run: i64, deadline: std::time::Instant) -> CmdResult<()> {
+        self.interrupt_input(id, Some((run, deadline)))
+    }
+
+    fn interrupt_input(&self, id: i64, expected: Option<(i64, std::time::Instant)>) -> CmdResult<()> {
+        let input = {
+            let procs = self.procs.lock().map_err(err)?;
+            procs.get(&id).filter(|p| p.alive.load(Ordering::SeqCst)).ok_or("la sesión no está en marcha")?.input.clone()
+        };
+        let message = json!({ "type": "control_request", "request_id": uuid::Uuid::new_v4().to_string(), "request": { "subtype": "interrupt" } });
+        if let Some((run, deadline)) = expected {
+            let frame = format!("{message}\n");
+            let mut stdin = input.stdin.try_lock().map_err(|_| "la entrada de Claude está ocupada")?;
+            let active = input.run.try_lock().map_err(|_| "el turno de Claude está cambiando")?;
+            if *active != Some(run) {
+                return Err("el turno ya no admite la interrupción".into());
+            }
+            return crate::provider_input::write_before(stdin.as_mut().ok_or("la sesión de Claude se ha cerrado")?, frame.as_bytes(), deadline);
+        }
+        write_line(&input.stdin, &message)
     }
 
     /// Termina el proceso de la sesión y olvida sus permisos pendientes.
@@ -466,7 +504,8 @@ impl Claude {
             }
             host_cmd
         };
-        cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null());
+        let (input, stdin) = crate::provider_input::pipe().map_err(err)?;
+        cmd.stdin(input).stdout(Stdio::piped()).stderr(Stdio::null());
         let mut child = cmd.spawn().map_err(|e| {
             if sandbox_rt.is_some() {
                 format!("no se pudo arrancar claude dentro del sandbox sbx ({e}); sin fallback al host")
@@ -474,8 +513,9 @@ impl Claude {
                 format!("no se pudo arrancar claude ({e}); comprueba que Claude Code está instalado")
             }
         })?;
+        drop(cmd);
         let stdout = child.stdout.take().ok_or("sin salida de claude")?;
-        let stdin = Arc::new(Mutex::new(child.stdin.take().ok_or("sin entrada de claude")?));
+        let stdin = Arc::new(Mutex::new(Some(stdin)));
         let alive = Arc::new(AtomicBool::new(true));
 
         let run = Arc::new(Mutex::new(None));
@@ -1110,16 +1150,17 @@ fn send_content(app: &AppHandle, id: i64, message: crate::attachments::Message, 
     validate_effort(&session.engine, effort.as_deref())?;
     if !images.is_empty() && session.engine!="claude" { return Err("la sesión no admite capturas de diseño".into()); }
     if session.engine=="codex" { return crate::codex::send_turn(app,&session.project,Some(&session),None,message,effort); }
-    let run={
+    let (run, generation)={
         let mut conn=state.db.lock().map_err(err)?;
         let pm=crate::chat::is_pm(&conn,id).map_err(err)?;
         let project_pm=crate::chat::is_project_pm(&conn,id).map_err(err)?;
         let task=if pm || project_pm {pm_task} else {tasks::linked(&conn,id).map_err(err)?};
         let task=if task.is_none() && !pm && !project_pm {Some(tasks::delegation(&mut conn,&session.project,None,&message.text.lines().find(|l|!l.trim().is_empty()).unwrap_or("Encargo").chars().take(110).collect::<String>(),&message.text,&message.text,&session.engine,"senior")?)} else {task};
         if !pm { if let Some(task)=task { tasks::link(&conn,&session.project,task,id)?; } }
-        runs::prepare(&conn,&session.project,&runs::session_scope(id),&session.engine,(!project_pm).then_some(id),task,&message.text,pm)?
+        let run = runs::prepare(&conn,&session.project,&runs::session_scope(id),&session.engine,(!project_pm).then_some(id),task,&message.text,pm)?;
+        (run, state.dispatch_gate.generation())
     };
-    let result=send_prepared_content(app,id,message,effort,images,pm_task,expected_engine,run);
+    let result=send_prepared_content(app,id,message,effort,images,pm_task,expected_engine,(run,generation));
     if let Err(error)=&result { runs::record(app,|conn|runs::fail_start(conn,run,error).map_err(err)); }
     tasks::changed(app);
     result
@@ -1127,7 +1168,7 @@ fn send_content(app: &AppHandle, id: i64, message: crate::attachments::Message, 
 
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate::attachments::Message, effort: Option<String>,
-    mut images: Vec<Value>, pm_task: Option<i64>, expected_engine: Option<&str>, prepared: i64,
+    mut images: Vec<Value>, pm_task: Option<i64>, expected_engine: Option<&str>, (prepared, generation): (i64, u64),
 ) -> CmdResult<()> {
     let state = app.state::<AppState>();
     let gate = state.chat_gate.lock().map_err(err)?;
@@ -1147,11 +1188,7 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
         return Err("adapter_no_vision: el adaptador actual no admite imágenes; elige un modelo compatible o retira la imagen sin perder tu borrador".into());
     }
     if session.engine == "codex" {
-        drop(git_gate);
-        drop(gate);
-        // En Codex, «auto» fuera de una tarea es el esfuerzo por defecto del modelo.
-        let effort = effort.filter(|e| e != "auto");
-        return crate::codex::send_turn(app, &session.project, Some(&session), None, message, effort);
+        return Err("La sesión ha cambiado de proveedor. Vuelve a enviar desde la sesión actual.".into());
     }
     if session.engine == "claude" && !message.is_ordered() {
         images.extend(message.take_claude_images());
@@ -1159,6 +1196,7 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
     let text = &message.text;
     let (run, input_text) = {
         let mut conn = state.db.lock().map_err(err)?;
+        state.dispatch_gate.ensure_generation(&conn, generation)?;
         let tx = conn.transaction().map_err(err)?;
         let project_pm = crate::chat::is_project_pm(&tx, id).map_err(err)?;
         let manager = crate::chat::is_pm(&tx, id).map_err(err)?;
@@ -1192,17 +1230,12 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
     let result = (|| {
         if session.engine != "claude" {
             message.retain_files();
-            return state.acp.send(app, &state, &session, input_text, run, effort.as_deref());
+            return state.acp.send(app, &state, &session, input_text, (run, generation), effort.as_deref());
         }
         if let Some(e) = &effort {
             db::set_session_effort(&*state.db.lock().map_err(err)?, id, e).map_err(err)?;
         }
         let input = state.claude.proc(app, &session, effort.as_deref())?;
-        *input.run.lock().map_err(err)? = Some(run);
-        state.tracker.started(id);
-        if session.parent_session.is_some() {
-            notify_subsession(app, id);
-        }
         let content = if message.is_ordered() {
             let (prefix, suffix) = message.context_envelope(&input_text);
             message.claude_ordered_payload(prefix, suffix, images)?
@@ -1212,19 +1245,28 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
             images.insert(0, json!({ "type": "text", "text": input_text }));
             json!(images)
         };
-        message.retain_files();
-        let sent = write_line(&input.stdin, &json!({ "type": "user", "message": { "role": "user", "content": content }, "parent_tool_use_id": null, "session_id": "" }));
+        let payload = json!({ "type": "user", "message": { "role": "user", "content": content }, "parent_tool_use_id": null, "session_id": "" });
+        let sent = {
+            let mut active = input.run.lock().map_err(err)?;
+            let _wire = state.dispatch_gate.enter(&state.db, generation)?;
+            *active = Some(run);
+            drop(active);
+            state.tracker.started(id);
+            message.retain_files();
+            dispatch_line(&input.stdin, &payload)
+        };
         if sent.is_err() {
             *input.run.lock().map_err(err)? = None;
             state.tracker.exited(id);
-            if session.parent_session.is_some() {
-                notify_subsession(app, id);
-            }
+        }
+        if session.parent_session.is_some() {
+            notify_subsession(app, id);
         }
         sent
     })();
-    if result.is_err() {
-        runs::record(app, |conn| runs::finish(conn, run, "failed").map_err(err));
+    if let Err(error) = &result {
+        let outcome = runs::start_error_outcome(error);
+        runs::record(app, |conn| runs::finish(conn, run, outcome).map_err(err));
     }
     result
 }
@@ -1531,7 +1573,7 @@ mod tests {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null());
             let mut child = cmd.spawn().unwrap();
-            let stdin = Mutex::new(child.stdin.take().unwrap());
+            let stdin = Mutex::new(Some(child.stdin.take().unwrap()));
             write_line(&stdin, &json!({ "type": "control_request", "request_id": "i", "request": { "subtype": "initialize" } })).unwrap();
             write_line(&stdin, &json!({ "type": "user", "message": { "role": "user", "content": text }, "parent_tool_use_id": null, "session_id": "" })).unwrap();
             let mut seen = Vec::new();

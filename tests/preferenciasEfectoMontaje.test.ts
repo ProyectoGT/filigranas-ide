@@ -95,6 +95,7 @@ const report = (b: string) => (window as any).__quickRunReport(b);
     const animado = document.createElement('i'); animado.style.transition = 'opacity 1s'; document.body.append(animado);
     const dura = () => getComputedStyle(animado).transitionDuration;
     if (appState.calma) appActions.setCalma(false);
+    ok(!matchMedia('(prefers-reduced-motion: reduce)').matches, 'el navegador emula prefers-reduced-motion: no-preference');
     ok(!sinMovimiento() && dura() === '1s', 'de partida hay movimiento');
     interruptor('Calma').click();
     ok(appState.calma && !appState.reducedMotion && sinMovimiento() && dura() === '0s', 'Calma quita el movimiento: ' + dura());
