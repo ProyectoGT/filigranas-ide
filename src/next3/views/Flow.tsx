@@ -5,6 +5,7 @@ import type { App } from '../store';
 import type { Task } from '../types';
 import { CIcon } from '../ui/Icon';
 import { Mark } from './Sidebar';
+import { Registro } from './Registro';
 import { SpecView } from './Spec';
 import { faseTarea } from '../data/veracidad';
 import {
@@ -267,60 +268,43 @@ export function Flow(p: { app: App }) {
     );
   };
 
+  // Lo que Flow sabe de una tarea y la ficha enseña debajo de lo suyo.
+  const CuerpoTarea = (id: string) => (
+    <Show when={tasks().find(t => t.id === id)}>{t => (
+      <>
+        <Show when={t().deps.length}><h3>Depende de</h3><div class="chips"><For each={t().deps}>{d => <button class="chip-soft" data-n={tasks().find(z => z.id === d)?.title} onClick={() => { selectExactTask(d); a.setModes('flowView', 'flujo'); }}>{d}</button>}</For></div></Show>
+        <h3>{t().id} · {a.real && t().phase ? faseTarea(t().phase!) : ST[t().state]}</h3>
+        <For each={t().evidence}>{e => <div class="ev"><b class={e.state}>{e.state === 'ok' ? 'Verificada' : e.state === 'bad' ? 'Fallida' : 'Pendiente'}</b><span>{e.label}</span><em>{e.detail}</em></div>}</For>
+        <Show when={t().state === 'done'}><button class="cx-f" onClick={() => a.openTool('entrega')}><CIcon name="entrega" size={15} /><span class="n">Revisar evidencia</span></button></Show>
+        <Show when={t().tools.length}><div class="chips"><For each={t().tools}>{x => <code>{x}</code>}</For></div></Show>
+      </>
+    )}</Show>
+  );
+
   const hasContent = createMemo(() =>
     domain().flatTree.length > 0 || tasks().length > 0 || domain().artifacts.length > 0,
   );
 
   return (
     <div class="tool flow" data-project-id={domain().projectId}>
-      <header class="flow-head">
-        <div class="fh-title">
-          <b>Plan · {a.project()?.name}</b>
-          <span>
-            {domain().sessions.length} hilos · {tasks().length} tareas
-            <Show when={domain().artifacts.length}> · {domain().artifacts.length} artifacts</Show>
-            {' · '}
-            {(n => n + (n === 1 ? ' agente' : ' agentes'))(lanes().filter(([id]) => agent(id)).length)}
-          </span>
-        </div>
-        <div class="fh-counts">
-          <Show when={count(['blocked', 'waiting'])}><span class="warn"><b>{count(['blocked', 'waiting'])}</b> te {count(['blocked', 'waiting']) === 1 ? 'espera' : 'esperan'}</span></Show>
-          <span><b>{count(['running'])}</b> en marcha</span>
-          <Show when={count(['error'])}><span class="bad"><b>{count(['error'])}</b> con error</span></Show>
-          <span><b>{count(['done'])}</b> {count(['done']) === 1 ? 'cerrada' : 'cerradas'}</span>
-        </div>
-        <div class="seg-mini">
-          <button
-            classList={{ on: activeView() === 'flujo' }}
-            onClick={() => { setTreeMode(false); a.setModes('flowView', 'flujo'); }}
-          >
-            Flujo
-          </button>
-          <button
-            classList={{ on: activeView() === 'arbol' }}
-            onClick={() => { setTreeMode(true); a.setModes('flowView', 'flujo'); }}
-          >
-            Árbol
-          </button>
-          <button
-            classList={{ on: activeView() === 'lista' }}
-            onClick={() => { setTreeMode(false); a.setModes('flowView', 'lista'); }}
-          >
-            Lista
-          </button>
-          <Show when={a.real}>
-            <button
-              classList={{ on: activeView() === 'spec' }}
-              onClick={() => { setTreeMode(false); a.setModes('flowView', 'spec'); }}
-            >
-              Especificación
-            </button>
-          </Show>
-        </div>
-      </header>
+      <nav class="fl-pes" aria-label="Vistas de Flow">
+        <button classList={{ on: activeView() === 'lista' }} aria-pressed={activeView() === 'lista'} onClick={() => { setTreeMode(false); a.setModes('flowView', 'lista'); }}>Lista</button>
+        <button classList={{ on: activeView() === 'flujo' }} aria-pressed={activeView() === 'flujo'} onClick={() => { setTreeMode(false); a.setModes('flowView', 'flujo'); }}>Flujo</button>
+        <button classList={{ on: activeView() === 'arbol' }} aria-pressed={activeView() === 'arbol'} onClick={() => { setTreeMode(true); a.setModes('flowView', 'flujo'); }}>Árbol</button>
+        <Show when={a.real}><button classList={{ on: activeView() === 'spec' }} aria-pressed={activeView() === 'spec'} onClick={() => { setTreeMode(false); a.setModes('flowView', 'spec'); }}>Especificación</button></Show>
+        <Show when={activeView() === 'flujo' || activeView() === 'arbol'}>
+          <div class="fh-counts">
+            <Show when={count(['blocked', 'waiting'])}><span class="warn"><b>{count(['blocked', 'waiting'])}</b> te {count(['blocked', 'waiting']) === 1 ? 'espera' : 'esperan'}</span></Show>
+            <span><b>{count(['running'])}</b> en marcha</span>
+            <Show when={count(['error'])}><span class="bad"><b>{count(['error'])}</b> con error</span></Show>
+            <span><b>{count(['done'])}</b> {count(['done']) === 1 ? 'cerrada' : 'cerradas'}</span>
+          </div>
+        </Show>
+      </nav>
 
       <Show when={activeView() === 'spec'}><SpecView /></Show>
-      <Show when={activeView() !== 'spec'}>
+      <Show when={activeView() === 'lista'}><Registro app={a} cuerpo={CuerpoTarea} /></Show>
+      <Show when={activeView() !== 'spec' && activeView() !== 'lista'}>
         <Show
           when={!domain().stale}
           fallback={
@@ -380,16 +364,6 @@ export function Flow(p: { app: App }) {
                         </button>
                       )}</For>
                     </Show>
-                  </div>
-                </Show>
-
-                <Show when={activeView() === 'lista'}>
-                  <div class="flow-list" data-hilos-view="lista">
-                    <For each={[...tasks()].sort((m, n) => m.start - n.start)}>{t => (
-                      <button class="fl-row" classList={{ on: sel()?.id === t.id }} onClick={() => selectExactTask(t.id)}>
-                        <code>{t.id}</code><span class="fl-t">{t.title}</span><span>{agent(t.lane)?.name}</span><span class={'st st-' + t.state}>{ST[t.state]}</span><span class="mono">{t.deps.join(', ') || '—'}</span>
-                      </button>
-                    )}</For>
                   </div>
                 </Show>
 

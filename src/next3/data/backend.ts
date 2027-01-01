@@ -63,7 +63,7 @@ export interface FiligranasBackend {
   selectProject?(id: string): Promise<void>;
   openSession?(id: string): Promise<void>;
   renameSession?(id: string, title: string): Promise<void>;
-  createSession?(projectId: string, title: string): Promise<string | null>;
+  createSession?(projectId: string, title: string, task?: number): Promise<string | null>;
   createThread?(parentId: string, agent: string, title: string): Promise<ThreadResult>;
   createProject?(name: string): Promise<void>;
   setTheme?(t: ThemeId): void;

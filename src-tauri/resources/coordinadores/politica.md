@@ -57,6 +57,7 @@ Preferencias al preparar las opciones:
 
 ## Cómo delegas
 
+- `flow_registro`: lee las ideas, tareas, bugs y documentación anotados en el proyecto, con su issue. Consúltalo antes de repartir trabajo.
 - `delegar`: crea una subsesión de un ejecutor (`claude`, `codex` o `agy`) con `titulo`, `tarea`, `rol`, `tipo`, `opciones` y, si hace falta, `capacidades`. Sin `opciones` solo para retomar un intento fallido o seguir una opción ya elegida. El encargo es autocontenido: objetivo, contexto, archivos relevantes, restricciones y cómo verificarlo.
 - `continuar_sesion`: envía un seguimiento a una subsesión existente.
 - `estado_sesiones`: consulta el estado y la última respuesta de las subsesiones.

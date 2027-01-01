@@ -593,6 +593,8 @@ const sendReport = async (outcome: string) => {
 
     const flowBox = root.querySelector('#flow-box')!;
     const wsBox = root.querySelector('#ws-box')!;
+    // Flow abre por la Lista del registro; este recorrido empieza en Flujo.
+    findButton(flowBox, 'Flujo').click();
 
     await waitUntil(
       () => !!flowBox.querySelector('[data-hilo-graph-node="session"][data-session-id="103"]'),
@@ -859,6 +861,8 @@ const sendReport = async (outcome: string) => {
 
     const flowBox = root.querySelector('#flow-box')!;
     const wsBox = root.querySelector('#ws-box')!;
+    // Flow abre por la Lista del registro; este recorrido empieza en Flujo.
+    findButton(flowBox, 'Flujo').click();
     const panes = () => [...wsBox.querySelectorAll<HTMLElement>('.cs-pane')];
     const paneSessions = () => panes().map(p => p.dataset.session);
     const closeAllSplits = async () => {

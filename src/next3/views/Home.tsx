@@ -5,6 +5,7 @@ import { appActions, appState } from '../../app/store';
 import type { App } from '../store';
 import { Glyph } from '../ui/Glyph';
 import { CIcon, Icon } from '../ui/Icon';
+import { AnotarInicio } from './Registro';
 import { Mark } from './Sidebar';
 import { engineLabel } from '../data/sessionConfig';
 import {
@@ -31,7 +32,6 @@ export function Home(p: { app: App }) {
   const [name, setName] = createSignal('');
   const [busy, setBusy] = createSignal(false);
   const [usage, setUsage] = createSignal<JevUsage | null>(null);
-  const [idea, setIdea] = createSignal('');
 
   onMount(() => {
     if (!a.real) return;
@@ -50,7 +50,6 @@ export function Home(p: { app: App }) {
   const agents = createMemo(() => [...new Set(all().map(x => x.agent).filter(Boolean))].sort());
   const project = (id: string) => a.w.projects.find(x => x.id === id);
   const projectName = (id: string) => project(id)?.name ?? (id.split(/[\\/]/).filter(Boolean).pop() || id);
-  const activeName = () => appState.activeProject ? projectName(appState.activeProject) : '';
   const glyph = (id: string) => { const pr = project(id); return { seed: pr?.seed ?? 7, hue: pr?.hue ?? 210 }; };
   const mark = (c: KanbanCard) => c.column === 'attention' ? (c.attentionKind === 'error' ? 'error' : c.attentionKind === 'pausa' ? 'blocked' : 'waiting') : c.column === 'done' ? 'done' : c.column === 'running' ? 'running' : 'idle';
   const right = (c: KanbanCard) => c.column === 'attention' ? (attentionText(c) ?? 'Revisar') : c.column === 'running' ? 'Ahora' : ago(c.updatedAt);
@@ -190,15 +189,7 @@ export function Home(p: { app: App }) {
           </section>
         </Show>
         <Show when={a.real && appState.activeProject}>
-          <section class="hv-ideas">
-            <h2>Ideas <span class="hv-ideas-proj">{activeName()}</span></h2>
-            <form class="hv-idea-new" onSubmit={e => { e.preventDefault(); const t = idea().trim(); if (t) { void appActions.createInboxIdea(t); setIdea(''); } }}>
-              <input aria-label="Nueva idea" placeholder={`Anota una idea para ${activeName()}…`} value={idea()} onInput={e => setIdea(e.currentTarget.value)} />
-            </form>
-            <For each={appState.inboxItems.filter(i => i.status === 'open' && !i.taskId).slice(0, 5)}>{i => (
-              <div class="hv-idea"><span class="dot" /><b>{i.title}</b><button class="btn quiet" onClick={() => void appActions.promoteInboxIdea(i.id)}>Convertir en tarea</button></div>
-            )}</For>
-          </section>
+          <AnotarInicio app={a} />
         </Show>
       </div>
     </div>

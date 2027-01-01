@@ -1341,10 +1341,10 @@ export const appActions = {
     this.setTurns(sid, historyTurns(res.data ?? [], sid));
   },
 
-  async createSession(engine = 'claude') {
+  async createSession(engine = 'claude', task: number | null = null) {
     const project = appState.activeProject;
     if (!project) return null;
-    const res = await safeIpc(() => sessions.create(project, engine, null, null));
+    const res = await safeIpc(() => sessions.create(project, engine, task, null));
     if (!res.ok) {
       this.pushToast(`No se pudo crear sesión: ${res.error.message}`, 'error');
       return null;
