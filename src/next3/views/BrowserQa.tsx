@@ -34,7 +34,9 @@ export function createQa(a: App, target: () => string) {
   const [logs, setLogs] = createSignal<{ kind: string; level?: string; cancelled?: boolean; type?: string }[]>([]);
   const [dom, setDom] = createSignal<{ role?: string; name?: string }[]>([]);
   const [cursor, setCursor] = createSignal<{ x: number; y: number; state: QaCursorState }>({ x: 0, y: 0, state: 'hidden' });
-  const [busy, setBusy] = createSignal(false);
+  const [working, setBusy] = createSignal(false);
+  const [finishing, setFinishing] = createSignal(false);
+  const busy = () => working() || finishing();
   const fail = (e: unknown) => a.toast({ tone: 'bad', title: 'Browser QA', detail: String(e) });
 
   let epoch = 0;
@@ -205,23 +207,28 @@ export function createQa(a: App, target: () => string) {
     const r = run(), s = session();
     if (!r || !s || s.project !== appState.activeProject || busy()) return;
     const opEpoch = ++epoch;
-    const isCurrent = () => isActiveEpoch(opEpoch, s.project) && session()?.id === s.id;
+    const ownsLease = () => {
+      const current = session();
+      return !disposed && current?.id === s.id && current.leaseGeneration === s.leaseGeneration
+        && current.status !== 'stopped';
+    };
     clearClickTimer();
-    setBusy(true);
+    setFinishing(true);
     setRun(null);
     setCapture(null);
     setCursor({ x: 0, y: 0, state: 'hidden' });
     try {
       const out = await browserQa.finish(r.runId, ACTOR);
-      if (!isCurrent()) return;
+      if (!ownsLease()) return;
       const stopped = await qaPolicy.control(s.id, 'stop');
-      if (!isCurrent()) return;
-      setSession(stopped);
-      a.toast({ tone: 'ok', title: 'QA finalizado', detail: String((out as any).status ?? 'evidencia registrada') });
+      if (ownsLease()) setSession(stopped);
+      if (isActiveEpoch(opEpoch, s.project)) {
+        a.toast({ tone: 'ok', title: 'QA finalizado', detail: String((out as any).status ?? 'evidencia registrada') });
+      }
     } catch (e) {
-      if (isCurrent()) fail(e);
+      if (isActiveEpoch(opEpoch, s.project)) fail(e);
     } finally {
-      if (isActiveEpoch(opEpoch, s.project)) setBusy(false);
+      setFinishing(false);
     }
   }
   /** Ejecuta un paso. Las mutaciones piden antes la concesión H4 (tu aprobación expresa). */

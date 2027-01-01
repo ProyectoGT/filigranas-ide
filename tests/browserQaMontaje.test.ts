@@ -614,24 +614,24 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     assertOk(ipcState.startCalls.length === starts + 1 && qaRef.run()?.url === 'https://example.com/demo', 'arranca con autorización vigente');
     reportPhase('case8_control_qa_ok');
 
-    // Una finalización anterior no puede detener la sesión del nuevo proyecto.
+    // Cambiar de proyecto no deja vivo el lease de la finalización en curso.
     const finishingId = qaRef.session()!.id;
+    const finishStops = () => ipcState.controlCalls.filter(call => call.id === finishingId && call.action === 'stop').length;
+    const stopsBeforeFinish = finishStops();
     ipcState.finishDeferred = defer<any>();
     const finishing = qaRef.finish();
-    assertOk(qaRef.busy(), 'bloquea un nuevo inicio en el mismo proyecto mientras finaliza');
+    assertOk(qaRef.busy(), 'bloquea un nuevo inicio mientras finaliza');
     await appActions.selectProject(PROJECT_B);
-    await waitUntil(() => !qaRef.busy(), 'cambio de proyecto durante la finalización');
     setTargetUrl(URL_B);
+    const startCount = ipcState.startCalls.length;
     await qaRef.open();
-    const nextSession = qaRef.session()!.id;
-    const nextRun = qaRef.run()!.runId;
-    assertOk(nextSession !== finishingId, 'se abre otra sesión en B');
-    const nextStops = () => ipcState.controlCalls.filter(call => call.id === nextSession && call.action === 'stop').length;
-    const stopsBeforeFinish = nextStops();
+    assertOk(qaRef.busy() && ipcState.startCalls.length === startCount, 'el cambio de proyecto no adelanta el inicio de otra sesión');
     ipcState.finishDeferred.resolve({ status: 'evidencia registrada' });
     await finishing;
-    assertOk(nextStops() === stopsBeforeFinish, 'la finalización anterior no detiene la sesión nueva');
-    assertOk(qaRef.run()?.runId === nextRun, 'la ejecución nueva sigue activa');
+    assertOk(!qaRef.busy() && finishStops() === stopsBeforeFinish + 1, 'se libera el lease de la sesión original');
+    assertOk(ipcState.sessions.get(finishingId).status === 'stopped', 'la sesión original queda detenida en el núcleo');
+    await qaRef.open();
+    assertOk(qaRef.session()?.id !== finishingId && qaRef.run()?.project === PROJECT_B, 'la sesión nueva puede arrancar al terminar');
 
     await sendReport('PASS');
   } catch (err: any) {
