@@ -624,15 +624,16 @@ fn stop_until(caps: Vec<&'static dyn ExternalCapability>, deadline: Instant, sto
 /// Llamar después de persistir la pausa o la revocación y sin el mutex de la base tomado.
 /// `provider` limita la parada a una integración.
 pub fn stop_all(app: &AppHandle, provider: Option<&str>, reason: &str) -> Vec<StopResult> {
-    stop_all_until(app, provider, reason, Instant::now() + STOP_TIMEOUT)
+    stop_all_until(app, provider, reason, Instant::now() + STOP_TIMEOUT, None)
 }
 
-pub(crate) fn stop_all_until(app: &AppHandle, provider: Option<&str>, reason: &str, deadline: Instant) -> Vec<StopResult> {
+pub(crate) fn stop_all_until(app: &AppHandle, provider: Option<&str>, reason: &str, deadline: Instant, generation: Option<u64>) -> Vec<StopResult> {
     let caps = super::registry().filter(|c| provider.is_none_or(|p| p == c.id())).collect();
     let (app, reason) = (app.clone(), reason.to_owned());
     let results = stop_until(caps, deadline, move |cap| {
         let state = app.state::<AppState>();
-        cap.revoke_and_stop(&Context::new(&state.db, Some(&app)), &reason)
+        let fence = generation.map(|generation| (&state.dispatch_gate, generation));
+        cap.revoke_and_stop(&Context::new(&state.db, Some(&app)).stopping(deadline, fence), &reason)
     });
     for r in results.iter().filter(|r| r.error.is_some()) {
         crate::diag::warn("integrations.stop", "una integración no confirmó la parada", json!({ "id": r.id, "error": r.error }));

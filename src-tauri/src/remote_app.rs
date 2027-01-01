@@ -249,7 +249,13 @@ impl ExternalCapability for Remote {
             let uncertain: u32 = conn.query_row("SELECT count(*) FROM remote_command_queue WHERE status = 'running'", [], |r| r.get(0)).map_err(err)?;
             Ok(StopReport { stopped: cancelled + leases, uncertain: uncertain as usize })
         })?;
-        if let Some(app) = ctx.app { app.state::<RemoteRuntime>().shutdown(); }
+        if let Some(app) = ctx.app {
+            let runtime = app.state::<RemoteRuntime>();
+            let server = ctx.stop_effect(|| {
+                Ok(runtime.server.try_lock().map_err(|_| "Remote está cambiando de estado")?.take())
+            })?;
+            drop(server);
+        }
         Ok(report)
     }
 }

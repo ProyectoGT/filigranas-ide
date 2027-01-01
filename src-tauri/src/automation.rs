@@ -232,6 +232,14 @@ impl DispatchGate {
         Ok(wire)
     }
 
+    pub(crate) fn enter_stop_effect(&self, generation: u64, deadline: Instant) -> CmdResult<RwLockReadGuard<'_, ()>> {
+        let wire = lock_until(deadline, || self.wire.try_read(), "la generación de Detener está cambiando")?;
+        if self.generation() != generation || Instant::now() >= deadline {
+            return Err("ha vencido la orden de detener la integración".into());
+        }
+        Ok(wire)
+    }
+
     pub fn ensure_generation(&self, conn: &Connection, generation: u64) -> CmdResult<()> {
         ensure_not_halted(conn)?;
         if self.generation() != generation {
@@ -251,7 +259,7 @@ impl DispatchGate {
     }
 }
 
-fn lock_until<T>(deadline: Instant, try_lock: impl Fn() -> TryLockResult<T>, detail: &str) -> CmdResult<T> {
+pub(crate) fn lock_until<T>(deadline: Instant, try_lock: impl Fn() -> TryLockResult<T>, detail: &str) -> CmdResult<T> {
     loop {
         match try_lock() {
             Ok(guard) => return Ok(guard),
@@ -720,7 +728,7 @@ pub async fn work_halt(app: AppHandle, halted: bool) -> CmdResult<HaltReport> {
         let (runs, results) = if halted {
             std::thread::scope(|s| {
                 let integrations = s.spawn(|| {
-                    crate::integrations::operations::stop_all_until(&app, None, "detener todo", deadline)
+                    crate::integrations::operations::stop_all_until(&app, None, "detener todo", deadline, Some(gate.generation()))
                 });
                 let ephemeral = s.spawn(|| state.codex.stop_ephemeral(deadline));
                 let runs = crate::runs::stop_live(&app, deadline, initial_runs)?;

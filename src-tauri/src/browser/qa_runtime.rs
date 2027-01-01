@@ -939,7 +939,12 @@ impl crate::integrations::ExternalCapability for BrowserQaCapability {
             Ok(count)
         })?;
         if let Some(app) = ctx.app {
-            shutdown(app);
+            let runtimes = app.state::<QaRuntimes>();
+            let stopped = ctx.stop_effect(|| {
+                let mut runs = runtimes.0.try_lock().map_err(|_| "Browser QA está cambiando de estado")?;
+                Ok(runs.drain().map(|(_, run)| run).collect::<Vec<_>>())
+            })?;
+            for run in stopped { run.stop(); }
         }
         let uncertain=ctx.db(|conn|{
             let mut query=conn.prepare("SELECT id FROM automation_actions WHERE provider='browser_qa' AND status='running'").map_err(err)?;
