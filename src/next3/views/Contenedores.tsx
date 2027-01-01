@@ -135,7 +135,7 @@ export function Contenedores(p: { app: App }) {
       if (!viva) return;
       const at = Date.now();
       if (r.output.trim()) apuntar(c.id, { at, texto: r.output.replace(/\n$/, '') });
-      if (r.code !== 0) apuntar(c.id, { at, texto: r.code === null ? 'Se interrumpió' : `Terminó con el código ${r.code}`, tono: 'bad' });
+      apuntar(c.id, { at, texto: r.code === null ? 'Se interrumpió' : `Terminó con el código ${r.code}`, ...(r.code === 0 ? {} : { tono: 'bad' }) });
     } catch (e) { if (viva) apuntar(c.id, { at: Date.now(), texto: texto(e), tono: 'bad' }); }
     finally { if (viva) setEjecutando(null); }
   };

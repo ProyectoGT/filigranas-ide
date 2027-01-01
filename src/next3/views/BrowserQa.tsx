@@ -25,11 +25,10 @@ const KINDS: [QaRuntimeCommand['kind'], string, 'sel' | 'val' | 'url' | 'none' |
 ];
 const MUTATING = QA_MUTATING;
 
-export type QaCapture = { runId: string; sha: string; bytes: number; seq: number; path: string };
+export type QaCapture = { runId: string; sha: string; bytes: number; seq: number; path: string | null };
 /** `distinta`: la captura no coincide con la referencia guardada. Es un aviso, no un fallo de la prueba. */
 export type QaStep = { seq: number; kind: string; label: string; status: 'ok' | 'running' | 'failed'; detail: string; distinta?: boolean };
 
-const rutaDe = (u: string | undefined) => { try { return new URL(u ?? '').pathname; } catch { return '/'; } };
 /** Nunca «0 %» si hay algo distinto. */
 export const pct = (n: number) => (n > 0 && n < .1 ? 'menos del 0,1 %' : n.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %');
 
@@ -296,11 +295,12 @@ export function createQa(a: App, target: () => string) {
       if (Array.isArray(obs.logs)) setLogs(l => [...l, ...obs.logs].slice(-200));
       if (Array.isArray(obs.nodes)) setDom(obs.nodes);
       if (obs.artifact) {
-        const c = { runId, sha: String(obs.sha256), bytes: Number(obs.bytes), seq, path: String(obs.path ?? rutaDe(run()?.url)) };
+        const c = { runId, sha: String(obs.sha256), bytes: Number(obs.bytes), seq, path: typeof obs.path === 'string' ? obs.path : null };
         setCapture(c);
+        setComparacion(null);
         void comparar(c, opEpoch, project);
       }
-      const detail = obs.artifact ? String(obs.path ?? '') : obs.matched ? 'coincide' : obs.url ?? (out.result as any)?.status ?? 'observado';
+      const detail = obs.artifact ? String(obs.path ?? 'Captura sin página confirmada') : obs.matched ? 'coincide' : obs.url ?? (out.result as any)?.status ?? 'observado';
       setSteps(l => l.map(x => (x.seq === seq ? { ...x, status: 'ok', detail } : x)));
       return true;
     } catch (e) {
@@ -311,7 +311,10 @@ export function createQa(a: App, target: () => string) {
     }
   }
   /** La comparación va aparte: si falla, la captura y la prueba siguen valiendo. */
+  const [guardandoReferencia, setGuardandoReferencia] = createSignal(false);
   async function comparar(c: QaCapture, opEpoch: number, project: string, guardar = false) {
+    if (!c.path || (guardar && guardandoReferencia())) return;
+    if (guardar) setGuardandoReferencia(true);
     try {
       const r = await (guardar ? browserQa.setReference : browserQa.compareReference)(c.runId, c.sha, c.path);
       if (!r || !isActiveRun(opEpoch, c.runId, project) || capture()?.seq !== c.seq) return;
@@ -320,6 +323,8 @@ export function createQa(a: App, target: () => string) {
       if (guardar) a.toast({ tone: 'ok', title: 'Referencia guardada', detail: c.path });
     } catch (e) {
       if (isActiveRun(opEpoch, c.runId, project)) a.toast({ tone: 'warn', title: guardar ? 'No se pudo guardar la referencia' : 'No se pudo comparar la captura', detail: String(e) });
+    } finally {
+      if (guardar) setGuardandoReferencia(false);
     }
   }
   const usarReferencia = () => { const c = capture(), r = run(); if (c && r && r.runId === c.runId) return comparar(c, epoch, r.project, true); };
@@ -333,7 +338,7 @@ export function createQa(a: App, target: () => string) {
     if (s && s.status !== 'stopped') void qaPolicy.control(s.id, 'stop').catch(() => {});
     if (r) void browserQa.stop(r.runId).catch(() => {});
   });
-  return { proyecto: () => a.project?.(), session, run, capture, comparacion, usarReferencia, steps, logs, dom, cursor, busy, open, control: controlFromPanel, finish, exec };
+  return { proyecto: () => a.project?.(), session, run, capture, comparacion, usarReferencia, guardandoReferencia, steps, logs, dom, cursor, busy, open, control: controlFromPanel, finish, exec };
 }
 export type Qa = ReturnType<typeof createQa>;
 
@@ -439,7 +444,7 @@ export function QaPanel(p: { qa: Qa }) {
         <Show when={cmp()}>{c => (
           <div class="ht-cmp">
             <Show when={c().reference}>{src => <figure><img src={src()} alt="Referencia" /><figcaption>Referencia</figcaption></figure>}</Show>
-            <figure><img src={c().current} alt="Captura actual" /><figcaption>Ahora<Show when={c().percent !== 0}><button class="ib" data-n="Usar como referencia" aria-label="Usar como referencia" onClick={() => void q.usarReferencia()}><Icon name="check" size={14} /></button></Show></figcaption></figure>
+            <figure><img src={c().current} alt="Captura actual" /><figcaption>Ahora<Show when={c().percent !== 0}><button class="ib" data-n="Usar como referencia" aria-label="Usar como referencia" disabled={q.guardandoReferencia()} onClick={() => void q.usarReferencia()}><Icon name="check" size={14} /></button></Show></figcaption></figure>
           </div>)}</Show>
         <Show when={activePending()}>{pnd => (
           <div class="pet ht-per" data-pending-run-id={pnd().runId}><div><strong>Autorizar: {nombre(pnd().cmd.kind).toLowerCase()}</strong><span class="path">{(pnd().cmd as any).selector ?? (pnd().cmd as any).key ?? 'la página'}{(pnd().cmd as any).value ? ' ← ' + (pnd().cmd as any).value : (pnd().cmd as any).to ? ' → ' + (pnd().cmd as any).to : ''}</span></div>

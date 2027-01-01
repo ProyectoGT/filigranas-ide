@@ -600,7 +600,14 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
       } else if (a.kind === 'capture' || a.kind === 'assertVisual') {
         // Clean acceptance captures exclude cursor; activity photos explicitly include it.
         if (!a.includeCursor || a.kind === 'assertVisual') await evaluate(`document.getElementById('__filigranas_qa_cursor')?.remove()`);
+        const before = (await call('Page.getFrameTree')).frameTree.frame;
         const { data } = await call('Page.captureScreenshot', { format: 'png' });
+        const after = (await call('Page.getFrameTree')).frameTree.frame;
+        let path;
+        if (before.loaderId === after.loaderId && before.url === after.url) {
+          const url = new URL(after.url);
+          if (url.protocol === 'https:' || url.protocol === 'http:') path = url.pathname + url.search + url.hash;
+        }
         const bytes = Buffer.from(data, 'base64');
         if (bytes.length > 8 * 1024 * 1024) throw Error('qa_evidence_too_large');
         evidenceBytes+=bytes.length;
@@ -608,7 +615,7 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
         const hash = createHash('sha256').update(bytes).digest('hex');
         await mkdir(config.evidenceDir, { recursive: true });
         await writeFile(join(config.evidenceDir, hash + '.png'), bytes, { flag: 'wx' }).catch(e => { if (e.code !== 'EEXIST') throw e; });
-        observation = { artifact: hash + '.png', sha256: hash, bytes: bytes.length };
+        observation = { artifact: hash + '.png', sha256: hash, bytes: bytes.length, ...(path ? { path } : {}) };
         if (a.kind === 'assertVisual' && hash !== a.expectedSha256) {
           const error=Error('qa_visual_assertion_failed'); error.observation=observation; throw error;
         }

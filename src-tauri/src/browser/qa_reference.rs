@@ -149,9 +149,10 @@ pub async fn qa_reference_set(app: AppHandle, run_id: String, sha256: String, pa
 /// Escribe aparte y renombra: un corte a medias no estropea la referencia anterior.
 fn save(path: &Path, bytes: &[u8]) -> CmdResult<()> {
     std::fs::create_dir_all(path.parent().ok_or("ruta no válida")?).map_err(err)?;
-    let temp = path.with_extension("tmp");
-    std::fs::write(&temp, bytes).map_err(err)?;
-    std::fs::rename(&temp, path).map_err(err)
+    let temp = path.with_extension(format!("{}.tmp", uuid::Uuid::new_v4()));
+    let result = std::fs::write(&temp, bytes).and_then(|()| std::fs::rename(&temp, path));
+    if result.is_err() { let _ = std::fs::remove_file(&temp); }
+    result.map_err(err)
 }
 
 #[cfg(test)]

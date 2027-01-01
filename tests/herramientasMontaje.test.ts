@@ -59,7 +59,7 @@ const state: any = {
             runId: args.runId,
             headSha: 'a41c9e2000000000000000000000000000000000',
             sequence: args.sequence,
-            result: { status: 'ok', observation: { artifact: sha + '.png', sha256: sha, bytes: 12288, path: '/ajustes/permisos' } },
+            result: { status: 'ok', observation: { artifact: sha + '.png', sha256: sha, bytes: 12288, path: state.capNum === 5 ? undefined : '/detalle?tab=2' } },
           };
         }
         return {
@@ -195,6 +195,7 @@ function setVal(el: HTMLInputElement, value: string) {
             state.execCalls.push({ id, cmd });
             if (state.execMode === 'exit127') return { code: 127, output: 'sh: psq: not found\\n' };
             if (state.execMode === 'signal') return { code: null, output: '' };
+            if (cmd === 'true') return { code: 0, output: '' };
             if (state.execMode === 'error') throw new Error('Sin respuesta en 120 s. El comando puede seguir en marcha dentro del contenedor.');
             return { code: 0, output: 'node v24.0.0\\n' };
           },
@@ -224,6 +225,9 @@ function setVal(el: HTMLInputElement, value: string) {
       await waitUntil(() => (root.querySelector('.ht-lo')?.textContent ?? '').includes('node v24.0.0'), 'salida de comando visible');
       ok(state.execCalls.length === 1 && state.execCalls[0].cmd === 'node -v', 'containerExec recibió comando exacto');
       ok(cmdInput.value === '', 'input limpiado tras enviar');
+      setVal(cmdInput, 'true');
+      runBtn.click();
+      await waitUntil(() => (root.querySelector('.ht-lo')?.textContent?.match(/Terminó con el código 0/g) ?? []).length === 2, 'muestra el código 0 cuando el comando no escribe salida');
 
       // Código de salida distinto de 0
       state.execMode = 'exit127';
@@ -294,7 +298,7 @@ function setVal(el: HTMLInputElement, value: string) {
       // 2b. Guardar como referencia
       btn(root, 'Usar como referencia')!.click();
       await waitUntil(() => qaRef.steps().some(s => s.kind === 'capture' && s.detail === 'igual que la referencia'), 'tras guardar referencia indica igual que la referencia');
-      ok(state.qaSetRefCalls.length === 1 && state.qaSetRefCalls[0].page === '/ajustes/permisos', 'qa_reference_set llamado con ruta correcta');
+      ok(state.qaSetRefCalls.length === 1 && state.qaSetRefCalls[0].page === '/detalle?tab=2', 'qa_reference_set llamado con ruta correcta');
       ok(root.querySelectorAll('.ht-cmp figure').length === 2, 'muestra Referencia y Ahora tras guardar');
       ok(!btn(root, 'Usar como referencia'), 'botón Usar como referencia oculto cuando percent === 0');
       ok(toastsQa.some(t => t.title === 'Referencia guardada'), 'toast de referencia guardada');
@@ -316,6 +320,10 @@ function setVal(el: HTMLInputElement, value: string) {
       btn(root, 'Captura')!.click();
       await waitUntil(() => toastsQa.some(t => t.title === 'No se pudo comparar la captura'), 'aviso si falla qa_reference_compare');
       ok(qaRef.steps().find(s => s.seq === 5)?.status === 'ok', 'el paso de captura sigue ok aunque falle la comparación');
+      const attemptsBeforeUnconfirmed = state.qaCompareCalls.length;
+      btn(root, 'Captura')!.click();
+      await waitUntil(() => qaRef.steps().some(s => s.seq === 6 && s.detail === 'Captura sin página confirmada'), 'aviso para captura sin ruta observada');
+      ok(state.qaCompareCalls.length === attemptsBeforeUnconfirmed && !btn(root, 'Usar como referencia'), 'no se asigna la captura a la ruta anterior');
 
       dispose();
       root.innerHTML = '';
@@ -393,6 +401,7 @@ const state: any = {
     '/repo/alfa/src/permisos.rs': 'pub fn grant() {\\n    db.insert();\\n    Ok(())\\n}\\n',
   },
   sent: [] as { id: number; text: string }[],
+  releaseSend: null as (() => void) | null,
 };
 
 (window as any).__TAURI_INTERNALS__ = {
@@ -411,6 +420,7 @@ const state: any = {
         return [{ name: 'permisos.rs', path: '/repo/alfa/src/permisos.rs', dir: false }];
       case 'session_send':
         state.sent.push({ id: args.id, text: args.text });
+        await new Promise<void>(resolve => { state.releaseSend = resolve; });
         return null;
       case 'session_list':
         return [{
@@ -514,13 +524,17 @@ function setVal(el: HTMLInputElement, value: string) {
     // Enviar petición con cambios no guardados
     setVal(askInput, 'Añade manejo de errores');
     btn(root, 'Enviar con el código')!.click();
+    await waitUntil(() => !!state.releaseSend, 'envío en curso');
+    ok(appState.drafts['42'] === 'borrador previo del usuario', 'el borrador sigue visible durante el envío');
+    appActions.setDraft('42', 'borrador previo del usuario y una edición nueva');
+    state.releaseSend!();
     await waitUntil(() => state.sent.length === 1 && !root.querySelector('.ht-pre'), 'session_send llamado y barra cerrada');
     const msg = state.sent[0].text;
     ok(msg.includes('En \`src/permisos.rs\`, líneas 2-3:'), 'incluye archivo y líneas');
     ok(msg.includes('// editado sin guardar'), 'incluye texto seleccionado');
     ok(msg.includes('aún no está guardado'), 'avisa de cambios no guardados');
     ok(msg.includes('Añade manejo de errores'), 'incluye la petición del usuario');
-    ok(appState.drafts['42'] === 'borrador previo del usuario', 'pedir() conserva el borrador previo del compositor');
+    ok(appState.drafts['42'] === 'borrador previo del usuario y una edición nueva', 'pedir() conserva el borrador previo del compositor');
 
     // Guardar archivo -> toast con «Decírselo a Programador» que escribe en el chat SIN enviarlo
     const sentBeforeSave = state.sent.length;
