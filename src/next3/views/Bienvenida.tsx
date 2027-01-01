@@ -79,6 +79,7 @@ export function Bienvenida(p: { app: App; onDone: () => void }) {
   const [candidatos, setCandidatos] = createSignal<ProjectCandidate[]>([]);
   const [seleccionados, setSeleccionados] = createSignal<string[]>([]);
   const [entrando, setEntrando] = createSignal(false);
+  const [escaneando, setEscaneando] = createSignal(true);
   const [error, setError] = createSignal<string | null>(null);
 
   let alive = true;
@@ -86,7 +87,10 @@ export function Bienvenida(p: { app: App; onDone: () => void }) {
 
   const escanear = async (dir: string) => {
     const seq = ++scanSeq;
+    setEscaneando(true);
     setCarpeta(dir);
+    setCandidatos([]);
+    setSeleccionados([]);
     try {
       const found = await proyectos.projectsIn(dir);
       if (!alive || seq !== scanSeq) return;
@@ -97,6 +101,8 @@ export function Bienvenida(p: { app: App; onDone: () => void }) {
       if (!alive || seq !== scanSeq) return;
       setCandidatos([]);
       setSeleccionados([]);
+    } finally {
+      if (alive && seq === scanSeq) setEscaneando(false);
     }
   };
 
@@ -104,12 +110,12 @@ export function Bienvenida(p: { app: App; onDone: () => void }) {
     void refrescarConexiones();
     void ipcApi.defaultRoot().then(
       (root) => {
-        if (!alive) return;
+        if (!alive || scanSeq) return;
         const target = root || '~/repositorios';
         void escanear(target);
       },
       () => {
-        if (alive) void escanear('~/repositorios');
+        if (alive && !scanSeq) void escanear('~/repositorios');
       },
     );
     onCleanup(() => {
@@ -155,7 +161,7 @@ export function Bienvenida(p: { app: App; onDone: () => void }) {
   };
 
   const entrar = async () => {
-    if (entrando()) return;
+    if (entrando() || (hayAgente() && escaneando())) return;
     setEntrando(true);
     setError(null);
     try {
@@ -277,7 +283,7 @@ export function Bienvenida(p: { app: App; onDone: () => void }) {
             <div class="sale" data-welcome-projects="true">
               <h4>
                 Encontrados en{' '}
-                <button type="button" class="mono lk" data-n="Cambiar de carpeta" onClick={() => void cambiarCarpeta()}>
+                <button type="button" class="mono lk" data-n="Cambiar de carpeta" disabled={entrando()} onClick={() => void cambiarCarpeta()}>
                   {acortarRuta(carpeta())}
                 </button>
               </h4>
@@ -345,7 +351,7 @@ export function Bienvenida(p: { app: App; onDone: () => void }) {
             <button
               type="button"
               class="btn solid"
-              disabled={!hayAgente() || entrando()}
+              disabled={!hayAgente() || entrando() || escaneando()}
               onClick={() => void entrar()}
             >
               {hayAgente() && seleccionados().length
