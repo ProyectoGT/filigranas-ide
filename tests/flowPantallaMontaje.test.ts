@@ -11,6 +11,7 @@ async function hasta(f: () => unknown, m: string, ms = 4000) { const t = Date.no
 (async () => {
   const informe = (x: string) => (window as any).__brainReport(x);
   try {
+    assert(matchMedia('(prefers-reduced-motion: no-preference)').matches, 'el navegador emula movimiento normal');
     await Promise.all([import('/src/next3/styles.css'), import('/src/next3/hilos.css')]); await import('/src/next3/registro.css'); await import('/src/next3/flow.css');
     const [{ render }, { DemoBackend }, { createApp }, { Flow }] = await Promise.all([import('solid-js/web'), import('/src/next3/data/backend.ts'), import('/src/next3/store.ts'), import('/src/next3/views/Flow.tsx')]);
     const app = createApp(new DemoBackend());
@@ -64,6 +65,12 @@ async function hasta(f: () => unknown, m: string, ms = 4000) { const t = Date.no
 `;
 
 test('Flow montado: títulos en su recuadro, dependencias, permiso desde la ficha, Git, panel estrecho y sin plan', { skip: !hasChromium(), timeout: 60_000 }, async () => {
-  const r = await runBrainMountHarness({ entrySource: HARNESS_TSX, title: 'Flow', reportTimeoutMs: 40_000, rootHtml: '<div id="root" style="width:1200px;height:800px;position:relative"></div>' });
+  const r = await runBrainMountHarness({
+    entrySource: HARNESS_TSX,
+    title: 'Flow',
+    reducedMotion: 'no-preference',
+    reportTimeoutMs: 40_000,
+    rootHtml: '<div id="root" style="width:1200px;height:800px;position:relative"></div>',
+  });
   assert.equal(r.outcome, 'PASS', formatMountDiagnostics(r));
 });
