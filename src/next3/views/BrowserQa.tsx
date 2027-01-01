@@ -79,6 +79,7 @@ export function createQa(a: App, target: () => string) {
   });
 
   async function open() {
+    if (busy()) return;
     const project = appState.activeProject;
     const t = qaTarget(target());
     if (!project || !t) {
@@ -201,22 +202,26 @@ export function createQa(a: App, target: () => string) {
   const controlFromPanel = (action: Parameters<typeof control>[0]) => control(action).catch(fail);
 
   async function finish() {
-    const r = run();
-    if (!r) return;
+    const r = run(), s = session();
+    if (!r || !s || s.project !== appState.activeProject || busy()) return;
     const opEpoch = ++epoch;
+    const isCurrent = () => isActiveEpoch(opEpoch, s.project) && session()?.id === s.id;
     clearClickTimer();
+    setBusy(true);
     setRun(null);
     setCapture(null);
     setCursor({ x: 0, y: 0, state: 'hidden' });
     try {
       const out = await browserQa.finish(r.runId, ACTOR);
-      const s = session();
-      const stopped = s ? await qaPolicy.control(s.id, 'stop') : null;
-      if (disposed || epoch !== opEpoch) return;
+      if (!isCurrent()) return;
+      const stopped = await qaPolicy.control(s.id, 'stop');
+      if (!isCurrent()) return;
       setSession(stopped);
       a.toast({ tone: 'ok', title: 'QA finalizado', detail: String((out as any).status ?? 'evidencia registrada') });
     } catch (e) {
-      if (!disposed && epoch === opEpoch) fail(e);
+      if (isCurrent()) fail(e);
+    } finally {
+      if (isActiveEpoch(opEpoch, s.project)) setBusy(false);
     }
   }
   /** Ejecuta un paso. Las mutaciones piden antes la concesión H4 (tu aprobación expresa). */

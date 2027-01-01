@@ -24,6 +24,7 @@ const ipcState = {
   startCalls: [] as any[],
   stopCalls: [] as string[],
   finishCalls: [] as string[],
+  finishDeferred: null as Deferred<any> | null,
   grantCalls: [] as any[],
   publicCalls: [] as any[],
   revokeCalls: [] as any[],
@@ -106,6 +107,7 @@ let cbId = 0;
       }
       case 'browser_qa_finish': {
         ipcState.finishCalls.push(args.runId);
+        if (ipcState.finishDeferred) return await ipcState.finishDeferred.promise;
         return { status: 'evidencia registrada', runId: args.runId };
       }
       case 'qa_public_origin_grant':
@@ -611,6 +613,25 @@ function setInputValue(el: HTMLInputElement | HTMLSelectElement, value: string) 
     await qaRef.open();
     assertOk(ipcState.startCalls.length === starts + 1 && qaRef.run()?.url === 'https://example.com/demo', 'arranca con autorización vigente');
     reportPhase('case8_control_qa_ok');
+
+    // Una finalización anterior no puede detener la sesión del nuevo proyecto.
+    const finishingId = qaRef.session()!.id;
+    ipcState.finishDeferred = defer<any>();
+    const finishing = qaRef.finish();
+    assertOk(qaRef.busy(), 'bloquea un nuevo inicio en el mismo proyecto mientras finaliza');
+    await appActions.selectProject(PROJECT_B);
+    await waitUntil(() => !qaRef.busy(), 'cambio de proyecto durante la finalización');
+    setTargetUrl(URL_B);
+    await qaRef.open();
+    const nextSession = qaRef.session()!.id;
+    const nextRun = qaRef.run()!.runId;
+    assertOk(nextSession !== finishingId, 'se abre otra sesión en B');
+    const nextStops = () => ipcState.controlCalls.filter(call => call.id === nextSession && call.action === 'stop').length;
+    const stopsBeforeFinish = nextStops();
+    ipcState.finishDeferred.resolve({ status: 'evidencia registrada' });
+    await finishing;
+    assertOk(nextStops() === stopsBeforeFinish, 'la finalización anterior no detiene la sesión nueva');
+    assertOk(qaRef.run()?.runId === nextRun, 'la ejecución nueva sigue activa');
 
     await sendReport('PASS');
   } catch (err: any) {
