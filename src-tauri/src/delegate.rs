@@ -13,7 +13,7 @@ use crate::{claude, db, err, AppState, CmdResult};
 
 /// Sube al cambiar las herramientas: los hilos creados con otra versión se
 /// sustituyen, porque Codex solo las acepta al crear el hilo.
-pub const TOOLS_VERSION: i64 = 11;
+pub const TOOLS_VERSION: i64 = 12;
 
 const ENGINES: [(&str, &str); 3] = [
     ("claude", "claude code"),
@@ -435,15 +435,19 @@ fn dispatch_delegation(app: &AppHandle, project: &str, parent: Option<i64>, pare
     let state=app.state::<AppState>();
     check_bounds(args)?;
     let proveedores=crate::jev::available_providers(&state)?;
-    let modelos=|engine:&str|->Vec<String> {
-        let catalogo=match engine {"claude"=>state.claude.cached_models(),"codex"=>state.codex.cached_models(),_=>return Vec::new()};
-        catalogo.ok().and_then(|v|v.as_array().map(|a|a.iter().filter_map(|m|m["id"].as_str().map(str::to_owned)).collect())).unwrap_or_default()
+    let codex_model_requested=args["modelo"].is_string() || args["opciones"].as_array().is_some_and(|options|
+        options.iter().any(|o|o["agentes"].as_array().is_some_and(|agents|agents.iter().any(|a|a["modelo"].is_string()))));
+    let codex_catalog=if codex_model_requested && proveedores.iter().any(|p|p=="codex") {state.codex.delegation_models(app).ok()} else {None};
+    let modelos_codex=||codex_catalog.clone();
+    let modelos=|engine:&str|->Option<Vec<String>> {
+        let catalogo=match engine {"claude"=>state.claude.cached_models(),_=>return None};
+        catalogo.ok().and_then(|v|v.as_array().map(|a|a.iter().filter_map(|m|m["id"].as_str().map(str::to_owned)).collect()))
     };
     let (lista,riesgo)={
         let conn=state.db.lock().map_err(err)?;
         let riesgo:String=parent_task.map(|t|conn.query_row("SELECT risk FROM tasks WHERE id=?1",[t],|r|r.get(0)).optional()).transpose().map_err(err)?.flatten().unwrap_or_else(||"normal".into());
         let fijaciones=crate::jev::fijaciones::cargar(&conn,project,None,None).map_err(err)?;
-        let entorno=crate::jev::opciones::Entorno{conn:&conn,project,parent,riesgo:&riesgo,proveedores:&proveedores,fijaciones:&fijaciones,modelos:&modelos};
+        let entorno=crate::jev::opciones::Entorno{conn:&conn,project,parent,riesgo:&riesgo,proveedores:&proveedores,fijaciones:&fijaciones,modelos:&modelos,modelos_codex:&modelos_codex};
         let mut lista=crate::jev::opciones::preparar(&entorno,args)?;
         // Cada encargo pasa las mismas comprobaciones que uno directo antes de que Jev lo vea.
         let (validas,malas):(Vec<_>,Vec<_>)=std::mem::take(&mut lista.validas).into_iter()
