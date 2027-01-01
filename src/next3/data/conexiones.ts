@@ -125,6 +125,7 @@ function applyAgentSteps(steps: AgentConnectStep[], epoch: number) {
         if (faseActiva(prev)) anyDone = true;
         setConexiones('agentes', step.id, { installed: true, connected: true, phase: null, error: null });
       } else if (step.phase === 'cancelled') {
+        if (faseActiva(prev)) appActions.pushToast('Conexión cancelada', 'info');
         setConexiones('agentes', step.id, { phase: null, error: null });
       } else if (step.phase === 'error') {
         setConexiones('agentes', step.id, { phase: null, error: step.message ?? 'No se ha podido conectar' });
@@ -221,11 +222,11 @@ export async function conectarAgente(id: AgenteConexionId): Promise<void> {
 
 /** Cancela la instalación o el inicio de sesión en curso de un agente. */
 export async function cancelarAgente(id: AgenteConexionId): Promise<void> {
-  setConexiones('agentes', id, { phase: null, error: null });
   try {
     await agentConnect.cancel(id);
-  } catch {
-    // Si el proceso ya terminó no bloqueamos la interfaz.
+    scheduleAgentPoll(agentEpoch);
+  } catch (e) {
+    setConexiones('agentes', id, 'error', msg(e));
   }
 }
 

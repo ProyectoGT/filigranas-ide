@@ -45,6 +45,8 @@ struct Job {
     step: Step,
     cancelled: Arc<AtomicBool>,
     pid: Option<u32>,
+    #[cfg(unix)]
+    terminal_cancel: Option<std::path::PathBuf>,
 }
 
 static JOBS: Mutex<BTreeMap<&'static str, Job>> = Mutex::new(BTreeMap::new());
@@ -111,7 +113,11 @@ fn set(id: &'static str, phase: Phase, message: Option<String>) {
     if let Ok(mut jobs) = JOBS.lock() {
         if let Some(job) = jobs.get_mut(id) {
             job.step = Step { id, phase, message };
-            if !phase.active() { job.pid = None; }
+            if !phase.active() {
+                job.pid = None;
+                #[cfg(unix)]
+                { job.terminal_cancel = None; }
+            }
         }
     }
 }
@@ -127,7 +133,12 @@ fn wait(id: &'static str, mut command: Command, limit: Duration, cancelled: &Ato
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child: Child = command.spawn().map_err(|_| "No se ha podido abrir".to_string())?;
+    if cancelled.load(Ordering::SeqCst) { return Ok(End::Cancelled); }
+    let child = command.spawn().map_err(|_| "No se ha podido abrir".to_string())?;
+    wait_child(id, child, limit, cancelled)
+}
+
+fn wait_child(id: &'static str, mut child: Child, limit: Duration, cancelled: &AtomicBool) -> CmdResult<End> {
     if let Ok(mut jobs) = JOBS.lock() {
         if let Some(job) = jobs.get_mut(id) { job.pid = Some(child.id()); }
     }
@@ -138,7 +149,12 @@ fn wait(id: &'static str, mut command: Command, limit: Duration, cancelled: &Ato
             return Ok(End::Cancelled);
         }
         match child.try_wait().map_err(err)? {
-            Some(status) => return Ok(End::Finished(status.success())),
+            Some(status) => {
+                if let Ok(mut jobs) = JOBS.lock() {
+                    if let Some(job) = jobs.get_mut(id) { job.pid = None; }
+                }
+                return Ok(End::Finished(status.success()));
+            }
             None if Instant::now() >= deadline => {
                 cli::kill_child_tree(child);
                 return Ok(End::Expired);
@@ -182,14 +198,10 @@ fn connect(app: &AppHandle, agent: &'static Agent, cancelled: &AtomicBool) -> Cm
         }
         Login::Terminal(order) => {
             set(agent.id, Phase::Terminal, None);
-            open_terminal(order)?;
-            let deadline = Instant::now() + LOGIN_LIMIT;
-            while !tools::has_session(agent.id) {
-                for _ in 0..20 {
-                    if cancelled.load(Ordering::SeqCst) { return Ok(false); }
-                    std::thread::sleep(Duration::from_millis(150));
-                }
-                if Instant::now() >= deadline { return Err("El inicio de sesión ha caducado".into()); }
+            match terminal_login(agent.id, order, cancelled)? {
+                End::Cancelled => return Ok(false),
+                End::Expired => return Err("El inicio de sesión ha caducado".into()),
+                End::Finished(_) => {}
             }
         }
         Login::None => {}
@@ -202,38 +214,96 @@ fn connected(app: &AppHandle, id: &str) -> CmdResult<bool> {
     Ok(providers::probe_now(app, id)?.connected == Some(true))
 }
 
-/// Abre la orden en el terminal del sistema: hay CLI que preguntan antes de abrir el navegador.
-fn open_terminal(order: &str) -> CmdResult<()> {
-    #[cfg(windows)]
-    let mut command = {
-        let mut command = cli::command("cmd");
-        command.args(["/C", "start", "Filigranas", "cmd", "/K", order]);
+/// La CLI conserva su terminal interactivo y Filigranas controla cuándo acaba.
+#[cfg(windows)]
+fn terminal_login(id: &'static str, order: &str, cancelled: &AtomicBool) -> CmdResult<End> {
+    use std::os::windows::process::CommandExt;
+    use windows_sys::Win32::System::Threading::CREATE_NEW_CONSOLE;
+    if cancelled.load(Ordering::SeqCst) { return Ok(End::Cancelled); }
+    let mut command = cli::command("cmd");
+    command.creation_flags(CREATE_NEW_CONSOLE).args(["/D", "/C", order]);
+    if let Some(path) = cli::login_path() { command.env("PATH", path); }
+    let child = command.spawn().map_err(|_| format!("Abre un terminal y escribe: {order}"))?;
+    wait_child(id, child, LOGIN_LIMIT, cancelled)
+}
+
+#[cfg(unix)]
+fn terminal_login(id: &'static str, order: &str, cancelled: &AtomicBool) -> CmdResult<End> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+
+    let dir = std::env::temp_dir().join(format!("filigranas-{}", uuid::Uuid::new_v4()));
+    std::fs::DirBuilder::new().mode(0o700).create(&dir).map_err(err)?;
+    struct TerminalDir(std::path::PathBuf);
+    impl Drop for TerminalDir {
+        fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); }
+    }
+    let dir = TerminalDir(dir);
+    let cancel = dir.0.join("cancel");
+    let result = dir.0.join("result");
+    let file = dir.0.join("Conectar.command");
+    let path = cli::login_path().unwrap_or_default().replace('\'', "'\\''");
+    // El terminal es un proceso ajeno. Un supervisor local vigila la orden y
+    // deja el estado final solo después de que su hijo interactivo termine.
+    let script = format!(r#"#!/bin/sh
+dir=${{0%/*}}
+[ ! -e "$dir/cancel" ] || {{ printf '%s\n' cancelled > "$dir/result"; exit 0; }}
+[ -n '{path}' ] && export PATH='{path}'
+{order} </dev/tty &
+auth=$!
+(
+    while [ -d "$dir" ] && [ ! -e "$dir/cancel" ]; do sleep 0.1; done
+    kill -KILL "$auth" 2>/dev/null
+) &
+watch=$!
+trap 'kill -KILL "$auth" 2>/dev/null' HUP INT TERM
+wait "$auth"
+status=$?
+kill "$watch" 2>/dev/null
+if [ -e "$dir/cancel" ]; then
+    printf '%s\n' cancelled > "$dir/result"
+else
+    printf '%s\n' "$status" > "$dir/result"
+fi
+"#);
+    std::fs::OpenOptions::new().write(true).create_new(true).mode(0o700).open(&file)
+        .and_then(|mut out| out.write_all(script.as_bytes())).map_err(err)?;
+    {
+        let mut jobs = JOBS.lock().map_err(err)?;
+        if let Some(job) = jobs.get_mut(id) { job.terminal_cancel = Some(cancel.clone()); }
+    }
+    if cancelled.load(Ordering::SeqCst) { return Ok(End::Cancelled); }
+    let mut command = if cfg!(target_os = "macos") {
+        let mut command = cli::command("open");
+        command.args(["-a", "Terminal"]);
+        command
+    } else {
+        let mut command = cli::command("x-terminal-emulator");
+        command.arg("-e");
         command
     };
-    #[cfg(not(windows))]
-    let mut command = {
-        use std::io::Write;
-        use std::os::unix::fs::OpenOptionsExt;
-        let file = std::env::temp_dir().join(format!("filigranas-{}.command", uuid::Uuid::new_v4()));
-        let path = cli::login_path().unwrap_or_default().replace('\'', "'\\''");
-        // El propio archivo se borra al empezar: no queda nada en la carpeta temporal.
-        std::fs::OpenOptions::new().write(true).create_new(true).mode(0o700).open(&file)
-            .and_then(|mut out| write!(out, "#!/bin/sh\nrm -f \"$0\"\n[ -n '{path}' ] && export PATH='{path}'\n{order}\n")).map_err(err)?;
-        let mut command = if cfg!(target_os = "macos") {
-            let mut command = cli::command("open");
-            command.args(["-a", "Terminal"]);
-            command
-        } else {
-            let mut command = cli::command("x-terminal-emulator");
-            command.arg("-e");
-            command
-        };
-        command.arg(&file);
-        command
-    };
-    let mut child = command.spawn().map_err(|_| format!("Abre un terminal y escribe: {order}"))?;
+    let mut child = command.arg(&file).spawn().map_err(|_| format!("Abre un terminal y escribe: {order}"))?;
     std::thread::spawn(move || { let _ = child.wait(); });
-    Ok(())
+    let deadline = Instant::now() + LOGIN_LIMIT;
+    let mut stopping = None;
+    loop {
+        if let Ok(text) = std::fs::read_to_string(&result) {
+            let text = text.trim();
+            if text == "cancelled" || stopping.is_some() {
+                return Ok(if cancelled.load(Ordering::SeqCst) { End::Cancelled } else { End::Expired });
+            }
+            if let Ok(code) = text.parse::<i32>() { return Ok(End::Finished(code == 0)); }
+        }
+        let cancel_requested = cancelled.load(Ordering::SeqCst);
+        if stopping.is_none() && (cancel_requested || Instant::now() >= deadline) {
+            std::fs::write(&cancel, []).map_err(err)?;
+            stopping = Some(Instant::now() + Duration::from_secs(5));
+        }
+        if stopping.is_some_and(|limit| Instant::now() >= limit) {
+            return Err("No se pudo confirmar el cierre del inicio de sesión en Terminal".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
 }
 
 #[tauri::command]
@@ -244,11 +314,15 @@ pub fn agent_connect(app: AppHandle, id: String) -> CmdResult<Step> {
     {
         let mut jobs = JOBS.lock().map_err(err)?;
         if let Some(job) = jobs.get(agent.id).filter(|job| job.step.phase.active()) { return Ok(job.step.clone()); }
-        jobs.insert(agent.id, Job { step: step.clone(), cancelled: cancelled.clone(), pid: None });
+        jobs.insert(agent.id, Job {
+            step: step.clone(), cancelled: cancelled.clone(), pid: None,
+            #[cfg(unix)]
+            terminal_cancel: None,
+        });
     }
     std::thread::spawn(move || {
         match connect(&app, agent, &cancelled) {
-            _ if cancelled.load(Ordering::SeqCst) => set(agent.id, Phase::Cancelled, None),
+            Ok(_) if cancelled.load(Ordering::SeqCst) => set(agent.id, Phase::Cancelled, None),
             Ok(true) => set(agent.id, Phase::Done, None),
             Ok(false) => set(agent.id, Phase::Cancelled, None),
             Err(message) => set(agent.id, Phase::Error, Some(message)),
@@ -275,6 +349,8 @@ pub(crate) fn shutdown() {
     for job in jobs.values().filter(|job| job.step.phase.active()) {
         job.cancelled.store(true, Ordering::SeqCst);
         if let Some(pid) = job.pid { cli::kill_pid_tree(pid); }
+        #[cfg(unix)]
+        if let Some(cancel) = &job.terminal_cancel { let _ = std::fs::write(cancel, []); }
     }
 }
 
