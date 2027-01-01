@@ -793,6 +793,8 @@ mockIPC(
       case 'browser_qa_finish':
       case 'browser_qa_stop':
       case 'browser_qa_capabilities':
+      case 'qa_reference_compare':
+      case 'qa_reference_set':
       case 'sandbox_exec':
       case 'sandbox_bind':
       case 'sandbox_reconcile':
@@ -1959,6 +1961,8 @@ mockIPC(
         return null;
       case 'container_logs':
         return '2026-11-27T07:45:01.000Z database system is ready to accept connections\n2026-11-27T07:48:12.140Z checkpoint complete: wrote 12 buffers';
+      case 'container_exec':
+        return { code: 0, output: 'simulación: ' + String(a.command) };
       case 'plugin:dialog|open':
         return ROOT;
       // Compositor inteligente: respuestas deterministas para trabajar la interfaz.

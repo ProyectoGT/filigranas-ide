@@ -23,6 +23,7 @@ import { iniciarDiarios, startEventHub } from './app/events';
 // Las últimas: también por detrás de los estilos que importa cada componente.
 import './next3/pulido.css';
 import './next3/hilos.css';
+import './next3/herramientas.css';
 import './next3/registro.css';
 import './next3/flow.css';
 import './next3/inicio.css';

@@ -12,6 +12,7 @@ use crate::{err, AppState, CmdResult};
 const PREFIX: &str = "integrated-browser-";
 /// Tope de posición y tamaño lógico del área nativa del navegador.
 const MAX_BOUND: f64 = 16384.0;
+pub mod qa_reference;
 pub mod qa_runtime;
 pub use qa_runtime::QaRuntimes;
 

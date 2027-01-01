@@ -185,6 +185,8 @@ test('FE-09: RealBackend.world() proyecta solo la revisión actual (rN) de cada 
       ['src/ipc.ts', \`
         export const brain = { links: async () => [], canvas: async () => null, saveCanvas: async () => {}, link: async () => {}, unlink: async () => {} };
         export const dockerContainers = { list: async () => ({ status: 'ok', message: null, compose: [], linked: [] }), action: async () => {} };
+        export const sandboxes = { list: async () => [], create: async () => ({}), stop: async () => {}, remove: async () => {}, exec: async () => ({ stdout: '', stderr: '', exitCode: 0 }), diagnostics: async () => ({ available: false, reason: 'stub' }) };
+        export const workSessions = { current: async () => null };
         export const git = { log: async () => [], branchInventory: async () => null, status: async () => ({ branch: 'main', changes: [] }), diffRef: async () => ({ old: '', new: '' }) };
         export const githubPr = { listRepo: async () => ({ authenticated: true, error: null, pulls: [] }) };
         export const pr = {}; export const cancelReview = async () => {};

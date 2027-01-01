@@ -72,7 +72,7 @@ fn an_empty_catalog_is_a_valid_ok_listing_but_the_daemon_is_never_queried_for_it
             other => panic!("consulta inesperada: {other}"),
         }
     });
-    let view = tauri::async_runtime::block_on(list_with(&project, &HashMap::new(), &cli));
+    let view = tauri::async_runtime::block_on(list_with(&project, &HashMap::new(), &cli, true));
     assert_eq!(view.status, "ok");
     assert!(view.message.is_none());
     assert_eq!(view.engine.as_deref(), Some("Docker 27.5.1 · Compose 2.32.4"));
@@ -99,7 +99,7 @@ fn disconnection_absence_denial_and_timeout_are_distinct_states_never_an_empty_o
             // `failure` traduce los errores de la CLI; el ausente llega del runner.
             Err(if *expected == "absent" { command_failure(stderr.to_string()) } else { failure(stderr) })
         });
-        let view = tauri::async_runtime::block_on(list_with(&project, &HashMap::new(), &cli));
+        let view = tauri::async_runtime::block_on(list_with(&project, &HashMap::new(), &cli, true));
         assert_eq!(&view.status, expected, "{name}");
         assert_ne!(view.status, "ok", "{name}: un error no es un listado vacío");
         assert!(view.message.as_deref().is_some_and(|message| !message.trim().is_empty()), "{name}");
@@ -108,7 +108,7 @@ fn disconnection_absence_denial_and_timeout_are_distinct_states_never_an_empty_o
         assert!(view.engine.is_none(), "{name}: no se inventa un motor");
     }
     let timeout = Fake(|_args: &[String]| -> DockerReply { Err(("timeout".into(), "Docker no respondió".into())) });
-    let view = tauri::async_runtime::block_on(list_with(&project, &HashMap::new(), &timeout));
+    let view = tauri::async_runtime::block_on(list_with(&project, &HashMap::new(), &timeout, true));
     assert_eq!(view.status, "timeout");
     assert_ne!(view.status, "ok");
     let _ = std::fs::remove_dir_all(&project);
@@ -150,7 +150,7 @@ fn a_failed_or_malformed_inspect_after_listing_ids_is_an_error_not_an_empty_list
                 other => panic!("consulta inesperada: {other}"),
             }
         });
-        let view = tauri::async_runtime::block_on(list_with(&project, &HashMap::new(), &cli));
+        let view = tauri::async_runtime::block_on(list_with(&project, &HashMap::new(), &cli, true));
         assert_ne!(view.status, "ok", "{name}");
         assert_eq!(view.status, if name == "fallo" { "stopped" } else { "error" }, "{name}");
         assert!(view.compose.is_empty() && view.linked.is_empty() && view.unlinked.is_empty(), "{name}");
@@ -182,7 +182,7 @@ fn compose_linked_and_unlinked_are_scoped_to_the_project_and_no_env_reaches_the_
             other => panic!("consulta inesperada: {other}"),
         }
     });
-    let view = tauri::async_runtime::block_on(list_with(&project, &links, &cli));
+    let view = tauri::async_runtime::block_on(list_with(&project, &links, &cli, true));
     assert_eq!(view.status, "ok");
     let names = |list: &[Container]| list.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
     assert_eq!(names(&view.compose), ["bitacola-db-1", "redis"]);
@@ -221,7 +221,7 @@ fn engine_detection_failure_keeps_the_container_listing_valid() {
             other => panic!("consulta inesperada: {other}"),
         }
     });
-    let view = tauri::async_runtime::block_on(list_with(&project, &HashMap::new(), &cli));
+    let view = tauri::async_runtime::block_on(list_with(&project, &HashMap::new(), &cli, true));
     assert_eq!(view.status, "ok", "el catálogo de contenedores sí se leyó");
     assert!(view.engine.is_none());
     assert!(view.images.is_empty(), "un enriquecimiento fallido no inventa imágenes");

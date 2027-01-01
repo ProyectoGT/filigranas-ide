@@ -53,10 +53,10 @@ export function stop(sid: string) {
  * Envía un turno. Mientras la sesión responde, el texto va a la cola editable.
  * Devuelve false si no se envió (el Composer conserva entonces lo escrito).
  */
-export async function send(sid: string, parts: readonly InPart[], hooks: SlashHooks): Promise<boolean> {
+export async function send(sid: string, parts: readonly InPart[], hooks?: SlashHooks): Promise<boolean> {
   const { draft, chips } = partsToDraft(parts);
   // El núcleo también lo rechaza; aquí se evita pintar un turno que no va a salir.
-  if (appState.halt && !draft.trimStart().startsWith('/')) {
+  if (appState.halt && (!hooks || !draft.trimStart().startsWith('/'))) {
     appActions.pushToast('Detener está activo: reanuda para enviar. Tu mensaje sigue en el cuadro.', 'warn');
     return false;
   }
@@ -64,25 +64,27 @@ export async function send(sid: string, parts: readonly InPart[], hooks: SlashHo
     if (chips.length) { appActions.pushToast('Los adjuntos se envían cuando termine la respuesta en curso.', 'warn'); return false; }
     if (!draft.trim()) return false;
     appActions.enqueueMessage(sid, draft);
-    appActions.setDraft(sid, '');
+    if (hooks) appActions.setDraft(sid, '');
     appActions.pushToast('Mensaje añadido a la cola', 'info');
     return true;
   }
-  appActions.setDraft(sid, draft);
-  appActions.setChips(sid, chips);
+  if (hooks) {
+    appActions.setDraft(sid, draft);
+    appActions.setChips(sid, chips);
+  }
   const ok = await dispatchComposerSend({
     sessionId: sid,
-    getDraft: (s) => appState.drafts[s] ?? '',
-    setDraft: (s, t) => appActions.setDraft(s, t),
-    getChips: (s) => appState.chipsBySession[s] ?? [],
-    setChips: (s, c) => appActions.setChips(s, c),
+    getDraft: (s) => hooks ? appState.drafts[s] ?? '' : draft,
+    setDraft: (s, t) => { if (hooks) appActions.setDraft(s, t); },
+    getChips: (s) => hooks ? appState.chipsBySession[s] ?? [] : chips,
+    setChips: (s, c) => { if (hooks) appActions.setChips(s, c); },
     getSessionMeta: (s) => {
       const engine = appState.sessions[s]?.engine ?? 'claude';
       return { effort: appState.effortBySession[s] ?? (engine === 'opencode' ? undefined : 'Medio'), engine, model: appState.modelBySession[s] };
     },
-    setSendError: (s, e) => appActions.setSendError(s, e),
+    setSendError: (s, e) => { if (hooks) appActions.setSendError(s, e); },
     pendingSends,
-    getSlashItems: (q) => slashItems(sid, q, hooks),
+    getSlashItems: hooks ? (q) => slashItems(sid, q, hooks) : undefined,
     checkVision: async (engine, text, attachments) => {
       const vision = engine !== 'opencode';
       const files = attachments.filter((a): a is Extract<ChatAttachment, { kind: 'file' }> => a.kind === 'file').map((a) => ({ kind: 'file' as const, name: a.name, data: a.data }));
@@ -102,6 +104,11 @@ export async function send(sid: string, parts: readonly InPart[], hooks: SlashHo
     onToast: (m) => appActions.pushToast(m, 'warn'),
   });
   return ok;
+}
+
+/** Envía un mensaje escrito fuera del compositor sin tocar lo que haya a medio escribir en él. */
+export function pedir(sid: string, text: string): Promise<boolean> {
+  return send(sid, [{ kind: 'text', text }]);
 }
 
 /** Inserta texto en el compositor de la sesión `sid` (ver `inserts.ts`). */

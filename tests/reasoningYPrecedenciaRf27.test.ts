@@ -115,7 +115,8 @@ const stubs = new Map([
     export const inbox = { list: async () => [], save: async () => ({}), promoteToTask: async () => ({ taskId: 1 }) };
     export const h3Admission = { supervisionSnapshot: async () => null };
     export const providers = { health: async () => [], probe: async (id) => ({ id, connected: true, observedAt: 1, message: '', config: [], capabilities: null, quotaModel: null, quotaObservedAt: null }) };
-    export const sandboxes = { diagnostics: async () => null };
+    export const sandboxes = { diagnostics: async () => null, list: async () => [] };
+    export const workSessions = { current: async () => null };
     export const remotePairing = { serverStatus: async () => null };
     export const larry = { propose: async () => ({ commits: [] }), commit: async () => ({ created: [] }) };
     export const updateCheck = async () => null;

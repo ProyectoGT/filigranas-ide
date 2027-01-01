@@ -50,7 +50,7 @@ const visitas = async () => (await fetch('/__visitas__')).json() as Promise<stri
   try {
     const [{ render }, { appActions, appState }, { RealBackend }, { createApp }, { Browser }, intent] = await Promise.all([
       import('solid-js/web'), import('/src/app/store.ts'), import('/src/next3/data/real.ts'), import('/src/next3/store.ts'),
-      import('/src/next3/views/Tools.tsx'), import('/src/next3/ui/previewIntent.ts'),
+      import('/src/next3/views/Browser.tsx'), import('/src/next3/ui/previewIntent.ts'),
     ]);
     const app = createApp(new RealBackend());
     await app.boot();
@@ -118,7 +118,7 @@ const caso = Number(new URLSearchParams(location.search).get('caso') ?? 0);
   try {
     phase('caso' + caso);
     const [{ render }, { appState, appActions }, ed, { monacoIfLoaded }, { Archivos }] = await Promise.all([
-      import('solid-js/web'), import('/src/app/store.ts'), import('/src/next3/ui/editor.ts'), import('/src/monacoLoader.ts'), import('/src/next3/views/Simple.tsx'),
+      import('solid-js/web'), import('/src/app/store.ts'), import('/src/next3/ui/editor.ts'), import('/src/monacoLoader.ts'), import('/src/next3/views/Archivos.tsx'),
     ]);
     localStorage.clear();
     Object.assign(disco, { '/p/a.txt': 'uno\\r\\ndos', '/p/b.txt': 'contenido b', '/q/c.txt': 'contenido c' });
@@ -127,7 +127,7 @@ const caso = Number(new URLSearchParams(location.search).get('caso') ?? 0);
     const root = document.getElementById('root')!;
     root.style.cssText = 'width:1000px;height:600px';
     const avisos: any[] = [];
-    const app: any = { real: true, theme: () => 'noche', toast: (t: any) => { avisos.push(t); }, project: () => ({ path: '/p', name: 'p' }) };
+    const app: any = { projectId: () => null, sessionId: () => null, w: { sessions: [] }, api: {}, real: true, theme: () => 'noche', toast: (t: any) => { avisos.push(t); }, project: () => ({ path: '/p', name: 'p' }) };
     const quitar = render(() => <Archivos app={app} />, root);
     const ta = () => root.querySelector('.editor-slot > textarea.code') as HTMLTextAreaElement | null;
     const editores = () => (monacoIfLoaded()?.monaco.editor.getEditors() ?? []) as any[];
@@ -135,7 +135,7 @@ const caso = Number(new URLSearchParams(location.search).get('caso') ?? 0);
     const teclear = (t: string) => { const x = ta()!; x.focus(); x.value = t; x.setSelectionRange(t.length, t.length); x.dispatchEvent(new Event('input', { bubbles: true })); };
     const abrir = async (p: string) => ok(await appActions.openFileInEditor(p), 'abierto ' + p);
     const montado = () => until(() => !!root.querySelector('.monaco-host .monaco-editor'), 'Monaco montado');
-    const boton = (t: string) => [...root.querySelectorAll('button')].find(b => b.textContent === t)!;
+    const boton = (t: string) => [...root.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === t)!;
 
     await until(() => !!ta(), 'hueco del editor');
     await wait(caso === 0 ? 1000 : 0);
@@ -167,13 +167,13 @@ const caso = Number(new URLSearchParams(location.search).get('caso') ?? 0);
     if (caso === 2) {
       // Primer diff, pedido mientras Monaco carga.
       await abrir('/p/b.txt');
-      boton('Cambios').click();
-      await until(() => { if (avisos.length) throw new Error('aviso: ' + JSON.stringify(avisos)); return !!boton('Editar'); }, 'modo diff');
+      boton('Ver cambios').click();
+      await until(() => { if (avisos.length) throw new Error('aviso: ' + JSON.stringify(avisos)); return !!boton('Volver a editar'); }, 'modo diff');
       ok(!!ta(), 'el diff se pidió antes de que Monaco cargara');
       await until(() => !!root.querySelector('.monaco-host .monaco-diff-editor'), 'diff montado');
       const d = monacoIfLoaded()!.monaco.editor.getDiffEditors()[0] as any;
       ok(d.getModel().original.getValue() === 'versión HEAD' && d.getModel().modified.getValue() === 'contenido b', 'el diff muestra HEAD y el archivo');
-      boton('Editar').click();
+      boton('Volver a editar').click();
       await until(() => !root.querySelector('.monaco-diff-editor') && editores()[0]?.getModel()?.getValue() === 'contenido b', 'vuelve al editor');
     }
     if (caso === 3) {
@@ -211,7 +211,7 @@ const REINTENTO = `${COMUN}
 (async () => {
   try {
     const [{ render }, { appState, appActions }, ed, { loadMonaco, monacoIfLoaded }, { Archivos }] = await Promise.all([
-      import('solid-js/web'), import('/src/app/store.ts'), import('/src/next3/ui/editor.ts'), import('/src/monacoLoader.ts'), import('/src/next3/views/Simple.tsx'),
+      import('solid-js/web'), import('/src/app/store.ts'), import('/src/next3/ui/editor.ts'), import('/src/monacoLoader.ts'), import('/src/next3/views/Archivos.tsx'),
     ]);
     localStorage.clear();
     Object.assign(disco, { '/p/a.txt': 'uno\\r\\ndos', '/p/b.txt': 'contenido b', '/p/mixto.txt': 'a\\nb\\r\\nc\\nd', '/p/cr.txt': 'a\\r\\nb\\rc\\nd', '/q/c.txt': 'contenido c' });
@@ -224,7 +224,7 @@ const REINTENTO = `${COMUN}
     const root = document.getElementById('root')!;
     root.style.cssText = 'width:1000px;height:600px';
     const avisos: any[] = [];
-    const app: any = { real: true, theme: () => 'noche', toast: (t: any) => { avisos.push(t); }, project: () => ({ path: '/p', name: 'p' }) };
+    const app: any = { projectId: () => null, sessionId: () => null, w: { sessions: [] }, api: {}, real: true, theme: () => 'noche', toast: (t: any) => { avisos.push(t); }, project: () => ({ path: '/p', name: 'p' }) };
     render(() => <Archivos app={app} />, root);
     const ta = () => root.querySelector('.editor-slot > textarea.code') as HTMLTextAreaElement | null;
     const fallos = () => [...root.querySelectorAll('.code-wrap > [role=status] .editor-callout')];
@@ -256,7 +256,7 @@ const REINTENTO = `${COMUN}
     await abrir('/p/mixto.txt');
     await until(async () => await pedidos() === 2, 'abrir otro archivo vuelve a intentarlo');
     await until(() => loadMonaco().then(() => false, () => true), 'el fallo se resuelve');
-    ok(fallos().length === 1 && !avisos.length, 'un único aviso, sin repetirse');
+    ok(fallos().length === 1 && avisos.length === 1, 'un único aviso, sin repetirse');
     teclear('a\\nb\\nc\\nd!');
     ok(ed.content('/p/mixto.txt') === 'a\\nb\\nc\\nd!', 'saltos mezclados: gana el mayoritario, como en Monaco: ' + JSON.stringify(ed.content('/p/mixto.txt')));
 

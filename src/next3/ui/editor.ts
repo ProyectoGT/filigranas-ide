@@ -160,7 +160,9 @@ function markModelSaved(path: string, text: string) {
 const watchers = new Set<(path: string) => void>();
 const font = () => getComputedStyle(document.documentElement).getPropertyValue('--mono').trim() || 'ui-monospace, Menlo, monospace';
 
-export type Handle = { dispose(): void; show(path: string): void; diff(path: string, head: string | null): void; onChange(fn: (path: string) => void): void; onSave(fn: () => void): void; /** `true` si Monaco no pudo cargar y sigue el textarea; `false` cuando un reintento lo monta. */ onFallback(fn: (on: boolean) => void): void };
+/** Líneas elegidas, contando desde 1. */
+export type Seleccion = { path: string; desde: number; hasta: number; texto: string };
+export type Handle = { onSelect(fn: (s: Seleccion | null) => void): void; clearSelection(): void; dispose(): void; show(path: string): void; diff(path: string, head: string | null): void; onChange(fn: (path: string) => void): void; onSave(fn: () => void): void; /** `true` si Monaco no pudo cargar y sigue el textarea; `false` cuando un reintento lo monta. */ onFallback(fn: (on: boolean) => void): void };
 
 /** Texto del textarea (siempre LF) con los saltos del archivo. Si están mezclados gana el mayoritario, como en Monaco, que cuenta los CR sueltos como CRLF. */
 function withFileEol(path: string, text: string) {
@@ -174,11 +176,21 @@ export function mount(el: HTMLElement): Handle {
   let changeFn: (p: string) => void = () => {};
   let saveFn: () => void = () => {};
   let fallbackFn: (on: boolean) => void = () => {};
+  let selectFn: (s: Seleccion | null) => void = () => {};
   let diffHead: string | null = null;
+  // Se envían líneas enteras: media línea suelta no se entiende fuera del archivo.
+  const elegir = (text: string, desde: number, hasta: number) => selectFn({ path: cur, desde, hasta, texto: text.split(/\r\n|\r|\n/).slice(desde - 1, hasta).join('\n') });
   const ta = document.createElement('textarea');
   ta.className = 'code'; ta.spellcheck = false; ta.setAttribute('aria-label', 'Editor de código');
   ta.addEventListener('input', () => { if (cur) { edited(cur, withFileEol(cur, ta.value)); changeFn(cur); } });
   ta.addEventListener('keydown', e => { if ((e.metaKey || e.ctrlKey) && e.key === 's') { e.preventDefault(); saveFn(); } });
+  const elegirTa = () => {
+    const from = ta.selectionStart, to = ta.selectionEnd;
+    if (!cur || from === to) { selectFn(null); return; }
+    const linea = (at: number) => ta.value.slice(0, at).split('\n').length;
+    elegir(ta.value, linea(from), linea(ta.value[to - 1] === '\n' ? to - 1 : to));
+  };
+  for (const e of ['select', 'keyup', 'mouseup']) ta.addEventListener(e, elegirTa);
   el.appendChild(ta);
   let editor: import('monaco-editor').editor.IStandaloneCodeEditor | null = null;
   let diffEd: import('monaco-editor').editor.IStandaloneDiffEditor | null = null;
@@ -224,6 +236,11 @@ export function mount(el: HTMLElement): Handle {
     if (!editor) {
       editor = m.monaco.editor.create(host, { ...m.baseOptions(), fontFamily: font(), model: null });
       editor.addCommand(m.monaco.KeyMod.CtrlCmd | m.monaco.KeyCode.KeyS, () => saveFn());
+      editor.onDidChangeCursorSelection(({ selection: s }) => {
+        const m2 = editor?.getModel();
+        if (!m2 || s.isEmpty()) { selectFn(null); return; }
+        elegir(m2.getValue(), s.startLineNumber, s.endColumn === 1 && s.endLineNumber > s.startLineNumber ? s.endLineNumber - 1 : s.endLineNumber);
+      });
     }
     editor.setModel(model(m, cur));
   };
@@ -263,10 +280,16 @@ export function mount(el: HTMLElement): Handle {
       if (diffEd) { const p = diffEd.getModel(); diffEd.dispose(); diffEd = null; p?.original.dispose(); }
       persistDrafts();
     },
-    show(path) { if (gone) return; cur = path; diffHead = null; paint(); },
-    diff(path, head) { if (gone) return; cur = path; diffHead = head; paint(); },
+    show(path) { if (gone) return; if (path !== cur || diffHead !== null) selectFn(null); cur = path; diffHead = null; paint(); },
+    diff(path, head) { if (gone) return; selectFn(null); cur = path; diffHead = head; paint(); },
     onChange(fn) { changeFn = fn; },
     onSave(fn) { saveFn = fn; },
+    onSelect(fn) { selectFn = fn; },
+    clearSelection() {
+      const at = editor?.getPosition();
+      if (editor && at) editor.setPosition(at); else ta.setSelectionRange(ta.selectionEnd, ta.selectionEnd);
+      selectFn(null);
+    },
     onFallback(fn) { fallbackFn = fn; },
   };
 }
