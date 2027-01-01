@@ -84,11 +84,22 @@ pub(crate) fn write_before(writer: &mut File, frame: &[u8], deadline: Instant) -
     let sent = check_deadline(deadline).and_then(|_| match writer.write(frame) {
         Ok(n) if n == frame.len() => Ok(()),
         Ok(_) => Err("la entrada del proveedor está ocupada".into()),
-        Err(e) if e.kind() == io::ErrorKind::WouldBlock => Err("la entrada del proveedor está ocupada".into()),
+        Err(e) if pipe_busy(&e) => Err("la entrada del proveedor está ocupada".into()),
         Err(e) => Err(err(e)),
     });
     let restored = restore();
     sent.and(restored)
+}
+
+fn pipe_busy(error: &io::Error) -> bool {
+    if error.kind() == io::ErrorKind::WouldBlock { return true; }
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
+        return error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32);
+    }
+    #[cfg(not(windows))]
+    false
 }
 
 pub(crate) fn check_deadline(deadline: Instant) -> CmdResult<()> {

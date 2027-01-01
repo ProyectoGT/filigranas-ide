@@ -1564,12 +1564,16 @@ mod tests {
         assert_eq!(acp.pending_for(id), 1);
         assert!(!slot.lock().unwrap().as_ref().unwrap().cancelled.load(std::sync::atomic::Ordering::SeqCst));
 
-        acp.cancel_live_prompt(&slot, &db, id, run, limit()).unwrap();
-        assert_eq!(acp.pending_for(id), 0);
         let mut lines = BufReader::new(reader).lines().map(|line| serde_json::from_str::<Value>(&line.unwrap()).unwrap());
         assert_eq!(lines.next().unwrap()["method"], "session/prompt");
-        assert_eq!(lines.next().unwrap()["result"]["outcome"]["outcome"], "cancelled");
-        assert_eq!(lines.next().unwrap()["method"], "session/cancel");
+        let received = std::thread::spawn(move || lines.take(2).collect::<Vec<_>>());
+        let cancelled = acp.cancel_live_prompt(&slot, &db, id, run, limit());
+        drop(slot);
+        cancelled.unwrap();
+        assert_eq!(acp.pending_for(id), 0);
+        let received = received.join().unwrap();
+        assert_eq!(received[0]["result"]["outcome"]["outcome"], "cancelled");
+        assert_eq!(received[1]["method"], "session/cancel");
     }
 
     /// Contra OpenCode real: un turno trivial de solo lectura con
