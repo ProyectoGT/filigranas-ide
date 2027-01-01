@@ -1,11 +1,12 @@
 //! Barra «Proyecto» y bienvenida (#405): repositorios de la cuenta de GitHub, clonado con
 //! progreso y cancelación, y apertura de un repositorio que está fuera de la raíz.
+use std::collections::VecDeque;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -67,29 +68,35 @@ pub struct Remote {
 
 #[tauri::command]
 pub async fn project_remotes(app: AppHandle) -> CmdResult<Vec<Remote>> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let names = workspace::project_names_db(&app.state::<AppState>().db)?;
-        Ok(names.into_keys().filter_map(|path| {
-            let config = std::fs::read_to_string(Path::new(&path).join(".git/config")).ok()?;
-            let (owner, name) = github_origin(&config)?;
-            Some(Remote { path, owner, name })
-        }).collect())
-    }).await.map_err(err)?
+    tauri::async_runtime::spawn_blocking(move || remotes(&app.state::<AppState>().db)).await.map_err(err)?
 }
 
-/// `dueño/nombre` del `origin` de GitHub en un `.git/config`.
+/// `dueño/nombre` de un remoto de GitHub.
+fn github_slug(url: &str) -> Option<(String, String)> {
+    let url = url.trim();
+    let rest = ["https://github.com/", "ssh://git@github.com/", "git@github.com:"]
+        .into_iter().find_map(|prefix| url.strip_prefix(prefix))?;
+    let (owner, name) = rest.trim_end_matches('/').split_once('/')?;
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    (!owner.is_empty() && !name.is_empty() && !name.contains('/')).then(|| (owner.to_owned(), name.to_owned()))
+}
+
 fn github_origin(config: &str) -> Option<(String, String)> {
     let mut origin = false;
     for line in config.lines().map(str::trim) {
         if line.starts_with('[') { origin = line == "[remote \"origin\"]"; continue; }
         let Some((key, value)) = line.split_once('=') else { continue };
-        if !origin || key.trim() != "url" { continue; }
-        let rest = value.trim().split_once("github.com")?.1.trim_start_matches([':', '/']);
-        let (owner, name) = rest.trim_end_matches('/').split_once('/')?;
-        let name = name.strip_suffix(".git").unwrap_or(name);
-        return (!owner.is_empty() && !name.is_empty() && !name.contains('/')).then(|| (owner.to_owned(), name.to_owned()));
+        if origin && key.trim() == "url" { return github_slug(value); }
     }
     None
+}
+
+fn remotes(db: &Mutex<rusqlite::Connection>) -> CmdResult<Vec<Remote>> {
+    Ok(workspace::project_names_db(db)?.into_keys().filter_map(|path| {
+        let config = std::fs::read_to_string(Path::new(&path).join(".git/config")).ok()?;
+        let (owner, name) = github_origin(&config)?;
+        Some(Remote { path, owner, name })
+    }).collect())
 }
 
 #[derive(Serialize, Debug, PartialEq, Eq)]
@@ -148,26 +155,38 @@ pub async fn project_open_folder(app: AppHandle, path: String) -> CmdResult<Open
     }).await.map_err(err)?
 }
 
-/// El clonado en curso; solo hay uno a la vez.
+/// Un solo clonado en curso y cancelaciones recibidas antes que su petición.
 struct Active {
+    request_id: Option<String>,
     cancelled: Arc<AtomicBool>,
-    pid: u32,
+    pid: Option<u32>,
     temp: PathBuf,
 }
-static ACTIVE: Mutex<Option<Active>> = Mutex::new(None);
-static BUSY: AtomicBool = AtomicBool::new(false);
+struct CloneState {
+    active: Option<Active>,
+    early: VecDeque<(String, Instant)>,
+}
+static CLONES: Mutex<CloneState> = Mutex::new(CloneState { active: None, early: VecDeque::new() });
 const CANCELLED: &str = "cancelado";
 
 struct Busy;
-impl Busy {
-    // `then` y no `then_some`: crear el guardián estando ocupado soltaría al destruirse el clonado en curso.
-    fn take() -> Option<Self> { (!BUSY.swap(true, Ordering::SeqCst)).then(|| Self) }
-}
 impl Drop for Busy {
     fn drop(&mut self) {
-        if let Ok(mut active) = ACTIVE.lock() { *active = None; }
-        BUSY.store(false, Ordering::SeqCst);
+        if let Ok(mut state) = CLONES.lock() { state.active = None; }
     }
+}
+
+fn reserve(temp: &Path, request_id: Option<String>) -> CmdResult<(Busy, Arc<AtomicBool>)> {
+    let mut state = CLONES.lock().map_err(err)?;
+    if state.active.is_some() { return Err("ya se está clonando otro repositorio".into()); }
+    state.early.retain(|(_, since)| since.elapsed() < Duration::from_secs(60));
+    if let Some(position) = state.early.iter().position(|(id, _)| Some(id) == request_id.as_ref()) {
+        state.early.remove(position);
+        return Err(CANCELLED.into());
+    }
+    let cancelled = Arc::new(AtomicBool::new(false));
+    state.active = Some(Active { request_id, cancelled: cancelled.clone(), pid: None, temp: temp.into() });
+    Ok((Busy, cancelled))
 }
 
 #[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -207,20 +226,29 @@ fn clone_error(output: &str) -> String {
 
 /// Clona en una carpeta oculta y la pone en su sitio solo al acabar: ni un fallo ni una
 /// cancelación dejan un proyecto a medias en la lista.
-fn clone_into(root: &Path, url: &str, name: &str, on_progress: impl Fn(Progress)) -> CmdResult<PathBuf> {
-    let Some(_busy) = Busy::take() else { return Err("ya se está clonando otro repositorio".into()) };
+fn clone_into(root: &Path, url: &str, name: &str, request_id: Option<String>, on_progress: impl Fn(Progress)) -> CmdResult<PathBuf> {
     let dest = root.join(name);
-    if dest.exists() { return Err(format!("Ya existe {name} en la carpeta de proyectos")); }
     let temp = root.join(format!(".filigranas-clon-{}", uuid::Uuid::new_v4()));
-    let result = run_clone(url, &temp, on_progress).and_then(|()| {
+    let (_busy, cancelled) = reserve(&temp, request_id)?;
+    if dest.exists() { return Err(format!("Ya existe {name} en la carpeta de proyectos")); }
+    let result = run_clone(url, &temp, &cancelled, on_progress).and_then(|()| {
+        let _state = CLONES.lock().map_err(err)?;
+        if cancelled.load(Ordering::SeqCst) { return Err(CANCELLED.into()); }
         if dest.exists() { return Err(format!("Ya existe {name} en la carpeta de proyectos")); }
         std::fs::rename(&temp, &dest).map_err(|e| format!("no se pudo colocar {name}: {e}"))
     });
-    if result.is_err() { let _ = std::fs::remove_dir_all(&temp); }
-    result.map(|()| dest)
+    if let Err(error) = result {
+        if let Err(cleanup) = std::fs::remove_dir_all(&temp) {
+            if cleanup.kind() != std::io::ErrorKind::NotFound {
+                return Err(format!("{error}. No se pudo retirar la carpeta temporal: {cleanup}"));
+            }
+        }
+        return Err(error);
+    }
+    Ok(dest)
 }
 
-fn run_clone(url: &str, temp: &Path, on_progress: impl Fn(Progress)) -> CmdResult<()> {
+fn run_clone(url: &str, temp: &Path, cancelled: &AtomicBool, on_progress: impl Fn(Progress)) -> CmdResult<()> {
     let mut command = cli::command(cli::program("git"));
     // La sesión de GitHub CLI sirve para los repositorios privados, detrás de lo que Git ya
     // tenga configurado y solo en esta orden.
@@ -236,10 +264,15 @@ fn run_clone(url: &str, temp: &Path, on_progress: impl Fn(Progress)) -> CmdResul
         use std::os::unix::process::CommandExt;
         command.process_group(0);
     }
-    let mut child = command.spawn().map_err(|_| "no se pudo abrir Git".to_string())?;
+    let mut child = {
+        let mut state = CLONES.lock().map_err(err)?;
+        let active = state.active.as_mut().ok_or(CANCELLED)?;
+        if cancelled.load(Ordering::SeqCst) { return Err(CANCELLED.into()); }
+        let child = command.spawn().map_err(|_| "no se pudo abrir Git".to_string())?;
+        active.pid = Some(child.id());
+        child
+    };
     let mut stderr = child.stderr.take().ok_or("no se pudo leer la salida de Git")?;
-    let cancelled = Arc::new(AtomicBool::new(false));
-    *ACTIVE.lock().map_err(err)? = Some(Active { cancelled: cancelled.clone(), pid: child.id(), temp: temp.to_path_buf() });
     let (sender, lines) = std::sync::mpsc::channel::<String>();
     std::thread::spawn(move || {
         let (mut buffer, mut line) = ([0u8; 4096], Vec::new());
@@ -278,27 +311,46 @@ fn run_clone(url: &str, temp: &Path, on_progress: impl Fn(Progress)) -> CmdResul
 
 /// Clona como proyecto nuevo dentro de la carpeta raíz y emite `project-clone` mientras dura.
 #[tauri::command]
-pub async fn project_clone(app: AppHandle, address: String) -> CmdResult<Opened> {
+pub async fn project_clone(app: AppHandle, address: String, request_id: Option<String>) -> CmdResult<Opened> {
     tauri::async_runtime::spawn_blocking(move || {
         let (url, name) = workspace::clone_target(&address)?;
+        let state = app.state::<AppState>();
+        if let Some((owner, repo)) = github_slug(&url) {
+            if let Some(local) = remotes(&state.db)?.into_iter().find(|r| r.owner.eq_ignore_ascii_case(&owner) && r.name.eq_ignore_ascii_case(&repo)) {
+                if let Some(id) = &request_id {
+                    let mut clones = CLONES.lock().map_err(err)?;
+                    if let Some(position) = clones.early.iter().position(|(key, _)| key == id) {
+                        clones.early.remove(position);
+                        return Err(CANCELLED.into());
+                    }
+                }
+                return Ok(Opened { path: local.path, workspace: workspace::load_db(&state.db)? });
+            }
+        }
         let root = workspace::ensure_root(&app)?;
-        let dest = clone_into(&root, &url, &name, |step| { let _ = app.emit("project-clone", step); })?;
+        let dest = clone_into(&root, &url, &name, request_id, |step| { let _ = app.emit("project-clone", step); })?;
         let workspace: Workspace = workspace::load_db(&app.state::<AppState>().db)?;
         Ok(Opened { path: paths::to_string(&dest), workspace })
     }).await.map_err(err)?
 }
 
 #[tauri::command]
-pub fn project_clone_cancel() -> CmdResult<()> {
-    if let Some(active) = ACTIVE.lock().map_err(err)?.as_ref() { active.cancelled.store(true, Ordering::SeqCst); }
+pub fn project_clone_cancel(request_id: Option<String>) -> CmdResult<()> {
+    let mut state = CLONES.lock().map_err(err)?;
+    if let Some(active) = state.active.as_ref().filter(|active| request_id.is_none() || active.request_id == request_id) {
+        active.cancelled.store(true, Ordering::SeqCst);
+    } else if let Some(id) = request_id {
+        if state.early.len() >= 32 { state.early.pop_front(); }
+        state.early.push_back((id, Instant::now()));
+    }
     Ok(())
 }
 
 /// Al cerrar la aplicación no queda un `git clone` huérfano ni su carpeta temporal.
 pub(crate) fn shutdown() {
-    let Some(active) = ACTIVE.lock().ok().and_then(|mut slot| slot.take()) else { return };
+    let Some(active) = CLONES.lock().ok().and_then(|mut state| state.active.take()) else { return };
     active.cancelled.store(true, Ordering::SeqCst);
-    cli::kill_pid_tree(active.pid);
+    if let Some(pid) = active.pid { cli::kill_pid_tree(pid); }
     let _ = std::fs::remove_dir_all(&active.temp);
 }
 

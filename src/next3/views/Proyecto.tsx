@@ -227,7 +227,7 @@ export function Proyecto(p: {
   const [cargandoRepos, setCargandoRepos] = createSignal(false);
   const [folders, setFolders] = createSignal<BrowseFolder[]>([]);
   const [folderBase, setFolderBase] = createSignal('');
-  const [clonando, setClonando] = createSignal<{ name: string; progress: CloneProgress } | null>(null);
+  const [clonando, setClonando] = createSignal<{ id: string; name: string; progress: CloneProgress } | null>(null);
   const [arrastrando, setArrastrando] = createSignal(false);
 
   let inputEl: HTMLInputElement | undefined;
@@ -250,7 +250,7 @@ export function Proyecto(p: {
     if (!a.real) return;
     const seq = ++reposSeq;
     setCargandoRepos(true);
-    const [rRes, mRes] = await Promise.allSettled([proyectos.githubRepos(), proyectos.projectRemotes()]);
+    const [rRes, mRes] = await Promise.allSettled([conexiones.github.account ? proyectos.githubRepos() : Promise.resolve([]), proyectos.projectRemotes()]);
     if (!alive || seq !== reposSeq) return;
     setCargandoRepos(false);
     if (rRes.status === 'fulfilled' && Array.isArray(rRes.value)) setRepos(rRes.value);
@@ -264,7 +264,7 @@ export function Proyecto(p: {
       if (!appState.root) {
         void ipcApi.defaultRoot().then((r) => { if (alive && r) setDefaultRootPath(r); }, () => {});
       }
-      if (conexiones.github.account) void cargarRepos();
+      void cargarRepos();
     }
     let unlistenDrop: (() => void) | undefined;
     if (appState.nativeRuntime) {
@@ -367,16 +367,15 @@ export function Proyecto(p: {
     const seenAddresses = new Set<string>();
     const enlaceRows: FilaProyecto[] = [];
 
-    if (esUrl(raw)) {
-      const clean = raw.replace(/^\w+:\/\/|^git@/, '');
-      enlaceRows.push({ tipo: 'clonar', name: nombreCorto(raw), owner: clean, address: raw, meta: 'enlace', priv: false, enlace: true });
+    const githubAddress = raw.match(/^(?:https:\/\/github\.com\/|ssh:\/\/git@github\.com\/|git@github\.com:)?([\w.-]+\/[\w.-]+)\/?$/i)
+      ?.[1].replace(/\.git$/i, '').toLowerCase();
+    const localLink = githubAddress ? remoteByKey().get(githubAddress) : undefined;
+    if (esUrl(raw) || (raw && esAtajoRepo(raw) && !repos().some(r => `${r.owner}/${r.name}`.toLowerCase() === low))) {
+      const owner = raw.replace(/^\w+:\/\/|^git@/, '');
+      const name = nombreCorto(raw);
+      if (localLink) enlaceRows.push({ tipo: 'abrir', name, owner, path: localLink, meta: 'local', priv: false });
+      else enlaceRows.push({ tipo: 'clonar', name, owner, address: raw, meta: 'enlace', priv: false, enlace: true });
       seenAddresses.add(raw.toLowerCase());
-    } else if (raw && esAtajoRepo(raw)) {
-      const exact = repos().some((r) => `${r.owner}/${r.name}`.toLowerCase() === low);
-      if (!exact) {
-        enlaceRows.push({ tipo: 'clonar', name: nombreCorto(raw), owner: raw, address: raw, meta: 'enlace', priv: false, enlace: true });
-        seenAddresses.add(low);
-      }
     }
 
     if (conexiones.github.account && !esUrl(raw)) {
@@ -501,7 +500,8 @@ export function Proyecto(p: {
       return;
     }
     if (fila.tipo === 'clonar') {
-      setClonando({ name: fila.name, progress: { phase: 'connecting', percent: 2 } });
+      const id = crypto.randomUUID();
+      setClonando({ id, name: fila.name, progress: { phase: 'connecting', percent: 2 } });
       let unlisten: (() => void) | undefined;
       try {
         unlisten = await listen<CloneProgress>('project-clone', (ev) => {
@@ -515,7 +515,7 @@ export function Proyecto(p: {
         // Sin canal de eventos (entornos mínimos de prueba), seguimos con el progreso inicial.
       }
       try {
-        const res = await clonarProyectoDetallado(fila.address, a);
+        const res = await clonarProyectoDetallado(fila.address, a, id);
         if (!alive) return;
         if (!res.ok) {
           setClonando(null);
@@ -533,7 +533,8 @@ export function Proyecto(p: {
   };
 
   const cancelarClon = () => {
-    void proyectos.cloneCancel().catch(() => {});
+    const clone = clonando();
+    if (clone) void proyectos.cloneCancel(clone.id).catch(() => {});
   };
 
   const cerrar = () => {

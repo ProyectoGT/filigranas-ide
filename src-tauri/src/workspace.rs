@@ -275,7 +275,14 @@ pub(crate) fn add_outside(db: &Mutex<Connection>, path: &Path) -> CmdResult<Stri
     let real = paths::canonical(path).map_err(|_| "esa carpeta ya no existe".to_string())?;
     if !real.is_dir() { return Err("eso no es una carpeta".into()); }
     if is_linked_worktree(&real) { return Err("es un worktree: abre su repositorio principal".into()); }
-    if !is_main_repo(&real) { return Err("esa carpeta no es un repositorio de Git".into()); }
+    let is_root = is_main_repo(&real)
+        && crate::git::git(&real, &["rev-parse", "--show-toplevel"]).ok()
+            .and_then(|output| {
+                let top = std::str::from_utf8(&output).ok()?.trim_end_matches(['\r', '\n']);
+                paths::canonical(Path::new(top)).ok()
+            })
+            .is_some_and(|top| top == real);
+    if !is_root { return Err("esa carpeta no es un repositorio de Git".into()); }
     let conn = db.lock().map_err(err)?;
     if let Some(root) = db::get_setting(&conn, "root").map_err(err)?.map(PathBuf::from) {
         if let Ok(root_c) = paths::canonical(&root) {
@@ -611,7 +618,7 @@ pub async fn create_project(app: AppHandle, name: String) -> CmdResult<Opened> {
 
 pub(crate) fn create_project_db(db: &Mutex<Connection>, name: &str) -> CmdResult<Workspace> {
     let name = name.trim();
-    if name.is_empty() || name.starts_with('.') || name.contains(['/', '\\']) || !matches!(Path::new(name).components().next(), Some(std::path::Component::Normal(_))) {
+    if name.is_empty() || skipped(name) || name.contains(['/', '\\']) || !matches!(Path::new(name).components().next(), Some(std::path::Component::Normal(_))) {
         return Err(format!("«{name}» no vale como nombre de carpeta"));
     }
     // La carpeta y `git init` se hacen sin retener `state.db` (H1/B-05).
