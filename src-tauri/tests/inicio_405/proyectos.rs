@@ -10,15 +10,15 @@ impl Dir {
     }
     fn repo(&self, name: &str) -> PathBuf {
         let path = self.0.join(name);
-        std::fs::create_dir_all(path.join(".git")).unwrap();
-        std::fs::write(path.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
+        std::fs::create_dir_all(&path).unwrap();
+        crate::git::git(&path, &["init", "-q", "-b", "main"]).unwrap();
         path
     }
 }
 impl Drop for Dir { fn drop(&mut self) { let _ = std::fs::remove_dir_all(&self.0); } }
 
 /// Los clonados comparten el cerrojo de «uno a la vez».
-static CLONES: Mutex<()> = Mutex::new(());
+static CLONE_TESTS: Mutex<()> = Mutex::new(());
 
 fn origin(dir: &Dir) -> PathBuf {
     let path = dir.0.join("origen");
@@ -37,26 +37,26 @@ fn hidden(root: &Path) -> usize {
 
 #[test]
 fn a_clone_lands_whole_and_reports_growing_progress() {
-    let _one = CLONES.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = CLONE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Dir::new();
     let source = origin(&dir);
     let steps = Mutex::new(Vec::new());
     let url = format!("file://{}", source.display());
-    let dest = clone_into(&dir.0, &url, "copia", |step| steps.lock().unwrap().push(step)).unwrap();
+    let dest = clone_into(&dir.0, &url, "copia", None, |step| steps.lock().unwrap().push(step)).unwrap();
     assert_eq!(std::fs::read_to_string(dest.join("a.txt")).unwrap(), "hola");
     assert_eq!(hidden(&dir.0), 0);
     let steps = steps.into_inner().unwrap();
     assert_eq!(steps[0].phase, "connecting");
     assert!(steps.windows(2).all(|pair| pair[0].percent < pair[1].percent), "{steps:?}");
-    assert!(clone_into(&dir.0, &url, "copia", |_| {}).unwrap_err().starts_with("Ya existe"));
+    assert!(clone_into(&dir.0, &url, "copia", None, |_| {}).unwrap_err().starts_with("Ya existe"));
 }
 
 #[test]
 fn a_failed_clone_leaves_nothing_behind() {
-    let _one = CLONES.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = CLONE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Dir::new();
     let url = format!("file://{}/no-existe", dir.0.display());
-    assert_eq!(clone_into(&dir.0, &url, "x", |_| {}).unwrap_err(), "No existe, o esta cuenta no tiene acceso");
+    assert_eq!(clone_into(&dir.0, &url, "x", None, |_| {}).unwrap_err(), "No existe, o esta cuenta no tiene acceso");
     assert!(!dir.0.join("x").exists());
     assert_eq!(hidden(&dir.0), 0);
 }
@@ -64,18 +64,34 @@ fn a_failed_clone_leaves_nothing_behind() {
 #[cfg(unix)]
 #[test]
 fn a_cancelled_clone_stops_git_and_removes_its_folder() {
-    let _one = CLONES.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = CLONE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
     let dir = Dir::new();
     // Un servidor que acepta la conexión y no contesta: el clonado se queda esperando.
     let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("git://127.0.0.1:{}/a/b", server.local_addr().unwrap().port());
     let root = dir.0.clone();
-    let work = std::thread::spawn(move || clone_into(&root, &url, "b", |_| {}));
+    let work = std::thread::spawn(move || clone_into(&root, &url, "b", None, |_| {}));
     let _held = server.accept().unwrap();
-    assert_eq!(clone_into(&dir.0, "file:///x", "otro", |_| {}).unwrap_err(), "ya se está clonando otro repositorio");
-    project_clone_cancel().unwrap();
+    assert_eq!(clone_into(&dir.0, "file:///x", "otro", None, |_| {}).unwrap_err(), "ya se está clonando otro repositorio");
+    project_clone_cancel(None).unwrap();
     assert_eq!(work.join().unwrap().unwrap_err(), CANCELLED);
     assert!(!dir.0.join("b").exists());
+    assert_eq!(hidden(&dir.0), 0);
+}
+
+#[test]
+fn cancellation_received_first_only_applies_to_its_own_clone() {
+    let _one = CLONE_TESTS.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = Dir::new();
+    let source = origin(&dir);
+    let url = format!("file://{}", source.display());
+    let id = uuid::Uuid::new_v4().to_string();
+    project_clone_cancel(Some(id.clone())).unwrap();
+    let other = uuid::Uuid::new_v4().to_string();
+    assert!(clone_into(&dir.0, &url, "otro", Some(other), |_| {}).is_ok());
+    let error = clone_into(&dir.0, &url, "cancelado", Some(id), |_| panic!("no debe arrancar Git")).unwrap_err();
+    assert_eq!(error, CANCELLED);
+    assert!(!dir.0.join("cancelado").exists());
     assert_eq!(hidden(&dir.0), 0);
 }
 
@@ -130,7 +146,7 @@ fn a_repository_outside_the_root_opens_only_after_it_is_chosen() {
     root.repo("dentro");
     let outside = other.repo("fuera");
     let sibling = other.repo("vecino");
-    std::fs::create_dir_all(other.0.join("suelta")).unwrap();
+    std::fs::create_dir_all(other.0.join("suelta/.git")).unwrap();
     let data = Dir::new();
     let conn = db::open(&data.0.join("app.db")).unwrap();
     db::set_setting(&conn, "root", &paths::to_string(&root.0)).unwrap();

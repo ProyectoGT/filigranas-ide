@@ -233,6 +233,9 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
 
     // 3. Clonar con progreso y cancelar: error exacto 'cancelado' vuelve limpio a la barra conservando texto.
     const input = () => root.querySelector('.gb input') as HTMLInputElement;
+    input().value = 'https://github.com/ProyectoGT/calaix.git';
+    input().dispatchEvent(new Event('input', { bubbles: true }));
+    await waitUntil(() => !!root.querySelector('.gf.t-abrir'), 'un enlace al repositorio local lo ofrece para abrir');
     input().value = 'ProyectoGT/nuevo-repo';
     input().dispatchEvent(new Event('input', { bubbles: true }));
     await waitUntil(() => !!root.querySelector('.gf.t-clonar'), 'fila Clonar para dueño/repo');
