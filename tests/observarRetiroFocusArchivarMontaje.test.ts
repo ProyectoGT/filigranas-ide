@@ -6,6 +6,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 const HARNESS_TSX = `
 import { createWaitUntil } from '/tests/waitUntil.ts';
 const state = {
+  halted: false,
   projects: [
     { projectId: 'p-alfa', name: 'Alfa', path: '/repo/alfa', folder: 'alfa', groupId: null, archived: false },
     { projectId: 'p-beta', name: 'Beta', path: '/repo/beta', folder: 'beta', groupId: null, archived: false },
@@ -101,7 +102,10 @@ const callbacks = new Map<number, Function>();
       case 'h3_supervision_snapshot':
         return { sandbox: { available: true, version: 'sbx 0.1' }, jevAutonomyMode: state.jevMode };
       case 'automation_status':
-        return { globalPaused: false, rules: [], activeRuns: [], roots: [] };
+        return { globalPaused: state.halted, halted: state.halted, rules: [], activeRuns: [], roots: [] };
+      case 'work_halt':
+        state.halted = Boolean(args.halted);
+        return { halted: state.halted, automationsPaused: state.halted, runs: [], results: [] };
       case 'automation_pause_global':
         return { globalPaused: Boolean(args.paused), rules: [], activeRuns: [], roots: [] };
       case 'integrations_status':
@@ -231,6 +235,8 @@ const sendReport = async (outcome: string) => {
     assert(appState.halt === false, 'el primer clic no detiene nada');
     haltBtn.click();
     await waitUntil(() => root.querySelector<HTMLButtonElement>('[data-pulso-halt]')?.dataset.pulsoHalt === 'on', 'Detener todo activado');
+    await waitUntil(() => appState.haltBusy === false, 'el núcleo confirma la parada');
+    assert(state.halted === true, 'Detener todo llega al núcleo, no es sólo una marca de la interfaz');
     assert(appState.halt === true, 'appState.halt activado');
     root.querySelector<HTMLButtonElement>('[data-pulso-halt]')!.click();
     await waitUntil(() => root.querySelector<HTMLButtonElement>('[data-pulso-halt]')?.dataset.pulsoHalt === 'off', 'Detener todo reanudado');

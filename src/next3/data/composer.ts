@@ -55,6 +55,11 @@ export function stop(sid: string) {
  */
 export async function send(sid: string, parts: readonly InPart[], hooks: SlashHooks): Promise<boolean> {
   const { draft, chips } = partsToDraft(parts);
+  // El núcleo también lo rechaza; aquí se evita pintar un turno que no va a salir.
+  if (appState.halt && !draft.trimStart().startsWith('/')) {
+    appActions.pushToast('Detener está activo: reanuda para enviar. Tu mensaje sigue en el cuadro.', 'warn');
+    return false;
+  }
   if (appState.streamingBySession[sid]) {
     if (chips.length) { appActions.pushToast('Los adjuntos se envían cuando termine la respuesta en curso.', 'warn'); return false; }
     if (!draft.trim()) return false;

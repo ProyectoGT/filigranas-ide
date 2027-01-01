@@ -583,6 +583,7 @@ pub fn run() {
             registro_proyecto::registro_issues_refrescar,
             automation::automation_status,
             automation::automation_kill_switch,
+            automation::work_halt,
             automation::automation_set_global_paused,
             automation::automation_revoke,
             automation::automation_cancel_incident,

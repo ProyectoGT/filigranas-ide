@@ -215,7 +215,7 @@ export const ControlSurface: Component = () => {
                 <Switch fallback="Estado desconocido">
                   <Match when={controlState.disconnected}>Sin conexión con el núcleo</Match>
                   <Match when={controlState.loading && !controlState.automationStatus}>Consultando estado...</Match>
-                  <Match when={isPaused()}>Pausa global activa</Match>
+                  <Match when={isPaused()}>{controlState.automationStatus?.halted ? 'Todo detenido' : 'Pausa global activa'}</Match>
                   <Match when={controlState.automationStatus && !isPaused()}>Automatizaciones habilitadas</Match>
                 </Switch>
               </span>
@@ -234,7 +234,7 @@ export const ControlSurface: Component = () => {
                   class="ctrl-btn danger"
                   disabled={controlState.killSwitchBusy || controlState.disconnected}
                   data-testid="control-stop-btn"
-                  onClick={() => void controlActions.triggerEmergencyStop()}
+                  onClick={() => void controlActions.stopEverything()}
                 >
                   <Icon name="halt" size={13} />
                   <span>{controlState.killSwitchBusy ? 'Deteniendo...' : 'Parar todo'}</span>

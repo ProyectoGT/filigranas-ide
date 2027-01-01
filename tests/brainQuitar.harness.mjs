@@ -163,6 +163,7 @@ export const providers = {};
 export const remotePairing = {};
 export const sandboxes = {};
 export const updateCheck = async () => null;
+export const automation = { status: async () => ({ globalPaused: false, halted: false }), halt: async halted => ({ halted, automationsPaused: halted, runs: [], results: [] }) };
 `],
 ]);
 

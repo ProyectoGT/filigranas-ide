@@ -759,42 +759,44 @@ function assert(cond: unknown, msg: string): asserts cond {
     ]);
 
     const root = document.getElementById('root')!;
+    // Claves, modo y criterios salen al señalar.
+    const dice = (x: string) => !!root.textContent?.includes(x) || [...root.querySelectorAll('[data-n]')].some(e => e.getAttribute('data-n')!.includes(x));
     const dispose = render(() => <SpecView />, root);
 
     // Estado inicial null
-    assert(root.textContent?.includes('Sin especificación viva'), 'estado vacío inicial');
+    assert(!!root.querySelector('[data-sin-spec]'), 'estado vacío inicial');
 
     // Proyecto A: engineering + critical (badge de riesgo visible) + ADR
     await appActions.selectProject('/proj/a');
-    await waitUntil(() => root.textContent?.includes('RF-A1'), 'proyecto A visible');
-    assert(root.textContent?.includes('Ingeniería agéntica'), 'modo de proyecto A');
-    assert(root.textContent?.includes('Crítico'), 'badge de riesgo crítico en proyecto A');
-    assert(root.textContent?.includes('ADR-A1') && root.textContent?.includes('Arquitectura A'), 'ADR de proyecto A');
-    assert(root.textContent?.includes('2 criterios'), 'conteo de criterios proyecto A');
+    await waitUntil(() => dice('RF-A1'), 'proyecto A visible');
+    assert(dice('Ingeniería agéntica'), 'modo de proyecto A');
+    assert(dice('Riesgo crítico'), 'badge de riesgo crítico en proyecto A');
+    assert(dice('ADR-A1') && dice('Arquitectura A'), 'ADR de proyecto A');
+    assert(dice('2 criterios'), 'conteo de criterios proyecto A');
     reportPhase('project_a_ok');
 
     // Cambio a Proyecto B mientras engineering_snapshot de B está en vuelo (store aún guarda snapA): NO debe filtrar datos de A
     const selB = appActions.selectProject('/proj/b');
     await waitUntil(() => !!ipc.projBDeferred, 'engineering_snapshot de B en vuelo');
-    await waitUntil(() => root.textContent?.includes('Sin especificación viva'), 'cambio a proyecto B sin snapshot propio no debe filtrar A');
-    assert(!root.textContent?.includes('RF-A1'), 'no debe mostrar requisitos de A al cambiar a B');
+    await waitUntil(() => !!root.querySelector('[data-sin-spec]'), 'cambio a proyecto B sin snapshot propio no debe filtrar A');
+    assert(!dice('RF-A1'), 'no debe mostrar requisitos de A al cambiar a B');
     reportPhase('stale_project_guard_ok');
 
     // Snapshot de Proyecto B llega: direct + standard (sin badge de riesgo), 1 criterio, sin ADRs
     ipc.projBDeferred!.resolve(snapB);
     await selB;
-    await waitUntil(() => root.textContent?.includes('RF-B1'), 'proyecto B visible');
-    assert(root.textContent?.includes('Desarrollo directo'), 'modo de proyecto B');
-    assert(!root.querySelector('.warn'), 'en direct+standard no debe mostrar badge de riesgo');
-    assert(root.querySelector('.fl-row .mono')?.textContent?.trim() === '1 criterio', 'singular correcto para 1 criterio');
-    assert(!root.textContent?.includes('ADR-A1'), 'ADRs de A no deben persistir en B');
+    await waitUntil(() => dice('RF-B1'), 'proyecto B visible');
+    assert(dice('Desarrollo directo'), 'modo de proyecto B');
+    assert(!root.querySelector('[data-riesgo]'), 'en direct+standard no debe mostrar badge de riesgo');
+    assert(/ · 1 criterio$/.test(root.querySelector('[data-req]')?.getAttribute('data-n') ?? ''), 'singular correcto para 1 criterio');
+    assert(!dice('ADR-A1'), 'ADRs de A no deben persistir en B');
     reportPhase('project_b_ok');
 
     // Transición a null (loadWorkspace sin proyectos): estado vacío coherente aunque snapB quede residual en store
     ipc.projects = [];
     await appActions.loadWorkspace();
-    await waitUntil(() => root.textContent?.includes('Sin especificación viva'), 'sin proyecto activo debe volver a estado vacío');
-    assert(!root.textContent?.includes('RF-B1'), 'no debe mostrar requisitos residuales cuando activeProject es null');
+    await waitUntil(() => !!root.querySelector('[data-sin-spec]'), 'sin proyecto activo debe volver a estado vacío');
+    assert(!dice('RF-B1'), 'no debe mostrar requisitos residuales cuando activeProject es null');
     reportPhase('project_null_ok');
 
     dispose();

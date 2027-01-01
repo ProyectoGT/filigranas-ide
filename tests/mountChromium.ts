@@ -35,6 +35,7 @@ export function buildMountRuntimeOptions(
   return {
     diagnoseNavigation: true,
     waitForCookieStore: true,
+    motionPref: 'no-preference',
     ...(resolvedCandidates ? { candidates: resolvedCandidates } : {}),
     ...(configuredBrowser ? { localTimeoutMs: 30_000 } : {}),
     ...profileOptions,

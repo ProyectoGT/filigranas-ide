@@ -145,6 +145,8 @@ export type AutomationRevocation = {
 };
 export type GlobalAutomationStatus = {
   globalPaused: boolean;
+  /** Detener activo: ni turnos nuevos, ni cola, ni automatizaciones. */
+  halted?: boolean;
   revocations: AutomationRevocation[];
   roots: AutomationRoot[];
 };
@@ -166,6 +168,8 @@ export const automation = {
   setGlobalPaused: (paused: boolean) => invoke<boolean>('automation_set_global_paused', { paused }),
   revoke: (scopeKind: 'provider' | 'target', scopeValue: string, reason: string | null = null) =>
     invoke<void>('automation_revoke', { scopeKind, scopeValue, reason }),
+  /** Detener o reanudar todo: sesiones, envíos y automatizaciones. Persiste entre reinicios. */
+  halt: (halted: boolean) => invoke<HaltReport>('work_halt', { halted }),
   cancelIncident: (project: string, incidentKey: string) =>
     invoke<boolean>('automation_cancel_incident', { project, incidentKey }),
   reconcile: (actionId: number, status: AutomationAction['status'], observed: string | null = null) =>
@@ -2651,9 +2655,11 @@ export const contextManifestsList = (project: string, limit?: number) =>
 
 export const setAppIcon = (dark: boolean) => invoke<void>('set_app_icon', { dark });
 
-export const updateStatus = () => invoke<Record<string, unknown>>('update_status');
-export const updateCheck = (selected?: string | null) => invoke<Record<string, unknown>>('update_check', { selected: selected ?? null });
-export const updateDownload = () => invoke<Record<string, unknown>>('update_download');
+/** `version` es null si no hay una más nueva que `current` (o si aún no se ha comprobado). */
+export type UpdateStatus = { current: string; channel: string; version: string | null; notes: string | null; downloaded: boolean };
+export const updateStatus = () => invoke<UpdateStatus>('update_status');
+export const updateCheck = (selected?: string | null) => invoke<UpdateStatus>('update_check', { selected: selected ?? null });
+export const updateDownload = () => invoke<UpdateStatus>('update_download');
 export const updateBlockers = () => invoke<string[]>('update_blockers');
 export const updateInstall = (confirmed: boolean) => invoke<void>('update_install', { confirmed });
 
@@ -2848,6 +2854,13 @@ export type KillSwitchStopResult = {
   id: string;
   report: { stopped: number; uncertain: number } | null;
   error: string | null;
+};
+export type HaltReport = {
+  halted: boolean;
+  automationsPaused: boolean;
+  /** Turnos que estaban en marcha; `error` si el proveedor no confirmó la parada. */
+  runs: { run: number; sessionId: number | null; project: string; error: string | null }[];
+  results: KillSwitchStopResult[];
 };
 export type KillSwitchReport = {
   paused: boolean;
