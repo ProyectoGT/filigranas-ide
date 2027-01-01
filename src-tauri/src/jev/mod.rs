@@ -6,6 +6,7 @@ pub mod diario;
 pub mod fijaciones;
 pub mod ledger;
 pub mod mando;
+pub mod opciones;
 pub mod orquestacion;
 pub mod planner;
 pub mod recetas;
@@ -24,6 +25,9 @@ use typesafe::Failure;
 
 // Changing the data disclosed to TypeSafe requires a new consent setting.
 const SETTING: &str = "jev.routing.v2";
+/// Consentimiento para enviar las categorías de las opciones de reparto (#404). Una
+/// autorización anterior no las cubre: hasta que el usuario vuelva a guardar, deciden las reglas locales.
+const OPTIONS_SETTING: &str = "jev.opciones.v1";
 const DAILY_ATTEMPTS: u32 = 100;
 const EFFORTS: [&str; 3] = ["low", "medium", "high"];
 
@@ -257,6 +261,8 @@ pub async fn jev_configure(app: AppHandle, change: Change) -> CmdResult<Status> 
             let conn = state.db.lock().map_err(err)?;
             apply_advisor(&conn, mode, advisor_on, advisor_daily)?;
             db::set_setting(&conn, SETTING, &serde_json::to_string(&settings).map_err(err)?).map_err(err)?;
+            // Fuera del modo local, `configure` ya exigió la autorización.
+            db::set_setting(&conn, OPTIONS_SETTING, if mode == Mode::Local { "false" } else { "true" }).map_err(err)?;
         }
         let models = state.codex.jev_models()?;
         let conn = state.db.lock().map_err(err)?;
@@ -682,6 +688,13 @@ pub fn record(conn: &Connection, run: i64, trace: &Trace) -> CmdResult<()> {
     Ok(())
 }
 
+impl Trace {
+    pub fn explained(mut self, reason: Option<String>) -> Self {
+        if reason.is_some() { self.reason = reason; }
+        self
+    }
+}
+
 /// Route only before creating an execution. No task contents or paths leave the
 /// IDE. A failed or partially executed turn is never replayed by this router.
 /// La configuración que autorizó una consulta sigue vigente (mismo modo no local y mismo modelo).
@@ -758,6 +771,103 @@ fn local_candidates(conn: &Connection, now: i64) -> CmdResult<Vec<Candidate>> {
     Ok(candidates)
 }
 
+/// Consulta única a TypeSafe con el control de consentimiento, clave y límite diario.
+fn consult(state: &AppState, settings: &Settings, allowed: impl Fn(&Connection) -> bool, body: &Value) -> Result<Value, &'static str> {
+    let _gate = state.jev_gate.try_lock().map_err(|_|"busy")?;
+    // F48: la configuración copiada antes del gate pudo revocarse; se revalida bajo el gate
+    // antes de leer la clave, reservar intento o consultar.
+    {
+        let conn = state.db.lock().map_err(|_|"revoked")?;
+        if !still_authorized(&conn, settings) || !allowed(&conn) { return Err("revoked"); }
+    }
+    let key = credential::read().ok_or("credential")?;
+    if !reserve(&state.db).map_err(|_|"budget")? { return Err("budget"); }
+    typesafe::evaluate(&key,settings.timeout_secs,body).map_err(Failure::code)
+}
+
+fn options_authorized(conn: &Connection) -> bool {
+    db::get_setting(conn, OPTIONS_SETTING).ok().flatten().as_deref() == Some("true")
+}
+
+/// Elección entre opciones de reparto y su explicación para el Orquestador.
+pub struct OptionChoice {
+    pub numero: usize,
+    pub motivo: String,
+    pub trace: Trace,
+}
+
+fn decide_option(settings: &Settings, authorized: bool, lista: &opciones::Lista, estado: Value, evaluate: impl FnOnce(&Value) -> Result<Value, &'static str>) -> OptionChoice {
+    let barata = lista.mas_barata().numero;
+    let mut trace = Trace { source: "local".into(), ..Trace::default() };
+    let local = |motivo: String, trace: Trace| OptionChoice { numero: barata, motivo, trace };
+    if let [unica] = lista.validas.as_slice() {
+        return OptionChoice { numero: unica.numero, motivo: "Es la única opción que se puede usar.".into(), trace };
+    }
+    let Some(model) = settings.model.as_deref().filter(|m| settings.mode != Mode::Local && valid_model(m)) else {
+        return local("Jev está en modo local: se usa la opción más barata que cumple.".into(), trace);
+    };
+    if !authorized {
+        return local("Jev necesita que el usuario autorice de nuevo los datos en Ajustes: se usa la opción más barata que cumple.".into(), trace);
+    }
+    let (state, questions) = opciones::pregunta(lista, estado);
+    let answer = match evaluate(&json!({"model": model, "state": state, "questions": questions})) {
+        Ok(answer) => answer,
+        Err(reason) => return local(format!("Jev no está disponible ({reason}): se usa la opción más barata que cumple."), trace),
+    };
+    trace.model = answer["model"].as_str().filter(|m| valid_model(m)).map(str::to_owned);
+    trace.input_tokens = answer["usage"]["input_tokens"].as_u64();
+    trace.output_tokens = answer["usage"]["output_tokens"].as_u64();
+    trace.confidence = answer["answers"]["option"]["confidence"].as_f64();
+    let claves: Vec<String> = lista.validas.iter().map(|o| opciones::clave(o.numero)).collect();
+    let elegida = advice(&answer, "option", &claves.iter().map(String::as_str).collect::<Vec<_>>())
+        .and_then(|c| lista.validas.iter().find(|o| opciones::clave(o.numero) == c)).map(|o| o.numero);
+    match elegida {
+        None => local("Jev no lo tiene claro: se usa la opción más barata que cumple.".into(), trace),
+        Some(n) if settings.mode == Mode::Shadow => {
+            trace.source = "shadow".into();
+            local(format!("Jev solo observa y habría elegido la {n}: se usa la opción más barata que cumple."), trace)
+        }
+        Some(numero) => { trace.source = "jev".into(); OptionChoice { numero, motivo: "La ha elegido Jev.".into(), trace } }
+    }
+}
+
+/// Elige una opción de reparto y lo anota en el diario. Nunca sale de la lista validada.
+pub fn choose_option(state: &AppState, project: &str, lista: &opciones::Lista, estado: Value) -> CmdResult<OptionChoice> {
+    let (settings, authorized) = {
+        let conn = state.db.lock().map_err(err)?;
+        (settings(&conn).map_err(err)?, options_authorized(&conn))
+    };
+    let mut estado = estado;
+    estado["policy"] = json!(settings.policy);
+    let start = std::time::Instant::now();
+    let choice = decide_option(&settings, authorized, lista, estado, |body| consult(state, &settings, options_authorized, body));
+    diario::anotar(&*state.db.lock().map_err(err)?, &option_decision(project, lista, &choice, start.elapsed().as_millis() as i64));
+    Ok(choice)
+}
+
+fn option_decision<'a>(project: &'a str, lista: &opciones::Lista, c: &OptionChoice, cost_ms: i64) -> diario::Decision<'a> {
+    let elegida = lista.validas.iter().find(|o| o.numero == c.numero);
+    let mode = match c.trace.source.as_str() { "jev" => "actuar", "shadow" => "sombra", _ => "observar" };
+    diario::Decision {
+        kind: "D-EQUIPO", tier: diario::tier_of(&c.trace.source), mode, project, run: None,
+        choice: json!({"opcion": c.numero, "detalle": elegida.map(opciones::Opcion::senales)}),
+        alternatives: json!({
+            "validas": lista.validas.iter().filter(|o| o.numero != c.numero).map(|o| json!({"opcion": o.numero, "detalle": o.senales(), "tokens_medidos": o.medido()})).collect::<Vec<_>>(),
+            "descartadas": lista.descartadas.iter().map(|(n, m)| json!({"opcion": n, "motivo": m})).collect::<Vec<_>>(),
+        }),
+        reason: c.motivo.clone(),
+        evidence: json!({"fuente": c.trace.source, "confianza": c.trace.confidence, "tokens_medidos": elegida.and_then(opciones::Opcion::medido)}),
+        cost_tokens: (c.trace.input_tokens.unwrap_or(0) + c.trace.output_tokens.unwrap_or(0)) as i64, cost_ms,
+    }
+}
+
+/// Proveedores que hoy pueden recibir un encargo, del menos ocupado al más ocupado.
+pub fn available_providers(state: &AppState) -> CmdResult<Vec<String>> {
+    refresh_stale_health(&state.db, crate::providers::now(), &crate::tools::cli_connected)?;
+    let conn = state.db.lock().map_err(err)?;
+    Ok(local_candidates(&conn, crate::providers::now())?.into_iter().map(|c| c.0).collect())
+}
+
 pub fn provider_choice(state: &AppState, requested: &str, role: crate::skills::Role) -> CmdResult<(String, Trace)> {
     let mut trace = Trace { source:"local".into(), reason:Some("Proveedor elegido explícitamente por el coordinador".into()), ..Trace::default() };
     if requested != "auto" { trace.selected_provider = Some(requested.into()); return Ok((requested.into(),trace)); }
@@ -770,17 +880,9 @@ pub fn provider_choice(state: &AppState, requested: &str, role: crate::skills::R
     trace.reason = Some("Selección local entre proveedores conectados: menor ocupación y rotación por último uso; costes y cuotas no informados permanecen desconocidos".into());
     if settings.mode != Mode::Local {
         if let Some(model) = settings.model.as_deref().filter(|m| valid_model(m)) {
-            let remote = (|| -> Result<Value,&'static str> {
-                let _gate = state.jev_gate.try_lock().map_err(|_|"busy")?;
-                // F48: la configuración copiada antes del gate pudo revocarse; se revalida bajo el gate
-                // antes de leer la clave, reservar intento o consultar.
-                if !still_authorized(&*state.db.lock().map_err(|_|"revoked")?, &settings) { return Err("revoked"); }
-                let key = credential::read().ok_or("credential")?;
-                if !reserve(&state.db).map_err(|_|"budget")? { return Err("budget"); }
-                let criteria: serde_json::Map<String,Value> = candidates.iter().map(|(id,active,_,config,_)| (id.clone(),json!({"activeExecutions":active,"modelOptions":config,"cost":"unknown","remainingQuota":"unknown"}).to_string().into())).collect();
-                let body = json!({"model":model,"state":{"role":role,"policy":settings.policy},"questions":{"provider":{"type":"choice","instructions":"Choose an eligible execution provider for this role. Compare reported capabilities and load. Do not assume a provider or vendor is always superior; costs and quotas are unknown unless reported.","criteria":criteria}}});
-                typesafe::evaluate(&key,settings.timeout_secs,&body).map_err(Failure::code)
-            })();
+            let criteria: serde_json::Map<String,Value> = candidates.iter().map(|(id,active,_,config,_)| (id.clone(),json!({"activeExecutions":active,"modelOptions":config,"cost":"unknown","remainingQuota":"unknown"}).to_string().into())).collect();
+            let body = json!({"model":model,"state":{"role":role,"policy":settings.policy},"questions":{"provider":{"type":"choice","instructions":"Choose an eligible execution provider for this role. Compare reported capabilities and load. Do not assume a provider or vendor is always superior; costs and quotas are unknown unless reported.","criteria":criteria}}});
+            let remote = consult(state, &settings, |_| true, &body);
             match remote {
                 Ok(answer) => {
                     let allowed: Vec<_> = candidates.iter().map(|v|v.0.as_str()).collect();
@@ -857,7 +959,7 @@ fn composer_request_body(model: &str, signals: &Value) -> Value {
                 "type": "choice",
                 "instructions": "Classify the most helpful next user intent in a multi-agent IDE based only on structured workflow signals. Choose none if there is no clear next step.",
                 "criteria": {
-                    "approve_plan": "The Project Manager just presented a plan waiting for user approval to begin delegation.",
+                    "approve_plan": "The orchestrator just presented a plan waiting for user approval to begin delegation.",
                     "fix_audit": "Code health or audit reported open findings or errors that need remediation and re-audit.",
                     "fix_ci": "An open Pull Request has failing CI checks that should be diagnosed and fixed.",
                     "resolve_blocker": "A task or session is blocked, failed, paused, or waiting on dependencies.",
@@ -1184,6 +1286,45 @@ mod tests {
         assert!(!trace.lightweight);
         assert_eq!(trace.event_advice.as_deref(), Some("retry_after_checks"));
         assert!(!decide(&settings, &small, &modes(), false, |_| Ok(answer)).lightweight);
+    }
+
+    #[test]
+    fn jev_picks_an_option_only_inside_the_validated_list() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let providers = ["claude".to_string(), "codex".to_string()];
+        let pins = fijaciones::Fijaciones::default();
+        let list = |options: Value| opciones::preparar(&opciones::Entorno { conn: &conn, project: "/a", parent: None, riesgo: "normal",
+            proveedores: &providers, fijaciones: &pins, modelos: &|_| Some(vec![]), modelos_codex: &|| Some(vec![]) },
+            &json!({"tarea": "x", "opciones": options})).unwrap();
+        let three = list(json!([{"agentes":[{"nivel":"fuerte"}]},{"agentes":[{"nivel":"barato"}]},{"agentes":[{"agente":"agy"}]}]));
+        let active = Settings { mode: Mode::Active, model: Some("jev-latest".into()), ..Default::default() };
+        let answer = |choice: &str, confidence: f64| Ok(json!({"model":"jev-latest","usage":{"input_tokens":9,"output_tokens":1},"answers":{"option":{"type":"choice","choice":choice,"confidence":confidence}}}));
+        let run = |s: &Settings, ok: bool, reply| { let c = decide_option(s, ok, &three, json!({}), |_| reply); (c.numero, c.trace.source, c.motivo) };
+        let picked = run(&active, true, answer("option_1", 0.9));
+        assert_eq!((picked.0, picked.1.as_str()), (1, "jev"));
+        // Descartada, inventada, poca confianza o caída: la más barata que cumple, y se dice por qué.
+        for reply in [answer("option_3", 0.9), answer("option_9", 0.9), answer("option_1", 0.5), Err("timeout")] {
+            let got = run(&active, true, reply);
+            assert_eq!((got.0, got.1.as_str()), (2, "local")); assert!(got.2.contains("más barata"));
+        }
+        let shadow = run(&Settings { mode: Mode::Shadow, model: active.model.clone(), ..Default::default() }, true, answer("option_1", 0.9));
+        assert_eq!((shadow.0, shadow.1.as_str()), (2, "shadow"));
+        let shadow_settings = Settings { mode: Mode::Shadow, model: active.model.clone(), ..Default::default() };
+        let shadow_choice = decide_option(&shadow_settings, true, &three, json!({}), |_| answer("option_1", 0.9));
+        assert_eq!(option_decision("/a", &three, &shadow_choice, 5).mode, "sombra");
+        let local_choice = decide_option(&Settings::default(), true, &three, json!({}), |_| panic!("no debe consultar"));
+        assert_eq!(option_decision("/a", &three, &local_choice, 5).mode, "observar");
+        // Sin la autorización nueva, en local o con una sola opción no se consulta.
+        let never = |s: &Settings, ok, l: &opciones::Lista| decide_option(s, ok, l, json!({}), |_| panic!("no debe consultar")).numero;
+        assert_eq!(never(&active, false, &three), 2);
+        assert_eq!(never(&Settings::default(), true, &three), 2);
+        assert_eq!(never(&active, true, &list(json!([{"agentes":[{"agente":"agy"}]},{"agentes":[{"nivel":"maximo"}]}]))), 2);
+        assert!(!options_authorized(&conn));
+        let choice = decide_option(&active, true, &three, json!({}), |_| answer("option_1", 0.9));
+        diario::registrar(&conn, &option_decision("/a", &three, &choice, 5)).unwrap();
+        let (kind, tier, mode, alternatives): (String, String, String, String) = conn.query_row("SELECT decision_kind,tier,mode,alternatives FROM jev_decisions", [], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))).unwrap();
+        assert_eq!((kind.as_str(), tier.as_str(), mode.as_str()), ("D-EQUIPO", "T2", "actuar"));
+        assert!(alternatives.contains("no está disponible"));
     }
 
     #[test]

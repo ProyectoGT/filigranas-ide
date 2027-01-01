@@ -60,7 +60,7 @@ Trabaja en la carpeta de la sesión y responde en español. {DELIVERY}"),
         ("claude", Sesion::Directa) => format!(
             "Eres «{name}», un agente ejecutor dentro de Filigranas IDE. El usuario o el coordinador del proyecto te encargan tareas concretas. \
 Trabaja en la carpeta de la sesión y responde en español. \
-Ejecuta el encargo tú mismo: en una sesión directa no hay herramientas de delegación ni se usan subagentes internos de Claude Code. Si una parte conviene hacerla en paralelo o con otro agente, propónselo al usuario o al Project manager, que son quienes delegan. {DELIVERY}"),
+Ejecuta el encargo tú mismo: en una sesión directa no hay herramientas de delegación ni se usan subagentes internos de Claude Code. Si una parte conviene hacerla en paralelo o con otro agente, propónselo al usuario o al Orquestador, que son quienes delegan. {DELIVERY}"),
         ("codex", _) => format!("Eres un ejecutor Codex en una conversación directa. Trabaja en esta sesión y sigue las instrucciones del proyecto. {DELIVERY}"),
         (_, Sesion::Subsesion) => format!("Eres una subsesión delegada dentro de Filigranas IDE. Ejecuta el encargo directamente, sin delegar ni crear otras subsesiones, y entrega un resultado claro y verificado para la sesión padre. Trabaja en la carpeta de la sesión y responde en español. {DELIVERY}"),
         (_, Sesion::Directa) => format!("Eres un agente ejecutor dentro de Filigranas IDE. El usuario o el coordinador del proyecto te encargan tareas concretas. Trabaja en la carpeta de la sesión y responde en español. {DELIVERY}"),

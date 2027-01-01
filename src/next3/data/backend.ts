@@ -116,13 +116,13 @@ export class DemoBackend implements FiligranasBackend {
     let k = 0;
     setInterval(() => {
       k++;
-      this.emit({ type: 'agent', id: 'steve', progress: (0.55 + k * 0.012) % 1 });
+      this.emit({ type: 'agent', id: 'planificador', progress: (0.55 + k * 0.012) % 1 });
       this.emit({ type: 'tick' });
-      this.emit({ type: 'agent', id: 'luisito', progress: Math.min(0.34 + k * 0.01, 0.99) });
+      this.emit({ type: 'agent', id: 'documentador', progress: Math.min(0.34 + k * 0.01, 0.99) });
       if (k % 3 === 0) this.emit({ type: 'log', line: `[${new Date().toLocaleTimeString('es')}] hmr  src/ui/ajustes/Permisos.tsx actualizado` });
-      if (k === 6) this.emit({ type: 'notice', tone: 'ok', title: 'Luisito terminó un lote', detail: 'Bitacola · 120 notas inventariadas' });
-      if (k === 14) this.emit({ type: 'notice', tone: 'info', title: 'Steve propone una relación en Brain', detail: 'Worktree por sesión → cargo deny' });
-      if (k === 9) this.emit({ type: 'thread', id: 'h4a', text: 'Imagen construida. Desplegando en Dokploy…' });
+      if (k === 6) this.emit({ type: 'notice', tone: 'ok', title: 'El Documentador terminó un lote', detail: 'Bitacola · 120 notas inventariadas' });
+      if (k === 14) this.emit({ type: 'notice', tone: 'info', title: 'El Planificador propone una relación en Brain', detail: 'Worktree por sesión → cargo deny' });
+      if (k === 9) this.emit({ type: 'thread', id: 'h4a', text: 'Imagen construida. Desplegando en Coolify…' });
     }, 2500);
   }
   async world(): Promise<World> {
@@ -131,7 +131,7 @@ export class DemoBackend implements FiligranasBackend {
       artifacts: demo.artifacts, containers: demo.containers, logs: demo.logs, qa: demo.qaSteps, diff: demo.diff, away: demo.away });
   }
   async messages(id: string) { return demo.messagesFor(id); }
-  async send(sessionId: string, parts: Part[], agent = 'Pep') {
+  async send(sessionId: string, parts: Part[], agent = 'Orquestador') {
     const files = parts.filter(p => p.kind === 'file').length;
     const words = (files
       ? `Recibido, con ${files} adjunto${files > 1 ? 's' : ''} en el orden en que los pusiste. Los reviso junto al contexto de Brain y te propongo un plan antes de tocar nada.`

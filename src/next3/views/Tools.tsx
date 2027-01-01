@@ -59,7 +59,7 @@ function Mock(p: { v: string }) {
     <div class="mock" classList={{ v3 }}>
       <div class="mock-dlg">
         <div class="mock-ico"><Icon name="shield" size={18} /></div>
-        <b>{v3 ? 'Ejecutar migración 0042' : '¿Permitir que Rahul ejecute una migración?'}</b>
+        <b>{v3 ? 'Ejecutar migración 0042' : '¿Permitir que el Programador ejecute una migración?'}</b>
         <span class="mono">~/.filigranas/permisos.db</span>
         <Show when={!v3}><p>Esta acción modificará tu base de datos local. Puedes revocar el permiso en Ajustes en cualquier momento.</p></Show>
         <div class="mock-row"><Show when={v3}><span class="mock-scope">Sólo filigranas-ide</span></Show><span class="grow" /><i>Denegar</i><em>Permitir</em></div>
@@ -196,7 +196,7 @@ function StudioView(p: { app: App; onModo: (m: StudioModo) => void }) {
         <Segmented value={mode()} onChange={m => (m === 'versions' ? p.onModo(m) : setMode(m))} options={a.real ? MODOS_REALES : [['canvas', 'Lienzo', 'canvas'], ['compare', 'Comparar', 'expand'], ['system', 'Sistema', 'studio']]} />
         <span class="flow-name">{art().name} <em>{a.real ? art().kind : `${art().kind} · ${art().by} · hace ${ago(art().updated)}`}</em></span>
         <span class="grow" />
-        <Show when={!a.real}><button class="btn quiet" onClick={() => a.toast({ tone: 'info', title: 'Steve prepara dos variantes', detail: art().name })}><Icon name="sparkle" size={14} />Variantes</button>
+        <Show when={!a.real}><button class="btn quiet" onClick={() => a.toast({ tone: 'info', title: 'El Planificador prepara dos variantes', detail: art().name })}><Icon name="sparkle" size={14} />Variantes</button>
         <button class="btn solid" onClick={() => a.toast({ tone: 'ok', title: 'Artifact publicado', detail: art().name + ' · enlace privado' })}>Publicar</button></Show>
       </header>
       <div class="studio-body">
@@ -887,7 +887,7 @@ export function Larry(p: { app: App }) {
                 <div class="checks-row"><For each={pr.checks}>{([n, s]) => <span class={'chk ' + s}><i />{n}</span>}</For></div>
                 <Show when={!a.real && pr.checks.some(c => c[1] === 'bad')}>
                   <div class="callout bad"><Icon name="alert" size={16} /><div><strong>audit · cargo deny</strong><span>Licencia no permitida en crate «ring-compat 0.3». Hipótesis en Brain: sustituir por ring 0.17.</span></div>
-                    <button class="btn quiet" onClick={() => a.openSession('s3')}>Abrir con Dani</button></div>
+                    <button class="btn quiet" onClick={() => a.openSession('s3')}>Abrir con el Tester</button></div>
                 </Show>
               </article>
             )}</For>
@@ -998,7 +998,7 @@ function DemoBrowser(p: { app: App }) {
   return (
     <div class="tool browser">
       <header class="tool-head">
-        <div class="urlbar"><Icon name="browse" size={14} /><span>localhost:1420/<b>ajustes/permisos</b></span><span class="grow" /><span class="qa-badge"><span class="mark mark-running" />QA · Steve</span></div>
+        <div class="urlbar"><Icon name="browse" size={14} /><span>localhost:1420/<b>ajustes/permisos</b></span><span class="grow" /><span class="qa-badge"><span class="mark mark-running" />QA · Tester</span></div>
         <div class="seg-mini"><button classList={{ on: device() === 'desk' }} onClick={() => setDevice('desk')}><Icon name="side" size={14} /></button><button classList={{ on: device() === 'phone' }} onClick={() => setDevice('phone')}><Icon name="device" size={14} /></button></div>
       </header>
       <div class="browser-body">
@@ -1261,7 +1261,7 @@ export function Ajustes(p: { app: App }) {
         <Show when={s() === 'modelos'}>
           <h2 class="serif">Modelos</h2>
           <Show when={a.real} fallback={          <div class="set-rows">
-            <For each={[['claude-opus-5-5', 'Diseño, revisión adversarial', 'Steve, Jev'], ['claude-sonnet-5-5', 'Construcción y planificación', 'Rahul, Pep'], ['claude-haiku-5-5', 'Verificación, git, exploración', 'Dani, Larry, Luisito'], ['claude-fable-5-2', 'Sin asignar', '—']]}>{([m, d, w]) => (
+            <For each={[['claude-opus-5-5', 'Plan, diseño y auditoría', 'Planificador, Auditor, Jev'], ['claude-sonnet-5-5', 'Reparto y construcción', 'Programador, Orquestador'], ['claude-haiku-5-5', 'Verificación, git, exploración', 'Tester, Larry, Documentador'], ['claude-fable-5-2', 'Sin asignar', '—']]}>{([m, d, w]) => (
               <div class="set-row"><div><b class="mono">{m}</b><span>{d}</span></div><em>{w}</em><label class="toggle"><input type="checkbox" checked={w !== '—'} /><i /></label></div>
             )}</For>
           </div>
@@ -1296,7 +1296,7 @@ export function Ajustes(p: { app: App }) {
           <h2 class="serif">Permisos</h2>
           <p class="quiet">Cada conversación tiene su nivel. También puedes cambiarlo bajo el cuadro de mensaje.</p>
           <Show when={a.real} fallback={<div class="set-rows">
-            <For each={[['Bash · cargo', 'filigranas-ide', 'Rahul'], ['Edit · src-tauri/**', 'filigranas-ide', 'Rahul'], ['Contenedor · node 24', 'filigranas-ide', 'Dani'], ['Read · **', 'Bitacola', 'Luisito']]}>{([t, pj, by]) => (
+            <For each={[['Bash · cargo', 'filigranas-ide', 'Programador'], ['Edit · src-tauri/**', 'filigranas-ide', 'Programador'], ['Contenedor · node 24', 'filigranas-ide', 'Tester'], ['Read · **', 'Bitacola', 'Documentador']]}>{([t, pj, by]) => (
               <div class="set-row"><div><b>{t}</b><span>{pj}</span></div><em>{by}</em><button class="btn quiet" onClick={() => a.toast({ tone: 'warn', title: 'Revocado', detail: t, action: { label: 'Deshacer', run: () => {} } }, 10000)}>Revocar</button></div>
             )}</For>
           </div>}>

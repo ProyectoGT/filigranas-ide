@@ -1005,7 +1005,7 @@ mockIPC(
           mockManagers.delete(a.project);
           return null;
         }
-        const manager = { id: nextSession++, project: a.project, engine: 'claude', name: 'Project manager',
+        const manager = { id: nextSession++, project: a.project, engine: 'claude', name: 'Orquestador',
           providerSession: crypto.randomUUID(), worktree: null, effort: null };
         mockManagers.set(a.project, manager);
         return manager;
@@ -2375,7 +2375,7 @@ const mockSkillCatalog = [
   { name: 'github-flow', description: 'Flujo de trabajo en GitHub.', roles: [] as string[] },
   { name: 'xcode', description: 'Guías de Apple para Swift, SwiftUI y Xcode.', roles: ['senior', 'junior', 'verifier', 'designer'] },
 ];
-const mockSkillRoles = ['pm', 'researcher', 'architect', 'designer', 'graphic', 'senior', 'junior', 'security', 'auditor', 'auditor2', 'verifier', 'data'];
+const mockSkillRoles = ['pm', 'researcher', 'architect', 'designer', 'graphic', 'senior', 'junior', 'security', 'auditor', 'auditor2', 'verifier', 'data', 'documenter'];
 // Extensiones del catálogo real en memoria: en el navegador no se descarga nada.
 type MockExt = (typeof extensionCatalog.extensions)[number];
 const mockExtState = new Map<string, { enabled: boolean; approved: string[] }>();

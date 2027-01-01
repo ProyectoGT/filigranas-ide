@@ -246,7 +246,7 @@ export function createApp(api: FiligranasBackend) {
         }
         else {
           const id = 's' + Date.now().toString(36);
-          setW('sessions', l => [...l, { id, projectId: pid, title: 'Sesión nueva', agent: 'Pep', model: 'claude-sonnet-5-5', state: 'idle' as const, updatedAt: Date.now() }]);
+          setW('sessions', l => [...l, { id, projectId: pid, title: 'Sesión nueva', agent: 'Orquestador', model: 'claude-sonnet-5-5', state: 'idle' as const, updatedAt: Date.now() }]);
           setMsgs(id, []);
           await openSession(id);
         }
@@ -306,7 +306,7 @@ export function createApp(api: FiligranasBackend) {
       batch(() => {
         setW('sessions', l => { const i = l.findIndex(s => s.id === root); const after = i + 1 + l.slice(i + 1).filter(s => s.parentId === root).length; return [...l.slice(0, after), th, ...l.slice(after)]; });
         setMsgs(id, parts ? [{ id: crypto.randomUUID(), sessionId: id, role: 'user', author: 'Bilal', at: Date.now(), text: parts.map(p => p.kind === 'text' ? p.text : '').join(' '), parts: parts.some(p => p.kind === 'file') ? parts : undefined }] : []);
-        setMsgs(root, l => [...(l ?? []), { id: crypto.randomUUID(), sessionId: root, role: 'agent', author: 'Pep', at: Date.now(), text: `Delego «${title}» en un hilo.`, thread: { id, title, agent } }]);
+        setMsgs(root, l => [...(l ?? []), { id: crypto.randomUUID(), sessionId: root, role: 'agent', author: 'Orquestador', at: Date.now(), text: `Delego «${title}» en un hilo.`, thread: { id, title, agent } }]);
       });
       api.send(id, parts ?? [{ kind: 'text', text: title }], agent);
       toast({ tone: 'info', title: 'Hilo creado', detail: `${title} · ${agent}`, action: { label: 'Abrir', run: () => openSession(id) } });
@@ -328,7 +328,7 @@ export function createApp(api: FiligranasBackend) {
       for (const sid of Object.keys(msgs)) setMsgs(sid, m => m.id === messageId, 'permission', 'status', allow ? 'allowed' : 'denied');
       if (allow) batch(() => {
         setW('sessions', s => s.id === 's1', 'state', 'running');
-        setW('agents', a => a.id === 'rahul', produce(a => { a.state = 'running'; a.task = 'Ejecuta migración 0042'; }));
+        setW('agents', a => a.id === 'programador', produce(a => { a.state = 'running'; a.task = 'Ejecuta migración 0042'; }));
         setW('tasks', t => t.id === 'T-15', 'state', 'running');
       });
       toast({ tone: allow ? 'ok' : 'warn', title: allow ? 'Permiso concedido' : 'Permiso denegado', detail: 'Ejecutar migración 0042 · sólo filigranas-ide',

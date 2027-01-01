@@ -13,7 +13,10 @@ pub fn migrate(conn: &Connection) -> rusqlite::Result<()> {
          );
          CREATE TABLE IF NOT EXISTS project_manager_claude (
              project TEXT PRIMARY KEY, session_id INTEGER NOT NULL UNIQUE REFERENCES sessions(id), active INTEGER NOT NULL
-         );",
+         );
+         -- El nombre visible cambió de «Project manager» a «Orquestador» (#402).
+         UPDATE sessions SET name='Orquestador'
+          WHERE name='Project manager' AND id IN (SELECT session_id FROM project_manager_claude);",
     )
 }
 
@@ -126,7 +129,7 @@ pub fn archive_lost_thread(conn: &mut Connection, project: &str, thread: &str) -
         items.extend(result.as_deref().and_then(|r| message(false, r, "codex")));
     }
     items.push(json!({"id": uuid::Uuid::new_v4().to_string(), "type": "agentMessage", "by": "Filigranas",
-        "text": format!("Codex ya no conserva el hilo anterior de este Project manager, así que la conversación con el proveedor empieza de nuevo. Arriba quedan sus {} rondas archivadas (tus mensajes y sus respuestas; sin razonamiento ni salidas de herramientas) y se le pasan como contexto al hilo nuevo.", rounds.len())}));
+        "text": format!("Codex ya no conserva el hilo anterior de este Orquestador, así que la conversación con el proveedor empieza de nuevo. Arriba quedan sus {} rondas archivadas (tus mensajes y sus respuestas; sin razonamiento ni salidas de herramientas) y se le pasan como contexto al hilo nuevo.", rounds.len())}));
     tx.execute("INSERT INTO chat_history(scope,items) VALUES(?1,?2)
                 ON CONFLICT(scope) DO UPDATE SET items=excluded.items,context_run=NULL",
         params![scope,serde_json::to_string(&items).map_err(err)?]).map_err(err)?;
@@ -198,7 +201,7 @@ fn validate_session(conn: &Connection, project: &str, id: i64) -> CmdResult<db::
 
 #[tauri::command]
 pub async fn chat_switch(app: AppHandle, project: String, session: Option<i64>, engine: String) -> CmdResult<Option<db::Session>> {
-    if engine == "agy" && session.is_none() { return Err("Antigravity está disponible como ejecutor; el Project Manager requiere herramientas de coordinación y restricciones verificadas".into()); }
+    if engine == "agy" && session.is_none() { return Err("Antigravity está disponible como ejecutor; el Orquestador requiere herramientas de coordinación y restricciones verificadas".into()); }
     if !matches!(engine.as_str(), "codex" | "claude") {
         return Err("proveedor desconocido".into());
     }
@@ -210,7 +213,7 @@ pub async fn chat_switch(app: AppHandle, project: String, session: Option<i64>, 
             let project = project_path(&conn, &project)?;
             let current = match session {
                 Some(id) if !is_pm(&conn, id).map_err(err)? => Some(validate_session(&conn, &project, id)?),
-                Some(_) => return Err("selecciona el proveedor del Project manager desde su pestaña".into()),
+                Some(_) => return Err("selecciona el proveedor del Orquestador desde su pestaña".into()),
                 None => pm_session(&conn, &project)?,
             };
             let old = current.as_ref().map(|s| s.engine.as_str()).unwrap_or("codex");
@@ -290,7 +293,7 @@ fn save_switch(tx: &rusqlite::Transaction<'_>, project: &str, session: Option<i6
             id
         } else {
             tx.execute(
-                "INSERT INTO sessions(project,engine,name,provider_session) VALUES(?1,'claude','Project manager',?2)",
+                "INSERT INTO sessions(project,engine,name,provider_session) VALUES(?1,'claude','Orquestador',?2)",
                 params![project, provider],
             ).map_err(err)?;
             let id = tx.last_insert_rowid();
@@ -552,6 +555,19 @@ mod tests {
         assert_eq!((restored.engine.as_str(), restored.branch.as_deref()), ("codex", Some("ide/sesion")));
         assert_eq!(db::session_options(&tx, id).unwrap()["model"], "gpt");
         assert_eq!(archived(&tx, &scope("/repo", Some(id))).unwrap(), vec![user]);
+    }
+
+    #[test]
+    fn saved_project_manager_sessions_are_shown_as_orquestador() {
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        let pm = db::create_session(&conn, "/repo", "claude", "hilo", &["Project manager"]).unwrap().id;
+        let propia = db::create_session(&conn, "/repo", "claude", "otra", &["Project manager"]).unwrap().id;
+        conn.execute("INSERT INTO project_manager_claude(project,session_id,active) VALUES('/repo',?1,1)", [pm]).unwrap();
+        for _ in 0..2 { migrate(&conn).unwrap(); }
+        let s = db::session(&conn, pm).unwrap().unwrap();
+        assert_eq!((s.name.as_str(), s.provider_session.as_str()), ("Orquestador", "hilo"));
+        assert!(is_pm(&conn, pm).unwrap());
+        assert_ne!(db::session(&conn, propia).unwrap().unwrap().name, "Orquestador", "solo cambia la conversación del Orquestador");
     }
 
     #[test]
