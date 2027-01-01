@@ -581,6 +581,9 @@ mockIPC(
         throw new Error('sandbox_backend_unavailable: simulation');
       case 'qa_session_open':
       case 'qa_session_control':
+      case 'qa_grant_revoke':
+      case 'qa_mutation_grant':
+      case 'qa_public_origin_grant':
       case 'qa_authorize_action':
         throw new Error('qa_policy_not_persisted_in_simulation');
       case 'context_compactions_list': {
@@ -1450,6 +1453,7 @@ mockIPC(
       case 'close_confirmed':
         return null;
       case 'h3_admit_encargo':
+        if (a.retry) throw new Error('readmisión requiere un encargo persistido en la app de escritorio');
         return {
           admitted: a.req?.isolationMode !== 'sandbox',
           status: a.req?.isolationMode === 'sandbox' ? 'blocked_sbx' : 'admitted',

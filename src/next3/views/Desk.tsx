@@ -15,6 +15,7 @@ import { Flow } from './Flow';
 import { Home } from './Home';
 import { Palette } from './Palette';
 import { Sidebar } from './Sidebar';
+import { connectPulso } from './Pulso';
 import { Archivos, Terminal } from './Simple';
 import { Ajustes, Browser, Contenedores, Larry, Studio } from './Tools';
 import { Workspace } from './Workspace';
@@ -117,6 +118,7 @@ function Avisos(p: { app: App }) {
 
 export function Desk(p: { app: App }) {
   const a = p.app;
+  connectPulso(a);
   const [visited, setVisited] = createSignal<Set<ActiveToolId>>(new Set());
   const [bienvenidaCerrada, setBienvenidaCerrada] = createSignal(false);
   const mostrarBienvenida = () => !bienvenidaCerrada() && debeMostrarBienvenida(a.real);
@@ -193,7 +195,7 @@ export function Desk(p: { app: App }) {
       else if (mod && e.key === '.') { e.preventDefault(); a.setFocus(!a.focus()); }
       else if (mod && e.key === '\\') { e.preventDefault(); a.setSideOpen(!a.sideOpen()); }
       else if (mod && e.key === ',') { e.preventDefault(); a.openTool('ajustes'); }
-      else if (mod && e.shiftKey && e.key.toLowerCase() === 'x') { e.preventDefault(); if (a.real) controlActions.toggle(appState.activeProject); }
+      else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); controlActions.toggle(appState.activeProject); }
       else if (mod && !e.shiftKey && e.key.toLowerCase() === 'j') { e.preventDefault(); if (t()) a.openTool(null); else a.openTool(lastTool ?? 'flow'); }
       else if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote')) { e.preventDefault(); a.openTool('terminal'); }
       else if (e.key === '/' && !mod && document.activeElement === document.body) { e.preventDefault(); (document.querySelector('section.ws .flowtext .ce') as HTMLElement | null)?.focus(); }

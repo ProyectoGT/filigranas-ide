@@ -1,1149 +1,517 @@
-// Superficie compacta de control H4.9: kill-switch global, supervisión de Jev,
-// aprobaciones humanas ligadas al contenido y grants de Browser QA (HALL-093).
-import { For, Match, Show, Switch, createEffect, createSignal, onCleanup, type Component } from 'solid-js';
-import { appState } from '../store';
-import { Icon } from '../components/Icons';
+import { For, Match, Show, Switch, createEffect, createSignal, on, onCleanup, type Component, type JSX } from 'solid-js';
+import { Portal } from 'solid-js/web';
+import { appActions, appState } from '../store';
+import { CIcon, Icon } from '../../next3/ui/Icon';
+import { allStopped, controlPulso, stopUnconfirmed, ThreadWave, threadRunning } from '../../next3/views/Pulso';
 import {
-  MAX_REPAIRS_BUDGET,
-  MAX_STAGING_DEPLOYS_BUDGET,
-  currentJourneyStep,
-  evaluateApprovalValidity,
-  formatCents,
-  formatCountdown,
-  formatSandboxSummary,
-  formatStepObserved,
-  resolveBlockReason,
-  shortSha,
-  type ControlActionItem,
-  type ControlTabId,
+  canGrantPublicQa, evaluateApprovalValidity, formatCents, formatCountdown, formatSandboxSummary,
+  INTEGRATION_NAMES, MAX_REPAIRS_BUDGET, qaMutationCommand, shortSha,
+  type ControlActionItem, type ControlTabId,
 } from './controlLogic';
-import { controlActions, controlState } from './controlStore';
+import { activeQa, controlActions, controlState, globallyPaused, liveQaGrants } from './controlStore';
 import './control-tokens.css';
 import './control.css';
 
-const ENV_LABELS: Record<ControlActionItem['environment'], string> = {
-  production: 'Producción',
-  staging: 'Staging',
-  local: 'Local',
-  unknown: 'Sin clasificar',
+const TABS: [ControlTabId, string][] = [['killswitch', 'Ahora'], ['aprobaciones', 'Aprobar'], ['jev', 'Jev'], ['qa', 'QA']];
+const MODES = [
+  ['off', 'power', 'Apagado', 'Los agentes siguen tu configuración.'],
+  ['sombra', 'observar', 'Observa', 'Anota lo que haría, sin tocar nada.'],
+  ['on', 'jev', 'Decide', 'Reparte el trabajo dentro de tus límites.'],
+] as const;
+const QA_ACTIONS = [['click', 'hacer clic'], ['fill', 'escribir'], ['select', 'elegir'], ['drag', 'arrastrar']] as const;
+const ROLES: Record<string, string> = {
+  pm: 'Orquestador', researcher: 'Investigador', designer: 'Diseñador', senior: 'Programador',
+  junior: 'Programador', implementer: 'Programador', auditor: 'Auditor', auditor2: 'Auditor',
+  reviewer: 'Revisor', architect: 'Arquitecto', graphic: 'Diseñador', security: 'Seguridad',
+  verifier: 'Tester', qa: 'Tester', data: 'Analista', documenter: 'Documentador', planner: 'Planificador',
+};
+const INTEGRATION_ICONS: Record<string, string> = { github: 'branch', cloudflare: 'globe', coolify: 'cloud', browser_qa: 'globe' };
+const CONTROL_ICONS: Record<string, string> = {
+  power: 'M10 3.5v6M6 5.8a6 6 0 1 0 8 0',
+  globe: 'M10 3a7 7 0 1 1 0 14 7 7 0 0 1 0-14zM3 10h14M10 3c2.4 2.4 3 4.7 3 7s-.6 4.6-3 7c-2.4-2.4-3-4.7-3-7s.6-4.6 3-7z',
+  cloud: 'M6 15.5a3.5 3.5 0 0 1-.3-7A4.5 4.5 0 0 1 14.3 9 3.3 3.3 0 0 1 14 15.5z',
+  pointer: 'm4.5 3.5 11 5.5-5 1.5-2.5 5.5z',
+};
+const ENVIRONMENT = { production: 'Producción', staging: 'Staging', local: 'Local', unknown: 'Sin clasificar' };
+const STEP_STATUS: Record<string, string> = {
+  pending: 'Pendiente', completed: 'Completado', reserved: 'Esperando aprobación', running: 'En curso',
+  succeeded: 'Confirmado', failed: 'Fallido', cancelled: 'Cancelado', uncertain: 'Sin confirmar',
 };
 
-const STEP_STATUS_LABELS: Record<string, string> = {
-  pending: 'Pendiente',
-  completed: 'Completado',
-  reserved: 'Esperando aprobación',
-  running: 'En curso',
-  succeeded: 'Confirmado',
-  failed: 'Fallido',
-  cancelled: 'Cancelado',
-  uncertain: 'Incierto',
-};
+function actionTitle(action: ControlActionItem): string {
+  if (action.dnsDetails) return action.status === 'uncertain' ? 'Registro DNS sin confirmar' : 'Cambiar registro DNS';
+  if (action.coolifyDetails) return action.environment === 'production' ? 'Publicar en producción' : `Desplegar en ${ENVIRONMENT[action.environment]}`;
+  return action.operation ?? action.targetKey;
+}
 
-const HEALTH_LABELS: Record<string, string> = {
-  ready: 'Lista',
-  not_configured: 'Sin configurar',
-  unavailable: 'No disponible',
-};
+function PanelIcon(p: { name: string; size?: number }) {
+  const size = () => p.size ?? 16;
+  return <Show when={CONTROL_ICONS[p.name]} fallback={<Icon name={p.name} size={size()} />}>{path =>
+    <svg width={size()} height={size()} viewBox="0 0 20 20" fill="none" stroke="currentColor"
+      stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d={path()} /></svg>
+  }</Show>;
+}
+
+function ActionIcon(p: { action: ControlActionItem; size?: number }) {
+  return <PanelIcon name={INTEGRATION_ICONS[p.action.provider] ?? 'shield'} size={p.size ?? 16} />;
+}
+
+function IconButton(p: { icon: string; label: string; disabled?: boolean; onClick: () => void }) {
+  return <button type="button" class="ctrl-icon" aria-label={p.label} title={p.label} disabled={p.disabled} onClick={p.onClick}>
+    <PanelIcon name={p.icon} size={16} />
+  </button>;
+}
+
+function ActionButton(p: { children: JSX.Element; icon?: string; kind?: 'main' | 'stop'; wide?: boolean; disabled?: boolean; title?: string; onClick?: () => void; type?: 'button' | 'submit' }) {
+  return <button type={p.type ?? 'button'} class="ctrl-button"
+    classList={{ 'ctrl-primary': p.kind === 'main', 'ctrl-danger': p.kind === 'stop', 'ctrl-wide': p.wide }}
+    disabled={p.disabled} title={p.title} onClick={p.onClick}>
+    <Show when={p.icon}>{icon => <PanelIcon name={icon()} size={16} />}</Show>{p.children}
+  </button>;
+}
+
+function Toggle(p: { checked: boolean }) {
+  return <span class="ctrl-toggle" classList={{ 'is-on': p.checked }} aria-hidden="true" />;
+}
 
 export const ControlSurface: Component = () => {
-  const [nowMs, setNowMs] = createSignal(Date.now());
-  const [qaSessionId, setQaSessionId] = createSignal('1');
-  const [qaActorId, setQaActorId] = createSignal('qa-agent');
-  const [qaActionKind, setQaActionKind] = createSignal('click');
-  const [qaTargetUrl, setQaTargetUrl] = createSignal('');
-  const [qaTargetSelector, setQaTargetSelector] = createSignal('');
-  const [qaSummary, setQaSummary] = createSignal('');
-  const [qaTtlSecs, setQaTtlSecs] = createSignal('120');
+  const [detailId, setDetailId] = createSignal<number | null>(null);
+  const approvals = () => controlState.actions.filter(action => action.status === 'reserved' && action.needsApproval);
+  let drawer: HTMLElement | undefined;
+  let previousFocus: HTMLElement | null = null;
 
-  let drawerRef: HTMLElement | undefined;
+  function close() {
+    controlActions.close();
+    if (previousFocus?.isConnected) previousFocus.focus();
+    else document.getElementById('control-surface-trigger')?.focus();
+  }
 
-  // Reloj ligero de 1s solo mientras hay una revisión de aprobación activa.
+  function showApproval(action: ControlActionItem) {
+    controlActions.setTab('aprobaciones');
+    setDetailId(action.id);
+    void controlActions.startApprovalReview(action);
+    if (action.encargoId !== null) void controlActions.selectEncargo(action.encargoId);
+  }
+
+  function backToApprovals() {
+    setDetailId(null);
+    void controlActions.cancelApprovalReview();
+  }
+
+  createEffect(on(() => controlState.project, () => setDetailId(null), { defer: true }));
   createEffect(() => {
-    if (!controlState.open || !controlState.approvalReview) return;
-    setNowMs(Date.now());
-    const id = window.setInterval(() => setNowMs(Date.now()), 1000);
-    onCleanup(() => window.clearInterval(id));
-  });
-
-  // Gestión de foco y tecla Escape al abrir/cerrar el panel.
-  createEffect(() => {
-    if (!controlState.open) return;
-    queueMicrotask(() => drawerRef?.focus());
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        e.preventDefault();
-        e.stopPropagation();
-        if (controlState.approvalReview) {
-          void controlActions.cancelApprovalReview();
-        } else if (controlState.resumeConfirmOpen) {
-          controlActions.cancelResumeConfirm();
-        } else {
-          controlActions.close();
-          document.getElementById('control-surface-trigger')?.focus();
-        }
-      }
+    if (!controlState.open) {
+      setDetailId(null);
+      return;
+    }
+    previousFocus = document.activeElement as HTMLElement | null;
+    queueMicrotask(() => drawer?.focus());
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (detailId() !== null) backToApprovals();
+      else if (controlState.resumeConfirmOpen) controlActions.cancelResumeConfirm();
+      else close();
     };
     window.addEventListener('keydown', onKey, true);
     onCleanup(() => window.removeEventListener('keydown', onKey, true));
   });
-
-  const isPaused = () => controlState.automationStatus?.globalPaused === true;
-  const pendingApprovals = () =>
-    controlState.actions.filter((a) => a.status === 'reserved' && a.needsApproval);
-  const uncertainActions = () =>
-    controlState.actions.filter((a) => a.status === 'uncertain');
-  const selectedEncargo = () =>
-    controlState.encargos.find((e) => e.id === controlState.selectedEncargoId) ?? null;
-  const activeStep = () => currentJourneyStep(controlState.journeySteps);
-  const blockReason = () =>
-    resolveBlockReason(selectedEncargo(), controlState.supervision, controlState.automationStatus);
-
-  const projectName = () => {
-    const p = appState.projects.find((item) => item.path === controlState.project);
-    return p?.name ?? controlState.project ?? 'Sin proyecto activo';
-  };
-
-  const closeAndRestoreFocus = () => {
-    controlActions.close();
-    document.getElementById('control-surface-trigger')?.focus();
-  };
-
-  const handleQaGrantSubmit = (e: Event) => {
-    e.preventDefault();
-    const sid = Number.parseInt(qaSessionId(), 10);
-    const ttl = Number.parseInt(qaTtlSecs(), 10);
-    if (!Number.isFinite(sid) || sid <= 0) return;
-    void controlActions.grantQaMutation({
-      sessionId: sid,
-      actorId: qaActorId().trim() || 'qa-agent',
-      actionKind: qaActionKind(),
-      targetUrl: qaTargetUrl().trim(),
-      targetSelector: qaTargetSelector().trim(),
-      actionSummary: qaSummary().trim() || 'Acción autorizada desde Control',
-      ttlSecs: Number.isFinite(ttl) && ttl > 0 ? ttl : 120,
-    });
-  };
-
-  const tabs: Array<{ id: ControlTabId; label: string; count: () => number; tone?: () => string }> = [
-    {
-      id: 'killswitch',
-      label: 'Kill-switch',
-      count: () => uncertainActions().length,
-      tone: () => (uncertainActions().length > 0 ? 'bad' : ''),
-    },
-    {
-      id: 'jev',
-      label: 'Supervisión',
-      count: () => controlState.encargos.length,
-    },
-    {
-      id: 'aprobaciones',
-      label: 'Aprobaciones',
-      count: () => pendingApprovals().length,
-      tone: () => (pendingApprovals().length > 0 ? 'warn' : ''),
-    },
-    {
-      id: 'qa',
-      label: 'Browser QA',
-      count: () => controlState.qaGrants.length,
-    },
-  ];
-
-  return (
-    <Show when={controlState.open}>
-      <div
-        class="ctrl-backdrop"
-        aria-hidden="true"
-        onClick={closeAndRestoreFocus}
-      />
-      <aside
-        ref={drawerRef}
-        id="filigranas-control-surface"
-        class="ctrl-drawer"
-        role="dialog"
-        aria-modal="false"
-        aria-label="Superficie de control de automatizaciones y Jev"
-        aria-busy={controlState.loading || controlState.killSwitchBusy || controlState.approvalBusy}
-        tabIndex={-1}
-        data-testid="control-surface"
-      >
-        <header class="ctrl-head">
-          <div class="ctrl-head-title">
-            <Icon name="shield" size={16} />
-            <div>
-              <h2>Control operativo</h2>
-              <div class="ctrl-head-sub">{projectName()}</div>
-            </div>
-          </div>
-          <div class="ctrl-head-actions">
-            <button
-              type="button"
-              class="ctrl-icon-btn"
-              disabled={controlState.loading}
-              aria-label="Actualizar estado"
-              title="Actualizar estado"
-              onClick={() => void controlActions.refresh()}
-            >
-              <Icon name="pulse" size={14} />
+  const selected = () => approvals().find(action => action.id === detailId());
+  const error = () => stopUnconfirmed() && controlState.activeTab === 'killswitch' ? null : controlState.error;
+  const panel = () => (
+    <aside ref={drawer} id="filigranas-control-surface" class="ctrl-drawer" role="dialog" aria-label="Control"
+      aria-busy={controlState.loading || controlState.killSwitchBusy || controlState.approvalBusy} tabIndex={-1}
+      data-testid="control-surface">
+      <header class="ctrl-tabs">
+        <nav aria-label="Control">
+          <For each={TABS}>{([id, label]) => (
+            <button type="button" aria-current={controlState.activeTab === id ? 'page' : undefined}
+              onClick={() => { if (id !== controlState.activeTab) setDetailId(null); controlActions.setTab(id); }}>
+              {label}<Show when={id === 'aprobaciones' && approvals().length}><span>{approvals().length}</span></Show>
             </button>
-            <button
-              type="button"
-              class="ctrl-icon-btn"
-              aria-label="Cerrar superficie de control (Escape)"
-              title="Cerrar (Escape)"
-              onClick={closeAndRestoreFocus}
-            >
-              <Icon name="close" size={14} />
+          )}</For>
+        </nav>
+        <IconButton icon="close" label="Cerrar Control" onClick={close} />
+      </header>
+      <Show when={error()}>{err => <div class="ctrl-message ctrl-bad" role="alert">
+        <span>{err().message}</span><IconButton icon="retry" label="Actualizar estado" onClick={() => void controlActions.refresh()} />
+      </div>}</Show>
+      <Switch>
+        <Match when={controlState.activeTab === 'killswitch'}><Now approvals={approvals()} showApproval={showApproval} /></Match>
+        <Match when={controlState.activeTab === 'aprobaciones'}>
+          <Show when={selected()} fallback={<Approvals actions={approvals()} open={showApproval} />}>
+            {action => <Approval action={action()} back={backToApprovals} />}
+          </Show>
+        </Match>
+        <Match when={controlState.activeTab === 'jev'}><Jev /></Match>
+        <Match when={controlState.activeTab === 'qa'}><QaPermissions /></Match>
+      </Switch>
+    </aside>
+  );
+
+  return <Show when={controlState.open}>
+    <Show when={document.querySelector<HTMLElement>('.desk main.center')} fallback={panel()}>
+      {mount => <Portal mount={mount()}>{panel()}</Portal>}
+    </Show>
+  </Show>;
+};
+
+function Now(p: { approvals: ControlActionItem[]; showApproval: (action: ControlActionItem) => void }) {
+  const source = controlPulso;
+  const threads = () => source()?.projection().threads ?? [];
+  const thread = (id: string) => threads().find(item => item.sessionId === id)!;
+  const requests = () => source()?.projection().requests.filter(item =>
+    item.kind !== 'paused' && item.kind !== 'approval' && item.kind !== 'uncertain') ?? [];
+  const running = () => threads().filter(threadRunning).length;
+  const uncertain = () => controlState.actions.filter(action => action.status === 'uncertain');
+  const stopErrors = () => controlState.killSwitchReport?.items.filter(item => item.state === 'failed' || item.state === 'unconfirmed') ?? [];
+  const stopped = () => allStopped() || stopUnconfirmed() ? controlState.haltDetails.stopped.length : 0;
+  const pendingResume = () => controlState.automationStatus?.halted === false && !stopUnconfirmed()
+    ? controlState.haltDetails.stopped : [];
+  const revoked = () => allStopped() || stopUnconfirmed() ? controlState.haltDetails.qaRevoked : 0;
+  const [sessionBusy, setSessionBusy] = createSignal<string | null>(null);
+  const canAct = () => !controlState.killSwitchBusy && !appState.haltBusy && !controlState.disconnected;
+  const runSessionAction = async (id: string) => {
+    const item = thread(id);
+    setSessionBusy(id);
+    try {
+      if (item.paused) await appActions.resumeSession(id, item.projectId);
+      else await appActions.pauseSession(id, item.projectId);
+    } finally {
+      setSessionBusy(null);
+    }
+  };
+
+  return <>
+    <div class="ctrl-body">
+      <h2 class="ctrl-title" classList={{ 'ctrl-bad': stopUnconfirmed() }} aria-live="polite">
+        {controlState.killSwitchBusy && !controlState.resumeConfirmOpen && !allStopped() && controlState.loading
+          ? 'Comprobando la parada…'
+          : stopUnconfirmed() ? 'La parada no está confirmada' : allStopped() ? 'Todo parado' : running() ? `${running()} en marcha` : 'En calma'}
+      </h2>
+      <div class="ctrl-threads" classList={{ 'all-stopped': allStopped() }}>
+        <For each={threads().map(item => item.sessionId)}>{(id, index) => (
+          <div class="ctrl-thread" data-session={id} data-paused={thread(id).paused ? 'true' : 'false'} data-running={threadRunning(thread(id)) ? 'true' : 'false'}>
+            <button type="button" class="ctrl-thread-name" title={thread(id).projectName}
+              onClick={() => { source()?.openSession(thread(id)); controlActions.close(); }}>
+              <b>{thread(id).title}</b><span>{ROLES[thread(id).agent] ?? 'Agente'}</span>
             </button>
-          </div>
-        </header>
-
-        {/* Banda fija del kill-switch global */}
-        <section
-          class={`ctrl-killband ${isPaused() ? 'paused' : ''}`}
-          aria-label="Kill-switch global"
-          data-testid="control-killband"
-        >
-          <div class="ctrl-killband-row">
-            <div class="ctrl-killband-meta">
-              <span class="ctrl-killband-label">
-                <span
-                  class={`ctrl-dot ${controlState.error || isPaused() ? 'bad' : controlState.automationStatus ? 'ok' : ''}`}
-                  data-testid="control-killband-dot"
-                  aria-hidden="true"
-                />
-                <Switch fallback="Estado desconocido">
-                  <Match when={controlState.disconnected}>Sin conexión con el núcleo</Match>
-                  <Match when={controlState.loading && !controlState.automationStatus}>Consultando estado...</Match>
-                  <Match when={isPaused()}>{controlState.automationStatus?.halted ? 'Todo detenido' : 'Pausa global activa'}</Match>
-                  <Match when={controlState.automationStatus && !isPaused()}>Automatizaciones habilitadas</Match>
-                </Switch>
-              </span>
-              <span class="ctrl-killband-desc">
-                {isPaused()
-                  ? 'Bloquea toda nueva reserva o ejecución externa hasta confirmación explícita.'
-                  : 'Parada inmediata con una acción. Reanudar exige confirmación.'}
-              </span>
-            </div>
-
-            <Show
-              when={isPaused()}
-              fallback={
-                <button
-                  type="button"
-                  class="ctrl-btn danger"
-                  disabled={controlState.killSwitchBusy || controlState.disconnected}
-                  data-testid="control-stop-btn"
-                  onClick={() => void controlActions.stopEverything()}
-                >
-                  <Icon name="halt" size={13} />
-                  <span>{controlState.killSwitchBusy ? 'Deteniendo...' : 'Parar todo'}</span>
-                </button>
-              }
-            >
-              <Show when={!controlState.resumeConfirmOpen}>
-                <button
-                  type="button"
-                  class="ctrl-btn"
-                  disabled={controlState.killSwitchBusy}
-                  data-testid="control-resume-open-btn"
-                  onClick={() => controlActions.openResumeConfirm()}
-                >
-                  <span>Reanudar...</span>
-                </button>
-              </Show>
+            <span class="ctrl-wave"><ThreadWave project={thread(id).projectId} index={index()} running={threadRunning(thread(id))} /></span>
+            <Show when={!allStopped() && source()?.real && !pendingResume().some(run => String(run.sessionId) === id)
+              && (thread(id).paused || threadRunning(thread(id)))}>
+              <IconButton icon={thread(id).paused ? 'play' : 'pause'}
+                label={`${thread(id).paused ? 'Reanudar' : 'Pausar'} ${thread(id).title}`}
+                disabled={!canAct() || appState.halt || sessionBusy() !== null} onClick={() => void runSessionAction(id)} />
             </Show>
           </div>
+        )}</For>
+      </div>
+      <div class="ctrl-rows">
+        <Show when={stopped()}><div class="ctrl-row"><Icon name="check" class="ctrl-ok" size={16} /><span>{stopped() === 1 ? '1 sesión en pausa' : `${stopped()} sesiones en pausa`}</span></div></Show>
+        <Show when={revoked()}><div class="ctrl-row"><Icon name="check" class="ctrl-ok" size={16} /><span>{revoked() === 1 ? '1 permiso de QA retirado' : `${revoked()} permisos de QA retirados`}</span></div></Show>
+        <Show when={pendingResume().length > 0}>
+          <div class="ctrl-row ctrl-bad" role="status">Sesiones sin reanudar: {pendingResume().map(run => run.sessionId).join(', ')}</div>
+          <ActionButton icon="retry" disabled={!canAct() || sessionBusy() !== null} onClick={() => void controlActions.resumeWithConfirmation()}>
+            {controlState.resumeConfirmOpen ? 'Pulsa otra vez para reintentar' : 'Reintentar reanudación'}
+          </ActionButton>
+        </Show>
+        <Show when={controlState.killSwitchReport?.error}>{err => <div class="ctrl-row ctrl-bad" role="alert">{err()}</div>}</Show>
+        <For each={stopErrors()}>{item => <div class="ctrl-row ctrl-bad"><Icon name="alert" size={16} /><span>{INTEGRATION_NAMES[item.id] ?? item.id}</span><small>{item.error || 'Parada sin confirmar'}</small></div>}</For>
+        <For each={uncertain()}>{action => (
+          <div class="ctrl-row"><Icon name="alert" class="ctrl-bad" size={16} /><span>{actionTitle(action)}</span>
+            <small>{INTEGRATION_NAMES[action.provider] ?? action.provider}</small>
+            <IconButton icon="retry" label="Comprobar si llegó a aplicarse" disabled={controlState.loading}
+              onClick={() => void controlActions.reconcileUncertainAction(action.id)} /></div>
+        )}</For>
+        <Show when={!allStopped()}>
+          <For each={p.approvals}>{action => <button type="button" class="ctrl-row" onClick={() => p.showApproval(action)}>
+            <Icon name="bell" class="ctrl-warn" size={16} /><span>{actionTitle(action)}</span><small>{INTEGRATION_NAMES[action.provider] ?? action.provider}</small>
+          </button>}</For>
+          <For each={requests()}>{item => <button type="button" class="ctrl-row" data-pulso-kind={item.kind}
+            data-pulso-project={item.projectId} data-pulso-session={item.sessionId ?? ''} title={item.detail}
+            aria-label={`${item.projectName}, ${item.kindLabel}: ${item.title}`}
+            onClick={() => { source()?.openRequest(item); if (!item.attentionId?.startsWith('h4-')) controlActions.close(); }}>
+            <Icon name={item.tone === 'bad' ? 'alert' : 'bell'} class={item.tone === 'bad' ? 'ctrl-bad' : 'ctrl-warn'} size={16} />
+            <span>{item.title}</span><small>{item.projectName}</small>
+          </button>}</For>
+        </Show>
+      </div>
+    </div>
+    <footer class="ctrl-controls">
+      <button type="button" class="ctrl-switch-row" role="switch" aria-checked={!!controlState.automationStatus && !globallyPaused()}
+        disabled={!controlState.automationStatus || controlState.automationStatus.halted || !canAct()}
+        onClick={() => void controlActions.setAutomationsEnabled(globallyPaused())}>
+        <span>Automatizaciones</span><Toggle checked={!!controlState.automationStatus && !globallyPaused()} />
+      </button>
+      <ActionButton wide icon={allStopped() ? 'play' : 'stop'} disabled={controlState.killSwitchBusy || appState.haltBusy}
+        kind={allStopped() && controlState.resumeConfirmOpen ? 'main' : !allStopped() && (running() > 0 || stopUnconfirmed()) ? 'stop' : undefined}
+        onClick={() => allStopped() ? void controlActions.resumeWithConfirmation() : void controlActions.stopEverything()}>
+        {controlState.killSwitchBusy ? (controlState.resumeConfirmOpen ? 'Reanudando…' : 'Comprobando la parada…') :
+          stopUnconfirmed() ? 'Volver a parar' : allStopped() ? (controlState.resumeConfirmOpen ? 'Pulsa otra vez para reanudar' : 'Reanudar') : 'Parar todo'}
+      </ActionButton>
+    </footer>
+  </>;
+}
 
-          <Show when={isPaused() && controlState.resumeConfirmOpen}>
-            <div class="ctrl-confirm-box" role="region" aria-label="Confirmación para reanudar">
-              <label class="ctrl-check-label">
-                <input
-                  type="checkbox"
-                  checked={controlState.resumeConfirmAck}
-                  onChange={(e) => controlActions.setResumeConfirmAck(e.currentTarget.checked)}
-                />
-                <span>
-                  Confirmo que he revisado integraciones detenidas y efectos inciertos antes de reanudar las automatizaciones.
-                </span>
-              </label>
-              <div class="ctrl-inline-actions">
-                <button
-                  type="button"
-                  class="ctrl-btn primary"
-                  disabled={!controlState.resumeConfirmAck || controlState.killSwitchBusy}
-                  data-testid="control-resume-confirm-btn"
-                  onClick={() => void controlActions.confirmResume()}
-                >
-                  {controlState.killSwitchBusy ? 'Reanudando...' : 'Confirmar reanudación'}
-                </button>
-                <button
-                  type="button"
-                  class="ctrl-btn"
-                  onClick={() => controlActions.cancelResumeConfirm()}
-                >
-                  Cancelar
-                </button>
-              </div>
-            </div>
+function Approvals(p: { actions: ControlActionItem[]; open: (action: ControlActionItem) => void }) {
+  return <div class="ctrl-body">
+    <h2 class="ctrl-title">{p.actions.length ? `${p.actions.length} por aprobar` : 'Nada por aprobar'}</h2>
+    <div class="ctrl-rows">
+      <For each={p.actions}>{action => <button type="button" class="ctrl-row ctrl-approval-row" data-action-id={action.id} onClick={() => p.open(action)}>
+        <ActionIcon action={action} size={19} /><span>{actionTitle(action)}<small>{INTEGRATION_NAMES[action.provider] ?? action.provider} · {action.targetKey}</small></span>
+        <Icon name="chevron" class="ctrl-next" size={14} />
+      </button>}</For>
+    </div>
+  </div>;
+}
+
+function Approval(p: { action: ControlActionItem; back: () => void }) {
+  const [now, setNow] = createSignal(Date.now());
+  const review = () => controlState.approvalReview?.actionId === p.action.id ? controlState.approvalReview : null;
+  createEffect(() => {
+    if (!review()) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    onCleanup(() => clearInterval(timer));
+  });
+  const validity = () => evaluateApprovalValidity(review(), p.action, now());
+  const code = () => controlState.approvalCodeInput;
+  const steps = () => controlState.selectedEncargoId === p.action.encargoId ? controlState.journeySteps : [];
+  const diffs = (): [string, string, string][] => {
+    const { dnsDetails, coolifyDetails, headSha, targetKey } = p.action;
+    if (dnsDetails) return [[dnsDetails.record ?? targetKey, dnsDetails.beforeValue ?? 'Desconocido', dnsDetails.afterValue ?? 'Desconocido']];
+    if (coolifyDetails) return [['Commit', 'Desconocido', shortSha(coolifyDetails.sha)]];
+    return [[targetKey, ENVIRONMENT[p.action.environment], headSha ? shortSha(headSha) : p.action.effectLabel]];
+  };
+
+  return <>
+    <div class="ctrl-body" data-testid="control-approval-details">
+      <div class="ctrl-toolbar">
+        <IconButton icon="undo" label="Volver a la lista" onClick={p.back} />
+        <Show when={review()}>{rev => <span class="ctrl-countdown" aria-label="Caducidad de la revisión">
+          <svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true">
+            <circle cx="10" cy="10" r="8" /><circle class="ctrl-countdown-progress" cx="10" cy="10" r="8" pathLength="100"
+              stroke-dasharray={`${100 * validity().remainingMs / (rev().expiresAtMs - rev().startedAtMs)} 100`} />
+          </svg>{formatCountdown(validity().remainingMs)}
+        </span>}</Show>
+      </div>
+      <h2 class="ctrl-title ctrl-detail-title">{actionTitle(p.action)}</h2>
+      <div class="ctrl-diffs">
+        <For each={diffs()}>{([label, before, after]) => <div><span>{label}</span><span>{before}</span><span aria-hidden="true">→</span><b>{after}</b></div>}</For>
+      </div>
+      <ol class="ctrl-plan">
+        <li title={p.action.effectLabel}>{INTEGRATION_NAMES[p.action.provider] ?? p.action.provider} · {p.action.coolifyDetails?.service ?? p.action.targetKey} · {ENVIRONMENT[p.action.environment]}</li>
+        <Show when={p.action.dnsDetails?.zone}><li>Zona {p.action.dnsDetails?.zone}</li></Show>
+        <For each={steps()} fallback={<li>{p.action.planSummary}</li>}>{step => <li title={STEP_STATUS[step.status] ?? step.status}>{step.step}</li>}</For>
+        <Show when={review()?.message}><li>{review()?.message}</li></Show>
+      </ol>
+      <Show when={p.action.approvalBlocked}><p class="ctrl-message ctrl-bad" role="alert">{p.action.approvalBlockReasons.join(' ')}</p></Show>
+      <Show when={review() && !validity().valid}>
+        <p class="ctrl-message ctrl-bad" role="status">{validity().reason === 'ttl' ? 'La revisión ha caducado.' : 'El contenido cambió tras abrir la revisión.'}</p>
+      </Show>
+      <Show when={controlState.approvalError}>{err => <p class="ctrl-message ctrl-bad" role="alert">{err().message}</p>}</Show>
+    </div>
+    <form class="ctrl-code" onSubmit={event => { event.preventDefault(); void controlActions.confirmApproval(p.action); }}>
+      <Show when={review() && validity().valid} fallback={<>
+        <span class="ctrl-spacer" />
+        <ActionButton disabled={p.action.approvalBlocked || controlState.approvalBusy} onClick={() => void controlActions.startApprovalReview(p.action)}>
+          {controlState.approvalBusy ? 'Preparando…' : 'Revisar de nuevo'}
+        </ActionButton>
+      </>}>
+        <label>
+          <span class="ctrl-code-cells" aria-hidden="true"><For each={[...(review()?.code ?? '')]}>{(char, i) => <span
+            classList={{ entered: !!code()[i()], wrong: !!code()[i()] && code()[i()] !== char, cursor: i() === code().length }}>
+            {code()[i()] || char}
+          </span>}</For></span>
+          <input aria-label={`Escribe el código ${review()?.code} para aprobar`} autocomplete="off" spellcheck={false} autocapitalize="characters"
+            value={code()} maxLength={review()?.code.length} onInput={e => controlActions.setApprovalCodeInput(e.currentTarget.value.toUpperCase())}
+            ref={input => queueMicrotask(() => { if (input.isConnected) input.focus({ preventScroll: true }); })} />
+        </label>
+        <ActionButton icon="check" kind="main" type="submit"
+          disabled={controlState.approvalBusy || code() !== review()?.code}>Aprobar</ActionButton>
+      </Show>
+      <IconButton icon="close" label="Rechazar" disabled={controlState.approvalBusy} onClick={() => void controlActions.rejectAction(p.action)} />
+    </form>
+  </>;
+}
+
+function Jev() {
+  const budget = () => controlState.supervision?.budget;
+  const mode = () => controlState.jevState?.modo;
+  const used = () => {
+    const current = budget();
+    return current?.maxBudgetCents ? Math.min(100, 100 * current.spentCents / current.maxBudgetCents) : 0;
+  };
+  const encargoStatus = (encargo: typeof controlState.encargos[number]) => {
+    if (encargo.admissionStatus === 'blocked_budget') return 'Sin presupuesto';
+    if (encargo.blockReason) return 'Bloqueado';
+    if (controlState.resumedEncargos.includes(encargo.id) && encargo.admissionStatus === 'admitted') return 'Reanudado';
+    if (encargo.repairsUsed > 0) return `Reparando, intento ${encargo.repairsUsed} de ${MAX_REPAIRS_BUDGET}`;
+    return STEP_STATUS[encargo.status] ?? ({ prepared: 'Preparado', dispatched: 'En marcha' } as Record<string, string>)[encargo.status] ?? encargo.status;
+  };
+  const sandbox = () => controlState.supervision?.sandbox;
+  return <div class="ctrl-body">
+    <div class="ctrl-modes" role="radiogroup" aria-label="Modo de Jev">
+      <For each={MODES}>{([id, icon, name]) => (
+        <button type="button" role="radio" aria-checked={mode() === id} disabled={!mode() || controlState.loading}
+          onClick={() => void controlActions.setJevMode(id)}>
+          {icon === 'observar' ? <CIcon name={icon} size={20} /> : <PanelIcon name={icon} size={20} />}{name}
+        </button>
+      )}</For>
+    </div>
+    <p class="ctrl-mode-description">{MODES.find(([id]) => id === mode())?.[3] ?? 'Selecciona un proyecto para consultar su modo de Jev.'}</p>
+    <Show when={mode() && mode() !== 'off'}>
+      <Show when={budget()}>{value => <div class="ctrl-budget">
+        <span>Gasto del proyecto</span>
+        <b>{formatCents(value().spentCents)}</b><span>{value().maxBudgetCents === null ? 'Sin tope' : `de ${formatCents(value().maxBudgetCents!)}`}</span>
+        <Show when={value().maxBudgetCents !== null}><progress value={used()} max={100} aria-label="Presupuesto consumido" /></Show>
+      </div>}</Show>
+      <For each={controlState.encargos}>{encargo => {
+        const selected = () => controlState.selectedEncargoId === encargo.id;
+        const [expanded, setExpanded] = createSignal(false);
+        const steps = () => selected() && controlState.journeySteps.length ? controlState.journeySteps : [];
+        const statusByStage = () => {
+          const events = controlState.supervision?.recentEvents ?? [];
+          const latest = new Map<string, string>();
+          for (const event of events) {
+            if (event.encargoId === encargo.id && !latest.has(event.stage)) latest.set(event.stage, event.status);
+          }
+          return [...latest.values()].reverse();
+        };
+        const knots = () => steps().length ? steps().map(step => step.status) : statusByStage();
+        return <article class="ctrl-encargo">
+          <div class="ctrl-encargo-head">
+            <button type="button" aria-expanded={expanded() && selected()} onClick={() => {
+              if (expanded() && selected()) setExpanded(false);
+              else { setExpanded(true); void controlActions.selectEncargo(encargo.id); }
+            }}>{encargo.userInstruction || `Encargo #${encargo.id}`}</button>
+            <span classList={{ 'ctrl-bad': !!encargo.blockReason || encargo.admissionStatus === 'blocked_budget' }}>{encargoStatus(encargo)}</span>
+            <Show when={encargo.admissionStatus === 'blocked_budget'}>
+              <ActionButton disabled={controlState.budgetBusy} onClick={() => void controlActions.extendBudget(encargo.id)}>Ampliar 5 €</ActionButton>
+            </Show>
+          </div>
+          <div class="ctrl-knots" aria-hidden="true">
+            <For each={knots()} fallback={<i data-state={encargo.admissionStatus?.startsWith('blocked_') ? 'failed' : encargo.status === 'dispatched' ? 'running' : encargo.status} />}>
+              {status => <i data-state={status.startsWith('blocked_') ? 'failed' : status} />}
+            </For>
+          </div>
+          <Show when={expanded() && selected()}>
+            <Show when={encargo.blockReason}><p class="ctrl-message">{encargo.blockReason}</p></Show>
+            <Show when={controlState.journeyError}>{err => <p role="alert" class="ctrl-bad">{err().message}</p>}</Show>
+            <ol class="ctrl-plan"><For each={steps()}>{step => <li>{step.step} · {STEP_STATUS[step.status] ?? step.status}</li>}</For></ol>
+            <Show when={encargo.status !== 'cancelled' && encargo.status !== 'completed'}>
+              <ActionButton onClick={() => void controlActions.cancelEncargo(encargo.id)}>Cancelar encargo</ActionButton>
+            </Show>
           </Show>
-        </section>
-
-        {/* Navegación interna de la superficie */}
-        <div class="ctrl-tabs" role="tablist" aria-label="Secciones de control">
-          <For each={tabs}>
-            {(tab) => {
-              const active = () => controlState.activeTab === tab.id;
-              return (
-                <button
-                  type="button"
-                  role="tab"
-                  id={`ctrl-tab-${tab.id}`}
-                  aria-selected={active()}
-                  aria-controls={`ctrl-panel-${tab.id}`}
-                  class={`ctrl-tab ${active() ? 'on' : ''}`}
-                  data-testid={`ctrl-tab-${tab.id}`}
-                  onClick={() => controlActions.setTab(tab.id)}
-                >
-                  <span>{tab.label}</span>
-                  <Show when={tab.count() > 0}>
-                    <span class={`ctrl-tab-badge ${tab.tone?.() ?? ''}`}>{tab.count()}</span>
-                  </Show>
-                </button>
-              );
-            }}
-          </For>
-        </div>
-
-        {/* Cuerpo de la pestaña activa */}
-        <div class="ctrl-body">
-          {/* Estado de desconexión o error global */}
-          <Show when={controlState.disconnected}>
-            <div class="ctrl-banner error" role="alert">
-              <span class="ctrl-banner-title">Desconectado del núcleo</span>
-              <span class="ctrl-banner-detail">
-                {controlState.error?.message ?? 'No se pudo consultar el backend. Ninguna parada ni aprobación se asume completada.'}
-              </span>
-              <div class="ctrl-inline-actions">
-                <button type="button" class="ctrl-btn" onClick={() => void controlActions.refresh()}>
-                  Reintentar conexión
-                </button>
-              </div>
-            </div>
-          </Show>
-
-          <Show when={!controlState.disconnected && controlState.error}>
-            {(err) => (
-              <div class="ctrl-banner error" role="alert">
-                <span class="ctrl-banner-title">Error del núcleo ({err().code})</span>
-                <span class="ctrl-banner-detail">{err().message}</span>
-                <div class="ctrl-inline-actions">
-                  <button type="button" class="ctrl-btn" onClick={() => void controlActions.refresh()}>
-                    Reintentar
-                  </button>
-                </div>
-              </div>
-            )}
-          </Show>
-
-          <Show when={controlState.loading && !controlState.automationStatus}>
-            <div class="ctrl-empty" role="status" aria-live="polite">
-              <span class="ctrl-empty-title">Cargando estado operativo...</span>
-              <span class="ctrl-empty-desc">
-                Consultando kill-switch, integraciones registradas, presupuesto y encargos del proyecto.
-              </span>
-            </div>
-          </Show>
-
-          {/* ═══ TAB 1: KILL-SWITCH Y RESULTADO DE PARADA ═══ */}
-          <Show when={controlState.activeTab === 'killswitch'}>
-            <div
-              id="ctrl-panel-killswitch"
-              role="tabpanel"
-              aria-labelledby="ctrl-tab-killswitch"
-              class="ctrl-section"
-            >
-              <Show when={controlState.killSwitchReport}>
-                {(report) => (
-                  <div class="ctrl-section">
-                    <div
-                      class={`ctrl-banner ${report().tone === 'neutral' ? '' : report().tone}`}
-                      role={report().tone === 'error' ? 'alert' : 'status'}
-                      data-testid="control-killswitch-banner"
-                      data-tone={report().tone}
-                    >
-                      <span class="ctrl-banner-title">{report().headline}</span>
-                      <Show when={report().error}>
-                        <span class="ctrl-banner-detail">{report().error}</span>
-                      </Show>
-                    </div>
-
-                    <Show
-                      when={report().items.length > 0}
-                      fallback={
-                        <div class="ctrl-empty">
-                          <span class="ctrl-empty-title">Sin integraciones registradas en este perfil</span>
-                          <span class="ctrl-empty-desc">
-                            La pausa global queda persistida en SQLite y bloqueará cualquier reserva futura.
-                          </span>
-                        </div>
-                      }
-                    >
-                      <div class="ctrl-list">
-                        <For each={report().items}>
-                          {(item) => (
-                            <div class="ctrl-row">
-                              <div class="ctrl-row-main">
-                                <span class="ctrl-row-title mono">{item.id}</span>
-                                <span class="ctrl-row-meta">
-                                  <Switch>
-                                    <Match when={item.state === 'failed'}>
-                                      Fallo al detener: {item.error ?? 'sin confirmación'}
-                                    </Match>
-                                    <Match when={item.state === 'unconfirmed'}>
-                                      Estado sin confirmar por error de parada
-                                    </Match>
-                                    <Match when={item.state === 'uncertain'}>
-                                      Detenida ({item.stoppedCount} trabajos), con {item.uncertainCount} efecto(s) incierto(s) por reconciliar
-                                    </Match>
-                                    <Match when={item.state === 'stopped'}>
-                                      Detenida ({item.stoppedCount} trabajos/permisos detenidos)
-                                    </Match>
-                                  </Switch>
-                                </span>
-                              </div>
-                              <span
-                                class={`ctrl-tag ${
-                                  item.state === 'stopped'
-                                    ? 'ok'
-                                    : item.state === 'uncertain'
-                                      ? 'warn'
-                                      : 'bad'
-                                }`}
-                              >
-                                {item.state === 'stopped'
-                                  ? 'Detenida'
-                                  : item.state === 'uncertain'
-                                    ? 'Incierta'
-                                    : item.state === 'failed'
-                                      ? 'Falló parada'
-                                      : 'Sin confirmar'}
-                              </span>
-                            </div>
-                          )}
-                        </For>
-                      </div>
-                    </Show>
-                  </div>
-                )}
-              </Show>
-
-              <div class="ctrl-section">
-                <div class="ctrl-section-head">
-                  <h3 class="ctrl-section-title">Efectos inciertos por reconciliar</h3>
-                  <span class="ctrl-section-note">Nunca se repiten automáticamente</span>
-                </div>
-                <Show
-                  when={uncertainActions().length > 0}
-                  fallback={
-                    <div class="ctrl-empty">
-                      <span class="ctrl-empty-title">Sin efectos inciertos</span>
-                      <span class="ctrl-empty-desc">
-                        Si una mutación externa pierde confirmación o se corta durante el kill-switch, aparecerá aquí para conciliarla consultando el destino.
-                      </span>
-                    </div>
-                  }
-                >
-                  <div class="ctrl-list">
-                    <For each={uncertainActions()}>
-                      {(act) => (
-                        <div class="ctrl-row">
-                          <div class="ctrl-row-main">
-                            <span class="ctrl-row-title">
-                              <span class="mono">{act.operation ?? act.provider}</span>
-                              <span class="ctrl-tag warn">Incierto</span>
-                            </span>
-                            <span class="ctrl-row-meta">
-                              Destino: <span class="mono">{act.targetKey}</span> · Commit: <span class="mono">{shortSha(act.headSha)}</span>
-                            </span>
-                            <Show when={act.observed}>
-                              <span class="ctrl-row-meta">Observado: {act.observed}</span>
-                            </Show>
-                          </div>
-                          <button
-                            type="button"
-                            class="ctrl-btn"
-                            onClick={() => void controlActions.reconcileUncertainAction(act.id)}
-                          >
-                            Reconciliar
-                          </button>
-                        </div>
-                      )}
-                    </For>
-                  </div>
-                </Show>
-              </div>
-
-              <Show when={(controlState.automationStatus?.revocations.length ?? 0) > 0}>
-                <div class="ctrl-section">
-                  <h3 class="ctrl-section-title">Revocaciones activas</h3>
-                  <div class="ctrl-list">
-                    <For each={controlState.automationStatus?.revocations ?? []}>
-                      {(rev) => (
-                        <div class="ctrl-row">
-                          <div class="ctrl-row-main">
-                            <span class="ctrl-row-title mono">
-                              {rev.scopeKind}:{rev.scopeValue}
-                            </span>
-                            <span class="ctrl-row-meta">{rev.reason || 'Revocado manualmente'}</span>
-                          </div>
-                          <span class="ctrl-tag bad">Revocado</span>
-                        </div>
-                      )}
-                    </For>
-                  </div>
-                </div>
-              </Show>
-            </div>
-          </Show>
-
-          {/* ═══ TAB 2: SUPERVISIÓN DE JEV ═══ */}
-          <Show when={controlState.activeTab === 'jev'}>
-            <div
-              id="ctrl-panel-jev"
-              role="tabpanel"
-              aria-labelledby="ctrl-tab-jev"
-              class="ctrl-section"
-            >
-              <Show
-                when={controlState.project}
-                fallback={
-                  <div class="ctrl-empty">
-                    <span class="ctrl-empty-title">Selecciona un proyecto</span>
-                    <span class="ctrl-empty-desc">
-                      La supervisión de Jev, el presupuesto y los gates de integración se evalúan por proyecto.
-                    </span>
-                  </div>
-                }
-              >
-                <div class="ctrl-kv-grid">
-                  <div class="ctrl-kv">
-                    <span class="ctrl-kv-label">Modo efectivo de Jev</span>
-                    <span class="ctrl-kv-value mono">
-                      {controlState.supervision?.jevAutonomyMode ?? controlState.jevState?.modo ?? 'desconocido'}
-                    </span>
-                  </div>
-                  <div class="ctrl-kv">
-                    <span class="ctrl-kv-label">Encargos activos / bloqueados</span>
-                    <span class="ctrl-kv-value">
-                      {controlState.supervision
-                        ? `${controlState.supervision.activeEnvelopes} activos · ${controlState.supervision.blockedEnvelopes} bloqueados`
-                        : 'Sin datos'}
-                    </span>
-                  </div>
-                  <div class="ctrl-kv">
-                    <span class="ctrl-kv-label">Presupuesto consumido</span>
-                    <span class="ctrl-kv-value">
-                      {controlState.supervision
-                        ? `${formatCents(controlState.supervision.budget.spentCents)}${
-                            controlState.supervision.budget.maxBudgetCents != null
-                              ? ` / ${formatCents(controlState.supervision.budget.maxBudgetCents)}`
-                              : ' (sin tope fijado)'
-                          }`
-                        : 'Sin datos'}
-                    </span>
-                  </div>
-                  <div class="ctrl-kv">
-                    <span class="ctrl-kv-label">Sandbox (sbx)</span>
-                    <span class="ctrl-kv-value">
-                      {formatSandboxSummary(controlState.supervision?.sandbox)}
-                    </span>
-                  </div>
-                </div>
-
-                <Show when={blockReason()}>
-                  {(reason) => (
-                    <div class="ctrl-banner warn" role="status">
-                      <span class="ctrl-banner-title">Motivo de bloqueo activo</span>
-                      <span class="ctrl-banner-detail">{reason()}</span>
-                    </div>
-                  )}
-                </Show>
-
-                {/* Integraciones y gates de seguridad (los gates cerrados NO tienen control que los abra) */}
-                <div class="ctrl-section">
-                  <div class="ctrl-section-head">
-                    <h3 class="ctrl-section-title">Integraciones y gates para Jev</h3>
-                    <span class="ctrl-section-note">Gates cerrados: solo solo-lectura</span>
-                  </div>
-                  <Show
-                    when={controlState.integrations.length > 0}
-                    fallback={
-                      <div class="ctrl-empty">
-                        <span class="ctrl-empty-title">Sin integraciones registradas</span>
-                        <span class="ctrl-empty-desc">
-                          Ninguna capacidad externa está registrada todavía en el runtime de este perfil.
-                        </span>
-                      </div>
-                    }
-                  >
-                    <div class="ctrl-list">
-                      <For each={controlState.integrations}>
-                        {(cap) => {
-                          const gateOpen = () => cap.jevGate !== null;
-                          return (
-                            <div class="ctrl-row" data-testid={`integration-gate-${cap.id}`}>
-                              <div class="ctrl-row-main">
-                                <span class="ctrl-row-title">
-                                  <span class="mono">{cap.id}</span>
-                                  <span
-                                    class={`ctrl-tag ${
-                                      cap.health.state === 'ready'
-                                        ? 'ok'
-                                        : cap.health.state === 'unavailable'
-                                          ? 'bad'
-                                          : ''
-                                    }`}
-                                  >
-                                    {HEALTH_LABELS[cap.health.state] ?? cap.health.state}
-                                  </span>
-                                </span>
-                                <span class="ctrl-row-meta">{cap.health.detail}</span>
-                                <Show when={gateOpen()}>
-                                  <span class="ctrl-row-meta mono">Evidencia: {cap.jevGate}</span>
-                                </Show>
-                              </div>
-
-                              <Show
-                                when={gateOpen()}
-                                fallback={
-                                  <span
-                                    class="ctrl-tag locked"
-                                    title="Puerta de seguridad pendiente de evidencia revisada en código; no se puede abrir desde la interfaz."
-                                  >
-                                    <Icon name="lock" size={12} />
-                                    <span>Gate cerrado</span>
-                                  </span>
-                                }
-                              >
-                                <button
-                                  type="button"
-                                  class={`ctrl-btn ${cap.jevEnabled ? 'primary' : ''}`}
-                                  aria-pressed={cap.jevEnabled}
-                                  onClick={() => void controlActions.setIntegrationJevEnabled(cap.id, !cap.jevEnabled)}
-                                >
-                                  {cap.jevEnabled ? 'Habilitada para Jev' : 'Deshabilitada'}
-                                </button>
-                              </Show>
-                            </div>
-                          );
-                        }}
-                      </For>
-                    </div>
-                  </Show>
-                </div>
-
-                {/* Encargos, reintentos y recorrido */}
-                <div class="ctrl-section">
-                  <div class="ctrl-section-head">
-                    <h3 class="ctrl-section-title">Encargos y recorrido</h3>
-                    <Show when={activeStep()}>
-                      {(st) => (
-                        <span class="ctrl-section-note mono">Paso actual: {st().step}</span>
-                      )}
-                    </Show>
-                  </div>
-
-                  <Show
-                    when={controlState.encargos.length > 0}
-                    fallback={
-                      <div class="ctrl-empty">
-                        <span class="ctrl-empty-title">Sin encargos registrados en este proyecto</span>
-                        <span class="ctrl-empty-desc">
-                          Cuando Jev o el Orquestador preparen un encargo con receta de entrega, aparecerán aquí sus pasos, reintentos y bloqueos.
-                        </span>
-                      </div>
-                    }
-                  >
-                    <div class="ctrl-list">
-                      <For each={controlState.encargos}>
-                        {(enc) => (
-                          <button
-                            type="button"
-                            class={`ctrl-row clickable ${controlState.selectedEncargoId === enc.id ? 'selected' : ''}`}
-                            aria-pressed={controlState.selectedEncargoId === enc.id}
-                            onClick={() => void controlActions.selectEncargo(enc.id)}
-                          >
-                            <div class="ctrl-row-main">
-                              <span class="ctrl-row-title">
-                                <span>Encargo #{enc.id}</span>
-                                <span class="ctrl-tag">{enc.status}</span>
-                                <Show when={enc.riskProfile === 'critical'}>
-                                  <span class="ctrl-tag bad">Crítico</span>
-                                </Show>
-                              </span>
-                              <span class="ctrl-row-meta">{enc.userInstruction}</span>
-                              <span class="ctrl-row-meta mono">
-                                Reparaciones: {enc.repairsUsed}/{MAX_REPAIRS_BUDGET} · Staging: {enc.stagingDeploysUsed}/{MAX_STAGING_DEPLOYS_BUDGET}
-                              </span>
-                            </div>
-                          </button>
-                        )}
-                      </For>
-                    </div>
-                  </Show>
-
-                  <Show when={controlState.journeyLoading}>
-                    <div class="ctrl-empty" role="status">
-                      <span class="ctrl-empty-title">Cargando pasos del recorrido...</span>
-                    </div>
-                  </Show>
-
-                  <Show when={controlState.journeyError}>
-                    {(jErr) => (
-                      <div class="ctrl-banner error" role="alert">
-                        <span class="ctrl-banner-title">No se pudo cargar el recorrido</span>
-                        <span class="ctrl-banner-detail">{jErr().message}</span>
-                      </div>
-                    )}
-                  </Show>
-
-                  <Show when={!controlState.journeyLoading && controlState.journeySteps.length > 0}>
-                    <ol class="ctrl-steps" aria-label="Pasos del recorrido del encargo">
-                      <For each={controlState.journeySteps}>
-                        {(step) => {
-                          const isCurrent = () => activeStep()?.step === step.step;
-                          return (
-                            <li class={`ctrl-step ${isCurrent() ? 'current' : ''}`}>
-                              <div class="ctrl-row-main">
-                                <span class="ctrl-row-title">
-                                  <span>{step.step}</span>
-                                  <Show when={step.operation}>
-                                    <span class="mono muted">{step.operation}</span>
-                                  </Show>
-                                </span>
-                                <Show when={step.headSha || step.observed}>
-                                  <span class="ctrl-row-meta mono">
-                                    {step.headSha ? `SHA ${shortSha(step.headSha)}` : ''}
-                                    {step.headSha && formatStepObserved(step.observed) ? ' · ' : ''}
-                                    {formatStepObserved(step.observed)}
-                                  </span>
-                                </Show>
-                              </div>
-                              <span
-                                class={`ctrl-tag ${
-                                  step.status === 'succeeded' || step.status === 'completed'
-                                    ? 'ok'
-                                    : step.status === 'running'
-                                      ? 'run'
-                                      : step.status === 'reserved' || step.status === 'uncertain'
-                                        ? 'warn'
-                                        : step.status === 'failed'
-                                          ? 'bad'
-                                          : ''
-                                }`}
-                              >
-                                {STEP_STATUS_LABELS[step.status] ?? step.status}
-                              </span>
-                            </li>
-                          );
-                        }}
-                      </For>
-                    </ol>
-                  </Show>
-                </div>
-              </Show>
-            </div>
-          </Show>
-
-          {/* ═══ TAB 3: APROBACIONES HUMANAS ═══ */}
-          <Show when={controlState.activeTab === 'aprobaciones'}>
-            <div
-              id="ctrl-panel-aprobaciones"
-              role="tabpanel"
-              aria-labelledby="ctrl-tab-aprobaciones"
-              class="ctrl-section"
-            >
-              <Show when={controlState.approvalError}>
-                {(aErr) => (
-                  <div class="ctrl-banner error" role="alert">
-                    <span class="ctrl-banner-title">Aprobación no completada</span>
-                    <span class="ctrl-banner-detail">{aErr().message}</span>
-                  </div>
-                )}
-              </Show>
-
-              <Show
-                when={pendingApprovals().length > 0}
-                fallback={
-                  <div class="ctrl-empty">
-                    <span class="ctrl-empty-title">No hay aprobaciones pendientes</span>
-                    <span class="ctrl-empty-desc">
-                      Cuando una operación externa requiera autorización humana, verás aquí la integración, el destino, el entorno, el SHA exacto y su efecto antes de decidir.
-                    </span>
-                  </div>
-                }
-              >
-                <div class="ctrl-list">
-                  <For each={pendingApprovals()}>
-                    {(action) => {
-                      const isProd = () => action.environment === 'production';
-                      const review = () =>
-                        controlState.approvalReview?.actionId === action.id
-                          ? controlState.approvalReview
-                          : null;
-                      const validity = () => evaluateApprovalValidity(review(), action, nowMs());
-                      const codeMatches = () =>
-                        Boolean(review()) &&
-                        controlState.approvalCodeInput.trim() === review()!.code;
-
-                      return (
-                        <article
-                          class={`ctrl-approval-card ${isProd() ? 'production' : ''}`}
-                          aria-label={`Aprobación pendiente ${action.operation ?? action.provider}`}
-                          data-testid={`approval-card-${action.id}`}
-                        >
-                          <Show when={isProd()}>
-                            <div class="ctrl-prod-strip" role="note">
-                              <Icon name="shield" size={13} />
-                              <span>ENTORNO DE PRODUCCIÓN: REVISA DESTINO Y SHA ANTES DE APROBAR</span>
-                            </div>
-                          </Show>
-
-                          <Show when={action.approvalBlocked}>
-                            <div class="ctrl-banner warn" role="alert" data-testid={`approval-blocked-${action.id}`}>
-                              <span class="ctrl-banner-title">Aprobación bloqueada: faltan datos obligatorios</span>
-                              <span class="ctrl-banner-detail">
-                                {action.approvalBlockReasons.join(' ')} Puedes rechazar la operación, pero no aprobar a ciegas.
-                              </span>
-                            </div>
-                          </Show>
-
-                          <dl class="ctrl-dl">
-                            <dt>Integración</dt>
-                            <dd class="mono">{action.provider}</dd>
-                            <dt>Operación</dt>
-                            <dd class="mono">{action.operation ?? action.kind}</dd>
-                            <dt>Destino</dt>
-                            <dd class="mono">{action.targetKey}</dd>
-                            <dt>Entorno</dt>
-                            <dd>
-                              <span class={`ctrl-tag ${isProd() ? 'bad' : action.environment === 'staging' ? 'warn' : ''}`}>
-                                {ENV_LABELS[action.environment]}
-                              </span>
-                            </dd>
-                            <Show when={action.dnsDetails}>
-                              {(dns) => (
-                                <>
-                                  <dt>Zona DNS</dt>
-                                  <dd class="mono">{dns().zone ?? 'Sin especificar'}</dd>
-                                  <dt>Registro</dt>
-                                  <dd class="mono">{dns().record ?? 'Sin especificar'}</dd>
-                                  <dt>Valor actual</dt>
-                                  <dd class="mono">{dns().hasBeforeValue ? dns().beforeValue : 'Sin especificar'}</dd>
-                                  <dt>Valor nuevo</dt>
-                                  <dd class="mono">{dns().afterValue ?? 'Sin especificar'}</dd>
-                                </>
-                              )}
-                            </Show>
-                            <Show when={action.coolifyDetails}>
-                              {(dok) => (
-                                <>
-                                  <dt>Servicio</dt>
-                                  <dd class="mono">{dok().service ?? 'Sin especificar'}</dd>
-                                </>
-                              )}
-                            </Show>
-                            <dt>SHA exacto</dt>
-                            <dd class="mono">{action.headSha ?? 'Sin commit asociado'}</dd>
-                            <Show when={!action.dnsDetails}>
-                              <dt>Plan</dt>
-                              <dd class="mono">{action.planSummary}</dd>
-                            </Show>
-                            <dt>Efecto</dt>
-                            <dd>{action.effectLabel}</dd>
-                          </dl>
-
-                          <Show
-                            when={review()}
-                            fallback={
-                              <div class="ctrl-inline-actions">
-                                <button
-                                  type="button"
-                                  class={`ctrl-btn ${isProd() ? 'danger' : 'primary'}`}
-                                  disabled={action.approvalBlocked || controlState.approvalBusy || isPaused()}
-                                  title={
-                                    action.approvalBlocked
-                                      ? 'Completa destino, entorno y plan antes de aprobar'
-                                      : undefined
-                                  }
-                                  data-testid={`approval-review-btn-${action.id}`}
-                                  onClick={() => void controlActions.startApprovalReview(action)}
-                                >
-                                  Revisar para aprobar
-                                </button>
-                                <button
-                                  type="button"
-                                  class="ctrl-btn danger-outline"
-                                  disabled={controlState.approvalBusy}
-                                  data-testid={`approval-reject-btn-${action.id}`}
-                                  onClick={() => void controlActions.rejectAction(action)}
-                                >
-                                  Rechazar
-                                </button>
-                              </div>
-                            }
-                          >
-                            {(rev) => (
-                              <div class="ctrl-review-box">
-                                <Show
-                                  when={validity().valid}
-                                  fallback={
-                                    <div class="ctrl-banner error" role="alert">
-                                      <span class="ctrl-banner-title">
-                                        {validity().reason === 'changed'
-                                          ? 'El contenido cambió tras abrir la revisión'
-                                          : 'La revisión ha caducado'}
-                                      </span>
-                                      <span class="ctrl-banner-detail">
-                                        La aprobación está ligada al contenido exacto y caduca a los 5 minutos. Revísala de nuevo para obtener un código vigente.
-                                      </span>
-                                      <div class="ctrl-inline-actions">
-                                        <button
-                                          type="button"
-                                          class="ctrl-btn"
-                                          onClick={() => void controlActions.startApprovalReview(action)}
-                                        >
-                                          Revisar de nuevo
-                                        </button>
-                                      </div>
-                                    </div>
-                                  }
-                                >
-                                  <div class="ctrl-code-box">
-                                    <span>Código ligado: <strong>{rev().code}</strong></span>
-                                    <span>Caduca en {formatCountdown(validity().remainingMs)}</span>
-                                  </div>
-                                  <label class="ctrl-field">
-                                    <span>Escribe el código exacto para confirmar esta operación</span>
-                                    <input
-                                      type="text"
-                                      class="ctrl-input mono"
-                                      value={controlState.approvalCodeInput}
-                                      placeholder={rev().code}
-                                      autocomplete="off"
-                                      spellcheck={false}
-                                      onInput={(e) => controlActions.setApprovalCodeInput(e.currentTarget.value)}
-                                    />
-                                  </label>
-                                  <div class="ctrl-inline-actions">
-                                    <button
-                                      type="button"
-                                      class={`ctrl-btn ${isProd() ? 'danger' : 'primary'}`}
-                                      disabled={!codeMatches() || controlState.approvalBusy || isPaused()}
-                                      data-testid={`approval-confirm-btn-${action.id}`}
-                                      onClick={() => void controlActions.confirmApproval(action)}
-                                    >
-                                      {controlState.approvalBusy ? 'Ejecutando...' : 'Aprobar y ejecutar'}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      class="ctrl-btn"
-                                      onClick={() => void controlActions.cancelApprovalReview()}
-                                    >
-                                      Cancelar revisión
-                                    </button>
-                                  </div>
-                                </Show>
-                              </div>
-                            )}
-                          </Show>
-                        </article>
-                      );
-                    }}
-                  </For>
-                </div>
-              </Show>
-            </div>
-          </Show>
-
-          {/* ═══ TAB 4: GRANTS DE BROWSER QA (HALL-093) ═══ */}
-          <Show when={controlState.activeTab === 'qa'}>
-            <div
-              id="ctrl-panel-qa"
-              role="tabpanel"
-              aria-labelledby="ctrl-tab-qa"
-              class="ctrl-section"
-            >
-              <Show when={controlState.qaError}>
-                {(qErr) => (
-                  <div class="ctrl-banner error" role="alert">
-                    <span class="ctrl-banner-title">Browser QA</span>
-                    <span class="ctrl-banner-detail">{qErr().message}</span>
-                  </div>
-                )}
-              </Show>
-
-              <div class="ctrl-section">
-                <div class="ctrl-section-head">
-                  <h3 class="ctrl-section-title">Control de sesión QA</h3>
-                  <span class="ctrl-section-note">Invalida grants al tomar control o detener</span>
-                </div>
-                <div class="ctrl-inline-actions">
-                  <button
-                    type="button"
-                    class="ctrl-btn"
-                    disabled={controlState.qaBusy}
-                    onClick={() => void controlActions.controlQaSession(Number.parseInt(qaSessionId(), 10) || 1, 'take_control')}
-                  >
-                    Tomar control
-                  </button>
-                  <button
-                    type="button"
-                    class="ctrl-btn"
-                    disabled={controlState.qaBusy}
-                    onClick={() => void controlActions.controlQaSession(Number.parseInt(qaSessionId(), 10) || 1, 'pause')}
-                  >
-                    Pausar
-                  </button>
-                  <button
-                    type="button"
-                    class="ctrl-btn danger-outline"
-                    disabled={controlState.qaBusy}
-                    onClick={() => void controlActions.controlQaSession(Number.parseInt(qaSessionId(), 10) || 1, 'stop')}
-                  >
-                    Detener sesión
-                  </button>
-                </div>
-              </div>
-
-              <form class="ctrl-section" onSubmit={handleQaGrantSubmit}>
-                <h3 class="ctrl-section-title">Conceder grant mutante de un solo uso</h3>
-                <div class="ctrl-form-grid">
-                  <label class="ctrl-field">
-                    <span>Sesión QA</span>
-                    <input
-                      type="number"
-                      min="1"
-                      class="ctrl-input mono"
-                      value={qaSessionId()}
-                      onInput={(e) => setQaSessionId(e.currentTarget.value)}
-                    />
-                  </label>
-                  <label class="ctrl-field">
-                    <span>Actor</span>
-                    <input
-                      type="text"
-                      class="ctrl-input mono"
-                      value={qaActorId()}
-                      onInput={(e) => setQaActorId(e.currentTarget.value)}
-                    />
-                  </label>
-                  <label class="ctrl-field">
-                    <span>Acción</span>
-                    <select
-                      class="ctrl-input"
-                      value={qaActionKind()}
-                      onChange={(e) => setQaActionKind(e.currentTarget.value)}
-                    >
-                      <option value="click">click</option>
-                      <option value="fill">fill</option>
-                      <option value="navigate">navigate</option>
-                    </select>
-                  </label>
-                  <label class="ctrl-field">
-                    <span>TTL (segundos)</span>
-                    <input
-                      type="number"
-                      min="10"
-                      max="300"
-                      class="ctrl-input mono"
-                      value={qaTtlSecs()}
-                      onInput={(e) => setQaTtlSecs(e.currentTarget.value)}
-                    />
-                  </label>
-                  <label class="ctrl-field full">
-                    <span>URL destino</span>
-                    <input
-                      type="url"
-                      class="ctrl-input mono"
-                      placeholder="https://staging.ejemplo.com/ruta"
-                      value={qaTargetUrl()}
-                      onInput={(e) => setQaTargetUrl(e.currentTarget.value)}
-                    />
-                  </label>
-                  <label class="ctrl-field full">
-                    <span>Selector exacto</span>
-                    <input
-                      type="text"
-                      class="ctrl-input mono"
-                      placeholder="button[type='submit']"
-                      value={qaTargetSelector()}
-                      onInput={(e) => setQaTargetSelector(e.currentTarget.value)}
-                    />
-                  </label>
-                  <label class="ctrl-field full">
-                    <span>Motivo de la mutación</span>
-                    <input
-                      type="text"
-                      class="ctrl-input"
-                      placeholder="Qué acción apruebas y por qué"
-                      value={qaSummary()}
-                      onInput={(e) => setQaSummary(e.currentTarget.value)}
-                    />
-                  </label>
-                </div>
-                <div class="ctrl-inline-actions">
-                  <button
-                    type="submit"
-                    class="ctrl-btn primary"
-                    disabled={controlState.qaBusy || isPaused() || !qaTargetUrl().trim() || !qaTargetSelector().trim()}
-                  >
-                    Emitir grant mutante
-                  </button>
-                  <button
-                    type="button"
-                    class="ctrl-btn"
-                    disabled={controlState.qaBusy || isPaused()}
-                    onClick={() =>
-                      void controlActions.grantQaPublicOrigin(
-                        Number.parseInt(qaSessionId(), 10) || 1,
-                        qaActorId().trim() || 'qa-agent',
-                      )
-                    }
-                  >
-                    Autorizar HTTPS público (5 min solo lectura)
-                  </button>
-                </div>
-              </form>
-
-              <Show when={controlState.qaGrants.length > 0}>
-                <div class="ctrl-section">
-                  <h3 class="ctrl-section-title">Grants emitidos en esta sesión</h3>
-                  <div class="ctrl-list">
-                    <For each={controlState.qaGrants}>
-                      {(g) => (
-                        <div class="ctrl-row">
-                          <div class="ctrl-row-main">
-                            <span class="ctrl-row-title mono">
-                              {g.actionKind} · {g.origin}
-                            </span>
-                            <span class="ctrl-row-meta mono">
-                              Selector: {g.targetSelector} · Gen {g.leaseGeneration}
-                            </span>
-                            <span class="ctrl-row-meta">{g.actionSummary}</span>
-                          </div>
-                          <span class="ctrl-tag ok">1 uso</span>
-                        </div>
-                      )}
-                    </For>
-                  </div>
-                </div>
-              </Show>
-            </div>
-          </Show>
-        </div>
-      </aside>
+        </article>;
+      }}</For>
+      <h3 class="ctrl-group-title">Puede usar</h3>
+      <div class="ctrl-rows">
+        <For each={controlState.integrations.filter(item => ['github', 'coolify', 'cloudflare'].includes(item.id) || item.jevGate !== null)}>{cap => {
+          const label = () => INTEGRATION_NAMES[cap.id] ?? cap.id;
+          return <Show when={cap.jevGate !== null} fallback={<div class="ctrl-row">
+            <PanelIcon name={INTEGRATION_ICONS[cap.id] ?? 'workspace'} size={16} /><span>{label()}</span><small>{cap.health.detail}</small>
+          </div>}>
+            <button type="button" class="ctrl-row" role="switch" aria-label={label()} aria-checked={cap.jevEnabled}
+              disabled={controlState.loading} onClick={() => void controlActions.setIntegrationJevEnabled(cap.id, !cap.jevEnabled)}>
+              <PanelIcon name={INTEGRATION_ICONS[cap.id] ?? 'workspace'} size={16} /><span>{label()}</span><Toggle checked={cap.jevEnabled} />
+            </button>
+          </Show>;
+        }}</For>
+        <Show when={!controlState.integrations.some(cap => cap.id === 'sandbox' && cap.jevGate !== null)}>
+          <div class="ctrl-row"><Icon name="contenedores" size={16} /><span>Contenedores aislados</span><small>{formatSandboxSummary(sandbox())}</small></div>
+        </Show>
+      </div>
     </Show>
-  );
-};
+  </div>;
+}
+
+function QaPermissions() {
+  const [now, setNow] = createSignal(Date.now());
+  const [kind, setKind] = createSignal<typeof QA_ACTIONS[number][0]>('click');
+  const [menu, setMenu] = createSignal(false);
+  const [selector, setSelector] = createSignal('');
+  const [value, setValue] = createSignal('');
+  const [reason, setReason] = createSignal('');
+  const qa = activeQa;
+  const command = () => qaMutationCommand(kind(), selector(), value());
+  const sessionId = () => qa()?.session.id;
+  const timer = setInterval(() => setNow(Date.now()), 1000);
+  onCleanup(() => clearInterval(timer));
+  createEffect(() => {
+    sessionId();
+    setSelector(''); setValue(''); setReason(''); setMenu(false);
+  });
+  const control = () => qa()?.session.status;
+  const newGrantDisabled = () => control() !== 'running' || globallyPaused() || controlState.qaBusy;
+  const origin = () => qa()?.session.allowlist[0] ?? '';
+  const shownOrigin = () => origin().replace(/^https?:\/\//, '');
+  const inputStyle = (text: string, placeholder: string) => ({ width: `${Math.max(6, (text || placeholder).length + 1)}ch` });
+  return <>
+    <div class="ctrl-body">
+      <Show when={qa()} fallback={<h2 class="ctrl-title">Sin pruebas en marcha</h2>}>
+        {test => <>
+          <div class="ctrl-qa-head">
+            <h2 class="ctrl-title">Permisos<Show when={test().step > 0}><small>paso {test().step}</small></Show></h2>
+            <div class="ctrl-qa-tools">
+              <Show when={control() !== 'paused'}><IconButton icon={control() === 'user_control' ? 'play' : 'pointer'}
+                label={control() === 'user_control' ? 'Devolver el control' : 'Tomar el control'} disabled={controlState.qaBusy}
+                onClick={() => void controlActions.controlQaSession(control() === 'user_control' ? 'resume' : 'take_control')} /></Show>
+              <Show when={control() !== 'user_control'}><IconButton icon={control() === 'paused' ? 'play' : 'pause'}
+                label={control() === 'paused' ? 'Reanudar prueba' : 'Pausar prueba'} disabled={controlState.qaBusy}
+                onClick={() => void controlActions.controlQaSession(control() === 'paused' ? 'resume' : 'pause')} /></Show>
+              <IconButton icon="stop" label="Detener la prueba" disabled={controlState.qaBusy} onClick={() => void controlActions.controlQaSession('stop')} />
+            </div>
+          </div>
+          <div class="ctrl-rows">
+            <For each={liveQaGrants(now())}>{grant => <div class="ctrl-row">
+              {grant.mutation ? <PanelIcon name="pointer" size={16} /> : <CIcon name="observar" size={16} />}
+              <span>{grant.actionSummary}</span><small>{formatCountdown(grant.expiresAt * 1000 - now())}</small>
+              <IconButton icon="close" label={`Retirar ${grant.actionSummary}`} disabled={controlState.qaBusy} onClick={() => void controlActions.revokeQaGrant(grant)} />
+            </div>}</For>
+          </div>
+        </>}
+      </Show>
+      <Show when={controlState.qaError}>{err => <p class="ctrl-message ctrl-bad" role="alert">{err().message}</p>}</Show>
+    </div>
+    <Show when={qa()}>
+      <form class="ctrl-qa-form" onSubmit={async event => {
+        event.preventDefault();
+        const cmd = command(), id = sessionId();
+        if (cmd && await controlActions.grantQaMutation(cmd, reason()) && sessionId() === id) {
+          setSelector(''); setValue(''); setReason('');
+        }
+      }}>
+        <Show when={origin().startsWith('http:')}>
+          <div class="ctrl-phrase">
+            Dejar <span class="ctrl-qa-action"><button type="button" aria-expanded={menu()} onClick={() => setMenu(!menu())} disabled={newGrantDisabled()}>
+              {QA_ACTIONS.find(([id]) => id === kind())?.[1]}
+            </button>
+              <Show when={menu()}><span class="ctrl-action-list">
+                <For each={QA_ACTIONS}>{([id, label]) => <button type="button" aria-pressed={kind() === id} onClick={() => {
+                  setKind(id); setMenu(false); setValue('');
+                }}>{label}</button>}</For>
+              </span></Show>
+            </span> en <input aria-label="Selector CSS" placeholder=".elemento" required value={selector()} style={inputStyle(selector(), '.elemento')}
+              spellcheck={false} onInput={e => setSelector(e.currentTarget.value)} />
+            <Show when={kind() !== 'click'}> {kind() === 'drag' ? 'hasta' : 'con el valor'}{' '}
+              <input aria-label={kind() === 'drag' ? 'Selector de destino' : 'Valor'} placeholder={kind() === 'drag' ? '.destino' : 'valor'}
+                required={kind() === 'drag'} value={value()} style={inputStyle(value(), 'valor')} spellcheck={false} onInput={e => setValue(e.currentTarget.value)} />
+            </Show>
+            {' '}de <span class="ctrl-origin" title={origin()}>{shownOrigin()}</span> una vez, porque{' '}
+            <input aria-label="Motivo" placeholder="motivo" required value={reason()} style={inputStyle(reason(), 'motivo')} onInput={e => setReason(e.currentTarget.value)} />
+          </div>
+        </Show>
+        <div class="ctrl-toolbar ctrl-qa-bottom">
+          <ActionButton icon="globe" title="Solo lectura, durante 5 minutos" disabled={newGrantDisabled() || !canGrantPublicQa(qa()?.session)}
+            onClick={() => void controlActions.grantQaPublicOrigin()}>Dejar ver webs públicas</ActionButton>
+          <span class="ctrl-spacer" />
+          <Show when={origin().startsWith('http:')}>
+            <ActionButton type="submit" kind="main" disabled={newGrantDisabled() || !command() || !reason().trim()}>Permitir</ActionButton>
+          </Show>
+        </div>
+      </form>
+    </Show>
+  </>;
+}
