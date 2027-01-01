@@ -33,7 +33,7 @@ const DECISIONS: [&str; 4] = ["accept", "acceptForSession", "decline", "cancel"]
 
 #[derive(Clone)]
 struct Input {
-    stdin: Arc<Mutex<File>>,
+    stdin: Arc<Mutex<Option<File>>>,
     run: Arc<Mutex<Option<i64>>>,
 }
 
@@ -138,9 +138,22 @@ struct Event {
     msg: Value,
 }
 
-fn write_line<W: Write>(stdin: &Mutex<W>, msg: &Value) -> CmdResult<()> {
+fn write_line<W: Write>(stdin: &Mutex<Option<W>>, msg: &Value) -> CmdResult<()> {
     let mut w = stdin.lock().map_err(err)?;
-    write_message(&mut *w, msg)
+    write_message(w.as_mut().ok_or("la sesión de Claude se ha cerrado")?, msg)
+}
+
+fn dispatch_line(stdin: &Mutex<Option<File>>, msg: &Value) -> CmdResult<()> {
+    use crate::provider_input::{DISPATCH_WRITE_LIMIT, write_dispatch};
+    let deadline = std::time::Instant::now() + DISPATCH_WRITE_LIMIT;
+    let frame = format!("{msg}\n");
+    let mut input = stdin.try_lock().map_err(|_| "la entrada de Claude está ocupada")?;
+    let result = write_dispatch(input.as_mut().ok_or("la sesión de Claude se ha cerrado")?, frame.as_bytes(), deadline);
+    if let Err((error, close)) = result {
+        if close { input.take(); }
+        return Err(error);
+    }
+    Ok(())
 }
 
 fn write_message(w: &mut impl Write, msg: &Value) -> CmdResult<()> {
@@ -206,7 +219,7 @@ pub(crate) fn notify_subsession(app: &AppHandle, id: i64) {
     }
 }
 
-fn send_mcp_response(input: &Mutex<File>, request_id: &str, mcp_response: Value) {
+fn send_mcp_response(input: &Mutex<Option<File>>, request_id: &str, mcp_response: Value) {
     let _ = write_line(
         input,
         &json!({
@@ -225,7 +238,7 @@ fn handle_mcp_message(
     session_id: i64,
     request_id: String,
     request: &Value,
-    input: &Arc<Mutex<File>>,
+    input: &Arc<Mutex<Option<File>>>,
     alive: &Arc<AtomicBool>,
 ) {
     if request["server_name"].as_str() != Some("filigranas") {
@@ -318,7 +331,7 @@ impl Claude {
             if *active != Some(run) {
                 return Err("el turno ya no admite la interrupción".into());
             }
-            return crate::provider_input::write_before(&mut stdin, frame.as_bytes(), deadline);
+            return crate::provider_input::write_before(stdin.as_mut().ok_or("la sesión de Claude se ha cerrado")?, frame.as_bytes(), deadline);
         }
         write_line(&input.stdin, &message)
     }
@@ -502,7 +515,7 @@ impl Claude {
         })?;
         drop(cmd);
         let stdout = child.stdout.take().ok_or("sin salida de claude")?;
-        let stdin = Arc::new(Mutex::new(stdin));
+        let stdin = Arc::new(Mutex::new(Some(stdin)));
         let alive = Arc::new(AtomicBool::new(true));
 
         let run = Arc::new(Mutex::new(None));
@@ -1240,7 +1253,7 @@ pub(crate) fn send_prepared_content(app: &AppHandle, id: i64, mut message: crate
             drop(active);
             state.tracker.started(id);
             message.retain_files();
-            write_line(&input.stdin, &payload)
+            dispatch_line(&input.stdin, &payload)
         };
         if sent.is_err() {
             *input.run.lock().map_err(err)? = None;
@@ -1560,7 +1573,7 @@ mod tests {
                 .stdout(Stdio::piped())
                 .stderr(Stdio::null());
             let mut child = cmd.spawn().unwrap();
-            let stdin = Mutex::new(child.stdin.take().unwrap());
+            let stdin = Mutex::new(Some(child.stdin.take().unwrap()));
             write_line(&stdin, &json!({ "type": "control_request", "request_id": "i", "request": { "subtype": "initialize" } })).unwrap();
             write_line(&stdin, &json!({ "type": "user", "message": { "role": "user", "content": text }, "parent_tool_use_id": null, "session_id": "" })).unwrap();
             let mut seen = Vec::new();

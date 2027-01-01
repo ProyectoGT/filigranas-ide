@@ -202,13 +202,18 @@ impl Rpc {
         self.write_frame(msg, None)
     }
 
-    fn write_frame(&self, msg: &Value, deadline: Option<Instant>) -> CmdResult<()> {
+    fn encode_frame(&self, msg: &Value) -> CmdResult<String> {
         let mut msg = msg.clone();
         if self.jsonrpc {
             msg["jsonrpc"] = json!("2.0");
         }
         let mut line = serde_json::to_string(&msg).map_err(err)?;
         line.push('\n');
+        Ok(line)
+    }
+
+    fn write_frame(&self, msg: &Value, deadline: Option<Instant>) -> CmdResult<()> {
+        let line = self.encode_frame(msg)?;
         if let Some(deadline) = deadline {
             provider_input::check_deadline(deadline)?;
             let mut writer = self.writer.try_lock().map_err(|_| "la entrada del proveedor está ocupada")?;
@@ -225,9 +230,28 @@ impl Rpc {
         writer.write_all(line.as_bytes()).and_then(|_| writer.flush()).map_err(|e| format!("{CLOSED}: {e}"))
     }
 
+    fn dispatch_frame(&self, msg: &Value) -> CmdResult<()> {
+        let deadline = Instant::now() + provider_input::DISPATCH_WRITE_LIMIT;
+        let line = self.encode_frame(msg)?;
+        let mut writer = self.writer.try_lock().map_err(|_| "la entrada del proveedor está ocupada")?;
+        let result = match writer.as_mut().ok_or(CLOSED)? {
+            Writer::Provider(pipe) => provider_input::write_dispatch(pipe, line.as_bytes(), deadline),
+            Writer::Stream(stream) => stream.write_all(line.as_bytes()).and_then(|_| stream.flush())
+                .map_err(|error| (err(error), false)),
+        };
+        if let Err((error, close)) = result {
+            if close {
+                writer.take();
+                self.alive.store(false, Ordering::SeqCst);
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+
     /// Escribe la petición ahora y permite esperar su respuesta más tarde.
     pub fn send_request(self: &Arc<Self>, method: &str, params: Value) -> CmdResult<PendingRequest> {
-        let (id, rx) = self.start_request(method, params, None)?;
+        let (id, rx) = self.start_request(method, params, |msg| self.dispatch_frame(msg))?;
         Ok(PendingRequest {
             rpc: Arc::clone(self),
             id,
@@ -238,17 +262,17 @@ impl Rpc {
     }
 
     pub fn request_before(&self, method: &str, params: Value, deadline: Instant) -> CmdResult<Value> {
-        let (id, rx) = self.start_request(method, params, Some(deadline))?;
+        let (id, rx) = self.start_request(method, params, |msg| self.write_frame(msg, Some(deadline)))?;
         self.wait_response(id, &rx, method, deadline.saturating_duration_since(Instant::now()))
     }
 
-    fn start_request(&self, method: &str, params: Value, deadline: Option<Instant>) -> CmdResult<(u64, Receiver<CmdResult<Value>>)> {
+    fn start_request(&self, method: &str, params: Value, write: impl FnOnce(&Value) -> CmdResult<()>) -> CmdResult<(u64, Receiver<CmdResult<Value>>)> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (tx, rx) = channel();
         self.pending.lock().map_err(err)?.insert(id, tx);
         // Comprobar después de registrar: si el lector ya terminó, nadie contestaría.
         let sent = if self.alive() {
-            self.write_frame(&json!({ "id": id, "method": method, "params": params }), deadline)
+            write(&json!({ "id": id, "method": method, "params": params }))
         } else {
             Err(CLOSED.into())
         };
@@ -269,7 +293,7 @@ impl Rpc {
     }
 
     pub fn request(&self, method: &str, params: Value, timeout: Duration) -> CmdResult<Value> {
-        let (id, rx) = self.start_request(method, params, None)?;
+        let (id, rx) = self.start_request(method, params, |msg| self.send(msg))?;
         self.wait_response(id, &rx, method, timeout)
     }
 
@@ -320,6 +344,33 @@ pub(crate) mod tests {
 
     pub(crate) fn write(w: &mut PipeWriter, v: Value) {
         writeln!(w, "{v}").unwrap();
+    }
+
+    #[test]
+    fn halt_can_persist_after_a_stalled_dispatch_without_a_late_complete_frame() {
+        let (mut reader, writer) = provider_input::pipe().unwrap();
+        let (provider_rx, _provider_tx) = pipe().unwrap();
+        let rpc = Rpc::start_provider(provider_rx, writer, |_, _| {}, false);
+        let db = Arc::new(Mutex::new(crate::db::open(std::path::Path::new(":memory:")).unwrap()));
+        let gate = Arc::new(crate::automation::DispatchGate::default());
+        let (entered_tx, entered_rx) = channel();
+        let dispatch = {
+            let (db, gate, rpc) = (db.clone(), gate.clone(), rpc.clone());
+            std::thread::spawn(move || {
+                let _wire = gate.enter(&db, gate.generation()).unwrap();
+                entered_tx.send(()).unwrap();
+                rpc.send_request("turn/start", json!({"prompt": "x".repeat(4 * 1024 * 1024)}))
+            })
+        };
+        entered_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        assert!(gate.set_halted(&db, true, Instant::now() + Duration::from_secs(5)).unwrap().0);
+        assert!(crate::automation::is_halted(&db.lock().unwrap()).unwrap());
+        assert!(dispatch.join().unwrap().err().expect("la tubería debe agotar el plazo").contains("plazo"));
+        assert!(!rpc.alive());
+        let mut bytes = Vec::new();
+        reader.read_to_end(&mut bytes).unwrap();
+        assert!(!bytes.is_empty());
+        assert!(!bytes.contains(&b'\n'));
     }
 
     #[test]

@@ -1,6 +1,6 @@
 use std::fs::File;
 use std::io::{self, Write};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use crate::{err, CmdResult};
 
@@ -39,33 +39,57 @@ pub(crate) fn pipe() -> io::Result<(File, File)> {
     Ok((reader, writer))
 }
 
+pub(crate) const DISPATCH_WRITE_LIMIT: Duration = Duration::from_secs(2);
+
+#[cfg(unix)]
+fn atomic_limit(writer: &File) -> usize {
+    use std::os::fd::AsRawFd;
+    // SAFETY: el descriptor se mantiene abierto durante la consulta.
+    usize::try_from(unsafe { libc::fpathconf(writer.as_raw_fd(), libc::_PC_PIPE_BUF) }).unwrap_or(0)
+}
+
+#[cfg(windows)]
+fn atomic_limit(_: &File) -> usize { 4096 }
+
 /// Escribe una única trama sin dejar bytes ni operaciones pendientes si la tubería está llena.
 /// El llamador ya posee el lock de escritura del proceso. Solo el envío ordinario puede bloquear.
 pub(crate) fn write_before(writer: &mut File, frame: &[u8], deadline: Instant) -> CmdResult<()> {
     check_deadline(deadline)?;
+    if frame.len() > atomic_limit(writer) {
+        return Err("la cancelación supera el tamaño de escritura atómica".into());
+    }
+    let restore = nonblocking(writer)?;
+    // Incluso la preparación y la adquisición del escritor consumen el mismo plazo.
+    let sent = check_deadline(deadline).and_then(|_| match writer.write(frame) {
+        Ok(n) if n == frame.len() => Ok(()),
+        Ok(_) => Err("la entrada del proveedor está ocupada".into()),
+        Err(e) if pipe_busy(&e) => Err("la entrada del proveedor está ocupada".into()),
+        Err(e) => Err(err(e)),
+    });
+    let restored = restore();
+    sent.and(restored)
+}
+
+fn nonblocking(writer: &File) -> CmdResult<impl FnOnce() -> CmdResult<()> + use<>> {
     #[cfg(unix)]
-    let restore = {
+    {
         use std::os::fd::AsRawFd;
         let fd = writer.as_raw_fd();
         // SAFETY: fd sigue abierto bajo el lock y los comandos no usan punteros.
-        let limit = unsafe { libc::fpathconf(fd, libc::_PC_PIPE_BUF) };
-        if frame.len() > usize::try_from(limit).unwrap_or(0) {
-            return Err("la cancelación supera el tamaño de escritura atómica".into());
-        }
         let flags = unsafe { libc::fcntl(fd, libc::F_GETFL) };
         if flags < 0 || unsafe { libc::fcntl(fd, libc::F_SETFL, flags | libc::O_NONBLOCK) } < 0 {
             return Err(err(io::Error::last_os_error()));
         }
-        move || {
+        Ok(move || {
             if unsafe { libc::fcntl(fd, libc::F_SETFL, flags) } < 0 {
                 Err(err(io::Error::last_os_error()))
             } else {
                 Ok(())
             }
-        }
-    };
+        })
+    }
     #[cfg(windows)]
-    let restore = {
+    {
         use std::os::windows::io::AsRawHandle;
         use windows_sys::Win32::System::Pipes::{PIPE_NOWAIT, PIPE_WAIT, SetNamedPipeHandleState};
         let handle = writer.as_raw_handle();
@@ -78,17 +102,36 @@ pub(crate) fn write_before(writer: &mut File, frame: &[u8], deadline: Instant) -
             }
         };
         set_mode(PIPE_NOWAIT)?;
-        move || set_mode(PIPE_WAIT)
+        Ok(move || set_mode(PIPE_WAIT))
+    }
+}
+
+/// Escribe una trama grande en bloques atómicos. Si el plazo vence tras enviar
+/// parte, el llamador debe cerrar la entrada para que no se mezcle con otra trama.
+pub(crate) fn write_dispatch(writer: &mut File, frame: &[u8], deadline: Instant) -> Result<(), (String, bool)> {
+    let chunk = atomic_limit(writer);
+    if chunk < 2 { return Err(("tamaño de escritura atómica no disponible".into(), false)); }
+    let restore = nonblocking(writer).map_err(|error| (error, false))?;
+    let mut sent = 0;
+    let result = loop {
+        if sent == frame.len() { break Ok(()); }
+        if Instant::now() >= deadline {
+            break Err("se agotó el plazo para enviar al proveedor".into());
+        }
+        let left = frame.len() - sent;
+        // El último byte del JSON y el salto de línea se envían juntos.
+        let len = if left == chunk + 1 { chunk - 1 } else { left.min(chunk) };
+        match writer.write(&frame[sent..sent + len]) {
+            Ok(0) => std::thread::sleep(Duration::from_millis(2)),
+            Ok(written) => sent += written,
+            Err(error) if pipe_busy(&error) => std::thread::sleep(Duration::from_millis(2)),
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => break Err(err(error)),
+        }
     };
-    // Incluso la preparación y la adquisición del escritor consumen el mismo plazo.
-    let sent = check_deadline(deadline).and_then(|_| match writer.write(frame) {
-        Ok(n) if n == frame.len() => Ok(()),
-        Ok(_) => Err("la entrada del proveedor está ocupada".into()),
-        Err(e) if pipe_busy(&e) => Err("la entrada del proveedor está ocupada".into()),
-        Err(e) => Err(err(e)),
-    });
     let restored = restore();
-    sent.and(restored)
+    let must_close = sent != 0 || restored.is_err();
+    result.and(restored).map_err(|error| (error, must_close))
 }
 
 fn pipe_busy(error: &io::Error) -> bool {
@@ -96,7 +139,7 @@ fn pipe_busy(error: &io::Error) -> bool {
     #[cfg(windows)]
     {
         use windows_sys::Win32::Foundation::ERROR_PIPE_BUSY;
-        return error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32);
+        error.raw_os_error() == Some(ERROR_PIPE_BUSY as i32)
     }
     #[cfg(not(windows))]
     false
