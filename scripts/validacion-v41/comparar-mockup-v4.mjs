@@ -120,7 +120,7 @@ const __fontProbe = (className) => { const col = __q('.column') || __q('.ws'); i
 
 const TYPOGRAPHY = `(() => {
 ${HELP}
-const selectors = ['body','.hv-title','.home h1','.nav-item','.nav','.ws-head .crumb-cur','.msg-body','.message.assistant','code','.path','.mono','.pulso','.pulse'];
+const selectors = ['body','.in-title','.home h1','.nav-item','.nav','.ws-head .crumb-cur','.msg-body','.message.assistant','code','.path','.mono','.pulso','.pulse'];
 return { samples: selectors.map(sel => { const el = __q(sel); if (!el || !__vis(el)) return null; const s = getComputedStyle(el); return { sel, fontFamily: s.fontFamily, fontSize: s.fontSize, lineHeight: s.lineHeight, fontWeight: s.fontWeight }; }).filter(Boolean), fontFaces: [...document.fonts].map(f => ({ family: f.family, status: f.status, weight: f.weight })) };
 })()`;
 
@@ -152,7 +152,7 @@ const wsHead = __q('.ws-head');
 const named = [
   ['quickrun', __q('.top .qr')], ['bell', __q('.top .bell')], ['search', __q('.top .mini-search')],
   ['tools', __q('.top button[aria-label="Herramientas"]')], ['focus', __q('.top button[title^="Focus"]')],
-  ['title', title], ['ws-head', wsHead], ['home-title', __q('.hv-title')],
+  ['title', title], ['ws-head', wsHead], ['home-title', __q('.in-title')],
 ];
 const overlaps = [];
 for (let i = 0; i < named.length; i++) for (let j = i + 1; j < named.length; j++) {
@@ -191,24 +191,22 @@ return {
 
 const APP_HOME = `(() => {
 ${HELP}
-const home = __q('.home.hv');
-const board = __q('.hv-board');
-const stats = __qa('.hv-stat').map((x) => ({ value: __txt(__q('.hv-v', x)), label: __txt(__q('.hv-k', x)) }));
-const selects = __qa('.hv-filterbar select').map((s) => ({ label: s.getAttribute('aria-label'), value: s.value, options: __qa('option', s).map((o) => __txt(o)) }));
-const cards = __qa('.hv-card').map((c) => ({ session: c.dataset.session || null, project: c.dataset.project || null, attention: c.dataset.attention || null, reason: __txt(__q('.hv-reason', c)), reasonClass: __q('.hv-reason', c)?.className || null, mark: __q('.mark', c)?.className || null }));
+const home = __q('.in');
+const selects = __qa('.flt .flt-btn').map((s) => ({ label: s.getAttribute('aria-label'), value: __txt(s), options: [] }));
+const cards = __qa('.se[data-session]').map((c) => ({ session: c.dataset.session || null, project: c.dataset.project || null, attention: c.dataset.attention || null, reason: __txt(__q('.mo', c)), reasonClass: __q('.mo', c)?.className || null, mark: __q('.est', c)?.className || null }));
 return {
-  visible: __vis(home), home: __r(home), title: __r(__q('.hv-title')), titleText: __txt(__q('.hv-title')),
-  lede: __r(__q('.hv-lede')), actions: __r(__q('.hv-actions')), create: __r(__q('.hv-create')),
-  stats, selects, search: !!__q('.hv-filterbar input[type="search"]'),
-  board: __r(board), boardScroll: __q('.hv-board-scroll') ? { clientWidth: __q('.hv-board-scroll').clientWidth, scrollWidth: __q('.hv-board-scroll').scrollWidth, clientHeight: __q('.hv-board-scroll').clientHeight, scrollHeight: __q('.hv-board-scroll').scrollHeight } : null,
-  grid: board ? getComputedStyle(board).gridTemplateColumns : null, boardMinWidth: board ? getComputedStyle(board).minWidth : null,
-  columns: __qa('.hv-col').map((c) => ({ label: c.getAttribute('aria-label'), count: __qa('.hv-card', c).length, head: __txt(__q('.hv-col-head', c)), height: round1(c.getBoundingClientRect().height) })),
+  visible: __vis(home), home: __r(home), title: __r(__q('.in-title')), titleText: __txt(__q('.in-title')),
+  lede: null, actions: __r(__q('.in-proy')), create: __r(__q('[data-proyecto-barra]')),
+  stats: [], selects, search: !!__q('.flt input[type="search"]'),
+  board: __r(__q('.inc')), boardScroll: null,
+  grid: null, boardMinWidth: null,
+  columns: __qa('.in-grupo').map((c) => ({ label: c.getAttribute('aria-label'), count: __qa('.se[data-session]', c).length, head: __txt(__q('.hg', c)), height: round1(c.getBoundingClientRect().height) })),
   homeScroll: home ? { clientHeight: home.clientHeight, scrollHeight: home.scrollHeight } : null,
   bodyScroll: { clientHeight: document.documentElement.clientHeight, scrollHeight: document.documentElement.scrollHeight },
   cards: cards.length, attentionCards: cards.filter((c) => c.attention), cardsData: cards,
   attentionKinds: [...new Set(cards.map((c) => c.attention).filter(Boolean))],
   reasonClasses: [...new Set(cards.map((c) => c.reasonClass).filter(Boolean))],
-  foot: __r(__q('.hv-foot')), recent: __qa('.hv-event').length,
+  foot: null, recent: __qa('.se.in-act').length,
   pulse: __r(__q('.pulso')), sideFoot: __r(__q('.side-foot')), pulseVisible: __vis(__q('.pulso')),
 };
 })()`;
@@ -367,8 +365,8 @@ return {
   doc: { fil: document.documentElement.dataset.fil, theme: document.documentElement.dataset.theme, platform: document.documentElement.dataset.platform },
   tokens,
   samples: [
-    __sample('.hv-lede', '--bg'), __sample('.hv-k', '--bg'), __sample('.hv-card p', '--paper'),
-    __sample('.hv-quiet', '--bg'), __sample('.hv-reason', '--paper'), __sample('.hv-v', '--bg'),
+    __sample('.in-title', '--bg'), __sample('.hg', '--bg'), __sample('.se .n', '--bg'),
+    __sample('.se .mo', '--bg'), __sample('.se .pj', '--bg'), __sample('.se .ti', '--bg'),
     __sample('.top .mini-search', '--bg'), __sample('.pulso-title', '--side'),
     __sample('.set-nav button.on', '--paper'), __sample('.theme-card b', '--paper'),
   ].filter(Boolean),
@@ -780,9 +778,9 @@ async function main() {
   }
 
   await sleep(2500);
-  process.stderr.write('[ca05] app: ' + JSON.stringify(await evApp(`(() => ({ href: location.href, ready: document.readyState, app: document.querySelector('#app')?.innerHTML.length ?? null, home: !!document.querySelector('.home.hv'), cards: document.querySelectorAll('.hv-card').length, cardsData: document.querySelectorAll('.hv-card[data-session]').length, text: (document.body.innerText || '').slice(0, 100) }))()`)) + '\n');
+  process.stderr.write('[ca05] app: ' + JSON.stringify(await evApp(`(() => ({ href: location.href, ready: document.readyState, app: document.querySelector('#app')?.innerHTML.length ?? null, home: !!document.querySelector('.in'), cards: document.querySelectorAll('.se[data-session]').length, cardsData: document.querySelectorAll('.se[data-session]').length, text: (document.body.innerText || '').slice(0, 100) }))()`)) + '\n');
   process.stderr.write('[ca05] mockup: ' + JSON.stringify(await evMock(`(() => ({ href: location.href, ready: document.readyState, home: !!document.querySelector('.home'), tasks: document.querySelectorAll('.task').length }))()`)) + '\n');
-  await waitApp(`!!document.querySelector('.home.hv') && !!document.querySelector('.hv-card[data-session]')`, 'Inicio con sesiones', 90000);
+  await waitApp(`!!document.querySelector('.in') && !!document.querySelector('.se[data-session]')`, 'Inicio con sesiones', 90000);
   await waitMock(`!!document.querySelector('.home') && !!document.querySelector('.task')`, 'Inicio del mockup', 15000);
 
   async function setViewport(session, vp) {
@@ -870,7 +868,7 @@ async function main() {
     }
     await appCloseSheet();
     await clickText(app, '.side .nav-item', 'Inicio', 'Inicio', 'app');
-    await waitApp(`!!document.querySelector('.home.hv')`, 'Inicio');
+    await waitApp(`!!document.querySelector('.in')`, 'Inicio');
     await sleep(450);
   }
   async function appSetTheme(theme) {
@@ -890,7 +888,7 @@ async function main() {
     process.stderr.write('  · app: tema aplicado\n');
   }
   async function appOpenSession() {
-    const ok = await evApp(`(() => { const c = document.querySelector('.hv-card[data-session="901"]') || document.querySelector('.hv-card[data-session]'); if (!c) return false; c.click(); return true; })()`);
+    const ok = await evApp(`(() => { const c = document.querySelector('.se[data-session="901"]') || document.querySelector('.se[data-session]'); if (!c) return false; c.click(); return true; })()`);
     if (!ok) throw new Error('No hay tarjeta de sesión en Inicio');
     await waitApp(`!!document.querySelector('.ws-head .crumb-cur') && !document.querySelector('.sheet.shown')`, 'Workspace');
     await sleep(700);
@@ -1044,7 +1042,7 @@ async function main() {
       await appHome();
       process.stderr.write('  · medir Inicio\n');
       run.app.inicio = await appMeasureHome();
-      run.app.inicio.platformFonts = await platformFonts(app, ['.hv-title','.hv-lede','.hv-v','.path','.mono']);
+      run.app.inicio.platformFonts = await platformFonts(app, ['.in-title','.hg','.se .n','.path','.mono']);
       if (vp === VIEWPORTS[0] && theme === THEMES[0]) result.screenshots.push(await screenshot(app, 'app-inicio-claro'));
 
       await appOpenSession();
@@ -1172,7 +1170,7 @@ async function main() {
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, app);
   await cdp.send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] }, mock);
   await sleep(300);
-  const rmApp = await evApp(`(() => { const el = document.querySelector('.hv-card') || document.querySelector('.home'); const s = el ? getComputedStyle(el) : null; return { matches: matchMedia('(prefers-reduced-motion: reduce)').matches, target: el?.className || null, animationDuration: s?.animationDuration || null, transitionDuration: s?.transitionDuration || null, animationName: s?.animationName || null }; })()`);
+  const rmApp = await evApp(`(() => { const el = document.querySelector('.se') || document.querySelector('.in'); const s = el ? getComputedStyle(el) : null; return { matches: matchMedia('(prefers-reduced-motion: reduce)').matches, target: el?.className || null, animationDuration: s?.animationDuration || null, transitionDuration: s?.transitionDuration || null, animationName: s?.animationName || null }; })()`);
   const rmMock = await evMock(`(() => { const el = document.querySelector('.task') || document.querySelector('.home'); const s = el ? getComputedStyle(el) : null; return { matches: matchMedia('(prefers-reduced-motion: reduce)').matches, target: el?.className || null, animationDuration: s?.animationDuration || null, transitionDuration: s?.transitionDuration || null, animationName: s?.animationName || null }; })()`);
   result.reducedMotion = { app: rmApp, mockup: rmMock };
   await cdp.send('Emulation.setEmulatedMedia', { features: [] }, app);

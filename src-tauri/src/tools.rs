@@ -233,6 +233,11 @@ fn check(spec: &Spec) -> Tool {
     tool
 }
 
+/// Si la CLI se puede lanzar en este equipo.
+pub(crate) fn installed(id: &str) -> bool {
+    run(id, &["--version"]).is_some()
+}
+
 fn claude_account_id(text: &str) -> Option<String> {
     let v = serde_json::from_str::<serde_json::Value>(text.trim()).ok()?;
     if v["loggedIn"] != true {

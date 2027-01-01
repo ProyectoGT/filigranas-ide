@@ -2,9 +2,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './brainUiMontaje.harness.ts';
 
-// Issue #171: monta la interfaz real de Inicio y lateral (Home + Sidebar + avisos de appState)
-// en Chromium con el núcleo Tauri simulado para verificar el primer arranque sin proyectos y la
-// elección de la carpeta raíz: estado inicial vacío, cancelación, error al elegir, error al guardar y éxito.
+// Issue #171 / #405: monta la interfaz real de Inicio y lateral (Home + Sidebar + avisos de appState)
+// en Chromium con el núcleo Tauri simulado para verificar el primer arranque sin proyectos (barra
+// «Proyecto» abierta directamente) y la elección de la carpeta raíz: estado inicial vacío,
+// cancelación, error al elegir, error al guardar y éxito.
 const HARNESS_TSX = `
 import { waitUntil } from '/tests/waitUntil.ts';
 const RAIZ = '/proyectos/estudio';
@@ -33,6 +34,8 @@ let cbId = 0;
     switch (cmd) {
       case 'get_workspace':
         return { hostId: 'h', root: state.root, groups: [], projects: JSON.parse(JSON.stringify(state.projects)) };
+      case 'default_root':
+        return '/Users/demo/repositorios';
       case 'plugin:dialog|open':
         state.dialogCalls.push(args ?? {});
         return await state.dialogHandler(args ?? {});
@@ -51,6 +54,13 @@ let cbId = 0;
         return { branch: 'main', dirty: false, ahead: 0, behind: 0, changes: [] };
       case 'git_branch_inventory':
         return { current: 'main', branches: [] };
+      case 'tools_status':
+        return [];
+      case 'agent_connect_status':
+        return [];
+      case 'github_account':
+      case 'github_login_status':
+        return null;
       case 'session_list': case 'recent_sessions': case 'home_summary': case 'home_activity':
       case 'git_log': case 'list_dir': case 'services_list': case 'jev_decisions_list':
       case 'context_manifests_list': case 'design_list': case 'inbox_list': case 'brain_search':
@@ -103,11 +113,9 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     ), root);
 
     const pickRootButton = () =>
-      [...root.querySelectorAll('.hv-blank button')].find(b => b.textContent?.includes('Usar carpeta de proyectos')) as HTMLButtonElement | undefined;
-    // El recuento vive en la línea de resumen de Inicio.
-    const projectStat = () => root.querySelector('.hv-lede')?.textContent?.match(/(\\d+) proyectos?/)?.[1] ?? '';
-    const filterOptions = () =>
-      [...root.querySelectorAll('select[aria-label="Filtrar proyecto"] option')].map(o => o.textContent?.trim() ?? '');
+      root.querySelector('button[data-pick-root="true"]') as HTMLButtonElement | null;
+    const projectStat = () =>
+      root.querySelector('.in-title')?.getAttribute('data-n')?.match(/(\\d+) proyectos?/)?.[1] ?? '';
     const sidebarProjectNames = () =>
       [...root.querySelectorAll('aside.side section.proj .pname')].map(el => el.textContent?.trim() ?? '');
     const alertToasts = () =>
@@ -119,18 +127,15 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
         ok: el.classList.contains('ok'),
       }));
 
-    // 1. Primer arranque sin proyectos: aparece la acción para elegir carpeta y no hay proyectos inventados.
-    await waitUntil(() => !!root.querySelector('.home.hv') && !!root.querySelector('.hv-blank'), 'Inicio vacío montado');
-    assert(root.querySelector('.hv-blank-title')?.textContent?.trim() === 'Sin proyectos registrados', 'título de estado vacío en Inicio');
+    // 1. Primer arranque sin proyectos: Inicio abre la barra «Proyecto» directamente y no inventa proyectos.
+    await waitUntil(() => !!root.querySelector('.in') && !!root.querySelector('[data-proyecto-barra="true"]'), 'Inicio sin proyectos con barra montada');
     const initialBtn = pickRootButton();
     assert(!!initialBtn && !initialBtn.disabled, 'aparece la acción para elegir la carpeta de proyectos');
     assert(projectStat() === '0', 'contador de proyectos en 0 (es ' + projectStat() + ')');
-    assert(!root.querySelector('.hv-board'), 'no se monta el tablero Kanban sin proyectos');
-    assert(root.querySelectorAll('.hv-card').length === 0, 'no hay tarjetas inventadas');
-    assert(filterOptions().join('|') === 'Todos los proyectos', 'el filtro solo ofrece la opción general: ' + filterOptions().join('|'));
+    assert(root.querySelectorAll('.se[data-session]').length === 0, 'no hay sesiones inventadas');
     assert(sidebarProjectNames().length === 0, 'el lateral no inventa proyectos: ' + sidebarProjectNames().join(','));
     assert(root.querySelector('aside.side .side-empty')?.textContent?.includes('Añade un proyecto'), 'el lateral dice cómo añadir el primer proyecto');
-    assert(!!root.querySelector('aside.side button[aria-label="Nuevo o importar proyecto"]'), 'el lateral permite añadir un proyecto');
+    assert(!!root.querySelector('aside.side button[aria-label="Añadir proyecto"]'), 'el lateral permite añadir un proyecto');
     assert(appState.root === null && appState.projects.length === 0, 'el estado empieza sin raíz ni proyectos');
     assert(allToasts().length === 0, 'sin avisos al arrancar vacío');
     reportPhase('first_run_ok');
@@ -142,13 +147,12 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     await wait(80);
     assert((state.dialogCalls[0] as any)?.options?.directory === true, 'el selector pide una carpeta (directory: true)');
     assert(state.setRootCalls.length === 0, 'cancelar no invoca set_root');
-    assert(!!root.querySelector('.hv-blank'), 'sigue en el estado vacío de Inicio tras cancelar');
+    assert(!!root.querySelector('[data-proyecto-barra="true"]'), 'sigue la barra abierta sin proyectos tras cancelar');
     assert(projectStat() === '0' && sidebarProjectNames().length === 0 && appState.root === null, 'nada cambia tras cancelar');
     assert(allToasts().length === 0 && alertToasts().length === 0, 'cancelar no muestra avisos de error: ' + JSON.stringify(allToasts()));
     reportPhase('cancel_ok');
 
     // 3. Error al elegir la carpeta: se informa con su causa, no aparenta éxito y se puede reintentar.
-    // El plugin de diálogo de Tauri serializa su error como cadena (tauri-plugin-dialog Error::serialize).
     state.dialogHandler = async () => { throw 'El selector del sistema no respondió'; };
     pickRootButton()!.click();
     await waitUntil(() => state.dialogCalls.length === 2 && alertToasts().length === 1, 'reintento tras cancelar muestra alerta del selector');
@@ -156,13 +160,12 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     assert(alertToasts()[0].includes('El selector del sistema no respondió'), 'incluye la causa del selector: ' + alertToasts()[0]);
     assert(allToasts().every(t => !t.ok), 'no muestra aviso de éxito al fallar el selector');
     assert(state.setRootCalls.length === 0, 'no intenta guardar raíz si el selector falla');
-    assert(!!root.querySelector('.hv-blank') && projectStat() === '0' && sidebarProjectNames().length === 0 && appState.root === null, 'sigue sin proyectos tras error del selector');
+    assert(!!root.querySelector('[data-proyecto-barra="true"]') && projectStat() === '0' && sidebarProjectNames().length === 0 && appState.root === null, 'sigue sin proyectos tras error del selector');
     (root.querySelector('.toasts button[aria-label="Cerrar aviso"]') as HTMLButtonElement).click();
     await waitUntil(() => allToasts().length === 0, 'se cierra el aviso del error del selector');
     reportPhase('dialog_error_ok');
 
     // 4. Error al guardar la carpeta: se informa con su causa, no aparenta éxito y se puede reintentar.
-    // El núcleo devuelve Result<Workspace, String>, así que invoke rechaza con una cadena.
     state.dialogHandler = async () => '/carpeta/sin-permiso';
     state.setRootHandler = async () => { throw 'Permiso denegado al leer la carpeta'; };
     pickRootButton()!.click();
@@ -171,12 +174,12 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     assert(alertToasts()[0].includes('No se pudo usar la carpeta'), 'aviso claro al fallar el guardado: ' + alertToasts()[0]);
     assert(alertToasts()[0].includes('Permiso denegado al leer la carpeta'), 'incluye la causa del guardado: ' + alertToasts()[0]);
     assert(allToasts().every(t => !t.ok), 'no aparenta éxito al fallar set_root');
-    assert(!!root.querySelector('.hv-blank') && projectStat() === '0' && sidebarProjectNames().length === 0 && appState.root === null, 'sigue sin proyectos tras error al guardar');
+    assert(!!root.querySelector('[data-proyecto-barra="true"]') && projectStat() === '0' && sidebarProjectNames().length === 0 && appState.root === null, 'sigue sin proyectos tras error al guardar');
     (root.querySelector('.toasts button[aria-label="Cerrar aviso"]') as HTMLButtonElement).click();
     await waitUntil(() => allToasts().length === 0, 'se cierra el aviso del error al guardar');
     reportPhase('save_error_ok');
 
-    // 5. Éxito al reintentar: se guarda la carpeta elegida y aparecen sus proyectos.
+    // 5. Éxito al reintentar: se guarda la carpeta elegida y aparecen sus proyectos en Inicio y lateral.
     state.dialogHandler = async () => RAIZ;
     state.setRootHandler = async (path: string) => {
       state.root = path;
@@ -185,7 +188,7 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     };
     pickRootButton()!.click();
     await waitUntil(
-      () => !root.querySelector('.hv-blank') && !!root.querySelector('.hv-board') && sidebarProjectNames().length === 2 && !appState.loading,
+      () => !root.querySelector('[data-proyecto-barra="true"]') && !!root.querySelector('.inc') && sidebarProjectNames().length === 2 && !appState.loading,
       'aparecen los proyectos de la carpeta elegida y termina la carga del espacio de trabajo',
       6000,
     );
@@ -193,7 +196,13 @@ const reportPhase = (phase: string, detail = '') => (window as any).__brainPhase
     assert(state.setRootCalls.length === 2 && state.setRootCalls[1] === RAIZ, 'se guardó la carpeta elegida en el núcleo');
     assert(appState.root === RAIZ, 'appState.root refleja la carpeta guardada');
     assert(projectStat() === '2', 'Inicio cuenta los 2 proyectos cargados (es ' + projectStat() + ')');
-    assert(filterOptions().join('|') === 'Todos los proyectos|Alfa|Beta', 'el filtro de Inicio lista los proyectos reales: ' + filterOptions().join('|'));
+    // Abrimos el filtro para comprobar las opciones reales de proyecto.
+    (root.querySelector('button[aria-label="Filtrar"]') as HTMLButtonElement).click();
+    await waitUntil(() => !!root.querySelector('button[aria-label="Filtrar proyecto"]'), 'filtro de proyectos visible');
+    (root.querySelector('button[aria-label="Filtrar proyecto"]') as HTMLButtonElement).click();
+    await waitUntil(() => !!root.querySelector('.in-pop[aria-label="Proyectos"]'), 'menú de proyectos visible');
+    const filterOptions = [...root.querySelectorAll('.in-pop[aria-label="Proyectos"] button')].map(b => b.textContent?.trim() ?? '');
+    assert(filterOptions.join('|') === 'Todos los proyectos|Alfa|Beta', 'el filtro de Inicio lista los proyectos reales: ' + filterOptions.join('|'));
     assert(sidebarProjectNames().join('|') === 'Alfa|Beta', 'el lateral muestra los proyectos de la carpeta: ' + sidebarProjectNames().join('|'));
     assert(!root.querySelector('aside.side .side-empty')?.textContent?.includes('Añade un proyecto'), 'desaparece el aviso vacío del lateral');
     assert(alertToasts().length === 0 && allToasts().every(t => !t.bad), 'sin avisos de error tras elegir correctamente');

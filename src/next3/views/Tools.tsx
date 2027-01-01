@@ -24,6 +24,16 @@ import { PERMS, engineLabel } from '../data/sessionConfig';
 import { GithubCuenta, JevAjustes } from './Cuentas';
 import { DatosAjustes } from './DatosAjustes';
 import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
+import {
+  AGENTES_CONEXION,
+  cancelarAgente,
+  conectarAgente,
+  conexiones,
+  esAgenteConectable,
+  faseActiva,
+  refrescarConexiones,
+  textoFaseAgente,
+} from '../data/conexiones';
 import { ExtensionesPanel } from '../ui/ExtensionesPanel';
 import { IssuesPanel } from '../ui/IssuesPanel';
 import { registroDe } from '../data/registro';
@@ -1246,6 +1256,14 @@ export function Ajustes(p: { app: App }) {
   const a = p.app;
   const secs: [string, string][] = [['modelos', 'Modelos'], ...(a.real ? [['github', 'GitHub'], ['jev', 'Jev'], ['extensiones', 'Extensiones']] : [['agentes', 'Agentes']]) as [string, string][], ['permisos', 'Permisos'], ['integraciones', 'Integraciones'], ...(a.real ? [['seguridad', 'Seguridad'], ['datos', 'Datos']] as [string, string][] : []), ['preferencias', 'Preferencias']];
   const s = () => a.modes.settings;
+  createEffect(on(() => [a.real, a.tool(), s()], () => {
+    if (a.real && a.tool() === 'ajustes' && s() === 'modelos') void refrescarConexiones();
+  }));
+  const proveedoresModelos = createMemo(() => {
+    const byId = new Map(appState.providersHealth.map((h) => [h.id, h]));
+    const ids = [...new Set([...AGENTES_CONEXION.map((ag) => ag.id), ...appState.providersHealth.map((h) => h.id)])];
+    return ids.map((id) => ({ id, health: byId.get(id) ?? null }));
+  });
   return (
     <div class="tool ajustes">
       <nav class="set-nav"><For each={secs}>{([id, l]) => <button classList={{ on: s() === id }} onClick={() => a.setModes('settings', id)}>{l}</button>}</For></nav>
@@ -1265,11 +1283,38 @@ export function Ajustes(p: { app: App }) {
                 <Show when={q().lastError}><span>{q().lastError}</span></Show>
                 <For each={[...new Map([...q().windows, ...q().accountWindows].map(w => [w.label + '|' + (w.modelScope ?? ''), w])).values()]}>{w => <span class="mono">{w.label}{w.modelScope ? ' · ' + w.modelScope : ''}: {Math.round(w.usedPercent)} %</span>}</For></div>
                 <span class="grow" /><Show when={q().usedPercent !== null}><div class="hair q-bar"><i style={{ width: Math.min(100, q().usedPercent!) + '%' }} /></div></Show></div>); }}</For></div>
-            <div class="set-rows"><For each={appState.providersHealth} fallback={<p class="quiet">Sin proveedores detectados.</p>}>{h => (
-              <div class="set-row"><div><b>{engineLabel(h.id)}</b><span>{h.message || (h.quotaModel ?? '')}</span></div><span class="grow" />
-                <span class={'tag ' + (h.connected ? 'ok' : h.connected === false ? 'bad' : '')}>{h.connected ? 'conectado' : h.connected === false ? 'sin conexión' : 'sin comprobar'}</span>
-                <button class="btn quiet" onClick={() => void appActions.probeProvider(h.id)}>Comprobar</button></div>
-            )}</For></div>
+            <div class="set-rows"><For each={proveedoresModelos()}>{({ id, health }) => {
+              const agenteId = esAgenteConectable(id) ? id : null;
+              const conn = () => (agenteId ? conexiones.agentes[agenteId] : null);
+              const activo = () => (conn() && faseActiva(conn()!.phase) ? conn()!.phase : null);
+              const conectado = () => health?.connected === true || conn()?.connected === true;
+              const desconectado = () => !conectado() && (health?.connected === false || conn()?.connected === false || conn()?.installed === false);
+              const detalle = () => activo()
+                ? textoFaseAgente(activo())
+                : conn()?.error || health?.message || health?.quotaModel || '';
+              return (
+                <div class="set-row" data-provider-row={id}>
+                  <div><b>{engineLabel(id)}</b><span>{detalle()}</span></div>
+                  <span class="grow" />
+                  <span class={'tag ' + (conectado() ? 'ok' : desconectado() ? 'bad' : '')}>
+                    {conectado() ? 'conectado' : desconectado() ? 'sin conexión' : 'sin comprobar'}
+                  </span>
+                  <div class="prov-actions">
+                    <Show when={agenteId && !conectado()}>
+                      <Show
+                        when={!activo()}
+                        fallback={<button class="btn quiet" onClick={() => void cancelarAgente(agenteId!)}>Cancelar</button>}
+                      >
+                        <button class="btn solid" onClick={() => void conectarAgente(agenteId!)}>
+                          {conn()?.installed === false ? 'Instalar' : 'Conectar'}
+                        </button>
+                      </Show>
+                    </Show>
+                    <button class="btn quiet" onClick={() => void appActions.probeProvider(id)}>Comprobar</button>
+                  </div>
+                </div>
+              );
+            }}</For></div>
           </Show>
         </Show>
         <Show when={a.real && s() === 'github'}><h2 class="serif">GitHub</h2><GithubCuenta /></Show>

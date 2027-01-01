@@ -13,6 +13,7 @@ import { api } from './ipc';
 import { Show } from 'solid-js';
 import { createApp } from './next3/store';
 import { Desk } from './next3/views/Desk';
+import { forzarBienvenidaDev } from './next3/views/Bienvenida';
 import { RecuperarPerfil } from './next3/views/RecuperarPerfil';
 import { RealBackend } from './next3/data/real';
 import { ControlSurface } from './app/control/ControlSurface';
@@ -24,6 +25,7 @@ import './next3/pulido.css';
 import './next3/hilos.css';
 import './next3/registro.css';
 import './next3/flow.css';
+import './next3/inicio.css';
 
 const nativo = isTauri();
 appActions.setNativeRuntime(nativo);
@@ -119,7 +121,12 @@ if (nativo) {
     const { mockWindows } = await import('@tauri-apps/api/mocks');
     await import('./mock');
     mockWindows('main');
-    await api.setRoot('/Users/demo/repositorios');
+    const bienvenida = typeof location !== 'undefined' && new URLSearchParams(location.search).has('bienvenida');
+    if (bienvenida) {
+      forzarBienvenidaDev();
+    } else {
+      await api.setRoot('/Users/demo/repositorios');
+    }
     await arrancar();
   })();
 } else {

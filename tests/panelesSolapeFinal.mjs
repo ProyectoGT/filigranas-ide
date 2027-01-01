@@ -47,7 +47,7 @@ const scenario = String.raw`
     await appOpenTool('Brain');
     const reopened=await geometry();
     await cdp.send('Page.reload',{},app);
-    await waitApp('!!document.querySelector(".hv-card[data-session]")','reload home');
+    await waitApp('!!document.querySelector(".se[data-session]")','reload home');
     await appOpenSession(); await appOpenTool('Brain');
     const restored=await geometry();
     for(let i=0;i<30;i++) await key('ArrowLeft', 5);
