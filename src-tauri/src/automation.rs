@@ -722,8 +722,17 @@ pub async fn work_halt(app: AppHandle, halted: bool) -> CmdResult<HaltReport> {
                 let integrations = s.spawn(|| {
                     crate::integrations::operations::stop_all_until(&app, None, "detener todo", deadline)
                 });
+                let ephemeral = s.spawn(|| state.codex.stop_ephemeral(deadline));
                 let runs = crate::runs::stop_live(&app, deadline, initial_runs)?;
-                let results = integrations.join().map_err(|_| "fallo interno al detener integraciones".to_string())?;
+                let mut results = integrations.join().map_err(|_| "fallo interno al detener integraciones".to_string())?;
+                match ephemeral.join().map_err(|_| "fallo interno al detener Codex".to_string())? {
+                    Ok(report) if report != crate::integrations::StopReport::default() => {
+                        let error = (report.uncertain != 0).then(|| "Codex no confirmó la parada de todos los turnos internos".into());
+                        results.push(crate::integrations::operations::StopResult { id: "codex", report: Some(report), error });
+                    }
+                    Ok(_) => {}
+                    Err(error) => results.push(crate::integrations::operations::StopResult { id: "codex", report: None, error: Some(error) }),
+                }
                 Ok::<_, String>((runs, results))
             })?
         } else {

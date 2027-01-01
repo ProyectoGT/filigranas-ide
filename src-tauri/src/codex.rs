@@ -132,7 +132,7 @@ struct Shared {
     /// Paths announced by the provider before a patch approval; never diffs.
     patch_paths: HashMap<String, Vec<String>>,
     /// Hilos internos (p. ej. Larry) cuyos avisos espera el núcleo.
-    waiters: HashMap<String, Sender<(String, Value)>>,
+    waiters: HashMap<String, EphemeralTurn>,
     models: HashMap<String, String>,
     model_efforts: HashMap<String, Vec<String>>,
     default_model: Option<String>,
@@ -142,6 +142,13 @@ struct Shared {
     quota: runs::Quota,
     usage_baseline: HashMap<String, (String, runs::Usage)>,
 }
+
+struct EphemeralTurn {
+    events: Sender<(String, Value)>,
+    dispatched: bool,
+    turn_id: Option<String>,
+}
+
 
 enum Observation {
     Started(String, String),
@@ -307,6 +314,65 @@ impl Codex {
             .or_else(|| sh.low_text_models.first().cloned())
     }
 
+    fn ephemeral_request(
+        &self,
+        app: &AppHandle,
+        generation: u64,
+        rpc: &Arc<Rpc>,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+    ) -> CmdResult<Value> {
+        let state = app.state::<AppState>();
+        let pending = {
+            let _wire = state.dispatch_gate.enter(&state.db, generation)?;
+            if method == "turn/start" {
+                let thread = params["threadId"].as_str().ok_or("falta hilo efímero")?;
+                if let Some(waiter) = self.shared.lock().map_err(err)?.waiters.get_mut(thread) {
+                    waiter.dispatched = true;
+                }
+            }
+            rpc.send_request(method, params)?
+        };
+        pending.wait(timeout)
+    }
+
+    pub(crate) fn stop_ephemeral(&self, deadline: std::time::Instant) -> CmdResult<crate::integrations::StopReport> {
+        let mut threads: Vec<String> = self.shared.lock().map_err(err)?.waiters.iter()
+            .filter(|(_, waiter)| waiter.dispatched).map(|(thread, _)| thread.clone()).collect();
+        let initial = threads.len();
+        if initial == 0 { return Ok(crate::integrations::StopReport::default()); }
+        let rpc = self.current().ok_or("el proceso de Codex no está en marcha")?;
+        let mut sent = HashSet::new();
+        loop {
+            let active = {
+                let shared = self.shared.lock().map_err(err)?;
+                threads.retain(|thread| shared.waiters.get(thread).is_some_and(|waiter| waiter.dispatched));
+                threads.iter().filter_map(|thread| Some((thread.clone(), shared.waiters.get(thread)?.turn_id.clone()?)))
+                    .collect::<Vec<_>>()
+            };
+            if threads.is_empty() || std::time::Instant::now() >= deadline {
+                return Ok(crate::integrations::StopReport { stopped: initial - threads.len(), uncertain: threads.len() });
+            }
+            for (thread, turn) in active {
+                if sent.contains(&thread) { continue; }
+                let attempt = deadline.min(std::time::Instant::now() + Duration::from_millis(100));
+                if rpc.request_before("turn/interrupt", json!({ "threadId": thread, "turnId": turn }), attempt).is_ok() {
+                    sent.insert(thread);
+                }
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn note_ephemeral_turn(&self, thread: &str, started: &Value) -> CmdResult<String> {
+        let turn = started.pointer("/turn/id").and_then(Value::as_str).ok_or("Codex no devolvió el turno")?.to_owned();
+        if let Some(waiter) = self.shared.lock().map_err(err)?.waiters.get_mut(thread) {
+            waiter.turn_id = Some(turn.clone());
+        }
+        Ok(turn)
+    }
+
     /// Turno ligero y cancelable en un hilo efímero de solo lectura con esfuerzo
     /// `low` y salida estructurada JSON. Nunca crea sesiones visibles ni toca disco.
     #[allow(clippy::too_many_arguments)]
@@ -325,6 +391,11 @@ impl Codex {
         if cancel.load(Ordering::Relaxed) {
             return Err("cancelado".into());
         }
+        let state = app.state::<AppState>();
+        let generation = state.dispatch_gate.generation();
+        {
+            let _wire = state.dispatch_gate.enter(&state.db, generation)?;
+        }
         let _execution = crate::updates::Execution::enter()?;
         let rpc = self.rpc(app)?;
         if cancel.load(Ordering::Relaxed) {
@@ -341,18 +412,18 @@ impl Codex {
         if let Some(m) = &chosen_model {
             thread_args["model"] = json!(m);
         }
-        let res = rpc.request("thread/start", thread_args, SHORT)?;
+        let res = self.ephemeral_request(app, generation, &rpc, "thread/start", thread_args, SHORT)?;
         let thread = res.pointer("/thread/id").and_then(Value::as_str).ok_or("codex no devolvió el hilo")?.to_string();
         let mut reported_model = res["model"].as_str().map(str::to_string).or(chosen_model);
         let (tx, rx) = channel();
-        self.shared.lock().map_err(err)?.waiters.insert(thread.clone(), tx);
+        self.shared.lock().map_err(err)?.waiters.insert(thread.clone(), EphemeralTurn { events: tx, dispatched: false, turn_id: None });
         let deadline = std::time::Instant::now() + limit;
         let result = (|| {
             if cancel.load(Ordering::Relaxed) {
                 return Err("cancelado".into());
             }
-            let started = rpc.request(
-                "turn/start",
+            let started = self.ephemeral_request(
+                app, generation, &rpc, "turn/start",
                 json!({
                     "threadId": thread,
                     "effort": "low",
@@ -361,7 +432,7 @@ impl Codex {
                 }),
                 SHORT,
             )?;
-            let turn = started.pointer("/turn/id").and_then(Value::as_str).unwrap_or("").to_string();
+            let turn = self.note_ephemeral_turn(&thread, &started)?;
             let mut last = String::new();
             let mut input_tokens: Option<u64> = None;
             let mut output_tokens: Option<u64> = None;
@@ -427,24 +498,29 @@ impl Codex {
     /// Si vence `limit`, interrumpe el turno y devuelve un error.
     #[allow(clippy::too_many_arguments)]
     pub fn run_structured(&self, app: &AppHandle, cwd: &str, instructions: &str, prompt: &str, schema: Value, effort: &str, limit: Duration) -> CmdResult<String> {
+        let state = app.state::<AppState>();
+        let generation = state.dispatch_gate.generation();
+        {
+            let _wire = state.dispatch_gate.enter(&state.db, generation)?;
+        }
         let _execution = crate::updates::Execution::enter()?;
         let rpc = self.rpc(app)?;
-        let res = rpc.request(
-            "thread/start",
+        let res = self.ephemeral_request(
+            app, generation, &rpc, "thread/start",
             json!({ "cwd": cwd, "sandbox": "read-only", "approvalPolicy": "never", "developerInstructions": instructions, "ephemeral": true }),
             LONG,
         )?;
         let thread = res.pointer("/thread/id").and_then(Value::as_str).ok_or("codex no devolvió el hilo")?.to_string();
         let (tx, rx) = channel();
-        self.shared.lock().map_err(err)?.waiters.insert(thread.clone(), tx);
+        self.shared.lock().map_err(err)?.waiters.insert(thread.clone(), EphemeralTurn { events: tx, dispatched: false, turn_id: None });
         let deadline = std::time::Instant::now() + limit;
         let result = (|| {
-            let started = rpc.request(
-                "turn/start",
+            let started = self.ephemeral_request(
+                app, generation, &rpc, "turn/start",
                 json!({ "threadId": thread, "effort": effort, "outputSchema": schema, "input": [{ "type": "text", "text": prompt, "text_elements": [] }] }),
                 LONG,
             )?;
-            let turn = started.pointer("/turn/id").and_then(Value::as_str).unwrap_or("").to_string();
+            let turn = self.note_ephemeral_turn(&thread, &started)?;
             let mut last = String::new();
             loop {
                 let left = deadline.saturating_duration_since(std::time::Instant::now());
@@ -511,8 +587,13 @@ impl Codex {
             let event = match msg {
                 Incoming::Notification { method, params } => {
                     let thread = params.get("threadId").and_then(Value::as_str).unwrap_or("").to_string();
-                    if let Some(tx) = sh.waiters.get(&thread) {
-                        let _ = tx.send((method.clone(), params.clone()));
+                    if let Some(waiter) = sh.waiters.get_mut(&thread) {
+                        if method == "turn/started" {
+                            waiter.turn_id = params.pointer("/turn/id").and_then(Value::as_str).map(str::to_owned);
+                        } else if method == "turn/completed" {
+                            waiter.dispatched = false;
+                        }
+                        let _ = waiter.events.send((method.clone(), params.clone()));
                         return; // hilo interno: no va a la interfaz
                     }
                     if let Some(id) = sh.sessions.get(&thread) {
