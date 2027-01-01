@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -68,24 +68,45 @@ impl Drop for ProcessTree {
     }
 }
 
-async fn capture(mut pipe: impl tokio::io::AsyncRead + Unpin) -> std::io::Result<Vec<u8>> {
+#[derive(Clone, Copy)]
+enum OutputLimit {
+    Error,
+    Tail,
+}
+
+async fn capture(mut pipe: impl tokio::io::AsyncRead + Unpin, output_limit: OutputLimit) -> std::io::Result<Vec<u8>> {
     use tokio::io::AsyncReadExt;
-    let mut bytes = Vec::new();
+    let mut bytes = VecDeque::new();
+    let limit = match output_limit {
+        OutputLimit::Error => PROCESS_OUTPUT_LIMIT,
+        OutputLimit::Tail => MAX_LOG_BYTES + 1,
+    };
     let mut chunk = [0; 8192];
     loop {
         let count = pipe.read(&mut chunk).await?;
         if count == 0 { break; }
-        if bytes.len().saturating_add(count) > PROCESS_OUTPUT_LIMIT {
-            return Err(std::io::Error::other("process_output_limit"));
+        if bytes.len() + count > limit {
+            match output_limit {
+                OutputLimit::Error => return Err(std::io::Error::other("process_output_limit")),
+                OutputLimit::Tail => {
+                    // Conservar un byte extra deja que merged_output indique el recorte.
+                    let discard = bytes.len() + count - limit;
+                    bytes.drain(..discard);
+                }
+            }
         }
-        bytes.extend_from_slice(&chunk[..count]);
+        bytes.extend(&chunk[..count]);
     }
-    Ok(bytes)
+    Ok(bytes.into())
 }
 
 /// Bounded asynchronous subprocess shared with sbx. Timeout covers pipe EOF as well
 /// as the root process, so descendants retaining handles cannot hang the caller.
-pub(crate) async fn run_command(mut cmd: std::process::Command, timeout: Duration) -> CmdResult<std::process::Output> {
+pub(crate) async fn run_command(cmd: std::process::Command, timeout: Duration) -> CmdResult<std::process::Output> {
+    run_command_with_output(cmd, timeout, OutputLimit::Error).await
+}
+
+async fn run_command_with_output(mut cmd: std::process::Command, timeout: Duration, limit: OutputLimit) -> CmdResult<std::process::Output> {
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(unix)]
     { use std::os::unix::process::CommandExt; cmd.process_group(0); }
@@ -96,8 +117,8 @@ pub(crate) async fn run_command(mut cmd: std::process::Command, timeout: Duratio
     };
     let out = child.stdout.take().ok_or("process_stdout_missing")?;
     let stderr = child.stderr.take().ok_or("process_stderr_missing")?;
-    let mut out = tokio::spawn(capture(out));
-    let mut stderr = tokio::spawn(capture(stderr));
+    let mut out = tokio::spawn(capture(out, limit));
+    let mut stderr = tokio::spawn(capture(stderr, limit));
     // Dropping JoinHandle detaches: retain abort handles for timeout/cancellation.
     struct Readers(tokio::task::AbortHandle, tokio::task::AbortHandle);
     impl Drop for Readers { fn drop(&mut self) { self.0.abort(); self.1.abort(); } }
@@ -508,16 +529,16 @@ fn command_failure(message: String) -> (String, String) {
 }
 
 async fn run_docker_raw(args: &[&str]) -> Result<std::process::Output, (String, String)> {
-    run_docker_for(args, Duration::from_secs(30)).await
+    run_docker_for(args, Duration::from_secs(30), OutputLimit::Error).await
 }
 
-async fn run_docker_for(args: &[&str], timeout: Duration) -> Result<std::process::Output, (String, String)> {
+async fn run_docker_for(args: &[&str], timeout: Duration, limit: OutputLimit) -> Result<std::process::Output, (String, String)> {
     let mut cmd = crate::cli::command(program("docker"));
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     if let Some(path) = login_path() {
         cmd.env("PATH", path);
     }
-    run_command(cmd, timeout).await.map_err(command_failure)
+    run_command_with_output(cmd, timeout, limit).await.map_err(command_failure)
 }
 
 async fn docker(args: &[&str]) -> Result<Vec<u8>, (String, String)> {
@@ -741,7 +762,7 @@ pub async fn container_exec(app: AppHandle, project: String, id: String, command
     let command = valid_command(&command)?;
     let (project_canon, links) = project_context(app, project).await?;
     ensure_project_owns(&id, &project_canon, &links).await?;
-    match run_docker_for(&["exec", &id, "sh", "-c", command], EXEC_TIMEOUT).await {
+    match run_docker_for(&["exec", &id, "sh", "-c", command], EXEC_TIMEOUT, OutputLimit::Tail).await {
         Ok(out) => exec_result(&out),
         // Cerrar la CLI no termina el proceso de dentro: hay que decirlo.
         Err((status, _)) if status == "timeout" => Err(format!(
@@ -908,6 +929,15 @@ mod tests {
                     written += chunk.len();
                 }
                 let _ = out.flush();
+            }
+            "exec_large_output" => {
+                let mut out = std::io::stdout().lock();
+                for _ in 0..(over_limit / chunk.len()) {
+                    out.write_all(&chunk).unwrap();
+                }
+                writeln!(out, "\nfin").unwrap();
+                out.flush().unwrap();
+                std::process::exit(7);
             }
             "keep_writing" => {
                 if let Some(path) = pid_file {
@@ -1082,6 +1112,21 @@ mod tests {
                     assert_pid_dead(&file.0);
                 }
             }
+        });
+    }
+
+    #[test]
+    fn exec_drains_large_output_with_truncation_and_exit_code() {
+        tauri::async_runtime::block_on(async {
+            let cmd = helper_command("exec_large_output", None);
+            let output = run_command_with_output(cmd, Duration::from_secs(60), OutputLimit::Tail)
+                .await
+                .unwrap();
+            assert_eq!(output.stdout.len(), MAX_LOG_BYTES + 1);
+            let result = exec_result(&output).unwrap();
+            assert_eq!(result.code, Some(7));
+            assert!(result.output.starts_with("… (salida recortada"));
+            assert!(result.output.ends_with("fin\n"));
         });
     }
 
