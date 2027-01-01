@@ -143,12 +143,13 @@ export async function clonarProyecto(
 export async function clonarProyectoDetallado(
   address: string,
   app?: App,
+  requestId?: string,
 ): Promise<{ ok: true; path: string } | { ok: false; cancelled: boolean; error: string }> {
   const value = address.trim();
   if (!value || cloning) return { ok: false, cancelled: false, error: 'Ya hay un clonado en marcha' };
   cloning = true;
   try {
-    const opened = await projectClone(value);
+    const opened = await projectClone(value, requestId);
     if (!opened || !opened.path || !Array.isArray(opened.projects)) {
       throw new Error('El núcleo no confirmó el repositorio clonado.');
     }

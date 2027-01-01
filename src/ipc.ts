@@ -2697,8 +2697,8 @@ export const updateDownload = () => invoke<UpdateStatus>('update_download');
 export const updateBlockers = () => invoke<string[]>('update_blockers');
 export const updateInstall = (confirmed: boolean) => invoke<void>('update_install', { confirmed });
 
-export const projectClone = (address: string) => invoke<OpenedProject>('project_clone', { address });
-export const projectCloneCancel = () => invoke<void>('project_clone_cancel');
+export const projectClone = (address: string, requestId?: string) => invoke<OpenedProject>('project_clone', { address, requestId });
+export const projectCloneCancel = (requestId?: string) => invoke<void>('project_clone_cancel', { requestId });
 export const projectOpenFolder = (path: string) => invoke<OpenedProject>('project_open_folder', { path });
 export const githubRepos = () => invoke<GithubRepo[]>('github_repos');
 export const projectRemotes = () => invoke<ProjectRemote[]>('project_remotes');

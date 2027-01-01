@@ -238,12 +238,6 @@ pub(crate) fn installed(id: &str) -> bool {
     run(id, &["--version"]).is_some()
 }
 
-/// Si la propia CLI dice que hay una sesión; no abre conversaciones.
-pub(crate) fn has_session(id: &str) -> bool {
-    SPECS.iter().find(|spec| spec.id == id).and_then(|spec| spec.status)
-        .and_then(|args| run(id, args)).is_some_and(|(ok, text)| logged_in(id, ok, &text))
-}
-
 fn claude_account_id(text: &str) -> Option<String> {
     let v = serde_json::from_str::<serde_json::Value>(text.trim()).ok()?;
     if v["loggedIn"] != true {
