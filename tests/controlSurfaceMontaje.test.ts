@@ -68,6 +68,7 @@ const ipc = {
   killCalls: 0,
   halted: false,
   sessionResumes: [] as number[],
+  resumeRejectId: null as number | null,
   budgetCalls: [] as any[],
   policy: {
     project: PROJECT_A, workspaceKey: 'default', maxBudgetCents: 320,
@@ -122,6 +123,7 @@ let cbId = 0;
         return { admitted: true, status: 'admitted' };
       case 'session_resume':
         ipc.sessionResumes.push(args.id);
+        if (ipc.resumeRejectId === args.id) throw "La tarea ya no admite envíos";
         return null;
       case 'session_list':
         return [];
@@ -156,7 +158,10 @@ let cbId = 0;
         ipc.paused = args.halted;
         return {
           halted: args.halted, automationsPaused: args.halted,
-          runs: args.halted ? [{ run: 9, sessionId: 4, project: PROJECT_A, error: confirmed ? null : 'el proveedor aún no ha confirmado la parada' }] : [],
+          runs: args.halted ? [
+            { run: 9, sessionId: 4, project: PROJECT_A, error: confirmed ? null : 'el proveedor aún no ha confirmado la parada' },
+            ...(confirmed ? [{ run: 10, sessionId: 5, project: PROJECT_B, error: null }] : []),
+          ] : [],
           results: args.halted ? [{ id: 'coolify', report: confirmed ? { stopped: 1, uncertain: 0 } : null, error: confirmed ? null : 'timeout' }] : [],
         };
       }
@@ -324,16 +329,27 @@ const heading = () => $('.ctrl-title')?.textContent?.trim();
     ipc.killMode = 'confirmed';
     stop().click();
     await waitUntil(() => heading() === 'Todo parado' && !controlState.killSwitchBusy, 'parada confirmada');
-    assertOk(document.body.textContent!.includes('1 sesión en pausa'), 'muestra el resultado del núcleo');
+    assertOk(document.body.textContent!.includes('2 sesiones en pausa'), 'muestra el resultado del núcleo');
     assertOk(controlState.killSwitchReport?.confirmed === true, 'parada confirmada');
     stop().click();
     await waitUntil(() => stop().textContent?.includes('Pulsa otra vez para reanudar'), 'segundo clic visible');
     await controlActions.confirmResume();
     assertOk(ipc.haltCalls.length === 2 && !controlState.resumeConfirmAck, 'el primer clic no confirma ni llama al núcleo');
+    ipc.resumeRejectId = 4;
     stop().click();
     await waitUntil(() => !controlState.killSwitchBusy && heading() === 'En calma', 'reanudado tras el segundo clic');
     assertOk(ipc.haltCalls.join(',') === 'true,true,false', 'un único IPC de reanudación');
-    assertOk(ipc.sessionResumes.join(',') === '4', 'se envía la continuación de la sesión a través del núcleo');
+    assertOk(ipc.sessionResumes.join(',') === '4,5', 'se intenta continuar las dos sesiones');
+    assertOk(controlState.haltDetails.stopped.map(run => run.sessionId).join(',') === '4', 'se conserva solo la continuación fallida');
+    assertOk(document.body.textContent!.includes('Sesiones sin reanudar: 4'), 'Control muestra la continuación fallida');
+    const retry = () => [...document.querySelectorAll<HTMLButtonElement>('.ctrl-rows button')]
+      .find(button => button.textContent?.toLowerCase().includes('reintentar'))!;
+    retry().click();
+    assertOk(ipc.sessionResumes.join(',') === '4,5', 'el primer clic de reintento pide confirmación');
+    ipc.resumeRejectId = null;
+    retry().click();
+    await waitUntil(() => !controlState.killSwitchBusy && !controlState.haltDetails.stopped.length, 'reintento confirmado');
+    assertOk(ipc.sessionResumes.join(',') === '4,5,4' && ipc.haltCalls.length === 3 && ipc.pauseCalls.length === 0, 'el reintento solo toca la sesión pendiente');
     assertOk(controlState.resumeConfirmAck === false, 'ack se consume');
 
     // La pausa de automatizaciones tiene su propio interruptor.

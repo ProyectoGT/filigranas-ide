@@ -603,24 +603,25 @@ export const controlActions = {
         return;
       }
       setControlState('haltConfirmed', false);
-      for (const run of stopped) {
-        await appActions.resumeSession(String(run.sessionId), run.project);
-      }
-    } else {
+    } else if (!stopped.length) {
       const res = await safeIpc(() => automation.setGlobalPaused(false));
       if (!res.ok) {
         setControlState({ killSwitchBusy: false, resumeConfirmOpen: false, resumeConfirmAck: false, error: res.error });
         return;
       }
     }
+    const pending: HaltDetails['stopped'] = [];
+    for (const run of stopped) {
+      if (!(await appActions.resumeSession(String(run.sessionId), run.project))) pending.push(run);
+    }
+    await controlActions.refresh();
     setControlState({
       resumeConfirmOpen: false,
       resumeConfirmAck: false,
       killSwitchBusy: false,
       killSwitchReport: null,
-      haltDetails: initialState.haltDetails,
+      haltDetails: { ...initialState.haltDetails, stopped: pending },
     });
-    await controlActions.refresh();
   },
 
   resumeWithConfirmation() {

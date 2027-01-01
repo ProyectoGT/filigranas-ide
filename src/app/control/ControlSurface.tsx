@@ -167,6 +167,8 @@ function Now(p: { approvals: ControlActionItem[]; showApproval: (action: Control
   const uncertain = () => controlState.actions.filter(action => action.status === 'uncertain');
   const stopErrors = () => controlState.killSwitchReport?.items.filter(item => item.state === 'failed' || item.state === 'unconfirmed') ?? [];
   const stopped = () => allStopped() || stopUnconfirmed() ? controlState.haltDetails.stopped.length : 0;
+  const pendingResume = () => controlState.automationStatus?.halted === false && !stopUnconfirmed()
+    ? controlState.haltDetails.stopped : [];
   const revoked = () => allStopped() || stopUnconfirmed() ? controlState.haltDetails.qaRevoked : 0;
   const [sessionBusy, setSessionBusy] = createSignal<string | null>(null);
   const canAct = () => !controlState.killSwitchBusy && !appState.haltBusy && !controlState.disconnected;
@@ -207,6 +209,12 @@ function Now(p: { approvals: ControlActionItem[]; showApproval: (action: Control
       <div class="ctrl-rows">
         <Show when={stopped()}><div class="ctrl-row"><Icon name="check" class="ctrl-ok" size={16} /><span>{stopped() === 1 ? '1 sesión en pausa' : `${stopped()} sesiones en pausa`}</span></div></Show>
         <Show when={revoked()}><div class="ctrl-row"><Icon name="check" class="ctrl-ok" size={16} /><span>{revoked() === 1 ? '1 permiso de QA retirado' : `${revoked()} permisos de QA retirados`}</span></div></Show>
+        <Show when={pendingResume().length > 0}>
+          <div class="ctrl-row ctrl-bad" role="status">Sesiones sin reanudar: {pendingResume().map(run => run.sessionId).join(', ')}</div>
+          <ActionButton icon="retry" disabled={!canAct()} onClick={() => void controlActions.resumeWithConfirmation()}>
+            {controlState.resumeConfirmOpen ? 'Pulsa otra vez para reintentar' : 'Reintentar reanudación'}
+          </ActionButton>
+        </Show>
         <Show when={controlState.killSwitchReport?.error}>{err => <div class="ctrl-row ctrl-bad" role="alert">{err()}</div>}</Show>
         <For each={stopErrors()}>{item => <div class="ctrl-row ctrl-bad"><Icon name="alert" size={16} /><span>{INTEGRATION_NAMES[item.id] ?? item.id}</span><small>{item.error || 'Parada sin confirmar'}</small></div>}</For>
         <For each={uncertain()}>{action => (
@@ -236,7 +244,7 @@ function Now(p: { approvals: ControlActionItem[]; showApproval: (action: Control
         <span>Automatizaciones</span><Toggle checked={!!controlState.automationStatus && !globallyPaused()} />
       </button>
       <ActionButton wide icon={allStopped() ? 'play' : 'stop'} disabled={controlState.killSwitchBusy || appState.haltBusy}
-        kind={controlState.resumeConfirmOpen ? 'main' : !allStopped() && (running() > 0 || stopUnconfirmed()) ? 'stop' : undefined}
+        kind={allStopped() && controlState.resumeConfirmOpen ? 'main' : !allStopped() && (running() > 0 || stopUnconfirmed()) ? 'stop' : undefined}
         onClick={() => allStopped() ? void controlActions.resumeWithConfirmation() : void controlActions.stopEverything()}>
         {controlState.killSwitchBusy ? (controlState.resumeConfirmOpen ? 'Reanudando…' : 'Comprobando la parada…') :
           stopUnconfirmed() ? 'Volver a parar' : allStopped() ? (controlState.resumeConfirmOpen ? 'Pulsa otra vez para reanudar' : 'Reanudar') : 'Parar todo'}
