@@ -1237,7 +1237,7 @@ pub struct StoppedRun {
     pub error: Option<String>,
 }
 
-type LiveRun = (i64, String, String, Option<i64>, String);
+pub(crate) type LiveRun = (i64, String, String, Option<i64>, String);
 
 /// Turnos ya despachados y sin cerrar, de cualquier proyecto.
 fn live_runs(conn: &Connection) -> CmdResult<Vec<LiveRun>> {
@@ -1248,13 +1248,14 @@ fn live_runs(conn: &Connection) -> CmdResult<Vec<LiveRun>> {
 }
 
 /// Persiste las pausas de las sesiones activas en la misma transacción de Detener.
-pub(crate) fn pause_live(conn: &Connection) -> CmdResult<()> {
-    for (_, _, scope, session, _) in live_runs(conn)? {
-        if let Some(id) = run_session(&scope, session) {
+pub(crate) fn pause_live(conn: &Connection) -> CmdResult<Vec<LiveRun>> {
+    let live = live_runs(conn)?;
+    for (_, _, scope, session, _) in &live {
+        if let Some(id) = run_session(scope, *session) {
             crate::db::set_session_paused(conn, id, Some("detener todo")).map_err(err)?;
         }
     }
-    Ok(())
+    Ok(live)
 }
 
 struct StopAttempt {
@@ -1270,6 +1271,7 @@ fn stop_live_with(
     deadline: std::time::Instant,
     poll_interval: std::time::Duration,
     retry_interval: std::time::Duration,
+    initial: Vec<LiveRun>,
     mut read_live: impl FnMut() -> CmdResult<Vec<LiveRun>>,
     interrupt: impl Fn(&LiveRun, std::time::Instant, bool) -> CmdResult<()> + Send + Sync + 'static,
 ) -> CmdResult<Vec<StoppedRun>> {
@@ -1277,7 +1279,13 @@ fn stop_live_with(
 
     let interrupt = Arc::new(interrupt);
     let (tx, rx) = mpsc::channel::<(i64, CmdResult<()>)>();
-    let mut attempts = BTreeMap::<i64, StopAttempt>::new();
+    let new_attempt = |(run, _, scope, session, project): &LiveRun| StopAttempt {
+        report: StoppedRun { run: *run, session_id: run_session(scope, *session), project: project.clone(), error: None },
+        next_retry: Instant::now(),
+        in_flight: false,
+        sent: false,
+    };
+    let mut attempts: BTreeMap<_, _> = initial.iter().map(|row| (row.0, new_attempt(row))).collect();
 
     let mut received: Option<(i64, CmdResult<()>)> = None;
     loop {
@@ -1293,13 +1301,7 @@ fn stop_live_with(
         let live = read_live()?;
         let now = Instant::now();
         for row in &live {
-            let (run, _, scope, session, project) = row;
-            let attempt = attempts.entry(*run).or_insert_with(|| StopAttempt {
-                report: StoppedRun { run: *run, session_id: run_session(scope, *session), project: project.clone(), error: None },
-                next_retry: now,
-                in_flight: false,
-                sent: false,
-            });
+            let attempt = attempts.entry(row.0).or_insert_with(|| new_attempt(row));
             if now >= deadline || attempt.in_flight || now < attempt.next_retry {
                 continue;
             }
@@ -1329,13 +1331,14 @@ fn stop_live_with(
     }
 }
 
-pub fn stop_live(app: &AppHandle, deadline: std::time::Instant) -> CmdResult<Vec<StoppedRun>> {
+pub(crate) fn stop_live(app: &AppHandle, deadline: std::time::Instant, initial: Vec<LiveRun>) -> CmdResult<Vec<StoppedRun>> {
     let state = app.state::<AppState>();
     let handle = app.clone();
     let stopped = stop_live_with(
         deadline,
         STOP_POLL_INTERVAL,
         STOP_RETRY_INTERVAL,
+        initial,
         || state.db_read.read_cmd(live_runs),
         move |row, deadline, first| interrupt_live(&handle, row, deadline, first),
     )?;
@@ -1692,6 +1695,7 @@ mod queue_control_tests {
             Instant::now() + Duration::from_secs(2),
             Duration::from_millis(15),
             Duration::from_millis(50),
+            Vec::new(),
             || live_runs(&conn.lock().unwrap()),
             move |live, _deadline, first| {
                 worker_flags.lock().unwrap().push(first);
@@ -1704,6 +1708,27 @@ mod queue_control_tests {
         .unwrap();
         assert_eq!(*flags.lock().unwrap(), [true, false]);
         assert_eq!(stopped, [StoppedRun { run, session_id: Some(session), project: "/proj-a".into(), error: None }]);
+    }
+
+    #[test]
+    fn halt_reports_a_paused_session_even_if_its_turn_ends_before_polling() {
+        use std::time::{Duration, Instant};
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let session = crate::db::create_session(&conn, "/proj-a", "opencode", "A", &["A"]).unwrap().id;
+        let run = prepare(&conn, "/proj-a", &session_scope(session), "opencode", Some(session), None, "hola", false).unwrap();
+        conn.execute("UPDATE task_runs SET outcome='running' WHERE id=?1", [run]).unwrap();
+
+        let initial = pause_live(&conn).unwrap();
+        finish(&conn, run, "completed").unwrap();
+        let report = stop_live_with(
+            Instant::now() + Duration::from_secs(1),
+            Duration::from_millis(15),
+            Duration::from_millis(50),
+            initial,
+            || live_runs(&conn),
+            |_, _, _| panic!("un turno terminado no se debe interrumpir"),
+        ).unwrap();
+        assert_eq!(report, [StoppedRun { run, session_id: Some(session), project: "/proj-a".into(), error: None }]);
     }
 
     #[test]
@@ -1729,6 +1754,7 @@ mod queue_control_tests {
             started + Duration::from_millis(250),
             Duration::from_millis(20),
             Duration::from_millis(120),
+            Vec::new(),
             || live_runs(&conn),
             move |live, deadline, _first| {
                 let pending = rpc.send_request(
