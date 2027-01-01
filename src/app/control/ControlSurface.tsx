@@ -198,7 +198,8 @@ function Now(p: { approvals: ControlActionItem[]; showApproval: (action: Control
               <b>{thread(id).title}</b><span>{ROLES[thread(id).agent] ?? 'Agente'}</span>
             </button>
             <span class="ctrl-wave"><ThreadWave project={thread(id).projectId} index={index()} running={threadRunning(thread(id))} /></span>
-            <Show when={!allStopped() && source()?.real && (thread(id).paused || threadRunning(thread(id)))}>
+            <Show when={!allStopped() && source()?.real && !pendingResume().some(run => String(run.sessionId) === id)
+              && (thread(id).paused || threadRunning(thread(id)))}>
               <IconButton icon={thread(id).paused ? 'play' : 'pause'}
                 label={`${thread(id).paused ? 'Reanudar' : 'Pausar'} ${thread(id).title}`}
                 disabled={!canAct() || appState.halt || sessionBusy() !== null} onClick={() => void runSessionAction(id)} />
@@ -211,7 +212,7 @@ function Now(p: { approvals: ControlActionItem[]; showApproval: (action: Control
         <Show when={revoked()}><div class="ctrl-row"><Icon name="check" class="ctrl-ok" size={16} /><span>{revoked() === 1 ? '1 permiso de QA retirado' : `${revoked()} permisos de QA retirados`}</span></div></Show>
         <Show when={pendingResume().length > 0}>
           <div class="ctrl-row ctrl-bad" role="status">Sesiones sin reanudar: {pendingResume().map(run => run.sessionId).join(', ')}</div>
-          <ActionButton icon="retry" disabled={!canAct()} onClick={() => void controlActions.resumeWithConfirmation()}>
+          <ActionButton icon="retry" disabled={!canAct() || sessionBusy() !== null} onClick={() => void controlActions.resumeWithConfirmation()}>
             {controlState.resumeConfirmOpen ? 'Pulsa otra vez para reintentar' : 'Reintentar reanudación'}
           </ActionButton>
         </Show>
