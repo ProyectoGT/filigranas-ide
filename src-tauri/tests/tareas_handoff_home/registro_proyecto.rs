@@ -143,6 +143,31 @@ fn a_scheduled_issue_is_dropped_when_it_no_longer_applies() {
 }
 
 #[test]
+fn issue_review_rejects_ideas_and_personal_notes() {
+    let conn = open();
+    for kind in ["idea", "note"] {
+        let item = nota(&conn, P, "Privada", kind);
+        let d = destino(&conn, P, &id(&item)).unwrap();
+        let error = borrador(&conn, P, SLUG, d).expect_err("la revisión debe rechazar este tipo");
+        assert!(error.contains("pueden publicarse"));
+        assert!(fila(&conn, d).unwrap().is_none());
+    }
+}
+
+#[test]
+fn issue_creation_rejects_an_entry_turned_into_an_idea_after_review() {
+    let conn = open();
+    let bug = nota(&conn, P, "Falla", "bug");
+    let d = destino(&conn, P, &id(&bug)).unwrap();
+    let (input, _) = borrador(&conn, P, SLUG, d).unwrap();
+    inbox::save(&conn, InboxInput { id: Some(bug.id), title: bug.title, kind: Some("idea".into()), ..Default::default() }, Some(P.into())).unwrap();
+
+    let error = reclamar(&conn, P, d, SLUG, &input).unwrap_err();
+    assert!(error.contains("pueden publicarse"));
+    assert!(fila(&conn, d).unwrap().is_none());
+}
+
+#[test]
 fn an_entry_is_claimed_once_and_an_uncertain_result_repeats_the_same_text() {
     let conn = open();
     let bug = nota(&conn, P, "Falla", "bug");
