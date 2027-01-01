@@ -82,29 +82,30 @@ function crear(a: App) {
     catch { if (vigente(project)) setAjustes(SIN_AJUSTES); }
   }
 
-  /** Ejecuta sobre el proyecto actual, relee la lista y convierte un fallo en aviso. */
-  async function hacer<T>(que: string, f: (project: string) => Promise<T>): Promise<T | null> {
-    try { const r = await f(a.projectId()); await cargar(); return r; }
-    catch (e) { await cargar(); a.toast({ tone: 'bad', title: que, detail: texto(e) }); return null; }
+  /** Ejecuta sobre el proyecto indicado y relee su lista si sigue a la vista. */
+  async function hacer<T>(que: string, f: (project: string) => Promise<T>, project = a.projectId()): Promise<T | null> {
+    try { const r = await f(project); if (vigente(project)) await cargar(); return r; }
+    catch (e) { if (vigente(project)) await cargar(); a.toast({ tone: 'bad', title: que, detail: texto(e) }); return null; }
   }
 
-  async function guardar(input: RegistroInput): Promise<string | null> {
+  async function guardar(input: RegistroInput, project = a.projectId()): Promise<string | null> {
     if (!a.real) {
+      if (!vigente(project)) return null;
       const id = input.id ?? 'nota:' + Date.now();
       const nueva: RegistroEntrada = { itemId: null, taskId: null, phase: null, issue: null, ...entradas().find(e => e.id === id), ...input, id, updatedAt: Date.now() };
       setEntradas(l => [nueva, ...l.filter(e => e.id !== id)]);
       return id;
     }
-    const id = await hacer('No se ha guardado', project => nucleo.save(project, input));
-    if (id && entradas().find(e => e.id === id)?.issue?.estado === 'programada' && cuenta()?.id !== id) contar(id);
+    const id = await hacer('No se ha guardado', project => nucleo.save(project, input), project);
+    if (id && vigente(project) && entradas().find(e => e.id === id)?.issue?.estado === 'programada' && cuenta()?.id !== id) contar(id);
     return id;
   }
   const anotar = (tipo: Tipo, title: string) => guardar({ id: null, tipo, title, body: '', criteria: '', priority: 'normal', status: 'open' });
-  const cambiar = (e: RegistroEntrada, x: Partial<RegistroInput>) =>
-    guardar({ id: e.id, tipo: e.tipo, title: e.title, body: e.body, criteria: e.criteria, priority: e.priority, status: e.status, ...x });
+  const cambiar = (e: RegistroEntrada, x: Partial<RegistroInput>, project = a.projectId()) =>
+    guardar({ id: e.id, tipo: e.tipo, title: e.title, body: e.body, criteria: e.criteria, priority: e.priority, status: e.status, ...x }, project);
   const borrar = async (e: RegistroEntrada) => {
-    if (!a.real) { setEntradas(l => l.filter(x => x.id !== e.id)); return; }
-    await hacer('No se ha borrado', () => nucleo.remove(e.itemId!));
+    if (!a.real) { setEntradas(l => l.filter(x => x.id !== e.id)); return true; }
+    return hacer('No se ha borrado', async () => { await nucleo.remove(e.itemId!); return true; });
   };
 
   const revisar = (id: string): Promise<RegistroRevision | null> => hacer('No se puede preparar la issue', project => nucleo.reviewIssue(project, id));
@@ -126,7 +127,11 @@ function crear(a: App) {
     if (ok) a.toast({ tone: 'info', title: 'No se ha creado la issue' });
   }
   const descartar = (id: string) => hacer('No se ha podido descartar', project => nucleo.cancelIssue(project, id));
-  const enlazar = async (id: string, number: number) => { if (await hacer('No se ha enlazado', async project => { await nucleo.linkIssue(project, id, number); return true; })) a.toast({ tone: 'ok', title: `Enlazada con #${number}` }); };
+  const enlazar = async (id: string, number: number, project = a.projectId()) => { if (await hacer('No se ha enlazado', async project => { await nucleo.linkIssue(project, id, number); return true; }, project)) a.toast({ tone: 'ok', title: `Enlazada con #${number}` }); };
+  async function restaurar(e: RegistroEntrada, project: string) {
+    const id = await cambiar(e, { id: null }, project);
+    if (id && e.issue?.estado === 'enlazada' && e.issue.number) await enlazar(id, e.issue.number, project);
+  }
   const desenlazar = (id: string) => hacer('No se ha quitado el enlace', project => nucleo.unlinkIssue(project, id));
   const cerrarIssue = (id: string) => hacer('No se ha cerrado la issue', project => nucleo.closeIssue(project, id));
   const traer = async (number: number) => { if (await hacer('No se ha traído la issue', project => nucleo.importIssue(project, number))) a.toast({ tone: 'ok', title: `#${number} está en tu lista` }); };
@@ -178,7 +183,7 @@ function crear(a: App) {
 
   const abierta = () => !detras() && (verAjustes() || entradas().some(e => e.id === elegida()));
 
-  return { pedida, setPedida, detras, setDetras, abierta, entradas, ajustes, fallo, cuenta, elegida, elegir, anotando, setAnotando, verAjustes, setVerAjustes, cargar, cargarAjustes, anotar, cambiar, borrar, revisar, publicar, deshacer, descartar, enlazar, desenlazar, cerrarIssue, traer, refrescarIssues, ajustar, abrirAjustes, empezar };
+  return { pedida, setPedida, detras, setDetras, abierta, entradas, ajustes, fallo, cuenta, elegida, elegir, anotando, setAnotando, verAjustes, setVerAjustes, cargar, cargarAjustes, anotar, cambiar, borrar, restaurar, revisar, publicar, deshacer, descartar, enlazar, desenlazar, cerrarIssue, traer, refrescarIssues, ajustar, abrirAjustes, empezar };
 }
 export type Registro = ReturnType<typeof crear>;
 

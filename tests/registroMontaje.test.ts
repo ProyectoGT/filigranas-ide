@@ -26,6 +26,7 @@ const tecla = (e: Element | Window, key: string, o = {}) => e.dispatchEvent(new 
     };
     const veces = (cmd: string) => log.filter(x => x.cmd === cmd).length;
     const [{ RealBackend }, { createApp }, { Desk }, { registroDe }] = await Promise.all([import('/src/next3/data/real.ts'), import('/src/next3/store.ts'), import('/src/next3/views/Desk.tsx'), import('/src/next3/data/registro.ts')]);
+    document.documentElement.classList.add('calm');
     const app = createApp(new RealBackend());
     const [{ appActions }, { startEventHub }] = await Promise.all([import('/src/app/store.ts'), import('/src/app/events.ts')]);
     await startEventHub();
@@ -104,15 +105,29 @@ const tecla = (e: Element | Window, key: string, o = {}) => e.dispatchEvent(new 
     tecla(q('.anr input')!, 'Escape');
     await hasta(() => !q('.anr'), 'Escape la cierra');
 
-    // Otro proyecto, sin repositorio: ni rastro de lo anterior ni de las issues.
+    // Deshacer desde otro proyecto restaura la entrada y su issue en el proyecto de origen.
+    const origen = app.projectId();
+    const numero = fila('No suena')!.querySelector('.nu')!.textContent;
+    const guardados = veces('registro_guardar');
+    derecho('No suena'); await hasta(() => document.querySelector('.menu-f'), 'menú de entrada enlazada'); menu('Borrar');
+    const deshacer = () => [...document.querySelectorAll<HTMLButtonElement>('button')].find(b => b.textContent!.trim() === 'Deshacer');
+    await hasta(() => !fila('No suena') && deshacer(), 'borrada con opción de deshacer');
     const kaza = app.w.projects.find(p => p.name === 'kaza')!;
     app.setProject(kaza.id);
     await hasta(() => app.projectId() === kaza.id, 'cambio de proyecto');
     if (app.tool() !== 'flow') app.openTool('flow');
     await hasta(() => q('.reg .anot') && !fila('No suena'), 'lista del otro proyecto');
+    deshacer()!.click();
+    await hasta(() => veces('registro_guardar') === guardados + 1 && veces('registro_issue_enlazar') === 1, 'restauración y enlace');
+    assert(log.filter(x => x.cmd === 'registro_guardar').at(-1)?.args.project === origen, 'se guarda en el proyecto de origen');
+    assert(log.find(x => x.cmd === 'registro_issue_enlazar')?.args.project === origen, 'se enlaza en el proyecto de origen');
+    assert(app.projectId() === kaza.id && !fila('No suena'), 'el proyecto actual se conserva sin la entrada restaurada');
     await anotar('tarea', 'Solo aquí');
     await espera(100);
     assert(!q('.reg .nu2') && !q('.reg .nu'), 'sin repositorio no aparecen las issues');
+    app.setProject(origen);
+    if (app.tool() !== 'flow') app.openTool('flow');
+    await hasta(() => fila('No suena')?.querySelector('.nu')?.textContent === numero, 'entrada y número de issue recuperados en el origen');
     await informe('PASS');
   } catch (e) { await informe('FAIL: ' + (e instanceof Error ? e.stack || e.message : String(e))); }
 })();
