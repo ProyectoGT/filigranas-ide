@@ -3,7 +3,7 @@
 import { createEffect, createRoot, createSignal, on } from 'solid-js';
 import { flowRuntime, tasks as ipcTasks, sessions as ipcSessions, gitOps as ipcGitOps } from '../../ipc';
 import { safeIpc } from '../../app/ipcTyped';
-import { brain as ipcBrain, dockerContainers as ipcDocker, git as ipcGit, githubPr, pr as ipcPr, cancelReview, api as ipcApi, type BranchInventory, type LogRow, type PullSummary, type DockerView, type ContainerAction, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
+import { brain as ipcBrain, dockerContainers as ipcDocker, sandboxes as ipcSandboxes, workSessions as ipcWork, git as ipcGit, githubPr, pr as ipcPr, cancelReview, api as ipcApi, type BranchInventory, type LogRow, type PullSummary, type DockerView, type ContainerAction, type SandboxEnvironment, type BrainEntry, type BrainLink, coolify as ipcCoolify, type CoolifyLink, type CoolifyDeployment, type Task as CoreTask, type Session as CoreSession } from '../../ipc';
 import { appActions, appState } from '../../app/store';
 import { attentionProject, controlActions, pendingAttention } from '../../app/control/controlStore';
 import { startQuota } from './quota';
@@ -18,6 +18,7 @@ registerSwitchGuard(() => { const n = pendingFiles().length; return n ? `${n} ar
 import { chatPanes } from '../../chatPanels';
 import { unifiedDiff } from '../../unifiedDiff';
 import { insertInto, send as sendParts } from './composer';
+import { anotarCpu, filas as filasContenedores, type Historial, type LecturaContenedores } from './contenedores';
 import { evidenciaRegistrada } from './resultadoTarea';
 import type { World, LiveEvent, FiligranasBackend, LarryStatus, LarryDiff, RevisionPush } from './backend';
 import { toThemeId, type Agent, type Busy, type Message, type Note, type NoteKind, type Part, type Project, type Session, type Task, type ThemeId } from '../types';
@@ -53,10 +54,10 @@ const ESPERA_LECTURA_MS = 10_000;
 // Cada lectura pertenece a `project` y a la visita `extVisita`: al cambiar de proyecto (incluido A -> B -> A)
 // se descarta todo y ninguna respuesta anterior puede modificar el nuevo contexto.
 let extVisita = 0;
-const ext: { log: LogRow[]; pulls: PullSummary[]; inventory: BranchInventory | null; docker: DockerView | null; project: string; links: BrainLink[]; canvasEntries: Map<number, BrainEntry>; pendingPlaced: Set<number>; placedWarned: boolean; layout: any | null; layoutOk: boolean; layoutError: string | null; pullsMsg: string | null; branchesMsg: string | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[]; estado: Record<Externo, Lectura> } = { log: [], pulls: [], inventory: null, docker: null, project: '', links: [], canvasEntries: new Map(), pendingPlaced: new Set(), placedWarned: false, layout: null, layoutOk: false, layoutError: null, pullsMsg: null, branchesMsg: null, deploys: [], estado: { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', deploys: 'cargando' } };
+const ext: { log: LogRow[]; pulls: PullSummary[]; inventory: BranchInventory | null; docker: DockerView | null; sandboxes: SandboxEnvironment[]; cpu: Historial; project: string; links: BrainLink[]; canvasEntries: Map<number, BrainEntry>; pendingPlaced: Set<number>; placedWarned: boolean; layout: any | null; layoutOk: boolean; layoutError: string | null; pullsMsg: string | null; branchesMsg: string | null; deploys: { link: CoolifyLink; last: CoolifyDeployment | null }[]; estado: Record<Externo, Lectura> } = { log: [], pulls: [], inventory: null, docker: null, sandboxes: [], cpu: new Map(), project: '', links: [], canvasEntries: new Map(), pendingPlaced: new Set(), placedWarned: false, layout: null, layoutOk: false, layoutError: null, pullsMsg: null, branchesMsg: null, deploys: [], estado: { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', deploys: 'cargando' } };
 function resetExt(project: string) {
   extVisita++;
-  ext.project = project; ext.log = []; ext.pulls = []; ext.inventory = null; ext.docker = null; ext.links = []; ext.canvasEntries = new Map(); ext.pendingPlaced = new Set(); ext.placedWarned = false; ext.layout = null; ext.layoutOk = false; ext.layoutError = null; ext.pullsMsg = null; ext.branchesMsg = null; ext.deploys = [];
+  ext.project = project; ext.log = []; ext.pulls = []; ext.inventory = null; ext.docker = null; ext.sandboxes = []; ext.cpu = new Map(); ext.links = []; ext.canvasEntries = new Map(); ext.pendingPlaced = new Set(); ext.placedWarned = false; ext.layout = null; ext.layoutOk = false; ext.layoutError = null; ext.pullsMsg = null; ext.branchesMsg = null; ext.deploys = [];
   ext.estado = { log: 'cargando', pulls: 'cargando', branches: 'cargando', docker: 'cargando', deploys: 'cargando' };
   layoutFailed.delete(project);
 }
@@ -167,8 +168,7 @@ function buildWorld(): World {
     checks: [[p.checksPassed, 'correctas', 'ok'], [p.checksFailed, 'con fallo', 'bad'], [p.checksPending, 'pendientes', 'idle']].filter(([n]) => n).map(([n, l, st]) => [`${n} ${l}`, st]) }));
   // Lista de Docker del contrato real (DockerView): compose + vinculados, sólo si el snapshot es de este proyecto.
   const dv = ext.project === ap ? ext.docker : null;
-  const containers = dv ? [...(dv.compose ?? []), ...(dv.linked ?? [])].map(c => ({ id: c.id, projectId: ap, name: c.name, image: c.image, state: /running|up/i.test(c.state) ? 'running' : 'stopped',
-    cpu: [], mem: 0, memMax: 0, ports: c.ports ?? [], uptime: c.health ?? c.state })) : [];
+  const containers = dv ? filasContenedores(ap, dv, ext.sandboxes, ext.cpu) : [];
   const own = ext.project === ap;
   const coreOwn = appState.contextLoad.project === ap;
   const inferencesTruncated = Boolean(appState.contextLoad.inferencesTruncated) || appState.brainInferences.length >= BRAIN_INFERENCES_LIMIT;
@@ -325,6 +325,7 @@ export class RealBackend implements FiligranasBackend {
     this.abrirExterno(project);
     const deploys = ipcCoolify.listLinks(project).then(ls => Promise.all(ls.map(async link => ({ link, last: (await ipcCoolify.listDeployments(link.id, 1).catch(() => []))[0] ?? null }))));
     const [log, pulls, branches, docker, dep] = await Promise.allSettled([ipcGit.log(project), githubPr.listRepo(project), ipcGit.branchInventory(project), ipcDocker.list(project), deploys, this.leerLienzo(project)]);
+    const cajas = await ipcSandboxes.list(project).catch(() => null);
     // Respuesta tardía: el proyecto activo cambió o el contexto ya es de otro dueño.
     if (project !== appState.activeProject || ext.project !== project) return;
     // Una lectura fallida marca «error»; los datos previos del mismo proyecto se conservan, nunca los de otro.
@@ -338,7 +339,8 @@ export class RealBackend implements FiligranasBackend {
     // El inventario es la fuente de ramas, worktrees y agentes; un fallo no borra el del mismo proyecto.
     tomar('branches', branches, v => { ext.inventory = v; ext.branchesMsg = null; });
     if (branches.status === 'rejected') ext.branchesMsg = String(branches.reason);
-    tomar('docker', docker, v => { ext.docker = v; });
+    tomar('docker', docker, v => { ext.docker = v; anotarCpu(ext.cpu, v); });
+    if (cajas) ext.sandboxes = cajas;
     this.emit({ type: 'world', world: buildWorld(), active: project });
   }
   async saveNote(title: string, body: string, kind = 'decision'): Promise<boolean> {
@@ -648,10 +650,54 @@ export class RealBackend implements FiligranasBackend {
   }
   async containerAction(id: string, action: string) {
     const project = appState.activeProject;
+    if (project && ext.project === project && ext.sandboxes.some(s => s.runtimeId === id)) {
+      if (action === 'stop') await ipcSandboxes.stop(id);
+      else if (action === 'remove') await ipcSandboxes.remove(id);
+      else throw new Error('Un sandbox parado no se vuelve a arrancar: crea otro.');
+      return this.refreshExternal(project);
+    }
     // Sólo se actúa sobre un contenedor del contexto coherente: snapshot de este proyecto y leído sin error.
     if (!project || ext.project !== project || ext.estado.docker !== 'ok' || ![...(ext.docker?.compose ?? []), ...(ext.docker?.linked ?? [])].some(c => c.id === id)) throw new Error('El estado de Docker de este proyecto no está confirmado; vuelve a intentarlo cuando cargue.');
     await ipcDocker.action(project, id, action as ContainerAction);
     await this.refreshExternal(project);
+  }
+  /** Lectura ligera: no toca el resto del mundo ni borra lo que ya se sabía del motor y las imágenes. */
+  async containersLive(): Promise<LecturaContenedores | null> {
+    const project = appState.activeProject;
+    if (!project) return null;
+    const [v, cajas] = await Promise.all([ipcDocker.list(project, true), ipcSandboxes.list(project).catch(() => null)]);
+    if (project !== appState.activeProject || ext.project !== project) return null;
+    if (v.status !== 'ok') return { project, error: { status: v.status, message: v.message ?? '' }, filas: [], sueltos: [] };
+    ext.docker = { ...v, engine: ext.docker?.engine ?? null, images: ext.docker?.images ?? [] };
+    ext.estado.docker = 'ok';
+    if (cajas) ext.sandboxes = cajas;
+    anotarCpu(ext.cpu, v);
+    return { project, error: null, filas: filasContenedores(project, v, ext.sandboxes, ext.cpu), sueltos: (v.unlinked ?? []).map(c => ({ id: c.id, name: c.name })) };
+  }
+  async containerLogs(id: string) { return ipcDocker.logs(this.proyectoActivo(), id); }
+  async containerExec(id: string, command: string) {
+    if (!ext.sandboxes.some(s => s.runtimeId === id)) return ipcDocker.exec(this.proyectoActivo(), id, command);
+    const r = await ipcSandboxes.exec(id, ['sh', '-c', command]);
+    return { code: r.exitCode, output: [r.stdout, r.stderr].filter(Boolean).join('\n') };
+  }
+  async containerLink(id: string, name: string, link: boolean) {
+    const project = this.proyectoActivo();
+    await (link ? ipcDocker.link(project, id, name) : ipcDocker.unlink(id));
+    await this.refreshExternal(project);
+  }
+  /** Un sandbox trabaja sobre una tarea abierta: sin ella no hay copia del código que darle. */
+  async createSandbox() {
+    const project = this.proyectoActivo();
+    const d = await ipcSandboxes.diagnostics();
+    if (!d.available) throw new Error('Falta Docker Sandboxes (sbx) en este equipo.');
+    const tarea = await ipcWork.current(project);
+    if (!tarea) throw new Error('Empieza antes una tarea: el sandbox trabaja sobre su copia del código.');
+    await ipcSandboxes.create({ project, workspaceId: 'ws:' + tarea.id });
+    await this.refreshExternal(project);
+  }
+  private proyectoActivo() {
+    if (!appState.activeProject) throw new Error('Abre un proyecto.');
+    return appState.activeProject;
   }
   activeProject() { return appState.activeProject ?? ''; }
   setFocus(on: boolean) { appActions.holdNotices(on); }
@@ -684,9 +730,9 @@ export class RealBackend implements FiligranasBackend {
       this.emit({ type: 'messages', sessionId: sid, messages: buildMessages(sid), streaming: !!appState.streamingBySession[sid] });
     }
   }
-  async createSession(project: string, title: string) {
+  async createSession(project: string, title: string, task?: number) {
     if (project !== appState.activeProject) await this.selectProject(project);
-    const made = await createConfigured();
+    const made = await createConfigured(task ?? null);
     if (made && title) await appActions.renameSession(made.sid, title);
     return made?.sid ?? null;
   }

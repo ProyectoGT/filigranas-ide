@@ -15,7 +15,7 @@ export type World = {
   projects: typeof demo.projects; sessions: typeof demo.sessions; agents: typeof demo.agents;
   notes: typeof demo.notes; canvas: Record<string, { groups: import('../types').CanvasGroup[]; edges: import('../types').CanvasEdge[]; cards: import('../types').CanvasCard[]; omitted?: string[] }>; tasks: typeof demo.tasks; flows: typeof demo.flows; runs: typeof demo.runs;
   commits: typeof demo.commits; changes: typeof demo.changes; prs: typeof demo.prs; releases: typeof demo.releases;
-  artifacts: typeof demo.artifacts; containers: typeof demo.containers; logs: string[]; qa: typeof demo.qaSteps;
+  artifacts: typeof demo.artifacts; containers: import('./contenedores').FilaContenedor[]; logs: string[]; qa: typeof demo.qaSteps;
   diff: string; away: typeof demo.away;
   /** Sólo con el backend real. */
   git?: { branch: string; head: string; upstream: string; ahead: number; behind: number; staged?: number; unstaged?: number; conflicts?: number };
@@ -66,7 +66,7 @@ export interface FiligranasBackend {
   selectProject?(id: string): Promise<void>;
   openSession?(id: string): Promise<void>;
   renameSession?(id: string, title: string): Promise<void>;
-  createSession?(projectId: string, title: string): Promise<string | null>;
+  createSession?(projectId: string, title: string, task?: number): Promise<string | null>;
   createThread?(parentId: string, agent: string, title: string): Promise<ThreadResult>;
   createProject?(name: string): Promise<void>;
   setTheme?(t: ThemeId): void;
@@ -105,6 +105,13 @@ export interface FiligranasBackend {
   /** Recorrido de publicación de PR (revisión → confirmación → publicación) con los contratos `pr` de ipc.ts. */
   publicacion?(onChange: (s: import('./entrega').EstadoPublicacion) => void): import('./entrega').Publicacion;
   containerAction?(id: string, action: string): Promise<void>;
+  /** Lectura ligera de estados y consumo, para refrescar mientras la pantalla está a la vista. */
+  containersLive?(): Promise<import('./contenedores').LecturaContenedores | null>;
+  containerLogs?(id: string): Promise<string>;
+  /** `code` es el código de salida del comando dentro del contenedor. */
+  containerExec?(id: string, command: string): Promise<{ code: number | null; output: string }>;
+  containerLink?(id: string, name: string, link: boolean): Promise<void>;
+  createSandbox?(): Promise<void>;
   /** Relaciones leídas junto a la disposición guardada; undefined si aún no se ha leído y no se puede escribir. */
   canvasLeido?(projectId: string): import('./pure').Relaciones | undefined;
   /** Vuelve a leer la disposición guardada si no se pudo leer. */
@@ -123,13 +130,13 @@ export class DemoBackend implements FiligranasBackend {
     let k = 0;
     setInterval(() => {
       k++;
-      this.emit({ type: 'agent', id: 'steve', progress: (0.55 + k * 0.012) % 1 });
+      this.emit({ type: 'agent', id: 'planificador', progress: (0.55 + k * 0.012) % 1 });
       this.emit({ type: 'tick' });
-      this.emit({ type: 'agent', id: 'luisito', progress: Math.min(0.34 + k * 0.01, 0.99) });
+      this.emit({ type: 'agent', id: 'documentador', progress: Math.min(0.34 + k * 0.01, 0.99) });
       if (k % 3 === 0) this.emit({ type: 'log', line: `[${new Date().toLocaleTimeString('es')}] hmr  src/ui/ajustes/Permisos.tsx actualizado` });
-      if (k === 6) this.emit({ type: 'notice', tone: 'ok', title: 'Luisito terminó un lote', detail: 'Bitacola · 120 notas inventariadas' });
-      if (k === 14) this.emit({ type: 'notice', tone: 'info', title: 'Steve propone una relación en Brain', detail: 'Worktree por sesión → cargo deny' });
-      if (k === 9) this.emit({ type: 'thread', id: 'h4a', text: 'Imagen construida. Desplegando en Dokploy…' });
+      if (k === 6) this.emit({ type: 'notice', tone: 'ok', title: 'El Documentador terminó un lote', detail: 'Bitacola · 120 notas inventariadas' });
+      if (k === 14) this.emit({ type: 'notice', tone: 'info', title: 'El Planificador propone una relación en Brain', detail: 'Worktree por sesión → cargo deny' });
+      if (k === 9) this.emit({ type: 'thread', id: 'h4a', text: 'Imagen construida. Desplegando en Coolify…' });
     }, 2500);
   }
   async world(): Promise<World> {
@@ -138,7 +145,7 @@ export class DemoBackend implements FiligranasBackend {
       artifacts: demo.artifacts, containers: demo.containers, logs: demo.logs, qa: demo.qaSteps, diff: demo.diff, away: demo.away });
   }
   async messages(id: string) { return demo.messagesFor(id); }
-  async send(sessionId: string, parts: Part[], agent = 'Pep') {
+  async send(sessionId: string, parts: Part[], agent = 'Orquestador') {
     const files = parts.filter(p => p.kind === 'file').length;
     const words = (files
       ? `Recibido, con ${files} adjunto${files > 1 ? 's' : ''} en el orden en que los pusiste. Los reviso junto al contexto de Brain y te propongo un plan antes de tocar nada.`

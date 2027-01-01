@@ -3,6 +3,7 @@ import { For, Match, Show, Switch, createEffect, createMemo, createSignal, on, o
 import type { TaskRun } from '../../ipc';
 import type { App } from '../store';
 import type { Task } from '../types';
+import { FilaEvidencia } from './FlowFicha';
 import { evidenciaCoordinacion, evidenciaIntentos, resultadoDe } from '../data/resultadoTarea';
 
 type Lectura = { fase: 'cargando' } | { fase: 'error'; mensaje: string } | { fase: 'listo'; datos: TaskRun[] };
@@ -47,7 +48,7 @@ export function EvidenciaTarea(p: { r: Resultado; tarea: Task }): JSX.Element {
   const coordinacion = createMemo(() => evidenciaCoordinacion(listo(p.r) ?? []));
   return (
     <div data-task-evidence>
-      <For each={[...p.tarea.evidence, ...evidenciaIntentos(listo(p.r) ?? [])]}>{e => <div class="ev"><b class={e.state}>{e.mark}</b><span>{e.label}</span><Show when={e.detail}><em>{e.detail}</em></Show></div>}</For>
+      <For each={[...p.tarea.evidence, ...evidenciaIntentos(listo(p.r) ?? [])]}>{e => <FilaEvidencia e={e} />}</For>
       <Show when={coordinacion().length}>
         <div data-task-coordination>
           <h4>Coordinación</h4>

@@ -1045,7 +1045,7 @@ pub fn enqueue_session_with_blocks(
         ensure_queue_blocks_col(&conn).map_err(err)?;
         let s = crate::db::session(&conn, session).map_err(err)?.ok_or("sesión cerrada")?;
         if crate::chat::is_pm(&conn, session).map_err(err)? {
-            return Err("usa el envío del coordinador para el PM".into());
+            return Err("usa el envío del Orquestador".into());
         }
         let task = match tasks::linked(&conn, session).map_err(err)? {
             Some(task) => {

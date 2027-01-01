@@ -854,7 +854,7 @@ export const appActions = {
     setAppState('streamingBySession', sid, false);
     applyThemeToDocument();
     const queued = appState.queuedBySession[sid];
-    if (dispatchQueue && !appState.halt && wasStreaming && queued && queued.length > 0) {
+    if (dispatchQueue && !appState.halt && !appState.haltBusy && wasStreaming && queued && queued.length > 0) {
       const [next, ...rest] = queued;
       setAppState('queuedBySession', sid, rest);
       const num = Number(sid);
@@ -980,8 +980,7 @@ export const appActions = {
     }
   },
 
-  async refreshSessions() {
-    const project = appState.activeProject;
+  async refreshSessions(project = appState.activeProject) {
     if (!project) return;
     const sessRes = await safeIpc(() => sessions.list(project));
     if (sessRes.ok) {
@@ -1074,16 +1073,30 @@ export const appActions = {
     }
   },
 
-  async pauseSession(sid: string) {
+  async pauseSession(sid: string, project = appState.sessions[sid]?.project ?? appState.activeProject) {
     const numId = Number(sid);
-    if (!Number.isFinite(numId)) return;
+    if (!Number.isSafeInteger(numId) || numId <= 0) return false;
     const res = await safeIpc(() => sessions.pause(numId));
     if (res.ok) {
       this.pushToast('Sesión pausada', 'info');
-      await this.refreshSessions();
+      await this.refreshSessions(project);
     } else {
       this.pushToast(res.error.message, 'error');
     }
+    return res.ok;
+  },
+
+  async resumeSession(sid: string, project = appState.sessions[sid]?.project ?? appState.activeProject) {
+    const numId = Number(sid);
+    if (!Number.isSafeInteger(numId) || numId <= 0) return false;
+    const res = await safeIpc(() => sessions.resume(numId));
+    if (res.ok) {
+      this.pushToast('Continuación enviada a la sesión', 'info');
+      await this.refreshSessions(project);
+    } else {
+      this.pushToast(res.error.message, 'error');
+    }
+    return res.ok;
   },
 
   /** Devuelve el id de la subsesión creada o el error; quien delega envía solo a ese id. */
@@ -1386,10 +1399,10 @@ export const appActions = {
     this.setTurns(sid, historyTurns(res.data ?? [], sid));
   },
 
-  async createSession(engine = 'claude') {
+  async createSession(engine = 'claude', task: number | null = null) {
     const project = appState.activeProject;
     if (!project) return null;
-    const res = await safeIpc(() => sessions.create(project, engine, null, null));
+    const res = await safeIpc(() => sessions.create(project, engine, task, null));
     if (!res.ok) {
       this.pushToast(`No se pudo crear sesión: ${res.error.message}`, 'error');
       return null;
@@ -1585,9 +1598,7 @@ export const appActions = {
   /** Detener: el núcleo para las sesiones, pausa las automatizaciones y rechaza envíos hasta reanudar. */
   async setHalt(next: boolean): Promise<{ ok: true; data: HaltReport } | { ok: false; error: string }> {
     if (appState.haltBusy) return { ok: false, error: 'Detener ya está en curso' };
-    // Al detener, la interfaz deja de enviar ya; al reanudar, espera a que el núcleo lo confirme.
-    batch(() => { setAppState('haltBusy', true); if (next) setAppState('halt', true); });
-    applyThemeToDocument();
+    setAppState('haltBusy', true);
     const res = await safeIpc(() => automation.halt(next));
     setAppState('haltBusy', false);
     if (!res.ok) {

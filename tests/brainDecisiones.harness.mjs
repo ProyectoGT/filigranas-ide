@@ -82,7 +82,8 @@ export const jev = {};
 export const larry = {};
 export const providers = {};
 export const remotePairing = {};
-export const sandboxes = {};
+export const sandboxes = { list: emptyList };
+export const workSessions = { current: async () => null };
 export const updateCheck = async () => null;
 export const automation = { status: async () => ({ globalPaused: false, halted: false }), halt: async halted => ({ halted, automationsPaused: halted, runs: [], results: [] }) };
 `],

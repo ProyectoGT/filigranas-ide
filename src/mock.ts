@@ -3,7 +3,7 @@
 // Tauri; los datos viven en memoria y se pierden al recargar.
 import { mockIPC } from '@tauri-apps/api/mocks';
 import { emit } from '@tauri-apps/api/event';
-import type { BrainGraphData, BrainGraphFilter, BrainEntry, BrainInference, Entry, GithubLoginStatus, Group, HealthRun, LocalService, Project, TaskPlan, WorkSession, Workspace } from './ipc';
+import type { AgentConnectStep, BrainGraphData, BrainGraphFilter, BrainEntry, BrainInference, BrowseFolder, Entry, GithubLoginStatus, GithubRepo, Group, HealthRun, InboxItem, LocalService, OpenedProject, Project, ProjectCandidate, ProjectRemote, RegistroEntrada, RegistroInput, RegistroIssue, TaskPlan, WorkSession, Workspace } from './ipc';
 
 const mockPlans: TaskPlan[] = [];
 
@@ -180,11 +180,77 @@ function mockBrainGraph(filter: BrainGraphFilter): BrainGraphData {
 const rel = (p: string) => p.slice(ROOT.length + 1);
 const projectNames = () => [...new Set(Object.keys(files).map((f) => f.split('/')[0]))].sort();
 
+const mockOutsideProjects: string[] = [];
+const mockRemotes: ProjectRemote[] = [
+  { path: `${ROOT}/calaix`, owner: 'ProyectoGT', name: 'calaix' },
+  { path: `${ROOT}/filigranas`, owner: 'ProyectoGT', name: 'filigranas-ide' },
+  { path: `${ROOT}/bitacola`, owner: 'BilalGates', name: 'bitacola' },
+];
+const mockGithubRepos: GithubRepo[] = [
+  { owner: 'ProyectoGT', name: 'calaix', private: false, pushedAt: new Date(Date.now() - 24 * 3600_000).toISOString() },
+  { owner: 'ProyectoGT', name: 'filigranas-ide', private: true, pushedAt: new Date(Date.now() - 2 * 3600_000).toISOString() },
+  { owner: 'ProyectoGT', name: 'marbi-bcn', private: false, pushedAt: new Date(Date.now() - 3 * 24 * 3600_000).toISOString() },
+  { owner: 'BilalGates', name: 'bitacola', private: false, pushedAt: new Date(Date.now() - 5 * 24 * 3600_000).toISOString() },
+  { owner: 'BilalGates', name: 'kaza', private: false, pushedAt: new Date(Date.now() - 7 * 24 * 3600_000).toISOString() },
+  { owner: 'BilalGates', name: 'notas', private: false, pushedAt: new Date(Date.now() - 14 * 24 * 3600_000).toISOString() },
+  { owner: 'ProyectoGT', name: 'tienda-demo', private: false, pushedAt: new Date(Date.now() - 30 * 24 * 3600_000).toISOString() },
+];
+const mockFsFolders: Record<string, BrowseFolder[]> = {
+  '/Users/demo': [
+    { name: 'Desktop', path: '/Users/demo/Desktop', repo: false },
+    { name: 'Documents', path: '/Users/demo/Documents', repo: false },
+    { name: 'dev', path: '/Users/demo/dev', repo: false },
+    { name: 'repositorios', path: ROOT, repo: false },
+  ],
+  '/Users/demo/dev': [
+    { name: 'blog', path: '/Users/demo/dev/blog', repo: true },
+    { name: 'tienda-api', path: '/Users/demo/dev/tienda-api', repo: true },
+    { name: 'pruebas', path: '/Users/demo/dev/pruebas', repo: false },
+  ],
+  '/Users/demo/Desktop': [
+    { name: 'maqueta', path: '/Users/demo/Desktop/maqueta', repo: true },
+    { name: 'capturas', path: '/Users/demo/Desktop/capturas', repo: false },
+  ],
+  '/Users/demo/Documents': [
+    { name: 'cursos', path: '/Users/demo/Documents/cursos', repo: false },
+  ],
+  [ROOT]: [
+    { name: 'bitacola', path: `${ROOT}/bitacola`, repo: true },
+    { name: 'calaix', path: `${ROOT}/calaix`, repo: true },
+    { name: 'filigranas', path: `${ROOT}/filigranas`, repo: true },
+    { name: 'marbi-bcn', path: `${ROOT}/marbi-bcn`, repo: true },
+  ],
+};
+let mockCloneCancelled = false;
+let mockCloneActive = false;
+const mockAgentJobs = new Map<string, AgentConnectStep>();
+const escenarioBienvenida = typeof location !== 'undefined' && new URLSearchParams(location.search).has('bienvenida');
+const mockAgentState: Record<string, { installed: boolean; loggedIn: boolean }> = {
+  claude: { installed: true, loggedIn: !escenarioBienvenida },
+  codex: { installed: true, loggedIn: !escenarioBienvenida },
+  opencode: { installed: !escenarioBienvenida, loggedIn: false },
+  agy: { installed: !escenarioBienvenida, loggedIn: false },
+  gh: { installed: true, loggedIn: false },
+};
+function expandMockHome(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '');
+  if (!trimmed || trimmed === '~') return '/Users/demo';
+  if (trimmed.startsWith('~/')) return '/Users/demo/' + trimmed.slice(2);
+  return trimmed;
+}
+
 function workspace(): Workspace {
-  const projects: Project[] = root
+  const base: Project[] = root
     ? projectNames().map((name, index) => ({ projectId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`, name, path: `${ROOT}/${name}`, groupId: meta[name]?.groupId ?? null, archived: meta[name]?.archived ?? false }))
     : [];
-  return { hostId: '00000000-0000-4000-8000-000000000001', root, groups: [...groups], projects };
+  const known = new Set(base.map((p) => p.path));
+  const outside: Project[] = mockOutsideProjects
+    .filter((p) => !known.has(p))
+    .map((p, i) => {
+      const name = p.split('/').filter(Boolean).pop() ?? p;
+      return { projectId: `00000000-0000-4000-9000-${String(i + 1).padStart(12, '0')}`, name, path: p, groupId: null, archived: meta[p]?.archived ?? false };
+    });
+  return { hostId: '00000000-0000-4000-8000-000000000001', root, groups: [...groups], projects: [...base, ...outside] };
 }
 
 function listDir(path: string): Entry[] {
@@ -320,7 +386,7 @@ mockIPC(
               ...mockInbox[idx],
               title,
               body: typeof input.body === 'string' ? input.body : mockInbox[idx].body,
-              kind: (input.kind as 'idea' | 'todo' | 'note' | undefined) ?? mockInbox[idx].kind,
+              kind: (input.kind as InboxItem['kind'] | undefined) ?? mockInbox[idx].kind,
               status: (input.status as 'open' | 'done' | 'archived' | undefined) ?? mockInbox[idx].status,
               project: input.project === undefined ? mockInbox[idx].project : (input.project as string | null),
               updatedAt: now,
@@ -333,7 +399,7 @@ mockIPC(
           project: (input.project as string | null | undefined) ?? null,
           title,
           body: typeof input.body === 'string' ? input.body : '',
-          kind: (input.kind as 'idea' | 'todo' | 'note' | undefined) ?? 'idea',
+          kind: (input.kind as InboxItem['kind'] | undefined) ?? 'idea',
           status: (input.status as 'open' | 'done' | 'archived' | undefined) ?? 'open',
           taskId: null as number | null,
           taskStatus: null as string | null,
@@ -343,6 +409,78 @@ mockIPC(
         mockInbox.unshift(created);
         return created;
       }
+      case 'registro_listar':
+        return mockRegistro(a.project);
+      case 'registro_ajustes':
+        return { issuesAuto: mockRegistroAuto.has(a.project), cierreJunto: !mockRegistroSuelto.has(a.project), publico: a.visibilidad ? true : null, repository: rel(a.project) === 'kaza' ? null : 'demo/bitacola' };
+      case 'registro_ajustes_guardar':
+        if (a.issuesAuto) mockRegistroAuto.add(a.project);
+        else mockRegistroAuto.delete(a.project);
+        if (a.cierreJunto) mockRegistroSuelto.delete(a.project);
+        else mockRegistroSuelto.add(a.project);
+        return null;
+      case 'registro_guardar': {
+        const i = a.input as RegistroInput, now = Math.floor(Date.now() / 1000);
+        const n = Number(String(i.id ?? '').replace('nota:', ''));
+        if (i.id?.startsWith('tarea:')) { mockRegistroEdit.set(i.id, { title: i.title, body: i.body, criteria: i.criteria, priority: i.priority }); void emit('tasks-changed'); return i.id; }
+        const kind = i.tipo === 'tarea' ? 'todo' as const : i.tipo === 'nota' ? 'note' as const : i.tipo;
+        const fila = mockInbox.find((x) => x.id === n);
+        const id = fila?.id ?? mockInboxNextId++;
+        if (fila) Object.assign(fila, { title: i.title, body: i.body, kind, status: i.status, updatedAt: now });
+        else mockInbox.unshift({ id, project: a.project, title: i.title, body: i.body, kind, status: i.status, taskId: null, taskStatus: null, createdAt: now, updatedAt: now });
+        const ref = `nota:${id}`;
+        mockRegistroEdit.set(ref, { criteria: i.criteria, priority: i.priority });
+        if (!fila && mockRegistroAuto.has(a.project) && ['todo', 'bug', 'doc'].includes(kind)) {
+          mockRegistroIssues.set(ref, { estado: 'programada', repository: null, number: null, url: null, issueState: null, error: null });
+          setTimeout(() => {
+            if (mockRegistroIssues.get(ref)?.estado !== 'programada') return;
+            mockRegistroIssues.set(ref, { estado: 'enlazada', repository: 'demo/bitacola', number: 40 + id, url: `https://github.com/demo/bitacola/issues/${40 + id}`, issueState: 'OPEN', error: null });
+            void emit('tasks-changed');
+          }, 10_000);
+        }
+        void emit('tasks-changed');
+        return ref;
+      }
+      case 'registro_empezar':
+        return Number(String(a.id).split(':')[1]);
+      case 'registro_issue_cerrar': {
+        const issue = mockRegistroIssues.get(a.id);
+        if (issue) mockRegistroIssues.set(a.id, { ...issue, issueState: 'CLOSED', error: null });
+        return null;
+      }
+      case 'registro_issue_revisar': {
+        const e = mockRegistro(a.project).find((x) => x.id === a.id) ?? fail('la entrada no pertenece a este proyecto');
+        const labels = e.tipo === 'bug' ? ['bug'] : e.tipo === 'doc' ? ['documentation'] : [];
+        return {
+          review: { id: 'mock-registro-review', message: 'Revisión simulada de issue', code: '0123456789ab' },
+          repository: 'demo/bitacola', publico: true, contenido: { title: e.title, body: e.body, labels },
+        };
+      }
+      case 'registro_issue_crear':
+      case 'registro_issue_enlazar': {
+        if (mockRegistroIssues.get(a.id)?.estado === 'enlazada') fail('esta entrada ya tiene una issue');
+        const number = Number(a.number ?? 9 + mockRegistroIssues.size);
+        mockRegistroIssues.set(a.id, {
+          estado: 'enlazada', repository: 'demo/bitacola', number, url: `https://github.com/demo/bitacola/issues/${number}`, issueState: 'OPEN', error: null,
+        });
+        return cmd === 'registro_issue_crear' ? mockRegistro(a.project) : null;
+      }
+      case 'registro_issue_cancelar':
+      case 'registro_issue_desenlazar':
+        mockRegistroIssues.set(a.id, { estado: 'descartada', repository: null, number: null, url: null, issueState: null, error: null });
+        return null;
+      case 'registro_issue_traer': {
+        const url = `https://github.com/demo/bitacola/issues/${a.number}`;
+        const ya = [...mockRegistroIssues].find(([, issue]) => issue.number === a.number);
+        if (ya) return ya[0];
+        const now = Math.floor(Date.now() / 1000);
+        const id = mockInboxNextId++;
+        mockInbox.unshift({ id, project: a.project, title: 'Cola de reintentos', body: '', kind: 'todo', status: 'open', taskId: null, taskStatus: null, createdAt: now, updatedAt: now });
+        mockRegistroIssues.set(`nota:${id}`, { estado: 'enlazada', repository: 'demo/bitacola', number: a.number, url, issueState: 'OPEN', error: null });
+        return `nota:${id}`;
+      }
+      case 'registro_issues_refrescar':
+        return 0;
       case 'inbox_promote_to_task': {
         const id = Number((args as Record<string, unknown> | undefined)?.id);
         const target = mockInbox.find((x) => x.id === id);
@@ -443,6 +581,9 @@ mockIPC(
         throw new Error('sandbox_backend_unavailable: simulation');
       case 'qa_session_open':
       case 'qa_session_control':
+      case 'qa_grant_revoke':
+      case 'qa_mutation_grant':
+      case 'qa_public_origin_grant':
       case 'qa_authorize_action':
         throw new Error('qa_policy_not_persisted_in_simulation');
       case 'context_compactions_list': {
@@ -652,6 +793,8 @@ mockIPC(
       case 'browser_qa_finish':
       case 'browser_qa_stop':
       case 'browser_qa_capabilities':
+      case 'qa_reference_compare':
+      case 'qa_reference_set':
       case 'sandbox_exec':
       case 'sandbox_bind':
       case 'sandbox_reconcile':
@@ -701,14 +844,119 @@ mockIPC(
       case 'default_root':
         return ROOT;
       case 'set_root':
-        root = ROOT;
+        root = String(a.path || ROOT);
         return workspace();
+      case 'workspace_adopt': {
+        root = String(a.root || ROOT);
+        const selected = new Set<string>(Array.isArray(a.selected) ? a.selected.map(String) : []);
+        for (const name of projectNames()) {
+          const p = `${ROOT}/${name}`;
+          meta[name] ??= { groupId: null, archived: false };
+          meta[name].archived = !selected.has(p);
+        }
+        return workspace();
+      }
       case 'create_project': {
         const name = String(a.name).trim();
-        if (!name || name.includes('/')) fail(`«${name}» no vale como nombre de carpeta`);
+        if (!name || name.startsWith('.') || name.includes('/')) fail(`«${name}» no vale como nombre de carpeta`);
+        if (!root) root = ROOT;
         if (projectNames().includes(name)) fail(`ya existe ${ROOT}/${name}`);
         files[`${name}/README.md`] = `# ${name}\n`;
-        return workspace();
+        return { ...workspace(), path: `${ROOT}/${name}` } satisfies OpenedProject;
+      }
+      case 'github_repos':
+        if (mockGithub?.state !== 'complete') fail('GitHub no ha respondido. Comprueba la conexión y vuelve a intentarlo');
+        return [...mockGithubRepos];
+      case 'project_remotes':
+        return [...mockRemotes];
+      case 'browse_folders': {
+        const dir = expandMockHome(String(a.path ?? '~'));
+        if (!dir.startsWith('/')) fail('la ruta tiene que empezar por ~/ o por /');
+        const list = mockFsFolders[dir];
+        if (!list) fail('esa carpeta no existe');
+        return [...list].sort((x, y) => Number(y.repo) - Number(x.repo) || x.name.localeCompare(y.name));
+      }
+      case 'projects_in': {
+        const dir = expandMockHome(String(a.path ?? ROOT));
+        if (dir !== ROOT && !mockFsFolders[dir]) return [] as ProjectCandidate[];
+        const now = Math.floor(Date.now() / 1000);
+        if (dir === ROOT) {
+          return [
+            { name: 'calaix', path: `${ROOT}/calaix`, branch: 'main', usedAt: now - 3600 },
+            { name: 'bitacola', path: `${ROOT}/bitacola`, branch: 'main', usedAt: now - 7200 },
+            { name: 'filigranas', path: `${ROOT}/filigranas`, branch: 'feat/inicio', usedAt: now - 1200 },
+            { name: 'marbi-bcn', path: `${ROOT}/marbi-bcn`, branch: 'main', usedAt: now - 86400 },
+          ] satisfies ProjectCandidate[];
+        }
+        return (mockFsFolders[dir] ?? [])
+          .filter((f) => f.repo)
+          .map((f, idx) => ({ name: f.name, path: f.path, branch: 'main', usedAt: now - (idx + 1) * 3600 }));
+      }
+      case 'project_open_folder': {
+        const full = expandMockHome(String(a.path ?? ''));
+        const allFolders = Object.values(mockFsFolders).flat();
+        const found = allFolders.find((f) => f.path === full);
+        if (found && !found.repo) fail('esa carpeta no es un repositorio de Git');
+        if (!full.startsWith('/')) fail('esa carpeta ya no existe');
+        const underRoot = full.startsWith(`${ROOT}/`);
+        if (underRoot) {
+          if (!root) root = ROOT;
+          const name = full.slice(ROOT.length + 1).split('/')[0];
+          if (name && !projectNames().includes(name)) files[`${name}/README.md`] = `# ${name}\n`;
+        } else if (!mockOutsideProjects.includes(full)) {
+          mockOutsideProjects.push(full);
+        }
+        return { ...workspace(), path: full } satisfies OpenedProject;
+      }
+      case 'agent_connect': {
+        const id = String(a.id ?? '');
+        if (!(id in mockAgentState)) fail(`agente desconocido: ${id}`);
+        const cur = mockAgentState[id];
+        const step: AgentConnectStep = { id, phase: cur.installed ? 'checking' : 'installing', message: null };
+        mockAgentJobs.set(id, step);
+        const startPhase = cur.installed ? (id === 'gh' ? 'done' : id === 'opencode' ? 'terminal' : 'browser') : 'installing';
+        setTimeout(() => {
+          const j = mockAgentJobs.get(id);
+          if (!j || j.phase === 'cancelled') return;
+          if (startPhase === 'installing') {
+            mockAgentJobs.set(id, { id, phase: 'installing', message: null });
+            setTimeout(() => {
+              const j2 = mockAgentJobs.get(id);
+              if (!j2 || j2.phase === 'cancelled') return;
+              cur.installed = true;
+              if (id === 'gh') {
+                mockAgentJobs.set(id, { id, phase: 'done', message: null });
+                return;
+              }
+              mockAgentJobs.set(id, { id, phase: id === 'opencode' ? 'terminal' : 'browser', message: null });
+              setTimeout(() => {
+                const j3 = mockAgentJobs.get(id);
+                if (!j3 || j3.phase === 'cancelled') return;
+                cur.loggedIn = true;
+                mockAgentJobs.set(id, { id, phase: 'done', message: null });
+              }, 1200);
+            }, 1200);
+          } else if (startPhase === 'done') {
+            mockAgentJobs.set(id, { id, phase: 'done', message: null });
+          } else {
+            mockAgentJobs.set(id, { id, phase: startPhase, message: null });
+            setTimeout(() => {
+              const j2 = mockAgentJobs.get(id);
+              if (!j2 || j2.phase === 'cancelled') return;
+              cur.loggedIn = true;
+              mockAgentJobs.set(id, { id, phase: 'done', message: null });
+            }, 1200);
+          }
+        }, 120);
+        return step;
+      }
+      case 'agent_connect_status':
+        return [...mockAgentJobs.values()];
+      case 'agent_connect_cancel': {
+        const id = String(a.id ?? '');
+        if (!(id in mockAgentState)) fail(`agente desconocido: ${id}`);
+        if (mockAgentJobs.has(id)) mockAgentJobs.set(id, { id, phase: 'cancelled', message: null });
+        return null;
       }
       case 'create_group':
         if (groups.some((g) => g.name === a.name.trim())) fail(`ya existe el grupo «${a.name}»`);
@@ -948,7 +1196,7 @@ mockIPC(
           mockManagers.delete(a.project);
           return null;
         }
-        const manager = { id: nextSession++, project: a.project, engine: 'claude', name: 'Project manager',
+        const manager = { id: nextSession++, project: a.project, engine: 'claude', name: 'Orquestador',
           providerSession: crypto.randomUUID(), worktree: null, effort: null };
         mockManagers.set(a.project, manager);
         return manager;
@@ -1163,12 +1411,53 @@ mockIPC(
         return null;
       case 'session_history_delete':
         return null;
-      case 'project_clone':
-        return fail('Clonar necesita la app de escritorio de Filigranas');
+      case 'project_clone': {
+        const address = String(a.address ?? '').trim();
+        if (!address || address.startsWith('-') || /\s/.test(address)) fail(`«${address}» no es una dirección de repositorio`);
+        if (mockCloneActive) fail('ya se está clonando otro repositorio');
+        const last = address.replace(/\/+$/, '').split(/[/:]/).pop() ?? '';
+        const name = last.replace(/\.git$/, '');
+        if (!name) fail(`«${address}» no es una dirección de repositorio`);
+        mockCloneActive = true;
+        mockCloneCancelled = false;
+        return (async () => {
+          try {
+            const steps: Array<{ phase: 'connecting' | 'receiving' | 'preparing'; percent: number }> = [
+              { phase: 'connecting', percent: 4 },
+              { phase: 'receiving', percent: 28 },
+              { phase: 'receiving', percent: 62 },
+              { phase: 'receiving', percent: 86 },
+              { phase: 'preparing', percent: 96 },
+            ];
+            for (const step of steps) {
+              if (mockCloneCancelled) throw 'cancelado';
+              void emit('project-clone', step);
+              await new Promise((r) => setTimeout(r, 120));
+            }
+            if (mockCloneCancelled) throw 'cancelado';
+            if (/calaxi$/i.test(name)) throw 'No existe, o esta cuenta no tiene acceso';
+            if (!root) root = ROOT;
+            if (!projectNames().includes(name)) files[`${name}/README.md`] = `# ${name}\n`;
+            const path = `${ROOT}/${name}`;
+            const parts = address.replace(/^https?:\/\/github\.com\/|^git@github\.com:|\.git$/g, '').split('/');
+            if (parts.length === 2 && !mockRemotes.some((r) => r.path === path)) {
+              mockRemotes.push({ path, owner: parts[0], name: parts[1] });
+            }
+            return { ...workspace(), path } satisfies OpenedProject;
+          } finally {
+            mockCloneActive = false;
+            mockCloneCancelled = false;
+          }
+        })();
+      }
+      case 'project_clone_cancel':
+        mockCloneCancelled = true;
+        return null;
       case 'editor_unsaved':
       case 'close_confirmed':
         return null;
       case 'h3_admit_encargo':
+        if (a.retry) throw new Error('readmisión requiere un encargo persistido en la app de escritorio');
         return {
           admitted: a.req?.isolationMode !== 'sandbox',
           status: a.req?.isolationMode === 'sandbox' ? 'blocked_sbx' : 'admitted',
@@ -1567,12 +1856,12 @@ mockIPC(
         return mockJevStatus();
       case 'tools_status':
         return [
-          { id: 'codex', name: 'Codex', role: 'coordinador y Larry', installed: true, loggedIn: true, detail: mockCodexVersion, login: 'codex login' },
-          { id: 'claude', name: 'Claude Code', role: 'agente ejecutor', installed: true, loggedIn: true, detail: '2.1.325 (Claude Code)', login: 'claude auth login' },
-          { id: 'opencode', name: 'OpenCode', role: 'agente ejecutor', installed: true, loggedIn: false, detail: '0 credentials', login: 'opencode auth login' },
-          { id: 'agy', name: 'Antigravity', role: 'agente ejecutor', installed: true, loggedIn: null, detail: '1.5.9', login: 'agy' },
+          { id: 'codex', name: 'Codex', role: 'coordinador y Larry', installed: mockAgentState.codex.installed, loggedIn: mockAgentState.codex.loggedIn, detail: mockCodexVersion, login: 'codex login' },
+          { id: 'claude', name: 'Claude Code', role: 'agente ejecutor', installed: mockAgentState.claude.installed, loggedIn: mockAgentState.claude.loggedIn, detail: '2.1.325 (Claude Code)', login: 'claude auth login' },
+          { id: 'opencode', name: 'OpenCode', role: 'agente ejecutor', installed: mockAgentState.opencode.installed, loggedIn: mockAgentState.opencode.loggedIn, detail: mockAgentState.opencode.loggedIn ? 'OpenCode listo' : '0 credentials', login: 'opencode auth login' },
+          { id: 'agy', name: 'Antigravity', role: 'agente ejecutor', installed: mockAgentState.agy.installed, loggedIn: mockAgentState.agy.loggedIn ? true : null, detail: '1.5.9', login: 'agy' },
           { id: 'devin', name: 'Devin', role: 'agente ejecutor', installed: false, loggedIn: null, detail: 'no está instalada o no está en el PATH', login: 'devin auth login' },
-          { id: 'gh', name: 'GitHub', role: 'publicar ramas y PR', installed: true, loggedIn: mockGithub?.state === 'complete', account: mockGithub?.state === 'complete' ? 'demo' : null, detail: 'gh version 2.101.0', login: null },
+          { id: 'gh', name: 'GitHub', role: 'publicar ramas y PR', installed: mockAgentState.gh.installed, loggedIn: mockGithub?.state === 'complete', account: mockGithub?.state === 'complete' ? 'demo' : null, detail: 'gh version 2.101.0', login: null },
         ];
       case 'tools_update': {
         const from = mockCodexVersion;
@@ -1674,6 +1963,8 @@ mockIPC(
         return null;
       case 'container_logs':
         return '2026-11-27T07:45:01.000Z database system is ready to accept connections\n2026-11-27T07:48:12.140Z checkpoint complete: wrote 12 buffers';
+      case 'container_exec':
+        return { code: 0, output: 'simulación: ' + String(a.command) };
       case 'plugin:dialog|open':
         return ROOT;
       // Compositor inteligente: respuestas deterministas para trabajar la interfaz.
@@ -2046,8 +2337,6 @@ mockIPC(
       case 'writer_lease_list':
       case 'health_file':
         return [];
-      case 'project_clone':
-        return { hostId: 'mock-host', root: '/Users/demo/repositorios', groups: [], projects: [] };
       case 'browser_status':
         return { url: '', title: '', loading: false, canBack: false, canForward: false, width: 0, height: 0, error: null };
       case 'browser_bookmark':
@@ -2206,13 +2495,31 @@ const mockInbox: {
   project: string | null;
   title: string;
   body: string;
-  kind: 'idea' | 'todo' | 'note';
+  kind: InboxItem['kind'];
   status: 'open' | 'done' | 'archived';
   taskId: number | null;
   taskStatus: string | null;
   createdAt: number;
   updatedAt: number;
 }[] = [];
+
+const mockRegistroAuto = new Set<string>();
+const mockRegistroSuelto = new Set<string>();
+const mockRegistroEdit = new Map<string, Partial<RegistroEntrada>>();
+const mockRegistroIssues = new Map<string, RegistroIssue>();
+function mockRegistro(project: string): RegistroEntrada[] {
+  const notas = mockInbox.filter((it) => it.project === project).map((it): RegistroEntrada => ({
+    id: `nota:${it.id}`, itemId: it.id, taskId: it.taskId, title: it.title, body: it.body, criteria: '', priority: 'normal',
+    tipo: it.kind === 'todo' || (it.kind === 'idea' && it.taskId != null) ? 'tarea' : it.kind === 'note' ? 'nota' : it.kind,
+    status: it.status, phase: it.taskStatus, issue: mockRegistroIssues.get(`nota:${it.id}`) ?? null, updatedAt: it.updatedAt,
+  }));
+  const tareas = rel(project) === 'kaza' ? [] : mockTasks().map((t): RegistroEntrada => ({
+    id: `tarea:${t.id}`, itemId: null, taskId: t.id, tipo: 'tarea', title: t.title, body: t.goal, criteria: t.criteria, priority: t.priority,
+    status: t.phase === 'done' ? 'done' : t.phase === 'cancelled' ? 'archived' : 'open', phase: t.phase,
+    issue: mockRegistroIssues.get(`tarea:${t.id}`) ?? null, updatedAt: Math.floor(t.updatedAt / 1000),
+  }));
+  return [...notas, ...tareas].map((e) => ({ ...e, ...mockRegistroEdit.get(e.id) })).sort((x, y) => y.updatedAt - x.updatedAt);
+}
 
 const mockStashes: { name: string; subject: string }[] = [{ name: 'stash@{0}', subject: 'On main: prueba de la cola' }];
 
@@ -2307,7 +2614,7 @@ const mockSkillCatalog = [
   { name: 'github-flow', description: 'Flujo de trabajo en GitHub.', roles: [] as string[] },
   { name: 'xcode', description: 'Guías de Apple para Swift, SwiftUI y Xcode.', roles: ['senior', 'junior', 'verifier', 'designer'] },
 ];
-const mockSkillRoles = ['pm', 'researcher', 'architect', 'designer', 'graphic', 'senior', 'junior', 'security', 'auditor', 'auditor2', 'verifier', 'data'];
+const mockSkillRoles = ['pm', 'researcher', 'architect', 'designer', 'graphic', 'senior', 'junior', 'security', 'auditor', 'auditor2', 'verifier', 'data', 'documenter'];
 // Extensiones del catálogo real en memoria: en el navegador no se descarga nada.
 type MockExt = (typeof extensionCatalog.extensions)[number];
 const mockExtState = new Map<string, { enabled: boolean; approved: string[] }>();

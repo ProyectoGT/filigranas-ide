@@ -1,0 +1,77 @@
+/* Archivos, Browser y Contenedores. Una sola hoja, sobre las piezas de hilos.css (.ib, .est, .pet, .menu-f).
+   Medidas: filas 30, botones 28, letra 14 · 13 · 12. */
+.ht { display: flex; flex-direction: column; min-width: 0; min-height: 0; height: 100%; font-size: 13px; color: var(--ink2); background: var(--bg); position: relative; }
+.ht .t3 { color: var(--ink3); } .ht .acc { color: var(--acc); display: flex; } .ht .warn { color: var(--warn); display: flex; } .ht .mono { font: 12px/1.6 'Geist Mono', ui-monospace, monospace; }
+
+/* ── Piezas ── */
+.ht-fr { display: flex; align-items: center; gap: 2px; flex: none; min-height: 40px; padding: 6px 8px 4px 10px; } .ht-fr.fin { justify-content: flex-end; }
+.ht-su { display: flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px 0 2px; white-space: nowrap; font-variant-numeric: tabular-nums; border-radius: var(--r); }
+.ht-lista, .ht-pasos { list-style: none; margin: 0; padding: 0 8px; display: block; }
+.ht-f { display: flex; align-items: center; gap: 9px; width: 100%; min-height: 30px; padding: 0 10px; border-radius: var(--r); box-sizing: border-box; position: relative; font-size: 13px; color: var(--ink2); text-align: left; }
+button.ht-f:not(:disabled):hover, .ht-f.on { background: var(--tint); } .ht-f.on { color: var(--ink); }
+.ht-f .n { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ht-f .d { flex: 0 1 auto; min-width: 0; max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; color: var(--ink3); font-variant-numeric: tabular-nums; }
+.ht-f.alta { align-items: flex-start; padding-top: 5px; padding-bottom: 5px; } .ht-f.alta .est { margin-top: 3px; } .ht-f.alta .mono { overflow-wrap: anywhere; }
+.ht .bad, .ht-f.bad .n { color: var(--bad); }
+.ht-ah { display: flex; align-items: center; flex: none; height: 40px; padding: 0 6px 0 14px; font-size: 13px; color: var(--ink); } .ht-ah .n { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ht-cmd { display: flex; align-items: center; gap: 6px; flex: none; min-height: 42px; margin: 0; padding: 0 8px; }
+.ht-cmd input, .ht-url input { flex: 1; min-width: 0; height: 28px; padding: 0; border: 0; outline: 0; background: none; font: 13px 'Geist', sans-serif; color: var(--ink); } .ht-cmd input.mono { font: 12px 'Geist Mono', ui-monospace, monospace; }
+.ht-cmd input::placeholder, .ht-url input::placeholder { color: var(--ink3); opacity: 1; } .ht-cmd:focus-within { box-shadow: inset 0 1px 0 var(--acc); }
+.ht-vacio { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; min-height: 120px; padding: 16px; text-align: center; font-size: 13px; color: var(--ink3); } .ht-vacio p { margin: 0; }
+.ht-bt { display: flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px; border: 0; border-radius: var(--r); background: var(--tint); font-size: 13px; color: var(--ink); } .ht-bt:hover { background: var(--line); }
+.ht-bt.ya, .ht-bt.ya:hover { background: var(--acc); color: var(--bg); } .ht-bt.ya:disabled { background: var(--tint); color: var(--ink2); }
+.ht-pu { width: 6px; height: 6px; border-radius: 50%; background: var(--ink2); flex: none; display: inline-block; } .ht-pu.w { background: var(--warn); margin-left: 6px; vertical-align: 2px; }
+.ht-nada { margin: 0; padding: 6px 10px; color: var(--ink3); }
+
+/* ── Archivos ── */
+.ht.files { flex-direction: row; }
+.ht-arbol { flex: none; width: clamp(150px, 34%, 230px); margin: 0; padding: 6px 4px; list-style: none; overflow: auto; scrollbar-width: none; background: var(--rail); box-sizing: border-box; }
+.ht-arbol li { display: block; margin: 0; padding: 0; } .ht-arbol li.ht-f { display: flex; padding-right: 2px; } .ht-arbol .ht-f { gap: 5px; min-height: 28px; padding-right: 8px; }
+.ht-arbol .ico { color: var(--ink3); flex: none; transition: transform .12s; } .ht-arbol .gira { transform: rotate(90deg); } .ht-hueco { width: 11px; flex: none; }
+.ht-gu { position: absolute; top: 0; bottom: 0; width: 9px; pointer-events: none; } .ht-gu::before, .ht-gu.h::after { content: ''; position: absolute; left: 0; background: var(--ink3); }
+.ht-gu.v::before { top: 0; bottom: 0; width: 1px; } .ht-gu.h:not(.v)::before { top: 0; height: 50%; width: 1px; } .ht-gu.h::after { top: 50%; width: 8px; height: 1px; }
+.ht .code-wrap { flex: 1; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+.ht-av { display: flex; align-items: center; gap: 9px; flex: none; min-height: 36px; padding: 0 6px 0 14px; } .ht-av .ib { margin-left: -7px; } .ht-av .n { flex: 1; line-height: 1.35; }
+.ht .editor-slot { flex: 1; min-height: 0; display: flex; position: relative; } .ht .editor-slot.gone { display: none; }
+.ht .editor-slot > .code, .ht .editor-slot > .monaco-host { flex: 1; min-width: 0; min-height: 0; width: 100%; height: 100%; }
+.ht .editor-slot > .code { margin: 0; padding: 4px 14px 14px; box-sizing: border-box; border: 0; resize: none; outline: 0; background: none; font: 12.5px/1.65 'Geist Mono', ui-monospace, monospace; color: var(--ink); }
+.ht .monaco-editor, .ht .monaco-editor .margin, .ht .monaco-editor-background { background: transparent !important; }
+.ht-pre { min-height: 46px; border-top: 1px solid var(--line); } .ht-pre:focus-within { box-shadow: none; border-top-color: var(--acc); }
+.ht-chp { display: flex; align-items: center; gap: 2px; flex: none; height: 26px; padding: 0 3px 0 9px; border-radius: var(--r); background: var(--tint); color: var(--ink2); } .ht-chp button { width: 20px; height: 20px; padding: 0; display: grid; place-items: center; color: var(--ink3); } .ht-chp button:hover { color: var(--ink); }
+
+/* ── Browser ── */
+.ht-url { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; height: 30px; margin: 0 4px 0 0; padding: 0 10px; border-radius: var(--r); background: var(--tint); color: var(--ink3); box-sizing: border-box; } .ht-url:focus-within { box-shadow: 0 0 0 1.5px var(--acc); }
+.ht-bx { flex: 1; min-height: 0; container: browser / size; }
+.ht-by { display: flex; flex-direction: column; height: 100%; }
+.ht-vw { flex: 0 1 220px; min-height: 150px; margin: 4px 10px 6px; border: 1px solid var(--line); border-radius: var(--R); overflow: hidden; position: relative; display: flex; background: var(--bg); }
+.ht .browser-frame { flex: none; width: 100%; height: 100%; border: 0; border-radius: 0; background: #fff; transform-origin: 0 0; }
+.qa-glove { position: absolute; z-index: 5; transition: left 140ms cubic-bezier(.22,1,.36,1), top 140ms cubic-bezier(.22,1,.36,1); filter: drop-shadow(0 1px 2px rgba(0,0,0,.25)); }
+.qa-glove:not(.anim) { transition: none; }
+.qa-glove.anim.clicking { animation: qa-press 180ms ease-out; }
+@keyframes qa-press { 50% { transform: translateY(2px) scale(.9) rotate(-4deg); } }
+.ht-dv { flex: 1 1 0; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
+@container browser (min-width: 760px) { .ht-by:not(.enmov) { flex-direction: row; } .ht-by:not(.enmov) .ht-vw { flex: 1 1 62%; max-height: none; } .ht-by:not(.enmov) .ht-dv { flex: 0 0 min(38%, 360px); } }
+/* En móvil el teléfono va a la derecha, tan alto como quepa, y los selectores ocupan lo que deja libre. */
+.ht-by.enmov { flex-direction: row-reverse; } .enmov .ht-vw { flex: none; align-self: flex-start; width: min(48cqw, calc((100cqh - 14px) / 2), 390px); aspect-ratio: 9 / 18; margin: 6px 10px 8px 4px; border-radius: 20px; } .enmov .ht-dv { flex: 1; }
+.ht-pes { display: flex; gap: 4px; flex: none; padding: 0 10px; border-bottom: 1px solid var(--line); overflow: auto hidden; scrollbar-width: none; }
+.ht-pes button { flex: none; height: 32px; padding: 0 8px; border: 0; border-radius: 0; background: none; font-size: 13px; color: var(--ink3); white-space: nowrap; } .ht-pes button:hover { color: var(--ink); } .ht-pes .on { color: var(--ink); box-shadow: inset 0 -1.5px 0 var(--ink); } .ht-pes button:focus-visible { outline: 1.5px solid var(--acc); outline-offset: -2px; }
+.ht-hoja { flex: 1; min-height: 0; overflow: auto; display: flex; flex-direction: column; } .ht-hoja > .ht-lista { padding-top: 6px; } .ht-hoja > .ht-fr.fin { margin-top: auto; }
+.ht-qa { flex: 1; min-height: 0; display: flex; flex-direction: column; } .ht-pasos { flex: 1 1 auto; min-height: 0; overflow: auto; } .ht-pasos .ht-f { flex-wrap: nowrap; }
+.ht-pasos:empty { display: none; } .ht-qa > .ht-vacio + .ht-pasos { border-top: 1px solid var(--line); padding-top: 4px; }
+.ht-cmp { display: flex; gap: 8px; flex: none; padding: 6px 18px 4px; } .ht-cmp figure { flex: 1; min-width: 0; max-width: 260px; margin: 0; } .ht-cmp img { display: block; width: auto; max-width: 100%; max-height: 92px; border: 1px solid var(--line); border-radius: var(--r); box-sizing: border-box; }
+.ht-cmp figcaption { display: flex; align-items: center; justify-content: space-between; min-height: 28px; font-size: 12px; color: var(--ink3); }
+.ht-per { flex: none; padding: 6px 10px 2px 18px; } .ht-pasos:empty + .ht-per, .ht-pasos:empty + .qa-cmd { margin-top: auto; }
+.ht-sel { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: none; height: 28px; padding: 0 8px 0 9px; border-radius: var(--r); background: var(--tint); color: var(--ink); } .ht-sel .ico { color: var(--ink3); } .ht-sel select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font: 400 13px 'Geist', sans-serif; } .ht-sel:focus-within { outline: 1.5px solid var(--acc); }
+
+/* ── Contenedores ── */
+.conts .ht-lista { flex: 0 1 auto; max-height: 45%; overflow: auto; scrollbar-width: thin; }
+.ht .spark { flex: none; width: 70px; height: 18px; } .ht .spark polyline { fill: none; stroke: var(--ink3); stroke-width: 1.2; vector-effect: non-scaling-stroke; } .ht-f .cpu { flex: none; width: 38px; text-align: right; }
+.ht-det { flex: 1; min-height: 0; display: flex; flex-direction: column; margin-top: 8px; border-top: 1px solid var(--line); }
+.ht-med { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; flex: none; padding: 0 14px 8px; font-size: 12px; color: var(--ink3); }
+.ht-mm { display: flex; align-items: center; gap: 8px; color: var(--ink2); font-variant-numeric: tabular-nums; } .ht-bar { width: 80px; height: 3px; border-radius: 2px; background: var(--line); overflow: hidden; } .ht-bar i { display: block; height: 100%; background: var(--ink2); } .ht-bar i.bad { background: var(--bad); }
+.ht-er { flex: none; margin: 0; padding: 0 14px 8px; color: var(--bad); }
+.ht-lo { flex: 1; min-height: 80px; margin: 0 10px 4px; padding: 10px 12px; border: 1px solid var(--line); border-radius: var(--R); overflow: auto; font: 12px/1.7 'Geist Mono', ui-monospace, monospace; color: var(--ink2); white-space: pre-wrap; overflow-wrap: anywhere; background: none; } .ht-lo:last-child { margin-bottom: 10px; } .ht-lo i { font-style: normal; color: var(--ink3); margin-right: 8px; } .ht-lo .cmd { color: var(--ink); } .ht-lo:focus-visible { outline: 1.5px solid var(--acc); }
+.ib.pel, .ib.pel:hover { width: 32px; background: var(--bad); color: var(--bg); }
+.conts .ht-cmd > .mono:first-child { padding-left: 14px; }
+
+@media (max-width: 719px) { .ht-cmd input, .ht-url input { font-size: 16px; } .ht-arbol { width: 128px; } .ht .code-head .t3 { display: none; } .ht .spark { width: 44px; } }

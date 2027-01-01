@@ -9,6 +9,7 @@ import { engineLabel } from '../data/sessionConfig';
 import { Estado, nombreEstado } from '../ui/Estado';
 import { CIcon, Icon } from '../ui/Icon';
 import { combo } from '../ui/WindowChrome';
+import { abrirProyecto } from '../data/projects';
 
 type Cmd = { group: string; label: string; hint?: string; icon: string; run: () => void; sesion?: Session; texto?: string; pie?: string };
 const TOOLS: [Exclude<ToolId, 'observar'>, string, string][] = [['brain', 'Brain', 'brain'], ['flow', 'Flow', 'flow'], ['studio', 'Studio', 'studio'], ['entrega', 'Larry', 'entrega'], ['browser', 'Browser', 'browser'], ['contenedores', 'Contenedores', 'contenedores'], ['terminal', 'Terminal', 'terminal'], ['archivos', 'Archivos', 'archivos'], ['ajustes', 'Ajustes', 'ajustes']];
@@ -88,6 +89,7 @@ export function Palette(p: { app: App }) {
   const all = createMemo<Cmd[]>(() => [
     ...(a.real && a.projectId() ? [{ group: 'Ir', label: 'Servicios del proyecto', icon: 'run', run: () => { setTimeout(() => document.dispatchEvent(new Event('filigranas:servicios')), 0); } }] : []),
     { group: 'Crear', label: 'Nueva sesión', hint: combo('T'), icon: 'plus', run: () => void a.newSession() },
+    { group: 'Crear', label: 'Proyecto', hint: combo('⇧P'), icon: 'plus', texto: 'Crear, clonar o abrir un proyecto', run: () => abrirProyecto(a) },
     ...a.w.sessions.filter(s => s.projectId === a.projectId() && !s.archived && s.group !== 'archivo').map(s => ({ group: 'Conversaciones', label: s.title, icon: 'chat', sesion: s, texto: ultimo(s), run: () => a.openSession(s.id, s.projectId) })),
     ...TOOLS.map(([id, l, i]) => ({ group: 'Herramientas', label: l, icon: i, texto: PARA[id], run: () => a.openTool(id) })),
     ...brainNotes().map(n => ({ group: 'Brain', label: n.title, icon: 'graph', texto: n.body, run: () => { void a.abrirNotaEnBrain(n.id); } })),

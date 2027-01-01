@@ -245,6 +245,7 @@ pub fn open(path: &Path) -> rusqlite::Result<Connection> {
     // Tablas aditivas fuera del esquema versionado (no tocan `user_version` ni las migraciones
     // H3/H4): idempotentes, se aseguran en cada apertura para que también existan en perfiles antiguos.
     crate::brain_canvas::migrate(&conn)?;
+    crate::registro_proyecto::migrate(&conn)?;
     Ok(conn)
 }
 
@@ -724,7 +725,7 @@ pub struct Session {
     pub parent_session: Option<i64>,
     /// Título breve de la subsesión (si se proporcionó al delegar).
     pub title: Option<String>,
-    /// Indica si la subsesión fue delegada por el Project Manager (Codex o Claude).
+    /// Indica si la subsesión fue delegada por el Orquestador (Codex o Claude).
     #[serde(default)]
     pub delegated_by_pm: bool,
     /// Estado observable en tiempo real (solo relleno en `session_list`).
@@ -849,7 +850,7 @@ pub fn sessions_in(conn: &Connection, projects: &[String]) -> rusqlite::Result<V
     rows.collect()
 }
 
-/// Sesiones activas del Project manager en Claude para los proyectos indicados.
+/// Sesiones activas del Orquestador en Claude para los proyectos indicados.
 pub fn pm_claude_sessions_in(conn: &Connection, projects: &[String]) -> rusqlite::Result<Vec<Session>> {
     if projects.is_empty() {
         return Ok(Vec::new());
@@ -867,7 +868,7 @@ pub fn pm_claude_sessions_in(conn: &Connection, projects: &[String]) -> rusqlite
     rows.collect()
 }
 
-/// Proyectos que ya tienen hilo guardado del Project manager en Codex.
+/// Proyectos que ya tienen hilo guardado del Orquestador en Codex.
 pub fn pm_codex_projects_in(conn: &Connection, projects: &[String]) -> rusqlite::Result<Vec<String>> {
     if projects.is_empty() {
         return Ok(Vec::new());

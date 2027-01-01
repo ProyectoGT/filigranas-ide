@@ -182,7 +182,7 @@ const until = createWaitUntil({ timeoutMs: 15000 });
           { id: 'bit', name: 'Bitacora', path: '~/proyectos/bitacora', branch: 'main', seed: 44, hue: 140, status: '', next: '', progress: 0 },
         ],
         sessions: [
-          { id: 's1', projectId: 'fil', title: 'Revisar estilos compilados', agent: 'Pep', model: 'sonnet', state: 'idle', updatedAt: Date.now() },
+          { id: 's1', projectId: 'fil', title: 'Revisar estilos compilados', agent: 'Orquestador', model: 'sonnet', state: 'idle', updatedAt: Date.now() },
         ],
       },
       sideW: () => 264,
@@ -205,8 +205,8 @@ const until = createWaitUntil({ timeoutMs: 15000 });
     };
     const root = document.getElementById('root')!;
     render(() => <><Sidebar app={app} /><MenuFlotante /></>, root);
-    await until(() => !!root.querySelector('button[aria-label="Nuevo o importar proyecto"]'), 'Sidebar montado');
-    (root.querySelector('button[aria-label="Nuevo o importar proyecto"]') as HTMLButtonElement).click();
+    await until(() => !!root.querySelector('button[aria-label^="Acciones de"]'), 'Sidebar montado');
+    (root.querySelector('button[aria-label^="Acciones de"]') as HTMLButtonElement).click();
     await until(() => !!document.querySelector('.menu-f'), 'menú abierto');
     const dd = document.querySelector('.menu-f') as HTMLElement;
     const malos = opacidad(dd);

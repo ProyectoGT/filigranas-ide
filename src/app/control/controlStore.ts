@@ -6,6 +6,7 @@ import {
   browserQa,
   cancelReview,
   h3Admission,
+  engineering,
   integrations,
   jevMando,
   qaPolicy,
@@ -15,6 +16,8 @@ import {
   type IntegrationView,
   type JevOrchestrationState,
   type QaMutationGrant,
+  type QaRuntimeCommand,
+  type QaSession,
   type RuntimeSupervisionSnapshot,
 } from '../../ipc';
 import { normalizeAppError, safeIpc, type TypedAppError } from '../ipcTyped';
@@ -23,6 +26,9 @@ import {
   APPROVAL_TTL_MS,
   attentionActions,
   buildKillSwitchReport,
+  canGrantPublicQa,
+  QA_ACTOR,
+  qaMutationBinding,
   computeApprovalFingerprint,
   deriveEncargosFallback,
   enrichActionItem,
@@ -34,6 +40,29 @@ import {
   type KillSwitchReport,
   type StopResultPayload,
 } from './controlLogic';
+
+type QaControlAction = 'take_control' | 'pause' | 'resume' | 'stop';
+type OpenQa = {
+  session: QaSession;
+  url: string;
+  step: number;
+  control: (action: QaControlAction) => Promise<void>;
+  stopConfirmed: () => void;
+};
+type LiveQaGrant = {
+  sessionId: number;
+  leaseGeneration: number | undefined;
+  origin: string;
+  actionSummary: string;
+  expiresAt: number;
+  mutation: QaMutationGrant | null;
+  paramsJson: string;
+};
+type HaltDetails = {
+  stopped: { sessionId: number; project: string }[];
+  unconfirmed: number[];
+  qaRevoked: number;
+};
 
 export interface ControlState {
   open: boolean;
@@ -60,8 +89,12 @@ export interface ControlState {
   approvalCodeInput: string;
   approvalBusy: boolean;
   approvalError: TypedAppError | null;
-  qaGrants: QaMutationGrant[];
-  qaPublicOriginState: 'unknown' | 'available' | 'pending_branch';
+  qaGrants: LiveQaGrant[];
+  openQa: OpenQa | null;
+  haltDetails: HaltDetails;
+  haltConfirmed: boolean;
+  budgetBusy: boolean;
+  resumedEncargos: number[];
   qaBusy: boolean;
   qaError: TypedAppError | null;
   lastUpdatedMs: number | null;
@@ -93,7 +126,11 @@ const initialState: ControlState = {
   approvalBusy: false,
   approvalError: null,
   qaGrants: [],
-  qaPublicOriginState: 'unknown',
+  openQa: null,
+  haltDetails: { stopped: [], unconfirmed: [], qaRevoked: 0 },
+  haltConfirmed: false,
+  budgetBusy: false,
+  resumedEncargos: [],
   qaBusy: false,
   qaError: null,
   lastUpdatedMs: null,
@@ -108,6 +145,7 @@ export const globallyPaused = () => controlState.automationStatus?.globalPaused 
 
 let refreshSeq = 0;
 let journeySeq = 0;
+let approvalSeq = 0;
 /** Época de proyecto: sube en cada cambio de proyecto, así `A → B → A` invalida también las respuestas de la primera A. */
 let projectEpoch = 0;
 let backendListsActions = false;
@@ -115,9 +153,10 @@ let backendListsActions = false;
 function noteStatus(status: GlobalAutomationStatus): void {
   const halted = status.halted === true;
   if (halted !== (controlState.automationStatus?.halted === true)) {
-    setControlState('resumeConfirmAck', null);
+    setControlState({ resumeConfirmOpen: false, resumeConfirmAck: null });
   }
   setControlState('automationStatus', status);
+  if (!halted) setControlState('haltConfirmed', false);
   appActions.noteHalted(halted);
 }
 
@@ -154,20 +193,11 @@ function switchProject(project: string | null): void {
     approvalCodeInput: '',
     approvalBusy: false,
     approvalError: null,
-    qaGrants: [],
     qaBusy: false,
+    budgetBusy: false,
+    resumedEncargos: [],
     qaError: null,
   });
-}
-
-function isCommandMissingError(err: TypedAppError): boolean {
-  const m = err.message.toLowerCase();
-  return (
-    m.includes('not found') ||
-    m.includes('unknown command') ||
-    m.includes('unhandled') ||
-    m.includes('no existe el comando')
-  );
 }
 
 function isDisconnectedError(err: TypedAppError): boolean {
@@ -294,6 +324,7 @@ const resumeScope = () => controlState.automationStatus?.halted ? 'halt' : 'auto
 export const controlActions = {
   open(tab?: ControlTabId, project?: string | null) {
     if (project !== undefined) switchProject(project);
+    if (tab) controlActions.setTab(tab);
     setControlState({
       open: true,
       ...(tab ? { activeTab: tab } : {}),
@@ -302,6 +333,7 @@ export const controlActions = {
   },
 
   close() {
+    approvalSeq += 1;
     if (controlState.approvalReview) {
       void cancelReview(controlState.approvalReview.reviewId).catch(() => {});
     }
@@ -311,6 +343,7 @@ export const controlActions = {
       resumeConfirmAck: null,
       approvalReview: null,
       approvalCodeInput: '',
+      approvalBusy: false,
       approvalError: null,
     });
   },
@@ -324,6 +357,9 @@ export const controlActions = {
   },
 
   setTab(tab: ControlTabId) {
+    if (tab === controlState.activeTab) return;
+    controlActions.cancelResumeConfirm();
+    void controlActions.cancelApprovalReview();
     setControlState('activeTab', tab);
   },
 
@@ -354,11 +390,11 @@ export const controlActions = {
     }
   },
 
-  /** Botón «Pausar/Reanudar automatizaciones»: parar es inmediato; reanudar pide confirmación. */
   togglePause(project: string | null) {
-    if (globallyPaused()) {
+    if (controlState.automationStatus?.halted) {
       controlActions.open('killswitch', project);
-      controlActions.openResumeConfirm();
+    } else if (globallyPaused()) {
+      void controlActions.setAutomationsEnabled(true);
     } else {
       void controlActions.triggerEmergencyStop(project);
     }
@@ -467,7 +503,10 @@ export const controlActions = {
   },
 
   async triggerEmergencyStop(projectOverride?: string | null, everything = false): Promise<void> {
+    if (controlState.killSwitchBusy) return;
     if (projectOverride !== undefined) switchProject(projectOverride);
+    const liveBeforeStop = liveQaGrants(Date.now(), controlState.openQa?.session);
+    const previousHalt = controlState.haltDetails;
     setControlState({
       open: true,
       activeTab: 'killswitch',
@@ -479,13 +518,31 @@ export const controlActions = {
 
     let stopError: string | null = null;
     let structuredResults: StopResultPayload[] | null = null;
+    let haltDetails = previousHalt;
 
     const halt = everything ? await appActions.setHalt(true) : null;
-    const ksRes = halt ? null : await safeIpc(() => integrations.killSwitch(true));
+    const ksRes = everything ? null : await safeIpc(() => integrations.killSwitch(true));
     if (halt) {
       if (halt.ok) {
         structuredResults = halt.data.results;
         const pending = halt.data.runs.filter((r) => r.error);
+        const stopped = new Map(previousHalt.stopped.map(run => [run.sessionId, run]));
+        for (const run of halt.data.runs) {
+          if (run.error === null && run.sessionId !== null) {
+            stopped.set(run.sessionId, { sessionId: run.sessionId, project: run.project });
+          }
+        }
+        const qaStopped = halt.data.results.some(result => result.id === 'browser_qa' && !result.error && result.report);
+        haltDetails = {
+          stopped: [...stopped.values()],
+          unconfirmed: pending.flatMap(run => run.sessionId === null ? [] : [run.sessionId]),
+          qaRevoked: previousHalt.qaRevoked + (qaStopped ? liveBeforeStop.length : 0),
+        };
+        if (qaStopped) {
+          controlState.openQa?.stopConfirmed();
+          setControlState('qaGrants', []);
+        }
+        if (!halt.data.halted || !halt.data.automationsPaused) stopError = 'El núcleo no confirmó la parada.';
         if (pending.length) stopError = `Sesiones sin confirmar la parada: ${pending.map((r) => `${r.sessionId ?? r.project} (${r.error})`).join('; ')}`;
       } else {
         stopError = halt.error;
@@ -498,12 +555,11 @@ export const controlActions = {
 
     // Siempre releer el estado persistido real del backend tras el intento de parada,
     // en el proyecto vigente (si el usuario cambió de proyecto durante la parada, no se vuelve al anterior).
+    const status = await safeIpc(() => automation.status(controlState.project));
     await controlActions.refresh();
-    // Si la relectura falla, la pausa no está confirmada: nunca se usa un estado anterior como prueba.
-    const reread = controlState.error === null && !controlState.disconnected;
-    const actualPaused = reread && controlState.automationStatus?.globalPaused === true;
-    if (!reread && !stopError) {
-      stopError = `No se pudo releer el estado tras la parada: ${controlState.error?.message ?? 'sin respuesta del núcleo'}`;
+    const actualPaused = status.ok && status.data.globalPaused && (!everything || status.data.halted === true);
+    if (!status.ok && !stopError) {
+      stopError = `No se pudo releer el estado tras la parada: ${status.error.message}`;
     }
     const uncertainActions = controlState.actions.filter((a) => a.status === 'uncertain');
 
@@ -517,6 +573,8 @@ export const controlActions = {
 
     setControlState({
       killSwitchReport: report,
+      haltDetails,
+      ...(everything ? { haltConfirmed: actualPaused && report.tone !== 'error' } : {}),
       killSwitchBusy: false,
     });
   },
@@ -543,38 +601,103 @@ export const controlActions = {
   async confirmResume(): Promise<void> {
     if (!controlState.resumeConfirmOpen || !controlActions.resumeAcknowledged() || controlState.killSwitchBusy) return;
     setControlState({ killSwitchBusy: true, error: null });
-    if (controlState.automationStatus?.halted) {
-      // Con Detener activo, `work_halt(false)` decide el estado real de las automatizaciones:
-      // respeta si siguen en pausa por una pausa previa o por efectos inciertos pendientes.
-      const halt = await appActions.setHalt(false);
-      if (!halt.ok) {
-        setControlState({ killSwitchBusy: false, error: normalizeAppError(halt.error) });
+    const halted = controlState.automationStatus?.halted === true;
+    const stopped = controlState.haltDetails.stopped;
+    if (halted) {
+      const res = await appActions.setHalt(false);
+      if (!res.ok || res.data.halted) {
+        setControlState({
+          killSwitchBusy: false, resumeConfirmOpen: false, resumeConfirmAck: null,
+          error: normalizeAppError(res.ok ? 'El núcleo mantiene la parada activa.' : res.error),
+        });
         return;
       }
       if (controlState.automationStatus) {
         noteStatus({
           ...controlState.automationStatus,
-          halted: halt.data.halted,
-          globalPaused: halt.data.automationsPaused,
+          halted: res.data.halted,
+          globalPaused: res.data.automationsPaused,
         });
       }
-    } else {
+      setControlState('haltConfirmed', false);
+    } else if (!stopped.length) {
       const res = await safeIpc(() => automation.setGlobalPaused(false));
       if (!res.ok) {
-        setControlState({
-          killSwitchBusy: false,
-          error: res.error,
-        });
+        setControlState({ killSwitchBusy: false, resumeConfirmOpen: false, resumeConfirmAck: null, error: res.error });
         return;
       }
     }
+    const pending: HaltDetails['stopped'] = [];
+    for (const run of stopped) {
+      if (!(await appActions.resumeSession(String(run.sessionId), run.project))) pending.push(run);
+    }
+    await controlActions.refresh();
     setControlState({
       resumeConfirmOpen: false,
       resumeConfirmAck: null,
       killSwitchBusy: false,
       killSwitchReport: null,
+      haltDetails: { ...initialState.haltDetails, stopped: pending },
     });
-    await controlActions.refresh();
+  },
+
+  resumeWithConfirmation() {
+    if (!controlState.resumeConfirmOpen) {
+      controlActions.openResumeConfirm();
+      return;
+    }
+    controlActions.setResumeConfirmAck(true);
+    return controlActions.confirmResume();
+  },
+
+  async setAutomationsEnabled(enabled: boolean): Promise<void> {
+    if (controlState.killSwitchBusy || controlState.automationStatus?.halted) return;
+    if (!enabled) return controlActions.triggerEmergencyStop();
+    setControlState({ killSwitchBusy: true, error: null });
+    const res = await safeIpc(() => automation.setGlobalPaused(false));
+    if (res.ok) {
+      await controlActions.refresh();
+      setControlState('killSwitchReport', null);
+    } else {
+      setControlState('error', res.error);
+    }
+    setControlState('killSwitchBusy', false);
+  },
+
+  async setJevMode(mode: JevOrchestrationState['modo']): Promise<void> {
+    const project = controlState.project;
+    if (!project || controlState.jevState?.modo === mode) return;
+    const current = projectGuard();
+    const res = await safeIpc(() => jevMando.fijarModo(project, mode));
+    if (!current()) return;
+    if (res.ok) await controlActions.refresh(project);
+    else setControlState('error', res.error);
+  },
+
+  async extendBudget(encargoId: number): Promise<void> {
+    const project = controlState.project;
+    const encargo = controlState.encargos.find(item => item.id === encargoId);
+    if (!project || controlState.budgetBusy || encargo?.admissionStatus !== 'blocked_budget') return;
+    const current = projectGuard();
+    setControlState({ budgetBusy: true, error: null });
+    const res = await safeIpc(async () => {
+      const policy = await engineering.getAutonomyPolicy(project);
+      const { revokedAt: _revokedAt, ...fields } = policy;
+      await engineering.saveAutonomyPolicy({
+        ...fields,
+        maxBudgetCents: (policy.maxBudgetCents ?? 0) + 500,
+      });
+      return h3Admission.admitEncargo({ project, encargoId });
+    });
+    if (!current()) return;
+    await controlActions.refresh(project);
+    if (!current()) return;
+    setControlState('budgetBusy', false);
+    if (!res.ok || !res.data.admitted || res.data.status !== 'admitted') {
+      setControlState('error', res.ok ? normalizeAppError(res.data.reason) : res.error);
+      return;
+    }
+    setControlState('resumedEncargos', ids => [...ids, encargoId]);
   },
 
   async setIntegrationJevEnabled(id: string, enabled: boolean): Promise<void> {
@@ -615,8 +738,9 @@ export const controlActions = {
     });
 
     const current = projectGuard();
+    const seq = ++approvalSeq;
     const res = await safeIpc(() => integrations.review(project, action.id));
-    if (!current()) {
+    if (!current() || seq !== approvalSeq) {
       // La revisión pertenece a un proyecto que ya no está en pantalla: se cancela en el núcleo y no se muestra.
       if (res.ok) void safeIpc(() => cancelReview(res.data.id));
       return;
@@ -652,10 +776,12 @@ export const controlActions = {
   },
 
   async cancelApprovalReview(): Promise<void> {
+    approvalSeq += 1;
     const rev = controlState.approvalReview;
     setControlState({
       approvalReview: null,
       approvalCodeInput: '',
+      approvalBusy: false,
       approvalError: null,
     });
     if (rev) {
@@ -666,7 +792,7 @@ export const controlActions = {
   async confirmApproval(action: ControlActionItem): Promise<void> {
     const project = controlState.project;
     const rev = controlState.approvalReview;
-    if (!project || !rev || rev.actionId !== action.id) return;
+    if (!project || !rev || rev.actionId !== action.id || controlState.approvalBusy) return;
     if (action.approvalBlocked) {
       setControlState(
         'approvalError',
@@ -783,89 +909,126 @@ export const controlActions = {
     await controlActions.refresh(project);
   },
 
-  async grantQaMutation(input: {
-    sessionId: number;
-    actorId: string;
-    actionKind: string;
-    targetUrl: string;
-    targetSelector: string;
-    actionSummary: string;
-    ttlSecs: number;
-  }): Promise<void> {
-    if (globallyPaused()) {
-      setControlState('qaError', normalizeAppError('Kill-switch activo: no se emiten grants mutantes.'));
-      return;
+  noteQa(openQa: OpenQa | null, previousId?: number) {
+    if (!openQa && controlState.openQa?.session.id !== previousId) return;
+    if (previousId !== undefined) {
+      setControlState('qaGrants', grants => grants.filter(grant =>
+        grant.sessionId !== previousId ||
+        (openQa?.session.id === previousId && openQa.session.leaseGeneration === grant.leaseGeneration)));
     }
-    setControlState({ qaBusy: true, qaError: null });
-    const current = projectGuard();
-    const res = await safeIpc(() =>
-      qaPolicy.grantMutation({
-        sessionId: input.sessionId,
-        actorId: input.actorId,
-        actionKind: input.actionKind,
-        targetUrl: input.targetUrl,
-        targetSelector: input.targetSelector,
-        paramsJson: '{}',
-        actionSummary: input.actionSummary,
-        ttlSecs: input.ttlSecs,
-      }),
-    );
-    // Un grant concedido para el proyecto anterior no aparece en la lista del vigente.
-    if (!current()) return;
-    if (!res.ok) {
-      setControlState({ qaBusy: false, qaError: res.error });
-      return;
+    if (controlState.openQa?.session.id !== openQa?.session.id) {
+      setControlState({ qaBusy: false, qaError: null });
     }
-    setControlState({
-      qaBusy: false,
-      qaGrants: [res.data, ...controlState.qaGrants],
-      qaError: null,
-    });
+    setControlState('openQa', openQa);
   },
 
-  async grantQaPublicOrigin(sessionId: number, actorId: string): Promise<void> {
-    setControlState({ qaBusy: true, qaError: null });
-    const current = projectGuard();
-    const res = await safeIpc(() => browserQa.grantPublicOrigin(sessionId, actorId));
-    if (!current()) return;
-    if (!res.ok) {
-      setControlState({
-        qaBusy: false,
-        qaPublicOriginState: isCommandMissingError(res.error) ? 'pending_branch' : controlState.qaPublicOriginState,
-        qaError: res.error,
+  async grantQaMutation(command: QaRuntimeCommand, reason: string): Promise<boolean> {
+    const qa = activeQa();
+    if (!qa || qa.session.status !== 'running' || globallyPaused() || controlState.qaBusy || !reason.trim()) return false;
+    const binding = qaMutationBinding(command, qa.url);
+    return updateQaGrant(qa.session, async () => {
+      const actionSummary = `${qaActionLabel(command.kind)} en ${binding.targetSelector}`;
+      const mutation = await qaPolicy.grantMutation({
+        ...binding,
+        project: qa.session.project,
+        sessionId: qa.session.id,
+        actionSummary: `${actionSummary} · ${reason.trim()}`,
       });
-      return;
-    }
-    setControlState({
-      qaBusy: false,
-      qaPublicOriginState: 'available',
-      qaError: null,
+      return { ...mutation, actionSummary, mutation, paramsJson: binding.paramsJson };
     });
   },
 
-  async controlQaSession(
-    sessionId: number,
-    action: 'take_control' | 'pause' | 'resume' | 'stop',
-  ): Promise<void> {
+  async grantQaPublicOrigin(): Promise<boolean> {
+    const qa = activeQa();
+    if (!qa || !canGrantPublicQa(qa.session) || controlState.qaBusy || globallyPaused()) return false;
+    const { session } = qa;
+    return updateQaGrant(session, async () => ({
+      sessionId: session.id,
+      origin: session.allowlist[0],
+      leaseGeneration: session.leaseGeneration,
+      actionSummary: `Ver ${new URL(session.allowlist[0]).hostname}`,
+      expiresAt: await browserQa.grantPublicOrigin(session.id, QA_ACTOR, session.project),
+      mutation: null,
+      paramsJson: '',
+    }));
+  },
+
+  forgetQaGrant(grant: LiveQaGrant) {
+    const token = grant.mutation?.token;
+    setControlState('qaGrants', grants => grants.filter(item => token
+      ? item.mutation?.token !== token
+      : item.mutation || item.sessionId !== grant.sessionId || item.leaseGeneration !== grant.leaseGeneration ||
+        item.expiresAt !== grant.expiresAt));
+  },
+
+  async revokeQaGrant(grant: LiveQaGrant): Promise<void> {
+    const qa = activeQa();
+    if (!qa || qa.session.id !== grant.sessionId || controlState.qaBusy) return;
     setControlState({ qaBusy: true, qaError: null });
     const current = projectGuard();
-    const res = await safeIpc(() => qaPolicy.control(sessionId, action));
-    if (!current()) return;
-    if (!res.ok) {
-      setControlState({ qaBusy: false, qaError: res.error });
-      return;
+    const res = await safeIpc(() => qaPolicy.revokeGrant(
+      qa.session.project, grant.sessionId, QA_ACTOR, grant.mutation?.token ?? null,
+    ));
+    if (res.ok) controlActions.forgetQaGrant(grant);
+    if (current() && activeQa()?.session.id === qa.session.id) {
+      setControlState({ qaBusy: false, qaError: res.ok ? null : res.error });
     }
-    // `take_control` / `pause` / `stop` incrementan leaseGeneration e invalidan grants activos.
-    const invalidated = action !== 'resume';
-    setControlState({
-      qaBusy: false,
-      qaGrants: invalidated
-        ? controlState.qaGrants.filter((g) => g.sessionId !== sessionId)
-        : controlState.qaGrants,
-      qaError: null,
-    });
   },
+
+  async controlQaSession(action: QaControlAction): Promise<void> {
+    const qa = activeQa();
+    if (!qa || controlState.qaBusy) return;
+    setControlState({ qaBusy: true, qaError: null });
+    const current = projectGuard();
+    const res = await safeIpc(() => qa.control(action));
+    if (current() && activeQa()?.session.id === qa.session.id) {
+      setControlState({ qaBusy: false, qaError: res.ok ? null : res.error });
+    }
+  },
+
 };
+
+export function activeQa() {
+  const qa = controlState.openQa;
+  return qa?.session.project === controlState.project && qa.session.status !== 'stopped' ? qa : null;
+}
+
+export function liveQaGrants(now: number, session = activeQa()?.session): LiveQaGrant[] {
+  return controlState.qaGrants.filter(grant => grant.sessionId === session?.id &&
+    grant.leaseGeneration === session.leaseGeneration && grant.expiresAt * 1000 > now);
+}
+
+export function matchingQaGrant(session: QaSession, command: QaRuntimeCommand, url: string) {
+  if (session.status !== 'running') return undefined;
+  const binding = qaMutationBinding(command, url);
+  return liveQaGrants(Date.now(), session).find(grant => grant.mutation?.actorId === binding.actorId &&
+    grant.paramsJson === binding.paramsJson && grant.origin === binding.targetUrl);
+}
+
+function qaActionLabel(kind: string) {
+  return ({ click: 'Clic', fill: 'Escribir', select: 'Elegir', drag: 'Arrastrar' } as Record<string, string>)[kind] ?? kind;
+}
+
+async function updateQaGrant(session: QaSession, issue: () => Promise<LiveQaGrant>) {
+  setControlState({ qaBusy: true, qaError: null });
+  const current = projectGuard();
+  const res = await safeIpc(issue);
+  const qa = controlState.openQa;
+  if (qa?.session.id !== session.id || qa.session.leaseGeneration !== session.leaseGeneration) {
+    if (res.ok) void safeIpc(() => qaPolicy.revokeGrant(session.project, session.id, QA_ACTOR, res.data.mutation?.token ?? null));
+    if (current() && qa?.session.id === session.id) setControlState('qaBusy', false);
+    return false;
+  }
+  if (current()) setControlState({ qaBusy: false, qaError: res.ok ? null : res.error });
+  if (!res.ok) return false;
+  const grant = res.data;
+  setControlState('qaGrants', grants => [
+    grant,
+    ...grants.filter(item => item.expiresAt * 1000 > Date.now() &&
+      (grant.mutation || item.mutation || item.sessionId !== grant.sessionId)),
+  ]);
+  return true;
+}
 
 export { controlState };
 

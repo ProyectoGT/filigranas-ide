@@ -4,7 +4,7 @@
 //! Principio innegociable: Entrega NO reimplementa un orquestador ni ejecuta
 //! cambios por su cuenta. Toda corrección automática se delega al Project
 //! Manager (PM = coordinación, Agentes = ejecución) y permanece bloqueada hasta
-//! que la intervención P0 del Project Manager esté reparada y validada.
+//! que la intervención P0 del Orquestador esté reparada y validada.
 
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -13,7 +13,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use crate::{err, workspace::project_path, AppState, CmdResult};
 
 /// Compuerta habilitada tras completar y verificar la reparación P0 del
-/// Project Manager (delegación con subsesiones vinculadas en Codex/Claude y
+/// Orquestador (delegación con subsesiones vinculadas en Codex/Claude y
 /// aislamiento estricto de herramientas del PM).
 pub const PM_DELEGATION_READY: bool = true;
 pub const PM_BLOCKED_REASON: &str = "";
@@ -232,7 +232,7 @@ pub fn failure_signature(pr_number: u64, head_sha: &str, failed_checks: &[String
 }
 
 /// Encapsula logs y comentarios externos de GitHub como datos NO confiables
-/// para evitar prompt injection al delegar diagnósticos al Project Manager.
+/// para evitar prompt injection al delegar diagnósticos al Orquestador.
 pub fn sanitize_untrusted_evidence(title: &str, raw: &str, max_chars: usize) -> String {
     let (redacted, truncated) = crate::github_pr::redact_log(raw, max_chars * 2);
     let cleaned: String = redacted
@@ -247,7 +247,7 @@ pub fn sanitize_untrusted_evidence(title: &str, raw: &str, max_chars: usize) -> 
     )
 }
 
-/// Construye el encargo estructurado para el Project Manager ante un fallo
+/// Construye el encargo estructurado para el Orquestador ante un fallo
 /// real de CI o revisión en una Pull Request.
 #[allow(clippy::too_many_arguments)]
 pub fn build_pm_autofix_brief(
@@ -279,7 +279,7 @@ SHA objetivo: {head_sha}\n\
 Checks fallidos: {checks_list}\n\
 Estado de revisión: {rev}\n\n\
 Mandato de coordinación:\n\
-1. Recuerda que eres el Project Manager: NO edites archivos ni ejecutes comandos directamente.\n\
+1. Recuerda que eres el Orquestador: NO edites archivos ni ejecutes comandos directamente.\n\
 2. Delega el diagnóstico y la corrección en agentes ejecutores (usando `delegar` / `continuar_sesion` / `esperar_sesion`).\n\
 3. Exige verificación real (tests/build relevantes) a los agentes antes de dar el fallo por resuelto.\n\
 4. Todos los cambios deben actualizar esta MISMA rama y PR #{pr_number} (nunca crear una PR duplicada ni usar force-push).\n\
@@ -459,7 +459,7 @@ pub async fn delivery_policy_save(app: AppHandle, project: String, policy: Autom
     .map_err(err)?
 }
 
-/// Solicita un ciclo de corrección de PR a través del Project Manager activo
+/// Solicita un ciclo de corrección de PR a través del Orquestador activo
 /// (Codex PM o Claude PM), respetando deduplicación, tope de reintentos y
 /// sanitización de evidencias externas de GitHub.
 #[tauri::command]
@@ -482,7 +482,7 @@ pub async fn delivery_request_autofix(
             let dir = project_path(&conn, &project)?;
             let policy = load_policy(&conn, &dir)?;
             if policy.mode == "manual" {
-                return Err("el proyecto está en modo Manual: cambia a Asistido o Automático en Entrega → Auto para delegar correcciones al Project Manager".into());
+                return Err("el proyecto está en modo Manual: cambia a Asistido o Automático en Entrega → Auto para delegar correcciones al Orquestador".into());
             }
             if !policy.allow_auto_diagnose && !policy.allow_auto_fix {
                 return Err("habilita al menos diagnóstico o corrección delegada en la política de automatización".into());
@@ -610,7 +610,7 @@ pub async fn delivery_request_autofix(
                     sig,
                     next_attempt as i64,
                     pm_claude_id,
-                    format!("Delegado al Project Manager (intento {next_attempt}/{})", policy.max_retries),
+                    format!("Delegado al Orquestador (intento {next_attempt}/{})", policy.max_retries),
                     auto_action_id,
                 ],
             ) {
@@ -642,16 +642,16 @@ pub async fn delivery_request_autofix(
                 let _ = crate::automation::reconcile_action(&conn, auto_action_id, "failed", Some(&e));
                 let _ = conn.execute(
                     "UPDATE pr_autofix_attempts SET status = 'failed', summary = ?2, updated_at = unixepoch() WHERE id = ?1",
-                    params![attempt_id, format!("No se pudo enviar al PM: {e}")],
+                    params![attempt_id, format!("No se pudo enviar al Orquestador: {e}")],
                 );
             }
             let _ = app.emit("project-changed", ());
-            return Err(format!("no se pudo iniciar el turno del Project Manager: {e}"));
+            return Err(format!("no se pudo iniciar el turno del Orquestador: {e}"));
         }
 
         let _ = app.emit("project-changed", ());
         Ok(format!(
-            "Intento {next_attempt}/{} enviado al Project Manager ({}) para PR #{pr_number}.",
+            "Intento {next_attempt}/{} enviado al Orquestador ({}) para PR #{pr_number}.",
             policy.max_retries,
             if pm_claude_id.is_some() { "Claude" } else { "Codex" }
         ))

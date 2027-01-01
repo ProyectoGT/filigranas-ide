@@ -44,6 +44,7 @@ export interface MountHarnessOptions {
   title?: string;
   reportTimeoutMs?: number;
   rootHtml?: string;
+  reducedMotion?: 'no-preference' | 'reduce';
 }
 
 const VIRTUAL_HTML = '/__brain_ui_test__.html';
@@ -282,7 +283,12 @@ export async function runBrainMountHarness(options: MountHarnessOptions): Promis
     const origin = `http://127.0.0.1:${addr.port}`;
     markPhase('vite_listening', origin);
 
-    browser = await launch({ origins: [origin], headless: true, evidenceDir: options.evidenceDir });
+    browser = await launch({
+      origins: [origin],
+      headless: true,
+      evidenceDir: options.evidenceDir,
+      reducedMotion: options.reducedMotion,
+    });
     markPhase('cookie_store_ready', `${browser.cookieStoreMs}ms`);
     // El motor real (Chrome o Edge según plataforma) forma parte del diagnóstico.
     const engine = await browser.health().then((h: { product?: string }) => h.product ?? 'unknown', () => 'unknown');

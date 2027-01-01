@@ -80,12 +80,12 @@ const btn = (root: Element, texto: string) => [...root.querySelectorAll('button'
     </>, root);
     const toasts = () => app.toasts.map((t: any) => t.title + '|' + (t.detail ?? '')).join('\\n');
 
-    // 1. Larry → Issues: etapa visible en modo real, sin «Vincular a tarea» (sin contrato) y con nota explícita.
+    // 1. Larry → Issues: etapa visible en modo real, con la entrada al registro y sin la nota de «más adelante».
     const etapa = [...root.querySelectorAll('.pipeline li')].find(li => li.querySelector('b')?.textContent === 'Issues') as HTMLElement;
     ok(etapa, 'la etapa Issues existe en el recorrido real de Larry');
     etapa.click();
     await until(() => !!root.querySelector('.iss'), 'IssuesPanel montado desde Tools');
-    ok(/estará disponible más adelante/.test(root.querySelector('.entrega-body [role=note]')?.textContent ?? ''), 'acción sin contrato explicitada');
+    ok(root.querySelector('.iss [aria-label="Nueva issue"]') && !/más adelante/.test(root.querySelector('.entrega-body')?.textContent ?? ''), 'Issues permite anotar una nueva');
     ok(calls.some(c => c.cmd === 'issues_list_repo' && c.args.project === 'A'), 'lectura con el proyecto A');
 
     // 2. A→B→A: la lista tardía de A no aparece en B; B muestra su error real con Reintentar.

@@ -311,7 +311,7 @@ export async function ensureCookieStore(call, { enabled = true, timeoutMs = COOK
   }
 }
 
-export async function launch(config, { candidates, localTimeoutMs, diagnoseNavigation = false, waitForCookieStore = false, cookieStoreTimeoutMs = COOKIE_STORE_TIMEOUT_MS, testProfile } = {}) {
+export async function launch(config, { candidates, localTimeoutMs, diagnoseNavigation = false, waitForCookieStore = false, cookieStoreTimeoutMs = COOKIE_STORE_TIMEOUT_MS, testProfile, motionPref } = {}) {
   let gate;
   let profile;
   let child;
@@ -430,9 +430,11 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
     await call('Page.enable'); await call('Runtime.enable'); await call('Network.enable');
     await cdp.call('Browser.setDownloadBehavior', { behavior: 'deny' });
     await call('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
-    if (config.reducedMotion === 'no-preference' || config.reducedMotion === 'reduce') {
+    // Los mounts fijan una línea base de movimiento salvo que una prueba pida otra.
+    const reducedMotion = config.reducedMotion ?? motionPref;
+    if (reducedMotion === 'no-preference' || reducedMotion === 'reduce') {
       await call('Emulation.setEmulatedMedia', {
-        features: [{ name: 'prefers-reduced-motion', value: config.reducedMotion }],
+        features: [{ name: 'prefers-reduced-motion', value: reducedMotion }],
       });
     }
     await cdp.call('Target.setDiscoverTargets', { discover: true });

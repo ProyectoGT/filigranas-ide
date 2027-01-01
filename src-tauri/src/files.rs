@@ -10,7 +10,7 @@ use tauri::{AppHandle, Manager};
 use crate::{
     err, paths,
     project_identity::{self, ContextKey, ContextResolution},
-    workspace::root_of,
+    workspace::scope_of,
     AppState, CmdResult,
 };
 
@@ -31,7 +31,7 @@ pub struct Entry {
 pub async fn list_dir(app: AppHandle, path: String) -> CmdResult<Vec<Entry>> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let root = root_of(&*state.db.lock().map_err(err)?)?;
+        let root = scope_of(&*state.db.lock().map_err(err)?, Path::new(&path))?;
         let dir = paths::inside(&root, Path::new(&path))?;
         let mut entries: Vec<Entry> = std::fs::read_dir(&dir)
             .map_err(err)?
@@ -58,7 +58,7 @@ pub async fn list_dir(app: AppHandle, path: String) -> CmdResult<Vec<Entry>> {
 pub async fn write_text(app: AppHandle, path: String, content: String, session: Option<i64>, previous: Option<String>) -> CmdResult<()> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        let root = root_for(&state, session)?;
+        let root = root_for(&state, session, Path::new(&path))?;
         let file = paths::inside(&root, Path::new(&path))?;
         let _save = SAVE_GATE.lock().map_err(err)?;
         if let Some(previous) = previous {
@@ -113,16 +113,16 @@ fn write_file_checked(file: &Path, content: &str, check: impl FnOnce() -> CmdRes
 pub async fn read_text(app: AppHandle, path: String, session: Option<i64>) -> CmdResult<String> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
-        read_file(&paths::inside(&root_for(&state, session)?, Path::new(&path))?)
+        read_file(&paths::inside(&root_for(&state, session, Path::new(&path))?, Path::new(&path))?)
     }).await.map_err(err)?
 }
 
 /// Carpeta dentro de la que se puede leer o escribir: la de proyectos o, para
 /// los archivos de una sesión aislada, su worktree (registrado por el IDE).
-fn root_for(state: &AppState, session: Option<i64>) -> CmdResult<std::path::PathBuf> {
+fn root_for(state: &AppState, session: Option<i64>, path: &Path) -> CmdResult<std::path::PathBuf> {
     let conn = state.db.lock().map_err(err)?;
     match session {
-        None => root_of(&conn),
+        None => scope_of(&conn, path),
         Some(id) => {
             let s = crate::db::session_any(&conn, id).map_err(err)?.ok_or("la sesión no existe")?;
             Ok(std::path::PathBuf::from(s.worktree.ok_or("la sesión no tiene rama propia")?))

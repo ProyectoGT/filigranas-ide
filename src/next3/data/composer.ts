@@ -104,6 +104,17 @@ export async function send(sid: string, parts: readonly InPart[], hooks: SlashHo
   return ok;
 }
 
+/** Envía un mensaje escrito fuera del compositor sin tocar lo que haya a medio escribir en él. */
+export async function pedir(sid: string, text: string): Promise<boolean> {
+  if (appState.streamingBySession[sid]) { appActions.enqueueMessage(sid, text); appActions.pushToast('Mensaje añadido a la cola', 'info'); return true; }
+  const draft = appState.drafts[sid] ?? '', chips = [...(appState.chipsBySession[sid] ?? [])];
+  const noop = () => {};
+  const ok = await send(sid, [{ kind: 'text', text }], { openModel: noop, openPerms: noop, toggleFocus: noop, toggleConsole: noop });
+  const ahora = (appState.drafts[sid] ?? '').trim();
+  if (!ahora || ahora === text.trim()) { appActions.setDraft(sid, draft); appActions.setChips(sid, chips); }
+  return ok;
+}
+
 /** Inserta texto en el compositor de la sesión `sid` (ver `inserts.ts`). */
 export const insertInto = (sid: string, text: string, sep = ' ') =>
   insertIntoComposer(sid, text, sep, { get: s => appState.drafts[s] ?? '', set: (s, t) => appActions.setDraft(s, t) });

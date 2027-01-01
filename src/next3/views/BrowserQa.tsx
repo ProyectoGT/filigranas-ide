@@ -3,16 +3,21 @@
 // (qaCursor) sobre la vista en las coordenadas que observa el runtime.
 // Contratos H4 sin cambios: las mutaciones piden su concesión (qa_mutation_grant) antes de ejecutarse.
 import { sinMovimiento } from '../data/movimiento';
-import { For, Show, createEffect, createSignal, onCleanup } from 'solid-js';
-import { browserQa, qaPolicy, type QaRuntimeCommand, type QaSession } from '../../ipc';
+import { For, Show, createEffect, createSignal, onCleanup, untrack } from 'solid-js';
+import { browserQa, qaPolicy, type QaComparison, type QaRuntimeCommand, type QaSession } from '../../ipc';
 import { appState } from '../../app/store';
+import { controlActions, liveQaGrants, matchingQaGrant } from '../../app/control/controlStore';
+import { canGrantPublicQa, QA_ACTOR, qaMutationBinding, qaMutationCommand } from '../../app/control/controlLogic';
 import { QA_MUTATING, qaTarget } from '../data/pure';
 import { cursorPositionForTarget, resolveQaCursorSpec, type QaCursorState } from '../../qaCursor';
 import type { App } from '../store';
+import { Glyph } from '../ui/Glyph';
+import { Icon } from '../ui/Icon';
+import { Estado } from '../ui/Estado';
 
 /** Viewport del runtime de Chromium (qa_runtime): las coordenadas observadas vienen en este espacio. */
 export const QA_VIEWPORT = { w: 1100, h: 760 };
-const ACTOR = 'user:filigranas';
+const ACTOR = QA_ACTOR;
 const KINDS: [QaRuntimeCommand['kind'], string, 'sel' | 'val' | 'url' | 'none' | 'key' | 'xy' | 'to'][] = [
   ['navigate', 'Ir a', 'url'], ['click', 'Clic', 'sel'], ['fill', 'Escribir', 'val'], ['select', 'Elegir', 'val'], ['key', 'Tecla', 'key'],
   ['assertText', 'Comprobar texto', 'val'], ['waitText', 'Esperar texto', 'val'], ['inspect', 'Inspeccionar', 'sel'], ['drag', 'Arrastrar', 'to'],
@@ -20,19 +25,27 @@ const KINDS: [QaRuntimeCommand['kind'], string, 'sel' | 'val' | 'url' | 'none' |
 ];
 const MUTATING = QA_MUTATING;
 
-export type QaCapture = { runId: string; sha: string; bytes: number; seq: number };
-export type QaStep = { seq: number; kind: string; label: string; status: 'ok' | 'running' | 'failed'; detail: string };
+export type QaCapture = { runId: string; sha: string; bytes: number; seq: number; path: string };
+/** `distinta`: la captura no coincide con la referencia guardada. Es un aviso, no un fallo de la prueba. */
+export type QaStep = { seq: number; kind: string; label: string; status: 'ok' | 'running' | 'failed'; detail: string; distinta?: boolean };
+
+const rutaDe = (u: string | undefined) => { try { return new URL(u ?? '').pathname; } catch { return '/'; } };
+/** Nunca «0 %» si hay algo distinto. */
+export const pct = (n: number) => (n > 0 && n < .1 ? 'menos del 0,1 %' : n.toLocaleString('es-ES', { maximumFractionDigits: 1 }) + ' %');
 
 /** `target` es la URL completa que se prueba; el origen de ese destino es lo único que entra en la allowlist. */
 export function createQa(a: App, target: () => string) {
   const [session, setSession] = createSignal<QaSession | null>(null);
   const [run, setRun] = createSignal<{ runId: string; headSha: string; sequence: number; project: string; url: string } | null>(null);
   const [capture, setCapture] = createSignal<QaCapture | null>(null);
+  const [comparacion, setComparacion] = createSignal<(QaComparison & { seq: number }) | null>(null);
   const [steps, setSteps] = createSignal<QaStep[]>([]);
   const [logs, setLogs] = createSignal<{ kind: string; level?: string; cancelled?: boolean; type?: string }[]>([]);
   const [dom, setDom] = createSignal<{ role?: string; name?: string }[]>([]);
   const [cursor, setCursor] = createSignal<{ x: number; y: number; state: QaCursorState }>({ x: 0, y: 0, state: 'hidden' });
-  const [busy, setBusy] = createSignal(false);
+  const [working, setBusy] = createSignal(false);
+  const [finishing, setFinishing] = createSignal(false);
+  const busy = () => working() || finishing();
   const fail = (e: unknown) => a.toast({ tone: 'bad', title: 'Browser QA', detail: String(e) });
 
   let epoch = 0;
@@ -40,6 +53,8 @@ export function createQa(a: App, target: () => string) {
   let disposed = false;
   let clickTimer: ReturnType<typeof setTimeout> | undefined;
   let seenProject = appState.activeProject;
+  let publishedId: number | undefined;
+  let openUrl = '';
 
   const clearClickTimer = () => {
     if (clickTimer !== undefined) {
@@ -63,7 +78,19 @@ export function createQa(a: App, target: () => string) {
     }
   });
 
+  createEffect(() => {
+    const s = session(), r = run();
+    const next = s && s.status !== 'stopped' ? s : null;
+    if (next || publishedId !== undefined) {
+      untrack(() => controlActions.noteQa(next ? {
+        session: next, url: r?.url ?? openUrl, step: r?.sequence ?? 0, control, stopConfirmed,
+      } : null, publishedId));
+    }
+    publishedId = next?.id;
+  });
+
   async function open() {
+    if (busy()) return;
     const project = appState.activeProject;
     const t = qaTarget(target());
     if (!project || !t) {
@@ -71,18 +98,25 @@ export function createQa(a: App, target: () => string) {
       return;
     }
     const prevRun = run();
+    const previous = session();
+    openUrl = t.url;
     const opEpoch = ++epoch;
     const myOpen = ++openToken;
     clearClickTimer();
     setBusy(true);
     if (prevRun) {
       setRun(null);
-      setCapture(null);
+      setCapture(null);      setComparacion(null);
       void browserQa.stop(prevRun.runId).catch(() => {});
     }
     let openedSession: QaSession | null = null;
     let startedRunId: string | null = null;
     try {
+      if (previous && (previous.project !== project || previous.pageKey !== t.pageKey || previous.allowlist[0] !== t.origin)) {
+        await qaPolicy.control(previous.id, 'stop');
+        if (!isActiveEpoch(opEpoch, project)) return;
+        setSession(null);
+      }
       let s = await qaPolicy.openSession(project, 'filigranas', t.pageKey, [t.origin]);
       openedSession = s;
       if (!isActiveEpoch(opEpoch, project)) {
@@ -97,7 +131,12 @@ export function createQa(a: App, target: () => string) {
           return;
         }
       }
-      const started = await browserQa.start(s.id, ACTOR, `ui-${Date.now()}`);
+      if (canGrantPublicQa(s) && !liveQaGrants(Date.now(), s).some(grant => !grant.mutation)) {
+        setSession(s);
+        controlActions.open('qa', project);
+        return;
+      }
+      const started = await browserQa.start(s.id, ACTOR, `ui-${crypto.randomUUID()}`);
       startedRunId = started.runId;
       if (!isActiveEpoch(opEpoch, project)) {
         void browserQa.stop(started.runId).catch(() => {});
@@ -109,13 +148,13 @@ export function createQa(a: App, target: () => string) {
       setSteps([]);
       setLogs([]);
       setDom([]);
-      setCapture(null);
-      setCursor({ x: 0, y: 0, state: 'idle' });
+      setCapture(null);      setComparacion(null);
+      setCursor({ x: 0, y: 0, state: 'hidden' });
       await exec({ kind: 'navigate', url: t.url }, false, started.runId);
       if (!isActiveEpoch(opEpoch, project)) {
         if (run()?.runId === started.runId) {
           setRun(null);
-          setCapture(null);
+          setCapture(null);          setComparacion(null);
           setSteps([]);
           setLogs([]);
           setDom([]);
@@ -137,54 +176,68 @@ export function createQa(a: App, target: () => string) {
       if (openToken === myOpen) setBusy(false);
     }
   }
-  async function control(action: 'take_control' | 'pause' | 'resume' | 'stop') {
-    const s = session();
-    if (action === 'stop') {
-      const opEpoch = ++epoch;
-      openToken += 1;
-      clearClickTimer();
-      const r = run();
-      setRun(null);
-      setCapture(null);
-      setCursor({ x: 0, y: 0, state: 'hidden' });
-      setBusy(false);
-      try {
-        if (r) await browserQa.stop(r.runId).catch(() => {});
-        if (s) {
-          const next = await qaPolicy.control(s.id, 'stop');
-          if (!disposed && epoch === opEpoch) setSession(next);
-        }
-      } catch (e) {
-        if (!disposed && epoch === opEpoch) fail(e);
-      }
-      return;
-    }
-    if (!s) return;
-    const opEpoch = epoch;
-    const sid = s.id;
-    try {
-      const next = await qaPolicy.control(sid, action);
-      if (disposed || epoch !== opEpoch || session()?.id !== sid) return;
-      setSession(next);
-      setCursor(c => ({ ...c, state: action === 'take_control' ? 'user_control' : 'idle' }));
-    } catch (e) {
-      if (!disposed && epoch === opEpoch) fail(e);
-    }
-  }
-  async function finish() {
-    const r = run();
-    if (!r) return;
-    const opEpoch = ++epoch;
+  function stopConfirmed() {
+    const current = session();
+    if (!current) return;
+    epoch += 1;
+    openToken += 1;
     clearClickTimer();
     setRun(null);
-    setCapture(null);
+    setCapture(null);    setComparacion(null);
+    setCursor({ x: 0, y: 0, state: 'hidden' });
+    setBusy(false);
+    setSession({ ...current, status: 'stopped', leaseHolder: 'none' });
+  }
+
+  async function control(action: 'take_control' | 'pause' | 'resume' | 'stop') {
+    const s = session();
+    if (!s || s.project !== appState.activeProject || busy()) return;
+    const r = run();
+    const opEpoch = ++epoch;
+    clearClickTimer();
+    setBusy(true);
+    try {
+      const next = await qaPolicy.control(s.id, action);
+      if (!isActiveEpoch(opEpoch, s.project) || session()?.id !== s.id) return;
+      setSession(next);
+      setRun(null);
+      setCapture(null);      setComparacion(null);
+      setCursor(c => ({ ...c, state: action === 'take_control' ? 'user_control' : 'hidden' }));
+      if (r) await browserQa.stop(r.runId).catch(() => {});
+    } finally {
+      if (isActiveEpoch(opEpoch, s.project)) setBusy(false);
+    }
+    if (action === 'resume' && isActiveEpoch(opEpoch, s.project)) await open();
+  }
+
+  const controlFromPanel = (action: Parameters<typeof control>[0]) => control(action).catch(fail);
+
+  async function finish() {
+    const r = run(), s = session();
+    if (!r || !s || s.project !== appState.activeProject || busy()) return;
+    const opEpoch = ++epoch;
+    const ownsLease = () => {
+      const current = session();
+      return !disposed && current?.id === s.id && current.leaseGeneration === s.leaseGeneration
+        && current.status !== 'stopped';
+    };
+    clearClickTimer();
+    setFinishing(true);
+    setRun(null);
+    setCapture(null);    setComparacion(null);
     setCursor({ x: 0, y: 0, state: 'hidden' });
     try {
       const out = await browserQa.finish(r.runId, ACTOR);
-      if (disposed || epoch !== opEpoch) return;
-      a.toast({ tone: 'ok', title: 'QA finalizado', detail: String((out as any).status ?? 'evidencia registrada') });
+      if (!ownsLease()) return;
+      const stopped = await qaPolicy.control(s.id, 'stop');
+      if (ownsLease()) setSession(stopped);
+      if (isActiveEpoch(opEpoch, s.project)) {
+        a.toast({ tone: 'ok', title: 'QA finalizado', detail: String((out as any).status ?? 'evidencia registrada') });
+      }
     } catch (e) {
-      if (!disposed && epoch === opEpoch) fail(e);
+      if (isActiveEpoch(opEpoch, s.project)) fail(e);
+    } finally {
+      setFinishing(false);
     }
   }
   /** Ejecuta un paso. Las mutaciones piden antes la concesión H4 (tu aprobación expresa). */
@@ -201,35 +254,37 @@ export function createQa(a: App, target: () => string) {
     const project = r.project;
     let token: string | undefined;
     if (MUTATING.has(cmd.kind)) {
-      if (!approved) return false;
-      const sel = (cmd as any).selector ?? 'document';
-      const grant = await qaPolicy.grantMutation({
-        sessionId: s.id,
-        actorId: ACTOR,
-        actionKind: cmd.kind,
-        targetUrl: s.allowlist[0],
-        targetSelector: sel,
-        paramsJson: JSON.stringify(cmd),
-        actionSummary: `${cmd.kind} ${sel}`,
-      }).catch(e => {
-        if (isActiveRun(opEpoch, runId, project)) fail(e);
-        return null;
-      });
-      if (!grant || !isActiveRun(opEpoch, runId, project)) return false;
-      token = grant.token;
+      const grant = matchingQaGrant(s, cmd, r.url);
+      if (grant?.mutation) {
+        token = grant.mutation.token;
+        controlActions.forgetQaGrant(grant);
+      } else {
+        if (!approved) return false;
+        const binding = qaMutationBinding(cmd, r.url);
+        const issued = await qaPolicy.grantMutation({
+          ...binding,
+          project,
+          sessionId: s.id,
+          actionSummary: `${cmd.kind} ${binding.targetSelector}`,
+        }).catch(e => {
+          if (isActiveRun(opEpoch, runId, project)) fail(e);
+          return null;
+        });
+        if (!issued || !isActiveRun(opEpoch, runId, project)) return false;
+        token = issued.token;
+      }
     }
     const currentRun = run();
     if (!currentRun || !isActiveRun(opEpoch, runId, project)) return false;
     const seq = currentRun.sequence + 1;
     const label = KINDS.find(k => k[0] === cmd.kind)?.[1] ?? cmd.kind;
     setSteps(l => [...l, { seq, kind: cmd.kind, label, status: 'running', detail: (cmd as any).selector ?? (cmd as any).url ?? '' }]);
-    if ('selector' in cmd) setCursor(c => ({ ...c, state: 'moving' }));
     try {
       const out = await browserQa.command(runId, ACTOR, seq, cmd, token);
       if (!isActiveRun(opEpoch, runId, project)) return false;
       setRun(cur => (cur && cur.runId === runId ? { ...cur, sequence: out.sequence, headSha: out.headSha, url: cmd.kind === 'navigate' ? cmd.url : cur.url } : cur));
       const obs = ((out.result as any)?.observation ?? {}) as any;
-      if (typeof obs.x === 'number' && typeof obs.y === 'number') {
+      if (typeof obs.x === 'number' && Number.isFinite(obs.x) && typeof obs.y === 'number' && Number.isFinite(obs.y)) {
         clearClickTimer();
         setCursor({ x: obs.x, y: obs.y, state: MUTATING.has(cmd.kind) ? 'clicking' : 'idle' });
         clickTimer = setTimeout(() => {
@@ -240,8 +295,12 @@ export function createQa(a: App, target: () => string) {
       }
       if (Array.isArray(obs.logs)) setLogs(l => [...l, ...obs.logs].slice(-200));
       if (Array.isArray(obs.nodes)) setDom(obs.nodes);
-      if (obs.artifact) setCapture({ runId, sha: String(obs.sha256), bytes: Number(obs.bytes), seq });
-      const detail = obs.artifact ? `captura ${String(obs.sha256).slice(0, 12)} · ${Math.round(obs.bytes / 1024)} KB` : obs.matched ? 'coincide' : obs.url ?? (out.result as any)?.status ?? 'observado';
+      if (obs.artifact) {
+        const c = { runId, sha: String(obs.sha256), bytes: Number(obs.bytes), seq, path: String(obs.path ?? rutaDe(run()?.url)) };
+        setCapture(c);
+        void comparar(c, opEpoch, project);
+      }
+      const detail = obs.artifact ? String(obs.path ?? '') : obs.matched ? 'coincide' : obs.url ?? (out.result as any)?.status ?? 'observado';
       setSteps(l => l.map(x => (x.seq === seq ? { ...x, status: 'ok', detail } : x)));
       return true;
     } catch (e) {
@@ -251,15 +310,30 @@ export function createQa(a: App, target: () => string) {
       return false;
     }
   }
+  /** La comparación va aparte: si falla, la captura y la prueba siguen valiendo. */
+  async function comparar(c: QaCapture, opEpoch: number, project: string, guardar = false) {
+    try {
+      const r = await (guardar ? browserQa.setReference : browserQa.compareReference)(c.runId, c.sha, c.path);
+      if (!r || !isActiveRun(opEpoch, c.runId, project) || capture()?.seq !== c.seq) return;
+      setComparacion({ ...r, seq: c.seq });
+      setSteps(l => l.map(x => (x.seq === c.seq ? { ...x, distinta: !!r.percent, detail: r.percent === null ? 'sin referencia' : r.percent ? `${pct(r.percent)} distinta` : 'igual que la referencia' } : x)));
+      if (guardar) a.toast({ tone: 'ok', title: 'Referencia guardada', detail: c.path });
+    } catch (e) {
+      if (isActiveRun(opEpoch, c.runId, project)) a.toast({ tone: 'warn', title: guardar ? 'No se pudo guardar la referencia' : 'No se pudo comparar la captura', detail: String(e) });
+    }
+  }
+  const usarReferencia = () => { const c = capture(), r = run(); if (c && r && r.runId === c.runId) return comparar(c, epoch, r.project, true); };
   onCleanup(() => {
     disposed = true;
     epoch += 1;
     openToken += 1;
     clearClickTimer();
-    const r = run();
+    const r = run(), s = session();
+    if (publishedId !== undefined) controlActions.noteQa(null, publishedId);
+    if (s && s.status !== 'stopped') void qaPolicy.control(s.id, 'stop').catch(() => {});
     if (r) void browserQa.stop(r.runId).catch(() => {});
   });
-  return { session, run, capture, steps, logs, dom, cursor, busy, open, control, finish, exec };
+  return { proyecto: () => a.project?.(), session, run, capture, comparacion, usarReferencia, steps, logs, dom, cursor, busy, open, control: controlFromPanel, finish, exec };
 }
 export type Qa = ReturnType<typeof createQa>;
 
@@ -303,9 +377,11 @@ export function QaPanel(p: { qa: Qa }) {
     const k = kind(), s = sel().trim(), v = val();
     switch (shape()) {
       case 'url': return s ? { kind: 'navigate', url: s } : null;
-      case 'sel': return s ? { kind: k as 'click' | 'inspect', selector: s } : null;
-      case 'val': return s ? (k === 'assertText' || k === 'waitText' ? { kind: k, selector: s, expected: v } : { kind: k as 'fill' | 'select', selector: s, value: v }) : null;
-      case 'to': return s && v ? { kind: 'drag', selector: s, to: v } : null;
+      case 'sel': return k === 'click' ? qaMutationCommand(k, s, v) : s ? { kind: 'inspect', selector: s } : null;
+      case 'val': return k === 'fill' || k === 'select'
+        ? qaMutationCommand(k, s, v)
+        : s ? { kind: k as 'assertText' | 'waitText', selector: s, expected: v } : null;
+      case 'to': return qaMutationCommand('drag', s, v);
       case 'key': return v ? { kind: 'key', key: v } : null;
       case 'xy': return { kind: 'scroll', x: Number(s) || 0, y: Number(v) || 0 };
       default: return k === 'capture' ? { kind: 'capture', includeCursor: true } : ({ kind: k } as QaRuntimeCommand);
@@ -315,6 +391,11 @@ export function QaPanel(p: { qa: Qa }) {
     const c = build(), r = q.run();
     if (!c || !r) return;
     if (MUTATING.has(c.kind)) {
+      const s = q.session();
+      if (s && matchingQaGrant(s, c, r.url)) {
+        await q.exec(c, false, r.runId);
+        return;
+      }
       if (r.project !== appState.activeProject) {
         await q.exec(c, false, r.runId);
         return;
@@ -324,41 +405,66 @@ export function QaPanel(p: { qa: Qa }) {
     }
     await q.exec(c, false, r.runId);
   };
+  const estado = () => q.session()?.status;
+  const nombre = (k: QaRuntimeCommand['kind']) => KINDS.find(x => x[0] === k)?.[1] ?? k;
+  const autorizar = (x: { runId: string; cmd: QaRuntimeCommand }) => {
+    setPending(null);
+    const cur = q.run();
+    if (!cur || cur.runId !== x.runId || cur.project !== appState.activeProject) return;
+    void q.exec(x.cmd, true, x.runId);
+  };
+  const cmp = () => { const c = q.comparacion(); return c && runCapture()?.seq === c.seq ? c : null; };
   return (
-    <div class="qa-real" data-run-id={q.run()?.runId ?? ''}>
+    <div class="ht-qa" data-run-id={q.run()?.runId ?? ''}>
       <Show when={q.run()} fallback={
-        <div class="qa-start"><p class="quiet">QA ejecuta en un Chromium aislado sobre el origen local autorizado, con el árbol de trabajo confirmado (sin cambios sin commit).</p>
-          <button class="btn solid" disabled={q.busy()} onClick={() => void q.open()}>{q.busy() ? 'Preparando…' : 'Iniciar QA'}</button>
-          <Show when={q.session()}><button class="btn quiet" onClick={() => void q.control('stop')}>Cerrar sesión QA</button></Show></div>}>
-        <div class="qa-bar">
-          <span class="qa-badge"><span class={'mark mark-' + (q.session()?.status === 'running' ? 'running' : q.session()?.status === 'user_control' ? 'waiting' : 'idle')} />{q.session()?.status === 'user_control' ? 'Tienes el control' : q.session()?.status === 'paused' ? 'En pausa' : 'QA en marcha'} · {q.run()!.headSha.slice(0, 7)}</span>
-          <span class="grow" />
-          <Show when={q.session()?.status === 'running'} fallback={<button class="btn quiet sm" onClick={() => void q.control('resume')}>Reanudar</button>}>
-            <button class="btn quiet sm" onClick={() => void q.control('take_control')}>Tomar el control</button><button class="btn quiet sm" onClick={() => void q.control('pause')}>Pausar</button>
+        <div class="ht-vacio"><button class="ht-bt ya" disabled={q.busy()} data-n="En un navegador aparte. Necesita los cambios confirmados en un commit" onClick={() => void q.open()}><Show when={q.busy()} fallback={<Icon name="play" size={15} />}><Teje qa={q} /></Show>Probar</button>
+          <Show when={(estado() === 'paused' || estado() === 'user_control') && !q.busy()}>
+            <button class="ib" data-n="Reanudar" aria-label="Reanudar" onClick={() => void q.control('resume')}><Icon name="play" size={15} /></button>
           </Show>
-          <button class="btn quiet sm" onClick={() => void q.finish()}>Finalizar</button><button class="btn danger sm" onClick={() => void q.control('stop')}>Detener</button>
+          <Show when={q.session() && estado() !== 'stopped' && !q.busy()}><button class="ib" data-n="Cerrar la sesión de pruebas" aria-label="Cerrar la sesión de pruebas" onClick={() => void q.control('stop')}><Icon name="close" size={15} /></button></Show></div>}>
+        <div class="ht-fr">
+          <span class="ht-su qa-evidence" tabindex="0" data-run-id={q.run()!.runId} data-n={`Commit ${q.run()!.headSha.slice(0, 7)} · ${q.run()!.url} · navegador aparte${runCapture() ? ` · captura ${runCapture()!.sha.slice(0, 12)}, ${Math.round(runCapture()!.bytes / 1024)} KB, paso ${runCapture()!.seq}` : ''}`}>
+            <Show when={estado() === 'user_control'} fallback={<Show when={estado() === 'paused'} fallback={<Teje qa={q} />}><Icon name="pause" size={14} /></Show>}><span class="est est-warn"><Icon name="bell" size={14} /></span></Show>
+            {estado() === 'user_control' ? 'Tienes el control' : estado() === 'paused' ? 'En pausa' : `Paso ${q.steps().length}`}</span>
+          <span class="grow" />
+          <button class="ib" data-n="Captura" aria-label="Captura" onClick={() => void q.exec({ kind: 'capture', includeCursor: true })}><Icon name="camara" size={16} /></button>
+          <button class="ib" classList={{ on: estado() === 'user_control' }} aria-pressed={estado() === 'user_control'} data-n={estado() === 'user_control' ? 'Devolver el control' : 'Tomar el control'} aria-label={estado() === 'user_control' ? 'Devolver el control' : 'Tomar el control'} onClick={() => void q.control(estado() === 'user_control' ? 'resume' : 'take_control')}><Icon name="mano" size={16} /></button>
+          <Show when={estado() !== 'user_control'}><button class="ib" data-n={estado() === 'running' ? 'Pausar' : 'Reanudar'} aria-label={estado() === 'running' ? 'Pausar' : 'Reanudar'} onClick={() => void q.control(estado() === 'running' ? 'pause' : 'resume')}><Icon name={estado() === 'running' ? 'pause' : 'play'} size={16} /></button></Show>
+          <button class="ib" data-n="Finalizar y guardar evidencia" aria-label="Finalizar y guardar evidencia" onClick={() => void q.finish()}><Icon name="check" size={16} /></button>
+          <button class="ib" data-n="Detener" aria-label="Detener" onClick={() => void q.control('stop')}><Icon name="stop" size={16} /></button>
         </div>
-        <p class="quiet qa-evidence" data-run-id={q.run()!.runId}>Prueba en Chromium aislado (proyecto {q.run()!.project.split(/[\\/]/).pop()}, run <code>{q.run()!.runId}</code>): <code>{q.run()!.url}</code>. {runCapture() ? `Última captura del runtime: ${runCapture()!.sha.slice(0, 12)} · ${Math.round(runCapture()!.bytes / 1024)} KB (paso ${runCapture()!.seq}).` : 'Aún sin captura del runtime.'} La vista de la izquierda es una vista previa independiente, no la página probada.</p>
-        <form class="qa-cmd" onSubmit={e => { e.preventDefault(); void submit(); }}>
-          <select value={kind()} onChange={e => setKind(e.currentTarget.value as any)} aria-label="Acción">{KINDS.map(([k, l]) => <option value={k}>{l}</option>)}</select>
-          <Show when={shape() !== 'none' && shape() !== 'key'}><input value={sel()} onInput={e => setSel(e.currentTarget.value)} placeholder={shape() === 'url' ? 'http://127.0.0.1:1420/…' : shape() === 'xy' ? 'x' : 'selector CSS'} aria-label="Destino" /></Show>
-          <Show when={shape() === 'val' || shape() === 'key' || shape() === 'to' || shape() === 'xy'}><input value={val()} onInput={e => setVal(e.currentTarget.value)} placeholder={shape() === 'key' ? 'Enter' : shape() === 'to' ? 'selector destino' : shape() === 'xy' ? 'y' : kind().startsWith('assert') || kind() === 'waitText' ? 'texto esperado' : 'valor'} aria-label="Valor" /></Show>
-          <button class="btn solid sm" type="submit">Ejecutar</button>
-        </form>
-        <Show when={activePending()}>{pnd => (
-          <div class="callout perm" data-pending-run-id={pnd().runId}><span /><div><strong>Autorizar {KINDS.find(k => k[0] === pnd().cmd.kind)?.[1].toLowerCase()} en {(pnd().cmd as any).selector ?? 'la página'}</strong><span>Las acciones que cambian la página necesitan tu aprobación expresa (H4).</span></div>
-            <div class="perm-actions"><button class="btn quiet" onClick={() => setPending(null)}>Cancelar</button><button class="btn solid" onClick={() => { const x = pnd(); setPending(null); const cur = q.run(); if (!cur || cur.runId !== x.runId || cur.project !== appState.activeProject) return; void q.exec(x.cmd, true, x.runId); }}>Autorizar y ejecutar</button></div></div>)}</Show>
-        <div class="row"><button class="btn quiet sm" onClick={() => void q.exec({ kind: 'logs' })}>Leer consola</button><button class="btn quiet sm" onClick={() => void q.exec({ kind: 'dom' })}>Leer elementos</button><button class="btn quiet sm" onClick={() => void q.exec({ kind: 'capture', includeCursor: true })}>Captura</button></div>
       </Show>
-      <ol class="qa"><For each={q.steps()} fallback={<li class="quiet">Sin pasos todavía.</li>}>{s => <li class={s.status === 'ok' ? 'ok' : s.status === 'failed' ? 'bad' : 'run'}><span class="qa-dot" /><div><b>{s.seq}. {s.label}</b><span>{s.detail}</span></div></li>}</For></ol>
+      <ol class="ht-pasos"><For each={q.steps()}>{s => <li class="ht-f quieta" data-estado={s.status} data-n={`Paso ${s.seq}`}><Estado state={s.status === 'failed' ? 'error' : s.status === 'running' ? 'running' : s.distinta ? 'waiting' : 'done'} /><span class="n">{s.label}</span><span class="d mono" data-n={s.detail || undefined}>{s.detail}</span></li>}</For></ol>
+      <Show when={q.run()}>
+        <Show when={cmp()}>{c => (
+          <div class="ht-cmp">
+            <Show when={c().reference}>{src => <figure><img src={src()} alt="Referencia" /><figcaption>Referencia</figcaption></figure>}</Show>
+            <figure><img src={c().current} alt="Captura actual" /><figcaption>Ahora<Show when={c().percent !== 0}><button class="ib" data-n="Usar como referencia" aria-label="Usar como referencia" onClick={() => void q.usarReferencia()}><Icon name="check" size={14} /></button></Show></figcaption></figure>
+          </div>)}</Show>
+        <Show when={activePending()}>{pnd => (
+          <div class="pet ht-per" data-pending-run-id={pnd().runId}><div><strong>Autorizar: {nombre(pnd().cmd.kind).toLowerCase()}</strong><span class="path">{(pnd().cmd as any).selector ?? (pnd().cmd as any).key ?? 'la página'}{(pnd().cmd as any).value ? ' ← ' + (pnd().cmd as any).value : (pnd().cmd as any).to ? ' → ' + (pnd().cmd as any).to : ''}</span></div>
+            <div class="perm-actions"><button class="ib ya" data-n="Autorizar" aria-label="Autorizar" onClick={() => autorizar(pnd())}><Icon name="check" size={16} /></button><button class="ib re" data-n="Cancelar" aria-label="Cancelar" onClick={() => setPending(null)}><Icon name="close" size={16} /></button></div></div>)}</Show>
+        <form class="ht-cmd qa-cmd" onSubmit={e => { e.preventDefault(); void submit(); }}>
+          <span class="ht-sel"><span class="ht-sel-tx" aria-hidden="true">{nombre(kind())}</span><Icon name="chevron" size={12} /><select value={kind()} onChange={e => setKind(e.currentTarget.value as any)} aria-label="Acción">{KINDS.map(([k, l]) => <option value={k}>{l}</option>)}</select></span>
+          <Show when={shape() !== 'none' && shape() !== 'key'}><input value={sel()} onInput={e => setSel(e.currentTarget.value)} placeholder={shape() === 'url' ? 'Dirección' : shape() === 'xy' ? 'x' : 'Selector'} aria-label="Destino" spellcheck={false} autocapitalize="off" /></Show>
+          <Show when={shape() === 'val' || shape() === 'key' || shape() === 'to' || shape() === 'xy'}><input value={val()} onInput={e => setVal(e.currentTarget.value)} placeholder={shape() === 'key' ? 'Enter' : shape() === 'to' ? 'Hasta' : shape() === 'xy' ? 'y' : 'Texto'} aria-label="Valor" spellcheck={false} /></Show>
+          <Show when={shape() === 'none'}><span class="grow" /></Show>
+          <button class="ib" type="submit" data-n="Ejecutar" data-k="↵" aria-label="Ejecutar"><Icon name="send" size={16} /></button>
+        </form>
+      </Show>
     </div>
   );
 }
+const Teje = (p: { qa: Qa }) => <Glyph seed={p.qa.proyecto()?.seed ?? 7} hue={p.qa.proyecto()?.hue ?? 255} rings={6} class="mini-g" teje />;
 
-export function QaConsole(p: { qa: Qa }) {
-  return <pre class="console"><For each={p.qa.logs()} fallback={<span class="quiet">Sin mensajes. Pulsa «Leer consola» en QA para traer los del runtime.</span>}>{l => <span class={l.kind === 'exception' || l.level === 'error' || l.kind === 'network-failed' ? 'bad' : l.level === 'warning' ? 'warn' : ''}>{l.kind === 'console' ? `console.${l.level}` : l.kind === 'network-failed' ? `red: fallo${l.cancelled ? ' (cancelada)' : ''}` : l.kind === 'dialog' ? `diálogo ${l.type} rechazado` : l.kind}{'\n'}</span>}</For></pre>;
+export const grave = (l: { kind: string; level?: string }) => l.kind === 'exception' || l.level === 'error' || l.kind === 'network-failed';
+/** Pie de una lectura del navegador de pruebas. Sin prueba en marcha no hay nada que leer. */
+function Leer(p: { qa: Qa; que: 'logs' | 'dom'; nombre: string }) {
+  return <div class="ht-fr fin"><button class="ib" data-n={p.qa.run() ? p.nombre : 'Empieza antes una prueba en QA'} aria-label={p.nombre} disabled={!p.qa.run()} onClick={() => void p.qa.exec({ kind: p.que })}><Icon name="retry" size={16} /></button></div>;
 }
-
+export function QaConsole(p: { qa: Qa }) {
+  return <><ul class="ht-lista"><For each={p.qa.logs()}>{l => <li class="ht-f quieta alta"><Estado state={grave(l) ? 'error' : l.level === 'warning' ? 'waiting' : ''} /><span class="mono">{l.kind === 'console' ? `console.${l.level}` : l.kind === 'network-failed' ? `Falló una petición${l.cancelled ? ' (cancelada)' : ''}` : l.kind === 'dialog' ? `Diálogo ${l.type} rechazado` : l.kind}</span></li>}</For></ul><Leer qa={p.qa} que="logs" nombre="Leer la consola" /></>;
+}
 export function QaDom(p: { qa: Qa }) {
-  return <pre class="console"><For each={p.qa.dom()} fallback={<span class="quiet">Pulsa «Leer elementos» en QA para traer el árbol de accesibilidad.</span>}>{n => <span>{n.role ?? '—'}{n.name ? ` «${n.name}»` : ''}{'\n'}</span>}</For></pre>;
+  return <><ul class="ht-lista"><For each={p.qa.dom()}>{n => <li class="ht-f quieta"><span class="mono t3">{n.role ?? '—'}</span><span class="n">{n.name ?? ''}</span></li>}</For></ul><Leer qa={p.qa} que="dom" nombre="Leer los elementos" /></>;
 }

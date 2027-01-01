@@ -6,6 +6,14 @@ import { invoke, type Channel } from '@tauri-apps/api/core';
 export type Group = { id: number; name: string };
 export type Project = { projectId: string; name: string; path: string; folder?: string | null; groupId: number | null; archived: boolean };
 export type Workspace = { hostId: string; root: string | null; groups: Group[]; projects: Project[] };
+export type OpenedProject = Workspace & { path: string };
+export type GithubRepo = { owner: string; name: string; private: boolean; pushedAt: string | null };
+export type ProjectRemote = { path: string; owner: string; name: string };
+export type BrowseFolder = { name: string; path: string; repo: boolean };
+export type ProjectCandidate = { name: string; path: string; branch: string | null; usedAt: number | null };
+export type CloneProgress = { phase: 'connecting' | 'receiving' | 'preparing'; percent: number };
+export type AgentConnectPhase = 'checking' | 'installing' | 'browser' | 'terminal' | 'done' | 'cancelled' | 'error';
+export type AgentConnectStep = { id: string; phase: AgentConnectPhase; message: string | null };
 export type WorkspaceContext = { kind: 'general' } | { kind: 'work'; workId: string };
 export type WorkspaceContextIdentity = { status: 'available'; hostId: string; projectId: string; context: WorkspaceContext; projectPath: string } | { status: 'unavailable'; reason: string };
 export const workspaceContextIdentity = (expectedHostId: string, projectId: string, context: WorkspaceContext) =>
@@ -36,7 +44,7 @@ export type InboxItem = {
   project: string | null;
   title: string;
   body: string;
-  kind: 'idea' | 'todo' | 'note';
+  kind: 'idea' | 'todo' | 'note' | 'bug' | 'doc';
   priority: 'low' | 'normal' | 'high' | 'urgent' | null;
   status: 'open' | 'done' | 'archived';
   originRef: string | null;
@@ -51,7 +59,7 @@ export type InboxInput = {
   project?: string | null;
   title: string;
   body?: string | null;
-  kind?: 'idea' | 'todo' | 'note' | null;
+  kind?: 'idea' | 'todo' | 'note' | 'bug' | 'doc' | null;
   priority?: 'low' | 'normal' | 'high' | 'urgent' | null;
   status?: 'open' | 'done' | 'archived' | null;
   originRef?: string | null;
@@ -75,6 +83,53 @@ export const inbox = {
       criteria: opts?.criteria ?? null,
       priority: opts?.priority ?? null,
     }),
+};
+
+/** Issue de una entrada del registro, o el punto en que quedó su creación. */
+export type RegistroIssue = {
+  estado: 'programada' | 'descartada' | 'enviando' | 'sin_confirmar' | 'fallida' | 'enlazada';
+  repository: string | null;
+  number: number | null;
+  url: string | null;
+  issueState: 'OPEN' | 'CLOSED' | null;
+  error: string | null;
+};
+export type RegistroEntrada = {
+  /** `nota:<id>` o `tarea:<id>`. */
+  id: string;
+  itemId: number | null;
+  taskId: number | null;
+  tipo: 'idea' | 'tarea' | 'bug' | 'doc' | 'nota';
+  title: string;
+  body: string;
+  criteria: string;
+  priority: string;
+  status: 'open' | 'done' | 'archived';
+  phase: string | null;
+  issue: RegistroIssue | null;
+  updatedAt: number;
+};
+export type RegistroAjustes = { issuesAuto: boolean; cierreJunto: boolean; publico: boolean | null; repository: string | null };
+export type RegistroInput = Pick<RegistroEntrada, 'tipo' | 'title' | 'body' | 'criteria' | 'priority' | 'status'> & { id: string | null };
+export type RegistroRevision = { review: Review; repository: string; publico: boolean | null; contenido: IssueCreateInput };
+/** Lista única del proyecto y su enlace con issues. */
+export const registro = {
+  list: (project: string) => invoke<RegistroEntrada[]>('registro_listar', { project }),
+  save: (project: string, input: RegistroInput) => invoke<string>('registro_guardar', { project, input }),
+  /** Devuelve la tarea de Flow, lista para abrirle una sesión. */
+  start: (project: string, id: string) => invoke<number>('registro_empezar', { project, id }),
+  settings: (project: string, visibilidad: boolean) => invoke<RegistroAjustes>('registro_ajustes', { project, visibilidad }),
+  saveSettings: (project: string, issuesAuto: boolean, cierreJunto: boolean) => invoke<void>('registro_ajustes_guardar', { project, issuesAuto, cierreJunto }),
+  reviewIssue: (project: string, id: string) => invoke<RegistroRevision>('registro_issue_revisar', { project, id }),
+  createIssue: (project: string, id: string, contenido: IssueCreateInput, proof: Proof) =>
+    invoke<RegistroEntrada[]>('registro_issue_crear', { project, id, contenido, proof }),
+  cancelIssue: (project: string, id: string) => invoke<void>('registro_issue_cancelar', { project, id }),
+  linkIssue: (project: string, id: string, number: number) => invoke<void>('registro_issue_enlazar', { project, id, number }),
+  unlinkIssue: (project: string, id: string) => invoke<void>('registro_issue_desenlazar', { project, id }),
+  closeIssue: (project: string, id: string) => invoke<void>('registro_issue_cerrar', { project, id }),
+  importIssue: (project: string, number: number) => invoke<string>('registro_issue_traer', { project, number }),
+  remove: (id: number) => inbox.remove(id),
+  refreshIssues: (project: string) => invoke<number>('registro_issues_refrescar', { project }),
 };
 
 export type AutomationRoot = {
@@ -330,7 +385,10 @@ export const qaPolicy = {
     invoke<QaSession>('qa_session_open', { project, workspaceId, pageKey, allowlist }),
   control: (id: number, action: 'take_control' | 'pause' | 'resume' | 'stop') =>
     invoke<QaSession>('qa_session_control', { id, action }),
+  revokeGrant: (project: string, sessionId: number, actorId: string, token: string | null) =>
+    invoke<boolean>('qa_grant_revoke', { project, sessionId, actorId, token }),
   grantMutation: (input: {
+    project?: string;
     sessionId: number;
     actorId: string;
     actionKind: string;
@@ -830,7 +888,8 @@ export const api = {
   homeActivity: (paths: string[], limit = 18) => invoke<HomeActivityItem[]>('home_activity', { paths, limit }),
   defaultRoot: () => invoke<string>('default_root'),
   setRoot: (path: string) => invoke<Workspace>('set_root', { path }),
-  createProject: (name: string) => invoke<Workspace>('create_project', { name }),
+  workspaceAdopt: (root: string, selected: string[]) => invoke<Workspace>('workspace_adopt', { root, selected }),
+  createProject: (name: string) => invoke<OpenedProject>('create_project', { name }),
   createGroup: (name: string) => invoke<Workspace>('create_group', { name }),
   renameGroup: (id: number, name: string) => invoke<Workspace>('rename_group', { id, name }),
   deleteGroup: (id: number) => invoke<Workspace>('delete_group', { id }),
@@ -919,14 +978,20 @@ export type QaRuntimeCommand =
   | { kind: 'capture'; includeCursor?: boolean }
   | { kind: 'assertVisual'; expectedSha256: string }
   | { kind: 'dom' | 'logs' | 'back' | 'forward' };
+/** Imágenes como data URL; sin referencia, `reference` y `percent` son `null`. */
+export type QaComparison = { current: string; reference: string | null; percent: number | null };
 export const browserQa = {
-  grantPublicOrigin: (sessionId: number, actorId: string) => invoke<void>('qa_public_origin_grant', { sessionId, actorId }),
+  grantPublicOrigin: (sessionId: number, actorId: string, project?: string) =>
+    invoke<number>('qa_public_origin_grant', { sessionId, actorId, project }),
   start: (sessionId: number, actorId: string, incidentKey: string) =>
     invoke<{ runId: string; headSha: string; sequence: number }>('browser_qa_start', { sessionId, actorId, incidentKey }),
   command: (runId: string, actorId: string, sequence: number, action: QaRuntimeCommand, approvalToken?: string) =>
     invoke<{ runId: string; headSha: string; sequence: number; result: Record<string, unknown> }>('browser_qa_command', { runId, actorId, sequence, action, approvalToken }),
   finish: (runId: string, actorId: string) => invoke<Record<string, unknown>>('browser_qa_finish', { runId, actorId }),
   stop: (runId: string) => invoke<void>('browser_qa_stop', { runId }),
+  /** Compara una captura de la ejecución con la referencia guardada de esa página. Orientativo: no cuenta como comprobación. */
+  compareReference: (runId: string, sha256: string, page: string) => invoke<QaComparison>('qa_reference_compare', { runId, sha256, page }),
+  setReference: (runId: string, sha256: string, page: string) => invoke<QaComparison>('qa_reference_set', { runId, sha256, page }),
   capabilities: () => invoke<{ engine: string; protocol: string; nativeWebviewAutomation: boolean; supportedTargets: string[]; limitations: string[] }>('browser_qa_capabilities'),
 };
 
@@ -1932,7 +1997,7 @@ export const brain = {
 export type BrainLinkKind = 'depende' | 'refina' | 'sustituye' | 'contradice' | 'relacionado';
 export type BrainLink = { id: number | null; from: number; to: number; kind: BrainLinkKind; note: string; created?: number };
 export type SkillInfo = { name: string; description: string };
-export type SkillRole = 'pm' | 'researcher' | 'designer' | 'senior' | 'junior' | 'auditor' | 'auditor2' | 'architect' | 'graphic' | 'security' | 'verifier' | 'data';
+export type SkillRole = 'pm' | 'researcher' | 'designer' | 'senior' | 'junior' | 'auditor' | 'auditor2' | 'architect' | 'graphic' | 'security' | 'verifier' | 'data' | 'documenter';
 export type SkillAssignment = { skill: string; role: SkillRole; enabled: boolean; inherited: boolean };
 export type RuleStatus = { agentsFile: boolean; copiedTrafficRule: boolean; linksTrafficReference: boolean };
 export type InstructionSource = { id: string; title: string; category: string; scope: string; source: string; detail: string };
@@ -2039,7 +2104,12 @@ export type DockerContainer = {
   health: string | null;
   ports: string[];
   service: string | null;
+  /** Código con el que terminó; `null` si está en marcha o no llegó a arrancar. */
+  exitCode?: number | null;
+  oomKilled?: boolean;
+  startedAt?: string | null;
 };
+export type ContainerExecResult = { code: number | null; output: string };
 export type DockerImage = {
   id: string;
   repository: string;
@@ -2065,11 +2135,14 @@ export type DockerView = {
 };
 export type ContainerAction = 'start' | 'stop' | 'restart';
 export const dockerContainers = {
-  list: (project: string) => invoke<DockerView>('containers_list', { project }),
+  /** `light`: solo estados y consumo, sin motor ni imágenes. */
+  list: (project: string, light = false) => invoke<DockerView>('containers_list', { project, light }),
   link: (project: string, id: string, name: string) => invoke<void>('container_link', { project, id, name }),
   unlink: (id: string) => invoke<void>('container_unlink', { id }),
   action: (project: string, id: string, action: ContainerAction) => invoke<void>('container_action', { project, id, action }),
   logs: (project: string, id: string, tail?: number) => invoke<string>('container_logs', { project, id, tail: tail ?? null }),
+  /** Ejecuta `command` con `sh -c` dentro de un contenedor del proyecto. */
+  exec: (project: string, id: string, command: string) => invoke<ContainerExecResult>('container_exec', { project, id, command }),
 };
 
 // Sesiones de trabajo compartidas, independientes de los chats de proveedor.
@@ -2624,7 +2697,31 @@ export const updateDownload = () => invoke<UpdateStatus>('update_download');
 export const updateBlockers = () => invoke<string[]>('update_blockers');
 export const updateInstall = (confirmed: boolean) => invoke<void>('update_install', { confirmed });
 
-export const projectClone = (address: string) => invoke<Workspace>('project_clone', { address });
+export const projectClone = (address: string) => invoke<OpenedProject>('project_clone', { address });
+export const projectCloneCancel = () => invoke<void>('project_clone_cancel');
+export const projectOpenFolder = (path: string) => invoke<OpenedProject>('project_open_folder', { path });
+export const githubRepos = () => invoke<GithubRepo[]>('github_repos');
+export const projectRemotes = () => invoke<ProjectRemote[]>('project_remotes');
+export const browseFolders = (path: string) => invoke<BrowseFolder[]>('browse_folders', { path });
+export const projectsIn = (path: string) => invoke<ProjectCandidate[]>('projects_in', { path });
+
+/** Barra «Proyecto» y bienvenida (#405): repositorios de GitHub, clonado y carpetas. */
+export const proyectos = {
+  githubRepos,
+  projectRemotes,
+  browseFolders,
+  projectsIn,
+  openFolder: projectOpenFolder,
+  clone: projectClone,
+  cloneCancel: projectCloneCancel,
+};
+
+/** Instalar y conectar agentes (y GitHub CLI) desde la aplicación (#405). */
+export const agentConnect = {
+  start: (id: string) => invoke<AgentConnectStep>('agent_connect', { id }),
+  status: () => invoke<AgentConnectStep[]>('agent_connect_status'),
+  cancel: (id: string) => invoke<void>('agent_connect_cancel', { id }),
+};
 
 export const quotaWaitSchedule = (
   project: string,
@@ -2712,7 +2809,8 @@ export type RuntimeSupervisionSnapshot = {
 };
 
 export const h3Admission = {
-  admitEncargo: (req: AdmissionRequest) => invoke<AdmissionDecision>('h3_admit_encargo', { req }),
+  admitEncargo: (req: AdmissionRequest | Pick<AdmissionRequest, 'project' | 'encargoId'>) =>
+    invoke<AdmissionDecision>('h3_admit_encargo', 'role' in req ? { req } : { retry: req }),
   encargoEvents: (project: string, encargoId?: number | null, limit?: number | null) =>
     invoke<EncargoEvent[]>('h3_encargo_events', {
       project,

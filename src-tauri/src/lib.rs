@@ -47,6 +47,7 @@ mod handoff_tx;
 mod contexto;
 mod huella;
 mod registro;
+mod registro_proyecto;
 mod home;
 mod inbox;
 mod integrations;
@@ -54,7 +55,9 @@ mod isolate;
 mod jev;
 mod p5_process;
 mod paths;
+mod conexion_agentes;
 mod project_identity;
+mod proyectos;
 mod pty;
 mod qa_policy;
 mod quota_policy;
@@ -250,6 +253,7 @@ fn finish_startup(app: &tauri::AppHandle, data_dir: &std::path::Path, conn: rusq
     let db_read = db::DbReadPool::new(db_path, 4);
     db::host_id(&conn).map_err(err)?;
     runs::recovery(&conn).map_err(err)?;
+    let issues_programadas = registro_proyecto::recuperar(&conn).map_err(err)?;
     if let Err(e) = capabilities::snapshot_pending(&conn) { eprintln!("evidencia de capacidades: {e}"); }
     let root = db::get_setting(&conn, "root").map_err(err)?;
     let permissions = autoapprove::Modes::load(&conn);
@@ -276,6 +280,7 @@ fn finish_startup(app: &tauri::AppHandle, data_dir: &std::path::Path, conn: rusq
         _profile_lock: Some(app.state::<ProfileLock>().inner().clone()),
     });
     runs::wake_queue(app);
+    for id in issues_programadas { registro_proyecto::esperar_y_enviar(app, id); }
     runtime_daemon::setup(app);
     remote_app::resume(app);
     #[cfg(all(debug_assertions, feature = "cert-tool"))]
@@ -466,7 +471,17 @@ pub fn run() {
             home::home_activity,
             workspace::default_root,
             workspace::set_root,
-            workspace::project_clone,
+            workspace::workspace_adopt,
+            proyectos::project_clone,
+            proyectos::project_clone_cancel,
+            proyectos::project_open_folder,
+            proyectos::project_remotes,
+            proyectos::projects_in,
+            proyectos::browse_folders,
+            proyectos::github_repos,
+            conexion_agentes::agent_connect,
+            conexion_agentes::agent_connect_status,
+            conexion_agentes::agent_connect_cancel,
             workspace::create_group,
             workspace::rename_group,
             workspace::delete_group,
@@ -491,8 +506,11 @@ pub fn run() {
             browser::qa_runtime::browser_qa_stop,
             browser::qa_runtime::browser_qa_finish,
             browser::qa_runtime::browser_qa_capabilities,
+            browser::qa_reference::qa_reference_compare,
+            browser::qa_reference::qa_reference_set,
             qa_policy::qa_session_open,
             qa_policy::qa_mutation_grant,
+            qa_policy::qa_grant_revoke,
             qa_policy::qa_public_origin_grant,
             qa_policy::qa_session_control,
             qa_policy::qa_authorize_action,
@@ -572,6 +590,16 @@ pub fn run() {
             inbox::inbox_save,
             inbox::inbox_delete,
             inbox::inbox_promote_to_task,
+            registro_proyecto::registro_listar, registro_proyecto::registro_guardar, registro_proyecto::registro_empezar, registro_proyecto::registro_issue_cerrar,
+            registro_proyecto::registro_ajustes,
+            registro_proyecto::registro_ajustes_guardar,
+            registro_proyecto::registro_issue_revisar,
+            registro_proyecto::registro_issue_crear,
+            registro_proyecto::registro_issue_cancelar,
+            registro_proyecto::registro_issue_enlazar,
+            registro_proyecto::registro_issue_desenlazar,
+            registro_proyecto::registro_issue_traer,
+            registro_proyecto::registro_issues_refrescar,
             automation::automation_status,
             automation::automation_kill_switch,
             automation::work_halt,
@@ -789,6 +817,7 @@ pub fn run() {
             containers::container_unlink,
             containers::container_action,
             containers::container_logs,
+            containers::container_exec,
             sysmon::system_metrics,
             close_guard::editor_unsaved,
             close_guard::close_confirmed,
@@ -845,6 +874,8 @@ pub fn run() {
                         *w = None;
                     }
                     state.github_login.shutdown();
+                    proyectos::shutdown();
+                    conexion_agentes::shutdown();
                     state.services.shutdown();
                     state.acp.shutdown();
                     state.ptys.shutdown();

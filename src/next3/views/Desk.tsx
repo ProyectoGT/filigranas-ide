@@ -10,14 +10,22 @@ import { Mas, MenuFlotante, type Accion } from '../ui/Menu';
 import { dicho, escucharNombres } from '../ui/nombres';
 import { accionesSesion, alternarContexto, contextoAbierto } from '../data/accionesSesion';
 import { Brain } from './Brain';
+import { Bienvenida, debeMostrarBienvenida } from './Bienvenida';
 import { Flow } from './Flow';
 import { Home } from './Home';
 import { Palette } from './Palette';
 import { Sidebar } from './Sidebar';
-import { Archivos, Terminal } from './Simple';
-import { Ajustes, Browser, Contenedores, Larry, Studio } from './Tools';
+import { connectPulso } from './Pulso';
+import { Archivos } from './Archivos';
+import { Browser } from './Browser';
+import { Contenedores } from './Contenedores';
+import { Terminal } from './Simple';
+import { Ajustes, Larry, Studio } from './Tools';
 import { Workspace } from './Workspace';
+import { alternarProyecto } from '../data/projects';
 import { foreignDialogOwnsKeys } from '../../shortcutScope';
+import { registroDe } from '../data/registro';
+import { AnotarRapido } from './Registro';
 import { CloseGuard, WindowControls, combo } from '../ui/WindowChrome';
 import { QuickRun } from '../ui/QuickRun';
 import { agruparAvisos, etiquetaContador } from '../../notificaciones';
@@ -80,11 +88,15 @@ type Aviso = { id: string; at: number; tone: string; title: string; detail?: str
 /** Todo lo informativo se dice aquí: una sola línea, centrada al pie. Los errores mandan sobre lo demás; sin avisos, dice quién te espera. */
 function Avisos(p: { app: App }) {
   const a = p.app;
+  const reg = registroDe(a);
+  // Una issue automática por salir: cuenta atrás y Deshacer mientras dura el margen.
+  const porSalir = (): Aviso[] => { const c = reg.cuenta(); return c && c.quedan > 0 ? [{ id: 'issue-' + c.id, at: Infinity, tone: 'info', title: 'Issue en', action: { label: 'Deshacer', run: () => void reg.deshacer(c.id) }, close: () => {} }] : []; };
   const todos = (): Aviso[] => [
     ...appState.toasts.map(x => ({ id: x.id, at: x.at, tone: x.kind === 'error' ? 'bad' : x.kind, title: x.message, close: () => appActions.dismissToast(x.id) })),
     ...a.toasts.map(x => ({ id: String(x.id), at: x.at, tone: x.tone, title: x.title, detail: x.detail, action: x.action, close: () => a.setToasts(l => l.filter(y => y.id !== x.id)) })),
   ].sort((a, b) => a.at - b.at);
-  const actual = () => { const l = todos(); return l.filter(x => x.tone === 'bad').at(-1) ?? l.at(-1); };
+  // Lo que se puede deshacer dura segundos: pasa por delante de un error anterior, que vuelve al acabar.
+  const actual = () => { const l = todos(), u = l.at(-1); return porSalir().at(0) ?? (u?.action ? u : null) ?? l.filter(x => x.tone === 'bad').at(-1) ?? l.at(-1); };
   onMount(() => onCleanup(escucharNombres()));
   // El nombre del icono señalado sustituye al aviso, salvo que el aviso sea un error.
   const nombre = () => (actual()?.tone === 'bad' ? null : dicho());
@@ -94,7 +106,7 @@ function Avisos(p: { app: App }) {
       <div class="aviso-vivo" aria-live="polite">
         <Show when={!nombre() && actual()?.id} keyed>{_id => { const x = actual()!; return (
           <p class={'aviso ' + x.tone} role={x.tone === 'bad' ? 'alert' : undefined} title={[x.title, x.detail].filter(Boolean).join(' · ')}>
-            <b>{x.title}</b><Show when={x.detail}><span>{x.detail}</span></Show>
+            <b>{x.title}<Show when={x.id.startsWith('issue-')}> {reg.cuenta()?.quedan} s</Show></b><Show when={x.detail}><span>{x.detail}</span></Show>
             <Show when={x.action}><button onClick={() => { x.action!.run(); x.close(); }}>{x.action!.label}</button></Show>
             <Show when={x.tone === 'bad'}><button aria-label="Cerrar aviso" onClick={x.close}>Cerrar</button></Show>
           </p>
@@ -109,7 +121,10 @@ function Avisos(p: { app: App }) {
 
 export function Desk(p: { app: App }) {
   const a = p.app;
+  connectPulso(a);
   const [visited, setVisited] = createSignal<Set<ActiveToolId>>(new Set());
+  const [bienvenidaCerrada, setBienvenidaCerrada] = createSignal(false);
+  const mostrarBienvenida = () => !bienvenidaCerrada() && debeMostrarBienvenida(a.real);
   // RF-10 / CA-12: la pantalla de supervisión independiente fue retirada; cualquier estado heredado resuelve a Ajustes.
   const t = (): ActiveToolId | null => {
     if (a.home()) return null;
@@ -171,16 +186,19 @@ export function Desk(p: { app: App }) {
   onMount(() => {
     if (narrow()) a.setSideOpen(false);
     const key = (e: KeyboardEvent) => {
+      if (mostrarBienvenida()) return;
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if ((e.target as Element | null)?.closest?.('.monaco-editor, .xterm')) return;
       if (foreignDialogOwnsKeys(e.target, document.querySelector('.desk'))) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key === 'k') { e.preventDefault(); a.setPalette(!a.palette()); }
+      else if (mod && e.shiftKey && e.key.toLowerCase() === 'p') { e.preventDefault(); a.setPalette(false); alternarProyecto(a); }
+      else if (mod && e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); if (a.project()) { a.setPalette(false); registroDe(a).setAnotando(true); } }
       else if (mod && !e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); void a.newSession(); }
       else if (mod && e.key === '.') { e.preventDefault(); a.setFocus(!a.focus()); }
       else if (mod && e.key === '\\') { e.preventDefault(); a.setSideOpen(!a.sideOpen()); }
       else if (mod && e.key === ',') { e.preventDefault(); a.openTool('ajustes'); }
-      else if (mod && e.shiftKey && e.key.toLowerCase() === 'x') { e.preventDefault(); if (a.real) controlActions.toggle(appState.activeProject); }
+      else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); controlActions.toggle(appState.activeProject); }
       else if (mod && !e.shiftKey && e.key.toLowerCase() === 'j') { e.preventDefault(); if (t()) a.openTool(null); else a.openTool(lastTool ?? 'flow'); }
       else if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote')) { e.preventDefault(); a.openTool('terminal'); }
       else if (e.key === '/' && !mod && document.activeElement === document.body) { e.preventDefault(); (document.querySelector('section.ws .flowtext .ce') as HTMLElement | null)?.focus(); }
@@ -192,6 +210,12 @@ export function Desk(p: { app: App }) {
   });
 
   return (
+    <Show when={!mostrarBienvenida()} fallback={
+      <div class="desk-welcome">
+        <Bienvenida app={a} onDone={() => setBienvenidaCerrada(true)} />
+        <Show when={appState.platform === 'win'}><WindowControls /></Show>
+      </div>
+    }>
     <div class={'desk ' + layout()} classList={{ 'side-closed': !a.sideOpen(), 'ws-sized': wsW() !== null, 'tool-resizing': resizing() }} style={{ '--side': a.sideW() + 'px', ...(wsW() !== null ? { '--ws-w': wsW() + 'px' } : {}) }}>
       <div class="ambient" aria-hidden="true"><i class="light" /></div>
       <div class="drag-strip" data-tauri-drag-region />
@@ -223,7 +247,7 @@ export function Desk(p: { app: App }) {
                   <header class="sheet-head" data-tauri-drag-region>
                     <Show when={tool.id !== 'ajustes' && tool.id !== 'terminal'} fallback={<h1>{tool.label}</h1>}>
                       <div class="tool-tabs" role="tablist"><For each={TOOLS}>{(x, i) => (
-                        <Show when={x.id !== 'terminal'}><button role="tab" aria-selected={t() === x.id} classList={{ on: t() === x.id }} title={x.label + '  ' + combo(String(i() + 1))} aria-label={x.label} onClick={() => { if (t() !== x.id) a.openTool(x.id); }}><CIcon name={x.id} size={16} /><Show when={t() === x.id}><span>{x.label}</span></Show><Show when={x.id === 'flow' && pending()}><i class="rail-dot" /></Show></button></Show>)}</For></div>
+                        <Show when={x.id !== 'terminal'}><button role="tab" aria-selected={t() === x.id} classList={{ on: t() === x.id }} data-n={x.label} data-k={combo(String(i() + 1))} aria-label={x.label} onClick={() => { if (t() !== x.id) a.openTool(x.id); }}><CIcon name={x.id} size={16} /><Show when={x.id === 'flow' && pending()}><i class="rail-dot" /></Show></button></Show>)}</For></div>
                     </Show>
                     <span class="grow" data-tauri-drag-region />
                     <button class="ghost sm" title="Cerrar  Esc" onClick={() => a.openTool(null)}><Icon name="close" size={14} /></button>
@@ -240,7 +264,9 @@ export function Desk(p: { app: App }) {
       <Show when={appState.platform === 'win'}><WindowControls /></Show>
       <MenuFlotante />
       <CloseGuard lienzo={a.lienzoGuardia} />
+      <Show when={registroDe(a).anotando()}><AnotarRapido app={a} /></Show>
       <Show when={a.palette()}><Palette app={a} /></Show>
     </div>
+    </Show>
   );
 }

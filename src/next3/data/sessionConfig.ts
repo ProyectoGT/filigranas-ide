@@ -438,7 +438,7 @@ export async function pickModel(sid: string | null, engine: string, model: strin
 }
 
 /** Crea una sesión con lo elegido en la barra. `ready` es false si algo no se pudo aplicar: entonces no se envía. */
-export async function createConfigured(): Promise<{ sid: string; ready: boolean } | null> {
+export async function createConfigured(task: number | null = null): Promise<{ sid: string; ready: boolean } | null> {
   if (createInFlight) return null;
   const project = appState.activeProject;
   const { engine, model, effort } = { ...next };
@@ -450,7 +450,7 @@ export async function createConfigured(): Promise<{ sid: string; ready: boolean 
   }
   createInFlight = true;
   try {
-    const sid = await appActions.createSession(engine);
+    const sid = await appActions.createSession(engine, task);
     if (!sid) return null;
     if (appState.activeProject !== project) {
       return { sid, ready: false };

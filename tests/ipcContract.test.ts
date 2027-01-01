@@ -80,6 +80,9 @@ test('contratos IPC extremo a extremo: claves reales pasadas por src/ipc.ts coin
     'session_permission_mode',
     'services_list',
     'containers_list',
+    'container_exec',
+    'qa_reference_compare',
+    'qa_reference_set',
   ];
 
   for (const cmd of commandsToVerify) {

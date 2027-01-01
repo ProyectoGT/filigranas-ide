@@ -42,7 +42,7 @@ fn retire_persona() -> Value {
 }
 
 /// Parámetros comunes de `thread/start` y `thread/resume`.
-/// El Project Manager (`direct == false`) opera SIEMPRE en sandbox `read-only`
+/// El Orquestador (`direct == false`) opera SIEMPRE en sandbox `read-only`
 /// y jamás puede ejecutar comandos ni modificar archivos: todo trabajo técnico
 /// debe delegarse mediante herramientas dinámicas.
 fn thread_params(cwd: &str, direct: bool) -> Value {
@@ -273,9 +273,7 @@ impl Codex {
         let catalog = self.rpc(app)?.request("model/list", json!({}), SHORT)?;
         let models = parse_models(Some(&catalog));
         self.shared.lock().map_err(err)?.model_efforts = models.iter().map(|m| (m.id.clone(),m.efforts.clone())).collect();
-        Ok(models.into_iter().filter(|m| m.accepts_text).map(|m| crate::routing::Model {
-            id: m.id, efforts: m.efforts, current: m.is_default,
-        }).collect())
+        Ok(text_delegation_models(&models))
     }
 
     pub fn cached_models(&self) -> CmdResult<Value> {
@@ -596,7 +594,7 @@ impl Codex {
                         let _ = rpc.respond_error(id, "Filigranas no admite esta petición todavía");
                         return;
                     }
-                    // Garantía arquitectónica: el Project Manager en Codex NUNCA ejecuta
+                    // Garantía arquitectónica: el Orquestador en Codex NUNCA ejecuta
                     // comandos ni modifica archivos; toda solicitud de ejecución/edición se rechaza.
                     let thread = params["threadId"].as_str().unwrap_or("").to_string();
                     let manager = approval_manager(&handle.state::<AppState>().db_read, &sh.sessions, &sh.projects, &thread);
@@ -921,6 +919,12 @@ fn parse_models(catalog: Option<&Value>) -> Vec<ModelOption> {
     }).collect()
 }
 
+fn text_delegation_models(models: &[ModelOption]) -> Vec<crate::routing::Model> {
+    models.iter().filter(|m| m.accepts_text).map(|m| crate::routing::Model {
+        id: m.id.clone(), efforts: m.efforts.clone(), current: m.is_default,
+    }).collect()
+}
+
 fn direct_session(state: &AppState, project: &str, session: Option<i64>) -> CmdResult<Option<db::Session>> {
     session.map(|id| {
         let session = crate::claude::open_session(state, id)?;
@@ -933,7 +937,7 @@ fn direct_session(state: &AppState, project: &str, session: Option<i64>) -> CmdR
 
 fn ensure_pm_codex(state: &AppState, project: &str, session: Option<i64>) -> CmdResult<()> {
     if session.is_none() && crate::chat::pm_id(&*state.db.lock().map_err(err)?, project).map_err(err)?.is_some() {
-        return Err("el Project manager ha cambiado de proveedor".into());
+        return Err("el Orquestador ha cambiado de proveedor".into());
     }
     Ok(())
 }
@@ -1469,6 +1473,20 @@ mod tests {
     use crate::rpc::tests::{fake, write};
 
     #[test]
+    fn delegation_catalog_filters_non_text_models_and_keeps_effort_support() {
+        let catalog = json!({"data": [
+            {"model":"gpt-text","inputModalities":["text"],"supportedReasoningEfforts":["medium","high"]},
+            {"model":"gpt-image","inputModalities":["image"],"supportedReasoningEfforts":["low","high"]}
+        ]});
+        let models = text_delegation_models(&parse_models(Some(&catalog)));
+        assert_eq!(models.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), ["gpt-text"]);
+        let request = crate::routing::Request { nivel: crate::routing::Level::Medio, modelo: Some("gpt-text".into()) };
+        assert!(crate::routing::select("codex", &request, None, Some("low"), &models).unwrap_err().contains("esfuerzo low"));
+        let non_text = crate::routing::Request { modelo: Some("gpt-image".into()), ..request };
+        assert!(crate::routing::select("codex", &non_text, None, None, &models).unwrap_err().contains("no está disponible"));
+    }
+
+    #[test]
     fn flow_codex_final_output_and_permission_resolution_are_persistent() {
         let mut conn=db::open(std::path::Path::new(":memory:")).unwrap();
         let tx=conn.transaction().unwrap();
@@ -1550,11 +1568,11 @@ mod tests {
         );
         let text = pm["developerInstructions"].as_str().unwrap();
         assert!(text.contains("Coordinación en Filigranas IDE"));
-        assert!(text.contains("Project manager"));
+        assert!(text.contains("Orquestador"));
         assert!(text.contains("NUNCA ejecutas trabajo técnico directamente"));
         let switch = retire_persona();
         assert_eq!((switch["role"].as_str(), switch["content"][0]["type"].as_str()), (Some("developer"), Some("input_text")));
-        assert!(switch["content"][0]["text"].as_str().unwrap().contains("Project manager"));
+        assert!(switch["content"][0]["text"].as_str().unwrap().contains("Orquestador"));
 
         let mut sessions = HashMap::new();
         sessions.insert("exec-t".into(), 1);

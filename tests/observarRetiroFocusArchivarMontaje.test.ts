@@ -171,12 +171,14 @@ const sendReport = async (outcome: string) => {
       { RealBackend },
       { createApp },
       { Desk },
+      { ControlSurface },
     ] = await Promise.all([
       import('solid-js/web'),
       import('/src/app/store.ts'),
       import('/src/next3/data/real.ts'),
       import('/src/next3/store.ts'),
       import('/src/next3/views/Desk.tsx'),
+      import('/src/app/control/ControlSurface.tsx'),
     ]);
     reportPhase('imports_done');
 
@@ -189,9 +191,9 @@ const sendReport = async (outcome: string) => {
     reportPhase('boot_done');
 
     const root = document.getElementById('root')!;
-    render(() => <Desk app={app} />, root);
+    render(() => <><Desk app={app} /><ControlSurface /></>, root);
 
-    await waitUntil(() => !!root.querySelector('aside.side') && !!root.querySelector('section.pulso'), 'Desk + Sidebar + Pulso montados');
+    await waitUntil(() => !!root.querySelector('aside.side') && !!root.querySelector('button.pulso'), 'Desk + Sidebar + Pulso montados');
     reportPhase('mounted');
 
     // === 1. RF-10 + CA-12: Observar ausente en paleta y pestañas; estado heredado resuelve a Ajustes; paridad Jev + Pulso ===
@@ -226,21 +228,22 @@ const sendReport = async (outcome: string) => {
     sombraBtn.click();
     await waitUntil(() => state.ipcLog.some(x => x.cmd === 'jev_orquestacion_fijar' && x.args.modo === 'sombra'), 'jev_orquestacion_fijar invocado');
 
-    // Pulso: Detener todo operativo.
-    const haltBtn = root.querySelector<HTMLButtonElement>('[data-pulso-halt]');
-    assert(haltBtn, 'Botón Detener todo presente en Pulso');
-    assert(haltBtn.dataset.pulsoHalt === 'off', 'Detener todo inicialmente inactivo');
-    haltBtn.click();
-    await waitUntil(() => haltBtn.getAttribute('aria-label')?.startsWith('Confirmar') === true, 'el primer clic pide confirmación');
-    assert(appState.halt === false, 'el primer clic no detiene nada');
-    haltBtn.click();
-    await waitUntil(() => root.querySelector<HTMLButtonElement>('[data-pulso-halt]')?.dataset.pulsoHalt === 'on', 'Detener todo activado');
-    await waitUntil(() => appState.haltBusy === false, 'el núcleo confirma la parada');
-    assert(state.halted === true, 'Detener todo llega al núcleo, no es sólo una marca de la interfaz');
+    // Pulso abre Control. Una pulsación para parar y dos para reanudar.
+    root.querySelector<HTMLButtonElement>('button.pulso')!.click();
+    const haltButton = () => root.querySelector<HTMLButtonElement>('.ctrl-controls .ctrl-wide')!;
+    await waitUntil(() => haltButton()?.textContent?.trim() === 'Parar todo', 'Control abre en Ahora');
+    assert(appState.halt === false, 'abrir Control no detiene nada');
+    haltButton().click();
+    await waitUntil(() => haltButton()?.textContent?.trim() === 'Reanudar', 'el núcleo confirmó la parada');
+    assert(state.halted === true, 'Detener todo llega al núcleo');
     assert(appState.halt === true, 'appState.halt activado');
-    root.querySelector<HTMLButtonElement>('[data-pulso-halt]')!.click();
-    await waitUntil(() => root.querySelector<HTMLButtonElement>('[data-pulso-halt]')?.dataset.pulsoHalt === 'off', 'Detener todo reanudado');
+    haltButton().click();
+    await waitUntil(() => haltButton()?.textContent?.includes('Pulsa otra vez'), 'se muestra la segunda confirmación');
+    assert(state.halted === true, 'el primer clic no reanuda');
+    haltButton().click();
+    await waitUntil(() => haltButton()?.textContent?.trim() === 'Parar todo', 'el núcleo confirmó la reanudación');
     assert(appState.halt === false, 'appState.halt desactivado');
+    root.querySelector<HTMLButtonElement>('[aria-label="Cerrar Control"]')!.click();
     reportPhase('observar_parity_ok');
 
     // Cerrar Ajustes y volver a Flow para probar archivo y Focus.

@@ -46,7 +46,7 @@ type Found = (String, PathBuf, Option<String>);
 
 /// Un repositorio principal tiene `.git` como carpeta; los worktrees
 /// enlazados lo tienen como archivo y no se listan como proyectos.
-fn is_main_repo(path: &Path) -> bool {
+pub(crate) fn is_main_repo(path: &Path) -> bool {
     path.join(".git").is_dir()
 }
 
@@ -54,7 +54,7 @@ fn is_linked_worktree(path: &Path) -> bool {
     path.join(".git").is_file()
 }
 
-fn skipped(name: &str) -> bool {
+pub(crate) fn skipped(name: &str) -> bool {
     name.starts_with('.') || SKIP_DIRS.contains(&name)
 }
 
@@ -231,9 +231,80 @@ fn assemble(conn: &Connection, root: Option<String>, found: Vec<Found>) -> CmdRe
 }
 
 /// Valida que `path` sea un repositorio detectable bajo la raíz y devuelve
-/// su ruta tal como la produce `scan` (raíz + ruta relativa).
+/// su ruta tal como la produce `scan` (raíz + ruta relativa). Un repositorio que el
+/// usuario abrió desde fuera de la raíz (#405) vale con su propia ruta.
 pub(crate) fn project_path(conn: &Connection, path: &str) -> CmdResult<String> {
+    if let Some(outside) = outside_project(&outside_of(conn)?, path) { return Ok(outside); }
     project_path_in(&root_of(conn)?, path)
+}
+
+/// Repositorios que el usuario abrió desde fuera de la raíz, en rutas canónicas.
+const OUTSIDE_KEY: &str = "outside_projects";
+
+pub(crate) fn outside_of(conn: &Connection) -> CmdResult<Vec<String>> {
+    Ok(db::get_setting(conn, OUTSIDE_KEY).map_err(err)?.and_then(|raw| serde_json::from_str(&raw).ok()).unwrap_or_default())
+}
+
+/// La ruta registrada si `path` es uno de ellos y sigue siendo un repositorio principal.
+/// Se compara por ruta canónica: un enlace simbólico no amplía lo que se abrió.
+fn outside_project(outside: &[String], path: &str) -> Option<String> {
+    if outside.is_empty() { return None; }
+    let real = paths::to_string(&paths::canonical(Path::new(path)).ok()?);
+    outside.iter().find(|known| **known == real && is_main_repo(Path::new(known))).cloned()
+}
+
+/// Si la ruta exacta es un proyecto abierto desde fuera de la raíz.
+pub(crate) fn is_outside_project(conn: &Connection, path: &str) -> bool {
+    outside_of(conn).is_ok_and(|list| outside_project(&list, path).as_deref() == Some(path))
+}
+
+/// Carpeta dentro de la que se puede leer `path`: el proyecto de fuera que lo contiene
+/// o, si no hay ninguno, la carpeta de proyectos.
+pub(crate) fn scope_of(conn: &Connection, path: &Path) -> CmdResult<PathBuf> {
+    if let Ok(real) = paths::canonical(path) {
+        if let Some(known) = outside_of(conn)?.into_iter().map(PathBuf::from).find(|known| real.starts_with(known) && is_main_repo(known)) {
+            return Ok(known);
+        }
+    }
+    root_of(conn)
+}
+
+/// Registra un repositorio de fuera de la raíz. Devuelve la ruta con la que queda: la de
+/// `scan` si ya se detecta bajo la raíz. No escribe nada en la carpeta.
+pub(crate) fn add_outside(db: &Mutex<Connection>, path: &Path) -> CmdResult<String> {
+    let real = paths::canonical(path).map_err(|_| "esa carpeta ya no existe".to_string())?;
+    if !real.is_dir() { return Err("eso no es una carpeta".into()); }
+    if is_linked_worktree(&real) { return Err("es un worktree: abre su repositorio principal".into()); }
+    if !is_main_repo(&real) { return Err("esa carpeta no es un repositorio de Git".into()); }
+    let conn = db.lock().map_err(err)?;
+    if let Some(root) = db::get_setting(&conn, "root").map_err(err)?.map(PathBuf::from) {
+        if let Ok(root_c) = paths::canonical(&root) {
+            if is_discovered_project(&root_c, &real) {
+                let rel = real.strip_prefix(&root_c).map_err(err)?;
+                return Ok(paths::to_string(&root.join(rel)));
+            }
+            if root_c.starts_with(&real) { return Err("esa carpeta contiene tu carpeta de proyectos".into()); }
+        }
+    }
+    let real = paths::to_string(&real);
+    let mut list = outside_of(&conn)?;
+    if !list.contains(&real) {
+        list.push(real.clone());
+        db::set_setting(&conn, OUTSIDE_KEY, &serde_json::to_string(&list).map_err(err)?).map_err(err)?;
+    }
+    Ok(real)
+}
+
+/// Los de fuera que siguen en su sitio y que la raíz no detecta ya. Los ausentes no se
+/// olvidan: un disco externo puede volver.
+fn with_outside(mut found: Vec<Found>, outside: &[String]) -> Vec<Found> {
+    let known: std::collections::HashSet<PathBuf> = found.iter().filter_map(|(_, path, _)| paths::canonical(path).ok()).collect();
+    for path in outside.iter().map(PathBuf::from) {
+        if known.contains(&path) || !is_main_repo(&path) { continue; }
+        let Some(name) = path.file_name().map(|name| name.to_string_lossy().into_owned()) else { continue };
+        found.push((name, path, None));
+    }
+    found
 }
 
 /// Igual que `project_path`, pero con la raíz ya leída: solo E/S de disco, sin base de datos.
@@ -264,8 +335,11 @@ fn project_path_in(root: &Path, path: &str) -> CmdResult<String> {
 /// Si cambió durante el escaneo, se repite: nunca se registran proyectos de una raíz anterior.
 pub(crate) fn load_db(db: &Mutex<Connection>) -> CmdResult<Workspace> {
     for _ in 0..3 {
-        let root = db::get_setting(&*db.lock().map_err(err)?, "root").map_err(err)?;
-        let found = scan_root(root.as_deref())?;
+        let (root, outside) = {
+            let conn = db.lock().map_err(err)?;
+            (db::get_setting(&conn, "root").map_err(err)?, outside_of(&conn)?)
+        };
+        let found = with_outside(scan_root(root.as_deref())?, &outside);
         let conn = db.lock().map_err(err)?;
         if db::get_setting(&conn, "root").map_err(err)? == root {
             return assemble(&conn, root, found);
@@ -282,6 +356,8 @@ pub(crate) fn project_names_db(db: &Mutex<Connection>) -> CmdResult<std::collect
 
 /// `project_path` con la validación en disco fuera del lock; la raíz se reconfirma después.
 pub(crate) fn project_path_db(db: &Mutex<Connection>, path: &str) -> CmdResult<String> {
+    let outside = outside_of(&*db.lock().map_err(err)?)?;
+    if let Some(project) = outside_project(&outside, path) { return Ok(project); }
     let root = root_of(&*db.lock().map_err(err)?)?;
     io_probe();
     let project = project_path_in(&root, path)?;
@@ -347,17 +423,88 @@ pub fn default_root(app: AppHandle) -> CmdResult<String> {
 
 #[tauri::command]
 pub fn set_root(app: AppHandle, state: State<AppState>, path: String) -> CmdResult<Workspace> {
-    let root = paths::canonical(Path::new(&path)).map_err(|e| format!("{path}: {e}"))?;
-    if !root.is_dir() {
-        return Err(format!("{path} no es una carpeta"));
-    }
-    let root_s = paths::to_string(&root);
-    {
-        let conn = state.db.lock().map_err(err)?;
-        db::set_setting(&conn, "root", &root_s).map_err(err)?;
-    }
-    watch::start(&app, &root).map_err(err)?;
+    use_root(&app, Path::new(&path))?;
     load_db(&state.db)
+}
+
+fn use_root(app: &AppHandle, path: &Path) -> CmdResult<PathBuf> {
+    let root = paths::canonical(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    if !root.is_dir() {
+        return Err(format!("{} no es una carpeta", path.display()));
+    }
+    db::set_setting(&*app.state::<AppState>().db.lock().map_err(err)?, "root", &paths::to_string(&root)).map_err(err)?;
+    watch::start(app, &root).map_err(err)?;
+    Ok(root)
+}
+
+/// La raíz elegida o, si aún no hay ninguna, la de por defecto, que se crea al estrenarla:
+/// crear o clonar el primer proyecto no obliga a elegir carpeta antes (#405).
+pub(crate) fn ensure_root(app: &AppHandle) -> CmdResult<PathBuf> {
+    let current = db::get_setting(&*app.state::<AppState>().db.lock().map_err(err)?, "root").map_err(err)?;
+    if let Some(root) = current { return Ok(PathBuf::from(root)); }
+    let root = PathBuf::from(default_root(app.clone())?);
+    std::fs::create_dir_all(&root).map_err(|e| format!("no se puede crear {}: {e}", root.display()))?;
+    use_root(app, &root)
+}
+
+/// El espacio de trabajo y la ruta del proyecto que se acaba de crear, clonar o abrir.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    pub(crate) path: String,
+    #[serde(flatten)]
+    pub(crate) workspace: Workspace,
+}
+
+/// Un repositorio que hay bajo una carpeta que aún no es la raíz.
+#[derive(Serialize, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Candidate {
+    pub(crate) name: String,
+    pub(crate) path: String,
+    pub(crate) branch: Option<String>,
+    /// Segundos desde 1970 del último uso de Git en la carpeta.
+    pub(crate) used_at: Option<i64>,
+}
+
+pub(crate) fn candidates(root: &Path) -> CmdResult<Vec<Candidate>> {
+    if !root.is_dir() { return Ok(Vec::new()); }
+    Ok(scan_root(root.to_str())?.into_iter().map(|(name, path, _)| {
+        let git = path.join(".git");
+        let branch = std::fs::read_to_string(git.join("HEAD")).ok()
+            .and_then(|head| head.trim().strip_prefix("ref: refs/heads/").map(str::to_owned));
+        let used_at = ["index", "HEAD", "FETCH_HEAD"].iter()
+            .filter_map(|file| std::fs::metadata(git.join(file)).and_then(|meta| meta.modified()).ok())
+            .filter_map(|time| time.duration_since(std::time::UNIX_EPOCH).ok()).max().map(|age| age.as_secs() as i64);
+        Candidate { name, path: paths::to_string(&path), branch, used_at }
+    }).collect())
+}
+
+/// Primera elección de la bienvenida: `root` pasa a ser la carpeta de proyectos y lo que no
+/// se marcó queda archivado, que solo lo oculta. No toca ninguna carpeta.
+#[tauri::command]
+pub async fn workspace_adopt(app: AppHandle, root: String, selected: Vec<String>) -> CmdResult<Workspace> {
+    tauri::async_runtime::spawn_blocking(move || {
+        use_root(&app, Path::new(&root))?;
+        let db = &app.state::<AppState>().db;
+        adopt(db, &selected)?;
+        load_db(db)
+    }).await.map_err(err)?
+}
+
+pub(crate) fn adopt(db: &Mutex<Connection>, selected: &[String]) -> CmdResult<()> {
+    let selected: std::collections::HashSet<PathBuf> = selected.iter().filter_map(|path| paths::canonical(Path::new(path)).ok()).collect();
+    let workspace = load_db(db)?;
+    let mut conn = db.lock().map_err(err)?;
+    let tx = conn.transaction().map_err(err)?;
+    for project in &workspace.projects {
+        let keep = paths::canonical(Path::new(&project.path)).is_ok_and(|path| selected.contains(&path));
+        tx.execute(
+            "INSERT INTO projects (path, archived) VALUES (?1, ?2) ON CONFLICT(path) DO UPDATE SET archived = excluded.archived",
+            params![project.path, !keep as i64],
+        ).map_err(err)?;
+    }
+    tx.commit().map_err(err)
 }
 
 /// Dirección de clonado aceptada: `https://…`, `git@host:dueño/repo` o el
@@ -379,28 +526,6 @@ pub(crate) fn clone_target(input: &str) -> CmdResult<(String, String)> {
     if name.is_empty() || name.starts_with('.') || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) { return Err(bad()); }
     let name = name.to_string();
     Ok((url, name))
-}
-
-/// Clona un repositorio como proyecto nuevo dentro de la carpeta raíz. Usa
-/// las credenciales que git ya tenga (gh, llavero, SSH); no pide ninguna.
-#[tauri::command]
-pub async fn project_clone(app: AppHandle, address: String) -> CmdResult<Workspace> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let state = app.state::<AppState>();
-        let root = root_of(&*state.db.lock().map_err(err)?)?;
-        let (url, name) = clone_target(&address)?;
-        let dest = root.join(&name);
-        if dest.exists() { return Err(format!("ya existe {name} en la carpeta de proyectos")); }
-        let out = crate::cli::command(crate::cli::program("git"))
-            .args(["clone", "--", &url]).arg(&dest)
-            .env("GIT_TERMINAL_PROMPT", "0").stdin(std::process::Stdio::null()).output().map_err(err)?;
-        if !out.status.success() {
-            let e = String::from_utf8_lossy(&out.stderr);
-            let _ = std::fs::remove_dir_all(&dest);
-            return Err(e.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("git clone falló").to_string());
-        }
-        load_db(&state.db)
-    }).await.map_err(err)?
 }
 
 #[tauri::command]
@@ -476,8 +601,12 @@ pub fn set_archived(state: State<AppState>, path: String, archived: bool) -> Cmd
 
 /// Crea un proyecto nuevo en la raíz: carpeta vacía con `git init`.
 #[tauri::command]
-pub async fn create_project(app: AppHandle, name: String) -> CmdResult<Workspace> {
-    tauri::async_runtime::spawn_blocking(move || create_project_db(&app.state::<AppState>().db, &name)).await.map_err(err)?
+pub async fn create_project(app: AppHandle, name: String) -> CmdResult<Opened> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = ensure_root(&app)?;
+        let workspace = create_project_db(&app.state::<AppState>().db, &name)?;
+        Ok(Opened { path: paths::to_string(&root.join(name.trim())), workspace })
+    }).await.map_err(err)?
 }
 
 pub(crate) fn create_project_db(db: &Mutex<Connection>, name: &str) -> CmdResult<Workspace> {

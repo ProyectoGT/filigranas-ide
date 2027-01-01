@@ -123,7 +123,7 @@ const resultEl = document.getElementById('test-result')!;
       import('/src/next3/ui/editor.ts'),
       import('/src/drafts.ts'),
       import('/src/monacoLoader.ts'),
-      import('/src/next3/views/Simple.tsx'),
+      import('/src/next3/views/Archivos.tsx'),
       import('/src/next3/ui/WindowChrome.tsx'),
     ]);
 
@@ -131,6 +131,7 @@ const resultEl = document.getElementById('test-result')!;
     appState.workspaceFiles = [];
     const appToasts: { tone?: string; title?: string; detail?: string }[] = [];
     const fakeApp: any = {
+      projectId: () => null, sessionId: () => null, w: { sessions: [] }, api: {},
       real: true,
       theme: () => 'noche',
       toast: (t: any) => { appToasts.push(t); },
@@ -142,11 +143,11 @@ const resultEl = document.getElementById('test-result')!;
     render(() => <CloseGuard />, guardRoot);
 
     const boton = (scope: ParentNode, txt: string): HTMLButtonElement => {
-      const b = [...scope.querySelectorAll('button')].find(x => (x.textContent ?? '').trim() === txt);
+      const b = [...scope.querySelectorAll('button')].find(x => (x.getAttribute('aria-label') ?? x.textContent ?? '').trim() === txt);
       if (!b) throw new Error('botón no encontrado: ' + txt);
       return b as HTMLButtonElement;
     };
-    const aviso = () => vistaRoot.querySelector('.editor-callout');
+    const aviso = () => vistaRoot.querySelector('.ht-av');
     // El sustituto real de editor.ts es hijo directo del hueco con class «code»; el textarea
     // que Monaco mete dentro de su host es interno y no sirve para conducir la edición.
     const textarea = () => vistaRoot.querySelector('.editor-slot > textarea.code') as HTMLTextAreaElement | null;
@@ -274,15 +275,14 @@ const resultEl = document.getElementById('test-result')!;
       await abrir('/p/reini.txt');
       await waitUntil(() => !!aviso(), 'aviso de borrador recuperado');
       const av = aviso() as HTMLElement;
-      assert2(/El archivo cambió en disco desde que guardaste el borrador/.test(av.textContent ?? ''), 'avisado como conflicto');
-      assert2(av.classList.contains('bad'), 'marcado como conflicto');
+      assert2(/El archivo cambió en disco\. Este es tu borrador/.test(av.textContent ?? ''), 'avisado como conflicto');
       assert2(ed.content('/p/reini.txt') === 'borrador', 'se recupera el contenido del borrador');
       assert2(ed.baseOf('/p/reini.txt') === 'original', 'la base es la del borrador');
       guardar();
       await waitUntil(() => /El archivo cambió en disco/.test(toast()), 'guardado rechazado');
       assert2(state.disk['/p/reini.txt'] === 'externo', 'sin pisar');
       assert2(ed.dirty('/p/reini.txt') === true, 'sigue sucio');
-      boton(vistaRoot, 'Descartar').click();
+      boton(vistaRoot, 'Descartar cambios').click();
       await waitUntil(() => ed.dirty('/p/reini.txt') === false, 'descartado');
       assert2(state.disk['/p/reini.txt'] === 'externo');
       assert2(drafts.storedDraft(localStorage, '/p/reini.txt') === null, 'borrador retirado');
@@ -540,16 +540,16 @@ const resultEl = document.getElementById('test-result')!;
         await appActions.selectProject(caso.project);
         escribirDisco(caso.file, 'versión del árbol');
         assert2(await abrir(caso.file), 'archivo abierto (' + caso.label + ')');
-        boton(vistaRoot, 'Cambios').click();
-        await waitUntil(() => [...vistaRoot.querySelectorAll('button')].some(b => b.textContent === 'Editar'), 'diff abierto (' + caso.label + ')');
+        boton(vistaRoot, 'Ver cambios').click();
+        await waitUntil(() => [...vistaRoot.querySelectorAll('button')].some(b => b.getAttribute('aria-label') === 'Volver a editar'), 'diff abierto (' + caso.label + ')');
         assert2(state.diffCalls.length === 1 && state.diffCalls[0].path === 'docs/README.md',
           'ruta relativa enviada (' + caso.label + '): ' + JSON.stringify(state.diffCalls));
         assert2(state.diffRefCalls.length === 0, 'sin llamada a diffRef (' + caso.label + ')');
-        boton(vistaRoot, 'Editar').click();
+        boton(vistaRoot, 'Volver a editar').click();
       }
     }
 
-    // 16. Archivo fuera del proyecto (o hermano con mismo prefijo): muestra «Sin diff» y no llama a git_diff_texts.
+    // 16. Archivo fuera del proyecto (o hermano con mismo prefijo): muestra «No se pudieron ver los cambios» y no llama a git_diff_texts.
     {
       const sep = String.fromCharCode(92);
       const fuera = [
@@ -562,13 +562,13 @@ const resultEl = document.getElementById('test-result')!;
         await appActions.selectProject(caso.project);
         escribirDisco(caso.file, 'externo');
         assert2(await abrir(caso.file), 'archivo externo abierto (' + caso.label + ')');
-        boton(vistaRoot, 'Cambios').click();
-        await waitUntil(() => appToasts.some(t => t.title === 'Sin diff'), 'toast Sin diff (' + caso.label + ')');
-        const sinDiffToast = appToasts.find(t => t.title === 'Sin diff');
+        boton(vistaRoot, 'Ver cambios').click();
+        await waitUntil(() => appToasts.some(t => t.title === 'No se pudieron ver los cambios'), 'toast No se pudieron ver los cambios (' + caso.label + ')');
+        const sinDiffToast = appToasts.find(t => t.title === 'No se pudieron ver los cambios');
         assert2(sinDiffToast?.detail === 'El archivo no pertenece al proyecto activo.',
           'el detalle no debe incluir prefijo técnico Error: (' + caso.label + '): ' + JSON.stringify(sinDiffToast));
         assert2(state.diffCalls.length === 0, 'no invoca git_diff_texts fuera del proyecto (' + caso.label + ')');
-        assert2([...vistaRoot.querySelectorAll('button')].some(b => b.textContent === 'Cambios'), 'sigue en modo edición (' + caso.label + ')');
+        assert2([...vistaRoot.querySelectorAll('button')].some(b => b.getAttribute('aria-label') === 'Ver cambios'), 'sigue en modo edición (' + caso.label + ')');
       }
     }
 
@@ -578,14 +578,14 @@ const resultEl = document.getElementById('test-result')!;
       await appActions.selectProject('/p');
       escribirDisco('/worktree/docs/README.md', 'versión worktree');
       assert2(await appActions.openFileInEditor('/worktree/docs/README.md', 7, 'docs/README.md'), 'archivo con gitPath abierto');
-      boton(vistaRoot, 'Cambios').click();
-      await waitUntil(() => [...vistaRoot.querySelectorAll('button')].some(b => b.textContent === 'Editar'), 'diff con gitPath abierto');
+      boton(vistaRoot, 'Ver cambios').click();
+      await waitUntil(() => [...vistaRoot.querySelectorAll('button')].some(b => b.getAttribute('aria-label') === 'Volver a editar'), 'diff con gitPath abierto');
       assert2(state.diffRefCalls.length === 1, 'una llamada a diffRef');
       assert2(state.diffRefCalls[0].project === '/p' && state.diffRefCalls[0].mode === 'worktree'
         && state.diffRefCalls[0].path === 'docs/README.md' && state.diffRefCalls[0].session === 7,
         'argumentos de diffRef intactos: ' + JSON.stringify(state.diffRefCalls[0]));
       assert2(state.diffCalls.length === 0, 'no llama a diffTexts cuando existe gitPath');
-      boton(vistaRoot, 'Editar').click();
+      boton(vistaRoot, 'Volver a editar').click();
     }
 
     resultEl.textContent = 'PASS';

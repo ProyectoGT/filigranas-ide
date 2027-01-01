@@ -221,53 +221,46 @@ try {
     }
     const diag = await evalJs(`JSON.stringify({
       hasSide: !!document.querySelector('aside.side'),
-      hasPulso: !!document.querySelector('section.pulso'),
-      items: document.querySelectorAll('.pulso-item').length,
-      pulsoText: document.querySelector('section.pulso')?.textContent?.trim() ?? null,
+      hasPulso: !!document.querySelector('button.pulso'),
+      items: document.querySelectorAll('[data-pulso-kind]').length,
+      pulsoText: document.querySelector('button.pulso')?.textContent?.trim() ?? null,
       ipcLog: window.__pulsoIpcLog?.map(([c]) => c) ?? [],
     })`);
     throw new Error('Timeout esperando condición: ' + predicate + '\ndiag: ' + diag + '\nerrors: ' + JSON.stringify(pageErrors));
   };
 
-  // Plegado, Pulso es una línea que ya dice lo pendiente; al pulsarla se despliega la lista completa.
-  await waitFor(`/^2 pendientes · 2 en ejecución$/.test(document.querySelector('aside.side .pulso-foot-text')?.textContent?.trim() ?? '')`);
-  assert.equal(await evalJs(`document.querySelectorAll('.pulso-item').length`), 0, 'plegado no ocupa el lateral con filas');
-  await evalJs(`document.querySelector('.pulso-line').click()`);
-  await waitFor(`document.querySelector('aside.side section.pulso') && document.querySelectorAll('.pulso-item').length >= 3`);
-
-  // 1. Verificar posición: Pulso está en el lateral izquierdo, inmediatamente encima de .side-foot (Ajustes).
+  // Una entrada junto a Ajustes y una onda por sesión.
+  await waitFor(`document.querySelector('button.pulso[data-pulso-pending="1"][data-pulso-running="2"]')`);
+  assert.equal(await evalJs(`document.querySelectorAll('[data-pulso-kind]').length`), 0);
+  await evalJs(`document.querySelector('button.pulso').click()`);
+  await waitFor(`document.querySelector('#filigranas-control-surface .ctrl-thread[data-session="202"]')`);
   const layout = await evalJs(`(() => {
     const side = document.querySelector('aside.side');
-    const pulso = side.querySelector('section.pulso');
+    const pulso = side.querySelector('button.pulso');
     const foot = side.querySelector('.side-foot');
-    const pr = pulso.getBoundingClientRect();
-    const fr = foot.getBoundingClientRect();
     return {
       isBeforeFoot: pulso.nextElementSibling === foot,
-      aboveFoot: pr.bottom <= fr.top + 1,
-      hasAriaLabel: pulso.getAttribute('aria-label'),
+      aboveFoot: pulso.getBoundingClientRect().bottom <= foot.querySelector('.nav-item').getBoundingClientRect().top + 1,
+      label: pulso.getAttribute('aria-label'),
       hasAjustesInFoot: foot.textContent.includes('Ajustes'),
-      items: [...pulso.querySelectorAll('.pulso-item')].map(el => ({
-        kind: el.dataset.pulsoKind,
-        project: el.dataset.pulsoProject,
-        session: el.dataset.pulsoSession,
-        text: el.textContent.trim(),
-        aria: el.getAttribute('aria-label'),
-      })),
-      footText: pulso.querySelector('.pulso-foot-text').textContent.trim(),
+      triggers: side.querySelectorAll('button.pulso').length,
+      waves: pulso.querySelectorAll('.pulso-wave').length,
+      threads: document.querySelectorAll('.ctrl-thread').length,
+      betaError: !!document.querySelector('[data-pulso-kind="error"][data-pulso-session="204"]'),
+      betaPaused: !!document.querySelector('.ctrl-thread[data-paused="true"][data-session="203"] .pulso-wave.quiet'),
+      betaRunning: !!document.querySelector('.ctrl-thread[data-running="true"][data-session="202"] .pulso-wave:not(.quiet)'),
     };
   })()`);
 
-  assert.equal(layout.isBeforeFoot, true, 'Pulso debe ir inmediatamente encima de .side-foot (Ajustes)');
-  assert.equal(layout.aboveFoot, true, 'Pulso debe renderizar visualmente por encima de Ajustes');
+  assert.equal(layout.isBeforeFoot, true);
+  assert.equal(layout.aboveFoot, true);
   assert.equal(layout.hasAjustesInFoot, true);
-  assert.equal(layout.hasAriaLabel, 'Pulso global');
-
-  // 2. Verificar estados iniciales del proyecto inactivo Beta (error, pausa, ejecución) distinguidos.
-  assert.ok(layout.items.some(i => i.kind === 'error' && i.project === '/repo/beta' && i.session === '204'), 'error de Beta visible');
-  assert.ok(layout.items.some(i => i.kind === 'paused' && i.project === '/repo/beta' && i.session === '203'), 'pausa de Beta visible');
-  assert.ok(layout.items.some(i => i.kind === 'running' && i.project === '/repo/beta' && i.session === '202'), 'ejecución de Beta visible');
-  assert.equal(layout.footText, '2 pendientes · 2 en ejecución');
+  assert.match(layout.label, /^Control: 2 en marcha, 1 te espera$/);
+  assert.equal(layout.triggers, 1);
+  assert.equal(layout.waves, layout.threads);
+  assert.ok(layout.betaError, 'error de Beta visible');
+  assert.ok(layout.betaPaused, 'pausa de Beta visible');
+  assert.ok(layout.betaRunning, 'ejecución de Beta visible');
 
   // 3. Permiso activo en Alfa (presente en msgs/attention Y en permissionsBySession): una sola entrada,
   //    y un segundo permiso distinto de la misma sesión 101 aparece como segunda solicitud sin fusionarse.
@@ -275,27 +268,27 @@ try {
     id: 101,
     msg: { type: 'control_request', request_id: 'req-alfa-1', request: { tool_name: 'Bash', input: { command: 'pnpm test' } } }
   })`);
-  await waitFor(`document.querySelectorAll('.pulso-item[data-pulso-kind="permission"][data-pulso-session="101"]').length === 1`);
+  await waitFor(`document.querySelectorAll('[data-pulso-kind][data-pulso-kind="permission"][data-pulso-session="101"]').length === 1`);
 
   const activePerm1 = await evalJs(`({
-    count101: document.querySelectorAll('.pulso-item[data-pulso-kind="permission"][data-pulso-session="101"]').length,
-    badge: document.querySelector('.pulso-foot-text')?.textContent?.trim().split(' · ')[0],
+    count101: document.querySelectorAll('[data-pulso-kind][data-pulso-kind="permission"][data-pulso-session="101"]').length,
+    badge: document.querySelector('button.pulso')?.dataset.pulsoPending,
   })`);
   assert.equal(activePerm1.count101, 1, 'el mismo permiso activo no se duplica entre attention y permissionsBySession');
-  assert.equal(activePerm1.badge, '3 pendientes');
+  assert.equal(activePerm1.badge, '2');
 
   await evalJs(`window.__pulsoEmit('session', {
     id: 101,
     msg: { type: 'control_request', request_id: 'req-alfa-2', request: { tool_name: 'Write', input: { path: 'README.md' } } }
   })`);
-  await waitFor(`document.querySelectorAll('.pulso-item[data-pulso-kind="permission"][data-pulso-session="101"]').length === 2`);
+  await waitFor(`document.querySelectorAll('[data-pulso-kind][data-pulso-kind="permission"][data-pulso-session="101"]').length === 2`);
 
   const activePerm2 = await evalJs(`({
-    count101: document.querySelectorAll('.pulso-item[data-pulso-kind="permission"][data-pulso-session="101"]').length,
-    badge: document.querySelector('.pulso-foot-text')?.textContent?.trim().split(' · ')[0],
+    count101: document.querySelectorAll('[data-pulso-kind][data-pulso-kind="permission"][data-pulso-session="101"]').length,
+    badge: document.querySelector('button.pulso')?.dataset.pulsoPending,
   })`);
   assert.equal(activePerm2.count101, 2, 'dos permisos distintos de la misma sesión activa se mantienen separados');
-  assert.equal(activePerm2.badge, '4 pendientes');
+  assert.equal(activePerm2.badge, '3');
 
   // 4. Emitir un permiso real por evento Tauri para la sesión 201 de Beta (proyecto inactivo) SIN recargar.
   await evalJs(`window.__pulsoEmit('session', {
@@ -303,46 +296,47 @@ try {
     msg: { type: 'control_request', request_id: 'req-beta-live', request: { tool_name: 'Bash', input: { command: 'pnpm deploy' } } }
   })`);
 
-  await waitFor(`document.querySelector('.pulso-item[data-pulso-kind="permission"][data-pulso-session="201"]')`);
+  await waitFor(`document.querySelector('[data-pulso-kind][data-pulso-kind="permission"][data-pulso-session="201"]')`);
 
   const afterPerm = await evalJs(`(() => {
-    const el = document.querySelector('.pulso-item[data-pulso-kind="permission"][data-pulso-session="201"]');
+    const el = document.querySelector('[data-pulso-kind][data-pulso-kind="permission"][data-pulso-session="201"]');
     return {
       project: el.dataset.pulsoProject,
       text: el.textContent.trim(),
       aria: el.getAttribute('aria-label'),
-      badge: document.querySelector('.pulso-foot-text')?.textContent?.trim().split(' · ')[0],
+      badge: document.querySelector('button.pulso')?.dataset.pulsoPending,
     };
   })()`);
   assert.equal(afterPerm.project, '/repo/beta');
   assert.match(afterPerm.text, /Beta/);
-  assert.match(afterPerm.text, /Permiso/);
-  assert.equal(afterPerm.badge, '5 pendientes');
+  assert.match(afterPerm.aria, /Permiso/);
+  assert.equal(afterPerm.badge, '4');
 
-  // 5. Verificar estructura accesible ul > li > button (sin role="listitem" sobre el button) y navegación por teclado (Enter).
   const a11y = await evalJs(`(() => {
-    const list = document.querySelector('section.pulso ul.pulso-list');
-    const items = [...document.querySelectorAll('section.pulso button.pulso-item')];
+    const trigger = document.querySelector('button.pulso');
+    const dialog = document.getElementById(trigger.getAttribute('aria-controls'));
+    const items = [...dialog.querySelectorAll('[data-pulso-kind]')];
     return {
-      isUl: list?.tagName === 'UL',
-      allInsideLi: items.every(b => b.parentElement?.tagName === 'LI'),
-      noneOverridesRole: items.every(b => b.getAttribute('role') === null),
-      allNativeButtons: items.every(b => b.tagName === 'BUTTON' && b.type === 'button'),
+      expanded: trigger.getAttribute('aria-expanded'),
+      dialogRole: dialog.getAttribute('role'),
+      allNativeButtons: items.every(b => b.tagName === 'BUTTON' && b.type === 'button' && b.getAttribute('role') === null),
     };
   })()`);
-  assert.equal(a11y.isUl, true, 'la lista de Pulso es un <ul> semántico');
-  assert.equal(a11y.allInsideLi, true, 'cada botón vive dentro de un <li>');
-  assert.equal(a11y.noneOverridesRole, true, 'ningún botón sustituye su rol accesible nativo');
-  assert.equal(a11y.allNativeButtons, true, 'todos los elementos interactivos son botones nativos');
+  assert.equal(a11y.expanded, 'true');
+  assert.equal(a11y.dialogRole, 'dialog');
+  assert.equal(a11y.allNativeButtons, true);
 
   // Enfocar el permiso de Beta y activarlo con Enter (teclado real via CDP Input.dispatchKeyEvent).
-  await evalJs(`document.querySelector('.pulso-item[data-pulso-kind="permission"][data-pulso-session="201"]').focus()`);
+  await evalJs(`document.querySelector('[data-pulso-kind][data-pulso-kind="permission"][data-pulso-session="201"]').focus()`);
   await cdp('Input.dispatchKeyEvent', { type: 'rawKeyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
   await cdp('Input.dispatchKeyEvent', { type: 'char', text: '\r', unmodifiedText: '\r', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 });
   await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
   await waitFor(`window.__pulsoIpcLog.some(([c, a]) => c === 'session_history' && Number(a.id) === 201)`);
   await waitFor(`document.querySelector('.srow.on .stitle')?.textContent?.trim() === 'Beta Despliegue'`);
 
+  assert.equal(await evalJs(`Boolean(document.querySelector('#filigranas-control-surface'))`), false, 'Control se cierra al navegar');
+  await evalJs(`document.querySelector('button.pulso').click()`);
+  await waitFor(`document.querySelector('[data-pulso-kind="permission"][data-pulso-session="201"]')`);
   const navCheck = await evalJs(`(() => {
     const cmds = window.__pulsoIpcLog.map(([c]) => c);
     return {
@@ -350,7 +344,7 @@ try {
       loadedBetaSessions: window.__pulsoIpcLog.some(([c, a]) => c === 'session_list' && a.project === '/repo/beta'),
       loadedBetaHistory: window.__pulsoIpcLog.some(([c, a]) => c === 'session_history' && Number(a.id) === 201),
       activeRowText: document.querySelector('.srow.on .stitle')?.textContent?.trim() ?? null,
-      permStillVisible: Boolean(document.querySelector('.pulso-item[data-pulso-kind="permission"][data-pulso-session="201"]')),
+      permStillVisible: Boolean(document.querySelector('[data-pulso-kind][data-pulso-kind="permission"][data-pulso-session="201"]')),
     };
   })()`);
   assert.equal(navCheck.hasPermRespond, false, 'navegar nunca resuelve permisos ni envía mensajes');
@@ -363,8 +357,8 @@ try {
   const narrow = await evalJs(`(() => {
     const side = document.querySelector('aside.side');
     side.style.width = '200px';
-    const pulso = side.querySelector('section.pulso');
-    const items = [...pulso.querySelectorAll('.pulso-item')];
+    const pulso = side.querySelector('button.pulso');
+    const items = [...document.querySelectorAll('#filigranas-control-surface [data-pulso-kind]')];
     return {
       sideWidth: Math.round(side.getBoundingClientRect().width),
       pulsoOverflow: pulso.scrollWidth > pulso.clientWidth + 1,
@@ -377,10 +371,18 @@ try {
   assert.equal(narrow.anyItemOverflow, false, 'las filas de Pulso truncan limpiamente a 200px');
   assert.equal(narrow.allButtons, true, 'todos los elementos interactivos son botones nativos');
 
+  await evalJs(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'C', metaKey: true, ctrlKey: true, shiftKey: true, bubbles: true }))`);
+  await waitFor(`document.querySelector('button.pulso[aria-expanded="false"]')`);
   console.log('pulsoBrowser ok');
 } finally {
   try { ws.close(); } catch {}
   try { chrome.kill('SIGTERM'); } catch {}
+  server.closeAllConnections();
   server.close();
+  chrome.stdout?.destroy();
+  chrome.stderr?.destroy();
+  chrome.unref();
   try { rmSync(userDataDir, { recursive: true, force: true }); } catch {}
 }
+
+process.exit(0);

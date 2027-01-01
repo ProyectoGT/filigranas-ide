@@ -1,4 +1,4 @@
-// Studio, Larry, Browser, Contenedores y Ajustes: herramientas de trabajo completas.
+// Studio, Larry y Ajustes: herramientas de trabajo completas.
 import { For, Show, createEffect, createMemo, createSignal, on, onCleanup, onMount } from 'solid-js';
 import { THEMES } from '../types';
 import type { App } from '../store';
@@ -24,13 +24,23 @@ import { PERMS, engineLabel } from '../data/sessionConfig';
 import { GithubCuenta, JevAjustes } from './Cuentas';
 import { DatosAjustes } from './DatosAjustes';
 import { RealConexiones, RealPreferencias, RealSeguridad } from './Conexiones';
+import {
+  AGENTES_CONEXION,
+  cancelarAgente,
+  conectarAgente,
+  conexiones,
+  esAgenteConectable,
+  faseActiva,
+  refrescarConexiones,
+  textoFaseAgente,
+} from '../data/conexiones';
 import { ExtensionesPanel } from '../ui/ExtensionesPanel';
 import { IssuesPanel } from '../ui/IssuesPanel';
+import { registroDe } from '../data/registro';
 import { CiStatusPanel } from '../ui/CiStatusPanel';
 import StudioComparador from '../ui/StudioComparador';
 import { sessionNumber } from '../data/pure';
-import { QA_VIEWPORT, QaConsole, QaDom, QaGlove, QaPanel, createQa } from './BrowserQa';
-import { previewPendiente, tomarPreview, visita, type PreviewIntent } from '../ui/previewIntent';
+import { destinoProyecto } from '../data/destino';
 import {
   STUDIO_VIEWPORTS,
   clearStudioDraftContent,
@@ -41,7 +51,6 @@ import {
   readStudioDraft,
   rememberStudioArtifact,
   rememberedStudioArtifact,
-  resolveStudioTarget,
   writeStudioDraft,
   type StudioDraft,
 } from '../data/studioIdentidad';
@@ -59,7 +68,7 @@ function Mock(p: { v: string }) {
     <div class="mock" classList={{ v3 }}>
       <div class="mock-dlg">
         <div class="mock-ico"><Icon name="shield" size={18} /></div>
-        <b>{v3 ? 'Ejecutar migración 0042' : '¿Permitir que Rahul ejecute una migración?'}</b>
+        <b>{v3 ? 'Ejecutar migración 0042' : '¿Permitir que el Programador ejecute una migración?'}</b>
         <span class="mono">~/.filigranas/permisos.db</span>
         <Show when={!v3}><p>Esta acción modificará tu base de datos local. Puedes revocar el permiso en Ajustes en cualquier momento.</p></Show>
         <div class="mock-row"><Show when={v3}><span class="mock-scope">Sólo filigranas-ide</span></Show><span class="grow" /><i>Denegar</i><em>Permitir</em></div>
@@ -70,20 +79,6 @@ function Mock(p: { v: string }) {
 /** Modo real: una pantalla registrada sin URL no tiene nada que mostrar; no se sustituye por una demo. */
 function ScreenSinUrl(p: { name: string }) {
   return <div class="empty-state center"><p>«{p.name}» no tiene una URL registrada</p><span>No hay vista que mostrar. La pantalla se registró sin dirección o el servicio que la servía ya no está disponible.</span></div>;
-}
-/** Conversación dueña del proyecto activo: destino de briefs, referencias de issues y feedback de Studio. */
-function destinoProyecto(a: App) {
-  return resolveStudioTarget({
-    real: a.real,
-    projectId: a.projectId(),
-    projectName: a.project()?.name,
-    activeProject: a.real ? appState.activeProject : a.projectId(),
-    syncProject: a.w.sync?.project,
-    contextLoading: a.real ? (appState.contextLoad.project === a.projectId() && appState.contextLoad.loading) : false,
-    activeSessionId: a.api.activeSession?.() || a.sessionId() || null,
-    worldSessions: a.w.sessions,
-    coreSessions: a.real ? appState.sessions : undefined,
-  });
 }
 type StudioModo = 'canvas' | 'compare' | 'system' | 'versions';
 // Modo real: «Versiones» abre el comparador de artifacts H4 (RF-13), haya o no pantallas registradas.
@@ -196,7 +191,7 @@ function StudioView(p: { app: App; onModo: (m: StudioModo) => void }) {
         <Segmented value={mode()} onChange={m => (m === 'versions' ? p.onModo(m) : setMode(m))} options={a.real ? MODOS_REALES : [['canvas', 'Lienzo', 'canvas'], ['compare', 'Comparar', 'expand'], ['system', 'Sistema', 'studio']]} />
         <span class="flow-name">{art().name} <em>{a.real ? art().kind : `${art().kind} · ${art().by} · hace ${ago(art().updated)}`}</em></span>
         <span class="grow" />
-        <Show when={!a.real}><button class="btn quiet" onClick={() => a.toast({ tone: 'info', title: 'Steve prepara dos variantes', detail: art().name })}><Icon name="sparkle" size={14} />Variantes</button>
+        <Show when={!a.real}><button class="btn quiet" onClick={() => a.toast({ tone: 'info', title: 'El Planificador prepara dos variantes', detail: art().name })}><Icon name="sparkle" size={14} />Variantes</button>
         <button class="btn solid" onClick={() => a.toast({ tone: 'ok', title: 'Artifact publicado', detail: art().name + ' · enlace privado' })}>Publicar</button></Show>
       </header>
       <div class="studio-body">
@@ -860,8 +855,8 @@ export function Larry(p: { app: App }) {
         <Show when={st() === 'ramas'}><PanelRamas app={a} /></Show>
         <Show when={st() === 'cambios'}><PanelCambios app={a} /></Show>
         <Show when={a.real && st() === 'issues'}>
-          <p class="quiet" role="note">Puedes consultar issues y adjuntarlas a la conversación activa. Crear, editar y vincular issues a tareas estará disponible más adelante.</p>
-          <IssuesPanel project={a.projectId()} onAttachRef={adjuntarIssue} />
+          <IssuesPanel project={a.projectId()} onAttachRef={adjuntarIssue} onNueva={() => registroDe(a).setAnotando(true)}
+            enLista={n => registroDe(a).entradas().some(e => e.issue?.estado === 'enlazada' && e.issue.number === n)} onTraer={n => registroDe(a).traer(n)} />
         </Show>
         <Show when={st() === 'commits'}>
           <LarryCommits app={a} />
@@ -879,7 +874,7 @@ export function Larry(p: { app: App }) {
                 <div class="checks-row"><For each={pr.checks}>{([n, s]) => <span class={'chk ' + s}><i />{n}</span>}</For></div>
                 <Show when={!a.real && pr.checks.some(c => c[1] === 'bad')}>
                   <div class="callout bad"><Icon name="alert" size={16} /><div><strong>audit · cargo deny</strong><span>Licencia no permitida en crate «ring-compat 0.3». Hipótesis en Brain: sustituir por ring 0.17.</span></div>
-                    <button class="btn quiet" onClick={() => a.openSession('s3')}>Abrir con Dani</button></div>
+                    <button class="btn quiet" onClick={() => a.openSession('s3')}>Abrir con el Tester</button></div>
                 </Show>
               </article>
             )}</For>
@@ -912,189 +907,6 @@ export function Larry(p: { app: App }) {
           </div>
         </Show>
       </div>
-    </div>
-  );
-}
-
-/* ── Browser ─────────────────────────────────── */
-export function Browser(p: { app: App }) {
-  if (p.app.real) return <RealBrowser app={p.app} />;
-  return <DemoBrowser app={p.app} />;
-}
-/** Navegador real: servicios locales del proyecto en una vista aislada, con URL editable y vista de móvil. */
-function RealBrowser(p: { app: App }) {
-  const a = p.app;
-  const svc = () => (a.w as any).services as { id: string; name: string; state: string; port: number | null }[] ?? [];
-  let abierta = { visita: visita(), url: '' };
-  // Si el servicio de la página abierta sigue en marcha, otro que arranque no la sustituye.
-  const first = () => {
-    const urls = svc().filter(x => x.state === 'running' && x.port).map(x => `http://127.0.0.1:${x.port}/`);
-    return urls.find(u => abierta.visita === visita() && u === abierta.url) ?? urls[0] ?? '';
-  };
-  // La URL elegida (a mano o pedida por Quick Run) vale solo en la visita al proyecto en que se eligió.
-  const [nav, setNav] = createSignal<{ visita: number; url: string; origen: PreviewIntent | null } | null>(null);
-  const vigente = () => { const n = nav(); return n && n.visita === visita() ? n : null; };
-  const url = () => vigente()?.url ?? '';
-  const origen = () => vigente()?.origen ?? null;
-  const setUrl = (u: string) => setNav({ visita: visita(), url: u, origen: null });
-  createEffect(() => { if (!previewPendiente()) return; const t = tomarPreview(appState.activeProject); if (t) setNav({ visita: t.visita, url: t.url, origen: t }); });
-  const [device, setDevice] = createSignal<'desk' | 'phone'>('desk');
-  const cur = () => url() || first();
-  // Oculto no carga nada: conserva la página ya abierta en esta visita y lo nuevo espera a que se muestre.
-  const visible = () => a.tool() === 'browser' && !a.home() && !a.focus();
-  const pagina = createMemo(() => {
-    if (visible()) abierta = { visita: visita(), url: cur() };
-    return abierta.visita === visita() ? abierta.url : '';
-  });
-  const [tab, setTab] = createSignal<'svc' | 'qa' | 'console' | 'dom'>('svc');
-  let vp: HTMLDivElement | undefined;
-  const qa = createQa(a, cur);
-  return (
-    <div class="tool browser">
-      <header class="tool-head">
-        <form class="urlbar" onSubmit={e => { e.preventDefault(); const v = (e.currentTarget.elements.namedItem('u') as HTMLInputElement).value.trim(); setUrl(v && !/^https?:/.test(v) ? 'http://' + v : v); }}>
-          <Icon name="browse" size={14} /><input name="u" id="browser-url" value={cur()} placeholder="localhost:1420" spellcheck={false} />
-        </form>
-        <div class="seg-mini"><button classList={{ on: device() === 'desk' }} onClick={() => setDevice('desk')}><Icon name="side" size={14} /></button><button classList={{ on: device() === 'phone' }} onClick={() => setDevice('phone')}><Icon name="device" size={14} /></button></div>
-      </header>
-      <div class="browser-body">
-        <div class="viewport-wrap"><div class="viewport" classList={{ phone: device() === 'phone' }} ref={vp}>
-          <Show when={pagina()} fallback={<div class="empty-state center"><p>Nada que mostrar</p><span>Arranca un servicio local del proyecto o escribe una URL arriba.</span></div>}>
-            <Show when={origen()}>{o => <div class="qa-preview-note" role="status" data-preview={o().serviceId}>Preview de {o().serviceName} pedida desde Quick Run · puerto configurado, no comprobado</div>}</Show>
-            <Show when={qa.run()}><div class="qa-preview-note" role="status">Vista previa independiente: QA prueba su propio Chromium ({qa.run()!.url}); la evidencia es la del panel QA.</div></Show>
-            <iframe class="browser-frame" src={pagina()} title="Vista del navegador" sandbox="allow-scripts allow-same-origin allow-forms" />
-          </Show>
-          <QaGlove qa={qa} scale={() => (vp?.clientWidth ?? QA_VIEWPORT.w) / QA_VIEWPORT.w} />
-        </div></div>
-        <aside class="devtools">
-          <div class="tabs-mini"><For each={[['svc', 'Servicios'], ['qa', 'QA'], ['console', 'Consola'], ['dom', 'Elementos']] as const}>{([id, l]) => <button classList={{ on: tab() === id }} onClick={() => setTab(id)}>{l}<Show when={id === 'console' && qa.logs().some(x => x.kind === 'exception' || x.level === 'error')}><span class="cnt warn">{qa.logs().filter(x => x.kind === 'exception' || x.level === 'error').length}</span></Show></button>}</For></div>
-          <Show when={tab() === 'svc'}>
-            <For each={svc()} fallback={<p class="quiet">Sin servicios locales configurados.</p>}>{s => (
-              <button class="hrow" onClick={() => s.port && setUrl(`http://127.0.0.1:${s.port}/`)}><span class={'mark mark-' + (s.state === 'running' ? 'running' : s.state === 'failed' ? 'error' : 'idle')} /><b>{s.name}</b><em>{s.port ? ':' + s.port : ''} · {s.state}</em></button>
-            )}</For>
-          </Show>
-          <Show when={tab() === 'qa'}><QaPanel qa={qa} /></Show>
-          <Show when={tab() === 'console'}><QaConsole qa={qa} /></Show>
-          <Show when={tab() === 'dom'}><QaDom qa={qa} /></Show>
-        </aside>
-      </div>
-    </div>
-  );
-}
-function DemoBrowser(p: { app: App }) {
-  const a = p.app;
-  const [device, setDevice] = createSignal<'desk' | 'phone'>('desk');
-  const [tab, setTab] = createSignal<'qa' | 'console' | 'dom'>('qa');
-  const [revoked, setRevoked] = createSignal<string[]>([]);
-  const grants = [['Bash · cargo', 'filigranas-ide', 'hoy'], ['Edit · src-tauri/**', 'filigranas-ide', 'ayer'], ['Contenedor · node 24', 'filigranas-ide', '3 dic']];
-  return (
-    <div class="tool browser">
-      <header class="tool-head">
-        <div class="urlbar"><Icon name="browse" size={14} /><span>localhost:1420/<b>ajustes/permisos</b></span><span class="grow" /><span class="qa-badge"><span class="mark mark-running" />QA · Steve</span></div>
-        <div class="seg-mini"><button classList={{ on: device() === 'desk' }} onClick={() => setDevice('desk')}><Icon name="side" size={14} /></button><button classList={{ on: device() === 'phone' }} onClick={() => setDevice('phone')}><Icon name="device" size={14} /></button></div>
-      </header>
-      <div class="browser-body">
-        <div class="viewport-wrap"><div class="viewport" classList={{ phone: device() === 'phone' }}>
-          <div class="site">
-            <h2 class="serif">Permisos</h2>
-            <For each={grants.filter(g => !revoked().includes(g[0]))}>{g => <div class="grant"><b>{g[0]}</b><span>{g[1]}</span><span>{g[2]}</span><button onClick={() => { setRevoked(r => [...r, g[0]]); a.toast({ tone: 'warn', title: 'Permiso revocado', detail: g[0], action: { label: 'Deshacer', run: () => setRevoked(r => r.filter(x => x !== g[0])) } }, 10000); }}>Revocar</button></div>}</For>
-            <Show when={revoked().length === grants.length}><p class="quiet">No hay permisos concedidos en este proyecto.</p></Show>
-          </div>
-        </div></div>
-        <aside class="devtools">
-          <div class="tabs-mini"><For each={[['qa', 'QA'], ['console', 'Consola'], ['dom', 'Elementos']] as const}>{([id, l]) => <button classList={{ on: tab() === id }} onClick={() => setTab(id)}>{l}<Show when={id === 'console'}><span class="cnt warn">1</span></Show></button>}</For></div>
-          <Show when={tab() === 'qa'}>
-            <ol class="qa"><For each={a.w.qa}>{s => <li class={s.state}><span class="qa-dot" /><div><b>{s.label}</b><Show when={(s as any).detail}><span>{(s as any).detail}</span></Show></div></li>}</For></ol>
-            <div class="visual-diff"><div class="vd a">referencia</div><div class="vd b">actual<i /></div></div>
-          </Show>
-          <Show when={tab() === 'console'}><pre class="console"><span class="warn">⚠ [permisos] concesión heredada sin fecha: Bash · cargo</span>{'\n'}<span>ℹ HMR conectado</span></pre></Show>
-          <Show when={tab() === 'dom'}><pre class="console">{'<section class="permisos">\n  <h2>Permisos</h2>\n  <div class="grant" role="row">…</div>\n</section>'}</pre></Show>
-        </aside>
-      </div>
-    </div>
-  );
-}
-
-/* ── Contenedores ────────────────────────────── */
-export function Contenedores(p: { app: App }) {
-  const a = p.app;
-  const list = () => a.w.containers.filter(c => c.projectId === a.projectId());
-  const cur = () => a.w.containers.find(c => c.id === a.modes.container && c.projectId === a.projectId()) ?? list()[0];
-  const [cmd, setCmd] = createSignal('');
-  const [confirm, setConfirm] = createSignal(false);
-  const [busy, setBusy] = createSignal(false);
-  let alive = true;
-  onCleanup(() => { alive = false; });
-  createEffect(on(() => [a.projectId(), cur()?.id], () => setConfirm(false)));
-  const spark = (v: number[]) => {
-    if (!v.length) return '';
-    const m = Math.max(...v, 1);
-    if (v.length === 1) {
-      const y = 30 - (v[0] / m) * 28;
-      return `0,${y} 100,${y}`;
-    }
-    return v.map((x, i) => `${(i / (v.length - 1)) * 100},${30 - (x / m) * 28}`).join(' ');
-  };
-  const sync = () => (a.real ? a.w.sync : undefined);
-  const listo = () => !sync() || (sync()!.project === a.projectId() && sync()!.docker === 'ok');
-  // Acción sobre Docker: sólo se anuncia éxito tras confirmarlo el backend (que además refresca la lista).
-  const set = async (state: string, nombre: string, okTitle: string) => {
-    if (busy()) return;
-    const id = cur()?.id; if (!id) return;
-    if (!a.real) { a.setW('containers', c => c.id === id, 'state', state === 'restart' ? 'running' : state); return; }
-    setBusy(true);
-    try {
-      await a.api.containerAction?.(id, state === 'running' ? 'start' : state === 'stopped' ? 'stop' : 'restart');
-      if (!alive) return;
-      a.toast({ tone: 'ok', title: nombre + okTitle });
-    } catch (e) {
-      if (!alive) return;
-      a.toast({ tone: 'bad', title: 'No se pudo actuar sobre ' + nombre, detail: String(e) });
-    } finally {
-      if (alive) setBusy(false);
-    }
-  };
-  return (
-    <div class="tool cont">
-      <Show when={list().length} fallback={<div class="empty-state center"><p class="serif">{sync()?.docker === 'cargando' ? 'Leyendo Docker…' : sync()?.docker === 'error' ? 'No se pudo leer Docker' : sync() && sync()!.dockerStatus && sync()!.dockerStatus !== 'ok' ? 'Docker no disponible' : <>Sin entornos en {a.project()?.name}</>}</p><span>{sync()?.docker === 'error' ? 'Falló la lectura; no es lo mismo que no tener contenedores. Se reintenta en el siguiente refresco.' : sync()?.dockerMessage ? sync()!.dockerMessage : a.real ? 'Aquí aparecen los contenedores de Docker de este proyecto.' : 'Crea un sandbox desde una imagen o desde el devcontainer del repositorio.'}</span><Show when={!a.real}><button class="btn solid" onClick={() => a.toast({ tone: 'info', title: 'Preparando sandbox', detail: 'node:24-bookworm' })}>Crear sandbox</button></Show></div>}>
-        <div class="cont-body">
-          <nav class="cont-list">
-            <For each={list()}>{c => (
-              <button classList={{ on: c.id === cur()?.id }} onClick={() => a.setModes('container', c.id)}>
-                <span class={'mark mark-' + (c.state === 'running' ? 'running' : c.state === 'error' ? 'error' : 'idle')} />
-                <div><b>{c.name}</b><span>{c.image}</span></div>
-                <svg viewBox="0 0 100 30" class="spark"><polyline points={spark(c.cpu)} /></svg>
-              </button>
-            )}</For>
-          </nav>
-          <Show when={cur()}>{c => (
-            <div class="cont-main">
-              <header class="cont-head">
-                <div><h2 class="serif">{c().name}</h2><span>{c().image} · {c().ports.join(' · ') || 'sin puertos'} · {c().uptime}</span></div>
-                <span class="grow" />
-                <Show when={c().state === 'running'} fallback={<button class="btn solid" disabled={!listo() || busy()} onClick={() => void set('running', c().name, ' arrancado')}>Arrancar</button>}>
-                  <Show when={confirm()} fallback={<><button class="btn quiet" disabled={!listo() || busy()} onClick={() => void set('restart', c().name, ' reiniciado')}>Reiniciar</button><button class="btn quiet" disabled={!listo() || busy()} onClick={() => setConfirm(true)}>Detener</button></>}>
-                    <span class="confirm">¿Detener {c().name}? <button class="btn quiet" disabled={busy()} onClick={() => setConfirm(false)}>No</button><button class="btn danger" disabled={!listo() || busy()} onClick={() => { setConfirm(false); void set('stopped', c().name, ' detenido'); }}>Detener</button></span>
-                  </Show>
-                </Show>
-              </header>
-              <Show when={!a.real && c().state === 'error'}><div class="callout bad"><Icon name="alert" size={16} /><div><strong>Salió con código 137</strong><span>Memoria agotada (2 048 MB). Sube el límite o revisa la fuga en el watcher de Vite.</span></div></div></Show>
-              <Show when={!a.real}>
-              <div class="res">
-                <div><span>CPU</span><svg viewBox="0 0 100 30" preserveAspectRatio="none"><polyline points={spark(c().cpu)} /></svg><b>{c().cpu.at(-1) ?? 0} %</b></div>
-                <div><span>Memoria</span><div class="hair"><i style={{ width: (c().mem / c().memMax) * 100 + '%' }} /></div><b>{c().mem} / {c().memMax} MB</b></div>
-              </div>
-              <div class="term">
-                <pre>{a.w.logs.join('\n')}</pre>
-                <form onSubmit={e => { e.preventDefault(); if (!cmd()) return; a.setW('logs', l => [...l, '$ ' + cmd(), 'ejecutado en ' + c().name]); setCmd(''); }}>
-                  <span>$</span><input id="term-in" value={cmd()} onInput={e => setCmd(e.currentTarget.value)} placeholder="comando en el contenedor" />
-                </form>
-              </div>
-              </Show>
-            </div>
-          )}</Show>
-        </div>
-      </Show>
     </div>
   );
 }
@@ -1183,7 +995,6 @@ function JevOrquestacionProyecto(p: { app: App }) {
           <button class={'btn ' + (appState.halt ? 'solid' : 'danger')} disabled={appState.haltBusy} onClick={() => void appActions.toggleHalt()}>{appState.halt ? 'Reanudar' : 'Detener todo'}</button></div>
         <div class="set-row"><div><b>Automatizaciones</b><span>{appState.halt ? 'En pausa porque Detener está activo.' : globallyPaused() ? 'Pausa global activa en todos los proyectos.' : 'Revisiones programadas y sincronización activas.'}</span></div><span class="grow" />
           <button class="btn quiet" disabled={appState.halt} title={appState.halt ? 'Se reanudan al reanudar Detener' : undefined} onClick={() => controlActions.togglePause(appState.activeProject)}>{appState.halt || globallyPaused() ? 'Reanudar' : 'Pausar'}</button></div>
-        <div class="set-row"><div><b>Control H4</b><span>Aprobaciones, conexiones y parada de emergencia</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
       </div>
 
       <Show when={pendingAttention().length || perms().length}>
@@ -1246,6 +1057,14 @@ export function Ajustes(p: { app: App }) {
   const a = p.app;
   const secs: [string, string][] = [['modelos', 'Modelos'], ...(a.real ? [['github', 'GitHub'], ['jev', 'Jev'], ['extensiones', 'Extensiones']] : [['agentes', 'Agentes']]) as [string, string][], ['permisos', 'Permisos'], ['integraciones', 'Integraciones'], ...(a.real ? [['seguridad', 'Seguridad'], ['datos', 'Datos']] as [string, string][] : []), ['preferencias', 'Preferencias']];
   const s = () => a.modes.settings;
+  createEffect(on(() => [a.real, a.tool(), s()], () => {
+    if (a.real && a.tool() === 'ajustes' && s() === 'modelos') void refrescarConexiones();
+  }));
+  const proveedoresModelos = createMemo(() => {
+    const byId = new Map(appState.providersHealth.map((h) => [h.id, h]));
+    const ids = [...new Set([...AGENTES_CONEXION.map((ag) => ag.id), ...appState.providersHealth.map((h) => h.id)])];
+    return ids.map((id) => ({ id, health: byId.get(id) ?? null }));
+  });
   return (
     <div class="tool ajustes">
       <nav class="set-nav"><For each={secs}>{([id, l]) => <button classList={{ on: s() === id }} onClick={() => a.setModes('settings', id)}>{l}</button>}</For></nav>
@@ -1253,7 +1072,7 @@ export function Ajustes(p: { app: App }) {
         <Show when={s() === 'modelos'}>
           <h2 class="serif">Modelos</h2>
           <Show when={a.real} fallback={          <div class="set-rows">
-            <For each={[['claude-opus-5-5', 'Diseño, revisión adversarial', 'Steve, Jev'], ['claude-sonnet-5-5', 'Construcción y planificación', 'Rahul, Pep'], ['claude-haiku-5-5', 'Verificación, git, exploración', 'Dani, Larry, Luisito'], ['claude-fable-5-2', 'Sin asignar', '—']]}>{([m, d, w]) => (
+            <For each={[['claude-opus-5-5', 'Plan, diseño y auditoría', 'Planificador, Auditor, Jev'], ['claude-sonnet-5-5', 'Reparto y construcción', 'Programador, Orquestador'], ['claude-haiku-5-5', 'Verificación, git, exploración', 'Tester, Larry, Documentador'], ['claude-fable-5-2', 'Sin asignar', '—']]}>{([m, d, w]) => (
               <div class="set-row"><div><b class="mono">{m}</b><span>{d}</span></div><em>{w}</em><label class="toggle"><input type="checkbox" checked={w !== '—'} /><i /></label></div>
             )}</For>
           </div>
@@ -1265,11 +1084,38 @@ export function Ajustes(p: { app: App }) {
                 <Show when={q().lastError}><span>{q().lastError}</span></Show>
                 <For each={[...new Map([...q().windows, ...q().accountWindows].map(w => [w.label + '|' + (w.modelScope ?? ''), w])).values()]}>{w => <span class="mono">{w.label}{w.modelScope ? ' · ' + w.modelScope : ''}: {Math.round(w.usedPercent)} %</span>}</For></div>
                 <span class="grow" /><Show when={q().usedPercent !== null}><div class="hair q-bar"><i style={{ width: Math.min(100, q().usedPercent!) + '%' }} /></div></Show></div>); }}</For></div>
-            <div class="set-rows"><For each={appState.providersHealth} fallback={<p class="quiet">Sin proveedores detectados.</p>}>{h => (
-              <div class="set-row"><div><b>{engineLabel(h.id)}</b><span>{h.message || (h.quotaModel ?? '')}</span></div><span class="grow" />
-                <span class={'tag ' + (h.connected ? 'ok' : h.connected === false ? 'bad' : '')}>{h.connected ? 'conectado' : h.connected === false ? 'sin conexión' : 'sin comprobar'}</span>
-                <button class="btn quiet" onClick={() => void appActions.probeProvider(h.id)}>Comprobar</button></div>
-            )}</For></div>
+            <div class="set-rows"><For each={proveedoresModelos()}>{({ id, health }) => {
+              const agenteId = esAgenteConectable(id) ? id : null;
+              const conn = () => (agenteId ? conexiones.agentes[agenteId] : null);
+              const activo = () => (conn() && faseActiva(conn()!.phase) ? conn()!.phase : null);
+              const conectado = () => health?.connected === true || conn()?.connected === true;
+              const desconectado = () => !conectado() && (health?.connected === false || conn()?.connected === false || conn()?.installed === false);
+              const detalle = () => activo()
+                ? textoFaseAgente(activo())
+                : conn()?.error || health?.message || health?.quotaModel || '';
+              return (
+                <div class="set-row" data-provider-row={id}>
+                  <div><b>{engineLabel(id)}</b><span>{detalle()}</span></div>
+                  <span class="grow" />
+                  <span class={'tag ' + (conectado() ? 'ok' : desconectado() ? 'bad' : '')}>
+                    {conectado() ? 'conectado' : desconectado() ? 'sin conexión' : 'sin comprobar'}
+                  </span>
+                  <div class="prov-actions">
+                    <Show when={agenteId && !conectado()}>
+                      <Show
+                        when={!activo()}
+                        fallback={<button class="btn quiet" onClick={() => void cancelarAgente(agenteId!)}>Cancelar</button>}
+                      >
+                        <button class="btn solid" onClick={() => void conectarAgente(agenteId!)}>
+                          {conn()?.installed === false ? 'Instalar' : 'Conectar'}
+                        </button>
+                      </Show>
+                    </Show>
+                    <button class="btn quiet" onClick={() => void appActions.probeProvider(id)}>Comprobar</button>
+                  </div>
+                </div>
+              );
+            }}</For></div>
           </Show>
         </Show>
         <Show when={a.real && s() === 'github'}><h2 class="serif">GitHub</h2><GithubCuenta /></Show>
@@ -1288,7 +1134,7 @@ export function Ajustes(p: { app: App }) {
           <h2 class="serif">Permisos</h2>
           <p class="quiet">Cada conversación tiene su nivel. También puedes cambiarlo bajo el cuadro de mensaje.</p>
           <Show when={a.real} fallback={<div class="set-rows">
-            <For each={[['Bash · cargo', 'filigranas-ide', 'Rahul'], ['Edit · src-tauri/**', 'filigranas-ide', 'Rahul'], ['Contenedor · node 24', 'filigranas-ide', 'Dani'], ['Read · **', 'Bitacola', 'Luisito']]}>{([t, pj, by]) => (
+            <For each={[['Bash · cargo', 'filigranas-ide', 'Programador'], ['Edit · src-tauri/**', 'filigranas-ide', 'Programador'], ['Contenedor · node 24', 'filigranas-ide', 'Tester'], ['Read · **', 'Bitacola', 'Documentador']]}>{([t, pj, by]) => (
               <div class="set-row"><div><b>{t}</b><span>{pj}</span></div><em>{by}</em><button class="btn quiet" onClick={() => a.toast({ tone: 'warn', title: 'Revocado', detail: t, action: { label: 'Deshacer', run: () => {} } }, 10000)}>Revocar</button></div>
             )}</For>
           </div>}>
@@ -1308,7 +1154,6 @@ export function Ajustes(p: { app: App }) {
               <div class="set-row"><div><b>GitHub</b><span>{a.w.prs.length} pull requests en este repositorio</span></div><span class="grow" /><button class="btn quiet" onClick={() => a.setModes('settings', 'github')}>Cuenta</button></div>
               <div class="set-row"><div><b>Docker</b><span>{a.w.containers.length} contenedores en el proyecto</span></div></div>
               <div class="set-row"><div><b>Brain</b><span>{appState.brainEntries.length} recuerdos del proyecto</span></div></div>
-              <div class="set-row"><div><b>Conexiones y despliegues</b><span>Coolify, Cloudflare y aprobaciones H4</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
             </div>
             <RealConexiones onLinksChange={() => void a.api.larryRefresh?.()} />
           </Show>

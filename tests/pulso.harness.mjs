@@ -86,6 +86,7 @@ const stubs = new Map([
     const none=async()=>[];
     export const brain={links:none,canvas:async()=>null,saveCanvas:async()=>{},link:async()=>{},unlink:async()=>{}};
     export const dockerContainers={list:async()=>({status:'ok',message:null,engine:'docker',composeFiles:[],compose:[],linked:[],unlinked:[],images:[],stats:{}})};
+    export const sandboxes={list:none}; export const workSessions={current:async()=>null};
     export const gitOps={}; export const git={log:none,branchInventory:none}; export const githubPr={listRepo:async()=>({pulls:[]})};
     export const sessions={send:async()=>{throw new Error('no send')},interrupt:async()=>{}};
     export const coolify={listLinks:none}; export const flowRuntime={}; export const tasks={}; export const pr={}; export const cancelReview=async()=>{};
@@ -139,6 +140,9 @@ assert.equal(betaPerm.inactiveProject, true);
 assert.equal(p1.requests.find(r => r.kind === 'paused' && r.sessionId === '22')?.projectId, '/repo/beta');
 assert.deepEqual(p1.activity.map(a => a.sessionId).sort(), ['10', '21']);
 assert.equal(p1.activeProjectCount, 2);
+assert.deepEqual(p1.threads.map(t => t.sessionId).sort(), ['10', '20', '21', '22']);
+assert.equal(p1.threads.find(t => t.sessionId === '22')?.paused, true);
+assert.equal(p1.threads.find(t => t.sessionId === '20')?.running, false);
 
 // 2. Navegar al permiso de Beta cambia de proyecto y abre la sesión 20 SIN resolver el permiso.
 await app.openSession(betaPerm.sessionId, betaPerm.projectId);
@@ -158,5 +162,7 @@ assert.ok(alfaErr, 'error en Alfa (inactivo) reflejado sin recargar');
 assert.equal(alfaErr.inactiveProject, true);
 assert.deepEqual(p2.activity.map(a => a.sessionId), ['21'], 'sesión con error sale de ejecución');
 
+assert.equal(p2.threads.find(t => t.sessionId === '10')?.running, false);
+assert.equal(p2.threads.length, p1.threads.length);
 console.log('ok');
 process.exit(0);
