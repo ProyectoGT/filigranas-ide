@@ -76,6 +76,18 @@ pub async fn provider_probe(app: AppHandle, provider: String) -> CmdResult<Healt
     tauri::async_runtime::spawn_blocking(move || probe(&app, &provider)).await.map_err(err)?
 }
 
+/// Como [`probe`], sin conformarse con una observación reciente: tras iniciar sesión, la
+/// anterior seguiría diciendo que no la hay.
+pub(crate) fn probe_now(app: &AppHandle, id: &str) -> CmdResult<Health> {
+    {
+        let state = app.state::<AppState>();
+        let conn = state.db.lock().map_err(err)?;
+        let old = health(&conn, id);
+        store(&conn, &Health { observed_at: 0, ..old })?;
+    }
+    probe(app, id)
+}
+
 fn probe(app: &AppHandle, id: &str) -> CmdResult<Health> {
     if id == "agy" { return diagnose(app); }
     if id == "opencode" { return diagnose_opencode(app); }

@@ -1,29 +1,28 @@
 // Pulso global compacto en la columna izquierda, encima de Ajustes (RF-10, UX-35, UX-43).
 // Reutiliza exclusivamente fuentes y acciones canónicas existentes, sin store paralelo ni polling.
-import { For, Show, createEffect, createMemo, createSignal, onCleanup } from 'solid-js';
-import { appActions, appState } from '../../app/store';
-import { controlActions, globallyPaused } from '../../app/control/controlStore';
+import { For, Show, createMemo, createSignal, onCleanup } from 'solid-js';
+import { appState } from '../../app/store';
+import { controlActions, controlState, globallyPaused } from '../../app/control/controlStore';
 import type { App } from '../store';
 import {
   projectPulso,
-  type PulsoActivityItem,
+  type PulsoProjection,
+  type PulsoThread,
   type PulsoRequestItem,
 } from '../data/pulso';
 import { Icon } from '../ui/Icon';
-import './Pulso.css';
+import { combo } from '../ui/WindowChrome';
 
 
-export function Pulso(p: { app: App }) {
-  const a = p.app;
-  const [expanded, setExpanded] = createSignal(false);
-  const [armed, setArmed] = createSignal(false);
-  let armTimer: ReturnType<typeof setTimeout> | undefined;
-  const disarm = () => {
-    clearTimeout(armTimer);
-    setArmed(false);
-  };
-  onCleanup(disarm);
+const [pulsoSource, setPulsoSource] = createSignal<{
+  projection: () => PulsoProjection;
+  openRequest: (item: PulsoRequestItem) => void;
+  openSession: (item: PulsoThread) => void;
+  real: boolean;
+} | null>(null);
+export const controlPulso = () => pulsoSource();
 
+export function connectPulso(a: App) {
   const pulso = createMemo(() => {
     const rawAttention = a.attention();
     const attention = rawAttention.map(x => ({
@@ -59,8 +58,8 @@ export function Pulso(p: { app: App }) {
       id: s.id,
       project: s.project,
       engine: s.engine,
-      name: s.name,
-      title: s.title,
+      role: s.skillRole,
+      title: s.title || s.task || `Sesión #${s.id}`,
       paused: s.paused,
       status: s.status,
     }));
@@ -90,7 +89,7 @@ export function Pulso(p: { app: App }) {
       project: r.project,
       sessionId: r.sessionId,
       isPm: r.isPm,
-      name: r.name,
+      name: r.sessionId !== null ? `Sesión #${r.sessionId}` : r.name,
       engine: r.engine,
       closed: r.closed,
       paused: r.paused,
@@ -144,135 +143,56 @@ export function Pulso(p: { app: App }) {
     }
   };
 
-  const openActivity = (item: PulsoActivityItem) => {
+  const source = { projection: pulso, openRequest, openSession: (item: PulsoThread) => {
     void a.openSession(item.sessionId, item.projectId);
-  };
+  }, real: a.real };
+  setPulsoSource(source);
+  onCleanup(() => { if (pulsoSource() === source) setPulsoSource(null); });
+  return pulso;
+}
 
-  const total = createMemo(() => pulso().requests.length + pulso().activity.length);
+export const stopUnconfirmed = () => controlState.killSwitchReport?.tone === 'error' ||
+  (controlState.automationStatus?.halted === true && !controlState.haltConfirmed && !controlState.killSwitchBusy);
+export const allStopped = () => controlState.automationStatus?.halted === true && controlState.haltConfirmed &&
+  !stopUnconfirmed();
 
-  const statusText = createMemo(() => {
-    const d = pulso();
-    if (d.halted) return 'Detenido · envíos bloqueados';
-    // Lo que espera por ti va delante de lo que está en marcha.
-    if (d.pendingCount > 0) {
-      const pend = d.pendingCount === 1 ? '1 pendiente' : `${d.pendingCount} pendientes`;
-      return d.runningCount > 0 ? `${pend} · ${d.runningCount} en ejecución` : pend;
-    }
-    if (d.runningCount > 0) {
-      const ses = d.runningCount === 1 ? '1 en ejecución' : `${d.runningCount} en ejecución`;
-      const prj = d.activeProjectCount === 1 ? '1 proyecto' : `${d.activeProjectCount} proyectos`;
-      return `${ses} · ${prj}`;
-    }
-    if (d.automationsPaused) return 'Automatizaciones en pausa';
-    return 'Sin actividad';
-  });
+export function threadRunning(thread: PulsoThread) {
+  return !allStopped() && (thread.running || controlState.haltDetails.unconfirmed.includes(Number(thread.sessionId)));
+}
 
-  const statusTone = createMemo(() => {
-    const d = pulso();
-    if (d.halted) return 'bad';
-    if (d.requests.some(r => r.tone === 'bad')) return 'bad';
-    if (d.pendingCount > 0) return 'waiting';
-    if (d.runningCount > 0) return 'running';
-    if (d.automationsPaused) return 'paused';
-    return '';
-  });
-
-  createEffect(() => {
-    if (appState.halt || pulso().runningCount === 0) disarm();
-  });
-
-  function stopAll() {
-    if (appState.halt || armed()) {
-      disarm();
-      void appActions.toggleHalt();
-    } else {
-      setArmed(true);
-      armTimer = setTimeout(disarm, 3000);
-    }
-  }
-
+export function ThreadWave(p: { project: string; index: number; running: boolean; small?: boolean }) {
+  const height = p.small ? 16 : 26;
+  const length = p.small ? 34 : 60;
+  const amplitude = height * .72;
+  const d = `M${-length} ${height / 2}` + `q${length / 4} ${-amplitude} ${length / 2} 0t${length / 2} 0`.repeat(36);
+  const hue = () => [...p.project].reduce((hash, c) => (hash * 31 + c.charCodeAt(0)) % 360, 0);
   return (
-    <section class="pulso" aria-label="Pulso global" data-pulso-pending={pulso().pendingCount} data-pulso-running={pulso().runningCount}>
-      <Show when={expanded() && total() > 0}>
-        <ul class="pulso-list" aria-label="Actividad y solicitudes de Pulso">
-          <For each={pulso().requests}>{item => (
-            <li class="pulso-li">
-              <button
-                type="button"
-                class="pulso-item"
-                data-pulso-kind={item.kind}
-                data-pulso-project={item.projectId}
-                data-pulso-session={item.sessionId ?? ''}
-                title={`${item.projectName} · ${item.kindLabel}: ${item.title}${item.detail ? ` (${item.detail})` : ''}`}
-                aria-label={`${item.projectName}, ${item.kindLabel}: ${item.title}`}
-                onClick={() => openRequest(item)}
-              >
-                <span class={`pulso-dot ${item.tone}`} aria-hidden="true" />
-                <span class="pulso-item-text">{item.projectName} · {item.title}</span>
-                <span class={`pulso-item-kind ${item.tone}`}>{item.kindLabel}</span>
-              </button>
-            </li>
-          )}</For>
+    <svg class="pulso-wave" classList={{ quiet: !p.running }} height={height} aria-hidden="true"
+      style={{ '--wave-hue': hue(), '--wave-speed': `${2.6 + (p.index % 6) * .55}s`, '--wave-length': `${length}px` }}>
+      <g><path d={d} /></g>
+    </svg>
+  );
+}
 
-          <For each={pulso().activity}>{item => (
-            <li class="pulso-li">
-              <button
-                type="button"
-                class="pulso-item"
-                data-pulso-kind="running"
-                data-pulso-project={item.projectId}
-                data-pulso-session={item.sessionId}
-                title={`${item.projectName} · En ejecución: ${item.title}`}
-                aria-label={`${item.projectName}, En ejecución: ${item.title}`}
-                onClick={() => openActivity(item)}
-              >
-                <span class="pulso-dot running" aria-hidden="true" />
-                <span class="pulso-item-text">{item.projectName} · {item.title}</span>
-                <span class="pulso-item-kind running">Ejecutando</span>
-              </button>
-            </li>
-          )}</For>
-        </ul>
-      </Show>
-
-      <div class="pulso-foot" aria-live="polite">
-        <button type="button" class="ib pulso-line" classList={{ on: expanded() }} aria-expanded={expanded()} aria-disabled={!total()} data-n={'Actividad · ' + statusText()} onClick={() => total() && setExpanded(v => !v)}>
-          <Icon name="review" size={16} /><Show when={statusTone()}><i class={`pto ${statusTone()}`} aria-hidden="true" /></Show>
-          <span class="pulso-foot-text mv-sr">{statusText()}</span>
-        </button>
-        <Show when={a.real}>
-          <button
-            type="button"
-            class="ib"
-            classList={{ on: globallyPaused() }}
-            data-pulso-pause={globallyPaused() ? 'on' : 'off'}
-            aria-pressed={globallyPaused()}
-            aria-label={globallyPaused() ? 'Reanudar automatizaciones' : 'Pausar automatizaciones'}
-            data-n={globallyPaused() ? 'Reanudar automatizaciones' : 'Pausar automatizaciones'}
-            onClick={() => controlActions.togglePause(appState.activeProject)}
-          >
-            <Icon name={globallyPaused() ? 'play' : 'pause'} size={16} />
-          </button>
-          {/* Detener solo existe cuando hay algo que detener, y pide un segundo clic. */}
-          <Show when={appState.halt || pulso().runningCount > 0}>
-            <button
-              type="button"
-              class="ib pulso-stop"
-              classList={{ armed: armed(), on: appState.halt }}
-              data-pulso-halt={appState.halt ? 'on' : 'off'}
-              aria-pressed={appState.halt}
-              disabled={appState.haltBusy}
-              aria-label={appState.halt ? 'Reanudar' : armed() ? 'Confirmar: detener todas las sesiones' : 'Detener todas las sesiones'}
-              data-n={appState.halt ? 'Reanudar en todos los proyectos' : 'Parar las sesiones, pausar las automatizaciones y bloquear envíos'}
-              onClick={stopAll}
-            >
-              <Show when={!appState.halt && !armed()} fallback={<span>{appState.halt ? 'Reanudar' : '¿Detener todo?'}</span>}>
-                <Icon name="stop" size={16} />
-              </Show>
-            </button>
-          </Show>
-        </Show>
-      </div>
-    </section>
+export function Pulso() {
+  const threads = () => controlPulso()?.projection().threads ?? [];
+  const thread = (id: string) => threads().find(item => item.sessionId === id)!;
+  const running = () => threads().filter(threadRunning).length;
+  const pending = () => controlPulso()?.projection().requests.filter(item => item.kind !== 'paused').length ?? 0;
+  const description = () => allStopped() ? 'Todo parado' : stopUnconfirmed() ? 'La parada no está confirmada' :
+    running() || pending() ? [running() && `${running()} en marcha`, pending() && `${pending()} te ${pending() === 1 ? 'espera' : 'esperan'}`].filter(Boolean).join(', ') : 'En calma';
+  return (
+    <button type="button" class="pulso" id="control-surface-trigger" data-pulso-running={running()} data-pulso-pending={pending()}
+      aria-label={`Control: ${description()}`} aria-expanded={controlState.open} aria-haspopup="dialog"
+      aria-controls="filigranas-control-surface" title={`Control · ${combo('⇧C')}`} data-n="Control" data-k={combo('⇧C')}
+      onClick={() => controlActions.toggle(appState.activeProject)}>
+      <span class="pulso-waves" aria-hidden="true">
+        <For each={threads().map(item => item.sessionId)}>
+          {(id, i) => <ThreadWave project={thread(id).projectId} index={i()} running={threadRunning(thread(id))} small />}
+        </For>
+      </span>
+      <Show when={running()}><span>{running()}</span></Show>
+      <Show when={pending()}><span class="pulso-pending"><Icon name="bell" size={13} />{pending()}</span></Show>
+    </button>
   );
 }

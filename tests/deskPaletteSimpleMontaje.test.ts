@@ -338,7 +338,7 @@ const cases: Record<string, string> = {
       return original(cmd, args);
     };
     const clone = clonarProyecto(' repo '), twice = clonarProyecto('repo'); await wait(10);
-    clones.forEach(r => r({ root: '/repo', groups: [], projects: state.projects }));
+    clones.forEach(r => r({ path: '/repo/alfa', root: '/repo', groups: [], projects: state.projects }));
     assert((await Promise.all([clone, twice])).join() === 'true,false' && calls === 1, 'Clona una sola vez');
     window.__TAURI_INTERNALS__.invoke = async (cmd, args) => { if (cmd === 'project_clone' || cmd === 'set_root') throw new Error('denegado'); if (cmd === 'plugin:dialog|open') return '/bad'; return original(cmd, args); };
     assert(!await clonarProyecto('repo') && !await elegirRaizProyectos(), 'No anuncia éxito ante rechazo');

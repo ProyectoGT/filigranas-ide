@@ -430,10 +430,13 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
     await call('Page.enable'); await call('Runtime.enable'); await call('Network.enable');
     await cdp.call('Browser.setDownloadBehavior', { behavior: 'deny' });
     await call('Emulation.setDeviceMetricsOverride', { width: 1100, height: 760, deviceScaleFactor: 1, mobile: false });
-    // Los mounts de test fijan una línea base de movimiento: los runners de CI pueden arrancar
-    // con «reducir movimiento» a nivel de SO, lo que anularía las animaciones/transiciones
-    // (styles.css: @media prefers-reduced-motion) que varias pruebas verifican.
-    if (motionPref) await call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: motionPref }] });
+    // Los mounts fijan una línea base de movimiento salvo que una prueba pida otra.
+    const reducedMotion = config.reducedMotion ?? motionPref;
+    if (reducedMotion === 'no-preference' || reducedMotion === 'reduce') {
+      await call('Emulation.setEmulatedMedia', {
+        features: [{ name: 'prefers-reduced-motion', value: reducedMotion }],
+      });
+    }
     await cdp.call('Target.setDiscoverTargets', { discover: true });
     const cookieStoreMs = await ensureCookieStore(
       (method, params, sessionId, timeoutMs) => callWithDeadline(cdp, timeoutMs, method, params, sessionId),
@@ -605,9 +608,7 @@ export async function launch(config, { candidates, localTimeoutMs, diagnoseNavig
         const hash = createHash('sha256').update(bytes).digest('hex');
         await mkdir(config.evidenceDir, { recursive: true });
         await writeFile(join(config.evidenceDir, hash + '.png'), bytes, { flag: 'wx' }).catch(e => { if (e.code !== 'EEXIST') throw e; });
-        // La ruta identifica con qué referencia se compara; sin query, que puede llevar datos.
-        const path = String(await evaluate('location.pathname')).slice(0, 1024);
-        observation = { artifact: hash + '.png', sha256: hash, bytes: bytes.length, path };
+        observation = { artifact: hash + '.png', sha256: hash, bytes: bytes.length };
         if (a.kind === 'assertVisual' && hash !== a.expectedSha256) {
           const error=Error('qa_visual_assertion_failed'); error.observation=observation; throw error;
         }

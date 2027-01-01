@@ -759,19 +759,95 @@ pub fn build_supervision_snapshot(
     })
 }
 
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BudgetRetry {
+    project: String,
+    encargo_id: i64,
+}
+
+fn budget_retry_key(id: i64) -> String {
+    format!("h3-budget-admission:{id}")
+}
+
+fn apply_admission(
+    conn: &Connection,
+    req: AdmissionRequest,
+    diag: &sandbox::SandboxDiagnostics,
+    requeue_blocked: bool,
+) -> CmdResult<AdmissionDecision> {
+    let tx = conn.unchecked_transaction().map_err(err)?;
+    let key = budget_retry_key(req.encargo_id);
+    let decision = admit_encargo(&tx, &req, diag).map_err(err)?;
+    if requeue_blocked && decision.admitted {
+        tx.execute(
+            "UPDATE engineering_envelopes SET status='prepared'
+             WHERE project=?1 AND id=?2 AND status='blocked'",
+            params![req.project, req.encargo_id],
+        ).map_err(err)?;
+    }
+    if decision.status == "blocked_budget" {
+        crate::db::set_setting(&tx, &key, &serde_json::to_string(&req).map_err(err)?).map_err(err)?;
+    } else {
+        tx.execute("DELETE FROM settings WHERE key=?1", [&key]).map_err(err)?;
+    }
+    tx.commit().map_err(err)?;
+    Ok(decision)
+}
+
+fn retry_budget_admission(
+    conn: &Connection,
+    project: &str,
+    encargo_id: i64,
+    diag: &sandbox::SandboxDiagnostics,
+) -> CmdResult<AdmissionDecision> {
+    let saved = crate::db::get_setting(conn, &budget_retry_key(encargo_id))
+        .map_err(err)?
+        .ok_or("El núcleo no conserva los datos de admisión de este encargo")?;
+    let mut req: AdmissionRequest = serde_json::from_str(&saved).map_err(err)?;
+    let retryable: bool = conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM engineering_envelopes
+         WHERE id=?1 AND project=?2 AND status IN ('prepared','dispatched','blocked')
+           AND admission_status='blocked_budget')",
+        params![encargo_id, project],
+        |row| row.get(0),
+    ).map_err(err)?;
+    if req.project != project || req.encargo_id != encargo_id || !retryable {
+        return Err("El encargo ya no está bloqueado por presupuesto en este proyecto".into());
+    }
+    // El nuevo tope se lee de la política, conservando el resto de la solicitud.
+    req.max_budget_cents = None;
+    let decision = evaluate_admission(conn, &req, diag).map_err(err)?;
+    if !decision.admitted {
+        return Ok(decision);
+    }
+    apply_admission(conn, req, diag, true)
+}
+
 // La sonda de `sbx` lanza procesos y espera con `block_on`: en un comando síncrono ocuparía el
 // hilo principal y podía bloquearse con el pool de tokio esperando a ese mismo hilo. Se ejecuta
 // como `sandbox_diagnostics`: comando asíncrono y trabajo en `spawn_blocking`. Mismo contrato IPC.
 #[tauri::command]
-pub async fn h3_admit_encargo(app: AppHandle, req: AdmissionRequest) -> CmdResult<AdmissionDecision> {
+pub async fn h3_admit_encargo(
+    app: AppHandle,
+    req: Option<AdmissionRequest>,
+    retry: Option<BudgetRetry>,
+) -> CmdResult<AdmissionDecision> {
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<AppState>();
         let diag = sandbox::detect_host_sandbox();
-        let conn = state.db.lock().map_err(|e| err(e.to_string()))?;
-        let canon = workspace::project_path(&conn, &req.project)?;
-        let mut normalized = req;
-        normalized.project = canon;
-        admit_encargo(&conn, &normalized, &diag).map_err(|e| err(e.to_string()))
+        let conn = state.db.lock().map_err(err)?;
+        match (req, retry) {
+            (Some(mut req), None) => {
+                req.project = workspace::project_path(&conn, &req.project)?;
+                apply_admission(&conn, req, &diag, false)
+            }
+            (None, Some(retry)) => {
+                let project = workspace::project_path(&conn, &retry.project)?;
+                retry_budget_admission(&conn, &project, retry.encargo_id, &diag)
+            }
+            _ => Err("Indica una solicitud de admisión o un reintento por presupuesto".into()),
+        }
     }).await.map_err(err)?
 }
 
@@ -911,6 +987,39 @@ mod tests {
             approval_granted: false,
             kill_switch_active: false,
         }
+    }
+
+    #[test]
+    fn budget_retry_uses_the_saved_request_and_preserves_a_paused_policy() {
+        let conn = db::open(std::path::Path::new(":memory:")).unwrap();
+        conn.execute_batch(
+            "INSERT INTO engineering_contracts(id,project,title) VALUES(1,'/proj/demo','T');
+             INSERT INTO engineering_revisions(id,contract_id,revision_no) VALUES(1,1,1);
+             INSERT INTO engineering_envelopes(id,project,revision_id,role,checkout_path,user_instruction,status)
+                 VALUES(1,'/proj/demo',1,'implementer','/proj/demo-wt1','Continuar','blocked');"
+        ).unwrap();
+        let diag = sandbox::evaluate_diagnostics(None, false);
+        let mut req = base_req();
+        req.max_budget_cents = Some(20);
+        assert_eq!(apply_admission(&conn, req, &diag, false).unwrap().status, "blocked_budget");
+        let project = "/proj/demo";
+        conn.execute(
+            "INSERT INTO engineering_autonomy_policies(project,workspace_key,max_budget_cents,paused)
+             VALUES(?1,'default',520,1)",
+            [project],
+        ).unwrap();
+        assert!(retry_budget_admission(&conn, "/other", 1, &diag).is_err());
+        assert_eq!(retry_budget_admission(&conn, project, 1, &diag).unwrap().status, "blocked_killswitch");
+        assert_eq!(list_encargos(&conn, project, 1).unwrap()[0].admission_status, "blocked_budget");
+        conn.execute("UPDATE engineering_autonomy_policies SET paused=0 WHERE project=?1", [project]).unwrap();
+        let result = retry_budget_admission(&conn, project, 1, &diag).unwrap();
+        assert!(result.admitted);
+        assert_eq!(result.budget.estimated_cents, 100);
+        assert_eq!(result.budget.max_budget_cents, Some(520));
+        let encargo = &list_encargos(&conn, project, 1).unwrap()[0];
+        assert_eq!(encargo.admission_status, "admitted");
+        assert_eq!(encargo.status, "prepared");
+        assert!(retry_budget_admission(&conn, project, 1, &diag).is_err());
     }
 
     #[test]

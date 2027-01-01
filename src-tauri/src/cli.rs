@@ -139,12 +139,27 @@ pub(crate) fn login_path() -> Option<&'static str> {
             let shell = std::env::var("SHELL").unwrap_or_else(|_| "/bin/zsh".into());
             let mut probe = command(shell);
             probe.args(["-ilc", "printf '\\n<<%s>>' \"$PATH\""]);
-            capture_marked_path(probe, LOGIN_PATH_LIMIT)
+            let found = capture_marked_path(probe, LOGIN_PATH_LIMIT);
+            with_install_dirs(found.or_else(|| std::env::var("PATH").ok()), std::env::var_os("HOME").map(Into::into))
         }
         #[cfg(not(unix))]
         None
     })
     .as_deref()
+}
+
+/// Añade al final las carpetas donde dejan sus CLI los instaladores oficiales (#405). El PATH
+/// se lee una sola vez: sin ellas, un agente instalado desde la app no se vería hasta reiniciar.
+#[cfg(unix)]
+fn with_install_dirs(path: Option<String>, home: Option<std::path::PathBuf>) -> Option<String> {
+    let (mut path, home) = (path?, home?);
+    for dir in [".local/bin", ".opencode/bin"].map(|dir| home.join(dir).to_string_lossy().into_owned()) {
+        if !path.split(':').any(|known| known == dir) {
+            path.push(':');
+            path.push_str(&dir);
+        }
+    }
+    Some(path)
 }
 
 /// Plazo del shell de inicio que descubre el `PATH`. Un `.zshrc` bloqueado no puede
@@ -433,6 +448,16 @@ pub(crate) fn kill_child_tree(mut child: Child) -> bool {
         });
     }
     tree_signalled && exited
+}
+
+/// Como [`kill_child_tree`] cuando el `Child` lo tiene otro hilo, que es quien lo recoge.
+pub(crate) fn kill_pid_tree(pid: u32) {
+    #[cfg(unix)]
+    if let Some(group) = child_group_target(pid) {
+        unsafe { libc::kill(group, libc::SIGKILL); }
+    }
+    #[cfg(windows)]
+    taskkill_tree(pid);
 }
 
 /// Bounded graceful shutdown, followed by cleanup of our own process group (H1 / HALL-031).

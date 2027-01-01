@@ -113,13 +113,13 @@ pub fn runtime_origins(conn: &Connection, session: &QaSession) -> CmdResult<Vec<
 
 /// Explicit UI decision for a single public HTTPS origin, read-only and lease-bound.
 #[tauri::command]
-pub fn qa_public_origin_grant(app:AppHandle,session_id:i64,actor_id:String,project:Option<String>) -> CmdResult<()> {
+pub fn qa_public_origin_grant(app:AppHandle,session_id:i64,actor_id:String,project:Option<String>) -> CmdResult<i64> {
     let state=app.state::<AppState>();let conn=state.db.lock().map_err(err)?;
     require_project(&conn,session_id,project.as_deref())?;
     grant_public_origin(&conn,session_id,&actor_id)
 }
 
-pub fn grant_public_origin(conn:&Connection,session_id:i64,actor:&str) -> CmdResult<()> {
+pub fn grant_public_origin(conn:&Connection,session_id:i64,actor:&str) -> CmdResult<i64> {
     bounded(actor, MAX_ACTOR_BYTES, "actorId")?;
     let s=read_session(conn,session_id)?;
     if actor.trim().is_empty() || s.allowlist.len()!=1 || s.lease_holder!="agent" || s.status!="running" {
@@ -128,10 +128,9 @@ pub fn grant_public_origin(conn:&Connection,session_id:i64,actor:&str) -> CmdRes
     let url=Url::parse(&s.allowlist[0]).map_err(err)?;
     if url.scheme()!="https" || url.port_or_known_default()!=Some(443) {return Err("qa_https_port_required".into());}
     crate::integrations::http::validate_url(url.as_str(),&crate::integrations::http::Policy::public(&[])).map_err(err)?;
-    conn.execute("INSERT INTO qa_public_origin_grants(session_id,origin,actor,lease_generation,expires_at) VALUES(?1,?2,?3,?4,unixepoch()+300)
-       ON CONFLICT(session_id) DO UPDATE SET origin=excluded.origin,actor=excluded.actor,lease_generation=excluded.lease_generation,expires_at=excluded.expires_at",
-       params![session_id,s.allowlist[0],actor,s.lease_generation]).map_err(err)?;
-    Ok(())
+    conn.query_row("INSERT INTO qa_public_origin_grants(session_id,origin,actor,lease_generation,expires_at) VALUES(?1,?2,?3,?4,unixepoch()+300)
+       ON CONFLICT(session_id) DO UPDATE SET origin=excluded.origin,actor=excluded.actor,lease_generation=excluded.lease_generation,expires_at=excluded.expires_at RETURNING expires_at",
+       params![session_id,s.allowlist[0],actor,s.lease_generation], |row| row.get(0)).map_err(err)
 }
 
 pub fn authorize_runtime_actor(conn:&Connection,session:&QaSession,actor:&str) -> CmdResult<()> {
@@ -224,6 +223,58 @@ fn sha256_hex(input: &str) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// Las órdenes llegan en JSON desde JavaScript y se serializan de nuevo en el
+/// runtime. El orden de las claves no forma parte del permiso.
+fn mutation_params_hash(raw: &str) -> String {
+    if let Ok(mut value) = serde_json::from_str::<serde_json::Value>(raw) {
+        value.sort_all_objects();
+        return sha256_hex(&value.to_string());
+    }
+    sha256_hex(raw.trim())
+}
+
+/// Retira solo la concesión indicada de la generación vigente.
+pub fn revoke_grant(
+    conn: &Connection,
+    session_id: i64,
+    actor_id: &str,
+    token: Option<&str>,
+) -> CmdResult<bool> {
+    let removed = if let Some(token) = token {
+        bounded(token, 128, "token")?;
+        conn.execute(
+            "DELETE FROM qa_mutation_approvals
+             WHERE session_id = ?1 AND actor_id = ?2 AND token_hash = ?3
+               AND consumed_at IS NULL
+               AND lease_generation = (SELECT lease_generation FROM qa_sessions WHERE id = ?1)",
+            params![session_id, actor_id, sha256_hex(token)],
+        )
+    } else {
+        conn.execute(
+            "DELETE FROM qa_public_origin_grants
+             WHERE session_id = ?1 AND actor = ?2
+               AND lease_generation = (SELECT lease_generation FROM qa_sessions WHERE id = ?1)",
+            params![session_id, actor_id],
+        )
+    }
+    .map_err(err)?;
+    Ok(removed == 1)
+}
+
+#[tauri::command]
+pub fn qa_grant_revoke(
+    app: AppHandle,
+    session_id: i64,
+    actor_id: String,
+    token: Option<String>,
+    project: String,
+) -> CmdResult<bool> {
+    let state = app.state::<AppState>();
+    let conn = state.db.lock().map_err(err)?;
+    require_project(&conn, session_id, Some(&project))?;
+    revoke_grant(&conn, session_id, &actor_id, token.as_deref())
+}
+
 /// Emite un token de aprobación de un solo uso ligado a
 /// `(session_id, lease_generation, origin, actor_id, action_kind, target_selector, params_hash)`.
 #[allow(clippy::too_many_arguments)]
@@ -262,7 +313,7 @@ pub fn grant_mutation_approval(
     let expires_at = now + ttl;
     let token = format!("qamut-{}", uuid::Uuid::new_v4());
     let token_hash = sha256_hex(&token);
-    let params_hash = sha256_hex(params_json.trim());
+    let params_hash = mutation_params_hash(params_json);
     conn.execute(
         "INSERT INTO qa_mutation_approvals(token_hash, session_id, lease_generation, origin, actor_id, action_kind, target_selector, params_hash, action_summary, expires_at)
          VALUES(?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
@@ -516,16 +567,18 @@ pub fn authorize_agent_action(conn: &Connection, check: &QaActionCheck) -> CmdRe
             .map(str::trim)
             .filter(|v| !v.is_empty())
             .ok_or_else(|| "qa_mutation_denied: falta targetSelector para validar la autorización".to_string())?;
-        let params_hash = sha256_hex(check.params_json.as_deref().unwrap_or("").trim());
+        let raw_params = check.params_json.as_deref().unwrap_or("");
+        let params_hash = mutation_params_hash(raw_params);
+        let legacy_hash = sha256_hex(raw_params.trim());
         let token_hash = sha256_hex(raw_token);
         let consumed = conn
             .execute(
                 "UPDATE qa_mutation_approvals
                  SET consumed_at = unixepoch()
                  WHERE token_hash = ?1 AND session_id = ?2 AND lease_generation = ?3 AND origin = ?4
-                   AND actor_id = ?5 AND action_kind = ?6 AND target_selector = ?7 AND params_hash = ?8
+                   AND actor_id = ?5 AND action_kind = ?6 AND target_selector = ?7 AND params_hash IN (?8, ?9)
                    AND consumed_at IS NULL AND expires_at >= unixepoch()",
-                params![token_hash, check.session_id, session.lease_generation, origin, actor, kind, target, params_hash],
+                params![token_hash, check.session_id, session.lease_generation, origin, actor, kind, target, params_hash, legacy_hash],
             )
             .map_err(err)?;
         if consumed != 1 {
@@ -601,6 +654,66 @@ pub fn qa_authorize_action(app: AppHandle, check: QaActionCheck, project: Option
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn individual_revocation_preserves_other_grants_and_binds_the_exact_command() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let origin = "http://127.0.0.1:19873";
+        let session = open_session(&conn, "/repo/a", "ws", "page", &[origin.into()]).unwrap();
+        let other = open_session(&conn, "/repo/b", "ws", "page", &[origin.into()]).unwrap();
+        let actor = "user:filigranas";
+        let issue = |selector, json| {
+            grant_mutation_approval(&conn, session.id, actor, "drag", origin, selector, json, "Mover", 120).unwrap()
+        };
+        let removed = issue("#first", r##"{"kind":"drag","selector":"#first","to":"#target"}"##);
+        let kept = issue("#second", r##"{"kind":"drag","selector":"#second","to":"#target"}"##);
+
+        assert!(!revoke_grant(&conn, other.id, actor, Some(&removed.token)).unwrap());
+        assert!(!revoke_grant(&conn, session.id, "other-actor", Some(&removed.token)).unwrap());
+        assert!(revoke_grant(&conn, session.id, actor, Some(&removed.token)).unwrap());
+        assert!(!revoke_grant(&conn, session.id, actor, Some(&removed.token)).unwrap());
+
+        let mut check = QaActionCheck {
+            session_id: session.id,
+            url: origin.into(),
+            mutating: true,
+            mutating_authorized: false,
+            touches_auth_or_captcha: false,
+            actor_id: Some(actor.into()),
+            action_kind: Some("drag".into()),
+            target_selector: Some("#first".into()),
+            params_json: Some(r##"{"kind":"drag","selector":"#first","to":"#target"}"##.into()),
+            approval_token: Some(removed.token),
+        };
+        assert!(authorize_agent_action(&conn, &check).is_err());
+        check.target_selector = Some("#second".into());
+        check.approval_token = Some(kept.token.clone());
+        check.params_json = Some(r##"{"kind":"drag","selector":"#second","to":"#other"}"##.into());
+        assert!(authorize_agent_action(&conn, &check).is_err());
+        check.params_json = Some(r##"{"to":"#target","selector":"#second","kind":"drag"}"##.into());
+        assert_eq!(authorize_agent_action(&conn, &check).unwrap(), origin);
+        assert!(authorize_agent_action(&conn, &check).is_err());
+        assert!(!revoke_grant(&conn, session.id, actor, Some(&kept.token)).unwrap());
+    }
+
+    #[test]
+    fn public_revocation_is_actor_bound_and_stops_runtime_authorization() {
+        let conn = crate::db::open(std::path::Path::new(":memory:")).unwrap();
+        let session = open_session(&conn, "/repo/a", "ws", "page", &["https://example.com:443".into()]).unwrap();
+        let actor = "user:filigranas";
+        grant_public_origin(&conn, session.id, actor).unwrap();
+        assert!(!revoke_grant(&conn, session.id, "other-actor", None).unwrap());
+        assert!(runtime_origins(&conn, &session).is_ok());
+        assert!(revoke_grant(&conn, session.id, actor, None).unwrap());
+        assert!(runtime_origins(&conn, &session).unwrap_err().contains("grant_required"));
+        assert!(!revoke_grant(&conn, session.id, actor, None).unwrap());
+        control_session(&conn, session.id, "pause").unwrap();
+        assert!(grant_public_origin(&conn, session.id, actor).is_err());
+
+        let multiple = open_session(&conn, "/repo/a", "ws", "multi",
+            &["https://example.com".into(), "https://example.org".into()]).unwrap();
+        assert!(grant_public_origin(&conn, multiple.id, actor).is_err());
+    }
 
     #[test]
     fn changing_the_target_invalidates_an_existing_runtime_generation() {

@@ -6,6 +6,9 @@ import {
   attentionActions,
   APPROVAL_TTL_MS,
   buildKillSwitchReport,
+  canGrantPublicQa,
+  qaMutationBinding,
+  qaMutationCommand,
   classifyEnvironment,
   computeApprovalFingerprint,
   currentJourneyStep,
@@ -340,9 +343,8 @@ test('H4.9 invariantes de interfaz: gates cerrados sin control de apertura, cero
   const surfaceSrc = fs.readFileSync(path.join(ROOT, 'src/app/control/ControlSurface.tsx'), 'utf8');
   const cssSrc = fs.readFileSync(path.join(ROOT, 'src/app/control/control.css'), 'utf8');
 
-  // Gates cerrados solo muestran el distintivo bloqueado (`Gate cerrado`) y no ofrecen control de apertura.
-  assert.match(surfaceSrc, /when=\{gateOpen\(\)\}/);
-  assert.match(surfaceSrc, /Gate cerrado/);
+  assert.match(surfaceSrc, /when=\{cap.jevGate !== null\} fallback=/);
+  assert.match(surfaceSrc, /role="switch" aria-label=\{label\(\)\}/);
 
   // Sin `!important` y respetando `prefers-reduced-motion` y `:root.calma`.
   assert.equal(cssSrc.includes('!important'), false);
@@ -351,4 +353,42 @@ test('H4.9 invariantes de interfaz: gates cerrados sin control de apertura, cero
 
   // Sin em dash en los textos de interfaz.
   assert.equal(surfaceSrc.includes('—'), false);
+});
+
+test('Control QA: actor y serialización coinciden para clic, escritura, elección y arrastre', () => {
+  const cases = [
+    ['click', '', { kind: 'click', selector: '.source' }],
+    ['fill', 'hola', { kind: 'fill', selector: '.source', value: 'hola' }],
+    ['fill', '', { kind: 'fill', selector: '.source', value: '' }],
+    ['select', 'una opción', { kind: 'select', selector: '.source', value: 'una opción' }],
+    ['drag', '.target', { kind: 'drag', selector: '.source', to: '.target' }],
+  ] as const;
+  for (const [kind, value, expected] of cases) {
+    const command = qaMutationCommand(kind, ' .source ', value)!;
+    assert.deepEqual(command, expected);
+    assert.deepEqual(qaMutationBinding(command, 'http://127.0.0.1:1420/form'), {
+      actorId: 'user:filigranas',
+      actionKind: kind,
+      targetSelector: '.source',
+      targetUrl: 'http://127.0.0.1:1420',
+      paramsJson: JSON.stringify(expected),
+    });
+  }
+  assert.equal(qaMutationCommand('drag', '.source', ' '), null);
+  assert.equal(qaMutationCommand('click', '', ''), null);
+});
+
+test('Control QA: las webs públicas requieren un solo origen HTTPS en 443 y un lease en marcha', () => {
+  const running = {
+    id: 1, project: '/repo', workspaceId: 'ws', pageKey: '/', leaseHolder: 'agent' as const,
+    status: 'running' as const, updatedAt: 0, allowlist: ['https://example.com'],
+  };
+  assert.equal(canGrantPublicQa(running), true);
+  assert.equal(canGrantPublicQa({ ...running, allowlist: ['https://example.com:443'] }), true);
+  for (const allowlist of [[], ['http://example.com:443'], ['https://example.com:8443'], ['https://a.example', 'https://b.example'], ['inválido']]) {
+    assert.equal(canGrantPublicQa({ ...running, allowlist }), false);
+  }
+  assert.equal(canGrantPublicQa({ ...running, status: 'paused' }), false);
+  assert.equal(canGrantPublicQa({ ...running, leaseHolder: 'user' }), false);
+  assert.equal(canGrantPublicQa(null), false);
 });

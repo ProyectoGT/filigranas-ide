@@ -10,16 +10,19 @@ import { Mas, MenuFlotante, type Accion } from '../ui/Menu';
 import { dicho, escucharNombres } from '../ui/nombres';
 import { accionesSesion, alternarContexto, contextoAbierto } from '../data/accionesSesion';
 import { Brain } from './Brain';
+import { Bienvenida, debeMostrarBienvenida } from './Bienvenida';
 import { Flow } from './Flow';
 import { Home } from './Home';
 import { Palette } from './Palette';
 import { Sidebar } from './Sidebar';
+import { connectPulso } from './Pulso';
 import { Archivos } from './Archivos';
 import { Browser } from './Browser';
 import { Contenedores } from './Contenedores';
 import { Terminal } from './Simple';
 import { Ajustes, Larry, Studio } from './Tools';
 import { Workspace } from './Workspace';
+import { alternarProyecto } from '../data/projects';
 import { foreignDialogOwnsKeys } from '../../shortcutScope';
 import { registroDe } from '../data/registro';
 import { AnotarRapido } from './Registro';
@@ -118,7 +121,10 @@ function Avisos(p: { app: App }) {
 
 export function Desk(p: { app: App }) {
   const a = p.app;
+  connectPulso(a);
   const [visited, setVisited] = createSignal<Set<ActiveToolId>>(new Set());
+  const [bienvenidaCerrada, setBienvenidaCerrada] = createSignal(false);
+  const mostrarBienvenida = () => !bienvenidaCerrada() && debeMostrarBienvenida(a.real);
   // RF-10 / CA-12: la pantalla de supervisión independiente fue retirada; cualquier estado heredado resuelve a Ajustes.
   const t = (): ActiveToolId | null => {
     if (a.home()) return null;
@@ -180,17 +186,19 @@ export function Desk(p: { app: App }) {
   onMount(() => {
     if (narrow()) a.setSideOpen(false);
     const key = (e: KeyboardEvent) => {
+      if (mostrarBienvenida()) return;
       if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return;
       if ((e.target as Element | null)?.closest?.('.monaco-editor, .xterm')) return;
       if (foreignDialogOwnsKeys(e.target, document.querySelector('.desk'))) return;
       const mod = e.metaKey || e.ctrlKey;
       if (mod && e.key === 'k') { e.preventDefault(); a.setPalette(!a.palette()); }
+      else if (mod && e.shiftKey && e.key.toLowerCase() === 'p') { e.preventDefault(); a.setPalette(false); alternarProyecto(a); }
       else if (mod && e.shiftKey && e.key.toLowerCase() === 'n') { e.preventDefault(); if (a.project()) { a.setPalette(false); registroDe(a).setAnotando(true); } }
       else if (mod && !e.shiftKey && e.key.toLowerCase() === 't') { e.preventDefault(); void a.newSession(); }
       else if (mod && e.key === '.') { e.preventDefault(); a.setFocus(!a.focus()); }
       else if (mod && e.key === '\\') { e.preventDefault(); a.setSideOpen(!a.sideOpen()); }
       else if (mod && e.key === ',') { e.preventDefault(); a.openTool('ajustes'); }
-      else if (mod && e.shiftKey && e.key.toLowerCase() === 'x') { e.preventDefault(); if (a.real) controlActions.toggle(appState.activeProject); }
+      else if (mod && e.shiftKey && e.key.toLowerCase() === 'c') { e.preventDefault(); controlActions.toggle(appState.activeProject); }
       else if (mod && !e.shiftKey && e.key.toLowerCase() === 'j') { e.preventDefault(); if (t()) a.openTool(null); else a.openTool(lastTool ?? 'flow'); }
       else if (e.ctrlKey && (e.key === '`' || e.code === 'Backquote')) { e.preventDefault(); a.openTool('terminal'); }
       else if (e.key === '/' && !mod && document.activeElement === document.body) { e.preventDefault(); (document.querySelector('section.ws .flowtext .ce') as HTMLElement | null)?.focus(); }
@@ -202,6 +210,12 @@ export function Desk(p: { app: App }) {
   });
 
   return (
+    <Show when={!mostrarBienvenida()} fallback={
+      <div class="desk-welcome">
+        <Bienvenida app={a} onDone={() => setBienvenidaCerrada(true)} />
+        <Show when={appState.platform === 'win'}><WindowControls /></Show>
+      </div>
+    }>
     <div class={'desk ' + layout()} classList={{ 'side-closed': !a.sideOpen(), 'ws-sized': wsW() !== null, 'tool-resizing': resizing() }} style={{ '--side': a.sideW() + 'px', ...(wsW() !== null ? { '--ws-w': wsW() + 'px' } : {}) }}>
       <div class="ambient" aria-hidden="true"><i class="light" /></div>
       <div class="drag-strip" data-tauri-drag-region />
@@ -253,5 +267,6 @@ export function Desk(p: { app: App }) {
       <Show when={registroDe(a).anotando()}><AnotarRapido app={a} /></Show>
       <Show when={a.palette()}><Palette app={a} /></Show>
     </div>
+    </Show>
   );
 }

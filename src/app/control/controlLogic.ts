@@ -8,6 +8,8 @@ import type {
   GlobalAutomationStatus,
   IntegrationStep,
   IntegrationView,
+  QaRuntimeCommand,
+  QaSession,
   RuntimeSupervisionSnapshot,
   SandboxDiagnostics,
 } from '../../ipc';
@@ -691,7 +693,7 @@ export function currentJourneyStep(steps: IntegrationStep[]): IntegrationStep | 
 
 export function formatCents(cents: number): string {
   const euros = cents / 100;
-  return `${euros.toFixed(2)} €`;
+  return new Intl.NumberFormat('es-ES', { style: 'currency', currency: 'EUR' }).format(euros);
 }
 
 export function formatCountdown(remainingMs: number): string {
@@ -710,3 +712,49 @@ export function shortSha(sha: string | null | undefined): string {
 export function attentionActions<T extends Pick<ControlActionItem, 'status' | 'needsApproval'>>(actions: readonly T[]): T[] {
   return actions.filter((a) => a.status === 'uncertain' || (a.status === 'reserved' && a.needsApproval));
 }
+
+export const QA_ACTOR = 'user:filigranas';
+
+export function qaMutationCommand(
+  kind: 'click' | 'fill' | 'select' | 'drag',
+  rawSelector: string,
+  value: string,
+): QaRuntimeCommand | null {
+  const selector = rawSelector.trim();
+  if (!selector) return null;
+  switch (kind) {
+    case 'click': return { kind, selector };
+    case 'fill':
+    case 'select': return { kind, selector, value };
+    case 'drag': return value.trim() ? { kind, selector, to: value.trim() } : null;
+  }
+}
+
+export function qaMutationBinding(command: QaRuntimeCommand, url: string) {
+  return {
+    actorId: QA_ACTOR,
+    actionKind: command.kind,
+    targetSelector: 'selector' in command ? command.selector : 'document',
+    targetUrl: new URL(url).origin,
+    paramsJson: JSON.stringify(command),
+  };
+}
+
+export function canGrantPublicQa(session: QaSession | null | undefined): boolean {
+  if (session?.status !== 'running' || session.leaseHolder !== 'agent' || session.allowlist.length !== 1) return false;
+  try {
+    const origin = new URL(session.allowlist[0]);
+    return origin.protocol === 'https:' && (!origin.port || origin.port === '443');
+  } catch {
+    return false;
+  }
+}
+
+export const INTEGRATION_NAMES: Record<string, string> = {
+  github: 'GitHub',
+  coolify: 'Coolify',
+  cloudflare: 'Cloudflare',
+  browser_qa: 'QA',
+  sandbox: 'Contenedores aislados',
+  sbx: 'Contenedores aislados',
+};

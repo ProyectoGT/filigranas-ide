@@ -35,6 +35,7 @@ const report = (b: string) => (window as any).__quickRunReport(b);
 
 (async () => {
   try {
+    ok(matchMedia('(prefers-reduced-motion: no-preference)').matches, 'el navegador emula movimiento normal');
     const [{ render }, { appActions, appState, applyMotionToDocument }, { RealBackend }, { createApp }, { Ajustes }, { instalarSonido }, { sinMovimiento }] = await Promise.all([
       import('solid-js/web'), import('/src/app/store.ts'), import('/src/next3/data/real.ts'), import('/src/next3/store.ts'),
       import('/src/next3/views/Tools.tsx'), import('/src/next3/data/sonido.ts'), import('/src/next3/data/movimiento.ts'), import('/src/next3/styles.css'),
@@ -112,6 +113,12 @@ const report = (b: string) => (window as any).__quickRunReport(b);
 
 test('Preferencias: actualizaciones, sonido, movimiento reducido y calma tienen efecto real',
   { skip: !hasChromium(), timeout: 90_000 }, async () => {
-    const { report } = await runHarness({ pages: { '/t.html': page('/t.tsx') }, modules: { '/t.tsx': ENTRY }, start: '/t.html', timeoutMs: 60_000 });
+    const { report } = await runHarness({
+      pages: { '/t.html': page('/t.tsx') },
+      modules: { '/t.tsx': ENTRY },
+      start: '/t.html',
+      reducedMotion: 'no-preference',
+      timeoutMs: 60_000,
+    });
     assert.equal(report, 'PASS', report);
   });

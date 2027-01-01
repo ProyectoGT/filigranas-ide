@@ -9,7 +9,6 @@ import {
 } from '../../ipc';
 import { safeIpc } from '../../app/ipcTyped';
 import { appActions, appState, type TempoPref } from '../../app/store';
-import { controlActions } from '../../app/control/controlStore';
 import { Actualizaciones } from './Actualizaciones';
 import { EnlacesProyecto, EnlazarServicio, crearEnlaces } from './CoolifyEnlace';
 import {
@@ -407,7 +406,6 @@ export function RealSeguridad() {
 
   return (
     <div class="set-rows">
-      <div class="set-row"><div><b>Control H4</b><span>Aprobaciones, conexiones y políticas de despliegue</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
       <div class="set-row"><div><b>Credenciales heredadas</b><span>{cred().detalle}</span></div><span class="grow" /><Show when={legacy().fase === 'error'}><button class="btn quiet" onClick={() => void comprobar()}>Reintentar</button></Show><em class={cred().clase}>{cred().etiqueta}</em></div>
       <div class="set-row" data-sbx-state={diagState().fase}>
         <div>
