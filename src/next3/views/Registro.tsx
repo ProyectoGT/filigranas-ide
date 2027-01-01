@@ -168,13 +168,10 @@ export function Registro(p: { app: App; cuerpo: (taskId: string) => JSX.Element 
   const enfocar = (que: string) => setTimeout(() => cuerpo.querySelector<HTMLElement>(que)?.focus());
   const editar = (id: string) => { setRev(null); abrir(id); enfocar('.fcx .tf'); };
   const borrar = async (e: RegistroEntrada) => {
+    const project = a.projectId();
     if (r.elegida() === e.id) r.elegir(null);
-    await r.borrar(e);
-    if (r.entradas().some(x => x.id === e.id)) return;
-    a.toast({ tone: 'info', title: 'Borrada', action: { label: 'Deshacer', run: () => void (async () => {
-      const id = await r.cambiar({ ...e, id: null as unknown as string }, {});
-      if (id && e.issue?.estado === 'enlazada' && e.issue.number) await r.enlazar(id, e.issue.number);
-    })() } });
+    if (!await r.borrar(e)) return;
+    a.toast({ tone: 'info', title: 'Borrada', action: { label: 'Deshacer', run: () => void r.restaurar(e, project) } });
   };
 
   const acciones = (e: RegistroEntrada): Accion[] => {

@@ -103,9 +103,16 @@ fn estado_de_fase(fase: &str) -> &'static str {
     match fase { "done" => "done", "cancelled" => "archived", _ => "open" }
 }
 
-/// Lo que puede salir solo a GitHub. Una idea o una nota personal nunca.
+/// Lo que puede salir a GitHub. Una idea o una nota personal nunca.
 fn publicable(tipo: &str) -> bool {
     matches!(tipo, "tarea" | "bug" | "doc")
+}
+
+fn exigir_publicable(tipo: &str) -> CmdResult<()> {
+    if !publicable(tipo) {
+        return Err("solo las tareas, los bugs y la documentación pueden publicarse en GitHub".into());
+    }
+    Ok(())
 }
 
 pub fn listar(conn: &Connection, project: &str) -> CmdResult<Vec<Entrada>> {
@@ -257,6 +264,8 @@ fn etiquetas(gh: &GhExec<'_>, slug: &str, tipo: &str) -> CmdResult<Vec<String>> 
 /// Lo que se va a enviar. Tras un resultado sin confirmar es exactamente lo que ya se envió, para
 /// que su marcador encuentre la issue si llegó a crearse.
 fn borrador(conn: &Connection, project: &str, slug: &str, d: Destino) -> CmdResult<(IssueCreateInput, Option<String>)> {
+    let (input, tipo) = contenido(conn, project, d)?;
+    exigir_publicable(&tipo)?;
     if let Some(f) = fila(conn, d)? {
         match f.estado.as_str() {
             "enlazada" => return Err("esta entrada ya tiene una issue".into()),
@@ -271,7 +280,6 @@ fn borrador(conn: &Connection, project: &str, slug: &str, d: Destino) -> CmdResu
             _ => {}
         }
     }
-    let (input, tipo) = contenido(conn, project, d)?;
     sin_credenciales(&input)?;
     Ok((input, Some(tipo)))
 }
@@ -279,6 +287,10 @@ fn borrador(conn: &Connection, project: &str, slug: &str, d: Destino) -> CmdResu
 /// Reserva la entrada antes de llamar a GitHub. Devuelve la fila y si repite un envío sin confirmar.
 fn reclamar(conn: &Connection, project: &str, d: Destino, slug: &str, input: &IssueCreateInput) -> CmdResult<(i64, bool)> {
     let tx = conn.unchecked_transaction().map_err(err)?;
+    if let Some(item) = d.item {
+        let item = inbox::read_item(&tx, item)?;
+        exigir_publicable(tipo(&item.kind, item.task_status.is_some()))?;
+    }
     let anterior = fila(&tx, d)?;
     if let Some(f) = &anterior {
         if matches!(f.estado.as_str(), "enlazada" | "enviando") {
