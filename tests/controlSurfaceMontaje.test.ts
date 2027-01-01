@@ -6,6 +6,7 @@ import { formatMountDiagnostics, hasChromium, runBrainMountHarness } from './bra
 // sobre un IPC Tauri controlado (RF-24, CA-08, RF-29, UX-43 · token H4).
 const HARNESS_TSX = `
 import { createWaitUntil } from '/tests/waitUntil.ts';
+import '/src/next3/pulido.css';
 // Sin import estáticos: el grafo de módulos se carga dinámicamente dentro de la IIFE,
 // tras instalar el IPC controlado, para que Page.loadEventFired dispare enseguida.
 let render: any;
@@ -66,6 +67,14 @@ const ipc = {
   pauseCalls: [] as boolean[],
   killCalls: 0,
   halted: false,
+  sessionResumes: [] as number[],
+  resumeRejectId: null as number | null,
+  budgetCalls: [] as any[],
+  policy: {
+    project: PROJECT_A, workspaceKey: 'default', maxBudgetCents: 320,
+    allowOrdinaryChanges: false, allowTests: true, requireApprovalForCritical: true,
+    requireApprovalForScope: false, requireApprovalForDelivery: true, paused: true, revokedAt: null,
+  },
   haltCalls: [] as boolean[],
   approveError: null as string | null,
   statusError: null as string | null,
@@ -97,8 +106,27 @@ let cbId = 0;
       case 'integrations_status':
         return caps;
       case 'h3_runtime_supervision_snapshot':
+        return { budget: { spentCents: 320, maxBudgetCents: ipc.policy.maxBudgetCents }, sandbox: { available: false } };
       case 'jev_orquestacion_estado':
+        return { modo: 'on', t1: false, t1_congelado: false, exploracion_autorizada: false };
+      case 'engineering_get_autonomy_policy':
+        ipc.budgetCalls.push([cmd, args]);
+        return ipc.policy;
+      case 'engineering_save_autonomy_policy':
+        ipc.budgetCalls.push([cmd, args.input]);
+        ipc.policy = { ...ipc.policy, ...args.input };
+        return ipc.policy;
+      case 'h3_admit_encargo':
+        ipc.budgetCalls.push([cmd, args.retry]);
+        if (ipc.policy.paused) return { admitted: false, status: 'blocked_killswitch', reason: 'Política en pausa' };
+        ipc.encargos[args.retry.project][0].admissionStatus = 'admitted';
+        return { admitted: true, status: 'admitted' };
+      case 'session_resume':
+        ipc.sessionResumes.push(args.id);
+        if (ipc.resumeRejectId === args.id) throw "La tarea ya no admite envíos";
         return null;
+      case 'session_list':
+        return [];
       case 'integrations_actions':
         return ipc.actions[args.project] ?? [];
       case 'h3_encargos_list':
@@ -122,15 +150,21 @@ let cbId = 0;
       case 'cancel_review':
         ipc.cancelCalls.push(args.id);
         return null;
-      case 'work_halt':
+      case 'work_halt': {
         ipc.haltCalls.push(args.halted);
+        if (ipc.killMode === 'transport') throw 'IPC disconnected: connection refused';
+        const confirmed = ipc.killMode === 'confirmed';
         ipc.halted = args.halted;
         ipc.paused = args.halted;
         return {
           halted: args.halted, automationsPaused: args.halted,
-          runs: args.halted ? [{ run: 9, sessionId: 4, project: '/repo/alfa', error: 'el proveedor aún no ha confirmado la parada' }] : [],
-          results: args.halted ? [{ id: 'coolify', report: null, error: 'timeout' }] : [],
+          runs: args.halted ? [
+            { run: 9, sessionId: 4, project: PROJECT_A, error: confirmed ? null : 'el proveedor aún no ha confirmado la parada' },
+            ...(confirmed ? [{ run: 10, sessionId: 5, project: PROJECT_B, error: null }] : []),
+          ] : [],
+          results: args.halted ? [{ id: 'coolify', report: confirmed ? { stopped: 1, uncertain: 0 } : null, error: confirmed ? null : 'timeout' }] : [],
         };
+      }
       case 'automation_kill_switch': {
         ipc.killCalls += 1;
         if (ipc.killMode === 'transport') throw 'IPC disconnected: connection refused';
@@ -186,10 +220,10 @@ function colorOf(varName: string, el: HTMLElement) {
   probe.remove();
   return value;
 }
-function setCheckbox(input: HTMLInputElement, checked: boolean) {
-  input.checked = checked;
-  input.dispatchEvent(new Event('change', { bubbles: true }));
-}
+const card = (id: number) => $('[data-action-id="' + id + '"]');
+const submitApproval = () => $('.ctrl-code button[type="submit"]') as HTMLButtonElement;
+const stop = () => $('.ctrl-controls .ctrl-wide') as HTMLButtonElement;
+const heading = () => $('.ctrl-title')?.textContent?.trim();
 
 (async () => {
   try {
@@ -206,27 +240,26 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
     controlState = storeMod.controlState;
     APPROVAL_TTL_MS = logicMod.APPROVAL_TTL_MS;
     reportPhase('modules_loaded');
-    document.documentElement.dataset.theme = 'dark';
+    document.documentElement.dataset.fil = 'noche';
     const root = document.getElementById('root')!;
     render(() => <ControlSurface />, root);
 
     // === 1. Apertura directa en Aprobaciones con datos reales controlados ===
     controlActions.open('aprobaciones', PROJECT_A);
-    await waitUntil(() => !!testid('approval-card-11'), 'tarjeta de aprobación de A');
-    assertOk(testid('ctrl-tab-aprobaciones')?.getAttribute('aria-selected') === 'true', 'abre en la pestaña Aprobaciones');
-    assertOk(testid('control-killband')?.textContent?.includes('Automatizaciones habilitadas'), 'kill-switch muestra estado real');
-    assertOk(testid('control-killband-dot')?.classList.contains('ok'), 'punto verde solo con estado leído');
-    assertOk(!testid('approval-card-20'), 'no muestra aprobaciones de B');
+    await waitUntil(() => !!card(11), 'tarjeta de aprobación de A');
+    assertOk($('.ctrl-tabs [aria-current]')?.textContent === 'Aprobar1', 'abre en la pestaña Aprobar');
+    assertOk(controlState.automationStatus?.globalPaused === false, 'lee el estado real de automatizaciones');
+    assertOk(!card(20), 'no muestra aprobaciones de B');
     reportPhase('case1_open_ok');
 
     // === 2. Aprobación atada a intención ===
     const action = () => controlState.actions.find((a) => a.id === 11)!;
-    (testid('approval-review-btn-11') as HTMLButtonElement).click();
+    card(11)!.click();
     await waitUntil(() => controlState.approvalReview?.code === 'K7Q2', 'revisión con código');
-    await waitUntil(() => !!testid('approval-confirm-btn-11'), 'botón de confirmación');
-    assertOk(testid('approval-card-11')!.textContent!.includes('K7Q2'), 'muestra el código ligado');
-    assertOk(testid('approval-card-11')!.textContent!.includes('Caduca en'), 'muestra TTL');
-    assertOk((testid('approval-confirm-btn-11') as HTMLButtonElement).disabled, 'confirmar deshabilitado sin código');
+    await waitUntil(() => !!submitApproval(), 'botón de confirmación');
+    assertOk($('.ctrl-code-cells')!.textContent!.includes('K7Q2'), 'muestra el código ligado');
+    assertOk($('.ctrl-countdown')!.textContent!.includes(':'), 'muestra TTL');
+    assertOk((submitApproval() as HTMLButtonElement).disabled, 'confirmar deshabilitado sin código');
 
     controlActions.setApprovalCodeInput('XXXX');
     await controlActions.confirmApproval(action());
@@ -248,7 +281,7 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
     // Huella: el contenido cambia tras abrir la revisión.
     ipc.actions[PROJECT_A] = [actionA({ targetKey: 'filigranas-staging-otro' })];
     await controlActions.refresh();
-    await waitUntil(() => testid('approval-card-11')!.textContent!.includes('El contenido cambió'), 'aviso de huella cambiada');
+    await waitUntil(() => document.body.textContent!.includes('El contenido cambió'), 'aviso de huella cambiada');
     await controlActions.confirmApproval(action());
     assertOk(ipc.approveCalls.length === 0, 'huella distinta no llama al núcleo');
     ipc.actions[PROJECT_A] = [actionA()];
@@ -260,14 +293,14 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
     // Fallo IPC: nunca aprobado.
     ipc.approveError = 'approval_rejected: la prueba de aprobación no coincide';
     controlActions.setApprovalCodeInput('K7Q2');
-    await waitUntil(() => !(testid('approval-confirm-btn-11') as HTMLButtonElement).disabled, 'confirmar habilitado con código exacto');
-    (testid('approval-confirm-btn-11') as HTMLButtonElement).click();
+    await waitUntil(() => !(submitApproval() as HTMLButtonElement).disabled, 'confirmar habilitado con código exacto');
+    (submitApproval() as HTMLButtonElement).click();
     await waitUntil(() => !!controlState.approvalError, 'error de aprobación');
     assertOk(ipc.approveCalls.length === 1, 'una llamada al núcleo');
     assertOk(JSON.stringify(ipc.approveCalls[0].proof) === JSON.stringify({ id: 'rev-2', typed: 'K7Q2' }), 'prueba ligada a la revisión');
     assertOk(action().status === 'reserved', 'fallo IPC no marca aprobado');
     assertOk(controlState.approvalReview?.reviewId === 'rev-2', 'fallo IPC conserva la revisión');
-    await waitUntil(() => document.body.textContent!.includes('Aprobación no completada'), 'banner de error de aprobación');
+    await waitUntil(() => document.body.textContent!.includes('la prueba de aprobación no coincide'), 'banner de error de aprobación');
 
     // Éxito IPC: estado desde la respuesta real (running), no supuesto.
     ipc.approveError = null;
@@ -276,70 +309,73 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
     assertOk(action().status === 'running', 'estado real de la respuesta: running');
     assertOk(action().observed === 'deploy-real-123', 'observado real de la respuesta');
     assertOk(controlState.approvalReview === null, 'revisión cerrada tras éxito');
-    await waitUntil(() => !testid('approval-card-11'), 'tarjeta retirada tras aprobación real');
+    await waitUntil(() => !card(11), 'tarjeta retirada tras aprobación real');
     reportPhase('case2_approval_ok');
 
-    // === 3. Kill-switch: no confirmado, reanudar con confirmación, confirmado, transporte ===
+    // === 3. Parada veraz y reanudación con dos clics ===
     ipc.killMode = 'unconfirmed';
     controlActions.setTab('killswitch');
-    await waitUntil(() => !!testid('control-stop-btn'), 'botón Parar todo');
-    (testid('control-stop-btn') as HTMLButtonElement).click();
-    await waitUntil(() => !!testid('control-killswitch-banner') && !controlState.killSwitchBusy, 'reporte de parada');
-    let banner = testid('control-killswitch-banner')!;
-    assertOk(ipc.haltCalls.length === 1 && ipc.haltCalls[0] === true && ipc.killCalls === 0, '«Parar todo» es la misma orden que Detener');
-    assertOk(controlState.automationStatus?.halted === true, 'Detener confirmado por el núcleo');
-    assertOk(banner.dataset.tone === 'error', 'una parada sin confirmar nunca es verde: ' + banner.dataset.tone);
-    assertOk(!banner.classList.contains('ok'), 'banner sin clase ok');
-    assertOk(controlState.killSwitchReport?.confirmed === false, 'parada no confirmada');
-    assertOk(banner.textContent!.includes('Sesiones sin confirmar la parada: 4'), 'sesión sin confirmar visible');
-    assertOk(document.body.textContent!.includes('Falló parada'), 'coolify marcado como fallo');
-    assertOk(testid('control-killband-dot')?.classList.contains('bad'), 'punto en rojo con pausa');
-
-    // Reanudar exige resumeConfirmAck.
-    (testid('control-resume-open-btn') as HTMLButtonElement).click();
-    await waitUntil(() => !!testid('control-resume-confirm-btn'), 'caja de confirmación');
-    assertOk((testid('control-resume-confirm-btn') as HTMLButtonElement).disabled, 'confirmar deshabilitado sin ack');
-    await controlActions.confirmResume();
-    assertOk(ipc.pauseCalls.length === 0, 'sin ack no se reanuda');
-    setCheckbox($('.ctrl-confirm-box input[type="checkbox"]') as HTMLInputElement, true);
-    await waitUntil(() => controlState.resumeConfirmAck, 'ack marcado');
-    (testid('control-resume-confirm-btn') as HTMLButtonElement).click();
-    await waitUntil(() => ipc.pauseCalls.length === 1 && controlState.automationStatus?.globalPaused === false, 'reanudado tras ack');
-    assertOk(ipc.pauseCalls[0] === false, 'reanuda con paused=false');
-    assertOk(ipc.haltCalls.length === 2 && ipc.haltCalls[1] === false, 'reanudar en Control levanta también Detener');
-    assertOk(controlState.resumeConfirmAck === false, 'ack se consume');
+    await waitUntil(() => !!stop(), 'botón Parar todo');
+    stop().click();
+    await waitUntil(() => heading() === 'La parada no está confirmada' && !controlState.killSwitchBusy, 'reporte de parada');
+    assertOk(ipc.haltCalls.length === 1 && ipc.haltCalls[0] === true && ipc.killCalls === 0, 'un clic envía la orden global');
+    assertOk(controlState.automationStatus?.halted === true, 'bloqueo de envíos confirmado por el núcleo');
+    assertOk(controlState.killSwitchReport?.confirmed === false, 'parada de procesos sin confirmar');
+    assertOk($('.ctrl-title')?.classList.contains('ctrl-bad'), 'aviso de parada sin confirmar');
+    assertOk(document.body.textContent!.includes('Sesiones sin confirmar la parada: 4'), 'sesión sin confirmar visible');
+    assertOk(document.body.textContent!.includes('timeout'), 'Coolify muestra el fallo');
+    assertOk(stop().textContent?.trim() === 'Volver a parar', 'puede volver a parar');
 
     ipc.killMode = 'confirmed';
-    await controlActions.triggerEmergencyStop();
-    banner = testid('control-killswitch-banner')!;
-    assertOk(banner.dataset.tone === 'ok' && controlState.killSwitchReport?.confirmed === true, 'parada confirmada en verde');
-    assertOk(banner.textContent!.includes('Parada confirmada'), 'titular confirmado');
+    stop().click();
+    await waitUntil(() => heading() === 'Todo parado' && !controlState.killSwitchBusy, 'parada confirmada');
+    assertOk(document.body.textContent!.includes('2 sesiones en pausa'), 'muestra el resultado del núcleo');
+    assertOk(controlState.killSwitchReport?.confirmed === true, 'parada confirmada');
+    stop().click();
+    await waitUntil(() => stop().textContent?.includes('Pulsa otra vez para reanudar'), 'segundo clic visible');
+    await controlActions.confirmResume();
+    assertOk(ipc.haltCalls.length === 2 && !controlState.resumeConfirmAck, 'el primer clic no confirma ni llama al núcleo');
+    ipc.resumeRejectId = 4;
+    stop().click();
+    await waitUntil(() => !controlState.killSwitchBusy && heading() === 'En calma', 'reanudado tras el segundo clic');
+    assertOk(ipc.haltCalls.join(',') === 'true,true,false', 'un único IPC de reanudación');
+    assertOk(ipc.sessionResumes.join(',') === '4,5', 'se intenta continuar las dos sesiones');
+    assertOk(controlState.haltDetails.stopped.map(run => run.sessionId).join(',') === '4', 'se conserva solo la continuación fallida');
+    assertOk(document.body.textContent!.includes('Sesiones sin reanudar: 4'), 'Control muestra la continuación fallida');
+    const retry = () => [...document.querySelectorAll<HTMLButtonElement>('.ctrl-rows button')]
+      .find(button => button.textContent?.toLowerCase().includes('reintentar'))!;
+    retry().click();
+    assertOk(ipc.sessionResumes.join(',') === '4,5', 'el primer clic de reintento pide confirmación');
+    ipc.resumeRejectId = null;
+    retry().click();
+    await waitUntil(() => !controlState.killSwitchBusy && !controlState.haltDetails.stopped.length, 'reintento confirmado');
+    assertOk(ipc.sessionResumes.join(',') === '4,5,4' && ipc.haltCalls.length === 3 && ipc.pauseCalls.length === 0, 'el reintento solo toca la sesión pendiente');
+    assertOk(controlState.resumeConfirmAck === false, 'ack se consume');
 
-    // Relectura fallida tras la parada: el estado pausado anterior no sirve de prueba.
+    // La pausa de automatizaciones tiene su propio interruptor.
+    await controlActions.triggerEmergencyStop();
+    assertOk(controlState.killSwitchReport?.tone === 'ok', 'automatizaciones paradas tras confirmación');
     ipc.statusError = 'IPC disconnected: núcleo sin respuesta';
     await controlActions.triggerEmergencyStop();
-    banner = testid('control-killswitch-banner')!;
-    assertOk(banner.dataset.tone === 'error', 'relectura fallida nunca verde: ' + banner.dataset.tone);
-    assertOk(controlState.killSwitchReport?.confirmed === false, 'relectura fallida no confirma');
+    assertOk(controlState.killSwitchReport?.tone === 'error', 'relectura fallida nunca confirma una parada');
+    assertOk(heading() === 'La parada no está confirmada', 'titular veraz sin respuesta del núcleo');
+    assertOk(!stop().disabled, 'permite reintentar la parada tras una desconexión');
     ipc.statusError = null;
     await controlActions.refresh();
-    controlActions.openResumeConfirm();
-    controlActions.setResumeConfirmAck(true);
-    await controlActions.confirmResume();
-    assertOk(ipc.paused === false, 'reanudado');
+    await controlActions.setAutomationsEnabled(true);
+    assertOk(ipc.paused === false && ipc.pauseCalls.at(-1) === false, 'automatizaciones reanudadas');
 
     ipc.killMode = 'transport';
-    await controlActions.triggerEmergencyStop();
-    banner = testid('control-killswitch-banner')!;
-    assertOk(banner.dataset.tone === 'error', 'error de transporte nunca verde');
+    await controlActions.stopEverything();
+    assertOk(controlState.killSwitchReport?.tone === 'error', 'error de transporte nunca verde');
     assertOk(controlState.killSwitchReport?.paused === false, 'pausa no confirmada');
-    assertOk(banner.textContent!.includes('IPC disconnected'), 'error de transporte visible');
+    assertOk(document.body.textContent!.includes('IPC disconnected'), 'error de transporte visible');
     reportPhase('case3_killswitch_ok');
 
     // === 4. Carreras A -> B -> A ===
     ipc.actions[PROJECT_A] = [actionA({ id: 12 })];
     controlActions.open('aprobaciones', PROJECT_A);
-    await waitUntil(() => !!testid('approval-card-12'), 'tarjeta 12 de A');
+    await waitUntil(() => !!card(12), 'tarjeta 12 de A');
     await controlActions.startApprovalReview(controlState.actions.find((a) => a.id === 12)!);
     const reviewA = controlState.approvalReview!.reviewId;
 
@@ -350,22 +386,22 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
     controlActions.open('aprobaciones', PROJECT_B);
     assertOk(controlState.approvalReview === null, 'cambiar a B limpia la revisión de A');
     assertOk(ipc.cancelCalls.includes(reviewA), 'la revisión de A se cancela en el núcleo');
-    await waitUntil(() => !!testid('approval-card-20'), 'tarjeta de B');
-    assertOk(!testid('approval-card-12'), 'B no muestra aprobaciones de A');
+    await waitUntil(() => !!card(20), 'tarjeta de B');
+    assertOk(!card(12), 'B no muestra aprobaciones de A');
     controlActions.open('aprobaciones', PROJECT_A);
-    await waitUntil(() => !!testid('approval-card-12') && !controlState.loading, 'A recargado');
+    await waitUntil(() => !!card(12) && !controlState.loading, 'A recargado');
     ipc.held.get('integrations_actions:' + PROJECT_A)!.resolve([actionA({ id: 99, targetKey: 'STALE-A' })]);
     await staleRefresh;
     await wait(30);
     assertOk(!controlState.actions.some((a) => a.targetKey === 'STALE-A'), 'refresh tardío de la primera A descartado');
-    assertOk(!testid('approval-card-99'), 'UI sin aprobación obsoleta');
+    assertOk(!card(99), 'UI sin aprobación obsoleta');
 
     // 4b. respuesta tardía de A mientras se está en B.
     armHold('integrations_actions:' + PROJECT_A);
     const staleRefresh2 = controlActions.refresh(PROJECT_A);
     await waitUntil(() => ipc.held.has('integrations_actions:' + PROJECT_A) && ipc.holds.size === 0, 'segundo refresh retenido');
     controlActions.open('aprobaciones', PROJECT_B);
-    await waitUntil(() => !!testid('approval-card-20') && !controlState.loading, 'B cargado');
+    await waitUntil(() => !!card(20) && !controlState.loading, 'B cargado');
     ipc.held.get('integrations_actions:' + PROJECT_A)!.resolve([actionA({ id: 98, targetKey: 'STALE-A2' })]);
     await staleRefresh2;
     await wait(30);
@@ -388,12 +424,12 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
 
     // 4d. revisión de aprobación tardía de A tras pasar a B.
     controlActions.open('aprobaciones', PROJECT_A);
-    await waitUntil(() => !!testid('approval-card-12') && !controlState.loading, 'A otra vez');
+    await waitUntil(() => !!card(12) && !controlState.loading, 'A otra vez');
     armHold('integrations_review:' + PROJECT_A);
     const staleReview = controlActions.startApprovalReview(controlState.actions.find((a) => a.id === 12)!);
     await waitUntil(() => ipc.held.has('integrations_review:' + PROJECT_A), 'revisión de A retenida');
     controlActions.open('aprobaciones', PROJECT_B);
-    await waitUntil(() => !!testid('approval-card-20') && !controlState.loading, 'B con su tarjeta');
+    await waitUntil(() => !!card(20) && !controlState.loading, 'B con su tarjeta');
     ipc.held.get('integrations_review:' + PROJECT_A)!.resolve({ id: 'rev-late-A', message: 'tarde', code: 'LATE' });
     await staleReview;
     await wait(30);
@@ -406,11 +442,11 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
     const drawer = testid('control-surface')!;
     const medido: string[] = [];
     const fondos = new Set<string>();
-    for (const tema of ['dark', 'light']) {
-      document.documentElement.dataset.theme = tema;
+    for (const tema of ['noche', 'claro']) {
+      document.documentElement.dataset.fil = tema;
       const bg = getComputedStyle(drawer).backgroundColor;
       fondos.add(bg);
-      const [t1, t3, ok, bad, dec] = ['--t1', '--t3', '--sig-ok', '--sig-bad', '--sig-dec'].map(v => colorOf(v, drawer));
+      const [t1, t3, ok, bad, dec] = ['--ink', '--ink3', '--ok', '--bad', '--warn'].map(v => colorOf(v, drawer));
       assertOk(contrast(t1, bg) >= 7, tema + ': contraste t1 AAA: ' + contrast(t1, bg).toFixed(2));
       assertOk(contrast(t3, bg) >= 4.5, tema + ': contraste t3 AA: ' + contrast(t3, bg).toFixed(2));
       assertOk(new Set([ok, bad, dec]).size === 3, tema + ': semántica ok/bad/dec independiente');
@@ -418,8 +454,27 @@ function setCheckbox(input: HTMLInputElement, checked: boolean) {
       medido.push(tema + ' ' + bg + ' t1=' + contrast(t1, bg).toFixed(2));
     }
     assertOk(fondos.size === 2, 'cada tema tiene su fondo: ' + [...fondos].join(' / '));
-    document.documentElement.dataset.theme = 'dark';
+    document.documentElement.dataset.fil = 'noche';
     reportPhase('case5_tokens_ok', medido.join(' · '));
+
+    // === 6. Presupuesto: lectura, escritura completa y readmisión real ===
+    ipc.encargos[PROJECT_A] = [{ ...encargo(7, 'Encargo sin presupuesto'), admissionStatus: 'blocked_budget' }];
+    controlActions.open('jev', PROJECT_A);
+    await waitUntil(() => document.body.textContent!.includes('Ampliar 5 €'), 'encargo bloqueado');
+    await controlActions.extendBudget(7);
+    assertOk(ipc.budgetCalls.map(c => c[0]).join(',') === 'engineering_get_autonomy_policy,engineering_save_autonomy_policy,h3_admit_encargo', 'orden real de IPC');
+    const saved = ipc.budgetCalls[1][1];
+    assertOk(saved.maxBudgetCents === 820 && saved.paused && saved.allowTests && !saved.allowOrdinaryChanges &&
+      saved.requireApprovalForCritical && !saved.requireApprovalForScope && saved.requireApprovalForDelivery &&
+      saved.workspaceKey === 'default', 'se conserva el resto de la política');
+    assertOk(ipc.budgetCalls[2][1].encargoId === 7 && ipc.budgetCalls[2][1].project === PROJECT_A, 'readmisión ligada al encargo');
+    assertOk(!document.body.textContent!.includes('Reanudado'), 'política pausada no admite');
+    assertOk(document.body.textContent!.includes('Política en pausa'), 'el fallo de readmisión es visible');
+    ipc.policy.paused = false;
+    await controlActions.extendBudget(7);
+    await waitUntil(() => document.body.textContent!.includes('Reanudado'), 'solo se muestra tras respuesta admitted');
+    assertOk(!$('.ctrl-row[role="switch"][aria-label="Coolify"]'), 'Coolify con gate nulo carece de interruptor');
+    reportPhase('case6_budget_ok');
 
     await sendReport('PASS');
   } catch (err: any) {

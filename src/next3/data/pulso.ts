@@ -33,6 +33,7 @@ export type PulsoCoreSessionInput = {
   id: number | string;
   project: string;
   engine: string;
+  role?: string;
   name?: string | null;
   title?: string | null;
   paused?: string | null;
@@ -107,7 +108,10 @@ export type PulsoActivityItem = {
   agent: string;
 };
 
+export type PulsoThread = PulsoActivityItem & { running: boolean; paused: boolean };
+
 export type PulsoProjection = {
+  threads: PulsoThread[];
   requests: PulsoRequestItem[];
   activity: PulsoActivityItem[];
   pendingCount: number;
@@ -366,9 +370,32 @@ export function projectPulso(input: PulsoInput): PulsoProjection {
     return a.key.localeCompare(b.key);
   });
 
+  const projectThread = (sessionId: string, projectId: string, title: string, agent: string, paused: boolean): PulsoThread => ({
+    key: sessionId,
+    sessionId,
+    projectId,
+    projectName: projectNameOf(projects, projectId),
+    inactiveProject: projectId !== activeProject,
+    title,
+    agent,
+    paused,
+    running: seenActivity.has(sessionId),
+  });
+  const threads = new Map<string, PulsoThread>();
+  for (const [sid, r] of recentById) {
+    if (!r.closed) threads.set(sid, projectThread(sid, r.project, r.name || `Sesión #${sid}`, r.engine, !!r.paused));
+  }
+  for (const s of input.sessions) {
+    threads.set(s.id, projectThread(s.id, s.projectId, s.title, s.agent, !s.pending && s.state === 'waiting'));
+  }
+  for (const [sid, cs] of coreById) {
+    threads.set(sid, projectThread(sid, cs.project, sessionTitleOf(cs), cs.role ?? cs.engine, !!cs.paused));
+  }
+
   const activeProjectCount = new Set(activity.map(x => x.projectId)).size;
 
   return {
+    threads: [...threads.values()],
     requests,
     activity,
     pendingCount: requests.length,

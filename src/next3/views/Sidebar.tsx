@@ -234,7 +234,7 @@ export function Sidebar(p: { app: App }) {
       </div>
 
       <div class="side-abajo">
-        <Pulso app={a} />
+        <Pulso />
         <div class="side-foot">
           <button class="ib nav-item" classList={{ on: a.tool() === 'ajustes' && !a.home() }} data-n="Ajustes" data-k={combo(',')} onClick={() => a.openTool('ajustes')}><CIcon name="ajustes" size={16} /><span class="mv-sr">Ajustes</span></button>
           <button class="ib sf-mas" data-n="Añadir proyecto" aria-label="Nuevo o importar proyecto" aria-haspopup="menu" onClick={e => menuDe(e.currentTarget, accionesAnadir())}><CIcon name="plus" size={16} /></button>

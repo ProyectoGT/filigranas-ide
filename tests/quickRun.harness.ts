@@ -54,6 +54,7 @@ export type Harness = {
   json?: Record<string, () => unknown>;
   /** Responde 503 a las rutas para las que devuelve true (fallos de carga simulados). */
   fail?: (path: string) => boolean;
+  reducedMotion?: 'no-preference' | 'reduce';
   timeoutMs?: number;
 };
 
@@ -229,7 +230,7 @@ export async function runHarness(h: Harness): Promise<{ report: string; png: Buf
     markPhase('vite_listening', origin);
 
     const origins = [origin, ...(h.extraOrigins ?? [])];
-    browser = await launch({ origins, headless: true, evidenceDir });
+    browser = await launch({ origins, headless: true, evidenceDir, reducedMotion: h.reducedMotion });
     markPhase('cookie_store_ready', `${browser.cookieStoreMs}ms`);
     markPhase('browser_launched');
 

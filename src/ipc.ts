@@ -377,7 +377,10 @@ export const qaPolicy = {
     invoke<QaSession>('qa_session_open', { project, workspaceId, pageKey, allowlist }),
   control: (id: number, action: 'take_control' | 'pause' | 'resume' | 'stop') =>
     invoke<QaSession>('qa_session_control', { id, action }),
+  revokeGrant: (project: string, sessionId: number, actorId: string, token: string | null) =>
+    invoke<boolean>('qa_grant_revoke', { project, sessionId, actorId, token }),
   grantMutation: (input: {
+    project?: string;
     sessionId: number;
     actorId: string;
     actionKind: string;
@@ -967,7 +970,8 @@ export type QaRuntimeCommand =
   | { kind: 'assertVisual'; expectedSha256: string }
   | { kind: 'dom' | 'logs' | 'back' | 'forward' };
 export const browserQa = {
-  grantPublicOrigin: (sessionId: number, actorId: string) => invoke<void>('qa_public_origin_grant', { sessionId, actorId }),
+  grantPublicOrigin: (sessionId: number, actorId: string, project?: string) =>
+    invoke<number>('qa_public_origin_grant', { sessionId, actorId, project }),
   start: (sessionId: number, actorId: string, incidentKey: string) =>
     invoke<{ runId: string; headSha: string; sequence: number }>('browser_qa_start', { sessionId, actorId, incidentKey }),
   command: (runId: string, actorId: string, sequence: number, action: QaRuntimeCommand, approvalToken?: string) =>
@@ -2751,7 +2755,8 @@ export type RuntimeSupervisionSnapshot = {
 };
 
 export const h3Admission = {
-  admitEncargo: (req: AdmissionRequest) => invoke<AdmissionDecision>('h3_admit_encargo', { req }),
+  admitEncargo: (req: AdmissionRequest | Pick<AdmissionRequest, 'project' | 'encargoId'>) =>
+    invoke<AdmissionDecision>('h3_admit_encargo', 'role' in req ? { req } : { retry: req }),
   encargoEvents: (project: string, encargoId?: number | null, limit?: number | null) =>
     invoke<EncargoEvent[]>('h3_encargo_events', {
       project,

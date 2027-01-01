@@ -1184,7 +1184,6 @@ function JevOrquestacionProyecto(p: { app: App }) {
           <button class={'btn ' + (appState.halt ? 'solid' : 'danger')} disabled={appState.haltBusy} onClick={() => void appActions.toggleHalt()}>{appState.halt ? 'Reanudar' : 'Detener todo'}</button></div>
         <div class="set-row"><div><b>Automatizaciones</b><span>{appState.halt ? 'En pausa porque Detener está activo.' : globallyPaused() ? 'Pausa global activa en todos los proyectos.' : 'Revisiones programadas y sincronización activas.'}</span></div><span class="grow" />
           <button class="btn quiet" disabled={appState.halt} title={appState.halt ? 'Se reanudan al reanudar Detener' : undefined} onClick={() => controlActions.togglePause(appState.activeProject)}>{appState.halt || globallyPaused() ? 'Reanudar' : 'Pausar'}</button></div>
-        <div class="set-row"><div><b>Control H4</b><span>Aprobaciones, conexiones y parada de emergencia</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
       </div>
 
       <Show when={pendingAttention().length || perms().length}>
@@ -1309,7 +1308,6 @@ export function Ajustes(p: { app: App }) {
               <div class="set-row"><div><b>GitHub</b><span>{a.w.prs.length} pull requests en este repositorio</span></div><span class="grow" /><button class="btn quiet" onClick={() => a.setModes('settings', 'github')}>Cuenta</button></div>
               <div class="set-row"><div><b>Docker</b><span>{a.w.containers.length} contenedores en el proyecto</span></div></div>
               <div class="set-row"><div><b>Brain</b><span>{appState.brainEntries.length} recuerdos del proyecto</span></div></div>
-              <div class="set-row"><div><b>Conexiones y despliegues</b><span>Coolify, Cloudflare y aprobaciones H4</span></div><span class="grow" /><button class="btn solid" onClick={() => controlActions.open(undefined, appState.activeProject)}>Abrir</button></div>
             </div>
             <RealConexiones onLinksChange={() => void a.api.larryRefresh?.()} />
           </Show>
